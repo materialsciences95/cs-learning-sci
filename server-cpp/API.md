@@ -69,7 +69,7 @@ An `.epub` file is listed as a folder of its pages, in reading order: each page 
 { "path": "a/1-doc.md", "group": "a", "title": "First", "side": false, "front": false, "changed": 1759570000 }
 ```
 
-`changed` is when the file was last changed, in seconds since 1970 (the pages of a book have none): the reader lists the added folders with the one most recently added to first.
+`changed` is when the file was last changed, in seconds since 1970 (each page of a book carries the book file's): the reader lists the added folders with the one most recently added to first, puts what changed lately first among what is found, and shows what reached the hub in the last two weeks in the Inbox.
 
 A page of a book also has `bookTitle`, the book's own title, when the book gives one: the reader puts it after the page's name wherever the page is named away from its book.
 
@@ -94,6 +94,12 @@ A file the hub saved under a shorter name (see `POST /api/upload`), and each pag
 `GET /api/hubs` → `[{ "name": "Desktop", "url": "https://192.168.1.20:4321" }]`: other hubs the reader may connect to. `PUT /api/hubs` with `{ "hubs": [ … ] }` replaces the list (at most 12) and answers with it. Each `url` is cut down to its origin (scheme and host in lower case, the port unless it is the usual one, nothing after it); entries with no name, with an address that is not `http(s)`, or repeating an address are dropped. Kept in `hubs.json` in the state folder, not in the workspace: it is about this server, not about a folder. The server never contacts these hubs itself; the list only says what the page may talk to and what the reader offers.
 
 `PUT /api/config` also takes `"look"`: how the reader looks, as the device that last changed it left it (`{ "theme": "lime-dark", "font": "sans", "fs": 20, "roomy": true }` and the like). The whole object is replaced. Up to 12 values are kept: names of 1 to 20 letters, digits and hyphens; text of up to 40 such characters (or empty), numbers, and true or false. Anything else is dropped. `GET /api/config` gives it back as it was stored; the reader uses it only on a device that has no choice of its own yet.
+
+`PUT /api/config` also takes `"code"`: the folders the reader treats as codebases, as chosen when each was added (it lists them under Code). Folder paths of the workspace, cleaned as any path is, each once, up to 500; the whole list is replaced.
+
+`PUT /api/config` also takes `"groups"`: the groups ("#name"), kept here so every device has the same ones: `[{ "tag", "ts", "items": [{ "label", "target" }] }]`, where `target` is the address of what the item is (a file, a heading, a note or highlight, a folder ending in `/`). Text only, without control characters: a tag up to 60 bytes, a label 200, a target 1000; up to 200 groups of up to 2000 items. A group with no usable tag and an item with no usable target are left out; the whole list is replaced. Each device keeps a copy for when the hub is out of reach, and sends its changes made meanwhile once it answers.
+
+The source files listed and read as code are those with the extensions in `CODE_EXT` (`src/hub.cpp`: C and C++, Python, JavaScript and TypeScript, Rust, Go, Java and Kotlin, Swift, Ruby, PHP, C#, shell, SQL, styles, YAML, TOML and some forty more), and `Makefile`, `Dockerfile` and `CMakeLists.txt`.
 
 `PUT /api/config` also takes `"locks"`: `{ "some/folder": { "salt": "…", "hash": "…" }, "other": {} }`, the folders the reader asks a password for. The whole set is replaced. `salt` and `hash` are base64 (up to 64 and 128 characters); an entry without both is kept as `{}`, a lock whose password is still to be chosen. Folder names that try to leave the workspace are dropped. The server only stores these: the reader does the asking, and the files are stored as they are.
 

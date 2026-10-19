@@ -169,7 +169,10 @@ const checks = [
     await write(p, 'A reply to it');
     await until(p, () => document.querySelector('#notes .note.replyNote'));
     check(t, notesOnDisk().some((n) => n.replyTo === parent.id), 'a reply is saved with the note it answers');
-    check(t, (await savedLine(p)) === 'saved', 'the saved line says "saved"');
+    // The reply shows at once, before the server has answered; the line says "saving…" until it has (a moment).
+    await until(p, () => document.getElementById('saved').textContent === 'saved', undefined, 4000).catch(() => {});
+    const said = await savedLine(p);
+    check(t, said === 'saved', `the saved line says "saved"${said === 'saved' ? '' : ` (it says "${said}")`}`);
   }],
 
   ['outbox', async (t) => {

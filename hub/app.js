@@ -132,6 +132,9 @@ const isAudio = (path) => /\.(mp3|m4a|wav|ogg)$/i.test(path);
 const isMedia = (path) => isImage(path) || isVideo(path) || isAudio(path);
 const isPdf = (path) => /\.pdf$/i.test(path);
 const isBinary = (path) => isMedia(path) || isPdf(path);   // kept on the device as the file itself, not as text
+// Source code, by the file's name: what the server lists as code (CODE_EXT in hub.cpp), and the build files it lists too.
+const SOURCE = /\.(c|h|cpp|hpp|cc|cxx|hh|py|pyi|js|mjs|cjs|jsx|ts|tsx|rs|go|java|kt|kts|swift|m|mm|rb|php|cs|fs|scala|lua|sh|bash|zsh|fish|ps1|bat|sql|r|pl|hs|ml|mli|ex|exs|erl|clj|cljs|dart|zig|nim|jl|vue|svelte|astro|css|scss|sass|less|yaml|yml|toml|ini|cfg|cmake|gradle|proto|graphql|tf|nix|dockerfile|asm|s|v|sv|vhd|glsl|wgsl|cu)$|(^|\/)(Makefile|Dockerfile|CMakeLists\.txt)$/;
+const isSource = (path) => SOURCE.test(path);
 // A front page: the workspace's own, or one inside a folder.
 const isFront = (path) => !!path && (path === 'FRONTPAGE.md' || path.endsWith('/FRONTPAGE.md'));
 const folderOf = (path) => path.split('/').slice(0, -1).join('/');
@@ -569,15 +572,145 @@ const folderHandles = {   // the folders chosen, by workspace and name; kept apa
 };
 const picked = new Map();   // folders chosen in this visit, by name: remembered once they are in the workspace
 const leftOut = (rel, file) => rel.split('/').some((x) => x.startsWith('.') || x === 'node_modules') || file.size > uploadLimit;
-// Every file in a chosen folder, each with its path from (and including) the folder's own name.
+// Every file in a chosen folder, each with its path from (and including) the folder's own name. Hidden files are not
+// sent, but a codebase's .gitignore files are read (they say what else to leave out), and a .git folder is noted, not
+// gone into: it says the folder is a codebase. (The browser's own chooser and a drop give every file; see codeInfo.)
 async function filesIn(handle, rel = handle.name, out = []) {
   for await (const [name, h] of handle.entries()) {
-    if (name.startsWith('.') || name === 'node_modules') continue;
+    if (name === '.git' && h.kind === 'directory') { out.push({ rel: rel + '/.git/', file: null }); continue; }
+    if (name === '.gitignore' && h.kind === 'file') { const file = await h.getFile().catch(() => null); if (file) out.push({ rel: rel + '/' + name, file }); continue; }
+    if (name.startsWith('.') || name === 'node_modules' || name === '__pycache__') continue;
     if (h.kind === 'directory') await filesIn(h, rel + '/' + name, out);
     else { const file = await h.getFile().catch(() => null); if (file) out.push({ rel: rel + '/' + name, file }); }
   }
   return out;
 }
+
+// ---- what a folder brings when it is added: its kinds of file, how far down, and, for a codebase, the code alone -----
+// A folder is taken for a codebase when its top holds what a project of some language has (a package.json, a
+// pyproject.toml, a Makefile…), a .gitignore, or a .git folder. Whether it is treated as one is asked when it is added:
+// a folder of web pages to read may have a package.json too. Treated as one, it is sent without what its .gitignore
+// files list, nor what tools fetch or make for any project: dependencies, caches, build output, lock files, compiled
+// files. And the library lists it under Code.
+const CODE_MARKS = new Set(['package.json', 'pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt', 'Pipfile', 'Cargo.toml', 'go.mod',
+  'pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'Gemfile', 'composer.json', 'Makefile', 'CMakeLists.txt', 'deno.json',
+  'tsconfig.json', 'mix.exs', 'Package.swift', 'pubspec.yaml', 'meson.build', '.gitignore', '.git']);
+const FLUFF_DIRS = new Set(['node_modules', '__pycache__', 'venv', 'site-packages', 'bower_components', 'jspm_packages', 'vendor', 'dist',
+  'build', 'out', 'target', 'coverage', 'htmlcov', 'Pods', 'DerivedData', 'obj', 'cmake-build-debug', 'cmake-build-release']);
+const FLUFF_FILES = /^(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb|Cargo\.lock|poetry\.lock|Pipfile\.lock|composer\.lock|Gemfile\.lock|go\.sum)$|\.(pyc|pyo|o|obj|a|so|dylib|dll|exe|class|jar|war|whl|egg|min\.js|min\.css|map|log)$/i;
+// A .gitignore's patterns, as tests on a path from the folder the file is in: enough of git's rules for the files
+// people write. "#" a comment; "!" takes back what an earlier line left out; "/" at the end, folders only; "/" at the
+// start or inside, from this folder only (otherwise at any depth); "*", "?", "[…]", and "**" for any folders.
+function gitRules(text, base) {
+  const rules = [], esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (let line of text.split(/\r?\n/)) {
+    if (!line.trim() || line.startsWith('#')) continue;
+    line = line.replace(/(?<!\\)\s+$/, '');
+    let neg = false, dirOnly = false;
+    if (line.startsWith('!')) { neg = true; line = line.slice(1); } else if (/^\\[!#]/.test(line)) line = line.slice(1);
+    if (line.endsWith('/')) { dirOnly = true; line = line.slice(0, -1); }
+    const anchored = line.includes('/');
+    line = line.replace(/^\//, '');
+    if (!line) continue;
+    let re = '';
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (c === '*' && line[i + 1] === '*') { if (line[i + 2] === '/') { re += '(?:.*/)?'; i += 2; } else { re += '.*'; i++; } }
+      else if (c === '*') re += '[^/]*';
+      else if (c === '?') re += '[^/]';
+      else if (c === '[' && line.indexOf(']', i + 2) > 0) { const end = line.indexOf(']', i + 2); re += '[' + line.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\') + ']'; i = end; }
+      else if (c === '\\' && i + 1 < line.length) re += esc(line[++i]);
+      else re += esc(c);
+    }
+    try { rules.push({ base, neg, dirOnly, re: new RegExp((anchored ? '^' : '^(?:.*/)?') + re + '(?:/.*)?$') }); } catch { /* a line git would not take either */ }
+  }
+  return rules;
+}
+// Whether git would leave `rel` (a path from the codebase's folder) out: the last line that speaks of it decides, and
+// what is in a folder left out is left out, whatever a later "!" says of it.
+function gitIgnores(rules, rel) {
+  const says = (path, dir) => {
+    let out = false;
+    for (const r of rules) {
+      if ((r.dirOnly && !dir) || (r.base && !path.startsWith(r.base + '/'))) continue;
+      if (r.re.test(r.base ? path.slice(r.base.length + 1) : path)) out = !r.neg;
+    }
+    return out;
+  };
+  const parts = rel.split('/');
+  for (let i = 1; i < parts.length; i++) if (says(parts.slice(0, i).join('/'), true)) return true;
+  return says(rel, false);
+}
+// For each top folder among the files: whether it looks like a codebase (and why), and its .gitignore lines.
+async function codeInfo(files) {
+  const info = new Map();
+  for (const top of new Set(files.map((f) => f.rel.split('/')[0]))) info.set(top, { why: '', rules: [] });
+  for (const { rel, file } of files) {
+    const parts = rel.split('/'), it = info.get(parts[0]);
+    const vague = (w) => !w || w === '.gitignore' || w === '.git';   // a project's own file says more of what it is
+    if (parts.length === 2 && CODE_MARKS.has(parts[1]) && vague(it.why)) it.why = parts[1];
+    if (parts[1] === '.git' && !it.why) it.why = '.git';
+    if (parts[parts.length - 1] === '.gitignore' && file && !parts.slice(1, -1).some((x) => x.startsWith('.'))) {
+      const text = await file.text().catch(() => '');
+      it.rules.push(...gitRules(text, parts.slice(1, -1).join('/')));
+    }
+  }
+  // A deeper .gitignore speaks after the ones above it.
+  for (const it of info.values()) it.rules.sort((a, b) => a.base.split('/').filter(Boolean).length - b.base.split('/').filter(Boolean).length);
+  return info;
+}
+// What of the files is sent, as chosen: `code` (top folders treated as codebases), `ext` (one kind of file, '' for all),
+// `deep` (what is in a folder's folders too, or only the files at its top). Says how many were left out, and why.
+function chooseFiles(files, info, { code, ext, deep }) {
+  const ok = [], big = [], out = new Map();
+  const skip = (why) => out.set(why, (out.get(why) || 0) + 1);
+  // A Python environment is a folder with pyvenv.cfg in it, whatever it is called.
+  const envs = new Set(files.filter((f) => /(^|\/)pyvenv\.cfg$/.test(f.rel)).map((f) => f.rel.slice(0, -'/pyvenv.cfg'.length)));
+  for (const f of files) {
+    const parts = f.rel.split('/'), top = parts[0], inner = parts.slice(1).join('/');
+    if (!f.file || parts.some((x) => x.startsWith('.') || x === 'node_modules')) { skip('hidden'); continue; }
+    if (code.has(top)) {
+      const dirs = parts.slice(1, -1);
+      if (dirs.some((x, i) => FLUFF_DIRS.has(x) || x.endsWith('.egg-info') || envs.has(parts.slice(0, i + 2).join('/'))) || FLUFF_FILES.test(parts[parts.length - 1])) { skip('fluff'); continue; }
+      if (gitIgnores(info.get(top)?.rules || [], inner)) { skip('gitignore'); continue; }
+    }
+    if (!deep && parts.length > 2) { skip('deeper'); continue; }
+    if (ext && extOf(f.rel) !== ext) { skip('type'); continue; }
+    if (f.file.size > uploadLimit) { big.push(f); continue; }
+    ok.push(f);
+  }
+  return { ok, big, out };
+}
+const extOf = (rel) => { const name = rel.split('/').pop(), dot = name.lastIndexOf('.'); return dot > 0 ? name.slice(dot).toLowerCase() : name; };
+// The kinds of file there are, the most common first: [ext, how many].
+const kindsIn = (files) => { const n = new Map(); for (const { rel, file } of files) if (file && !rel.split('/').some((x) => x.startsWith('.'))) n.set(extOf(rel), (n.get(extOf(rel)) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1]); };
+// "412 files (left out: 3 hidden; 120 dependencies and build output; …)".
+function saysChosen({ ok, big, out }) {
+  const why = { hidden: 'hidden', fluff: 'dependencies, caches and build output', gitignore: 'listed in .gitignore', deeper: 'in its folders', type: 'of other kinds' };
+  const parts = [...out].map(([k, n]) => `${n} ${why[k]}`);
+  if (big.length) parts.push(`${big.length} over ${mb(uploadLimit)}, more than the server takes: ` + big.slice(0, 3).map((f) => f.rel.split('/').pop()).join(', ') + (big.length > 3 ? '\u2026' : ''));
+  return `${ok.length} file${ok.length === 1 ? '' : 's'}` + (parts.length ? ` (left out: ${parts.join('; ')})` : '');
+}
+// The controls for the above, in an upload's dialog; `changed` is called with what they now say.
+function chooseControls(files, info, changed) {
+  const tops = [...info.keys()], code = new Set(tops.filter((t) => info.get(t).why));
+  const kinds = kindsIn(files), type = el('select'), deepWrap = el('label', 'check'), deep = el('input'), codeWrap = el('label', 'check'), codeBox = el('input');
+  type.title = 'Send only one kind of file';
+  type.append(new Option(`All kinds of file (${kinds.reduce((n, [, c]) => n + c, 0)})`, ''));
+  for (const [ext, n] of kinds.slice(0, 40)) type.append(new Option(`Only ${ext} (${n})`, ext));
+  deep.type = codeBox.type = 'checkbox';
+  deep.checked = true;
+  deepWrap.append(deep, ' Its folders too (unticked: only the files at its top)');
+  codeBox.checked = code.size > 0;
+  const looks = tops.filter((t) => info.get(t).why).map((t) => `${tops.length > 1 ? t + ': ' : ''}${info.get(t).why}`);
+  codeWrap.append(codeBox, ` Treat ${tops.length > 1 ? 'those that look like one' : 'it'} as a codebase: leave out dependencies, build output and what .gitignore lists, and list ${tops.length > 1 ? 'them' : 'it'} under Code` + (looks.length ? ` (${tops.length > 1 ? 'looks like one: ' : 'it looks like one: '}${looks.join(', ')})` : ''));
+  if (tops.length > 1 && !code.size) codeBox.disabled = true, codeWrap.title = 'None of these looks like a codebase';
+  const now = () => ({ code: codeBox.checked ? code : new Set(), ext: type.value, deep: deep.checked });
+  for (const c of [type, deep, codeBox]) c.onchange = () => changed(now());
+  if (tops.length === 1 && !code.size) code.add(tops[0]);   // one folder that does not look like a codebase can still be treated as one
+  return { els: [codeWrap, type, deepWrap], now };
+}
+
 // The folder on this device that `folder` of the workspace is a copy of, as its files: the one remembered, or one chosen now.
 async function sourceOf(folder) {
   if (!canPick) {
@@ -637,10 +770,23 @@ async function updateFolder(folder) {
   done((send.length ? [added && some(added, 'added'), updated && some(updated, 'updated'), failed && some(failed, 'not sent (press "update\u2026" again to retry)')].filter(Boolean).join(', ') + '.' : 'Nothing is new or changed.')
     + ` ${src.files.length - skipped - send.length} as they were.` + (skipped ? ` ${skipped} hidden or over 50 MB left out.` : ''));
 }
+// A browser's folder picker refuses some folders outright ("it contains system files": a home folder, a drive's top, a
+// Library). Its older chooser does not, and gives every file to choose from here (system and hidden ones are left out
+// by chooseFiles). When the picker comes back with nothing, that one is offered for a few seconds at the foot of the screen.
+function offerOtherChooser() {
+  document.querySelector('.otherChooser')?.remove();
+  const box = el('div', 'otherChooser'), b = el('button', '', 'choose with the other chooser'), x = el('button', 'link', '\u00d7');
+  b.onclick = () => { box.remove(); $('folderInput').click(); };
+  x.onclick = () => box.remove();
+  x.setAttribute('aria-label', 'Dismiss');
+  box.append(el('span', '', 'No folder opened. If the browser said it holds system files: '), b, x);
+  document.body.append(box);
+  setTimeout(() => box.remove(), 8000);
+}
 $('uploadBtn').onclick = async () => {
   if (!canPick) return $('folderInput').click();
   let handle;
-  try { handle = await showDirectoryPicker({ mode: 'read' }); } catch { return; }   // closed without choosing
+  try { handle = await showDirectoryPicker({ mode: 'read' }); } catch { offerOtherChooser(); return; }   // closed without choosing, or the folder refused
   picked.set(handle.name, handle);
   const files = await filesIn(handle);
   const all = [...gathered.filter((g) => !files.some((f) => f.rel === g.rel)), ...files];
@@ -714,22 +860,24 @@ function nameBox(folder, onChange) {
 }
 // The folder chosen is remembered for "update\u2026" under the name it goes by here.
 function pickedAs(from, to) { if (to !== from && picked.has(from)) { picked.set(to, picked.get(from)); picked.delete(from); } }
-// After a folder is picked: say what was found, and ask where it should go.
-function offerUpload(files) {
+// After a folder is picked: say what was found, and ask what of it to send (see chooseFiles) and where it should go.
+async function offerUpload(files) {
   const folders = [...new Set(files.map((f) => f.rel.split('/')[0]))];
   if (folders.length > 1) return offerUploads(files, folders);
-  const folder = files[0].rel.split('/')[0];
-  const hidden = ({ rel }) => rel.split('/').some((x) => x.startsWith('.') || x === 'node_modules');
-  const big = files.filter((f) => !hidden(f) && f.file.size > uploadLimit);
-  const ok = files.filter((f) => !hidden(f) && f.file.size <= uploadLimit);
-  const skipped = files.length - ok.length - big.length;
-  const notes = [];
-  if (skipped) notes.push(`${skipped} hidden file${skipped === 1 ? '' : 's'} left out`);
-  if (big.length) notes.push(`${big.length} over ${mb(uploadLimit)}, more than the server takes, left out: ` + big.slice(0, 3).map((f) => f.rel.split('/').pop()).join(', ') + (big.length > 3 ? '…' : ''));
-  const said = el('p', '', `${ok.length} file${ok.length === 1 ? '' : 's'}` + (notes.length ? ` (${notes.join('; ')})` : '') + '. Where should they go?');
+  const folder = files[0].rel.split('/')[0], info = await codeInfo(files);
+  const said = el('p');
+  let ok = [], chosen = null;
+  const choose = (how) => {
+    chosen = how;
+    const c = chooseFiles(files, info, how);
+    ok = c.ok;
+    said.textContent = saysChosen(c) + '. Where should they go?';
+    add.disabled = fresh.disabled = !ok.length;
+  };
+  const controls = chooseControls(files, info, choose);
   // Every folder gets a front page. Use one it already has, pick one of its
   // top-level markdown files, or have one made.
-  const tops = ok.filter(({ rel }) => rel.split('/').length === 2 && /\.md$/i.test(rel));
+  const tops = files.filter(({ rel, file }) => file && rel.split('/').length === 2 && /\.md$/i.test(rel));
   const own = tops.find(({ rel }) => rel.endsWith('/FRONTPAGE.md'));
   const pick = el('select');
   pick.title = 'The front page for this folder';
@@ -740,13 +888,14 @@ function offerUpload(files) {
     const readme = tops.find(({ rel }) => /\/readme\.md$/i.test(rel));
     if (readme) pick.value = readme.rel;
   }
-  const front = () => (pick.value === '-' ? null : { from: ok.find((f) => f.rel === pick.value)?.file || null });
+  const front = () => (pick.value === '-' ? null : { from: tops.find((f) => f.rel === pick.value)?.file || null });
   const add = el('button', 'main', '');
   const as = nameBox(folder, (n) => { add.textContent = `Add to this workspace, as the folder “${n}”`; });
-  add.onclick = () => { const to = as.name(); pickedAs(folder, to); runUpload(underName(ok, folder, to), null, to, front(), lock.checked); };
+  add.onclick = () => { const to = as.name(); pickedAs(folder, to); if (chosen.code.size) markCode([to]); runUpload(underName(ok, folder, to), null, to, front(), lock.checked); };
   const fresh = el('button', '', 'Open as its own workspace, in place of this one');
   fresh.title = 'Nothing is deleted: the current workspace stays on disk and in the workspace menu';
   fresh.onclick = () => runUpload(ok, as.name(), as.name(), front());
+  choose(controls.now());
   // A folder added to this workspace can be locked: its password is chosen the first time it is opened.
   const lockWrap = el('label', 'check'), lock = el('input');
   lock.type = 'checkbox';
@@ -754,9 +903,14 @@ function offerUpload(files) {
   lock.onchange = () => { fresh.disabled = lock.checked; fresh.title = lock.checked ? 'A lock is for a folder inside a workspace' : 'Nothing is deleted: the current workspace stays on disk and in the workspace menu'; };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
-  showGate(`Upload “${folder}”`, (card) => card.append(said, as.wrap, as.says, pick, lockWrap, add, fresh, anotherFolder(files), cancel), true);
+  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, as.wrap, as.says, pick, lockWrap, add, fresh, anotherFolder(files), cancel), true);
   as.paint();
   add.focus();
+}
+// The folders added as codebases are kept in the workspace's settings, so the library on every device lists them under Code.
+async function markCode(folders) {
+  const code = [...new Set([...(config.code || []), ...folders])];
+  try { config = ours(await api('/api/config', 'PUT', { code })); store.set(configSlot(), config); } catch { /* listed by what they hold, until it can be said */ }
 }
 // "add another folder…": the chooser again, and what it gives joins what is here already.
 function anotherFolder(files) {
@@ -767,21 +921,32 @@ function anotherFolder(files) {
 }
 // Several folders at once: each joins this workspace under its own name. A folder's front page is its own
 // FRONTPAGE.md, or else a copy of its README.md, or else a new one.
-function offerUploads(files, folders) {
-  const ok = files.filter(({ rel, file }) => !rel.split('/').some((x) => x.startsWith('.') || x === 'node_modules') && file.size <= uploadLimit);
-  const said = el('p', '', `${folders.length} folders, ${ok.length} files` + (ok.length < files.length ? ` (${files.length - ok.length} hidden, or over ${mb(uploadLimit)}, left out)` : '') + ':');
+async function offerUploads(files, folders) {
+  const info = await codeInfo(files), said = el('p');
+  let ok = [], chosen = null;
+  const choose = (how) => {
+    chosen = how;
+    const c = chooseFiles(files, info, how);
+    ok = c.ok;
+    said.textContent = `${folders.length} folders: ` + saysChosen(c) + ':';
+    for (const [f, n] of counts) n.textContent = ` ${ok.filter(({ rel }) => rel.startsWith(f + '/')).length} files${chosen.code.has(f) ? ', a codebase' : ''} `;
+  };
+  const counts = new Map();
+  const controls = chooseControls(files, info, choose);
   const list = el('div', 'fly');
   const names = new Map();   // each folder's name in the hub, as typed in its line
   for (const f of folders) {
     const row = el('div'), out = el('button', 'link', 'leave out'), as = nameBox(f);
     names.set(f, as);
-    row.append(as.wrap, el('small', '', ` ${ok.filter(({ rel }) => rel.startsWith(f + '/')).length} files `), out, as.says);
+    const n = el('small');
+    counts.set(f, n);
+    row.append(as.wrap, n, out, as.says);
     out.onclick = () => offerUpload(files.filter(({ rel }) => rel.split('/')[0] !== f));
     list.append(row);
     as.paint();
   }
   const frontOfUpload = (f) => {
-    const tops = ok.filter(({ rel }) => rel.startsWith(f + '/') && rel.split('/').length === 2 && /\.md$/i.test(rel));
+    const tops = files.filter(({ rel, file }) => file && rel.startsWith(f + '/') && rel.split('/').length === 2 && /\.md$/i.test(rel));
     if (tops.some(({ rel }) => rel.endsWith('/FRONTPAGE.md'))) return null;
     return { from: tops.find(({ rel }) => /\/readme\.md$/i.test(rel))?.file || null };
   };
@@ -793,11 +958,13 @@ function offerUploads(files, folders) {
     const fronts = new Map(folders.map((f) => [f, frontOfUpload(f)])), to = (f) => names.get(f).name();
     let all = ok;
     for (const f of folders) { all = underName(all, f, to(f)); pickedAs(f, to(f)); }
+    if (chosen.code.size) markCode(folders.filter((f) => chosen.code.has(f)).map(to));
     runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })));
   };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
-  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, list, lockWrap, add, anotherFolder(files), cancel), true);
+  choose(controls.now());
+  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, lockWrap, add, anotherFolder(files), cancel), true);
   add.focus();
 }
 
@@ -869,7 +1036,11 @@ async function sendUpload(files, workspace, folder, front, lock, more) {
 }
 
 // ---- phone: drawers for the sidebar and the notes -------------------------------
-const phone = matchMedia('(max-width: 760px)'), touch = matchMedia('(pointer: coarse)');
+// A phone: a narrow window, or a touch screen turned on its side (wider than a narrow window, but short). On its side its
+// drawers sit beside the page (`docked`), so choosing something in one leaves it open.
+const phone = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)'), touch = matchMedia('(pointer: coarse)');
+const docked = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)');
+const away = () => { if (!docked.matches) drawer(null); };   // a drawer goes once something in it is chosen, unless it is beside the page
 // A pinch on a picture or a video makes that larger or smaller, where the reader as a whole stays as it is: the
 // picture is given a width, and its stage scrolls. The spot between the fingers stays under them. Pinched back to
 // the size it had, it is as it was.
@@ -917,11 +1088,47 @@ function drawer(name) {
   if (side) focusTree();   // the list opens short, at where you are (see focusTree)
   document.body.classList.toggle('m-right', name === 'right' && !document.body.classList.contains('m-right'));
   document.body.classList.toggle('m-add', adding);
+  // The bar's buttons say which drawer is out: pressed again, it goes.
+  $('mFiles').setAttribute('aria-pressed', document.body.classList.contains('m-side'));
+  $('mNotes').setAttribute('aria-pressed', document.body.classList.contains('m-right'));
 }
 function addTab() { drawer(null); adding = true; drawer('side'); }
 $('mFiles').onclick = () => drawer('side');
 $('mNotes').onclick = () => drawer('right');
 $('backdrop').onclick = () => drawer(null);
+// On a phone each drawer can also be closed from inside it, at its top: the bar's buttons are not always in reach (a
+// picture fills the screen; on its side, the phone keeps the drawer beside the page, with no shade to press).
+for (const [id, into, what] of [['sideClose', $('sideHead'), 'the file list'], ['rightClose', $('right'), 'the notes']]) {
+  const b = el('button', 'ic dClose', '\u00d7');
+  b.id = id;
+  b.type = 'button';
+  b.title = 'Close ' + what;
+  b.setAttribute('aria-label', b.title);
+  b.onclick = () => drawer(null);
+  if (id === 'rightClose') into.prepend(b); else into.append(b);
+}
+// And by a swipe: in from the left edge, the file list; in from the right edge, the notes; a drawer swiped back toward
+// its edge goes. A swipe is a quick, mostly sideways move of 50px or more; nothing it starts on is held up by it.
+{
+  let swipe = null;
+  document.addEventListener('touchstart', (e) => {
+    swipe = null;
+    if (!phone.matches || e.touches.length !== 1) return;
+    const t = e.touches[0], b = document.body.classList;
+    swipe = { x: t.clientX, y: t.clientY, at: Date.now(), edge: t.clientX < 24 ? 'left' : t.clientX > innerWidth - 24 ? 'right' : '',
+      side: b.contains('m-side') && $('side').contains(e.target), right: b.contains('m-right') && $('right').contains(e.target) };
+  }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    const s = swipe, t = e.changedTouches[0];
+    swipe = null;
+    if (!s || !t) return;
+    const dx = t.clientX - s.x, dy = t.clientY - s.y, b = document.body.classList;
+    if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - s.at > 800) return;
+    if ((s.side && dx < 0) || (s.right && dx > 0)) drawer(null);
+    else if (s.edge === 'left' && dx > 0 && !b.contains('m-side')) drawer('side');
+    else if (s.edge === 'right' && dx < 0 && !b.contains('m-right')) drawer('right');
+  }, { passive: true });
+}
 
 // ---- working without the server ------------------------------------------------
 // Documents you open are copied into this browser's own storage, so they still
@@ -1228,111 +1435,129 @@ function addHub() {
       el('p', 'sub', 'If its address starts with https, this device must trust its certificate first: open its address followed by /trust on this device.'));
   }, true);
 }
-// Everything kept on this device, from every hub and workspace, in one list that says where each came from.
-async function showKept() {
-  const groups = new Map();
-  for (const key of (await idb.keys('docs')) || []) {
-    const bar = key.indexOf('|');
-    if (bar < 0) continue;
-    const root = key.slice(0, bar), path = key.slice(bar + 1), m = /^(https?:\/\/\S+) (.*)$/.exec(root);
-    const url = m ? m[1] : '', folder = (m ? m[2] : root).split('/').filter(Boolean).pop() || '';
-    const from = url ? hubs.find((h) => h.url === url)?.name || new URL(url).host : 'This hub';
-    if (root === config.root && gateOf(path)) continue;   // in a locked folder: not named until it is opened
-    const label = from + ' · ' + folder;
-    if (!groups.has(label)) groups.set(label, { url, root, items: [] });
-    groups.get(label).items.push(path);
-  }
-  showGate('On this device', (card) => {
-    if (!groups.size) card.append(el('p', '', 'Nothing is kept on this device yet. Documents are kept as you open them; press ○ beside a file, or “keep all”, for the rest.'));
-    for (const [label, g] of groups) {
-      const here = g.root === config.root, reach = here || g.url !== hub.url;
-      card.append(el('h5', '', label + (here ? ' (viewing)' : '')));
-      if (!reach) card.append(el('p', 'sub', 'Another workspace of this hub: switch to it in the workspace menu to open these.'));
-      for (const path of g.items.sort()) {
-        const row = el('div', 'dev' + (reach ? ' go' : ''));
-        row.append(el('span', '', path.split('/').pop()), el('small', '', path.split('/').slice(0, -1).join(' / ')));
-        if (reach) {
-          row.tabIndex = 0;
-          row.setAttribute('role', 'button');
-          row.onclick = () => { if (here) { closeGate(); openDoc(path); } else switchHub(g.url, path); };
-        }
-        card.append(row);
-      }
-    }
-  }, true);
-}
-
-// How much each copy kept on this device takes, largest first, with a way to remove it from the device. A copy
-// removed here is only the device's: the file stays on the server, and can be kept again. A book counts as one, all
-// its pages and pictures together; so does each other file, the pictures and styles kept beside a page included
-// as files of their own. Copies from other hubs and workspaces are listed too, under their own heading. Files added
-// here and not yet sent are not copies, and are not listed: removing one would lose it.
-async function showSpace() {
-  const items = new Map();   // root + '|' + book or path -> { id, root, from, label, where, folder, keys, size }
-  let measuring = true, total = 0, used = null;
+// Everything kept on this device, from every hub and workspace, and the room it takes: by workspace, and in each by
+// folder (or the largest first), with a way to remove any of it, a whole folder or one thing at a time. A copy removed
+// here is only this device's: the file stays on the server, and can be kept again. A book is one thing, its pages and
+// the pictures in it together. Files added here and not yet sent are not copies, and are not listed: removing one
+// would lose it. Pressing a line opens it, here, or from its own hub. ("space on this device…" opens it largest first.)
+const showSpace = () => showKept('size');
+async function showKept(order = 'folder') {
+  const items = new Map();   // root + '|' + book or path -> { id, root, url, from, here, label, unit, folder, keys, size, book }
+  let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder';
   const size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
+  const twice = (b, ask, act) => { b.onclick = async (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = ask; b.classList.add('sure'); return; }
+    b.disabled = true;
+    await act();
+  }; };
+  // As dropCopy does, for every key of what is removed at once; the lists are drawn again once.
+  const drop = async (list) => {
+    let mine = false;
+    for (const it of list) {
+      for (const key of it.keys) {
+        await idb.del('docs', key);
+        if (it.root !== config.root) continue;
+        mine = true;
+        const path = key.slice(key.indexOf('|') + 1);
+        kept.delete(path);
+        if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
+      }
+      items.delete(it.id);
+      total -= it.size;
+    }
+    if (mine) { renderTree(); renderNet(); renderPlayers(); paintFolderKeeps(); }
+    if (navigator.storage?.estimate) used = await navigator.storage.estimate().catch(() => used);
+    redraw();
+  };
+  const go = (it) => {
+    if (!it.here && it.url === hub.url) return null;   // another workspace of this hub: switched to in the workspace menu
+    return () => {
+      if (!it.here) return switchHub(it.url, it.unit);
+      closeGate();
+      if (it.book) { const pages = docs.filter((d) => inBook(it.book, d.path) && inView(d)); if (pages.length) openDoc(bookTarget({ book: it.book, pages })); }
+      else openDoc(it.unit);
+    };
+  };
+  const row = (it, showFolder) => {
+    const r = el('div', 'dev space'), name = el('span', '', it.label), out = el('button', '', 'remove');
+    name.title = it.unit;
+    out.title = 'Remove this copy from the device. It stays on the server.';
+    twice(out, 'remove from device?', () => drop([it]));
+    r.append(name, el('small', '', showFolder ? it.folder || 'at the top' : it.book ? 'book' : ''), el('small', 'size', measuring && !it.size ? '…' : size(it.size)), out);
+    const open = go(it);
+    if (open) { r.classList.add('go'); r.tabIndex = 0; r.setAttribute('role', 'button'); r.onclick = open; }
+    return r;
+  };
   const fill = (card) => {
     if (used) card.append(el('p', 'sub', `The reader uses about ${mb(used.usage)} of this device${used.quota ? ` (it may use up to ${mb(used.quota)})` : ''}: the copies below, and the reader itself.`));
-    if (measuring) { card.append(el('p', 'sub', 'Measuring…')); return; }
-    if (!items.size) { card.append(el('p', '', 'Nothing is kept on this device.')); return; }
-    card.append(el('p', '', `Copies kept here: ${size(total)} in all. Removing one frees its space here; it stays on the server.`));
-    const groups = new Map();
-    for (const it of [...items.values()].sort((a, b) => b.size - a.size)) {
-      if (!groups.has(it.from)) groups.set(it.from, []);
-      groups.get(it.from).push(it);
+    // Whether the browser has agreed to keep all this: otherwise it may clear it when the device runs short of room.
+    if (durable === true) card.append(el('p', 'sub', 'The browser has agreed to keep these until you remove them.'));
+    else if (navigator.storage?.persist) {
+      const ask = el('button', 'link', 'ask it to keep them');
+      ask.onclick = async () => { askedDurable = false; await askDurable(); redraw(); };
+      const p = el('p', 'sub', 'The browser may clear these if the device runs short of room. ');
+      p.append(ask);
+      card.append(p);
     }
-    for (const [from, list] of groups) {
-      card.append(el('h5', '', from));
-      for (const it of list) {
-        const row = el('div', 'dev space'), name = el('span', '', it.label), amount = el('small', 'size', it.size ? size(it.size) : '—');
-        name.title = it.where;
-        const drop = el('button', '', 'remove');
-        drop.title = 'Remove this copy from the device. It stays on the server.';
-        drop.onclick = async () => {
-          if (drop.dataset.sure !== '1') { drop.dataset.sure = '1'; drop.textContent = 'remove from device?'; drop.classList.add('sure'); return; }
-          drop.disabled = true;
-          // As dropCopy does, for every page of a book at once, and the lists drawn again once.
-          for (const key of it.keys) {
-            await idb.del('docs', key);
-            if (it.root !== config.root) continue;
-            const path = key.slice(key.indexOf('|') + 1);
-            kept.delete(path);
-            if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
-          }
-          if (it.root === config.root) { renderTree(); renderNet(); renderPlayers(); }
-          items.delete(it.id);
-          total -= it.size;
-          if (navigator.storage?.estimate) used = await navigator.storage.estimate().catch(() => used);
-          redraw();
-        };
-        row.append(name, el('small', '', it.folder), amount, drop);
-        card.append(row);
+    if (!items.size && !measuring) { card.append(el('p', '', 'Nothing is kept on this device yet. Documents are kept as you open them; press ○ beside a file or a folder, or “keep all”, for the rest.')); return; }
+    const head = el('p', '', measuring ? 'Measuring… ' : `Copies kept here: ${size(total)} in all. Removing one frees its room here; it stays on the server. `);
+    for (const [k, text] of [['folder', 'by folder'], ['size', 'largest first']]) {
+      const b = el('button', 'link', text);
+      b.setAttribute('aria-pressed', by === k);
+      b.onclick = () => { by = k; redraw(); };
+      head.append(b, ' ');
+    }
+    card.append(head);
+    const groups = new Map();
+    for (const it of items.values()) { if (!groups.has(it.from)) groups.set(it.from, []); groups.get(it.from).push(it); }
+    const sum = (list) => list.reduce((n, it) => n + it.size, 0);
+    for (const [from, list] of [...groups].sort((x, y) => (y[1][0].here ? 1 : 0) - (x[1][0].here ? 1 : 0) || sum(y[1]) - sum(x[1]))) {
+      const h = el('h5', '', `${from} · ${size(sum(list))} `), all = el('button', 'link', 'remove all');
+      all.title = 'Remove every copy kept from here. They stay on the server.';
+      twice(all, 'remove all from this device?', () => drop(list));
+      h.append(all);
+      card.append(h);
+      if (!list[0].here && list[0].url === hub.url) card.append(el('p', 'sub', 'Another workspace of this hub: switch to it in the workspace menu to open these.'));
+      if (by === 'size') { for (const it of [...list].sort((x, y) => y.size - x.size)) card.append(row(it, true)); continue; }
+      // By folder: each a line that opens out, the largest first, with what it holds and the room it takes.
+      const folders = new Map();
+      for (const it of list) { if (!folders.has(it.folder)) folders.set(it.folder, []); folders.get(it.folder).push(it); }
+      for (const [folder, inside] of [...folders].sort((x, y) => sum(y[1]) - sum(x[1]))) {
+        const det = el('details', 'keptFolder'), s = el('summary'), out = el('button', '', 'remove folder');
+        out.title = 'Remove the copies of everything in this folder from the device. It stays on the server.';
+        twice(out, 'remove all of it?', () => drop(inside));
+        s.append(el('span', '', folder || 'At the top'), el('small', '', ` ${inside.length} · ${size(sum(inside))} `), out);
+        det.append(s, ...inside.sort((x, y) => y.size - x.size).map((it) => row(it, false)));
+        det.open = folders.size <= 3;
+        card.append(det);
       }
     }
   };
-  const redraw = () => showGate('Space on this device', fill, true);
+  const redraw = () => showGate('On this device', fill, true);
   redraw();
   if (navigator.storage?.estimate) used = await navigator.storage.estimate().catch(() => null);
+  if (navigator.storage?.persisted && durable == null) durable = await navigator.storage.persisted().catch(() => null);
   for (const key of (await idb.keys('docs')) || []) {
     const bar = key.indexOf('|');
     if (bar < 0) continue;
     const root = key.slice(0, bar), path = key.slice(bar + 1), m = /^(https?:\/\/\S+) (.*)$/.exec(root);
     if (root === config.root && gateOf(path)) continue;   // in a locked folder: not named until it is opened
-    const url = m ? m[1] : '', folder = (m ? m[2] : root).split('/').filter(Boolean).pop() || '';
-    const from = (url ? hubs.find((h) => h.url === url)?.name || new URL(url).host : 'This hub') + ' · ' + folder + (root === config.root ? ' (viewing)' : '');
-    const book = isBookPage(path) ? bookOf(path) : null, id = root + '|' + (book || path);
-    const where = book || path, parts = where.split('/');
+    const url = m ? m[1] : '', space = (m ? m[2] : root).split('/').filter(Boolean).pop() || '', here = root === config.root;
+    const from = (url ? hubs.find((h) => h.url === url)?.name || new URL(url).host : 'This hub') + ' · ' + space + (here ? ' (viewing)' : '');
+    // A book is one thing: its pages, and the pictures and styles kept for them, all under the book's own name.
+    const book = isBookPage(path) ? bookOf(path) : null, unit = book || path, id = root + '|' + unit;
     if (!items.has(id)) {
-      const label = book ? (root === config.root && docOf(path)?.bookTitle) || parts.pop().replace(/\.epub$/i, '') : parts.pop();
-      items.set(id, { id, root, from, label, where, folder: (book ? book.split('/') : path.split('/')).slice(0, -1).join(' / '), keys: [], size: 0 });
+      const parts = unit.split('/'), label = book ? (here && docs.find((d) => inBook(book, d.path) && d.bookTitle)?.bookTitle) || parts[parts.length - 1].replace(/\.epub$/i, '') : parts[parts.length - 1];
+      items.set(id, { id, root, url, from, here, label, unit, book, folder: parts.slice(0, -1).join(' / '), keys: [], size: 0 });
     }
-    const it = items.get(id), bytes = await idb.size('docs', key);
-    it.keys.push(key);
-    it.size += bytes;
-    total += bytes;
+    items.get(id).keys.push(key);
   }
+  redraw();   // named and grouped at once; the sizes follow
+  for (const it of items.values()) for (const key of it.keys) { const n = (await idb.size('docs', key)) || 0; it.size += n; total += n; }
   measuring = false;
-  if (!gate.hidden && gate.querySelector('h2')?.textContent === 'Space on this device') redraw();
+  if (!gate.hidden && gate.querySelector('h2')?.textContent === 'On this device') redraw();
 }
 
 // ---- privacy: connection, this device, copies kept here ----------------------------
@@ -1580,7 +1805,7 @@ function renderNet() {
   only.onclick = () => setOnlyKept(!view.onlyKept);
   box.append(el('div', 'sub', '').appendChild(only).parentNode);
   const everything = el('button', '', 'everything on this device…');
-  everything.title = 'What is kept here from every hub and workspace';
+  everything.title = 'What is kept here from every hub and workspace, by folder: open it, or remove it to free the room (it stays on the server)';
   everything.onclick = showKept;
   const space = el('button', '', 'space on this device…');
   space.title = 'How much each kept copy takes on this device, and remove copies to free the space (they stay on the server)';
@@ -1633,7 +1858,7 @@ async function rememberDoc(path, text) {
 const getting = new Map();
 function paintGot(key) {
   const at = CSS.escape(key), share = getting.get(key);
-  for (const n of document.querySelectorAll(`.file[data-path="${at}"], .file[data-book="${at}"], .thumb[data-path="${at}"], .item[data-path="${at}"]`)) {
+  for (const n of document.querySelectorAll(`.file[data-path="${at}"], .file[data-book="${at}"], .thumb[data-path="${at}"], .item[data-path="${at}"], #tree summary[data-folder="${at}"], [data-keepfolder="${at}"]`)) {
     n.classList.toggle('getting', share != null);
     if (share != null) n.style.setProperty('--got', Math.round(share * 100) + '%'); else n.style.removeProperty('--got');
   }
@@ -1775,20 +2000,130 @@ async function keepAll(label, items, key) {   // `key`: the book these are the p
   if (keeping) return;
   keeping = { label, done: 0, total: items.length };
   renderNet();
+  paintFolderKeeps();
   if (key) setGot(key, 0.03);
   for (const d of items) {
     if (!net.online) break;
     if (!(await keepCopy(d.path, true))) break;   // no room: the rest would fail the same way
     keeping.done++;
     if (key) setGot(key, keeping.done / keeping.total);
-    if (keeping.done % 5 === 0) renderNet();   // the count moves in fives; the box is not rebuilt for every file
+    if (keeping.done % 5 === 0) { renderNet(); paintFolderKeeps(); }   // the count moves in fives; the box is not rebuilt for every file
   }
   keeping = null;
   if (key) setGot(key, null);
   renderTree();
   renderNet();
   renderPlayers();
+  paintFolderKeeps();
 }
+// What in a folder ('': the whole workspace) can be kept on this device: every file in it, however far down (a book's
+// pages among them), but what the reader makes itself, what is waiting to be sent, a file of saved links, and what is
+// in a locked folder.
+const keepableIn = (folder) => docs.filter((d) => (!folder || d.path.startsWith(folder + '/')) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
+// How much of it is here, and what it is, in words.
+function folderHere(folder) {
+  const items = keepableIn(folder), missing = items.filter((d) => !kept.has(d.path));
+  const songs = items.filter((d) => isAudio(d.path)).length, shots = items.filter((d) => isImage(d.path) || isVideo(d.path)).length;
+  const texts = asItems(items).length - asItems(items.filter((d) => isMedia(d.path))).length;   // a book counts once
+  const what = [texts && `${texts} document${texts === 1 ? '' : 's'}`, songs && `${songs} sound file${songs === 1 ? '' : 's'}`, shots && `${shots} picture${shots === 1 ? '' : 's'} and videos`].filter(Boolean).join(', ');
+  return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, what, busy: keeping?.label === keepLabel(folder) };
+}
+const keepLabel = (folder) => folder || 'everything in this workspace';
+// Keep what is missing of a folder, one file after another (the bar under its line and its page's says how far it has
+// got); or remove the copies of all of it (the files stay on the server). Every keep mark and line on the page follows.
+async function keepFolder(folder) {
+  const { missing } = folderHere(folder);
+  if (missing.length) { const was = keeping; await keepAll(keepLabel(folder), missing, folder || undefined); if (was) return; }
+  paintFolderKeeps();
+}
+async function dropFolder(folder) {
+  for (const d of keepableIn(folder)) await dropCopy(d.path);
+  for (const p of [...kept]) if (!folder || p.startsWith(folder + '/')) await dropCopy(p);   // with the pages go the pictures and styles kept for them
+  renderTree();
+  renderNet();
+  paintFolderKeeps();
+}
+// Removing copies takes a second press, a few seconds at most after the first: `ask` says what the first one says.
+function secondPress(b, ask, act) {
+  if (!b.classList.contains('ask')) {
+    const was = b.innerHTML, title = b.title;
+    b.classList.add('ask');
+    b.textContent = ask;
+    b.title = 'Press again to remove the copies from this device';
+    setTimeout(() => { if (b.classList.contains('ask')) { b.classList.remove('ask'); b.innerHTML = was; b.title = title; } }, 3000);
+    return;
+  }
+  b.classList.remove('ask');
+  b.disabled = true;
+  act();
+}
+// The keep mark on a folder's line in the list: ○ nothing in it is on this device, ◐ some of it, ● all of it.
+function folderKeep(sum, folder) {
+  const h = folderHere(folder);
+  if (!h.items.length) return;
+  const st = el('button', 'st' + (h.all ? ' kept' : h.here ? ' part' : ''), h.all ? '\u25cf' : h.here ? '\u25d0' : '\u25cb');
+  st.title = h.busy ? `Copying ${keeping.done} of ${keeping.total} to this device\u2026`
+    : h.all ? `All of it is on this device (${h.what}), so it opens without the server. Press twice to remove the copies.`
+    : (h.here ? `${h.here} of the ${h.items.length} files in it are on this device. ` : `On the server only: ${h.what}. `) + (net.online ? 'Press to keep all of it on this device.' : 'The server is out of reach.');
+  st.setAttribute('aria-label', st.title);
+  st.disabled = !h.all && (!net.online || !!keeping);
+  st.onclick = (e) => {
+    e.preventDefault();   // a press on the mark is not a press on the folder's line: it neither opens out nor opens
+    e.stopPropagation();
+    if (!h.all) keepFolder(folder); else secondPress(st, 'remove?', () => dropFolder(folder));
+  };
+  sum.insertBefore(st, sum.querySelector('button'));   // the first of the buttons that sit at the line's right end: the mark is the last of them, as on a file's line
+  if (getting.has(folder)) paintGot(folder);
+}
+// The same on a folder's page (its front page, the page made for it, its gallery or music page), and for the whole
+// workspace on its front page: a line under the title, with the button to keep the rest, or to remove the copies.
+function addKeepTop(article, folder) {
+  const h1 = article.querySelector('h1');
+  if (!h1 || !keepableIn(folder).length) return;
+  const box = el('div', 'keepTop');
+  box.dataset.keepfolder = folder;
+  paintKeepTop(box);
+  (article.querySelector('.lockTop') || h1).after(box);
+}
+function paintKeepTop(box) {
+  const folder = box.dataset.keepfolder, h = folderHere(folder);
+  if (!h.items.length) { box.replaceChildren(); return; }
+  const b = el('button');
+  const says = h.busy ? `Copying to this device: ${keeping.done} of ${keeping.total}\u2026`
+    : h.all ? `\u25cf All of ${folder ? 'it' : 'this workspace'} is on this device: ${h.what}.`
+    : h.here ? `\u25d0 ${h.here} of the ${h.items.length} files in ${folder ? 'it' : 'this workspace'} are on this device.`
+    : `\u25cb On the server only: ${h.what}.`;
+  b.textContent = h.all ? 'remove the copies' : h.here ? 'keep the rest' : 'keep all of it on this device';
+  b.title = h.all ? 'Remove the copies from this device (the files stay on the server)' : 'Copy everything in it to this device, to open without the server';
+  b.disabled = h.busy || (!h.all && (!net.online || !!keeping));
+  b.onclick = () => { if (!h.all) keepFolder(folder); else secondPress(b, 'press again to remove', () => dropFolder(folder)); };
+  box.replaceChildren(el('span', '', says + ' '), b);
+  box.classList.toggle('kept', h.all);
+  if (getting.has(folder)) paintGot(folder);
+}
+// On a folder's card (on a front page, among the folders in it): the keep button, at its top left.
+function cardKeep(folder) {
+  const b = el('button', 'ic keepB keepF');
+  b.dataset.keepfolder = folder;
+  paintCardKeep(b);
+  b.onclick = (e) => {
+    e.stopPropagation();
+    if (b.dataset.all !== '1') keepFolder(folder); else secondPress(b, '\u00d7', () => dropFolder(folder));
+  };
+  return b;
+}
+function paintCardKeep(b) {
+  const h = folderHere(b.dataset.keepfolder);
+  b.dataset.all = h.all ? '1' : '';
+  setIcon(b, h.all ? 'kept' : 'keep', h.busy ? 'Copying to this device\u2026' : h.all ? `On this device (${h.what}). Press twice to remove the copies.` : h.here ? `${h.here} of the ${h.items.length} files in it are on this device. Press to keep the rest.` : `Keep all of it on this device: ${h.what}`);
+  b.classList.toggle('kept', h.all);
+  b.classList.toggle('part', !h.all && h.here > 0);
+  b.disabled = h.busy || (!h.all && (!net.online || !!keeping));
+}
+const paintFolderKeeps = () => {
+  for (const box of document.querySelectorAll('.keepTop[data-keepfolder]')) paintKeepTop(box);
+  for (const b of document.querySelectorAll('.keepF[data-keepfolder]')) paintCardKeep(b);
+};
 // What to give an element as the address of a file in the workspace. On this
 // hub that is its address on the server. From another hub the browser cannot
 // be given an address (it would not send this device's token), so the file
@@ -2393,16 +2728,23 @@ $('keptOnly').onclick = () => setOnlyKept(false);
 // searched) and in your notes, and lists the lines found. The files that match
 // are listed under the box as well, because finding opens no folder: the
 // folders in the list stay as they were left, open or closed.
+// "#name" finds what carries that tag instead (see tagQuery): the documents in the group, or in a folder or book in
+// it, and every highlight and note on them, at once and without the server; words after it narrow both.
 let finding = '', findTimer = 0, findRun = 0;
+let findTag = null;   // what "#name" in the box asks for (tagQuery), or null for words
 let inside = null;   // what was last found inside the documents and notes, and for which words: { q, hits, mine }
 const findBox = $('find'), findClear = $('findClear'), foundEl = $('found');
-const matchesFind = (d) => !finding || ((gateOf(d.path) ? '' : d.title + ' ') + d.path).toLowerCase().includes(finding);   // a locked folder's title is not matched
+const matchesFind = (d) => !finding || (findTag
+  ? !gateOf(d.path) && hasTag(docTags(d.path, true), findTag.tags) && (d.title + ' ' + d.path).toLowerCase().includes(findTag.words)   // nothing in a locked folder is named for its tags
+  : ((gateOf(d.path) ? '' : d.title + ' ') + d.path).toLowerCase().includes(finding));   // a locked folder's title is not matched
 findBox.addEventListener('input', () => {
   finding = findBox.value.trim().toLowerCase();
+  findTag = tagQuery(finding);
   findClear.hidden = !findBox.value;
   renderTree();
   clearTimeout(findTimer);
-  if (finding.length < 3) inside = null; else findTimer = setTimeout(runFind, 350);
+  if (findTag) inside = null;   // everything it looks at is on this device already: no wait, and no server (drawFound)
+  else if (finding.length < 3) inside = null; else findTimer = setTimeout(runFind, 350);
   drawFound();
 });
 const clearFind = () => { findBox.value = ''; findBox.dispatchEvent(new Event('input')); };
@@ -2432,13 +2774,33 @@ async function findInside(q) {
 }
 async function runFind() {
   const q = finding, run = ++findRun;
+  if (findTag) return;   // worked out as it is drawn (drawFound), so it follows the notes and the groups as they change
   const hits = (await findInside(q)).filter((h) => docOf(h.path) && !gateOf(h.path));   // nothing from a locked folder, its front page included
   if (run !== findRun || q !== finding) return;                       // typed on since: this answer is out of date
   const mine = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc) && ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(q)).slice(0, 20);
   inside = { q, hits, mine };
   drawFound();
 }
-// What was found, under the box: the files by name, then the lines inside documents, then the notes.
+// What comes first among what was found: what was read here lately (the latest opened, then the places kept while
+// reading, the newest last: see keepPlace), the latest first; then the rest by when it last changed on the hub, the
+// latest first. A book goes by its pages; a line or a note by the document it is in. Returns a sort key, larger first.
+function freshness() {
+  const read = new Map(), kept = Object.keys(placesOf()), latest = state.recent || [];
+  kept.forEach((p, i) => read.set(isBookPage(p) ? bookOf(p) : p, i + 1));
+  latest.forEach((p, i) => read.set(isBookPage(p) ? bookOf(p) : p, kept.length + latest.length - i));
+  const changed = new Map();
+  for (const d of docs) { const k = isBookPage(d.path) ? bookOf(d.path) : d.path; changed.set(k, Math.max(changed.get(k) || 0, d.changed || 0)); }
+  return (path) => { const k = isBookPage(path) ? bookOf(path) : path; return read.has(k) ? 1e13 + read.get(k) : changed.get(k) || 0; };
+}
+// What a found line or note is in, as [name, where]: a book by its name and the chapter's, never the files inside it;
+// anything else by its title and its folder (`line`: where in the file).
+function foundWhere(path, line = '') {
+  if (!isBookPage(path)) return [titleOf(docOf(path)), shortPath(path) + line];
+  const d = docOf(path), book = bookOf(path);
+  return [d?.bookTitle || givenName(book).replace(/\.epub$/i, ''), `in \u201c${d ? pageTitle(d) : 'a chapter'}\u201d`];
+}
+// What was found, under the box: the files by name, then the lines inside documents, then the notes; in each, what was
+// read lately or changed lately first (freshness).
 function drawFound() {
   foundEl.replaceChildren();
   foundEl.hidden = !finding;
@@ -2456,8 +2818,20 @@ function drawFound() {
     r.onclick = (e) => { keepSearch(finding, title, open); go(e); };
     foundEl.append(r);
   };
-  const names = asItems(docs.filter((d) => matchesFind(d) && inView(d)));
-  for (const d of names.slice(0, 20)) {
+  const some = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  // "#name" with no group of that name: the groups there are, as marks to press.
+  if (findTag && !findTag.tags.size) {
+    const near = recentGroups().filter((g) => g.tag.toLowerCase().includes(findTag.name)), list = near.length ? near : recentGroups();
+    foundEl.append(el('div', 'sub', !groups.length ? 'No groups yet. Press # beside Files to make one, or #fav over the note box.'
+      : findTag.name ? `No group is called #${findTag.name}. ${near.length ? 'Groups with that in their name:' : 'The groups there are:'}` : 'Find what carries a tag: a group, and everything on what is in it.'));
+    const chips = el('div', 'tags');
+    for (const g of list.slice(0, 12)) { const b = el('button', 'tag', '#' + g.tag); b.onclick = () => findTagged(g.tag); chips.append(b); }
+    if (groups.length) foundEl.append(chips);
+    return;
+  }
+  const fresh = freshness(), byFresh = (a, b) => fresh(b) - fresh(a);
+  const names = asItems(docs.filter((d) => matchesFind(d) && inView(d))).sort((a, b) => byFresh(a.path, b.path)), most = findTag ? 50 : 20;
+  for (const d of names.slice(0, most)) {
     // A book is one line: found by its own name, it opens where it was last read; found by a page's name, at that page.
     if (d.book) {
       const page = d.book.toLowerCase().includes(finding) ? null : d.pages[0], to = page ? page.path : bookTarget({ book: d.book, pages: docs.filter((x) => inBook(d.book, x.path) && inView(x)) });
@@ -2467,14 +2841,25 @@ function drawFound() {
     const name = d.path.split('/').pop(), locked = gateOf(d.path);
     row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path });
   }
-  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path)), mine = (inside?.mine || []).filter((n) => docOf(n.doc));
+  // Lines in the same document stay in their order; the documents go by freshness. Notes: by their document, then the newest first.
+  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path)).map((h, i) => [h, i]).sort(([a, i], [b, j]) => byFresh(a.path, b.path) || i - j).map(([h]) => h);
+  const newest = (a, b) => byFresh(a.doc, b.doc) || String(b.ts || '').localeCompare(String(a.ts || ''));
+  const mine = (inside?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
+  if (findTag) {
+    // The highlights and notes, in the order of the documents they are on, then as they were made.
+    const words = findTag.words, mine = taggedNotes(findTag.tags).filter((n) => !words || ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(words));
+    mine.sort(newest);
+    for (const n of mine.slice(0, 100)) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async () => { await openDoc(n.doc, { hash: n.heading || undefined }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
+    const tags = [...findTag.tags].map((t) => '#' + t).join(', ');
+    foundEl.prepend(el('div', 'sub', `${tags}: ${some(names.length, 'file')}${names.length > most ? ` (the first ${most})` : ''}, ${mine.length} ${mine.length === 1 ? 'highlight or note' : 'highlights and notes'}${mine.length > 100 ? ' (the first 100)' : ''}${findTag.words ? ` with \u201c${findTag.words}\u201d` : ''}`));
+    return;
+  }
   for (const h of hits) {
     // A line of a document opens it there. What was found in a file of saved links is one of its items: the file opens at that item's card, or its row.
     if (h.item != null) row(titleOf(docOf(h.path)), shortPath(h.path) + ', saved link', h.text, () => openDoc(h.path, { hash: 'item=' + h.item }), { path: h.path, hash: 'item=' + h.item });
-    else row(titleOf(docOf(h.path)), shortPath(h.path) + ', line ' + h.line, h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async () => { await openDoc(h.path); showFound(state.active, q); }, { path: h.path, words: q });
+    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async () => { await openDoc(h.path); showFound(state.active, q); }, { path: h.path, words: q });
   }
-  for (const n of mine) row(titleOf(docOf(n.doc)), n.text ? 'your note' : 'your highlight', n.text || n.quote, async () => { await openDoc(n.doc, { hash: n.heading || undefined }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
-  const some = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async () => { await openDoc(n.doc, { hash: n.heading || undefined }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
   let said = some(names.length, 'file') + ' by name' + (names.length > 20 ? ' (the first 20)' : '');
   if (finding.length < 3) said += '. From three letters on, documents and notes are looked inside too.';
   else if (!inside) said += '. Looking inside documents and notes…';
@@ -2546,14 +2931,16 @@ const KIND_ICONS = {
   video: '<path d="M3 5h18v14H3z"/><path d="M10 9l5 3-5 3z"/>',
   pics: '<path d="M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.6"/>',
   docs: '<path d="M12 6c-2-1.5-5-2-9-2v15c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v15"/>',
+  code: '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/>',
   notes: '<path d="M6 2h9l5 5v15H6zM15 2v5h5M9 12h8M9 16h8M9 8h3"/>',
   pin: '<path d="M9 3h6l-1 7 3 3H7l3-3zM12 13v8"/>',
   inbox: '<path d="M3 13l3-9h12l3 9v7H3zM3 13h5l1 3h6l1-3h5"/>',
 };
 // Notes: a folder where more than this share of what is in it, its folders' contents counted too, is markdown.
 const NOTES_SHARE = 0.5;
-const CATS = [['notes', 'Notes'], ['mixed', 'Mixed'], ['audio', 'Audio'], ['video', 'Video'], ['pics', 'Image/video galleries'], ['docs', 'Books and documents']];
-const KIND_SAYS = { notes: 'Notes: mostly markdown', mixed: 'A mix of kinds', audio: 'Sound', video: 'Video', pics: 'Pictures, and galleries of saved links', docs: 'Books and documents', inbox: 'What was added, the latest first' };
+const CODE_SHARE = 0.5;   // Code: a folder where more than this share is source files (see isSource)
+const CATS = [['notes', 'Notes'], ['code', 'Code'], ['mixed', 'Mixed'], ['audio', 'Audio'], ['video', 'Video'], ['pics', 'Image/video galleries'], ['docs', 'Books and documents']];
+const KIND_SAYS = { notes: 'Notes: mostly markdown', code: 'Code: a codebase',  mixed: 'A mix of kinds', audio: 'Sound', video: 'Video', pics: 'Pictures, and galleries of saved links', docs: 'Books and documents', inbox: 'What was added, the latest first' };
 let folderBits = new Map();   // folder -> what is inside it: 1 sound, 2 video, 4 documents, 8 pictures, 16 files of saved links
 let folderCount = new Map();   // folder -> [how many things are inside it (a book is one), how many of them markdown]
 function countKinds() {
@@ -2566,15 +2953,17 @@ function countKinds() {
     const cut = d.path.search(/\.epub\//i), item = cut >= 0 ? d.path.slice(0, cut + 5) : d.path;
     if (cut < 0 || !books.has(item)) {
       books.add(item);
-      const md = cut < 0 && /\.md$/i.test(item) ? 1 : 0;
-      for (let at = item.lastIndexOf('/'); at > 0; at = item.lastIndexOf('/', at - 1)) { const f = item.slice(0, at), c = folderCount.get(f) || folderCount.set(f, [0, 0]).get(f); c[0]++; c[1] += md; }
+      const md = cut < 0 && /\.md$/i.test(item) ? 1 : 0, code = cut < 0 && isSource(item) ? 1 : 0;
+      for (let at = item.lastIndexOf('/'); at > 0; at = item.lastIndexOf('/', at - 1)) { const f = item.slice(0, at), c = folderCount.get(f) || folderCount.set(f, [0, 0, 0]).get(f); c[0]++; c[1] += md; c[2] += code; }
     }
     const p = d.path, bit = /\.epub\//i.test(p) ? 4 : isAudio(p) ? 1 : isVideo(p) ? 2 : isImage(p) ? 8 : d.links ? 16 : 4;   // whatever is in a book is the book
     for (let at = p.lastIndexOf('/'); at > 0; at = p.lastIndexOf('/', at - 1)) { const f = p.slice(0, at); folderBits.set(f, folderBits.get(f) | bit); }
   }
 }
 const kindOfBits = (b) => ({ 1: 'audio', 2: 'video', 4: 'docs', 16: 'pics', 0: b & 8 ? 'pics' : 'docs' })[b & 23] || 'mixed';
-const kindOf = (folder) => { const c = folderCount.get(folder); return c && c[1] / c[0] > NOTES_SHARE ? 'notes' : kindOfBits(folderBits.get(folder) || 0); };
+// A folder added as a codebase is Code, and so is one most of whose files are source files; then mostly markdown, Notes.
+const codeFolder = (folder) => (config.code || []).some((c) => folder === c || folder.startsWith(c + '/'));
+const kindOf = (folder) => { const c = folderCount.get(folder); return codeFolder(folder) || (c && c[2] / c[0] > CODE_SHARE) ? 'code' : c && c[1] / c[0] > NOTES_SHARE ? 'notes' : kindOfBits(folderBits.get(folder) || 0); };
 const catOf = kindOf;   // a kind is listed under its own name
 function kindIcon(kind) {
   const s = el('span', 'kind');
@@ -2710,6 +3099,7 @@ function renderTree() {
       paintQuick(sum);
       if (pageOf(prefix + name)) sum.append(plusBtn(() => pageOf(prefix + name)));
       addPin(sum, whole);
+      folderKeep(sum, prefix + name);
       det.append(sum);
       det.addEventListener('toggle', () => {
         pinNext();
@@ -2888,6 +3278,7 @@ function leafRow(folder, path, media, label, says) {
   sum.onclick = (e) => { e.preventDefault(); openDoc(path, { side: e.metaKey || e.ctrlKey || e.altKey }); };   // never opens out
   sum.ondblclick = () => openDoc(path, { keep: true });
   sum.append(plusBtn(() => path));
+  folderKeep(sum, folder);
   det.append(sum);
   return det;
 }
@@ -3207,7 +3598,7 @@ document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLe
 
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false } = {}) {
   if (!docOf(path)) return;
-  if (phone.matches) { side = false; keep ||= adding; drawer(null); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
+  if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   // A document is open in one tab at most. What is open already is gone to, however it is asked for (a press, the +
   // for a tab of its own, "side"), and never opened again in place of another tab: in whichever pane has it (on a
   // computer; a phone shows one pane). A book is one document: a page of a book that has a tab is turned to in that tab.
@@ -3449,7 +3840,11 @@ function slugify(text, used) {
 }
 
 // Source files are shown as one fenced code block, tagged with their language.
-const LANG = { c: 'c', h: 'c', cpp: 'cpp', hpp: 'cpp', cc: 'cpp', py: 'python', js: 'javascript', ts: 'typescript', rs: 'rust', go: 'go', java: 'java', sh: 'bash', Makefile: 'makefile' };
+const LANG = { c: 'c', h: 'c', cpp: 'cpp', hpp: 'cpp', cc: 'cpp', cxx: 'cpp', hh: 'cpp', py: 'python', pyi: 'python', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
+  ts: 'typescript', tsx: 'typescript', rs: 'rust', go: 'go', java: 'java', kt: 'kotlin', kts: 'kotlin', swift: 'swift', m: 'objectivec', mm: 'objectivec', rb: 'ruby', php: 'php',
+  cs: 'csharp', scala: 'scala', lua: 'lua', sh: 'bash', bash: 'bash', zsh: 'bash', ps1: 'powershell', sql: 'sql', r: 'r', pl: 'perl', hs: 'haskell', ex: 'elixir', exs: 'elixir',
+  erl: 'erlang', clj: 'clojure', dart: 'dart', css: 'css', scss: 'scss', less: 'less', yaml: 'yaml', yml: 'yaml', toml: 'ini', ini: 'ini', cfg: 'ini', cmake: 'cmake',
+  gradle: 'gradle', proto: 'protobuf', graphql: 'graphql', vue: 'xml', svelte: 'xml', Makefile: 'makefile', Dockerfile: 'dockerfile', 'CMakeLists.txt': 'cmake' };
 async function fetchDoc(path) {
   if (docOf(path)?.made) return `# ${config.title}\n`;   // the front page made for a workspace that has none
   let text = await docText(path);
@@ -3457,7 +3852,7 @@ async function fetchDoc(path) {
   if (path.endsWith('.md')) return text;
   const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((t) => t.length + 1)));
   const name = path.split('/').pop();
-  return `# ${name}\n\n${fence}${LANG[name.split('.').pop()] || ''}\n${text}\n${fence}\n`;
+  return `# ${name}\n\n${fence}${LANG[name] || LANG[name.split('.').pop()] || ''}\n${text}\n${fence}\n`;   // by its whole name first: Makefile, CMakeLists.txt
 }
 
 // A book is read through by scrolling: at the end of a page, scrolling on turns to the next, and at the top,
@@ -3466,10 +3861,52 @@ async function fetchDoc(path) {
 // A turn takes a deliberate push: a scroll that only arrives at the end, and what is left of its momentum, turns
 // nothing. The wheel has to stop there and then go on (a touch: a drag of its own that starts at the end).
 let landAt = null;   // { path, end }: where the page just turned to should open
+// A web page shown in the reader: one laid out wider than the frame (a saved article made for a computer's screen) is
+// shown whole, smaller, as a phone's browser shows it; then two fingers make it larger or smaller, up to four times,
+// the spot between them staying under them, and once larger than the frame it slides sideways as well as up and down.
+// Turning the phone fits it again. (CSS zoom on the page's root: its text and pictures are laid out again at the size.)
+function fitFrame(frame, d) {
+  const w = frame.contentWindow, root = d.documentElement;
+  let fit = 1, z = 1, p = null;
+  const set = (k) => { z = Math.min(4, Math.max(fit, k)); root.style.zoom = z === 1 ? '' : z; root.classList.toggle('hubZoomed', z > fit + 0.01); };
+  const measure = () => {
+    root.style.zoom = '';
+    root.classList.remove('hubZoomed');
+    const natural = Math.max(root.scrollWidth, d.body?.scrollWidth || 0), room = root.clientWidth;
+    fit = natural > room * 1.04 ? room / natural : 1;
+    set(fit);
+  };
+  measure();
+  w.addEventListener('resize', () => { if (!p) measure(); });
+  d.addEventListener('touchstart', (e) => { p = e.touches.length === 2 ? { d: spread(e.touches), z } : null; }, { passive: true });
+  d.addEventListener('touchmove', (e) => {
+    if (!p || e.touches.length !== 2) return;
+    e.preventDefault();   // the pinch is the page's, not the reader's
+    const x = (e.touches[0].clientX + e.touches[1].clientX) / 2, y = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+    const px = (w.scrollX + x) / z, py = (w.scrollY + y) / z;   // the spot under the fingers, at the page's own size
+    set(p.z * spread(e.touches) / p.d);
+    w.scrollTo(px * z - x, py * z - y);
+  }, { passive: false });
+  const done = (e) => { if (e.touches.length < 2) p = null; };
+  d.addEventListener('touchend', done, { passive: true });
+  d.addEventListener('touchcancel', done, { passive: true });
+  for (const ev of ['gesturestart', 'gesturechange']) d.addEventListener(ev, (e) => e.preventDefault(), { passive: false });   // an iPhone's own pinch would zoom the whole reader
+}
 function scrollTurns(frame, d) {
   const w = frame.contentWindow, PUSH = 220, DRAG = 80;
-  const atEnd = () => w.scrollY + w.innerHeight >= d.documentElement.scrollHeight - 2, atTop = () => w.scrollY <= 0;
+  // Whether the page is at its end, or its top, is told by a mark at its very end (and one at its top) being in sight
+  // on the screen, not by measuring the frame's scrolling: an iPhone measures a frame's scrolling in its own way, and
+  // the page then never seemed to reach its end. (Measured, where a browser cannot say what is in sight.)
+  let seenEnd = null, seenTop = null;
   const hint = () => { if (frame.hint) frame.hint.hidden = !(view.scrollTurn && frame.next && atEnd()); };
+  if (w.IntersectionObserver && d.body) {
+    const mark = (css) => { const m = d.createElement('div'); m.setAttribute('aria-hidden', 'true'); m.style.cssText = 'height:1px;width:1px;margin:0;padding:0;border:0;pointer-events:none;' + css; d.body.append(m); return m; };
+    const endMark = mark('display:block;'), topMark = mark('position:absolute;top:0;left:0;');   // neither is a block of the text: no letters
+    const look = new w.IntersectionObserver((all) => { for (const e of all) if (e.target === endMark) seenEnd = e.isIntersecting; else seenTop = e.isIntersecting; hint(); });
+    look.observe(endMark);
+    look.observe(topMark);
+  }
+  const atEnd = () => seenEnd ?? w.scrollY + w.innerHeight >= d.documentElement.scrollHeight - 2, atTop = () => seenTop ?? w.scrollY <= 0;
   let armed = false, pushed = 0, lastWheel = 0;
   d.addEventListener('wheel', (e) => {
     const now = performance.now(), gap = now - lastWheel, dir = e.deltaY > 0 && atEnd() ? 1 : e.deltaY < 0 && atTop() ? -1 : 0;
@@ -3579,8 +4016,10 @@ async function drawDoc(pane, hash, keepScroll) {
         v.surface = d.body;
         // No sideways sliding: the page scrolls up and down only. Images shrink
         // to fit; code blocks and tables that are too wide scroll inside themselves.
+        // (A web page laid out wider than the screen is shown whole, smaller, and slides once pinched larger: fitFrame.)
         const lock = d.createElement('style');
         lock.textContent = 'html, body { overflow-x: hidden !important; overscroll-behavior-x: none; max-width: 100%; }' +
+          ' html.hubZoomed { overflow-x: auto !important; max-width: none; } html.hubZoomed body { overflow-x: visible !important; max-width: none; }' +
           ' body { overflow-wrap: anywhere; } img, video, svg, canvas, iframe { max-width: 100%; height: auto; }' +
           ' pre { max-width: 100%; overflow-x: auto; }';
         d.head.append(lock);
@@ -3595,6 +4034,7 @@ async function drawDoc(pane, hash, keepScroll) {
         for (const t of d.querySelectorAll('table')) {
           if (t.scrollWidth > wide) Object.assign(t.style, { display: 'block', maxWidth: '100%', overflowX: 'auto' });
         }
+        if (!isBookPage(path)) fitFrame(frame, d);
         const where = (r) => { const f = frame.getBoundingClientRect(); return { left: r.left + f.left, top: r.top + f.top, bottom: r.bottom + f.top, width: r.width, height: r.height }; };
         const offerFlyout = (below) => {
           const sel = d.getSelection();
@@ -3662,7 +4102,7 @@ async function drawDoc(pane, hash, keepScroll) {
           }
           const rel = url.pathname.startsWith('/raw/') ? decodeURIComponent(url.pathname.slice(5)) : null;
           if (rel && docOf(rel)) openDoc(rel, { pane, hash: decodeURIComponent(url.hash.slice(1)), side: e.metaKey || e.ctrlKey || e.altKey });
-          else if (rel) window.open(url.href, '_blank', 'noopener');
+          else if (rel) openOut(url.href, rel.split('/').pop());
         }, true);
         const follow = perFrame(() => track(pane));
         // Some EPUBs scroll a container inside the page. Those scroll events do not bubble to the window.
@@ -3771,6 +4211,7 @@ async function drawDoc(pane, hash, keepScroll) {
     if (says || h1) (says || h1).append(b); else acts.append(b);
     if (acts.children.length) article.append(acts);   // under everything: these are for now and then
     if (folder) addLockTop(article, folder);
+    addKeepTop(article, folder);
   }
   highlightAll(article, path);
   article.addEventListener('click', (e) => onDocClick(e, pane));
@@ -4284,7 +4725,8 @@ function lightboxSync() {
 }
 // Close leaves the pictures altogether: back past the ones stepped through, to the page they were opened from.
 function lightboxBtns(pane) {
-  const notesB = el('button', 'lbOnly', 'notes'), x = el('button', 'lbOnly x', '×');
+  const filesB = el('button', 'lbOnly', 'files'), notesB = el('button', 'lbOnly', 'notes'), x = el('button', 'lbOnly x', '×');
+  filesB.onclick = () => drawer('side');   // the bar at the top, with its buttons, is put away while a picture fills the screen
   notesB.onclick = () => drawer('right');
   x.title = 'Close';
   x.setAttribute('aria-label', 'Close');
@@ -4294,7 +4736,43 @@ function lightboxBtns(pane) {
     while (t.length && (isImage(t[t.length - 1]) || isVideo(t[t.length - 1]))) t.pop();
     if (backTo(pane)) goBack(pane); else closeTab(pane, state.panes[pane].active);
   };
-  return [notesB, x];
+  return [filesB, notesB, x];
+}
+// One of the hub's own files, by itself: what "open in new tab" opens on a picture's, a video's or a PDF's bar, and a
+// link in a document to a file the reader does not show. In a browser that is a new tab, and the browser's own way
+// back. Installed on a phone's home screen there are no tabs, and nothing on the screen but the page: the file would
+// take the reader's place with no way back but closing the app. There it is shown over the reader instead, under a
+// bar with a way back (the phone's own back swipe closes it too), and a way to hand it to the device: the share
+// sheet, to save it in Files or open it in Books.
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function openOut(url, name, e) {
+  if (!installed()) { if (!e) window.open(url, '_blank', 'noopener'); return; }   // a link opens its own tab
+  e?.preventDefault();
+  document.querySelector('.outView')?.remove();
+  const box = el('div', 'outView'), bar = el('div', 'outBar'), back = el('button', 'outBack', '\u2039 Back to the reader'), frame = el('iframe');
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', name || 'File');
+  const close = () => { box.remove(); removeEventListener('popstate', onPop); };
+  const onPop = () => close();
+  back.onclick = () => { if (history.state?.outView) history.back(); else close(); };
+  history.pushState({ ...(history.state || {}), outView: true }, '');
+  addEventListener('popstate', onPop);
+  bar.append(back, el('span', '', name || ''));
+  if (navigator.share) {
+    // Fetched as it is shown, so the press on "share" still counts as a press by the time the file is there.
+    const share = el('button', '', 'share or save\u2026'), got = fetch(url).then((r) => (r.ok ? r.blob() : null)).catch(() => null);
+    share.onclick = async () => {
+      const blob = await got;
+      const file = blob && new File([blob], name || 'file', { type: blob.type });
+      try { await navigator.share(file && navigator.canShare?.({ files: [file] }) ? { files: [file] } : { url: new URL(url, location.href).href }); } catch { /* closed, or not allowed */ }
+    };
+    bar.append(share);
+  }
+  frame.src = url;
+  frame.title = name || 'File';
+  box.append(bar, frame);
+  document.body.append(box);
+  back.focus();
 }
 function showMedia(pane, path) {
   const v = views[pane], url = rawUrl(path);
@@ -4305,6 +4783,7 @@ function showMedia(pane, path) {
   open.href = url;
   open.target = '_blank';
   open.rel = 'noopener';
+  open.onclick = (e) => openOut(url, path.split('/').pop(), e);
   if (isImage(path)) {
     const img = el('img');
     img.alt = path.split('/').pop();
@@ -4997,6 +5476,25 @@ async function drawPdf(pane, path, box, bar, copy) {
   less.onclick = () => setZoom(zoom / 1.25);
   more.onclick = () => setZoom(zoom * 1.25);
   v.zoom = { path, by: (times) => setZoom(zoom * times) };   // for the small − and + over the page while the bars are away
+  // Two fingers on the pages make them larger or smaller, as − and + do, the spot between the fingers staying under
+  // them. While the fingers move the pages are stretched as they were drawn; when they lift, drawn again at the size.
+  const pz = { d: 0, z: 1, live: 1 };
+  scroller.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) Object.assign(pz, { d: spread(e.touches), z: zoom, live: zoom }); else if (e.touches.length > 2) pz.d = 0;
+  }, { passive: true });
+  scroller.addEventListener('touchmove', (e) => {
+    if (!pz.d || e.touches.length !== 2) return;
+    e.preventDefault();   // the reader as a whole is not zoomed: the pages are
+    const r = scroller.getBoundingClientRect(), x = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left, y = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+    const fx = (scroller.scrollLeft + x) / Math.max(1, scroller.scrollWidth), fy = (scroller.scrollTop + y) / Math.max(1, scroller.scrollHeight);
+    pz.live = Math.min(4, Math.max(0.5, pz.z * spread(e.touches) / pz.d));
+    scroller.style.setProperty('--zoom', pz.live);
+    scroller.scrollLeft = fx * scroller.scrollWidth - x;
+    scroller.scrollTop = fy * scroller.scrollHeight - y;
+  }, { passive: false });
+  const pinched = (e) => { if (!pz.d || e.touches.length) return; pz.d = 0; if (Math.abs(pz.live - zoom) > 0.01) { zoom = pz.live; redraw(); } };
+  scroller.addEventListener('touchend', pinched, { passive: true });
+  scroller.addEventListener('touchcancel', pinched, { passive: true });
   bar.firstChild.after(where, less, more);
   const left = placesOf()[path], here = scrollMem.get(pane + ':' + path);
   if (here != null) scroller.scrollTop = here;   // a tab gone back to, the screen as it was
@@ -5024,6 +5522,7 @@ function showPdf(pane, path) {
   const open = el('a', '', 'open in new tab');
   open.target = '_blank';
   open.rel = 'noopener';
+  open.onclick = (e) => openOut(open.href, path.split('/').pop(), e);
   v.bar.style.width = '0%';
   box.append(bar);
   v.body.replaceChildren(box);
@@ -5488,6 +5987,7 @@ function folderCards(pane, kids) {
     t.append(sign, label);
     t.fill = async () => { const pic = await folderThumb(kid.path); if (pic && t.isConnected) sign.replaceWith(pic); };
     coverSeen.observe(t);
+    if (!locked && keepableIn(kid.path).length) t.append(cardKeep(kid.path));
     const songs = locked ? [] : docs.filter((d) => isAudio(d.path) && d.path.startsWith(kid.path + '/') && playable(d.path)).map((d) => d.path);
     if (songs.length) {
       const play = el('button', 'ic playB');
@@ -5589,17 +6089,22 @@ function showGallery(pane, path) {
     article.append(acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox') addLockTop(article, folder);
+  if (folder && kind !== 'inbox') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
-// The inbox's page: everything in it, at any depth and of any kind, as one run of cards, the latest changed first
-// (what is still waiting to be sent before all). A picture or a video shows itself, a book or a PDF its cover, and
+// The inbox's page: everything in it, at any depth and of any kind, and whatever else reached the hub in the last two
+// weeks, from any device (uploaded, or changed on the hub's own disk), as one run of cards, the latest first (what is
+// still waiting to be sent before all; at most 150). A picture or a video shows itself, a book or a PDF its cover, and
 // anything else the sign of its kind. Pressing a card opens it; a sound file plays.
+const LATELY = 14 * 86400;   // seconds: what changed on the hub since then is new
 function inboxBody(article, pane, folder) {
   const when = (d) => (d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
-  const items = asItems(docs.filter((d) => d.path.startsWith(folder + '/') && !isFront(d.path) && inView(d))).sort((a, b) => when(b) - when(a));
-  if (!items.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files” arrives here.')); return; }
+  const since = Date.now() / 1000 - LATELY;
+  const items = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
+    .sort((a, b) => when(b) - when(a)).slice(0, 150);
+  article.append(el('p', 'sub', 'What is in the inbox, and whatever reached the hub in the last two weeks, from any device: the latest first.'));
+  if (!items.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
   const wide = sizeSlider(), grid = el('div', 'thumbs');
   grid.style.setProperty('--card', cardSize() + 'px');
   for (const d of items) {
@@ -5862,7 +6367,7 @@ function onDocClick(e, pane) {
   const resolved = resolve(state.panes[pane].active, file);
   const target = docOf(resolved);
   e.preventDefault();
-  if (!target) { if (!hub.url) window.open(rawUrl(resolved), '_blank', 'noopener'); return; }
+  if (!target) { if (!hub.url) openOut(rawUrl(resolved), resolved.split('/').pop()); return; }
   openDoc(resolved, { pane, hash, side: target.side || e.metaKey || e.ctrlKey || e.altKey });
 }
 
@@ -5972,7 +6477,7 @@ function renderOutline() {
       leave(state.active);
       h.scrollIntoView();
       renderTabs(state.active);
-      drawer(null);
+      away();
       if (h.dataset?.slug) history.replaceState(null, '', '?doc=' + encodeURIComponent(activeDoc()) + '#' + h.dataset.slug);
     };
     tocEl.append(a);
@@ -5987,7 +6492,7 @@ function renderOutline() {
       if (!inBook(book, d.path) || !inView(d)) continue;
       const a = el('a', 'l1' + (d === of ? ' here' : ''), pageTitle(d));
       a.href = '?doc=' + encodeURIComponent(d.path);
-      a.onclick = (e) => { e.preventDefault(); drawer(null); openDoc(d.path); };
+      a.onclick = (e) => { e.preventDefault(); away(); openDoc(d.path); };
       tocEl.append(a);
       if (d === of) for (const h of v.heads) if (h.textContent.trim() !== d.title.trim()) heading(h, 'l' + Math.min(3, Number(h.tagName[1]) + 1));
     }
@@ -6358,10 +6863,115 @@ let groups = [];
 const pick = { on: false, items: [] };
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
-const saveGroups = () => { store.set('groups:' + config.root, groups); paintFav(); renderLatest(); };
+const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); };
+// The groups are the workspace's, kept on the hub (hub.json's "groups"), so every device has the same ones; this device
+// keeps a copy, for when the hub is out of reach. A change made then is sent once it answers ("groupsDue"). The first
+// time a device meets the groups on the hub, what it had of its own is added to them, not lost ("groupsHub").
+const validGroups = (g) => (Array.isArray(g) ? g.filter((x) => x && typeof x.tag === 'string' && Array.isArray(x.items)) : null);
+function mergeGroups(a, b) {
+  const out = a.map((g) => ({ ...g, items: [...g.items] }));
+  for (const g of b) {
+    const had = out.find((x) => x.tag === g.tag);
+    if (!had) { out.push({ ...g, items: [...g.items] }); continue; }
+    for (const it of g.items) if (!had.items.some((x) => x.target === it.target)) had.items.push(it);
+    had.ts = Math.max(had.ts || 0, g.ts || 0);
+  }
+  return out;
+}
+async function sendGroups() {
+  const root = config.root;
+  store.set('groupsDue:' + root, true);
+  try {
+    const c = await api('/api/config', 'PUT', { groups });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('groupsDue:' + root, false);
+    if (Array.isArray(c.groups)) store.set('groupsHub:' + root, true);   // a server from before groups were kept there says nothing of them
+  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
+}
 function loadGroups() {
-  const g = store.get('groups:' + config.root);
-  groups = Array.isArray(g) ? g.filter((x) => x && typeof x.tag === 'string' && Array.isArray(x.items)) : [];
+  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = validGroups(config.groups);
+  if (mine && store.get('groupsDue:' + root)) { groups = mine; sendGroups(); }   // changed here while the hub was out of reach
+  else if (mine?.length && !store.get('groupsHub:' + root)) { groups = mergeGroups(theirs || [], mine); sendGroups(); }   // kept here before the hub kept them
+  else groups = theirs || mine || [];
+  store.set('groups:' + root, groups);
+  tagIdx = null;
+}
+// The settings were read again because hub.json changed (on another device, perhaps): its groups, if they differ.
+function groupsChanged() {
+  if (store.get('groupsDue:' + config.root)) return;   // this device's own change is still to be sent, and goes first
+  const theirs = validGroups(config.groups);
+  if (!theirs || JSON.stringify(theirs) === JSON.stringify(groups)) return;
+  groups = theirs;
+  store.set('groups:' + config.root, groups);
+  tagIdx = null;
+  paintFav();
+  renderLatest();
+  renderTree();
+  if (findTag) { findTag = tagQuery(finding); drawFound(); }
+  for (let i = 0; i < views.length; i++) if (docOf(state.panes[i]?.active)?.front) showDoc(i, null, true);   // a front page lists the groups
+}
+// A group's name is a tag on what is in it, and on what that holds: a document's tags are its highlights' and notes'
+// tags too, whenever they were made, before the document was put in the group or after. So are a folder's (everything
+// in it), a book's (its pages) and a heading's (what is under it). A highlight or note put in a group itself has that
+// tag as well. The group's own list shows only what was put in it; "#name" in the find box finds all of it.
+// What each group's items tag, by kind; made again when the groups change.
+let tagIdx = null;
+function tagIndex() {
+  if (tagIdx) return tagIdx;
+  const put = (map, key, tag) => (map.get(key) || map.set(key, new Set()).get(key)).add(tag);
+  const docsT = new Map(), heads = new Map(), partly = new Map(), noteIds = new Map(), dirs = [];
+  for (const g of groups) {
+    const tag = g.tag.toLowerCase();
+    for (const it of g.items) {
+      const cut = (it.target || '').indexOf('#'), hash = cut < 0 ? '' : it.target.slice(cut + 1);
+      let path;
+      try { path = decodeURIComponent(cut < 0 ? it.target || '' : it.target.slice(0, cut)); } catch { continue; }
+      if (!path) continue;
+      if (hash.startsWith('note:')) put(noteIds, hash.slice(5), tag);
+      else if (path.endsWith('/')) dirs.push([path, tag]);
+      else if (hash && !hash.includes('=')) { put(heads, path + '#' + hash, tag); put(partly, path, tag); }   // a heading ("item=", "page=": a place in the whole)
+      else put(docsT, path, tag);
+    }
+  }
+  return (tagIdx = { docs: docsT, heads, partly, noteIds, dirs });
+}
+// The tags a document carries: its own, the book it is a page of, the folders it is in. With `partly`, also those of a
+// heading in it (the document is then where something with the tag is).
+function docTags(path, partly) {
+  const ix = tagIndex(), out = new Set(ix.docs.get(path));
+  const at = path.search(/\.epub\//i);
+  if (at >= 0) for (const t of ix.docs.get(path.slice(0, at + 5)) || []) out.add(t);
+  for (const [dir, t] of ix.dirs) if (path.startsWith(dir)) out.add(t);
+  if (partly) for (const t of ix.partly.get(path) || []) out.add(t);
+  return out;
+}
+// The tags a highlight or note carries: those of what it is on (its document, and the heading it is under), and those
+// of the groups it was put in itself.
+function noteTags(n) {
+  const ix = tagIndex(), out = docTags(n.doc);
+  for (const t of ix.noteIds.get(n.id) || []) out.add(t);
+  if (n.heading) for (const t of ix.heads.get(n.doc + '#' + n.heading) || []) out.add(t);
+  return out;
+}
+const hasTag = (set, wanted) => [...wanted].some((t) => set.has(t));
+// The highlights and notes carrying a tag that can be shown: not those in a locked folder, nor on what is gone.
+const taggedNotes = (tags) => notes.filter((n) => docOf(n.doc) && !gateOf(n.doc) && hasTag(noteTags(n), tags));
+// What "#name" typed in the find box asks for, maybe with words after it: the tags it names (the group of that name,
+// or, while it is being typed, those whose names start so), and the words that narrow what carries them.
+function tagQuery(q) {
+  const m = /^#+([^\s#]*)\s*(.*)$/.exec(q);
+  if (!m) return null;
+  const name = m[1], all = groups.map((g) => g.tag.toLowerCase()), same = all.filter((t) => t === name);
+  return { name, words: m[2].trim(), tags: new Set(same.length ? same : name ? all.filter((t) => t.startsWith(name)) : []) };
+}
+// Look for what carries a tag, from a group's line.
+function findTagged(tag) {
+  findBox.value = '#' + tag;
+  findBox.dispatchEvent(new Event('input'));
+  setSideOpen(true);   // the box is in the sidebar (on a phone, a drawer)
+  if (phone.matches && !document.body.classList.contains('m-side')) drawer('side');
 }
 const pickBar = el('div'), pickCount = el('span'), pickName = el('input'), pickSave = el('button', 'main', 'save'), pickStop = el('button', '', 'cancel');
 pickBar.id = 'pickBar';
@@ -6506,6 +7116,12 @@ function appendTags(article) {
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       return row;
     }));
+    const carry = g ? taggedNotes(new Set([g.tag.toLowerCase()])).length : 0;
+    if (carry) {
+      const find = el('button', 'qlink', `${carry} ${carry === 1 ? 'highlight or note carries' : 'highlights and notes carry'} #${g.tag}`);
+      find.onclick = () => findTagged(g.tag);
+      listing.append(find);
+    }
   };
   for (const g of recentGroups()) {
     const c = el('button', '', '#' + g.tag);
@@ -6554,6 +7170,14 @@ function drawGroups(section) {
     // What can be played goes to the queue in one press.
     const plays = g.items.map((x) => { try { return x.target.includes('#') ? '' : decodeURIComponent(x.target); } catch { return ''; } }).filter((p) => p && (isAudio(p) || isVideo(p)) && docOf(p));
     const foot = el('div', 'group-foot');
+    // The highlights and notes that carry the tag are not listed here, among what was put in the group: the find box has them.
+    const carry = taggedNotes(new Set([g.tag.toLowerCase()])).length;
+    if (carry) {
+      const find = el('button', 'qlink', `${carry} ${carry === 1 ? 'highlight or note carries' : 'highlights and notes carry'} #${g.tag}`);
+      find.title = 'Find them: every highlight and note on what is in this group, and those put in it';
+      find.onclick = () => findTagged(g.tag);
+      foot.append(find);
+    }
     if (plays.length) {
       const play = el('button', 'qlink', 'add to the queue');
       play.onclick = () => { queue = [...queue, ...plays.filter((p) => !queue.includes(p))]; saveQueue(); renderPlayers(); };
@@ -7084,14 +7708,15 @@ function renderNotes(rehighlight = true) {
     flip.onclick = () => { state.notesTop = !state.notesTop; applyLayout(); renderNotes(false); save(); };
     notesEl.append(flip);
   }
-  notesEl.append(renderTypes(), el('h4', '', 'Highlights and notes on this document'));
+  const head = el('h4', '', 'Highlights and notes on this document');
+  notesEl.append(renderTypes(), head);
   if (mine.length) {
     const out = el('select', 'exportNotes');
     out.title = 'Save the highlights and notes of this document, oldest first, with the colour legend on top';
     out.setAttribute('aria-label', 'Export the highlights and notes');
     for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)']]) out.append(new Option(t, v));
     out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(mine, f); };
-    notesEl.append(out);
+    head.append(out);   // on the heading's line, at its end, however wide the panel is
   }
   if (!mine.length) notesEl.append(el('p', 'empty', 'None yet. Select text to highlight it, or type below.'));
   // Replies are shown under the note they answer, in its thread, oldest first; a reply to a reply goes in the same
@@ -7111,7 +7736,7 @@ function renderNotes(rehighlight = true) {
         const q = el('div', 'quote', n.quote.length > 160 ? n.quote.slice(0, 160) + '…' : n.quote);
         if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
         q.onclick = () => {
-          drawer(null);
+          away();
           seekNote(n);
           selectHighlight(n.id);
         };
@@ -7485,6 +8110,7 @@ async function applyChanges() {
   const others = files.filter((f) => !f.endsWith('notes.json'));
   if (!others.length) return;
   if (others.some((f) => f === 'hub.json' || f === config.front || f === 'FRONTPAGE.md')) await loadConfig();
+  if (others.includes('hub.json')) groupsChanged();
   await loadDocs();
   if (editing) return;
   if (others.includes('hub.json')) return locksChanged();   // settings changed elsewhere, locks among them: redraw whatever they now hide or show

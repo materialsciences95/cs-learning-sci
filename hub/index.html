@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<!-- viewport-fit=cover: on a phone on its side, the page reaches past the camera's cut-out, and pads itself by the side insets
+     (see "a phone on its side"). The bottom inset (the home bar) is never kept free: the note box runs to the foot of the screen, as it did. -->
 <title>Art-servr</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -196,6 +198,7 @@
   #sideTools button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   #side { display: flex; flex-direction: column; min-height: 0; padding: 14px 0 0 14px; font: 14px/1.4 var(--head); border-right: 1px solid var(--rule); }
   #sideHead { display: flex; align-items: center; gap: 2px; margin: 0 8px 8px 0; }
+  .dClose { display: none; }   /* a drawer's own close: on a phone only */
   /* the reader's name and a house: together, the way back to the front page (the name is changed there, by editing the front page) */
   #hubHome { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 700; margin: 0 4px 0 -4px; padding: 2px 4px; cursor: pointer; }
   #hubHome span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -264,6 +267,11 @@
   /* the pin at the end of a folder's line, and the pinned folders over the kinds */
   #tree summary .pin { float: right; width: 18px; height: 18px; padding: 2px; margin-left: 4px; border: 0; background: none; color: var(--muted); opacity: 0; }
   #tree summary .pin svg { display: block; width: 100%; height: 100%; }
+  /* a folder's keep mark: ○ on the server only, ◐ partly on this device, ● all of it (see folderKeep) */
+  #tree summary .st { float: right; margin-left: 4px; padding: 0 2px; border: 0; background: none; color: var(--muted); font-size: 11px; line-height: 18px; }
+  #tree summary .st.kept, #tree summary .st.part { color: #3f8f4f; }
+  #tree summary .st.ask { color: var(--accent); font-weight: 700; }
+  #tree summary .st:disabled { opacity: .5; }
   #tree summary:hover .pin, #tree summary .pin:focus-visible, #tree summary .pin[aria-pressed="true"] { opacity: 1; }
   #tree summary .pin[aria-pressed="true"] { color: var(--accent); }
   @media (pointer: coarse) { #tree summary .pin { opacity: .45; } }
@@ -499,7 +507,7 @@
   .qlink { display: block; border: 0; padding: 0; margin: 6px 0; color: var(--accent); text-decoration: underline; }
   .pl-row .ic { width: 34px; height: 34px; padding: 7px; border: 1px solid var(--rule); color: inherit; }
   /* the sidebar's footer, below the outline and outside its scrolling: the name, then one line of icons with the time at its end */
-  #mini { flex: none; margin-left: -14px; padding: 6px 10px calc(6px + env(safe-area-inset-bottom)) 14px; border-top: 1px solid var(--rule); background: var(--shade); font-size: 12px; }
+  #mini { flex: none; margin-left: -14px; padding: 6px 10px 6px 14px; border-top: 1px solid var(--rule); background: var(--shade); font-size: 12px; }
   #mini .pl-row { flex-wrap: nowrap; gap: 1px; margin: 0; }
   #mini .pl-row .ic { width: 22px; height: 22px; padding: 4px; border: 0; margin: 0; }
   /* the queue in the sidebar: three rows deep, the rest by scrolling */
@@ -590,7 +598,7 @@
   .stagewrap .step.next { right: 8px; }
   .stagewrap .step:disabled { display: none; }
   .viewbar small { flex: none; color: var(--muted); white-space: nowrap; }
-  .reel { flex: none; display: flex; gap: 6px; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); overflow-x: auto; }
+  .reel { flex: none; display: flex; gap: 6px; padding: 6px 12px; border-top: 1px solid var(--rule); overflow-x: auto; }
   .reel .thumb { flex: none; width: 56px; margin: 0; cursor: pointer; opacity: .75; }
   .reel .thumb:first-child { margin-left: auto; }   /* in the middle while it fits; from the left edge, all of it in reach, once it has to scroll */
   .reel .thumb:last-child { margin-right: auto; }
@@ -643,7 +651,7 @@
      the text. Pressing it opens the notes at them. */
   .md [data-notes] { position: relative; }
   .md [data-notes]::after { content: attr(data-notes); position: absolute; top: .15em; right: -2.4em; min-width: 1.5em; padding: 0 .35em; border-radius: .75em; background: color-mix(in srgb, var(--accent) 14%, var(--paper)); color: var(--accent); font: 600 12px/1.6 var(--head); font-style: normal; text-align: center; cursor: pointer; }
-  @media (max-width: 760px) { .md [data-notes]::after { right: -1.3em; min-width: 1.3em; padding: 0 .25em; font-size: 11px; } }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .md [data-notes]::after { right: -1.3em; min-width: 1.3em; padding: 0 .25em; font-size: 11px; } }
   .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
   .md td, .md th { border: 1px solid var(--rule); padding: 6px 10px; vertical-align: top; }
   .md img { max-width: 100%; }
@@ -719,6 +727,31 @@
   .md .crumbs button:hover { text-decoration: underline; }
   /* "lock now" under the title of an open locked folder's page */
   .md .lockTop { margin: -6px 0 10px; }
+  /* "On this device": a folder of what is kept here, a line that opens out to the things in it (see showKept) */
+  #gate details.keptFolder { margin: 0 0 4px; border-top: 1px solid var(--rule); }
+  #gate details.keptFolder > summary { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; cursor: pointer; }
+  #gate details.keptFolder > summary span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #gate details.keptFolder > summary button { flex: none; }
+  #gate details.keptFolder > .dev { padding-left: 14px; }
+  #gate h5 button.link { font-weight: 400; text-transform: none; letter-spacing: 0; }
+  /* "choose with the other chooser", after the folder picker came back with nothing (see offerOtherChooser) */
+  .otherChooser { position: fixed; z-index: 40; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 8px 12px; border: 1px solid var(--rule); background: var(--paper); box-shadow: 0 6px 20px rgba(0, 0, 0, .15); font: 13px var(--head); }
+  .otherChooser button { padding: 4px 10px; font-size: 13px; }
+  /* a file opened by itself in the installed app: over the reader, under a bar with the way back (see openOut) */
+  .outView { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--paper); }
+  .outBar { flex: none; display: flex; align-items: center; gap: 10px; padding: calc(6px + env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left)); border-bottom: 1px solid var(--rule); background: var(--shade); font: 14px var(--head); }
+  .outBar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .outBar button { padding: 8px 12px; font-size: 14px; }
+  .outBar .outBack { font-weight: 600; color: var(--accent); }
+  .outView iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+  /* how much of a folder (or of the workspace) is on this device, and the button to keep the rest (see addKeepTop) */
+  .md .keepTop { margin: -6px 0 12px; font: 13px var(--head); color: var(--muted); }
+  .md .keepTop.kept { color: #3f8f4f; }
+  .md .keepTop button { padding: 2px 10px; font: 12px var(--head); color: var(--accent); }
+  .md .keepTop button.ask { font-weight: 700; }
+  .thumb .keepF { left: 4px; right: auto; color: var(--muted); }
+  .thumb .keepF.kept, .thumb .keepF.part { color: #3f8f4f; }
+  .thumb .keepF.ask { color: var(--accent); font-weight: 700; }
   .md .lockTop button { padding: 2px 10px; font: 12px var(--head); color: var(--accent); }
   /* on a card with sound in it: play all of it from here */
   .thumb .playB { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; padding: 6px; border-radius: 50%; background: color-mix(in srgb, var(--paper) 88%, transparent); color: var(--ink); }
@@ -850,7 +883,8 @@
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
   .note .quote { font-family: var(--body); font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; }
   .note .text { font-family: var(--body); font-size: 15px; white-space: pre-wrap; }
-  #notes .exportNotes { float: right; margin-top: -26px; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; cursor: pointer; }
+  #notes h4:has(.exportNotes) { display: flex; align-items: baseline; gap: 10px; }
+  #notes .exportNotes { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
   .note .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
   .note .meta button { border: 0; padding: 0; margin-left: 8px; color: var(--accent); font-size: 12px; }
   .note .reply { background: var(--reply); padding: 8px 10px; margin-top: 8px; font-family: var(--body); font-size: 15px; }
@@ -912,8 +946,9 @@
   /* A PDF page's text for a screen reader: there for it, out of sight, and not in the way of selecting on the page. */
   .pdftext { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre-wrap; pointer-events: none; user-select: none; }
 
-  /* ---- phone: one column; files and notes become slide-over drawers ---- */
-  @media (max-width: 760px) {
+  /* ---- phone: one column; files and notes become slide-over drawers. A phone turned on its side is still a phone
+     (a touch screen under 500px tall), though it is wider than the 760px that otherwise says so. ---- */
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     #app { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto minmax(0, 1fr); }
     #mobileBar { display: flex; grid-row: 1; align-items: center; gap: 8px; padding: 6px 8px; background: var(--shade); border-bottom: 1px solid var(--rule); font: 14px var(--head); }
     #mobileBar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
@@ -942,6 +977,11 @@
     #right.no-notes #notes { display: block; flex: 1 1 0; }
     body.m-side #backdrop, body.m-right #backdrop { display: block; position: fixed; inset: 0; z-index: 7; background: rgba(0, 0, 0, .4); }
     #sideEdge, #sideToggle, #notesToggle, #rightGrip, .tabs > button:not(.keep), .file .sideBtn { display: none !important; }
+    /* each drawer's own close, at its top (see drawer); the bar's button for a drawer that is out shows pressed */
+    .dClose { display: block; flex: none; width: 38px; height: 38px; padding: 0; border: 0; background: none; color: var(--ink); font-size: 26px; line-height: 1; }
+    #sideHead .dClose { margin-left: auto; }
+    #rightClose { position: sticky; top: 0; z-index: 3; align-self: flex-start; margin: 4px 0 0 4px; }
+    #mobileBar button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
     .file .plus { visibility: visible; font-size: 22px; line-height: 1; padding: 0 10px; }
     #tree summary .plus { opacity: 1; font-size: 22px; line-height: 1; padding: 0 10px; }
     .tag { padding: 4px 10px; border-radius: 15px; font-size: 13px; }
@@ -1008,11 +1048,35 @@
     body.lightbox.immersive .viewbar .immOnly { display: inline-block; }
 
     /* the note box lies along the foot of the screen, edge to edge, over the page */
-    #composer { left: 0; bottom: 0; width: 100%; transform: translateY(calc(-1 * var(--kb, 0px))); border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
+    #composer { left: 0; bottom: 0; width: 100%; transform: translateY(calc(-1 * var(--kb, 0px))); border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 10px 8px; }   /* to the screen's foot: no room is kept for the home bar (see the viewport's viewport-fit) */
     #input { height: 46px; padding: 8px 18px; border-radius: 0 0 40px 40px; }   /* the lower corners follow the phone's own, which are far rounder than a window's */
     #flyout { gap: 12px; padding: 9px 12px; }
     #flyout .sw { width: 28px; height: 28px; }
     #flyout button:not(.sw) { font-size: 15px; padding: 4px; }
+  }
+
+  /* ---- a phone on its side: little height, much width. The bars take as little of the height as they can; the file
+     list and the notes open beside the page, not over it, so what is being read stays in view and both can be used at
+     once; and the page reaches the screen's edges, kept clear only of the camera's cut-out and the rounded corners
+     (the safe-area insets, there since viewport-fit=cover). ---- */
+  @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+    #mobileBar { padding: 2px max(8px, env(safe-area-inset-right)) 2px max(8px, env(safe-area-inset-left)); }
+    #mobileBar button { padding: 4px 10px; }
+    #mobileBar #mTools { padding: 4px; }
+    .tabs { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+    .tab { padding: 5px 8px 4px 12px; }
+    .scroller { padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+    .md { max-width: 46em; padding-top: 4px; }
+    #composer { padding: 2px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left)); }
+    #grip { height: 10px; margin: -2px auto 0; }
+    #ctxRow { margin-bottom: 2px; }
+    #input { height: 38px; padding: 6px 14px; border-radius: 0 0 22px 22px; }
+    /* the drawers, beside the page: no shade over it, and it makes room for them */
+    #side { width: min(38vw, 320px); padding-left: max(14px, env(safe-area-inset-left)); box-shadow: none; border-right: 1px solid var(--rule); }
+    #right { width: min(42vw, 380px) !important; padding-right: env(safe-area-inset-right); box-shadow: none; }
+    body.m-side #backdrop, body.m-right #backdrop { display: none !important; }
+    body.m-side #work, body.m-side #mobileBar { margin-left: min(38vw, 320px); }
+    body.m-right #work, body.m-right #mobileBar { margin-right: min(42vw, 380px); }   /* the note box is inside #work, and moves with it */
   }
 
   /* ---- Soft edges (settings: "soft edges"). The same colours, in any theme, with rounded corners and controls that
@@ -1102,7 +1166,7 @@
   /* lines between rows: still there, barely */
   :root[data-edges="soft"] :is(.note, .hit, .track, .listing .item, #gate .dev, .label, #tree .sect, .editFront, .linksAsk .fly, .linkcard.super iframe) { border-top-color: var(--faint); }
   :root[data-edges="soft"] #toc a { border-left-color: var(--faint); }
-  @media (max-width: 760px) {
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     /* the top bar's seam has no stitches: the tab bar's, just under it, are the ones into the page */
     :root[data-edges="soft"] #mobileBar { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px); }
     :root[data-edges="soft"] #mobileBar button { border-radius: 10px; }

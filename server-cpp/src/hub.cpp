@@ -275,10 +275,16 @@ static string join(const Strings &parts) {
   return out;
 }
 
-static const Strings CODE_EXT = {".c", ".h", ".cpp", ".hpp", ".cc", ".py", ".js", ".ts", ".rs", ".go", ".java", ".sh"};
+// Source files, listed and read as text (shown as code). Lower case: an extension is matched as written.
+static const Strings CODE_EXT = {".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".hh", ".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+                                 ".rs", ".go", ".java", ".kt", ".kts", ".swift", ".m", ".mm", ".rb", ".php", ".cs", ".fs", ".scala", ".lua",
+                                 ".sh", ".bash", ".zsh", ".fish", ".ps1", ".bat", ".sql", ".r", ".pl", ".hs", ".ml", ".mli", ".ex", ".exs",
+                                 ".erl", ".clj", ".cljs", ".dart", ".zig", ".nim", ".jl", ".vue", ".svelte", ".astro", ".css", ".scss",
+                                 ".sass", ".less", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".cmake", ".gradle", ".proto", ".graphql",
+                                 ".tf", ".nix", ".dockerfile", ".asm", ".s", ".v", ".sv", ".vhd", ".glsl", ".wgsl", ".cu"};
 static bool is_html(const string &name) { return ends_with(name, ".html") || ends_with(name, ".htm") || ends_with(name, ".xhtml"); }
 static bool readable(const string &name) {
-  return ends_with(name, ".md") || is_html(name) || name == "Makefile" ||
+  return ends_with(name, ".md") || is_html(name) || name == "Makefile" || name == "Dockerfile" || name == "CMakeLists.txt" ||
          std::find(CODE_EXT.begin(), CODE_EXT.end(), ext_of(name)) != CODE_EXT.end();
 }
 // Pictures, video, sound and PDFs are listed too; the reader shows them in a viewer.
@@ -730,7 +736,7 @@ static bool listed(bool is_dir, const string &name, const string &r, const strin
   if (is_dir) return name != "node_modules" && name != "notes" && abs != WWW;
   return readable(name) || is_media(name) || lower(ext_of(name)) == ".epub" || is_link_file(name);
 }
-// One document of the list. `changed`, in seconds, is left out when negative (a book's page has none of its own).
+// One document of the list. `changed`, in seconds, is left out when negative (a book's pages carry the book file's).
 static void put_doc(Listing &ls, const string &path, const string &group, string title, bool side, bool front, bool links, int64_t changed, const string &book_title) {
   // A file saved under a shorter name, or a page of such a book, says the path it was given ("asked"), and goes by the
   // name it was given where it would have gone by its file's name.
@@ -759,8 +765,9 @@ static void put_doc(Listing &ls, const string &path, const string &group, string
   if (!asked.empty()) { o.put(",\"asked\":"); o.str(asked); }
   o.put("}");
 }
-// The pages of a book, as documents, in reading order.
-static void list_book(const string &abs, const string &rel, Listing &ls) {
+// The pages of a book, as documents, in reading order. Each says when the book's file last changed (`time`): a book
+// added or replaced is new as a whole.
+static void list_book(const string &abs, const string &rel, Listing &ls, int64_t time) {
   epub::Book book;
   {
     std::vector<zip::Entry> entries;
@@ -771,14 +778,14 @@ static void list_book(const string &abs, const string &rel, Listing &ls) {
     Strings parts;
     const string path = rel + "/" + c.path;
     if (!is_html(c.path) || !clean_parts(path, parts, true) || join(parts) != path) continue;   // not a page, or not a path the reader could ask for
-    put_doc(ls, path, rel, c.title, side, false, false, -1, book.title);
+    put_doc(ls, path, rel, c.title, side, false, false, time, book.title);
   }
 }
 static void list_entry(const string &dir, const string &rel, const string &name, bool is_dir, int64_t time, uint64_t size, Listing &ls) {
   string r = rel.empty() ? name : rel + "/" + name, abs = dir + "/" + name;
   if (is_dir) { walk(abs, r, ls); return; }
   const bool doc = readable(name) || is_media(name);
-  if (!doc && lower(ext_of(name)) == ".epub") { list_book(abs, r, ls); return; }
+  if (!doc && lower(ext_of(name)) == ".epub") { list_book(abs, r, ls, time); return; }
   // What needs the start of the file read (a title; whether it holds web addresses) comes from the last list
   // when the file is unchanged.
   string title = name;
@@ -2514,6 +2521,59 @@ static http::Response answer(http::Request &req) {
       }
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "look");
       cJSON_AddItemToObject(file.p, "look", clean);
+    }
+    // Which folders are codebases, as chosen when each was added: the library lists them under "Code". Folder paths of
+    // the workspace, each once, up to 500. The whole list is replaced.
+    const cJSON *code = cJSON_GetObjectItemCaseSensitive(body.p, "code");
+    if (cJSON_IsArray(code)) {
+      cJSON *clean = cJSON_CreateArray();
+      std::set<string> seen;
+      const cJSON *c;
+      cJSON_ArrayForEach(c, code) {
+        Strings parts;
+        if (seen.size() >= 500 || !cJSON_IsString(c) || !clean_parts(c->valuestring, parts, true) || parts.empty()) continue;
+        if (seen.insert(join(parts)).second) cJSON_AddItemToArray(clean, cJSON_CreateString(join(parts).c_str()));
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "code");
+      cJSON_AddItemToObject(file.p, "code", clean);
+    }
+    // The groups ("#name"), kept here so that every device has the same ones: each a name, when it was last added to,
+    // and its items, each what it is called and the address of what it is (a file, a heading, a note, a folder). Text
+    // only, with no control characters: names up to 60 bytes, labels 200, addresses 1000; up to 200 groups of up to
+    // 2000 items. The whole list is replaced.
+    const cJSON *groups = cJSON_GetObjectItemCaseSensitive(body.p, "groups");
+    if (cJSON_IsArray(groups)) {
+      auto shown = [](const cJSON *v, size_t most) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= most && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
+      };
+      cJSON *clean = cJSON_CreateArray();
+      int kept = 0;
+      const cJSON *grp;
+      cJSON_ArrayForEach(grp, groups) {
+        const cJSON *tag = cJSON_GetObjectItemCaseSensitive(grp, "tag"), *items = cJSON_GetObjectItemCaseSensitive(grp, "items"), *ts = cJSON_GetObjectItemCaseSensitive(grp, "ts");
+        if (kept >= 200 || !shown(tag, 60) || !cJSON_IsArray(items)) continue;
+        cJSON *o = cJSON_CreateObject(), *list = cJSON_CreateArray();
+        cJSON_AddStringToObject(o, "tag", tag->valuestring);
+        if (cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
+        int n = 0;
+        const cJSON *it;
+        cJSON_ArrayForEach(it, items) {
+          const cJSON *label = cJSON_GetObjectItemCaseSensitive(it, "label"), *target = cJSON_GetObjectItemCaseSensitive(it, "target");
+          if (n >= 2000 || !shown(target, 1000)) continue;
+          cJSON *x = cJSON_CreateObject();
+          cJSON_AddStringToObject(x, "label", shown(label, 200) ? label->valuestring : "");
+          cJSON_AddStringToObject(x, "target", target->valuestring);
+          cJSON_AddItemToArray(list, x);
+          n++;
+        }
+        cJSON_AddItemToObject(o, "items", list);
+        cJSON_AddItemToArray(clean, o);
+        kept++;
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "groups");
+      cJSON_AddItemToObject(file.p, "groups", clean);
     }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();

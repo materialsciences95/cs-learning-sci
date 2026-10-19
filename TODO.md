@@ -13,6 +13,30 @@
 - [ ] Linux / Raspberry Pi: name the machine `learner-servr`, or write an avahi half for `sys::announce`
 - [ ] The same state folder on two computers (one authority, one list of paired devices), so the name is the hub whichever computer runs it: `issuer-key.pem` would then be on both; a line in `CERTIFICATES.md` and `REVIEW.md` when done
 
+## The reader on a phone, tags, keeping, adding folders (19 October 2026, branch `tags-and-folder-keep`)
+
+- [x] Tags: a document's groups are its highlights' and notes' tags too (and a folder's, a book's, a heading's), whenever made; "#name" in the find box finds them all, words after it narrow it; the group's own list keeps only what was put in it, with a line that runs that search
+- [x] Groups kept on the hub (`hub.json`), the same on every device; a device's own groups merged in the first time; changes made offline sent later
+- [x] Keep a whole folder on this device: ○ ◐ ● on its line, a line under every folder page's title (and the workspace's), a button on each folder card
+- [x] One list of what is on this device: by workspace and folder, sizes, remove a folder or one thing, a book as one line; "ask it to keep them" (persistent storage)
+- [x] Adding a folder: one kind of file only, or the top only; a codebase (detected, the choice the user's) without what .gitignore lists, dependencies, caches, build output, lock files and compiled files; listed under Code. The other chooser offered when the browser's picker refuses a folder ("system files")
+- [x] Search: what was read or changed lately first; a book's notes named by book and chapter. The inbox: whatever reached the hub in the last two weeks, from any device
+- [x] Phone: on its side, one column with the drawers beside the page, slimmer bars, the notch's insets kept clear; × in each drawer, files and notes in the lightbox's bar, edge swipes; PDF pinch zoom; wide web pages fitted and pinch-zoomed; a file opened by itself in the installed app gets a way back
+- [ ] On the iPhone (not testable here: Playwright's WebKit does not run on this Mac): the landscape layout and drawers, the panels' controls, PDF pinch, scrolling on to a book's next page (now judged by what is in sight), the back bar and share sheet, and that portrait has no band at the foot
+- [ ] Windows: build and try the name announcement (above)
+
+Left at the end of 19 October:
+
+- [ ] Restart the hub to run the server's part of the above: some sixty more source-file types listed, `code` and `groups` kept in `hub.json`, a book's pages carrying the book file's time (until then the page saves groups and codebases on this device only, and new books do not count as new in the inbox)
+- [ ] Record the new authority (`25:94:29:E8:…`, made 19 October) in the table at the end of `CERTIFICATES.md`, and the iPhone once it is confirmed to have installed it
+- [ ] The notes panel that did not open on the iPhone, and the file list that did not close on its side: not reproduced here (no WebKit on this Mac); more ways to open and close were added, the cause is not known. Same for "scroll through books" not turning the page: now judged by the page's end being in sight, untried on the iPhone
+- [ ] Decide whether the starter material's line in the file list and the library, "cs-learning", is renamed (it names the starter lessons, not the reader)
+- [ ] EPUB noise: the list of what is on this device, search and the inbox treat a book as one thing; the rest of the reader's lists have not been gone through for chapter files or a book's pictures named one by one
+- [ ] Search: the server stops at 60 lines, found in folder order, and only those are put in order of what was read or changed lately; the server could search the newest files first (within a memory budget)
+- [ ] `make memory` (Linux) has not been run since the ESP32 profiles were removed
+- [ ] Three compiler warnings from before (`-Wsign-conversion`, a `for (unsigned char c : string)` in `anchor.hpp`, `zip.hpp` and `hub.cpp`)
+- [ ] Housekeeping: `server-cpp/build/` holds about 180 MB of scratch from this day (test workspaces, Playwright's Chromium); two stashes of PlatformIO's settings files from the board; the local branch `learner-servr-local` (merged); the untracked `server-cpp/store` (the board's store program)
+
 ## Certificate security audit (11 October)
 
 - [x] Audit the issuing code and disposable legacy/current chains; C01–C08 in `server-cpp/CERTIFICATE-AUDIT.md` (moved from the board's folder)
