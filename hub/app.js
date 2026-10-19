@@ -5708,12 +5708,12 @@ const shapeCard = (m) => { const w = m.naturalWidth || m.videoWidth, h = m.natur
 function showLinks(pane, path, at) {
   const v = views[pane], box = el('div', 'viewer lb'), bar = el('div', 'viewbar');
   // The file itself, to keep elsewhere: a download in a browser; in the installed app, shown over the reader with the share sheet (see openOut).
-  const save = el('a', '', 'save the file'), name = path.split('/').pop();
-  save.href = rawUrl(path);
-  save.download = name;
-  save.title = 'Save this file of links to the device';
-  save.onclick = (e) => openOut(save.href, name, e);
-  bar.append(el('span', '', name), save, ...lightboxBtns(pane));
+  const saveFile = el('a', '', 'save the file'), name = path.split('/').pop();   // not "save": that is the reader's own, which keeps its state
+  saveFile.href = rawUrl(path);
+  saveFile.download = name;
+  saveFile.title = 'Save this file of links to the device';
+  saveFile.onclick = (e) => openOut(saveFile.href, name, e);
+  bar.append(el('span', '', name), saveFile, ...lightboxBtns(pane));
   box.append(bar);
   v.bar.style.width = '0%';
   v.body.replaceChildren(box);
