@@ -8,7 +8,7 @@
 #                                 after reading the differences and meaning them
 #   HUBD=build/hubd-own ./test/contract.sh   test another copy of the server
 #                                 than ./hubd ("make test-own" builds and tests that one)
-#   HUBD_ARGS="--profile esp32" ./test/contract.sh   the same server with a board's limits; the answers
+#   HUBD_ARGS="--profile small" ./test/contract.sh   the same server with a Raspberry Pi's limits; the answers
 #                                 that should differ are the device's own (/api/device, the storage quota)
 set -u
 cd "$(dirname "$0")/.."
@@ -178,7 +178,7 @@ run() { # run <port> <root> <log>: the request script
   req "vendor marked"         status-only "$B/vendor/marked.js"
   req "vendor highlight"      status-only "$B/vendor/highlight.js"
   echo "## vendor pdf, and its worker"; for f in pdf.mjs pdf.worker.mjs; do curl -s -o /dev/null -D - "$B/vendor/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
-  echo "## vendor document engine: a module, its worker, its WebAssembly, and what is not served"; for f in index.js worker.js recolor-worker.js ui.css wasm/marginalia_wasm_bg.wasm wasm-ocr/marginalia_wasm.js ../package.json Index.js .js ocr-worker.js node.js direct.js; do curl -s -o /dev/null --path-as-is -D - "$B/vendor/marginalia/$f" | tr -d '' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
+  echo "## vendor document engine: a module, its worker, its WebAssembly, and what is not served"; for f in index.js worker.js recolor-worker.js ui.css wasm/marginalia_wasm_bg.wasm wasm-ocr/marginalia_wasm.js ../package.json Index.js .js ocr-worker.js node.js direct.js; do curl -s -o /dev/null --path-as-is -D - "$B/vendor/marginalia/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
   echo "## the engine worker of the reader itself, and the policy it runs under"; curl -s -o /dev/null -D - "$B/js/engine-worker.js" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
   req "sha256 of a file"      body "$B/api/sha256?path=a/1-doc.md"
   req "sha256 again, kept"    body "$B/api/sha256?path=a/1-doc.md"

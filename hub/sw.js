@@ -19,8 +19,8 @@ const ENGINE = ['index', 'client', 'worker', 'wasm/marginalia_wasm', 'selection'
 const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs', ...ENGINE, '/js/engine-worker.js'];
 const WAIT = 8000;   // how long the check behind a served file may take
 
-// One transfer at a time: a board also needs sockets, internal RAM and airtime
-// for audio. PDF/engine files are cached when used, rather than all at install.
+// One transfer at a time, so installing does not crowd out the page's own requests.
+// PDF/engine files are cached when used, rather than all at install.
 self.addEventListener('install', (e) => e.waitUntil((async () => {
   const cache = await caches.open(CACHE);
   for (const key of SHELL) {
@@ -73,8 +73,8 @@ async function refreshOne(cache, key, held) {
     if (!r.ok) return r;
     await cache.put(key, r.clone());
     const was = held && held.headers.get('etag'), now = r.headers.get('etag');
-    // Tags describe a representation (gzip/plain, timestamps), not firmware.
-    // Fetch decodes gzip: compare actual bytes before claiming a page update.
+    // A tag changes with a file's time even when its bytes do not: compare the
+    // bytes before claiming a page update.
     if (held && was && now && was !== now) {
       const before = new Uint8Array(await held.arrayBuffer()), after = new Uint8Array(await r.clone().arrayBuffer());
       if (held.headers.get('content-security-policy') !== r.headers.get('content-security-policy') ||

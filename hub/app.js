@@ -389,7 +389,7 @@ $('sideToggle').onclick = () => { setSideOpen(!state.sideOpen); save(); if (stat
 function setSettingsOpen(open) {
   $('settings').hidden = !open;
   $('settingsBtn').setAttribute('aria-expanded', open);
-  if (open) { storageAt = 0; renderPrivacy(); loadUploadLimit(); }
+  if (open) { storageAt = 0; renderPrivacy(); }
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
 $('netBrief').onclick = () => setSettingsOpen(true);
@@ -613,7 +613,7 @@ async function updateFolder(folder) {
   }))) return closeGate();
   let have;
   try { have = new Map((await api('/api/files?path=' + encodeURIComponent(folder))).map((f) => [f.asked || f.path, f])); }   // a file saved under a shorter name, by the one it was given
-  catch (e) { return done(e.offline ? 'The server is not reachable.' : `${onBoard ? 'The board' : 'The server that is running'} is older than this: ${startAgain()}, then press "update\u2026" once more.`); }
+  catch (e) { return done(e.offline ? 'The server is not reachable.' : `The server that is running is older than this: ${startAgain}, then press "update\u2026" once more.`); }
   // New: not in the copy. Changed: another size, or touched on this device after its copy was made (two seconds' grace: some disks keep time in steps).
   const send = [];
   let skipped = 0;
@@ -675,15 +675,10 @@ async function droppedFolders(data) {
   return files;
 }
 
-// The largest file the server takes in one upload. The C++ server says (its
-// /api/device: on a board, as much as the card's FAT32 holds, 4 GB); the Node
-// server has no such answer and takes 50 MB. Asked once, at start.
+// The largest file the server takes in one upload, from its /api/device (50 MB until it has said). Asked once, at start.
 let uploadLimit = 50 * 1024 * 1024;
-// Whether the server is a board (its profile says). What to do about a server older than the page differs: a
-// computer's is started again; a board is restarted, and if that changes nothing its card or firmware is the old one.
-let onBoard = false;
-let firmware = null, firmwareFor = '';
-const startAgain = () => (onBoard ? 'reboot the board (if this still shows, copy the page to its card again with "make card", or flash the newer firmware)' : 'stop it and start it again (npm start)');
+// What to do about a server older than the page.
+const startAgain = 'stop it and start it again (npm start)';
 async function loadUploadLimit() {
   const origin = hub.url;
   try {
@@ -691,10 +686,6 @@ async function loadUploadLimit() {
     const d = r.ok ? await r.json() : null;
     if (origin !== hub.url) return;
     if (d?.maxUpload > 0) uploadLimit = d.maxUpload;
-    onBoard = /^esp32/.test(d?.profile || '');
-    firmware = d?.firmwareBuildId ? d : null;
-    firmwareFor = origin;
-    renderPrivacy();
   } catch { /* the old limit stands */ }
 }
 
@@ -1149,7 +1140,7 @@ function askToPair() {
     onEnter(name, tryIt);
     if (hub.url) card.append(el('p', '', `“${hub.name}” (${hub.url}) is another hub, and this device has not been introduced to it yet.`));
     card.append(
-      el('p', '', 'This server only answers paired devices. A first-start code, when offered, appears in its terminal and on the board’s screen for 10 minutes. If none is showing, an already paired device can make one under Settings → devices…. On firmware with physical pairing support, hold the board’s BOOT button for 6 seconds to offer a fresh code.'),
+      el('p', '', 'This server only answers paired devices. A code to pair with is shown in the terminal where the hub was started, for 10 minutes, while no device is paired yet. Otherwise make one on a device that is paired already: Settings → devices…. A device stays paired as long as it opens the hub at the same address.'),
       codeWrap, nameWrap, go, msg);
     if (plain) card.append(el('p', 'say', 'This connection is not encrypted, so the code and everything after it could be read on the network.'));
     else if (at.protocol === 'https:') {
@@ -1210,7 +1201,7 @@ function renderHubs() {
 function addHub() {
   showGate('Add a hub', (card) => {
     const [nameWrap, name] = field('A name for it (for example: Desktop)'), [addrWrap, addr] = field('Its address'), say = el('p', 'say'), go = el('button', 'main', 'Add');
-    addr.placeholder = 'https://192.168.1.20:4321';
+    addr.placeholder = 'https://other-machine.local:4321';
     addr.inputMode = 'url';
     addr.autocapitalize = 'off';
     const run = async () => {
@@ -1376,12 +1367,6 @@ function renderPrivacy() {
   const line = (label, text, cls) => { const d = el('div', cls || ''); d.append(el('b', '', label + ' '), text); return d; };
   const link = (text, fn, title) => { const b = el('button', '', text); b.onclick = fn; if (title) b.title = title; return b; };
   const rows = [];
-  if (firmware && firmwareFor === hub.url) {
-    rows.push(line('Firmware', `v${firmware.firmwareVersion} · built ${firmware.firmwareBuiltAt}`));
-    const build = el('code', '', firmware.firmwareBuildId);
-    build.style.overflowWrap = 'anywhere';
-    rows.push(line('Firmware build ID', build));
-  }
   // How the page reached the server.
   const at = new URL(hub.url || location.href), here = /^(localhost|127\.|\[::1\])/.test(at.host);
   if (hub.url) rows.push(line('Viewing', `${hub.name} (${at.host})`));
@@ -2180,7 +2165,17 @@ async function lockHash(password, salt) {
 function lockForm(box, folder, done) {
   const lock = locks()[folder], fresh = !lock?.hash;
   const shared = Object.values(locks()).find((l) => l.hash), choose = fresh && !shared;   // the one password, if a folder has it already
-  if (!globalThis.crypto?.subtle) { box.append(el('p', 'say', 'Folder locks need an encrypted (HTTPS) connection, or localhost.')); return; }
+  if (!globalThis.crypto?.subtle) {
+    // The browser keeps the cryptography a lock needs for encrypted pages (and localhost).
+    const p = el('p', 'say', 'Folder locks need an encrypted connection. ');
+    if (config.address) {
+      const a = el('a', '', 'Open this hub at ' + config.address);
+      a.href = config.address + '/';
+      p.append(a, ' (the first time on this device, trust it at ', Object.assign(el('a', '', '/trust'), { href: '/trust' }), ').');
+    } else p.append('Open the reader over https://, or on the hub\'s own computer at localhost.');
+    box.append(p);
+    return;
+  }
   const [w1, p1] = field(choose ? 'New password' : 'Password', 'password'), say = el('p', 'say');
   box.append(el('p', '', choose ? 'Choose a password. It is the one password for every locked folder, and is asked for each time the reader is opened.' : fresh ? 'Locked folders share one password. Type it to lock this folder with it.' : 'This folder is locked. Type the password to see what is in it.'), w1);
   let p2 = null;
@@ -4544,7 +4539,7 @@ async function bookChapter(path) {
   const urls = [], made = new Map();
   try {
     // The page after the one being read is asked of the engine ahead of time (below), so turning to it does not wait on
-    // the hub: on the board, reading a chapter out of the book takes a round of requests. One page is held, no more.
+    // the hub: reading a chapter out of the book takes a round of requests. One page is held, no more.
     const ahead = rec.ahead?.unit === unit ? await rec.ahead.cv : null;
     rec.ahead = null;
     const cv = ahead || (await rec.engine.chapter(unit));
@@ -4699,7 +4694,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     // No PDF.js to be had: without the server, it was never kept on this device; with it, the server is one from before it had PDF.js, still running since then.
     status.textContent = pdfLib ? 'This PDF could not be drawn here' + (e?.message ? ' (' + e.message + ')' : '') + '.' + (copy ? '' : ' "open in new tab" hands it to the PDF viewer of this device.')
       : !net.online ? 'What the reader draws a PDF with is not on this device yet: open the reader once with the server in reach, and from then on a kept PDF is drawn here without it.'
-      : `${onBoard ? 'The board does not have' : 'The server that is running is older than'} the reader's PDF pages: ${startAgain()}, and the PDF is drawn here, every page.`;
+      : `The server that is running is older than the reader's PDF pages: ${startAgain}, and the PDF is drawn here, every page.`;
     return;
   }
   if (!scroller.isConnected) { forget(); doc.destroy(); return; }
@@ -7465,8 +7460,8 @@ function listen() {
   events.addEventListener('storage', invalidateStorage);
 }
 // Changes come in bursts (a folder of files uploaded, a notes file rewritten
-// twice), and every list fetched means the server looks over the whole folder;
-// on the board that takes a while. So changes are gathered for a quarter of a
+// twice), and every list fetched means the server looks over the whole folder,
+// which takes a while for a large one. So changes are gathered for a quarter of a
 // second and dealt with together, and while they keep coming (another device
 // uploading a thousand files, one at a time) the list is fetched at most once
 // every three seconds. During this page's own upload nothing is fetched: it
@@ -7527,7 +7522,7 @@ $('moved').onclick = () => { location.href = '/'; };
     if (r.ok) session = await r.json();
   } catch { /* not reachable: carry on with what is on this device */ }
   // What the start needs besides the settings: the list of files and the notes. Asked for together with them, not one
-  // after another: on a board each answer is a round trip of its own, and the page waits on all three.
+  // after another: each answer is a round trip of its own, and the page waits on all three.
   const early = { docs: api('/api/docs').catch(() => null), notes: api('/api/notes').catch(() => null) };
   try { await loadConfig(); }
   catch (e) {

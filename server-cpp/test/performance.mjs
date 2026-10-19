@@ -20,7 +20,7 @@ const exe = process.env.HUBD || path.join(build, process.platform === 'win32' ? 
 let server, log = '', passed = false;
 async function start() {
   server = spawn(exe, [ws, '--www', path.resolve(serverDir, '../hub'), '--state', state, '--workspaces', spaces,
-    '--port', String(port), '--profile', 'esp32-psram'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '--port', String(port), '--profile', 'small'], { stdio: ['ignore', 'pipe', 'pipe'] });
   server.on('error', (e) => { log += e.message; });
   server.stdout.on('data', (d) => { log += d; }); server.stderr.on('data', (d) => { log += d; });
   for (let i = 0; i < 100; i++) {

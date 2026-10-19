@@ -1,30 +1,27 @@
 # Hub — to do
 
+## One name, and an authority for it alone (19 October 2026)
+
+- [x] Every other device uses `https://learner-servr.local:4321`: the server announces the name on the home network (`sys::announce`, `platform.hpp`), so a device stays paired and keeps its installed reader when the computer's IP address changes. macOS: through Bonjour, tested with a throwaway name. Windows: `DnsServiceRegister`, written, not built or tried. Linux: prints how to name the machine so avahi announces it
+- [x] An authority made now vouches for `learner-servr.local` only: no other name, no address (all IPv4 and IPv6 excluded), TLS servers only. OpenSSL and Apple's trust evaluation accept the name and refuse 11 forgeries outside it (`test/certificates.mjs`). An existing authority is kept as it is and reported as broad
+- [x] The trust page: shorter, no board text; a device that trusts the hub goes straight on to the reader; a broad authority is flagged; the authority's file best copied by AirDrop or cable
+- [x] Folder locks over plain HTTP say where the encrypted address is
+- [ ] **Replace the Mac's authority of 3 October** before any device installs it: `cd hub && npm run cert:new-authority`, then `npm run start:network` (`CERTIFICATES.md`, top). Yours to run: it changes `~/.config/hub`
+- [ ] On the iPhone: AirDrop `~/.config/hub/ca.pem`, install and trust it (fingerprint checked against the terminal), open `https://learner-servr.local:4321`, pair once, add to Home Screen from there. Remove the reader installed from an IP address
+- [ ] Check from the iPhone that the name is found on the home Wi-Fi (only this Mac has resolved it so far)
+- [ ] Windows: build (`make` in MSYS2 UCRT64, now linking `dnsapi`) and try the announcement; `WINDOWS.md`
+- [ ] Linux / Raspberry Pi: name the machine `learner-servr`, or write an avahi half for `sys::announce`
+- [ ] The same state folder on two computers (one authority, one list of paired devices), so the name is the hub whichever computer runs it: `issuer-key.pem` would then be on both; a line in `CERTIFICATES.md` and `REVIEW.md` when done
+
 ## Certificate security audit (11 October)
 
-- [x] Audit the live S3 public chain/IP and disposable legacy/current chains; document C01–C08 in `server-cpp/esp32/CERTIFICATE-AUDIT.md`.
-- [x] Restrict newly generated CA/issuer EKU to TLS server authentication; reject entropy/flush/close failures and silent replacement of partial authority state. Correct downloaded-file fingerprint instructions and overbroad “this hub only” claims.
-- [ ] Deliberately replace the existing unrestricted-purpose issuer/root and remove the old root from every device; a firmware flash does not change existing valid certificates. Choose narrower names/addresses or a design without a local issuing CA before migration.
-- [x] Disable automatic state formatting and provide offline `PrepareState` for explicit blank-hardware provisioning; ordinary updates never write it. [ ] Hardware mount-failure/recovery verification and physical key protection; do not silently burn eFuses.
-- [x] Label Wi-Fi reason/RSSI/BSSID and use timer-based bounded reconnect backoff; move six-second BOOT detection to elapsed-time checks in the screen task, independent of maintenance delays. [ ] Flash and collect Wi-Fi reason logs; actual radio/AP cause remains unverified.
-- [x] Add a six-second physical BOOT hold to offer a new pairing code on S3; fix the reader's claim that a code is always being offered. [ ] Flash and verify the button/OLED; diagnose intermittent TLS/API failures on affected paired browsers.
+- [x] Audit the issuing code and disposable legacy/current chains; C01–C08 in `server-cpp/CERTIFICATE-AUDIT.md` (moved from the board's folder)
+- [x] Restrict newly generated CA/issuer EKU to TLS server authentication; reject entropy/flush/close failures and silent replacement of partial authority state. Correct downloaded-file fingerprint instructions
+- [x] Narrower names for new authorities (C03): the hub's one name, 19 October (above). [ ] Replace the existing authority deliberately (above)
 
-## Board stability after the first hardware logs (11 October)
+## The ESP32 board: retired 19 October 2026
 
-- [x] Correct TLS TCP EOF/reset mapping; capture native transport errors and wire counts; label pairing-state loading/session rejection without secrets; allow eight seconds for reader startup authentication. [ ] Deploy and diagnose missing browser credentials versus missing saved device records; current direct API reachability does not establish stable multi-device operation.
-
-- [x] Expose the embedded firmware ELF SHA-256, release number and build time in `/api/device` and Settings; print the matching ID after PowerShell builds. S3 compile, Windows contract and focused browser checks pass. Flash and reader copy are required before the board can display it.
-
-- [x] Add allocation size/capability/task labels, contextual TLS failures, reset reason, and separate internal/DMA/PSRAM telemetry; compile S3 firmware.
-- [x] Reduce S3 connections/event streams to 6/6, idle connections to two seconds; recheck memory after accept, and require internal memory for OTA admission.
-- [x] Serialize service-worker shell installation/background refreshes, load PDF/engine assets when used, and suppress tag-only reload notices while retaining policy-change notifications.
-- [x] Preserve FatFS probe errors and require three consecutive device failures before restarting; allocator/lock errors do not imply card removal.
-- [ ] Flash this firmware and copy the updated reader with `make card`; play audio while loading documents/PDFs and uploading, recording pool minima, largest blocks, allocation failures and boot reasons. See `server-cpp/esp32/REVIEW.md` for the run sequence.
-- [x] Add boot/workspace/generation-based `/api/docs` validators and browser reuse; scratch 500-document unchanged response falls from 51,885 bytes to zero. Aggregate note counts once per tree redraw.
-- [x] Release disconnected event streams during quiet uptime, bound stalled sends and TLS session caching, reserve admission during idle OTA installation (B02), skip small permanent S3 asset allocations and reduce transfer chunks to 4 KB. Hardware load/OTA testing remains open.
-- [x] Refresh card free-space snapshots after mutations outside the OLED task; refresh browser settings after coalesced write events and when opened, with no periodic storage polling. Isolate values by hub/workspace and display zero and two decimal places in GB.
-- [x] Add PowerShell build/card/flash/local-release orchestration (`server-cpp/esp32/tools/board.ps1`); test builds, dry-run flash and scratch reader copying. Actual flashing/publication is separate.
-- [ ] Measure DMA/internal headroom under several devices before changing PSRAM allocation thresholds, task stacks, TCP window or SPI speed. Finish durable-save recovery (B01), and measure audio and loading on hardware.
+The board (LilyGO T3 V1.6.1 and T3-S3: OLED, microSD card, signed updates) was dropped: one person, at home, uses the hub from a computer. Its firmware, its two device profiles, and the server code only it needed (the OLED status feed, update admission, FAT save recovery, pre-compressed page files, PSRAM tuning, board diagnostics in `/api/device`, `make card`) are gone from `main`. They are in git history before the commit that removed them, and on the branch `claude/esp32-store-tier` (with the store-tier plan). Its open items (flashing, memory under load, the e-ink display, the store tier) are dropped with it.
 
 ## From the review (`REVIEW.md`), in order
 
@@ -39,17 +36,17 @@ Done from the first pass:
 
 Now, in order:
 
-1. [x] The certificate authority can vouch for the hub only (name constraints; its own key is never stored) (17). [ ] Remove the old "Hub local authority" from each device that has it; flash encryption on the board; the trust page should say what the fingerprint check is for (23)
+1. [x] The certificate authority can vouch for the hub only (name constraints; its own key is never stored) (17). [ ] Remove the old "Hub local authority" from each device that has it; the trust page should say what the fingerprint check is for (23)
 2. [x] Quiet data loss: a damaged notes or settings file must not be overwritten; read the body before the list when a note is edited; check that a copy was really stored before marking it kept; do not drop a file from the outbox when its bytes are missing (19, 20, 21)
 3. [x] Loose ends from the newest features: characters allowed in a hub's address; locked folders showing through in two lists; hidden and ignored files served by path; renew the pairing cookie (25, 28, 29, 30)
 4. [x] The page's own folder must not be writable through the API (18)
 5. [x] Retire the Node server: workspaces in C++, `hub/server.js` deleted, `./start.sh` (and `npm start`) run `hubd`. [ ] A full session in a browser against `hubd` as the only server
 6. [x] A browser test suite in the repo (`hub/test/browser.mjs`, `npm run test:browser`: 14 checks; 9 October). [ ] More in it: the highlight flyout, locks, pairing with another hub, the phone layout, a PDF's highlights. [ ] Split `hub/app.js` into modules
-7. Efficiency for the board and for phones. [x] One list request per burst of changes; "not modified" answers for the page's files; a guarded watcher; the folder walked at most once per interval; looking for an absent server less and less often; headings measured once per frame; the track list no longer rebuilt on play and pause (32, 33, 24, 37, 39). [ ] Compressed files; one shared list for the watcher and the document list; notes per document; files from another hub streamed; large files kept in pieces (33, 24, 36, 34, 35)
+7. Efficiency for small machines and for phones. [x] One list request per burst of changes; "not modified" answers for the page's files; a guarded watcher; the folder walked at most once per interval; looking for an absent server less and less often; headings measured once per frame; the track list no longer rebuilt on play and pause (32, 33, 24, 37, 39). [ ] Compressed files; one shared list for the watcher and the document list; notes per document; files from another hub streamed; large files kept in pieces (33, 24, 36, 34, 35)
 8. Design and flow: [x] find (file names, text in documents, notes); [x] a document reopens where it was left; [x] wide tables as cards on a phone; [x] pressed and hover look; [x] instant start from the kept page, with "a newer version is ready"; [x] a track plays without leaving the page; [x] a switch to show only what is on the device; [x] the hub's own computer uses `http://localhost` with no certificate. [ ] The rest: the "rough edges" table in the review, starting with the note box on a phone, the contents button overlapping "edit front page", and playing a track without leaving the page
-9. [ ] Decide: devices encrypt before upload (the board only holds ciphertext), or the board encrypts the card itself
+9. [ ] Decide: devices encrypt before upload (the hub only holds ciphertext), or the hub's disk is encrypted (FileVault on the Mac)
 10. [x] Pairing from other sites only from a home network, its wrong tries counted apart (26); an undo for folder removal (31); links that lead out of the workspace refused (14); only the engine's seventeen files served (41) (9 October). [ ] Tokens for other hubs: protection is offered when one is kept, but they never expire (27)
-12. [ ] The trust step (23): [x] said plainly on the page and in the terminal, address and fingerprint printed together (9 October). [ ] A QR code with both; on the board, its screen (an e-ink panel would hold it with the power off: see "Hardware for the board" below)
+12. [ ] The trust step (23): [x] said plainly on the page and in the terminal, address and fingerprint printed together (9 October). [ ] A QR code with both
 11. [x] Data safety (9 October 2026): a page left on one workspace can no longer write into another; earlier versions of `notes.json` are kept beside it; the notes and the outbox survive a full small store
 
 Not yet checked on real devices: installing the authority on an iPhone and an Android phone, and the reader in Safari and Firefox (tested in Chrome only).
@@ -78,7 +75,7 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 
 `marginalia-engine-integration/` holds the engine's three packages and its guides. Only the npm package (WebAssembly) is used: the C library and the Python wheel are for Linux on x86-64, and the hub also has to run on Windows, macOS and a Raspberry Pi.
 
-- [x] The npm package installed in `hub/`, served by `hubd` under `/vendor/marginalia/`, kept by the service worker, copied by `make card`
+- [x] The npm package installed in `hub/`, served by `hubd` under `/vendor/marginalia/`, kept by the service worker
 - [x] PDFs: words on a page can be selected (double-press a word, drag the handles), highlighted with a type, written about, found again after a reload, pressed to open; "night" recolours paper and ink and leaves pictures alone
 - [x] A highlight on a PDF is a note with the engine's anchor in `mg`; the server stores it (contract test) and the outbox carries it like any note
 - [ ] Decide whether `marginalia-engine-integration/` (13 MB of archives) is committed. `hub/package.json` points at the `.tgz` in it, so a fresh clone needs that one file for `npm install`
@@ -91,11 +88,11 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 - [ ] Scanned PDFs: the engine's OCR, which needs two model files (about 12 MB) that are not in the package
 - [x] A PDF that is not kept on the device is read by the engine in pieces, by the same worker as books, with the file's SHA-256 from `/api/sha256` (review, 48). [ ] On another hub it is still fetched whole
 - [x] PDF.js is opened afresh past 64 MB of a file, so a long PDF read slowly no longer ends up held whole (review, 47: at most 65 MB held of a 97 MB PDF, where it was all of it); the PDF's small picture is drawn from the document already open (9 October 2026)
-- [x] PDF.js has its character maps and standard typefaces (`/vendor/pdfjs/`, kept by the service worker, copied by `make card`): Chinese, Japanese and Korean PDFs, and Symbol and ZapfDingbats, are drawn right (review, 49)
+- [x] PDF.js has its character maps and standard typefaces (`/vendor/pdfjs/`, kept by the service worker): Chinese, Japanese and Korean PDFs, and Symbol and ZapfDingbats, are drawn right (review, 49)
 - [x] Each drawn PDF page carries its text for screen readers (review, 50). [ ] The engine misses some of it (Symbol text, predefined character maps): for `grounds-cc`
 - [ ] Notes that follow a renamed file by its hash (`mg.doc`)
 - [ ] A real phone (iPhone, Android), Firefox and Safari: checked in headless Chromium only
-- [ ] The native library on the board or in a desktop app, if text is ever wanted on the server's side (find across PDFs)
+- [ ] The native library in a desktop app, if text is ever wanted on the server's side (find across PDFs)
 
 ## Annotations that link (after review steps 1 to 3)
 
@@ -163,8 +160,8 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 - [x] Remove a folder from the server from inside the reader (on its front page). [x] It is kept aside for seven days and can be put back ("removed folders…"; review, 31). [ ] Single files still cannot be removed
 - [ ] The C++ server has not been run with the page for a full session
 
-**3. HTTPS and opening with no board at all (once the ESP32 build exists)**
-- [ ] HTTPS on the board with a certificate each device trusts once
+**3. HTTPS, and opening with the server off**
+- [x] HTTPS with a certificate each device trusts once: the hub's own authority, for its one name since 19 October
 - [x] The trust step is part of the interface (`/trust`); see the review, 17 and 23, for what it should say differently
 - [x] Service worker so the reader opens from the home screen with the server off
 - [x] "Add to Home Screen": manifest, icon, theme colour. [ ] Offer installing from inside the reader
@@ -173,7 +170,7 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 - [x] Links inside an HTML page never navigate the frame: other documents open in the reader, other sites open in a new browser tab
 - [x] A page that tries to leave by script or redirect is brought back once, then stopped
 - [x] Both servers refuse changes sent from another website (Origin check)
-- [ ] Optional WireGuard tunnel on the board, so only devices holding a key can reach it and traffic is encrypted. Note: this protects the connection but does not count as HTTPS to a browser, so it does not replace step 3 for offline use
+- [ ] Optional WireGuard tunnel to the hub, so only devices holding a key can reach it and traffic is encrypted. Note: this protects the connection but does not count as HTTPS to a browser, so it does not replace step 3 for offline use
 - [x] A saved HTML page cannot load anything from the internet (the content policy on `/raw/`; not an option, always on)
 - [ ] Confirm on a real phone that an external link opens the default browser (could not be observed in the test browser)
 
@@ -282,7 +279,7 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 
 ## The C++ server (branch `c-server`, folder `server-cpp/`)
 
-Goal: serve the same `index.html` from an ESP32 with the documents on a microSD card, for one or two people. One C++ server for both desktop and board. The Node server it was modelled on is gone (3 October 2026).
+Goal: serve `index.html` and the documents from one small C++ server on a computer (macOS, Windows) or a Raspberry Pi. (It was also meant for an ESP32 board, retired on 19 October 2026.) The Node server it was modelled on is gone (3 October 2026).
 
 Done:
 - [x] API written down as the contract: `server-cpp/API.md`
@@ -290,45 +287,20 @@ Done:
 - [x] `test/contract.sh`: 144 requests, answers compared with `test/expected.txt`, recorded when both servers answered identically
 - [x] `make check` build with memory-error detection; clean on the contract test and on malformed requests
 - [x] `make test-own` (`npm run test:own`, `test:own:win`): the tests on a copy of the server built apart, `build/hubd-own`, so the hub can stay running (Windows will not replace a running `hubd.exe`). [ ] `npm test` still tests the old program without saying so when the build fails at the link. [ ] Three answers (a note with `ü` and `ï` in it) differ when the tests are started from Git Bash and not from PowerShell
-- [x] Device profiles (desktop / small / esp32) picked at start-up, with caching of the page, scripts and document list
+- [x] Device profiles (desktop / small) picked at start-up, with caching of the page, scripts and document list
 - [x] Write-up: `docs/08-server-migration/node-to-cpp-server.md`
 
 Still to do:
-- [x] Upload as its own workspace, and switching workspaces (not on the board, where the page lives inside the served folder)
+- [x] Upload as its own workspace, and switching workspaces
 - [x] Send and receive files in pieces instead of reading them whole
 - [x] HTTP Range requests, so video can be played and a large PDF fetched a piece at a time. [ ] Cache headers: everything is still sent whole each time (review, 33)
 - [x] Keep connections open between requests
-- [x] ESP-IDF project in `server-cpp/esp32/` for the LilyGO T3 V1.6.1: Wi-Fi, SD card, a state partition in the board's own flash, then the same server as on a computer (its own HTTP and TLS code, not ESP-IDF's HTTP server). It builds with ESP-IDF 5.4 (`idf.py build`: 1.37 MB with the screen, updates, mDNS and, since the merge with `marginalia-engine`, books, links and anchors, in a 1.75 MB update slot) and with PlatformIO (needs Arduino-ESP32 3.x); never run on a board. The board's own plan, review and guide: `server-cpp/esp32/TODO.md`, `REVIEW.md`, `README.md`
-- [x] A full 32 GB card on the board (branch `claude/esp32-32gb-memory-efficiency-n3dz1c`): no 3 GB quota, the card's free space is the limit (FatFS's own count); what the folder holds is measured once at start-up and then counted as the server writes, instead of walking every file for each upload and storage question; no watcher (only the server writes to the card, so it announces its own changes); the document list streamed to a file on the card, never held as a JSON tree, with folder names sorted in 32 KB (a bigger folder is read in passes); folders listed through FatFS directly (sizes come with the directory, no `stat` per file); files of 2 to 4 GB served correctly; fewer FatFS file slots and no per-file sector buffers (about 65 KB of heap back). On 20,000 files the list peaked at 180 KB of heap, against 26 to 35 MB before (review, 24 and 32)
-- [ ] Flash it: card prepared with `make card CARD=/Volumes/…`, Wi-Fi name and password in `HUB_WIFI_SSID` / `HUB_WIFI_PASSWORD`, then `pio run -d server-cpp/esp32 -t upload` and `pio device monitor`
-- [ ] Measure free memory with 1 to 4 HTTPS connections open; lower the connection limit if needed. `GET /api/device` on the board reports free memory, the least since start-up and the largest block
-- [ ] Titles survive a rebuild of the list: after any change the board reads the start of every markdown and HTML file again (fine for hundreds, slow for thousands on SPI)
-- [ ] Upload limit on the board: 4 MB, though uploads go to the card in pieces and memory is not what limits them; time and the 4 connection places are
-- [ ] Show the address, the certificate fingerprint and the pairing code on the board's screen (they go to the serial monitor for now)
-- [ ] Answer to `hub.local` (mDNS component)
-- [ ] One hub on two computers (Windows and the Mac, one running at a time), so a phone keeps the one installed reader and what it saved to the device. Three parts:
-  - [ ] Announce `hub.local` from the desktop server too, both halves in `platform.hpp` (the name is already accepted and already in the certificate: `hub.cpp`, the list of host names). The phone then has one address whichever computer answers
-  - [ ] The same state folder on both (`%APPDATA%` on Windows, `~/.config/hub` on the Mac): one authority, one list of paired devices. `issuer-key.pem` is then on two machines: a line in `CERTIFICATES.md` and `REVIEW.md` when it is done
-  - [ ] The same `data/` on both (it is not in git): synced by something outside the hub, or served from one place
-  - The reader installed from the Windows address stays tied to that address: it is installed once more from `hub.local`, and what was saved to the device is fetched once more. Not tried
-- [ ] A way to set the Wi-Fi name and password without rebuilding (they are build settings for now)
-- [ ] One notes file per document, so a save on the board rewrites a small file
-- [ ] Try it on the board; measure SD read speed and how long the document list takes
-- [x] Copy the page and its scripts to the card (`hub/www/`): `make card CARD=/Volumes/…`. [ ] Serve them gzipped
+- [x] One address for every other device, `learner-servr.local`, announced by the server itself (19 October; see the top of this file). [ ] One hub on two computers (Windows and the Mac, one running at a time), so a phone keeps the one installed reader: the same state folder on both, and the same `data/` (it is not in git), synced by something outside the hub or served from one place
+- [ ] One notes file per document, so a save rewrites a small file
 - [ ] Run the page against `hubd` in a browser for a full session (only the API has been compared so far)
 - [x] `hub/server.js` deleted. The last commit that has it is `d8d878f`, if it is ever needed for comparison
 
-## Hardware for the board (9 October 2026)
-
-- [x] 10 October: OLED clock slide (serif, AM/PM over EST or EDT, US Eastern with daylight time), default dimmed screen after ten idle minutes; host tests pass.
-- [x] 11 October, the reader: a front page made for a workspace that has no `FRONTPAGE.md` (files put straight on a card), listing what is there; "describe…" on a folder's made page gives it a front page of its own; a spinner while a pane, the list or the reader itself is loading; the sidebar button before the notes button; a new app icon (a star) and the installed app named Art-servr; on a board, "reboot the board" where a computer is told `npm start`.
-- [ ] Address the ESP32 seventh-round reliability and memory findings, then validate the clock and resource budgets on both boards: [board plan](server-cpp/esp32/TODO.md#next), [review](server-cpp/esp32/REVIEW.md#seventh-round-current-merge-memory-reliability-and-oled).
-
-The board code (`server-cpp/esp32/`) targets a LilyGO T3 V1.6.1: ESP32-PICO-D4, 4 MB flash, no PSRAM, microSD on SPI. It has not been flashed yet.
-
-- [ ] **ESP32-S3 N16R8** (16 MB flash, 8 MB octal PSRAM): the board to move to. The PSRAM lifts the tightest limits (about 4 TLS connections at once; 1 MB for anything read into memory, such as a book's entry), and 16 MB leaves room for the program and the certificate partition. Needs a build target of its own: flash size 16 MB, PSRAM on (octal), a partition table, and the card's pins. GPIO 35 to 37 are taken by the PSRAM on these modules; most S3 dev boards have no card slot, so a microSD breakout (SPI, 6 wires) goes with it. The S3 can also drive the card in SD mode (SDMMC), faster than SPI. Check a clone's boot log for 16 MB flash and 8 MB PSRAM.
-- [ ] **The card:** 16 or 32 GB microSDHC, FAT32 (the board cannot read exFAT, which cards of 64 GB and more come formatted with). The documents are capped at 3 GB by the `esp32` profile (`hub.cpp`, the profile table), uploads at 4 MB each through the reader; the page's own files take about 8 MB.
-- [ ] **An e-ink display**, two ways. As the hub's screen: its address, a QR code, the authority's fingerprint and the pairing code (review, 23), held with the power off; a small SPI panel (2.9 to 4.2 inch) on the N16R8. As a reader on the board itself: `grounds-cc`'s plan (its REVIEW §12; the engine built for the S3, its own layout and fonts, books only), on the LilyGO T5-4.7 S3 (the same N16R8 module, a 4.7 inch 960×540 touch panel and a card slot); a large project.
+- [x] 11 October, the reader: a front page made for a workspace that has no `FRONTPAGE.md`, listing what is there; "describe…" on a folder's made page gives it a front page of its own; a spinner while a pane, the list or the reader itself is loading; the sidebar button before the notes button; a new app icon (a star) and the installed app named Art-servr
 
 ## Idea: a C/C++ document parser for highlight continuity (EPUB and PDF)
 
@@ -338,7 +310,7 @@ Parse EPUB and PDF into a stable structure of pages / sections / paragraphs with
 - [ ] Give the highlights made before anchors an anchor (they are placed at the first occurrence under their heading until then)
 - [ ] Matching between versions: exact paragraph hash first, then nearest-text match for paragraphs that changed; report highlights that could not be placed instead of dropping them
 - [ ] Document identity: recognise "the same document" across files (title/author metadata, or overlap of paragraph hashes)
-- [ ] Where it runs: compiled to WebAssembly it could run in the browser, which keeps the ESP32 as a plain file server; on the board itself only small documents would be realistic
+- [ ] Where it runs: compiled to WebAssembly it could run in the browser, which keeps the server a plain file server
 - [ ] Per-person highlight files, so two readers of one document do not overwrite each other
 - Open question: how this relates to the browser-side EPUB/PDF rendering planned above. One option is the browser renders, the parser only produces the paragraph map used for anchoring
 
@@ -346,7 +318,7 @@ Parse EPUB and PDF into a stable structure of pages / sections / paragraphs with
 
 - [ ] Decide whether the hub becomes its own code project (own branch or repo), using this repo's markdown files and folders as example content to develop with
 - [ ] Possible front-end rewrite in Preact with no build step, keeping the server as it is
-- [ ] Split `server-cpp/src/hub.cpp` (2,100 lines) into routes, auth, store, docs, usage and status: `server-cpp/esp32/ARCHITECTURE.md`, which also weighs other ways to build the board's server and recommends keeping this one
+- [ ] Split `server-cpp/src/hub.cpp` (2,100 lines) into routes, auth, store, docs, usage and status (the board's `ARCHITECTURE.md`, in git history, weighed this)
 
 ## Carried over from the first brainstorm
 

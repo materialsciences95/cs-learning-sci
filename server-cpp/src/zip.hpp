@@ -203,9 +203,8 @@ inline bool read_at(FILE *f, long offset, unsigned char *out, size_t n) {
 }
 
 // The entries of a zip, from the directory at its end. False if it is not a zip that can be read.
-// `max` is the most the list of entries may take to read: on the board, where a
-// block of tens of KB is often more than there is free in one piece, a book
-// with thousands of entries is not opened rather than failing for memory.
+// `max` is the most the list of entries may take to read: a book whose directory
+// claims more is not opened, rather than the claim deciding what is allocated.
 inline bool list(const std::string &file, std::vector<Entry> &out, size_t max = 16u * 1024 * 1024) {
   out.clear();
   FILE *f = std::fopen(file.c_str(), "rb");

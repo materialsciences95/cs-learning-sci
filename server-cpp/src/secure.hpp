@@ -1,21 +1,27 @@
-// Cryptography for the hub, all of it from mbedTLS (the library ESP-IDF ships,
-// so the same code runs on the board): random bytes, SHA-256, and the hub's own
-// certificates.
+// Cryptography for the hub, all of it from mbedTLS: random bytes, SHA-256, and
+// the hub's own certificates.
 //
 // Certificates: the hub is its own small certificate authority, in two steps.
 //
 //   ca.pem      the authority a device installs, once. Its private key is used
 //               one time, to sign the issuer below, and is never written down.
-//   issuer.pem  the only thing the authority ever signed. It may vouch for this
-//               hub's own names and for addresses on a home network, and for
-//               nothing else: the certificate says so (name constraints), and
-//               every browser enforces it. Its key stays here (issuer-key.pem).
+//   issuer.pem  the only thing the authority ever signed. It may vouch for the
+//               hub's one name (learner-servr.local, and any name given with
+//               --allow-host) and for nothing else: no other name, no address
+//               at all. The certificate says so (name constraints, marked
+//               critical), and every browser enforces it. Both it and the
+//               authority are for TLS servers only (extended key usage). Its
+//               key stays here (issuer-key.pem).
 //   cert.pem    what the server presents: signed by the issuer, re-issued
-//               whenever the machine's addresses change or it nears its end.
+//               when the names it covers change or it nears its end.
 //
-// The TLS scope also includes other .local names and private network addresses.
 // Whoever copies the state folder gets a key that can pretend to be the hub,
-// not one that can pretend to be a bank.
+// and nothing else: not a bank, not the router, not another device at home.
+//
+// Authorities made before 19 October 2026 had a wider scope: every name under
+// .local, localhost, the machine's own names, and the private address ranges.
+// They are still read and used as they are (their issuer.zones has no
+// "#addresses: none" line); `--new-authority` replaces one.
 #pragma once
 
 #include <mbedtls/ctr_drbg.h>
@@ -132,9 +138,7 @@ inline bool slurp(const string &path, string &out) {
   out = ss.str();
   return true;
 }
-// Put `tmp` in place of `path`. On a computer that is one step that cannot be
-// half done. The FAT filesystem on the board's card cannot rename onto an
-// existing file, so there the old one is removed first.
+// Put `tmp` in place of `path`, in one step that cannot be half done.
 inline bool replace(const string &tmp, const string &path) { return sys::replace(tmp, path); }
 inline bool spit(const string &path, const string &data, int mode) {
   string tmp = path + ".tmp";
@@ -189,8 +193,9 @@ inline int parse_certs(mbedtls_x509_crt *out, const string &pem) {
 }
 
 // ---- what the hub's authority may vouch for ---------------------------------------------
-// Names: anything under ".local", "localhost", and this machine's own names.
-// Addresses: the ranges set aside for private networks, which no website has.
+// Names: the zones in issuer.zones (now the hub's one name, and any --allow-host
+// name). Addresses: none, for an authority made now; the ranges set aside for
+// private networks, for one made before.
 struct Net { unsigned char addr[4]; int bits; };
 static const Net HOME_NETS[] = {{{127, 0, 0, 0}, 8}, {{10, 0, 0, 0}, 8}, {{172, 16, 0, 0}, 12}, {{192, 168, 0, 0}, 16}, {{169, 254, 0, 0}, 16}, {{100, 64, 0, 0}, 10}};
 
@@ -210,25 +215,51 @@ inline bool is_address(const string &name) { in_addr ip{}; return ::inet_pton(AF
 inline bool under(const string &name, const string &zone) {
   return name == zone || (name.size() > zone.size() && name.compare(name.size() - zone.size(), zone.size(), zone) == 0 && name[name.size() - zone.size() - 1] == '.');
 }
-// The name zones an authority made for these names is limited to.
-inline std::vector<string> zones_for(const std::vector<string> &names) {
-  std::vector<string> zones = {"local", "localhost"};
+// What an authority may vouch for: name zones, and whether addresses in the private ranges are allowed too (only
+// for an authority made before 19 October 2026). Kept in issuer.zones, a zone a line; "#addresses: none" says no
+// address is allowed.
+struct Scope {
+  std::vector<string> zones;
+  bool addresses = false;
+};
+// The scope of a new authority: the names asked for, and nothing under them that was not asked for.
+inline Scope scope_for(const std::vector<string> &names) {
+  Scope out;
   for (const string &n : names) {
-    if (is_address(n) || n.find(':') != string::npos) continue;
-    if (!std::any_of(zones.begin(), zones.end(), [&](const string &z) { return under(n, z); })) zones.push_back(n);
+    if (n.empty() || is_address(n) || n.find(':') != string::npos) continue;
+    if (!std::any_of(out.zones.begin(), out.zones.end(), [&](const string &z) { return under(n, z); })) out.zones.push_back(n);
   }
-  return zones;
+  return out;
 }
-inline bool in_scope(const string &name, const std::vector<string> &zones) {
-  if (is_address(name)) return home_address(name);
-  return std::any_of(zones.begin(), zones.end(), [&](const string &z) { return under(name, z); });
+inline string scope_text(const Scope &scope) {
+  string text = scope.addresses ? "" : "#addresses: none\n";
+  for (const string &z : scope.zones) text += z + "\n";
+  return text;
+}
+inline Scope scope_read(const string &text) {
+  Scope out;
+  out.addresses = true;   // an authority from before there was a line for it
+  std::istringstream lines(text);
+  for (string z; std::getline(lines, z);) {
+    if (z == "#addresses: none") out.addresses = false;
+    else if (!z.empty() && z[0] != '#') out.zones.push_back(z);
+  }
+  return out;
+}
+inline bool in_scope(const string &name, const Scope &scope) {
+  if (is_address(name)) return scope.addresses && home_address(name);
+  return std::any_of(scope.zones.begin(), scope.zones.end(), [&](const string &z) { return under(name, z); });
 }
 
 // The "name constraints" extension, written out by hand (mbedTLS has no call
 // for it). In DER every value is a tag, a length, then the contents:
-//   NameConstraints  ::= SEQUENCE { permittedSubtrees [0] SEQUENCE OF GeneralSubtree }
+//   NameConstraints  ::= SEQUENCE { permittedSubtrees [0] SEQUENCE OF GeneralSubtree,
+//                                   excludedSubtrees  [1] SEQUENCE OF GeneralSubtree }
 //   GeneralSubtree   ::= SEQUENCE { base GeneralName }
 //   GeneralName      ::= dNSName [2] text  |  iPAddress [7] address then mask
+// A kind of name with nothing permitted is not thereby forbidden (RFC 5280,
+// 4.2.1.10): so where no address is allowed, every address is excluded, IPv4
+// (0.0.0.0/0) and IPv6 (::/0), as the CA/Browser Forum asks of a limited authority.
 inline std::vector<unsigned char> der(unsigned char tag, const std::vector<unsigned char> &body) {
   std::vector<unsigned char> out{tag};
   if (body.size() < 128) out.push_back(static_cast<unsigned char>(body.size()));
@@ -237,19 +268,26 @@ inline std::vector<unsigned char> der(unsigned char tag, const std::vector<unsig
   out.insert(out.end(), body.begin(), body.end());
   return out;
 }
-inline std::vector<unsigned char> name_constraints(const std::vector<string> &zones) {
-  std::vector<unsigned char> subtrees;
-  auto add = [&](unsigned char tag, const std::vector<unsigned char> &base) {
+inline std::vector<unsigned char> name_constraints(const Scope &scope) {
+  std::vector<unsigned char> permitted, excluded;
+  auto add = [](std::vector<unsigned char> &to, unsigned char tag, const std::vector<unsigned char> &base) {
     const std::vector<unsigned char> tree = der(0x30, der(tag, base));
-    subtrees.insert(subtrees.end(), tree.begin(), tree.end());
+    to.insert(to.end(), tree.begin(), tree.end());
   };
-  for (const string &z : zones) add(0x82, std::vector<unsigned char>(z.begin(), z.end()));
-  for (const Net &n : HOME_NETS) {
-    const uint32_t mask = ~uint32_t{0} << (32 - n.bits);
-    add(0x87, {n.addr[0], n.addr[1], n.addr[2], n.addr[3],
-               static_cast<unsigned char>(mask >> 24), static_cast<unsigned char>(mask >> 16 & 0xff), static_cast<unsigned char>(mask >> 8 & 0xff), static_cast<unsigned char>(mask & 0xff)});
+  for (const string &z : scope.zones) add(permitted, 0x82, std::vector<unsigned char>(z.begin(), z.end()));
+  if (scope.addresses) {
+    for (const Net &n : HOME_NETS) {
+      const uint32_t mask = ~uint32_t{0} << (32 - n.bits);
+      add(permitted, 0x87, {n.addr[0], n.addr[1], n.addr[2], n.addr[3],
+                            static_cast<unsigned char>(mask >> 24), static_cast<unsigned char>(mask >> 16 & 0xff), static_cast<unsigned char>(mask >> 8 & 0xff), static_cast<unsigned char>(mask & 0xff)});
+    }
+  } else {
+    add(excluded, 0x87, std::vector<unsigned char>(8, 0));    // every IPv4 address: 0.0.0.0, mask 0.0.0.0
+    add(excluded, 0x87, std::vector<unsigned char>(32, 0));   // every IPv6 address: ::, mask ::
   }
-  return der(0x30, der(0xA0, subtrees));
+  std::vector<unsigned char> body = der(0xA0, permitted);
+  if (!excluded.empty()) { const std::vector<unsigned char> ex = der(0xA1, excluded); body.insert(body.end(), ex.begin(), ex.end()); }
+  return der(0x30, body);
 }
 
 struct Key { // an owned key pair
@@ -370,7 +408,7 @@ inline long days_left(const string &pem) {
     tm.tm_year = crt.valid_to.year - 1900;
     tm.tm_mon = crt.valid_to.mon - 1;
     tm.tm_mday = crt.valid_to.day;
-    // The year and day are enough here; avoids timegm, which the board's C library lacks.
+    // The year and day are enough here; avoids timegm, which Windows lacks.
     long long end = (static_cast<long long>(tm.tm_year) - 70) * 365 + (tm.tm_year - 69) / 4 + tm.tm_mon * 30 + tm.tm_mday;
     days = static_cast<long>(end - static_cast<long long>(std::time(nullptr) / 86400));
   }
@@ -385,13 +423,15 @@ struct Certs {
   bool new_authority = false;          // a new authority was made: every device installs it once
   bool replaced_open = false;          // ...in place of an older one that could vouch for any site
   std::vector<string> covered, left_out; // names in the certificate, and names it may not carry
+  bool addresses = false;              // the authority may vouch for private addresses too (one made before 19 October 2026)
 };
 
 // Make sure `dir` holds an authority and a server certificate that covers
-// `names` and has at least a month left. Creates or re-issues what is missing.
-// The server certificate lasts 820 days: Apple devices refuse longer ones.
-// `renew` makes a new authority even if there is a good one.
-inline bool ensure_certs(const string &dir, std::vector<string> names, Certs &out, string &err, bool renew = false) {
+// `names` (those of them the authority may vouch for) and has at least a month
+// left. Creates or re-issues what is missing. The server certificate lasts 820
+// days: Apple devices refuse longer ones. A new authority, made when there is
+// none or when `renew` asks for one, may vouch for `scope_names` only.
+inline bool ensure_certs(const string &dir, std::vector<string> names, const std::vector<string> &scope_names, Certs &out, string &err, bool renew = false) {
   std::sort(names.begin(), names.end());
   names.erase(std::unique(names.begin(), names.end()), names.end());
   out.cert_path = dir + "/cert.pem";
@@ -403,7 +443,7 @@ inline bool ensure_certs(const string &dir, std::vector<string> names, Certs &ou
 
   Key issuer_key;
   string ca_pem, issuer_pem, issuer_key_pem, zone_text;
-  std::vector<string> zones;
+  Scope scope;
   const bool have = !renew && slurp(out.ca_path, ca_pem) && slurp(issuer_path, issuer_pem) && slurp(issuer_key_path, issuer_key_pem) && slurp(zones_path, zone_text);
   if (!have && !renew) {
     // A partial save or missing file is not permission to change the identity
@@ -418,21 +458,21 @@ inline bool ensure_certs(const string &dir, std::vector<string> names, Certs &ou
   }
   if (have) {
     if (!issuer_key.load(issuer_key_pem)) { err = "cannot read " + issuer_key_path; return false; }
-    std::istringstream lines(zone_text);
-    for (string z; std::getline(lines, z);) if (!z.empty()) zones.push_back(z);
+    scope = scope_read(zone_text);
   } else {
     // A new authority. Its key lives in memory for the next few lines only.
     struct stat st;
     out.replaced_open = ::stat(old_key_path.c_str(), &st) == 0;
-    zones = zones_for(names);
-    const std::vector<unsigned char> limits = name_constraints(zones);
+    scope = scope_for(scope_names);
+    if (scope.zones.empty()) { err = "no name for the authority to vouch for"; return false; }
+    const std::vector<unsigned char> limits = name_constraints(scope);
     Key ca_key;
     if (!ca_key.generate() || !issuer_key.generate()) { err = "could not make a key"; return false; }
     ca_pem = write_cert(ca_key, ca_key, ca_name, ca_name, 1, 3650, {}, limits, err);
     if (ca_pem.empty()) return false;
     issuer_pem = write_cert(issuer_key, ca_key, issuer_name, ca_name, 0, 3649, {}, limits, err);
     if (issuer_pem.empty()) return false;
-    for (const string &z : zones) zone_text += z + "\n";
+    zone_text = scope_text(scope);
     if (!spit(issuer_key_path, issuer_key.pem(), 0600) || !spit(issuer_path, issuer_pem, 0644) || !spit(zones_path, zone_text, 0644) || !spit(out.ca_path, ca_pem, 0644)) { err = "cannot write to " + dir; return false; }
     // Earlier versions kept the authority's own key, and that authority had no
     // limits. Neither it nor anything it signed may be used again.
@@ -440,12 +480,13 @@ inline bool ensure_certs(const string &dir, std::vector<string> names, Certs &ou
     ::unlink(out.cert_path.c_str());
     out.new_authority = true;
   }
+  out.addresses = scope.addresses;
   out.ca_fingerprint = fingerprint(ca_pem);
   if (out.ca_fingerprint.empty()) { err = "cannot parse the existing authority certificate"; return false; }
 
   // Only names the issuer may vouch for go into the certificate: one name
   // outside its limits would make browsers refuse the whole certificate.
-  for (const string &n : names) (in_scope(n, zones) ? out.covered : out.left_out).push_back(n);
+  for (const string &n : names) (in_scope(n, scope) ? out.covered : out.left_out).push_back(n);
   string want, have_names, cert_pem, key_pem;
   for (const string &n : out.covered) want += n + "\n";
   bool keep = slurp(names_path, have_names) && have_names == want && slurp(out.cert_path, cert_pem) && slurp(out.key_path, key_pem) && days_left(cert_pem) > 30;

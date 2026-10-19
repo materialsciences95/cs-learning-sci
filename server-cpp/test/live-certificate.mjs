@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 const host = process.argv[2], port = Number(process.argv[3] || 443);
-if (!host) throw new Error('Supply the board IP and optional port');
+if (!host) throw new Error('Supply the hub\'s address (learner-servr.local) and optional port');
 const dir = path.resolve('server-cpp/build/cert-audit-live'); mkdirSync(dir, { recursive: true });
 const openssl = process.env.OPENSSL || (process.platform === 'win32' ? 'C:/Program Files/Git/mingw64/bin/openssl.exe' : 'openssl');
 // Capture output, extract public certificates only; never print session keys.
@@ -27,9 +27,9 @@ for (const args of [
   ['x509', '-in', path.join(dir, 'ca.pem'), '-noout', '-fingerprint', '-sha256', '-subject', '-dates'],
   ['x509', '-in', path.join(dir, 'issuer.pem'), '-noout', '-ext', 'nameConstraints,basicConstraints,extendedKeyUsage'],
   ['x509', '-in', path.join(dir, 'leaf.pem'), '-noout', '-ext', 'subjectAltName,extendedKeyUsage', '-dates'],
-  ['verify', '-CAfile', path.join(dir, 'ca.pem'), '-untrusted', path.join(dir, 'issuer.pem'), '-purpose', 'sslserver', '-verify_ip', host, path.join(dir, 'leaf.pem')]
+  ['verify', '-CAfile', path.join(dir, 'ca.pem'), '-untrusted', path.join(dir, 'issuer.pem'), '-purpose', 'sslserver', /^[\d.]+$/.test(host) ? '-verify_ip' : '-verify_hostname', host, path.join(dir, 'leaf.pem')]
 ]) {
   const r = spawnSync(openssl, args, { encoding: 'utf8', timeout: 10000 });
   console.log(r.stdout.trim()); if (r.status !== 0) throw new Error(r.stderr);
 }
-console.log('Chain/IP verification uses the downloaded CA; independently compare its full fingerprint with the board before trusting. Public evidence: ' + dir);
+console.log('Chain/name verification uses the downloaded CA; independently compare its full fingerprint with what the hub printed when it started before trusting. Public evidence: ' + dir);

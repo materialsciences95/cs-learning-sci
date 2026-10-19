@@ -1,6 +1,5 @@
-// A small HTTP/1.1 server over POSIX sockets, with TLS from mbedTLS: one thread
-// per connection, several requests per connection. It uses only calls that
-// ESP-IDF also provides (lwIP sockets, pthreads, mbedTLS).
+// A small HTTP/1.1 server over sockets (POSIX, or Winsock through platform.hpp),
+// with TLS from mbedTLS: one thread per connection, several requests per connection.
 //
 // Everything arriving here is untrusted, so every size and every wait has a
 // limit, set before anything is allocated:
@@ -36,12 +35,6 @@
 
 #include "fs.hpp"
 #include "secure.hpp"
-#ifdef ESP_PLATFORM
-#include "esp_heap_caps.h"
-#include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#endif
 
 namespace http {
 
@@ -64,7 +57,6 @@ struct Tls {
   Tls &operator=(const Tls &) = delete;
   bool load(const std::string &cert_path, const std::string &key_path, std::string &err) {
     static const char *protocols[] = {"http/1.1", nullptr};
-    // Read here rather than by mbedTLS, whose file functions are not built in on the board.
     std::string cert_pem, key_pem;
     if (!secure::slurp(cert_path, cert_pem) || !secure::slurp(key_path, key_pem)) { err = "cannot read the certificate or its key"; return false; }
     int rc = secure::parse_certs(&chain, cert_pem);
@@ -74,12 +66,8 @@ struct Tls {
     mbedtls_ssl_conf_rng(&conf, secure::rng_cb, nullptr);
     mbedtls_ssl_conf_min_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_2);
     mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE); // devices prove themselves with a token, not a certificate
-    // Remembered sessions let a returning device skip most of the handshake,
-    // which is the slow part on a microcontroller.
-    // (The cache is shared between threads, so it needs mbedTLS built with locking.)
-#if !defined(ESP_PLATFORM) || defined(MBEDTLS_THREADING_C)
+    // Remembered sessions let a returning device skip most of the handshake.
     mbedtls_ssl_conf_session_cache(&conf, &cache, mbedtls_ssl_cache_get, mbedtls_ssl_cache_set);
-#endif
     mbedtls_ssl_conf_alpn_protocols(&conf, protocols);
     rc = mbedtls_ssl_conf_own_cert(&conf, &chain, &key);
     if (rc) { err = secure::mbed_error(rc); return false; }
@@ -95,10 +83,7 @@ class Conn {
   bool local;                 // the other end is this machine itself
   std::string peer;           // its address ("192.168.1.23")
   std::string who;            // for a page listening for events: the paired device it belongs to
-  std::string operation;      // current request path for a failed TLS transfer
   int transport_error = 0;    // captured immediately after a failed socket call
-  const char *transport = "none";
-  size_t received_bytes = 0, sent_bytes = 0; // encrypted wire bytes for TLS
   bool tls = false;
   mbedtls_ssl_context ssl;
   Clock::time_point deadline; // nothing waits past this
@@ -120,31 +105,19 @@ class Conn {
   Conn &operator=(const Conn &) = delete;
 
   void within(long ms) { deadline = Clock::now() + std::chrono::milliseconds(ms); }
-  void tls_error(const char *stage, int rc) const {
-#ifdef ESP_PLATFORM
-    ESP_LOGW("hub-tls", "stage=%s fd=%d peer=%s path=%.160s rc=%d (-0x%x) transport=%s socket_error=%d wire_rx=%u wire_tx=%u internal_free=%u internal_largest=%u dma_largest=%u",
-             stage, fd, peer.c_str(), operation.empty() ? "<headers>" : operation.c_str(), rc, static_cast<unsigned>(-rc),
-             transport, transport_error, static_cast<unsigned>(received_bytes), static_cast<unsigned>(sent_bytes),
-             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
-             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
-             static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
-#else
-    (void)stage; (void)rc;
-#endif
-  }
 
   // Start TLS. False if the other side does not finish the handshake in time.
   bool handshake(Tls &settings, long ms) {
     mbedtls_ssl_init(&ssl);
     tls = true;
     int setup = mbedtls_ssl_setup(&ssl, &settings.conf);
-    if (setup != 0) { tls_error("setup", setup); return false; }
+    if (setup != 0) return false;
     mbedtls_ssl_set_bio(&ssl, this, bio_send, bio_recv, nullptr);
     within(ms);
     for (;;) {
       int rc = mbedtls_ssl_handshake(&ssl);
       if (rc == 0) return true;
-      if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) { tls_error("handshake", rc); return false; }
+      if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) return false;
     }
   }
 
@@ -174,10 +147,7 @@ class Conn {
       int rc = mbedtls_ssl_read(&ssl, reinterpret_cast<unsigned char *>(out), len);
       if (rc >= 0) return rc;
       if (rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || rc == MBEDTLS_ERR_SSL_CONN_EOF) return 0;
-      if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE && rc != MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
-        if (rc != MBEDTLS_ERR_SSL_TIMEOUT) tls_error("read", rc);
-        return -1;
-      }
+      if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE && rc != MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) return -1;
     }
   }
 
@@ -188,7 +158,6 @@ class Conn {
       else {
         n = mbedtls_ssl_write(&ssl, reinterpret_cast<const unsigned char *>(data), len);
         if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-        if (n < 0) tls_error("write", static_cast<int>(n));
       }
       if (n <= 0) return false;
       data += n;
@@ -215,28 +184,26 @@ class Conn {
   }
   long raw_recv(unsigned char *out, size_t len) {
     transport_error = 0;
-    transport = "read";
     for (;;) {
       long n = sys::receive(fd, out, len);
-      if (n >= 0) { received_bytes += static_cast<size_t>(n); if (!n) transport = "eof"; return n; }
+      if (n >= 0) return n;
       int error = sys::socket_error();
       sys::Why why = sys::why(error);
       if (why == sys::Why::interrupted) continue;
-      if (why == sys::Why::failed) { transport_error = error; transport = sys::socket_reset(error) ? "reset" : "read-error"; return -1; }
-      if (!wait(true)) { transport = "read-timeout"; return -2; }
+      if (why == sys::Why::failed) { transport_error = error; return -1; }
+      if (!wait(true)) return -2;
     }
   }
   long raw_send(const unsigned char *data, size_t len) {
     transport_error = 0;
-    transport = "write";
     for (;;) {
       long n = sys::send_some(fd, data, len);
-      if (n >= 0) { sent_bytes += static_cast<size_t>(n); return n; }
+      if (n >= 0) return n;
       int error = sys::socket_error();
       sys::Why why = sys::why(error);
       if (why == sys::Why::interrupted) continue;
-      if (why == sys::Why::failed) { transport_error = error; transport = sys::socket_reset(error) ? "reset" : "write-error"; return -1; }
-      if (!wait(false)) { transport = "write-timeout"; return -2; }
+      if (why == sys::Why::failed) { transport_error = error; return -1; }
+      if (!wait(false)) return -2;
     }
   }
   static int bio_send(void *self, const unsigned char *data, size_t len) {
@@ -350,9 +317,6 @@ struct Options {
   int port = 4321;
   Tls *tls = nullptr;
   int max_conns = 64;      // connections served at once; more wait to be taken in
-  // Whether there is memory for one more connection. While there is not,
-  // newcomers wait (unaccepted, so they cost nothing) instead of being turned away.
-  std::function<bool()> admit;
   std::function<void()> listening; // called once the port is open
   long keepalive_ms = 5000; // how long an idle connection is kept for its next request
   size_t piece = 16384;    // bytes moved at a time when sending a file
@@ -421,7 +385,7 @@ inline bool write_response(Conn &conn, const Response &r, bool keep, size_t piec
   conn.within(30000 + static_cast<long>(length / 8)); // at least 8 KB a second
   if (!conn.write_all(head)) return false;
   if (r.file.empty()) return conn.write_all(body);
-  fs::Reader f;   // positions past 2 GB, on the board's card too
+  fs::Reader f;   // positions past 2 GB
   bool ok = f.open(r.file) && f.seek(r.offset);
   std::vector<char> chunk(piece);
   unsigned long long left = r.length;
@@ -500,7 +464,7 @@ inline int read_head(const std::shared_ptr<Conn> &conn, Request &req) {
     errno = 0;
     unsigned long long v = std::strtoull(cl->second.c_str(), &end, 10);
     if (end == cl->second.c_str() || *end != '\0' || !std::isdigit(static_cast<unsigned char>(cl->second[0]))) return 400;
-    // On the board size_t is 32 bits: a larger length must not wrap round to a small one.
+    // Where size_t is 32 bits, a larger length must not wrap round to a small one.
     if (v > SIZE_MAX || (v == ULLONG_MAX && errno == ERANGE)) return 413;
     req.content_length = req.body_left = static_cast<size_t>(v);
   } else if (req.headers.count("transfer-encoding")) {
@@ -545,15 +509,10 @@ inline void handle_connection(std::shared_ptr<Conn> conn, const Handler &handler
       return;
     }
     req.plain_on_tls = plain_on_tls;
-    conn->operation = req.path;
     Response res;
     try {
       res = handler(req);
     } catch (const std::bad_alloc &) {
-#ifdef ESP_PLATFORM
-      ESP_LOGW("hub-http", "request allocation failed fd=%d path=%.160s internal_free=%u", conn->fd, req.path.c_str(),
-               static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
-#endif
       res = error(503, "out of memory");
       res.close = true;
     } catch (...) {
@@ -584,17 +543,12 @@ inline int serve(const Options &opt, Handler handler) {
   if (!sys::bind_and_listen(srv, addr, 16)) { std::fprintf(stderr, "port %d is in use, or may not be used\n", opt.port); return 1; }
   if (opt.listening) opt.listening();
   for (;;) {
-    // Full, or short of memory: leave the next one waiting on the listening
-    // socket until a place frees up. A browser waits; a refused one shows an error.
-    // One connection is always let in: with none open, memory is as free as it gets.
-    while (active().load() >= opt.max_conns || (active().load() > 0 && opt.admit && !opt.admit())) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    // Full: leave the next one waiting on the listening socket until a place
+    // frees up. A browser waits; a refused one shows an error.
+    while (active().load() >= opt.max_conns) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     sockaddr_in peer{};
     int fd = sys::accept_from(srv, peer);
     if (fd < 0) continue;
-    // accept may have blocked while existing requests consumed the headroom.
-    // Recheck before allocating a stack, even when no handler is active (SSE
-    // sockets and background tasks still consume memory in that state).
-    if (opt.admit && !opt.admit()) { sys::close_socket(fd); continue; }
 #ifdef SO_NOSIGPIPE
     sys::set_option(fd, SOL_SOCKET, SO_NOSIGPIPE);
 #endif
@@ -603,28 +557,13 @@ inline int serve(const Options &opt, Handler handler) {
     char address[INET_ADDRSTRLEN] = "";
     ::inet_ntop(AF_INET, &peer.sin_addr, address, sizeof address);
     active()++;
-    // Pair admission with OTA reservation: either an update sees us active,
-    // or we see its reservation before creating the connection task.
-    if (opt.admit && !opt.admit()) { active()--; sys::close_socket(fd); continue; }
     try {
       std::thread([fd, local, ip = std::string(address), handler, opt] {
         // Nothing that goes wrong with one connection may end the process.
         try { handle_connection(std::make_shared<Conn>(fd, local, ip), handler, opt); } catch (...) {}
-#ifdef ESP_PLATFORM
-        static std::atomic<unsigned> least{UINT_MAX};
-        const unsigned unused = static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr));
-        unsigned old = least.load();
-        while (unused < old && !least.compare_exchange_weak(old, unused)) {}
-        if (unused < old) ESP_LOGI("hub-stack", "HTTP minimum unused stack=%u bytes", unused);
-#endif
         active()--;
       }).detach();
     } catch (...) { // no thread to be had
-#ifdef ESP_PLATFORM
-      ESP_LOGW("hub-http", "thread-create failed peer=%s active=%d internal_free=%u internal_largest=%u", address, active().load(),
-               static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
-               static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
-#endif
       active()--;
       sys::close_socket(fd);
     }

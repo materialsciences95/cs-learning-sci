@@ -1,20 +1,33 @@
 # The hub's certificate authority
 
+## One name, and an authority for it alone — 19 October 2026, later the same day
+
+Changed in the code (branch `learner-servr-local`); nothing in `~/.config/hub` was touched, and nothing on any device.
+
+- **One address for every other device: `https://learner-servr.local:4321`.** The hub announces that name on the home network itself (through the Mac's Bonjour), whatever IP address the router gives the Mac. A browser keeps a site's pairing cookie, its installed reader and its offline copies under the address it was opened at; the Mac's address has moved between `192.168.1.152` and `.221` since 3 October, and each move left the phone looking like a new device. With the name it stays paired.
+- **An authority made from now on vouches for `learner-servr.local` only.** No other `.local` name, not `localhost`, and no address of any kind (every IPv4 and IPv6 address is excluded), and for TLS servers only (EKU `serverAuth`). A copy of its key could pose as the hub, at its name, to a device that trusts it, and as nothing else: not the router, not a printer, not a website, not an email signer or software publisher. Tested on a disposable chain with OpenSSL and with Apple's own trust evaluation, the one iOS uses: the hub's name accepted, 11 forgeries outside it refused (the router's address, `localhost`, another `.local` name, a private IPv6 address, the name together with an address, look-alike names, a client certificate). `server-cpp/test/certificates.mjs` repeats this.
+- **The authority on the Mac now (`4B:0E:73:…`, 3 October) still works as it is,** and covers the new name too, but it has the wide scope and no purpose limit. The hub says so when it starts and on its `/trust` page. Nothing has installed it, so replacing it costs nothing: step 1 below, once this code is what runs.
+- **Typing the address without `https://`** now goes straight on to the reader on a device that trusts the hub; one that does not is shown the steps.
+
+What stays the same: this Mac uses `http://localhost:4321` and installs nothing. Pairing is still once per device, and a code comes from the hub's terminal or from a device that is paired already. On Windows, announcing the name is written but not yet built or tried.
+
+**Is it safe to install now?** With the new authority: the worst a stolen key can do is pose as the hub to your own devices, on your network, which is the least any self-hosted HTTPS can promise; without an authority, the alternative is plain HTTP on the Wi-Fi, where anyone on it can read and change everything, every time. The key stays on this Mac (`issuer-key.pem`, readable by your account only). It can be removed from the iPhone at any time, in the same settings it was installed in.
+
 ## For the iPhone — evaluation of 19 October 2026
 
 Scope: the computer hub only (the ESP32 board is being retired). Checked on a disposable chain made by the current `secure.hpp`; nothing on the Mac or the phone was touched.
 
-**What the hub makes today is fit for iOS.** Apple's rules for a TLS certificate under a hand-installed authority, and where the hub stands: key P-256 (allowed); signature SHA-256 (allowed); names in the subject alternative name, not only the common name (yes); `serverAuth` in the extended key usage (yes, critical, on the leaf, issuer and authority); leaf valid 821 days, at most 825 allowed (yes). Forgeries signed with the disposable issuer key were refused by OpenSSL and by Go's verifier: public names and addresses, public and private IPv6, a name only in the common name, a further authority, and S/MIME email and code-signing certificates. As before, other `.local` names and private addresses are accepted: that is the scope, and the worst case below still holds.
+**What the hub makes today is fit for iOS.** Apple's rules for a TLS certificate under a hand-installed authority, and where the hub stands: key P-256 (allowed); signature SHA-256 (allowed); names in the subject alternative name, not only the common name (yes); `serverAuth` in the extended key usage (yes, critical, on the leaf, issuer and authority); leaf valid 821 days, at most 825 allowed (yes). Forgeries signed with the disposable issuer key were refused by OpenSSL and by Go's verifier: public names and addresses, public and private IPv6, a name only in the common name, a further authority, and S/MIME email and code-signing certificates. As before, other `.local` names and private addresses are accepted: that is the scope, and the worst case below still holds. *(Later the same day the scope was narrowed: an authority made now accepts the hub's name only. See the section above.)*
 
-**The authority on the Mac is older than that.** `4B:0E:73:…` was made on 3 October; the purpose limit (EKU) was added to the code on 11 October and is not added to an existing authority. So, if it has not been replaced since, its issuer can still sign email and code-signing certificates (finding C02 in `server-cpp/esp32/CERTIFICATE-AUDIT.md`). On an iPhone, "full trust" for a root is not limited to websites. No device has this authority installed yet (table below), so replacing it now costs nothing. Do it before the phone trusts anything:
+**The authority on the Mac is older than that.** `4B:0E:73:…` was made on 3 October; the purpose limit (EKU) was added to the code on 11 October and is not added to an existing authority. So, if it has not been replaced since, its issuer can still sign email and code-signing certificates (finding C02 in `server-cpp/CERTIFICATE-AUDIT.md`). On an iPhone, "full trust" for a root is not limited to websites. No device has this authority installed yet (table below), so replacing it now costs nothing. Do it before the phone trusts anything:
 
-1. On the Mac: `cd hub && npm run cert:new-authority`, then restart the hub (`npm run start:network`). Paired devices are kept; only the certificates change.
+1. On the Mac, with the code of the section above: `cd hub && npm run cert:new-authority`, then restart the hub (`npm run start:network`). It prints `A NEW AUTHORITY WAS MADE. It can vouch for learner-servr.local only`. Paired devices are kept; only the certificates change.
 2. Confirm the new one has the limit. This should print `TLS Web Server Authentication`:
    `openssl x509 -in ~/.config/hub/ca.pem -noout -text | grep -A1 "Extended Key Usage"`
 3. Note the full SHA-256: `openssl x509 -in ~/.config/hub/ca.pem -noout -fingerprint -sha256`.
 4. Send `~/.config/hub/ca.pem` to the iPhone by **AirDrop** (not over the hub's unencrypted trust page). Then Settings → General → VPN & Device Management → "Hub authority (this hub only)" → Install. Before you tap Install, check that the fingerprint under More Details matches step 3.
 5. Settings → General → About → Certificate Trust Settings → switch on "Hub authority (this hub only)".
-6. Open `https://<the Mac's address>:4321/` in Safari. No warning means it worked; if there is a warning, stop and don't tap through it. Record the new fingerprint in the table at the end of this file.
+6. Open `https://learner-servr.local:4321/` in Safari. No warning means it worked; if there is a warning, stop and don't tap through it. Record the new fingerprint in the table at the end of this file.
 
 ## Current security correction — 11 October 2026
 
@@ -26,7 +39,7 @@ The actual public certificate from `192.168.1.171:443` passes chain/IP checks ag
 
 New issuance fails on missing entropy, checks flush/close failures, and refuses to silently replace partially missing certificate state. Restoring incomplete state or explicitly replacing the authority is now required; automatic migration from an old unlimited authority also requires deliberate replacement. The board still permits state formatting after a mount failure. Current build configuration has flash encryption/secure boot disabled; actual hardware eFuse protection was not inspected. No installed trust, live certificates or hardware security fuses were changed by this audit.
 
-See [the full certificate audit](server-cpp/esp32/CERTIFICATE-AUDIT.md) for attack prerequisites, tested constraints, residual risks and migration requirements. The 3 October device inventory and fingerprints below are historical; they do not describe this S3 board.
+See [the full certificate audit](server-cpp/CERTIFICATE-AUDIT.md) for attack prerequisites, tested constraints, residual risks and migration requirements. The 3 October device inventory and fingerprints below are historical; they do not describe this S3 board.
 
 What happened on 3 October 2026, what to do on each device, how to check for trouble, and how to keep this manageable from here on. Written for the person who owns the hub and the devices; no background assumed.
 
@@ -168,15 +181,15 @@ Certificates are now a chain of three, all in the state folder (`~/.config/hub`)
 |---|---|---|
 | `ca.pem` | The authority a device installs. Its private key was used once, to sign the issuer, and was never written to disk. | No. Public. |
 | `issuer.pem`, `issuer-key.pem` | The only thing the authority ever signed. It signs the server's certificates. | **`issuer-key.pem` is secret.** |
-| `cert.pem`, `key.pem` | What the server presents. Re-made when the server starts, if the Mac's addresses have changed or fewer than 30 days remain (it currently ends 31 Dec 2028). | `key.pem` is secret. |
+| `cert.pem`, `key.pem` | What the server presents. Re-made when the server starts, if the names it covers have changed or fewer than 30 days remain. | `key.pem` is secret. |
 
-Both the authority and the issuer carry *name constraints*, marked critical, so software must either enforce them or refuse the certificate. They may vouch only for:
+Both the authority and the issuer carry *name constraints*, marked critical, so software must either enforce them or refuse the certificate. One made since 19 October 2026 may vouch for `learner-servr.local` only (see the top of this file). The one made on 3 October, described here, may vouch only for:
 
 - names ending in `.local`, and `localhost`
 - this Mac's own host name as it was when the authority was made: `khalils-air.fios-router.home` (`issuer.zones` holds the list)
 - addresses in the ranges reserved for private networks: 127.x, 10.x, 172.16 to 172.31, 192.168.x, 169.254.x, and 100.64 to 100.127
 
-The server's certificate currently covers `localhost`, `khalils-macbook-air.local`, `khalils-air.fios-router.home`, `hub.local`, `192.168.1.152` and `127.0.0.1`.
+On 3 October the server's certificate covered `localhost`, `khalils-macbook-air.local`, `khalils-air.fios-router.home`, `hub.local`, `192.168.1.152` and `127.0.0.1`.
 
 **What was tested, on this Mac, with your real certificates as deployed:**
 

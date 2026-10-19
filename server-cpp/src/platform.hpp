@@ -3,8 +3,8 @@
 // against the POSIX calls that Windows (built with MinGW-w64) also provides
 // under the same names: stat, opendir/readdir, unlink, rmdir, fopen.
 //
-//   POSIX   macOS, Linux, and ESP-IDF on the board. This half is what the
-//           tests run against.
+//   POSIX   macOS and Linux (a Raspberry Pi among them). This half is what
+//           the tests run against.
 //   Windows built with MinGW-w64 from MSYS2 (see ../../WINDOWS.md). Compiled
 //           and run there; the same tests pass.
 #pragma once
@@ -20,6 +20,8 @@
 #  include <ws2tcpip.h>
 #  include <iphlpapi.h>
 #  include <windows.h>
+#  include <windns.h>
+#  include <cwctype>
 #  include <direct.h>
 #  include <dirent.h>
 #  include <io.h>
@@ -35,9 +37,11 @@
 #  include <sys/socket.h>
 #  include <sys/stat.h>
 #  include <unistd.h>
-#  ifndef ESP_PLATFORM
-#    include <ifaddrs.h>
-#    include <sys/statvfs.h>
+#  include <ifaddrs.h>
+#  include <net/if.h>
+#  include <sys/statvfs.h>
+#  ifdef __APPLE__
+#    include <dns_sd.h>
 #  endif
 #endif
 
@@ -46,8 +50,11 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <ctime>
+#include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace sys {
@@ -62,9 +69,7 @@ inline bool net_start() {
   WSADATA data;
   return WSAStartup(MAKEWORD(2, 2), &data) == 0;
 #else
-#  ifndef ESP_PLATFORM
   std::signal(SIGPIPE, SIG_IGN);   // a write to a closed connection is an error to handle, not a reason to stop
-#  endif
   return true;
 #endif
 }
@@ -190,9 +195,6 @@ inline bool is_link(const std::string &path) {
 #ifdef _WIN32
   DWORD a = GetFileAttributesA(path.c_str());
   return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT);
-#elif defined(ESP_PLATFORM)
-  (void)path;
-  return false;   // the card's FAT filesystem has no links
 #else
   struct stat st;
   return ::lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
@@ -206,16 +208,11 @@ inline bool remove_link(const std::string &path) {
   return ::unlink(path.c_str()) == 0;
 #endif
 }
-// Put `tmp` in place of `path`, replacing it. On a computer that is one step
-// that cannot be half done. The FAT filesystem on the board's card cannot
-// rename onto an existing file, so there the old one is removed first.
+// Put `tmp` in place of `path`, replacing it, in one step that cannot be half done.
 inline bool replace(const std::string &tmp, const std::string &path) {
 #ifdef _WIN32
   return MoveFileExA(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
-#  ifdef ESP_PLATFORM
-  ::unlink(path.c_str());
-#  endif
   return ::rename(tmp.c_str(), path.c_str()) == 0;
 #endif
 }
@@ -225,11 +222,7 @@ inline bool move(const std::string &from, const std::string &to) {
   return MoveFileExA(from.c_str(), to.c_str(), 0) != 0;   // without MOVEFILE_REPLACE_EXISTING: refused if `to` exists
 #else
   struct stat st;
-#  ifdef ESP_PLATFORM
-  if (::stat(to.c_str(), &st) == 0) return false;    // ESP-IDF has no lstat; the card has no links to tell apart
-#  else
   if (::lstat(to.c_str(), &st) == 0) return false;   // rename() would put a folder in place of an empty one
-#  endif
   return ::rename(from.c_str(), to.c_str()) == 0;
 #endif
 }
@@ -260,8 +253,7 @@ inline bool real_path(const std::string &path, std::string &out) {
 #endif
 }
 // Where something that exists really is, every link and junction on the way followed, with "/" between its parts.
-// real_path does that elsewhere, but on Windows only tidies the path. False if it does not exist, and on the board,
-// whose card has no links.
+// real_path does that elsewhere, but on Windows only tidies the path. False if it does not exist.
 inline bool final_path(const std::string &path, std::string &out) {
 #ifdef _WIN32
   HANDLE h = CreateFileA(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
@@ -275,9 +267,6 @@ inline bool final_path(const std::string &path, std::string &out) {
   else if (out.rfind("\\\\?\\", 0) == 0) out = out.substr(4);          // \\?\C:\...
   for (char &c : out) if (c == '\\') c = '/';
   return true;
-#elif defined(ESP_PLATFORM)
-  (void)path; (void)out;
-  return false;
 #else
   return real_path(path, out);
 #endif
@@ -287,11 +276,9 @@ inline unsigned long long free_bytes(const std::string &path) {
 #ifdef _WIN32
   ULARGE_INTEGER avail;
   if (GetDiskFreeSpaceExA(path.c_str(), &avail, nullptr, nullptr)) return avail.QuadPart;
-#elif !defined(ESP_PLATFORM)
+#else
   struct statvfs v;
   if (::statvfs(path.c_str(), &v) == 0) return static_cast<unsigned long long>(v.f_bavail) * static_cast<unsigned long long>(v.f_frsize);
-#else
-  (void)path;
 #endif
   return ~0ULL;
 }
@@ -309,20 +296,14 @@ inline unsigned long long memory_mb() {
   MEMORYSTATUSEX m;
   m.dwLength = sizeof m;
   return GlobalMemoryStatusEx(&m) ? m.ullTotalPhys >> 20 : 0;
-#elif !defined(ESP_PLATFORM)
+#else
   long pages = ::sysconf(_SC_PHYS_PAGES), page_size = ::sysconf(_SC_PAGESIZE);
   return pages > 0 && page_size > 0 ? static_cast<unsigned long long>(pages) * static_cast<unsigned long long>(page_size) >> 20 : 0;
-#else
-  return 0;
 #endif
 }
 inline std::string host_name() {
-#ifdef ESP_PLATFORM
-  return "";
-#else
   char name[256] = {0};
   return ::gethostname(name, sizeof name - 1) == 0 ? name : "";
-#endif
 }
 // The IPv4 addresses this machine has on its networks.
 inline std::vector<std::string> ipv4_addresses() {
@@ -342,7 +323,7 @@ inline std::vector<std::string> ipv4_addresses() {
       if (u->Address.lpSockaddr->sa_family == AF_INET && ::inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in *>(u->Address.lpSockaddr)->sin_addr, text, sizeof text)) out.push_back(text);
     }
   }
-#elif !defined(ESP_PLATFORM)
+#else
   ifaddrs *list = nullptr;
   if (::getifaddrs(&list) == 0) {
     for (ifaddrs *i = list; i; i = i->ifa_next) {
@@ -355,6 +336,160 @@ inline std::vector<std::string> ipv4_addresses() {
 #endif
   return out;
 }
+// ---- the name on the home network ----------------------------------------------------------
+
+// An address another device on the network could reach this machine at: IPv4, on a network interface that is up and
+// takes multicast (so not the loopback, and not a VPN's point-to-point tunnel), with the interface's index.
+struct LanAddress {
+  unsigned index;
+  in_addr addr;
+  bool operator==(const LanAddress &o) const { return index == o.index && addr.s_addr == o.addr.s_addr; }
+};
+inline std::vector<LanAddress> lan_addresses() {
+  std::vector<LanAddress> out;
+#ifdef _WIN32
+  ULONG size = 16 * 1024;
+  std::vector<unsigned char> buf(size);
+  auto *list = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buf.data());
+  const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+  ULONG rc = GetAdaptersAddresses(AF_INET, flags, nullptr, list, &size);
+  if (rc == ERROR_BUFFER_OVERFLOW) {
+    buf.resize(size);
+    list = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buf.data());
+    rc = GetAdaptersAddresses(AF_INET, flags, nullptr, list, &size);
+  }
+  if (rc != NO_ERROR) return out;
+  for (auto *a = list; a; a = a->Next) {
+    if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK || a->IfType == IF_TYPE_TUNNEL || (a->Flags & IP_ADAPTER_NO_MULTICAST)) continue;
+    for (auto *u = a->FirstUnicastAddress; u; u = u->Next)
+      if (u->Address.lpSockaddr->sa_family == AF_INET) out.push_back({a->IfIndex, reinterpret_cast<sockaddr_in *>(u->Address.lpSockaddr)->sin_addr});
+  }
+#else
+  ifaddrs *list = nullptr;
+  if (::getifaddrs(&list) != 0) return out;
+  for (ifaddrs *i = list; i; i = i->ifa_next) {
+    const unsigned f = i->ifa_flags;
+    if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(f & IFF_UP) || !(f & IFF_RUNNING) || !(f & IFF_MULTICAST) || (f & IFF_LOOPBACK) || (f & IFF_POINTOPOINT)) continue;
+    if (unsigned index = ::if_nametoindex(i->ifa_name)) out.push_back({index, reinterpret_cast<sockaddr_in *>(i->ifa_addr)->sin_addr});
+  }
+  ::freeifaddrs(list);
+#endif
+  return out;
+}
+
+// Answer to `name` ("learner-servr.local") on the home network, by multicast DNS: the way a printer or a phone is
+// found by its name. Each address from lan_addresses() is announced under it, on its own interface, through the
+// system's own responder: Bonjour (mDNSResponder) on macOS, the DNS Client service on Windows 10 and later. Nothing
+// here listens on the network itself. A thread looks at the addresses every 30 seconds and announces again when they
+// change, for as long as the server runs; when the server stops, the system withdraws the name. `say` is told what
+// happened: the name announced, or taken by another device, or that this system cannot announce it from here (then
+// false is returned, and `say` has been told what to do instead).
+inline bool announce(const std::string &name, int port, std::function<void(const std::string &)> say) {
+  auto listed = [](const std::vector<LanAddress> &now) {
+    std::string text;
+    for (const LanAddress &a : now) {
+      char ip[INET_ADDRSTRLEN] = "";
+      ::inet_ntop(AF_INET, &a.addr, ip, sizeof ip);
+      text += (text.empty() ? "" : ", ") + std::string(ip);
+    }
+    return text;
+  };
+#if defined(__APPLE__)
+  (void)port;
+  struct State { std::string name; std::function<void(const std::string &)> say; bool told = false; };
+  auto *st = new State{name, std::move(say)};   // lives as long as the thread, which is as long as the server
+  std::thread([st, listed] {
+    // One answer per record, once Bonjour has checked that nobody else on the network has the name (a second or so).
+    auto reply = [](DNSServiceRef, DNSRecordRef, DNSServiceFlags, DNSServiceErrorType err, void *context) {
+      auto *s = static_cast<State *>(context);
+      if (err == kDNSServiceErr_NoError || s->told) return;
+      s->told = true;   // once is enough: the next change of address tries again
+      s->say(err == kDNSServiceErr_NameConflict ? "another device on this network already answers to " + s->name + ": stop the hub on it, or run only one at a time"
+                                                : "could not announce " + s->name + " (Bonjour error " + std::to_string(err) + ")");
+    };
+    const std::string fqdn = st->name + ".";
+    DNSServiceRef conn = nullptr;
+    std::vector<LanAddress> have;
+    for (;;) {
+      std::vector<LanAddress> now = lan_addresses();
+      if (!(now == have) || !conn) {
+        if (conn) { DNSServiceRefDeallocate(conn); conn = nullptr; }   // withdraws every record made on it
+        have = now;
+        st->told = false;
+        if (!now.empty() && DNSServiceCreateConnection(&conn) == kDNSServiceErr_NoError) {
+          for (const LanAddress &a : now) {
+            DNSRecordRef record;
+            DNSServiceRegisterRecord(conn, &record, kDNSServiceFlagsUnique, a.index, fqdn.c_str(), kDNSServiceType_A, kDNSServiceClass_IN,
+                                     sizeof a.addr, &a.addr, 120, reply, st);
+          }
+          st->say("announced " + st->name + " at " + listed(now));
+        } else if (!now.empty()) {
+          conn = nullptr;
+          st->say("could not reach Bonjour to announce " + st->name + "; trying again in 30 seconds");
+        }
+      }
+      if (!conn) { std::this_thread::sleep_for(std::chrono::seconds(30)); continue; }
+      // Bonjour's answers, until it is time to look at the addresses again.
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+      while (conn && std::chrono::steady_clock::now() < until) {
+        pollfd p{DNSServiceRefSockFD(conn), POLLIN, 0};
+        const int left = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count());
+        if (::poll(&p, 1, left > 0 ? left : 0) > 0 && DNSServiceProcessResult(conn) != kDNSServiceErr_NoError) {
+          DNSServiceRefDeallocate(conn);   // Bonjour restarted: everything is announced again
+          conn = nullptr;
+        }
+      }
+    }
+  }).detach();
+  return true;
+#elif defined(_WIN32)
+  // Windows announces a host name through a service registered under it: "Learner-servr._https._tcp.local" on
+  // `name`, at one address. Written for Windows 10 1809 and later (dnsapi); not yet built or tried there.
+  struct State { std::wstring instance, host; int port; std::function<void(const std::string &)> say; std::string name; };
+  std::wstring host(name.begin(), name.end()), label(name.begin(), name.begin() + static_cast<std::ptrdiff_t>(name.find('.')));
+  if (!label.empty()) label[0] = static_cast<wchar_t>(std::towupper(label[0]));
+  auto *st = new State{label + L"._https._tcp.local", host, port, std::move(say), name};
+  std::thread([st, listed] {
+    static State *current = nullptr;
+    current = st;
+    auto done = [](DWORD status, PVOID, PDNS_SERVICE_INSTANCE instance) {
+      if (instance) DnsServiceFreeInstance(instance);
+      if (status != ERROR_SUCCESS && current) current->say("could not announce " + current->name + " (Windows error " + std::to_string(status) + ")");
+    };
+    DNS_SERVICE_REGISTER_REQUEST request{};
+    PDNS_SERVICE_INSTANCE instance = nullptr;
+    std::vector<LanAddress> have;
+    for (;;) {
+      std::vector<LanAddress> now = lan_addresses();
+      if (!(now == have)) {
+        if (instance) { DnsServiceDeRegister(&request, nullptr); DnsServiceFreeInstance(instance); instance = nullptr; }
+        have = now;
+        if (!now.empty()) {
+          IP4_ADDRESS ip = now[0].addr.s_addr;
+          instance = DnsServiceConstructInstance(st->instance.c_str(), st->host.c_str(), &ip, nullptr, static_cast<WORD>(st->port), 0, 0, 0, nullptr, nullptr);
+          request = DNS_SERVICE_REGISTER_REQUEST{};
+          request.Version = DNS_QUERY_REQUEST_VERSION1;
+          request.InterfaceIndex = now[0].index;
+          request.pServiceInstance = instance;
+          request.pRegisterCompletionCallback = done;
+          if (instance && DnsServiceRegister(&request, nullptr) == DNS_REQUEST_PENDING) st->say("announced " + st->name + " at " + listed({now[0]}));
+          else st->say("could not announce " + st->name + " (Windows 10 1809 or later is needed)");
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::seconds(30));
+    }
+  }).detach();
+  return true;
+#else
+  // Linux has no call for this that every system has. A Raspberry Pi's avahi-daemon announces the machine's own name,
+  // so the machine is given this one instead.
+  (void)port; (void)listed;
+  const std::string label = name.substr(0, name.find('.'));
+  say(name + " is not announced from Linux. Name this machine " + label + " and avahi announces it: sudo hostnamectl set-hostname " + label);
+  return false;
+#endif
+}
+
 // Where certificates and the list of paired devices are kept unless told otherwise.
 inline std::string default_state_dir() {
 #ifdef _WIN32

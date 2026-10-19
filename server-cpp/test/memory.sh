@@ -1,8 +1,8 @@
 #!/bin/bash
 # The server's memory on a folder of 20,000 files, on each profile, against a
 # ceiling per profile: memory efficiency is kept on every platform, and the
-# boards' limits are the tighter ones. Fails if any request or the server at
-# rest goes over. Linux with glibc only (the heap is counted by test/heapcount.c,
+# small profile (a Raspberry Pi) is the tighter one. Fails if any request or
+# the server at rest goes over. Linux with glibc only (the heap is counted by test/heapcount.c,
 # loaded ahead of the C library); elsewhere it says so and stops.
 #   ./test/memory.sh        (from server-cpp/, after `make`; `make memory`)
 #   KEEP=1 ./test/memory.sh keep the folder made for it, and print where
@@ -56,12 +56,12 @@ for i in range(30):
 PYEOF
 
 # Ceilings, in KB: the most during any step, and what is in use at rest.
-declare -A PEAK=( [desktop]=6144 [small]=6144 [esp32]=256 [esp32-psram]=1408 )
-declare -A RESTKB=( [desktop]=2048 [small]=2048 [esp32]=128 [esp32-psram]=256 )
+declare -A PEAK=( [desktop]=6144 [small]=6144 )
+declare -A RESTKB=( [desktop]=2048 [small]=2048 )
 # The page files a profile may keep in memory (its most_held), in KB: the cache may grow by this much, no more.
-declare -A CACHEKB=( [desktop]=16384 [small]=4096 [esp32]=0 [esp32-psram]=1024 )
+declare -A CACHEKB=( [desktop]=16384 [small]=4096 )
 FAIL=0
-for PROFILE in desktop small esp32 esp32-psram; do
+for PROFILE in desktop small; do
   OUT="$WORK/heap-$PROFILE.txt"; rm -f "$OUT"; rm -rf "$WORK/ws/.hub-cache" "$WORK/ws/up"
   HEAPCOUNT_OUT="$OUT" LD_PRELOAD="$PWD/build/heapcount.so" "${HUBD:-./hubd}" "$WORK/ws" --port $PORT --www ../hub --state "$WORK/state-$PROFILE" --profile $PROFILE > "$WORK/log-$PROFILE.txt" 2>&1 &
   SRV=$!
@@ -98,7 +98,7 @@ for PROFILE in desktop small esp32 esp32-psram; do
 import pathlib, sys
 data = pathlib.Path(sys.argv[1]).read_bytes()
 if len(data) <= 1 << 20 or data[:4] != b'\x00asm':
-    raise SystemExit('FAIL: expected a real WebAssembly asset larger than the S3 cache budget')
+    raise SystemExit('FAIL: expected a real WebAssembly asset larger than 1 MB')
 PYEOF
   request "$B/vendor/marginalia/wasm/marginalia_wasm_bg.wasm"; step "a large page file, twice"
   read -r now most < <(tail -1 "$OUT")

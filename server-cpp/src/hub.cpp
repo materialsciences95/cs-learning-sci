@@ -1,26 +1,17 @@
 // The hub's server, in C++: the same HTTP API as hub/server.js (see ../API.md),
 // serving the same hub/index.html.
 //
-//   hubd <folder> [--port 4321] [--host 127.0.0.1] [--www <folder>/hub] [--profile desktop|small|esp32]
+//   hubd <folder> [--port 4321] [--host 127.0.0.1] [--www <folder>/hub] [--profile desktop|small]
 //        [--state <dir>] [--tls] [--insecure-http] [--pair-local] [--allow-host <name>] [--quota-mb <n>] [--title <name>]
 //   hubd --make-cert [--state <dir>] [--allow-host <name>]
 //
 // Who may use it (see ../API.md, "Security"): requests must name a host this
 // machine really has, must not come from another website, and, unless they come
 // from this machine itself, must carry the token of a paired device. Beyond
-// this machine the server only speaks HTTPS.
+// this machine the server only speaks HTTPS, at one name: learner-servr.local.
 //
 // File access goes through dirent/stat/stdio, and the few calls that differ
-// between systems through platform.hpp; ESP-IDF maps all of it onto an SD card.
-// Where the card needs FatFS itself (listing folders, files over 2 GB), it goes
-// through fs.hpp. So these handlers run on the ESP32 unchanged.
-#ifdef ESP_PLATFORM
-#include "esp_heap_caps.h"
-#include "esp_system.h"
-#include "esp_app_desc.h"
-#include "../esp32/main/version.h"
-#endif
-
+// between systems through platform.hpp and fs.hpp.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -39,7 +30,6 @@
 #include "epub.hpp"
 #include "http.hpp"
 #include "links.hpp"
-#include "status.hpp"
 
 using std::string;
 using Strings = std::vector<string>;
@@ -64,71 +54,39 @@ static string workspace_id(const string &root) {
 }
 static string WWW;                     // where index.html and the vendor scripts live
 static string STATE;                   // certificates and the list of paired devices: never inside ROOT
+// The one name other devices reach this hub by: announced on the home network (sys::announce), and the one name a new
+// authority vouches for. A browser keeps a site's cookie, its installed app and its offline copies under the address the
+// site was opened at, so with one name a device stays paired and keeps its reader when the machine's IP address changes.
+static const string HUB_NAME = "learner-servr.local";
+static string public_origin;   // "https://learner-servr.local:4321", once the certificate is known to cover the name
+static bool authority_broad = false;   // the authority is one from before 19 October 2026, that may vouch for more than the name
 static const char *FRONT = "FRONTPAGE.md";
 static const size_t MAX_JSON = 1 << 20;          // 1 MB for API bodies
 
 // What the server allows itself depends on what it is running on. The profile
 // is picked once at start-up (see detect_profile) and can be forced with --profile.
-static const size_t FAT32_MAX = 0xFFFFFFFFu; // the largest file FAT32 holds: 4 GB less a byte
+// The page and its scripts are kept in memory between requests (within most_held), and the document list in a file
+// in the served folder's hidden .hub-cache until something listed changes, with the titles for the next one.
 struct Profile {
   const char *name;
   size_t max_upload;   // largest file accepted by /api/upload
-  // Nothing but this server changes the folder (a card in the board). It then
-  // tells open pages about its own changes and keeps its own count of what is
-  // stored, and never looks the folder over for changes made by others.
-  bool sole_writer;
-  int watch_ms;        // otherwise: how often the folder is looked over for changes
-  bool cache_assets;   // keep index.html and the scripts in memory between requests
-  bool cache_listing;  // keep the document list until a file changes...
-  bool listing_on_disk;// ...in a file in the served folder's hidden .hub-cache instead of in memory, with the titles for the next one
+  int watch_ms;        // how often the folder is looked over for changes made by other programs
   int max_conns;       // connections served at once (each TLS connection costs tens of KB)
   int max_streams;     // open pages listening for changes
   size_t piece;        // bytes moved at a time when sending or receiving a file
   long keepalive_ms;   // how long an idle connection is kept
   unsigned long long quota_mb; // most the folder may hold in total; 0: whatever the disk has free
   size_t sort_budget;  // most memory spent on names to sort a folder (the list, search, a folder's files); bigger ones take more passes, or go unsorted
-  int max_depth;       // folders nested deeper than this are left out: each level is stack, and the board's threads have 12 KB
+  int max_depth;       // folders nested deeper than this are left out: each level is stack
   // The most of one file held in memory at once: a page of a book, a file of links, a document being mapped for
   // anchors, the part of a file searched. Larger ones are answered 413, or searched only this far in.
   size_t most_held;
 };
 static const Profile PROFILES[] = {
-    {"desktop", 200u << 20, false, 500, true, true, true, 64, 16, 64 * 1024, 5000, 20480, 8u << 20, 64, 16u << 20}, // a computer: plenty of memory, fast disk
-    {"small", 50u << 20, false, 1000, true, true, true, 24, 8, 16 * 1024, 5000, 8192, 2u << 20, 64, 4u << 20},      // a Raspberry Pi class board: under 1 GB of memory
-    // A microcontroller with a microSD card (FAT32, up to 32 GB) and a few hundred KB of memory
-    // (the T3 V1.6.1). The card is the limit: no quota of its own. Uploads may be as large as
-    // FAT32 allows: they go to the card in pieces, so the cost is time, not memory. Pages left
-    // open cost little once loaded (a socket and an idle TLS session), so six may listen.
-    // A file worked on whole takes two or three times its size while it is (a book's page
-    // unpacked, a document split into blocks), so 32 KB of it at most.
-    {"esp32", FAT32_MAX, true, 0, false, true, true, 4, 6, 4 * 1024, 2000, 0, 32 * 1024, 10, 32 * 1024},
-    // The same with 2 MB or more of PSRAM (the T3-S3): TLS keeps its buffers there (mbedTLS
-    // set to allocate outside); stacks, socket bookkeeping and AES DMA buffers
-    // still need internal memory. Six handlers plus six streams leave room in
-    // the 16-socket pool for the listener and network services.
-    // the page and scripts are kept in memory, and folders of thousands sort in one pass.
-    // Blocks over 16 KB go to PSRAM by themselves (CONFIG_SPIRAM_USE_MALLOC), so a file of 1 MB may be worked on whole.
-    {"esp32-psram", FAT32_MAX, true, 0, true, true, true, 6, 6, 4 * 1024, 2000, 0, 512 * 1024, 10, 1u << 20},
+    {"desktop", 200u << 20, 500, 64, 16, 64 * 1024, 5000, 20480, 8u << 20, 64, 16u << 20}, // a computer: plenty of memory, fast disk
+    {"small", 50u << 20, 1000, 24, 8, 16 * 1024, 5000, 8192, 2u << 20, 64, 4u << 20},      // a Raspberry Pi class board: under 1 GB of memory
 };
 static Profile profile = PROFILES[0];
-static std::atomic<bool> update_reserved{false};
-
-// Whether there is memory for one more connection or open page. On the board a
-// TLS connection needs a 16 KB block for an incoming record, and a thread
-// stack; without them a newcomer waits (http::serve) or is refused, rather than
-// failing halfway through and taking memory others need.
-// With PSRAM, TLS records go there, but stacks, TCP and AES DMA still need internal memory.
-static bool memory_for_one_more() {
-  if (update_reserved.load()) return false;
-#ifdef ESP_PLATFORM
-  if (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0)
-    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > 64 * 1024 && heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) > 24 * 1024 &&
-           heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 96 * 1024;
-  return esp_get_free_heap_size() > 48 * 1024 && heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) > 20 * 1024;
-#else
-  return true;
-#endif
-}
 static unsigned device_cores = 1;
 static unsigned long long device_memory_mb = 0;
 static std::mutex store_lock;                    // one writer at a time to notes and settings
@@ -198,8 +156,7 @@ static void make_dirs(const string &dir) {
   sys::make_dir(dir);
 }
 // Every change this server makes to the folder is reported here: it keeps the
-// count of what is stored and, on the board, tells open pages (see "how much is
-// stored" and "live reload" below).
+// count of what is stored (see "how much is stored" below).
 static void changed(const string &abs, long long delta);
 
 // Write to a temporary file and rename, so a crash or power cut never leaves a
@@ -273,7 +230,7 @@ static bool remove_tree(const string &dir, unsigned long long &freed, int depth 
     struct stat st;
     if (::stat(abs.c_str(), &st) != 0) { ok = false; continue; }
     if (S_ISDIR(st.st_mode)) ok = remove_tree(abs, freed, depth + 1) && ok;
-    else if (::unlink(abs.c_str()) == 0) freed += S_ISREG(st.st_mode) ? fs::size_of(st) : 0;
+    else if (::unlink(abs.c_str()) == 0) freed += S_ISREG(st.st_mode) ? static_cast<uint64_t>(st.st_size) : 0;
     else ok = false;
   }
   ::closedir(d);
@@ -349,21 +306,15 @@ static const char *mime_of(const string &name) {
   return "text/plain";
 }
 
-// Choose a profile from what the machine reports. On the ESP32 the build itself
-// says so (ESP_PLATFORM is defined by ESP-IDF); elsewhere, ask the OS.
+// Choose a profile from the memory the machine reports.
 static void detect_profile(const string &forced) {
   device_cores = std::max(1u, std::thread::hardware_concurrency());
-#ifdef ESP_PLATFORM
-  profile = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) >= (1u << 20) ? PROFILES[3] : PROFILES[2];
-  device_memory_mb = (heap_caps_get_total_size(MALLOC_CAP_INTERNAL) + heap_caps_get_total_size(MALLOC_CAP_SPIRAM)) >> 20;
-#else
   device_memory_mb = sys::memory_mb();
   profile = device_memory_mb != 0 && device_memory_mb < 1024 ? PROFILES[1] : PROFILES[0];
-#endif
   for (const Profile &pr : PROFILES) if (forced == pr.name) profile = pr;
 }
 
-// ---- JSON (cJSON, the library ESP-IDF ships) ----------------------------------
+// ---- JSON (cJSON) ----------------------------------
 
 struct Json { // owns a cJSON tree
   cJSON *p;
@@ -423,8 +374,7 @@ static bool first_h1(const string &md, string &title, size_t *line_start = nullp
 }
 
 // Titles come from the start of a file only (its first 64 KB), read through a
-// small buffer: a 64 KB block at once is more than the board can count on
-// finding free, and most titles are in the first line anyway.
+// small buffer: most titles are in the first line anyway.
 static const size_t TITLE_SCAN = 64 * 1024;
 
 // The first "# Heading" among the lines that start in the first 64 KB. A line
@@ -486,8 +436,7 @@ static cJSON *default_highlights() {
 // hub.json as it is on disk (an empty object if missing or broken).
 // A JSON file the server keeps (settings, notes). Missing, or empty, is fine:
 // nothing has been saved yet. Present but unreadable is not: a write cut short
-// by a power cut, a hand edit gone wrong, or (on the board) too little memory
-// to parse it. Saving over it would replace everything in it with one change,
+// by a power cut, a hand edit gone wrong, or too little memory to parse it. Saving over it would replace everything in it with one change,
 // so whatever writes refuses while `intact` is false.
 static cJSON *read_kept(const string &path, bool &intact) {
   string text;
@@ -527,6 +476,7 @@ static cJSON *read_config() {
   cJSON_DeleteItemFromObjectCaseSensitive(cfg, "front");
   cJSON_DeleteItemFromObjectCaseSensitive(cfg, "root");
   cJSON_DeleteItemFromObjectCaseSensitive(cfg, "workspace");
+  cJSON_DeleteItemFromObjectCaseSensitive(cfg, "address");
   string title;
   if (FILE *f = std::fopen((ROOT + "/" + FRONT).c_str(), "rb")) {
     cJSON_AddStringToObject(cfg, "front", FRONT);
@@ -537,6 +487,7 @@ static cJSON *read_config() {
   }
   cJSON_AddStringToObject(cfg, "root", ROOT.c_str());
   cJSON_AddStringToObject(cfg, "workspace", workspace_id(ROOT).c_str());
+  if (!public_origin.empty()) cJSON_AddStringToObject(cfg, "address", public_origin.c_str());   // where other devices open it
   return cfg;
 }
 
@@ -593,8 +544,8 @@ static string title_of(const string &abs, const string &name) {
 }
 
 // The list is written out as it is made, to memory or to a file, never held as
-// a tree of JSON objects: for a few thousand documents that tree alone would be
-// several times what the board has free.
+// a tree of JSON objects: for tens of thousands of documents that tree alone would
+// be tens of megabytes.
 struct Sink {
   string *mem = nullptr; // either this...
   FILE *file = nullptr;  // ...or this, written a few KB at a time
@@ -670,8 +621,6 @@ static bool has_addresses(const string &abs) {
   string start;
   return read_start(abs, start, 64 * 1024) && (start.find("https://") != string::npos || start.find("https:\\/\\/") != string::npos);
 }
-// How many items of such a file are read: all of them. Only the microcontroller, with its few hundred KB, stops at 2000.
-static size_t most_links() { return string(profile.name) == "esp32" ? 2000 : static_cast<size_t>(-1); }
 // Whether a path stays inside `top` (the workspace) once every link on the way is followed. A symbolic link put in the
 // workspace by hand (an upload cannot make one) that leads out of it is neither listed, searched, counted nor served,
 // and nothing is written through it; a link to elsewhere in the workspace is followed as before. A path that does not
@@ -692,8 +641,7 @@ static bool link_out(const string &abs) { return sys::is_link(abs) && !inside(ab
 // the same order, so one pass over the old file finds each title that can be
 // reused (its file's size and time unchanged) without opening the file. After
 // a change, a new list then costs a look at each folder rather than reading
-// the start of every document: on the board's SPI card that is the difference
-// between a fraction of a second and many seconds for a thousand documents.
+// the start of every document.
 // Each line: stamp, tab, path, tab, kind, tab, title, with \\ \t \n \r escaped.
 // The kind is what the start of the file said, kept so it is not read again
 // either: 'd' a document, 'l' a page of links (a browser's bookmarks, a file of
@@ -905,10 +853,9 @@ struct Names {
 };
 
 // One folder, in name order, each folder inside walked in its place. When the
-// folder has more names than the budget leaves room for (a few thousand
-// pictures, on the board), it is read more than once: each pass keeps the
-// lowest names it can hold, after those already listed, and lists them. Reading
-// a folder again costs far less than memory the board does not have.
+// folder has more names than the budget leaves room for (tens of thousands of
+// pictures), it is read more than once: each pass keeps the lowest names it can
+// hold, after those already listed, and lists them.
 static void walk(const string &dir, const string &rel, Listing &ls) {
   if (depth_of(rel) > profile.max_depth) { too_deep(rel); return; }
   Names b;
@@ -1026,7 +973,7 @@ static cJSON *read_notes(bool &intact) {
 // the watcher and /raw/ all leave alone: the version just before this write (".notes.prev.json"), and for the notes,
 // the first version of each of the last seven days (".notes.2026-10-09.json"). A change that went wrong (a tool
 // writing into the file, a hand edit, a device sending something odd) is undone by copying one of them back.
-// The copies are made a piece at a time: the board has no room for a second whole notes file in memory.
+// The copies are made a piece at a time, never a second whole notes file in memory.
 static string now_iso();
 static void keep_earlier(const string &file, const string &name, bool daily) {
   if (!is_file(file)) return;
@@ -1072,7 +1019,7 @@ static string now_iso() {
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
   std::tm tm{};
   sys::utc(t, tm);
-  char buf[80]; // room for any int the compiler can imagine in each field (the board's build stops on a warning)
+  char buf[80]; // room for any int the compiler can imagine in each field (-Wformat-truncation)
   std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, static_cast<int>(ms));
   return buf;
 }
@@ -1081,10 +1028,6 @@ static string now_iso() {
 // See ../API.md, "Security". State lives in STATE/devices.json; only a hash of
 // each device's token is kept, so the file alone lets nobody in.
 
-#ifdef ESP_PLATFORM
-extern "C" const char *board_ip();
-extern "C" const char *board_name(); // the name it answers to on the network, without ".local" (esp32/main/board.cpp)
-#endif
 static bool pair_local = false;        // even this machine's own browser must pair
 static bool tls_on = false;
 static Strings extra_hosts;
@@ -1110,11 +1053,7 @@ static const string &mac_local_name() {
 // refused: that is what stops a website from pointing its own name at this
 // address and being treated as "the same site" (DNS rebinding).
 static Strings host_names() {
-  Strings out = {"localhost", "127.0.0.1", "hub.local"};
-#ifdef ESP_PLATFORM
-  if (const char *ip = board_ip()) out.push_back(ip); // the address Wi-Fi gave the board (esp32/main/board.cpp)
-  if (const char *name = board_name()) { out.push_back(lower(name)); out.push_back(lower(name) + ".local"); }
-#else
+  Strings out = {"localhost", "127.0.0.1", HUB_NAME};
   if (string h = lower(sys::host_name()); !h.empty()) {
     out.push_back(h);
     if (!ends_with(h, ".local") && h.find('.') == string::npos) out.push_back(h + ".local");
@@ -1123,7 +1062,6 @@ static Strings host_names() {
   if (!mac_local_name().empty()) out.push_back(mac_local_name());
 #endif
   for (const string &a : sys::ipv4_addresses()) out.push_back(a);
-#endif
   if (bind_host != "0.0.0.0") out.push_back(bind_host);
   for (const string &h : extra_hosts) out.push_back(lower(h));
   std::sort(out.begin(), out.end());
@@ -1164,12 +1102,6 @@ static void load_devices() {
     Device dev{str_of(d, "id"), str_of(d, "name"), str_of(d, "hash"), str_of(d, "created"), str_of(d, "seen")};
     if (!dev.id.empty() && dev.hash.size() == 64) devices.push_back(dev);
   }
-#ifdef ESP_PLATFORM
-  ESP_LOGI("hub-auth", "pairing-state=%s loaded_devices=%u",
-           !readable ? (is_file(path) ? "unreadable" : "missing") :
-           !cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(file.p, "devices")) ? "invalid" : "loaded",
-           static_cast<unsigned>(devices.size()));
-#endif
 }
 static bool save_devices() {
   Json file(cJSON_CreateObject());
@@ -1283,32 +1215,6 @@ static string device_of(const http::Request &req, bool cross) {
   return !cross && req.local && !pair_local ? "local" : "";
 }
 
-// ---- what is happening, for a screen (see status.hpp) ------------------------------
-
-// Something that just happened, shown for a few seconds.
-static std::mutex notice_lock;
-static string notice_text;
-static http::Clock::time_point notice_until;
-static void notice(const string &text, int seconds = 10) {
-  std::lock_guard<std::mutex> g(notice_lock);
-  notice_text = text;
-  notice_until = http::Clock::now() + std::chrono::seconds(seconds);
-}
-// Which paired device last asked for something, and from where. One entry per
-// device that has asked since start-up.
-struct Seen { string ip; http::Clock::time_point at; };
-static std::mutex seen_lock;
-static std::map<string, Seen> seen_devices;
-static void saw(const string &device, const string &ip) {
-  std::lock_guard<std::mutex> g(seen_lock);
-  Seen &s = seen_devices[device];
-  s.ip = ip;
-  s.at = http::Clock::now();
-}
-static string ca_fingerprint_text;   // set at start-up when HTTPS is on
-static int serve_port = 0;
-static std::atomic<bool> serving{false};
-
 // Other hubs the reader may also connect to: a name and an address each, set
 // from the reader. The page is allowed to talk to these and to nothing else.
 struct Hub { string name, url; };
@@ -1353,19 +1259,14 @@ static string device_cookie(const string &value, bool tls, bool clear = false) {
 // ---- how much is stored ---------------------------------------------------------------------
 // The folder is measured by looking it over once; from then on the count
 // follows the server's own writes (uploads, notes, settings, removed folders).
-// On the board nothing else writes to the card, so that count stays exact and
-// the folder is never walked again for it. On a computer other programs write
-// too: every look over the folder made for another reason (the change watcher,
-// the document list) refreshes the count, and one older than 3 seconds is
-// redone when it is needed.
+// Other programs write to the folder too: every look over it made for another
+// reason (the change watcher, the document list) refreshes the count, and one
+// older than 3 seconds is redone when it is needed.
 
 static unsigned long long quota_bytes = 0;      // 0: no limit but the disk's free space
 static std::mutex usage_lock;
 static long long usage_count = 0;
 static bool usage_known = false;
-// Codex (B04): refreshed by workspace-aware storage operations, never by the OLED.
-static uint64_t status_free = 0;
-static bool status_free_known = false;
 static http::Clock::time_point usage_at;
 // Moves on whenever something that can change the document list changes.
 static std::atomic<unsigned long long> generation{1};
@@ -1442,60 +1343,19 @@ static unsigned long long tree_size(const string &dir) {
   scan(dir, "", false, s);
   return s.bytes;
 }
-// After a power cut. On the board's FAT a save is "delete the old file, then
-// rename the new one into place" (secure::replace), so a cut between the two
-// leaves only "x.tmp", complete. A .tmp beside its file is a save that never
-// finished: the file is the good copy. An upload's temporary ("x.1a2b3c4d.tmp")
-// is always partial. Elsewhere a rename replaces in one step, so nothing here
-// is needed and nothing is touched.
-static bool recover(const string &tmp) {
-#ifdef ESP_PLATFORM
-  string target = tmp.substr(0, tmp.size() - 4);
-  size_t dot = target.rfind('.');
-  bool upload = dot != string::npos && target.size() - dot == 9 && std::all_of(target.begin() + static_cast<long>(dot) + 1, target.end(), [](unsigned char c) { return std::isxdigit(c); });
-  bool dir;
-  uint64_t size;
-  if (!upload && !fs::info(target, dir, size) && ::rename(tmp.c_str(), target.c_str()) == 0) {
-    std::printf("recovered %s from a save cut short\n", target.c_str());
-    return true;
-  }
-  ::unlink(tmp.c_str());
-  return true;
-#else
-  (void)tmp;
-  return false;
-#endif
-}
-static void recover_folder(const string &dir) {
-  Strings found;
-  fs::each(dir, [&](const fs::Entry &e) { if (!e.dir && ends_with(e.name, ".tmp")) found.push_back(dir + "/" + e.name); });
-  for (const string &t : found) recover(t);
-}
-
 static unsigned long long used_bytes() {
   {
     std::lock_guard<std::mutex> g(usage_lock);
-    const bool stale = !usage_known || (!profile.sole_writer && http::Clock::now() - usage_at > std::chrono::seconds(3));
+    const bool stale = !usage_known || http::Clock::now() - usage_at > std::chrono::seconds(3);
     if (!stale) return usage_count > 0 ? static_cast<unsigned long long>(usage_count) : 0;
   }
   return look_over().bytes;
 }
 static void used_more(long long n) { std::lock_guard<std::mutex> g(usage_lock); if (usage_known) usage_count += n; }
-// What the disk has free (on the board: the card, from FatFS's own count). ~0 if unknown.
+// What the disk has free. ~0 if unknown.
 static unsigned long long free_bytes(const string &root = ROOT) {
   uint64_t total = 0, free = 0;
-  const bool known = fs::space(root, total, free);
-  {
-    std::scoped_lock g(root_lock, usage_lock);
-    if (root == open_root) { status_free = free; status_free_known = known; }
-  }
-  return known ? free : ~0ULL;
-}
-// A completed write refreshes the OLED snapshot; drawing never reads the card.
-void hub_refresh_storage() {
-  if (update_reserved.load()) return;
-  const string root = root_now();
-  if (!root.empty()) free_bytes(root);
+  return fs::space(root, total, free) ? free : ~0ULL;
 }
 // ---- removed folders ------------------------------------------------------------------------
 // A folder taken out of the workspace is moved, not deleted: into .removed/ in the workspace, a hidden name, so it is
@@ -1559,9 +1419,8 @@ static bool room_in(const string &dir, unsigned long long more) {
 }
 
 // ---- live reload: tell open pages which file changed --------------------------------
-// There is no portable file-watching API (and the ESP32 has none). On the
-// board none is needed: the server announces its own changes as it makes them.
-// Elsewhere the folder is looked over every watch_ms and compared.
+// There is no portable file-watching API, so the folder is looked over every
+// watch_ms and compared.
 
 static std::mutex clients_lock;
 static std::vector<std::shared_ptr<http::Conn>> clients;
@@ -1574,16 +1433,6 @@ static void tell_clients(const string &line) {
     if (!clients[i]->gone() && clients[i]->write_all(line)) i++;
     else clients.erase(clients.begin() + static_cast<long>(i));
   }
-}
-// The board has no filesystem watcher, so disconnected SSE sessions otherwise
-// keep their TLS/socket memory until the next write or visitor. No allocation
-// or disk walk is needed to release them during quiet uptime.
-void hub_maintenance(bool ping) {
-  {
-    std::lock_guard<std::mutex> g(clients_lock);
-    clients.erase(std::remove_if(clients.begin(), clients.end(), [](const std::shared_ptr<http::Conn> &c) { return c->gone(); }), clients.end());
-  }
-  if (ping) tell_clients(": ping\n\n"); // detect peers lost without sending FIN, even on an idle card
 }
 static void announce(const string &rel) {
   Json msg(cJSON_CreateObject());
@@ -1607,12 +1456,10 @@ static bool watched_path(const string &rel, bool &in_list) {
 static void changed(const string &abs, long long delta) {
   if (!starts_with(abs, ROOT + "/") || ROOT != root_now()) return;   // the count is the open workspace's (not the state folder's, nor another workspace's)
   used_more(delta);
-  if (profile.sole_writer) free_bytes();
   const string rel = abs.substr(ROOT.size() + 1);
   bool in_list;
   if (!watched_path(rel, in_list)) return;
-  if (in_list) generation++;
-  if (profile.sole_writer) announce(rel); // elsewhere the watcher reports it
+  if (in_list) generation++;   // the watcher tells open pages
 }
 // Each turn looks the folder over for its stamp alone (a sum over every file: see Scan), which costs a stat per file and
 // holds nothing. Only when that has moved is a list of every file's own stamp made, to say which ones changed.
@@ -1655,11 +1502,9 @@ static void watch_loop() {
 
 // ---- routes ----------------------------------------------------------------------------
 
-// The page and its scripts, kept in memory on machines that can spare it and
-// re-read only when the file on disk changes.
+// The page and its scripts, kept in memory and re-read only when the file on disk changes.
 // The answers that send one share it (never a copy each), and the cache is bounded: a file over the profile's
-// most_held, or one that would take the cache past most_held in all, is sent from disk instead. (On the T3-S3 the
-// document engine's 2.6 MB WebAssembly is: its 2 MB of PSRAM could not hold it.)
+// most_held, or one that would take the cache past most_held in all, is sent from disk instead.
 struct CachedFile { long long stamp; std::shared_ptr<const string> body; };
 static std::mutex cache_lock;
 static std::map<string, CachedFile> asset_cache;
@@ -1680,32 +1525,9 @@ static http::Response file_response(const string &abs, const char *type) {
   r.length = size;
   return r;
 }
-// Whether what is being answered may go out compressed: the client's Accept-Encoding says it takes gzip. Set at the
-// start of answer(), which runs on the connection's own thread.
-static thread_local bool client_takes_gzip = false;
-static http::Response asset_plain(const string &abs, const char *type);
-// A page file. If a compressed copy stands beside it (`make card` makes them, to spare the board's radio: the page and
-// its scripts are about 750 KB, a fifth of that compressed) and is not older than the file, a client that takes gzip
-// is sent that copy as it is, with no work for the board.
 static http::Response asset_response(const string &abs, const char *type) {
-  if (client_takes_gzip) {
-    const string gz = abs + ".gz";
-    const long long packed = stamp_of(gz), plain = stamp_of(abs);
-    if (packed >= 0 && (plain < 0 || packed / 1000003LL >= plain / 1000003LL)) {
-      http::Response r = asset_plain(gz, type);
-      r.etag = "\"" + std::to_string(packed) + "g\"";
-      r.extra += "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
-      return r;
-    }
-  }
-  http::Response r = asset_plain(abs, type);
-  r.extra += "Vary: Accept-Encoding\r\n";
-  return r;
-}
-static http::Response asset_plain(const string &abs, const char *type) {
   long long stamp = stamp_of(abs);
   if (stamp < 0) return http::error(404, "no such file");
-  if (!profile.cache_assets) { http::Response r = file_response(abs, type); r.etag = "\"" + std::to_string(stamp) + "\""; return r; }
   http::Response r;
   r.type = type;
   r.etag = "\"" + std::to_string(stamp) + "\"";
@@ -1716,14 +1538,7 @@ static http::Response asset_plain(const string &abs, const char *type) {
     if (it != asset_cache.end()) { asset_bytes -= it->second.body->size(); asset_cache.erase(it); }   // changed on disk
     uint64_t size = 0;
     const bool sized = fs::file_size(abs, size);
-    bool cache_buffer = true;
-#if defined(ESP_PLATFORM) && defined(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL)
-    // Small ordinary allocations prefer internal RAM and would stay there for
-    // the whole uptime. Let the browser cache these small assets instead;
-    // retain only buffers large enough to prefer PSRAM on the S3.
-    cache_buffer = size > CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL;
-#endif
-    if (sized && cache_buffer && size <= profile.most_held && asset_bytes + size <= profile.most_held) {
+    if (sized && size <= profile.most_held && asset_bytes + size <= profile.most_held) {
       auto body = std::make_shared<string>();
       if (read_file(abs, *body)) {
         asset_bytes += body->size();
@@ -1739,8 +1554,7 @@ static http::Response asset_plain(const string &abs, const char *type) {
 }
 // One number that changes whenever a file pages care about is added, removed, resized or rewritten (see look_over),
 // worked out at most once per watch interval: a burst of requests for the list costs one look over the folder, not one
-// each. A change made through this server (touch_tree) makes the next request look again at once. On the board,
-// where only this server writes, it is not needed: changes are counted as they are made (generation).
+// each. A change made through this server (touch_tree) makes the next request look again at once.
 static std::mutex stamp_lock;
 static unsigned long long stamp_value = 0;
 static http::Clock::time_point stamp_at;
@@ -1765,8 +1579,8 @@ static unsigned long long tree_stamp() {
 }
 
 // The document list, kept between requests until something listed changes.
-// On the board it may be larger than the free memory, so it is kept in a file
-// in a hidden folder beside the documents (CACHE). Each new list is a new file;
+// For a large folder it is megabytes, so it is kept in a file in a hidden
+// folder beside the documents (CACHE), not in memory. Each new list is a new file;
 // an old one is deleted once the last answer still sending it has finished.
 static string CACHE;
 // What the cache's files take is part of what the home folder holds: counted while that is the workspace open.
@@ -1862,6 +1676,10 @@ static string csp_cards(const string &nonce) {
 }
 static const char *CSP_DATA = "Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'\r\n";
 static const char *COMMON_HEADERS = "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nX-DNS-Prefetch-Control: off\r\n";
+// /api/trust only: the trust page, opened unencrypted, asks the encrypted address whether this device trusts the hub yet
+// (trust.js), and http:// and https:// are two origins. It may have the answer, which holds nothing that is not public,
+// and which it cannot read anyway (no CORS): only whether the connection could be made.
+static const char *COMMON_HEADERS_TRUST = "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: cross-origin\r\nX-DNS-Prefetch-Control: off\r\n";
 
 // The files that make up the page. Nothing else in WWW is served.
 static const std::pair<const char *, const char *> ASSETS[] = {
@@ -1920,7 +1738,7 @@ static http::Response workspaces_response() {
 }
 // Open a workspace in place of the one that is open, and remember the choice for the next start.
 static void open_workspace(const Workspace &w) {
-  { std::scoped_lock g(root_lock, usage_lock); open_root = w.root; usage_known = false; status_free_known = false; }
+  { std::scoped_lock g(root_lock, usage_lock); open_root = w.root; usage_known = false; }
   ROOT = w.root;
   if (!WORKSPACES.empty()) { make_dirs(WORKSPACES); write_file(WORKSPACES + "/.current", w.home ? "" : w.name); }
   // Every open page is told at once: one still showing the workspace before goes no further with it (see answer).
@@ -2086,7 +1904,7 @@ static void search_links(const string &abs, const string &name, const string &re
     if (hay.find(needle) == string::npos) return;
   }
   bool more = false;
-  const std::vector<links::Item> list = links::find(name, text, most_links(), more);
+  const std::vector<links::Item> list = links::find(name, text, static_cast<size_t>(-1), more);
   int in_file = 0;
   for (size_t k = 0; k < list.size() && in_file < 3 && left > 0; k++) {
     const links::Item &it = list[k];
@@ -2111,7 +1929,7 @@ static void search_links(const string &abs, const string &name, const string &re
     }
   }
 }
-// Each file is searched in its first 2 MB, and on the board only as far as most_held (its memory holds no more).
+// Each file is searched in its first 2 MB, or only as far as most_held if that is less.
 static void search_tree(const string &dir, const string &rel, const Strings &ignore, const string &needle, cJSON *out, int &left) {
   if (depth_of(rel) > profile.max_depth) return;
   each_entry(dir, [&](const string &name, bool is_dir, uint64_t size, int64_t) {
@@ -2213,7 +2031,6 @@ static bool fit_path(const string &base, Strings &parts) {
 }
 
 static http::Response answer(http::Request &req) {
-  client_takes_gzip = req.header("accept-encoding").find("gzip") != string::npos;
   const string &p = req.path, &m = req.method;
 
   if (!known_host(req.header("host"))) return http::error(403, "unknown host name");
@@ -2228,6 +2045,8 @@ static http::Response answer(http::Request &req) {
     Json out(cJSON_CreateObject());
     cJSON_AddStringToObject(out.p, "fingerprint", secure::fingerprint(pem).c_str());
     cJSON_AddBoolToObject(out.p, "encrypted", req.tls);
+    if (!public_origin.empty()) cJSON_AddStringToObject(out.p, "address", public_origin.c_str());
+    cJSON_AddStringToObject(out.p, "scope", authority_broad ? "broad" : "name");
     return json_response(out.p);
   }
   // Someone typed http:// at a port that speaks HTTPS: send them to the trust page, or on to https://.
@@ -2239,7 +2058,7 @@ static http::Response answer(http::Request &req) {
     http::Response r;
     r.status = 308;
     r.type = "text/plain";
-    r.extra = "Location: " + string(p == "/" ? "/trust" : "https://" + req.header("host") + req.target) + "\r\n";
+    r.extra = "Location: " + string(p == "/" ? "/trust" : (public_origin.empty() ? "https://" + req.header("host") : public_origin) + req.target) + "\r\n";
     r.body = "This hub only speaks HTTPS.\n";
     r.close = true;
     return r;
@@ -2268,7 +2087,7 @@ static http::Response answer(http::Request &req) {
     }
     for (const auto &a : ASSETS) {
       if (p != a.first) continue;
-      // Scripts sit beside the page (copied there for the board), or in node_modules.
+      // Scripts sit beside the page, or in node_modules.
       string name = a.first + 1;
       http::Response r = asset_response(is_file(WWW + "/" + name) ? WWW + "/" + name : WWW + "/" + a.second, "text/javascript");
       // A worker runs under the policy its own file is sent with: the one for data would not let it run at all. It may run itself, and nothing more.
@@ -2277,7 +2096,7 @@ static http::Response answer(http::Request &req) {
     }
     // What PDF.js needs for some PDFs, fetched by the page only for such a PDF: the character maps (a PDF in Chinese,
     // Japanese or Korean, or one that names its characters by an old encoding) and the fourteen standard typefaces a
-    // PDF may use without including them. From pdfjs-dist, or beside the page on the board. Plain names only, with the
+    // PDF may use without including them. From pdfjs-dist, or beside the page. Plain names only, with the
     // types those folders hold, and nothing else of the package.
     if (starts_with(p, "/vendor/pdfjs/cmaps/") || starts_with(p, "/vendor/pdfjs/standard_fonts/")) {
       const bool cmap = starts_with(p, "/vendor/pdfjs/cmaps/");
@@ -2292,7 +2111,7 @@ static http::Response answer(http::Request &req) {
       return asset_response(is_file(WWW + p) ? WWW + p : WWW + "/node_modules/pdfjs-dist/" + folder + name, type);
     }
     // Two typefaces made for reading, offered beside the reader's serif and sans: Atkinson Hyperlegible and OpenDyslexic
-    // (both under the SIL Open Font License, from @fontsource in node_modules, or beside the page on the board). A
+    // (both under the SIL Open Font License, from @fontsource in node_modules, or beside the page). A
     // browser fetches one only when it is chosen. Their files by the names @fontsource gives them, and nothing else.
     if (starts_with(p, "/vendor/fonts/")) {
       const string name = p.substr(14);
@@ -2305,7 +2124,7 @@ static http::Response answer(http::Request &req) {
     }
     // The document engine (marginalia-engine): what reads the text of a PDF or a book and where each character is, for
     // selecting and highlighting on its pages. The seventeen files the reader loads, by name, from the package's dist
-    // folder (or beside the page, on the board): the same list sw.js keeps and `make card` copies. The rest of the
+    // folder (or beside the page): the same list sw.js keeps. The rest of the
     // package (its OCR, its Node and direct entry points) is not served, nor is whatever a newer version adds.
     if (starts_with(p, "/vendor/marginalia/")) {
       static const std::set<string> ENGINE_FILES = {
@@ -2371,7 +2190,6 @@ static http::Response answer(http::Request &req) {
     devices.push_back(d);
     if (!save_devices()) { devices.pop_back(); return http::error(500, "could not save"); }
     std::printf("paired: %s (%s)\n", d.name.c_str(), d.id.c_str());
-    notice("Paired: " + d.name);
     std::fflush(stdout);
     Json out(cJSON_CreateObject());
     cJSON *o = cJSON_AddObjectToObject(out.p, "device");
@@ -2385,22 +2203,7 @@ static http::Response answer(http::Request &req) {
   }
 
   const string device = device_of(req, cross);
-  if (device.empty()) {
-#ifdef ESP_PLATFORM
-    // Rate limit session diagnostics; never log the cookie, token or hash.
-    if (p == "/api/session") {
-      static std::atomic<long long> last{0};
-      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(http::Clock::now().time_since_epoch()).count();
-      long long previous = last.load();
-      if (ms - previous >= 10000 && last.compare_exchange_strong(previous, ms)) {
-        std::lock_guard<std::mutex> g(auth_lock);
-        ESP_LOGW("hub-auth", "session-rejected peer=%s reason=%s loaded_devices=%u", req.conn->peer.c_str(), auth_failure, static_cast<unsigned>(devices.size()));
-      }
-    }
-#endif
-    return http::error(401, "pairing required");
-  }
-  saw(device, req.conn->peer);
+  if (device.empty()) return http::error(401, "pairing required");
 
   // A page names the workspace it shows. A request from a page still showing one that is no longer open is refused
   // (412, with the one that is), so it can neither read from the open one nor write into it: a note, a front page, a
@@ -2441,7 +2244,6 @@ static http::Response answer(http::Request &req) {
     std::lock_guard<std::mutex> g(auth_lock);
     auto it = std::find_if(devices.begin(), devices.end(), [&](const Device &d) { return d.id == id; });
     if (it == devices.end()) return http::error(404, "no such device");
-    notice("Removed: " + it->name);
     devices.erase(it);
     if (!save_devices()) return http::error(500, "could not save");
     http::Response r;
@@ -2475,7 +2277,7 @@ static http::Response answer(http::Request &req) {
     }
     bool dir;
     uint64_t size64;
-    if (!fs::info(abs, dir, size64) || dir) return http::error(404, "no such file");   // fs::info: sizes past 2 GB on the board
+    if (!fs::info(abs, dir, size64) || dir) return http::error(404, "no such file");
     const unsigned long long size = size64;
     http::Response r;
     r.type = mime_of(parts.back());
@@ -2528,7 +2330,7 @@ static http::Response answer(http::Request &req) {
     std::lock_guard<std::mutex> g(clients_lock);
     // Places held by pages that have since closed are freed first.
     clients.erase(std::remove_if(clients.begin(), clients.end(), [](const std::shared_ptr<http::Conn> &c) { return c->gone(); }), clients.end());
-    if (static_cast<int>(clients.size()) >= profile.max_streams || !memory_for_one_more()) return http::error(503, "too many open pages");
+    if (static_cast<int>(clients.size()) >= profile.max_streams) return http::error(503, "too many open pages");
     http::Response r;
     req.conn->within(5000);
     if (!req.conn->write_all(string("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n") + COMMON_HEADERS + "\r\n\n")) { r.status = 500; r.close = true; return r; }
@@ -2550,19 +2352,17 @@ static http::Response answer(http::Request &req) {
 
   if (p == "/api/docs") {
     // Making the list reads the start of every document for its title, so it
-    // is kept until something listed changes. On the board only this server
-    // changes the card and counts its own changes (generation); elsewhere the
-    // folder is also looked over (one stat per file, nothing read, at most once
-    // per watch interval: tree_stamp).
+    // is kept until something listed changes: this server's own changes
+    // (generation), and the folder looked over for others' (one stat per file,
+    // nothing read, at most once per watch interval: tree_stamp).
     http::Response r;
     Sink out;
-    if (!profile.cache_listing) { out.mem = &r.body; make_list(out); return r; }
     std::lock_guard<std::mutex> g(listing_lock);
-    const unsigned long long gen = generation.load(), stamp = profile.sole_writer ? 0 : tree_stamp();
+    const unsigned long long gen = generation.load(), stamp = tree_stamp();
     if (!listing_ok || gen != listing_gen || stamp != listing_stamp || ROOT != listing_root) {
-      std::shared_ptr<ListFile> file = profile.listing_on_disk ? make_list_file() : nullptr;
+      std::shared_ptr<ListFile> file = make_list_file();
       listing_mem.reset();
-      if (!file) { // in memory, also when the card is too full for the file
+      if (!file) { // in memory, when the file cannot be written (a full disk)
         auto text = std::make_shared<string>();
         out.mem = text.get();
         make_list(out);
@@ -2599,32 +2399,8 @@ static http::Response answer(http::Request &req) {
     cJSON_AddNumberToObject(d.p, "maxUploadMB", static_cast<double>(profile.max_upload >> 20));
     cJSON_AddNumberToObject(d.p, "maxUpload", static_cast<double>(profile.max_upload));
     cJSON_AddNumberToObject(d.p, "watchMs", profile.watch_ms);
-    cJSON_AddBoolToObject(d.p, "cacheAssets", profile.cache_assets);
-    cJSON_AddBoolToObject(d.p, "cacheListing", profile.cache_listing);
     cJSON_AddNumberToObject(d.p, "maxConnections", profile.max_conns);
     cJSON_AddNumberToObject(d.p, "quotaMB", static_cast<double>(quota_bytes >> 20));
-#ifdef ESP_PLATFORM
-    // Memory now, the least there has been since start-up, and the largest
-    const esp_app_desc_t *app = esp_app_get_description();
-    char build_id[65];
-    for (size_t i = 0; i < sizeof(app->app_elf_sha256); ++i)
-      std::snprintf(build_id + i * 2, 3, "%02x", app->app_elf_sha256[i]);
-    cJSON_AddStringToObject(d.p, "firmwareBuildId", build_id);
-    cJSON_AddNumberToObject(d.p, "firmwareVersion", HUB_VERSION);
-    cJSON_AddStringToObject(d.p, "firmwareBuiltAt", (string(app->date) + " " + app->time).c_str());
-    cJSON_AddStringToObject(d.p, "firmwareIdfVersion", app->idf_ver);
-    // single block (what a large allocation can actually get).
-    cJSON_AddNumberToObject(d.p, "heapFree", esp_get_free_heap_size());
-    cJSON_AddNumberToObject(d.p, "heapLeast", esp_get_minimum_free_heap_size());
-    cJSON_AddNumberToObject(d.p, "heapLargest", static_cast<double>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
-    cJSON_AddNumberToObject(d.p, "psramFree", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
-    cJSON_AddNumberToObject(d.p, "internalFree", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
-    cJSON_AddNumberToObject(d.p, "internalLeast", static_cast<double>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
-    cJSON_AddNumberToObject(d.p, "internalLargest", static_cast<double>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
-    cJSON_AddNumberToObject(d.p, "dmaFree", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
-    cJSON_AddNumberToObject(d.p, "dmaLargest", static_cast<double>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
-    cJSON_AddNumberToObject(d.p, "psramLargest", static_cast<double>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)));
-#endif
     return json_response(d.p);
   }
 
@@ -2757,16 +2533,13 @@ static http::Response answer(http::Request &req) {
     http::Response r;
     Sink out;
     bool first = true;
-    // On the board a folder of thousands of files would not fit in memory as one answer: it is written to the card
-    // and sent from there, as the document list is.
-    std::shared_ptr<ListFile> file;
+    // A folder of tens of thousands of files is written to a file and sent from there, as the document list is, not
+    // held in memory as one answer.
+    std::shared_ptr<ListFile> file = std::make_shared<ListFile>();
     FILE *f = nullptr;
-    if (profile.listing_on_disk) {
-      file = std::make_shared<ListFile>();
-      { std::lock_guard<std::mutex> g(listing_lock); file->path = CACHE + "/files-" + std::to_string(++listing_made) + ".json"; }
-      make_dirs(CACHE);
-      if (!(f = std::fopen(file->path.c_str(), "wb"))) file.reset();   // a folder that cannot be written to: in memory instead
-    }
+    { std::lock_guard<std::mutex> g(listing_lock); file->path = CACHE + "/files-" + std::to_string(++listing_made) + ".json"; }
+    make_dirs(CACHE);
+    if (!(f = std::fopen(file->path.c_str(), "wb"))) file.reset();   // a folder that cannot be written to: in memory instead
     if (f) out.file = f;
     else out.mem = &r.body;
     out.put("[");
@@ -2798,7 +2571,7 @@ static http::Response answer(http::Request &req) {
     make_dirs(into);
     const bool kept = sys::move(ROOT + "/" + key, into + "/" + parts.back());
     if (!kept) { remove_tree(into); if (!remove_tree(ROOT + "/" + key)) return http::error(500, "could not remove"); }
-    else changed(ROOT + "/" + key, 0);   // gone from the list: on the board, open pages are told (moved, so nothing is freed yet)
+    else changed(ROOT + "/" + key, 0);   // gone from the list (moved, so nothing is freed yet)
     touch_tree();
     Json taken(cJSON_CreateObject());   // the locks it had, put back with it
     Json file(read_settings_file());
@@ -2871,7 +2644,7 @@ static http::Response answer(http::Request &req) {
     if (is_dir(back) || is_file(back)) return http::error(409, "something by that name is there now");
     make_dirs(dirname_of(back));
     if (!sys::move(held + "/" + parts.back(), back)) return http::error(500, "could not put it back");
-    changed(back, 0);   // in the list again: on the board, open pages are told
+    changed(back, 0);   // in the list again
     let_go(ROOT, undo);
     const cJSON *locks = cJSON_GetObjectItemCaseSensitive(info.p, "locks");
     if (cJSON_IsObject(locks) && cJSON_GetArraySize(locks) > 0 && !damaged(ROOT + "/hub.json", false)) {
@@ -2901,7 +2674,7 @@ static http::Response answer(http::Request &req) {
     string text;
     if (!read_file(abs, text)) return http::error(404, "no such file");
     bool more = false;
-    const std::vector<links::Item> list = links::find(parts.back(), text, most_links(), more);
+    const std::vector<links::Item> list = links::find(parts.back(), text, static_cast<size_t>(-1), more);
     if (page) {
       // The reader says which colours its pane has, so the gallery matches: six hex digits each, or the plain theme's.
       links::Look look;
@@ -3060,12 +2833,12 @@ static http::Response answer(http::Request &req) {
     bool intact;
     Json notes(read_notes(intact));   // read once; one that cannot be read is refused, never replaced
     if (!intact) return damaged_error("notes.json");
-    // A note written while the board was out of reach arrives later with the id
+    // A note written while the hub was out of reach arrives later with the id
     // and time it was given on the device. Sending the same one twice is harmless.
     string own_id = str_of(body.p, "id"), own_ts = str_of(body.p, "ts");
     const cJSON *seen;
     cJSON_ArrayForEach(seen, notes.p) if (!own_id.empty() && str_of(seen, "id") == own_id) return json_response(seen);
-    if (!room_for(raw.size())) { notice("Storage is full"); return http::error(507, "storage is full"); }
+    if (!room_for(raw.size())) return http::error(507, "storage is full");
     bool id_ok = own_id.size() >= 6 && own_id.size() <= 40 && std::all_of(own_id.begin(), own_id.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; });
     bool ts_ok = own_ts.size() >= 20 && own_ts.size() <= 30 && own_ts.back() == 'Z' && own_ts[4] == '-' && own_ts[7] == '-' && own_ts[10] == 'T' && own_ts[13] == ':' && own_ts[16] == ':' &&
                  std::all_of(own_ts.begin(), own_ts.end() - 1, [](unsigned char c) { return std::isdigit(c) || c == '-' || c == 'T' || c == ':' || c == '.'; });
@@ -3192,7 +2965,7 @@ static http::Response answer(http::Request &req) {
     if (join(parts) != asked) { cJSON_AddStringToObject(out.p, "path", join(parts).c_str()); cJSON_AddBoolToObject(out.p, "shortened", true); }
     // A file that is here already is left as it is, unless the upload says it is a newer
     // copy of it ("replace=1": an update of a folder that was uploaded before). A folder
-    // of that name is never replaced by a file. (fs::info: one look, and sizes past 2 GB on the board.)
+    // of that name is never replaced by a file.
     bool exists_dir = false;
     uint64_t exists_size = 0;
     const bool exists = fs::info(abs, exists_dir, exists_size), replace = exists && !exists_dir && req.query.count("replace");
@@ -3202,15 +2975,9 @@ static http::Response answer(http::Request &req) {
       return json_response(out.p);
     }
     const unsigned long long old_size = replace ? exists_size : 0;
-    if (!room_in(base, req.content_length)) { notice("Storage is full"); return http::error(507, "storage is full"); }
-    // On the board the file is written in the small cache folder and then moved
-    // into place: FAT searches a folder from its start to add a name, so a
-    // temporary name beside the file would cost a big folder a second search.
-    // Its folders are made once it has all arrived, so a failed upload leaves none.
-    if (profile.sole_writer) tmp = CACHE + "/up-" + secure::random_hex(4) + ".tmp";
-    make_dirs(profile.sole_writer ? CACHE : dirname_of(abs));
+    if (!room_in(base, req.content_length)) return http::error(507, "storage is full");
+    make_dirs(dirname_of(abs));
     if (int bad = req.save_body(tmp, profile.max_upload, profile.piece)) return bad == 507 ? http::error(507, "storage is full") : bad == 500 ? refuse(500, "could not save") : body_error(bad);
-    if (profile.sole_writer) make_dirs(dirname_of(abs));
     if (!sys::replace(tmp, abs)) { ::unlink(tmp.c_str()); return http::error(500, "could not save"); }
     changed(abs, static_cast<long long>(req.content_length) - static_cast<long long>(old_size));   // what it adds; less than nothing if it shrank
     if (join(parts) != asked) { std::lock_guard<std::mutex> g(store_lock); remember_name(base, join(parts), asked); }
@@ -3224,75 +2991,6 @@ static http::Response answer(http::Request &req) {
   return http::error(404, "not found");
 }
 
-void hub_status(HubStatus &out) {
-  out = HubStatus();
-  out.running = serving.load();
-#ifdef ESP_PLATFORM
-  const char *ip = board_ip();
-  std::snprintf(out.host, sizeof out.host, "%s", ip ? ip : "");
-#else
-  std::snprintf(out.host, sizeof out.host, "%s", bind_host.c_str());
-#endif
-  out.port = serve_port;
-  out.tls = tls_on;
-  std::snprintf(out.fingerprint, sizeof out.fingerprint, "%s", ca_fingerprint_text.c_str());
-  // Codex (B04): select the newest eight directly into the fixed output.
-  // No temporary maps, sets, vectors or string copies on the screen/watch tasks.
-  {
-    std::scoped_lock g(auth_lock, clients_lock, seen_lock);
-    auto left = std::chrono::duration_cast<std::chrono::seconds>(pair_until - http::Clock::now()).count();
-    if (pair_code.size() == 8 && left > 0) {
-      std::snprintf(out.pair_code, sizeof out.pair_code, "%.4s-%.4s", pair_code.c_str(), pair_code.c_str() + 4);
-      out.pair_seconds = static_cast<int>(left);
-    }
-    constexpr int capacity = static_cast<int>(sizeof out.peers / sizeof out.peers[0]);
-    http::Clock::time_point times[capacity]{};
-    const auto recent = http::Clock::now() - std::chrono::minutes(2);
-    for (const auto &kv : seen_devices) {
-      const char *name = kv.first == "local" ? "this computer" : nullptr;
-      if (!name) {
-        auto device = std::find_if(devices.begin(), devices.end(), [&](const Device &d) { return d.id == kv.first; });
-        if (device != devices.end()) name = device->name.c_str();
-      }
-      if (!name) continue;
-      const bool live = std::any_of(clients.begin(), clients.end(), [&](const auto &c) { return c->who == kv.first && !c->gone(); });
-      if (!live && kv.second.at < recent) continue;
-      int at = 0;
-      while (at < out.peer_count && (out.peers[at].live != live ? out.peers[at].live : times[at] >= kv.second.at)) ++at;
-      if (at == capacity) continue;
-      if (out.peer_count < capacity) ++out.peer_count;
-      for (int i = out.peer_count - 1; i > at; --i) { out.peers[i] = out.peers[i - 1]; times[i] = times[i - 1]; }
-      HubPeer &p = out.peers[at];
-      std::snprintf(p.name, sizeof p.name, "%s", name);
-      std::snprintf(p.ip, sizeof p.ip, "%s", kv.second.ip.c_str());
-      p.live = live;
-      times[at] = kv.second.at;
-    }
-  }
-  {
-    std::lock_guard<std::mutex> g(notice_lock);
-    if (http::Clock::now() < notice_until) std::snprintf(out.notice, sizeof out.notice, "%s", notice_text.c_str());
-  }
-  // Only once serving, and only what is already counted: a screen asking must never set off a walk of the card.
-  if (out.running) {
-    std::lock_guard<std::mutex> g(usage_lock);
-    if (usage_known && usage_count > 0) out.used = static_cast<uint64_t>(usage_count);
-    out.free = status_free;
-    out.free_known = status_free_known;
-  }
-}
-int hub_busy() { return http::active().load(); }
-bool hub_update_begin() {
-  bool expected = false;
-  if (!update_reserved.compare_exchange_strong(expected, true)) return false;
-  // No uploads, streams or audio transfers may be interrupted by installation.
-  hub_maintenance();
-  std::lock_guard<std::mutex> g(clients_lock);
-  if (http::active().load() != 0 || !clients.empty()) { update_reserved = false; return false; }
-  return true;
-}
-void hub_update_end() { update_reserved = false; }
-
 // Every answer leaves with the headers that say what a browser may do with it.
 static http::Response route(http::Request &req) {
   ROOT = root_now();
@@ -3302,7 +3000,6 @@ static http::Response route(http::Request &req) {
   if (req.method == "POST" || req.method == "PUT" || req.method == "DELETE") {
     // Also covers hidden/state files, permanent purges and failed writes that
     // cleaned up temporary files. Readers coalesce this with ordinary events.
-    if (profile.sole_writer) hub_refresh_storage();
     tell_clients("event: storage\ndata: {}\n\n");
   }
   if (!renew_cookie.empty() && r.extra.find("Set-Cookie") == string::npos) r.extra += device_cookie(renew_cookie, req.tls);
@@ -3312,6 +3009,8 @@ static http::Response route(http::Request &req) {
     // The page may also talk to the other hubs it has been told about.
     string csp = CSP_PAGE, also;
     if (req.path == "/") for (const Hub &h : read_hubs()) also += " " + h.url;
+    // The trust page, opened at an address, asks the name whether this device trusts it yet (see trust.js).
+    if (req.path == "/trust" && !public_origin.empty() && !req.tls) also += " " + public_origin;
     size_t at = csp.find("connect-src 'self'");
     if (at != string::npos) csp.insert(at + 18, also);
     r.extra += csp;
@@ -3320,7 +3019,7 @@ static http::Response route(http::Request &req) {
     if (!also.empty() && !r.etag.empty()) r.etag.insert(r.etag.size() - 1, "-" + workspace_id(also));
   }
   else if (r.extra.find("Content-Security-Policy") == string::npos && r.type != "application/pdf") r.extra += CSP_DATA;
-  r.extra += COMMON_HEADERS;
+  r.extra += req.path == "/api/trust" ? COMMON_HEADERS_TRUST : COMMON_HEADERS;
   // A reader loaded from another hub may read the answer (see cross_site, above).
   if (cross_site(req) && plain_origin(req.header("origin"))) r.extra += "Access-Control-Allow-Origin: " + req.header("origin") + "\r\nAccess-Control-Expose-Headers: X-Hub-Workspace\r\nVary: Origin\r\n";
   // A page file the browser already has: say so, and send nothing. Done last,
@@ -3332,13 +3031,7 @@ static http::Response route(http::Request &req) {
 
 static bool loopback(const string &host) { return starts_with(host, "127.") || host == "localhost"; }
 
-// On the board there is no command line: esp32/main/board.cpp brings up Wi-Fi
-// and the SD card, then calls this with the arguments it wants.
-#ifdef ESP_PLATFORM
-int hub_main(int argc, char **argv) {
-#else
 int main(int argc, char **argv) {
-#endif
   string folder = ".", host = "127.0.0.1", www, forced, workspaces;
   int port = 4321;
   bool want_tls = false, insecure = false, make_cert = false, new_authority = false;
@@ -3362,7 +3055,7 @@ int main(int argc, char **argv) {
     else if (a == "--make-cert") make_cert = true;
     else if (a == "--new-authority") make_cert = new_authority = true;
     else if (a == "--help" || a == "-h") {
-      std::printf("usage: hubd [folder] [--port 4321] [--host 127.0.0.1] [--www <folder>/hub] [--profile desktop|small|esp32]\n"
+      std::printf("usage: hubd [folder] [--port 4321] [--host 127.0.0.1] [--www <folder>/hub] [--profile desktop|small]\n"
                   "            [--state <dir>] [--workspaces <dir>] [--tls] [--insecure-http] [--pair-local] [--allow-host <name>] [--quota-mb <n>] [--title <name>]\n"
                   "       hubd --make-cert [--state <dir>] [--allow-host <name>]\n"
                   "       hubd --new-authority [--state <dir>] [--allow-host <name>]\n\n"
@@ -3382,7 +3075,6 @@ int main(int argc, char **argv) {
   }
   make_dirs(STATE);
   sys::owner_only(STATE, 0700);
-  recover_folder(STATE); // certificates and paired devices, before they are read
   if (!sys::net_start()) { std::fprintf(stderr, "the network could not be started\n"); return 1; }   // before the machine's names are asked for
   bind_host = host;
   if (!secure::rng().ok) { std::fprintf(stderr, "no source of random numbers\n"); return 1; }
@@ -3395,10 +3087,13 @@ int main(int argc, char **argv) {
     string err;
     Strings names;
     for (const string &n : host_names()) if (n.find(':') == string::npos) names.push_back(n);
-    if (!secure::ensure_certs(STATE, names, certs, err, new_authority)) { std::fprintf(stderr, "certificates: %s\n", err.c_str()); return 1; }
+    Strings scope = {HUB_NAME};   // what a new authority may vouch for: the name, and names asked for by hand
+    for (const string &h : extra_hosts) scope.push_back(lower(h));
+    if (!secure::ensure_certs(STATE, names, scope, certs, err, new_authority)) { std::fprintf(stderr, "certificates: %s\n", err.c_str()); return 1; }
     if (certs.new_authority) {
-      std::printf("A NEW AUTHORITY WAS MADE. It can vouch for this hub's names and home-network addresses only.\n"
-                  "  Every device that uses this hub must install it once (steps below, or the hub's /trust page).\n");
+      std::printf("A NEW AUTHORITY WAS MADE. It can vouch for %s only%s: no other name, and no address.\n"
+                  "  Every device that uses this hub must install it once (steps below, or the hub's /trust page).\n",
+                  HUB_NAME.c_str(), extra_hosts.empty() ? "" : " (and the names given with --allow-host)");
       if (certs.replaced_open) std::printf("  It replaces an earlier authority that had no such limits. That one's key has been deleted here.\n"
                                            "  REMOVE THE EARLIER ONE (\"Hub local authority\") from every device it was installed on:\n"
                                            "    iPhone: Settings > General > VPN & Device Management > Hub local authority > Remove Profile\n"
@@ -3409,18 +3104,32 @@ int main(int argc, char **argv) {
       for (const string &n : certs.covered) std::printf(" %s", n.c_str());
       std::printf("\n");
     }
-    if (!certs.left_out.empty()) {
+    // Only the names asked for by hand are worth a word: the machine's own names and addresses are left out by design.
+    Strings asked_out;
+    for (const string &n : certs.left_out) if (std::find(scope.begin(), scope.end(), n) != scope.end()) asked_out.push_back(n);
+    if (!asked_out.empty()) {
       std::printf("not in the certificate (outside what the authority may vouch for):");
-      for (const string &n : certs.left_out) std::printf(" %s", n.c_str());
-      std::printf("\n  For a name of your own, pass it with --allow-host and make a new authority with --new-authority.\n");
+      for (const string &n : asked_out) std::printf(" %s", n.c_str());
+      std::printf("\n  A name of your own has to be known when the authority is made: --allow-host with --new-authority.\n");
     }
+    authority_broad = certs.addresses;
+    if (certs.addresses) {
+      std::printf("NOTE: this hub's authority was made before 19 October 2026. It may vouch for any name under .local and any\n"
+                  "  private address, not only this hub, so a copy of its key could pose as the router or a printer too.\n"
+                  "  If no device has installed it yet, replace it now: cd hub && npm run cert:new-authority (see CERTIFICATES.md).\n");
+    }
+    if (std::find(certs.covered.begin(), certs.covered.end(), HUB_NAME) != certs.covered.end()) public_origin = "https://" + HUB_NAME + ":" + std::to_string(port);
     // Where to go to trust it, and the fingerprint to check there, together (23). The trust page comes over a connection
     // that is not encrypted yet, so what it shows can be swapped on the way; what is printed here cannot.
     std::printf("To trust this hub on another device (once for each device):\n");
     if (!loopback(host)) {
-      Strings at;
-      for (const string &n : names) if (n != "localhost" && n != "127.0.0.1" && n != "hub.local" && (secure::home_address(n) || ends_with(n, ".local"))) at.push_back(n);
-      for (size_t i = 0; i < at.size() && i < 4; i++) std::printf("  %s http://%s:%d/trust\n", i ? "or  " : "open", at[i].c_str(), port);
+      std::printf("  open http://%s:%d/trust\n", HUB_NAME.c_str(), port);
+      for (const sys::LanAddress &a : sys::lan_addresses()) {
+        char ip[INET_ADDRSTRLEN] = "";
+        ::inet_ntop(AF_INET, &a.addr, ip, sizeof ip);
+        std::printf("    (a device that cannot find that name: http://%s:%d/trust)\n", ip, port);
+        break;
+      }
     } else {
       std::printf("  (this hub answers this machine only: start it with --host 0.0.0.0 for other devices)\n");
     }
@@ -3430,9 +3139,7 @@ int main(int argc, char **argv) {
                 certs.ca_fingerprint.c_str(), certs.ca_path.c_str());
     if (make_cert) return 0;
     if (!tls.load(certs.cert_path, certs.key_path, err)) { std::fprintf(stderr, "TLS: %s\n", err.c_str()); return 1; }
-    if (profile.sole_writer) mbedtls_ssl_cache_set_max_entries(&tls.cache, profile.max_conns * 2);
     tls_on = true;
-    ca_fingerprint_text = certs.ca_fingerprint.substr(0, 23);
   } else if (!loopback(host)) {
     std::printf("WARNING: serving the network without encryption. Anyone on it can read and change what is sent.\n");
   }
@@ -3447,7 +3154,7 @@ int main(int argc, char **argv) {
   if (!sys::real_path(www, resolved) || !is_file(resolved + "/index.html")) { std::fprintf(stderr, "no index.html in %s\n", www.c_str()); return 1; }
   WWW = resolved;
   // Workspaces of their own are kept beside the page, unless the page is part
-  // of what is being served (as on the board), or where --workspaces says.
+  // of what is being served, or where --workspaces says.
   if (workspaces.empty() && !starts_with(WWW + "/", HOME_DIR + "/")) workspaces = WWW + "/workspaces";
   if (!workspaces.empty()) {
     make_dirs(workspaces);
@@ -3466,34 +3173,22 @@ int main(int argc, char **argv) {
   if (is_dir(CACHE)) { unsigned long long freed = 0; remove_tree(CACHE, freed); } // lists left by an earlier run
   load_devices();
   std::printf("hubd: %s://%s:%d  (reading %s)\n", tls_on ? "https" : "http", host == "0.0.0.0" ? "localhost" : host.c_str(), port, ROOT.c_str());
-  if (tls_on) std::printf("On this computer, open http://localhost:%d (no certificate needed). Other devices use https:// and the authority above.\n", port);
+  if (tls_on) std::printf("On this computer, open http://localhost:%d (no certificate needed).\n", port);
+  if (!loopback(host)) std::printf("Every other device: %s (the same address on every device, whatever this machine's IP)\n",
+                                   public_origin.empty() ? ("http://" + HUB_NAME + ":" + std::to_string(port)).c_str() : public_origin.c_str());
   std::printf("device: %s profile, %u cores, %llu MB memory; uploads up to %zu MB, %d connections at once\n", profile.name, device_cores, device_memory_mb, profile.max_upload >> 20, profile.max_conns);
-  if (profile.sole_writer) {
-    // Nothing else writes here: measure once now, then keep count as files are
-    // written. Saves cut short by a power cut are put right first.
-    Strings temporary;
-    Scan s = look_over(nullptr, &temporary);
-    bool fixed = false;
-    for (const string &t : temporary) fixed = recover(t) || fixed;
-    if (fixed) s = look_over();
-    std::printf("folder: %llu files, %llu MB; only this server changes it, so it is not watched\n", s.files, s.bytes >> 20);
-  } else {
-    std::thread(watch_loop).detach();
-    std::printf("folder: checked for changes every %d ms\n", profile.watch_ms);
-  }
-  // On the board this is also when FatFS counts the card's free space (once; a few seconds at most).
+  std::thread(watch_loop).detach();
+  std::printf("folder: checked for changes every %d ms\n", profile.watch_ms);
   uint64_t disk_total = 0, disk_free = 0;
   if (fs::space(ROOT, disk_total, disk_free)) std::printf("disk: %llu MB free of %llu MB", static_cast<unsigned long long>(disk_free >> 20), static_cast<unsigned long long>(disk_total >> 20));
   else std::printf("disk: free space unknown");
-  free_bytes(); // seed the fixed status snapshot before the screen can show storage
   if (quota_bytes) std::printf("; the folder may hold up to %llu MB\n", quota_bytes >> 20);
   else std::printf("; the folder may fill it, less 16 MB\n");
-#ifdef ESP_PLATFORM
-  std::printf("memory: %u bytes free, largest block %u (also at /api/device)\n", static_cast<unsigned>(esp_get_free_heap_size()), static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
-#endif
   std::printf("%zu paired device%s%s\n", devices.size(), devices.size() == 1 ? "" : "s", pair_local ? "" : "; this machine's own browser needs no pairing");
   // With nobody paired yet, someone has to be let in: offer a code on the terminal.
   if (devices.empty() && (pair_local || !loopback(host))) { std::lock_guard<std::mutex> g(auth_lock); offer_code(true); }
+  // Only a hub that other devices may reach is announced on the network.
+  if (!loopback(host)) sys::announce(HUB_NAME, port, [](const string &what) { std::printf("name: %s\n", what.c_str()); std::fflush(stdout); });
   std::fflush(stdout);
   http::Options opt;
   opt.host = host;
@@ -3503,8 +3198,5 @@ int main(int argc, char **argv) {
   opt.max_conns = profile.max_conns;
   opt.keepalive_ms = profile.keepalive_ms;
   opt.piece = profile.piece;
-  opt.admit = memory_for_one_more;
-  opt.listening = [] { serving = true; };
-  serve_port = port;
   return http::serve(opt, route);
 }

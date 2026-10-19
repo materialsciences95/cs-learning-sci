@@ -139,23 +139,6 @@ const checks = [
     await p.clock.fastForward(31000);
     check(t, requests === before + 1, 'closed settings do not poll storage');
   }],
-  ['firmware', async (t) => {
-    const p = await page(t);
-    let buildId = 'a'.repeat(64);
-    await p.route('**/api/device', (r) => r.fulfill({ json: {
-      profile: 'esp32-psram', maxUpload: 1024, firmwareVersion: 1,
-      firmwareBuiltAt: 'Oct 11 2026 12:00:00', firmwareBuildId: buildId,
-    } }));
-    await p.goto(base + '/');
-    await p.locator('#settingsBtn').click();
-    await until(p, (id) => document.getElementById('privacy').textContent.includes(id), buildId);
-    check(t, await p.locator('#privacy').textContent().then((s) => s.includes('Firmware v1')), 'settings identifies the running firmware');
-    await p.locator('#settingsBtn').click();
-    buildId = 'b'.repeat(64);
-    await p.locator('#settingsBtn').click();
-    await until(p, (id) => document.getElementById('privacy').textContent.includes(id), buildId);
-    check(t, !(await p.locator('#privacy').textContent()).includes('a'.repeat(64)), 'reopening settings refreshes the firmware build ID');
-  }],
   ['starts', async (t) => {
     const p = await page(t);
     await p.goto(base + '/');

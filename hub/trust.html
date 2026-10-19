@@ -14,62 +14,64 @@
   li { margin-bottom: 6px; }
   .state { padding: 10px 12px; border: 1px solid #ddd8ca; border-left: 4px solid #8c2f1b; background: #f4f1e8; }
   .state.ok { border-left-color: #3f8f4f; }
+  .warn { padding: 10px 12px; border: 1px solid #e3c9a8; border-left: 4px solid #b5651d; background: #fbf3e8; }
   .btn { display: inline-block; padding: 10px 18px; background: #1d1b16; color: #fdfcf7; text-decoration: none; }
   code { font: 13px/1.5 Menlo, Consolas, monospace; overflow-wrap: anywhere; }
   details { border-top: 1px solid #ddd8ca; padding: 8px 0; }
   summary { cursor: pointer; font-weight: 600; }
   small { color: #6f6a5f; }
+  [hidden] { display: none; }
 </style>
 </head>
 <body>
 <main>
   <h1>Trust this hub</h1>
   <p id="state" class="state">Checking how this page reached you…</p>
+  <p id="broad" class="warn" hidden><b>Don't install this one yet.</b> This hub still has an older authority that may vouch for any <code>.local</code> name and any home-network address, not only the hub. On the hub's computer, run <code>cd hub &amp;&amp; npm run cert:new-authority</code>, start the hub again, and come back here.</p>
 
-  <p>The hub encrypts everything it sends. To do that it shows your device a certificate, and your device has never met the hub, so the browser warns you. You fix that once per device by installing the hub's own <b>certificate authority</b>: a small file that says "certificates signed by this hub are genuine".</p>
-  <p><small>This authority is limited to configured hub names, other <code>.local</code> names and private-network IP addresses. Those limits are broader than this one board: a stolen issuer key could impersonate another local device. It is public, not a secret; the issuer's private signing key stays on the hub. The root authority's own private key is not saved.</small></p>
-  <p><small><b>Replacing an older one?</b> A hub set up before October 2026 used an authority called "Hub local authority", which had no such limit. If this device has it, remove it: on an iPhone or iPad, Settings → General → VPN &amp; Device Management → "Hub local authority" → Remove Profile; on a Mac, Keychain Access → search for "Hub local authority" → delete it. Then install the new one below.</small></p>
+  <p>Once for each device. The hub encrypts everything it sends, and to be sure it is talking to the hub, your device needs the hub's own <b>certificate authority</b>: a small public file that says "certificates signed for <code id="name">learner-servr.local</code> are genuine".</p>
+  <p><small><b>What it can vouch for:</b> that one name, and nothing else: no website, no other device at home (the router, a printer), no address. It is for encrypted web pages only, not email or software. Someone who copied the hub's key could pose as the hub to this device, and as nothing else. You can remove it at any time in the same settings where you install it.</small></p>
 
-  <h2>1. Check it is the right hub</h2>
-  <p>The hub printed a full SHA-256 fingerprint when it started. The board's OLED shows only an abbreviation; use the full USB serial output for verification. It must match this one:</p>
+  <h2>1. Get the file</h2>
+  <p><b>Best:</b> copy it from the hub's computer straight to this device: by AirDrop, a cable or a USB stick. It is <code>ca.pem</code> in the hub's state folder (on a Mac, <code>~/.config/hub/ca.pem</code>). Nothing on the network can change it on the way.</p>
+  <p><b>Or</b> download it here: <a class="btn" href="/hub-ca.crt" download="hub-ca.crt">Download hub-ca.crt</a></p>
+  <p>Either way, before installing, compare its SHA-256 fingerprint (your device shows it under the certificate's details) with the one the hub printed in its terminal when it started. All of it must match. This page shows it too:</p>
   <p><code id="print">…</code></p>
-  <p><small><b>Why this matters.</b> Until the authority is installed, this page and the file below come over a connection that is not encrypted yet. Someone else on the same network could swap the file, and the fingerprint shown here, for their own; this device would then trust them, and they could read everything it sends to the hub. What they cannot change is what the hub itself printed. So compare with that, character for character, not with anything else this browser shows. If they differ, do not install it.</small></p>
-  <p><small><b>Without the network at all:</b> copy the file from the hub's computer to this device directly (AirDrop, a cable, a USB stick) and install it from there. The hub printed where it is (<code>ca.pem</code> in its state folder); it is the same file as the download below.</small></p>
+  <p><small>Why the terminal, and not this page: until the authority is installed, this page comes unencrypted, so someone on the same network could swap both the file and the fingerprint shown here. They cannot change what the hub printed on its own screen.</small></p>
 
-  <h2>2. Download the authority</h2>
-  <p><a class="btn" href="/hub-ca.crt" download="hub-ca.crt">Download hub-ca.crt</a></p>
-  <p><b>Verify the downloaded certificate before installing it.</b> Compare its actual SHA-256 certificate fingerprint, using certificate details or a trusted certificate tool, with the full fingerprint in the hub's USB serial output or trusted terminal. Matching this web page alone is insufficient: an attacker could leave its displayed fingerprint unchanged while replacing the download. The OLED shows only an abbreviated fingerprint. If you cannot verify the file, transfer the public certificate through a trusted connection instead of installing an unchecked network download.</p>
-
-  <h2>3. Install it</h2>
+  <h2>2. Install it</h2>
   <div id="steps">
     <details data-os="ios"><summary>iPhone and iPad</summary><ol>
-      <li>Download it in Safari and allow the profile.</li>
-      <li>Settings → General → VPN &amp; Device Management → the "Hub authority (this hub only)" profile → Install.</li>
+      <li>Open the file (from AirDrop, or the download above in Safari) and allow the profile.</li>
+      <li>Settings → General → VPN &amp; Device Management → "Hub authority (this hub only)": check the fingerprint under More Details, then Install.</li>
       <li>Settings → General → About → Certificate Trust Settings → switch on "Hub authority (this hub only)".</li>
     </ol></details>
     <details data-os="android"><summary>Android</summary><ol>
       <li>Settings → Security (or "Security &amp; privacy") → More settings → Encryption &amp; credentials → Install a certificate → CA certificate.</li>
-      <li>Choose "Install anyway", then pick hub-ca.crt from Downloads.</li>
+      <li>Choose "Install anyway", then pick the file.</li>
     </ol></details>
     <details data-os="mac"><summary>Mac</summary><ol>
-      <li>Open the downloaded file; Keychain Access adds it to the login keychain.</li>
-      <li>In Keychain Access, double-click "Hub authority (this hub only)" → Trust → "When using this certificate": Always Trust.</li>
-      <li>Firefox keeps its own list: Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import.</li>
+      <li>Not needed on the hub's own computer: open <code>http://localhost:4321</code> there.</li>
+      <li>On another Mac: open the file; Keychain Access adds it to the login keychain. Double-click "Hub authority (this hub only)" → Trust → "Secure Sockets Layer (SSL)": Always Trust.</li>
     </ol></details>
     <details data-os="windows"><summary>Windows</summary><ol>
-      <li>Open the downloaded file → Install Certificate → Current User.</li>
-      <li>"Place all certificates in the following store" → Trusted Root Certification Authorities → Finish.</li>
+      <li>Open the file → Install Certificate → Current User.</li>
+      <li>"Place all certificates in the following store" → Trusted Root Certification Authorities → Finish. Windows shows a thumbprint (SHA-1); <code>openssl x509 -in ca.pem -noout -fingerprint -sha1</code> on the hub's computer prints the one to compare.</li>
     </ol></details>
     <details data-os="linux"><summary>Linux</summary><ol>
       <li>Chrome: Settings → Privacy and security → Security → Manage certificates → Authorities → Import.</li>
-      <li>Firefox: Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import.</li>
+      <li>Firefox (every system): Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import.</li>
     </ol></details>
   </div>
 
-  <h2>4. Open the reader</h2>
-  <p><a class="btn" id="open" href="/">Open the reader over HTTPS</a></p>
-  <p>If it opens with no warning, this device trusts the hub and you are done. If the browser still warns, the authority is not installed yet (on iPhone, step 3's last line is the one most often missed); close and reopen the browser after installing.</p>
-  <p><small>Next the reader asks for a pairing code, which is a separate step: the certificate proves the hub to your device, the code proves your device to the hub.</small></p>
+  <h2>3. Open the reader</h2>
+  <p><a class="btn" id="open" href="/">Open the reader</a></p>
+  <p>No warning means it worked: from now on this device goes straight to the reader, at the same address whatever the hub's computer is doing. If the browser warns, stop and don't tap through it; on an iPhone, step 2's last line is the one most often missed.</p>
+  <p><small>Then the reader asks for a pairing code, once: the certificate proves the hub to your device, the code proves your device to the hub. The code is in the hub's terminal, or on a device that is paired already (Settings → devices…).</small></p>
+
+  <details><summary>Replacing an older one?</summary>
+    <p><small>A hub set up before 3 October 2026 used "Hub local authority", which had no limits at all; one set up before 19 October used "Hub authority (this hub only)" with a wider scope than now. Remove an old one before installing the new: on an iPhone, Settings → General → VPN &amp; Device Management → the profile → Remove Profile; on a Mac, Keychain Access → search "Hub" → delete it.</small></p>
+  </details>
 </main>
 <script src="/trust.js"></script>
 </body>
