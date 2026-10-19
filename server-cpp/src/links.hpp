@@ -396,12 +396,37 @@ let order = tiles.slice(), shown = order, pages = Math.max(1, Math.ceil(tiles.le
 const boxOf = (t) => t.querySelector('.thumb');   // the part of a card that shows the media
 const list = document.getElementById('list'), size = document.getElementById('size');
 let page = 0;
-const load = (v) => { if (v && v.dataset.src && !v.src) v.src = v.dataset.src; };
+// A file of thousands holds thousands of players, so none is given its address until it is wanted: a card's video
+// when it comes in sight, a viewer's when it is opened (and taken back when it is left). A phone has few decoders
+// and little memory: videos are fetched a few at a time, and only so many clips in sight play at once.
+const load = (v) => { if (!v) return; if (v.dataset.poster && !v.poster) v.poster = v.dataset.poster; if (v.dataset.src && !v.getAttribute('src')) v.src = v.dataset.src; };
+const unload = (v) => { if (!v || !v.dataset.src || !v.getAttribute('src')) return; v.pause(); v.removeAttribute('src'); v.load(); };
+const phone = matchMedia('(pointer: coarse)').matches, CLIPS = phone ? 2 : 6, LOADS = phone ? 2 : 4;
+const waiting = [];
+let loading = 0;
+function pump() {
+  while (loading < LOADS && waiting.length) {
+    const v = waiting.shift();
+    if (v.getAttribute('src') || !v.isConnected) continue;
+    loading++;
+    let done = false;
+    const end = () => { if (!done) { done = true; loading--; pump(); } };
+    v.addEventListener('loadeddata', end, { once: true });
+    v.addEventListener('error', end, { once: true });
+    setTimeout(end, 8000);
+    load(v);
+  }
+}
+const fetchSoon = (v) => { if (v.dataset.src && !v.getAttribute('src') && !waiting.includes(v)) { waiting.push(v); pump(); } };
+const peeking = new Set();   // clips in sight; the first CLIPS of them play
 const seen = new IntersectionObserver((all) => {
   for (const e of all) {
     const v = e.target;
-    if (e.isIntersecting) { load(v); if ('peek' in v.dataset) v.play().catch(() => {}); } else v.pause();
+    if (e.isIntersecting) { fetchSoon(v); if ('peek' in v.dataset) peeking.add(v); }
+    else { peeking.delete(v); const at = waiting.indexOf(v); if (at >= 0) waiting.splice(at, 1); v.pause(); }
   }
+  let n = 0;
+  for (const v of peeking) if (n++ < CLIPS) { if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
 }, { rootMargin: '200px' });
 const shape = (m) => { const w = m.naturalWidth || m.videoWidth, h = m.naturalHeight || m.videoHeight; if (w && h) m.closest('.thumb').style.aspectRatio = String(Math.min(2.5, Math.max(0.4, w / h))); };
 for (const m of grid ? grid.querySelectorAll('img, video') : []) {
@@ -436,7 +461,7 @@ function playHere(t, one) {
   v.className = 'live';
   if (v.tagName === 'IMG') { v.referrerPolicy = 'no-referrer'; v.alt = ''; }
   else { v.controls = v.playsInline = true; v.loop = from ? from.loop : /\.webm([?#]|$)/i.test(one.dataset.url); }
-  v.src = one ? one.dataset.url : from.dataset.src || from.src;
+  v.src = one ? one.dataset.url : from.dataset.src || from.getAttribute('src');
   if (one) one.classList.add('on');
   x.className = 'shut';
   x.textContent = '×';
@@ -450,7 +475,7 @@ function playHere(t, one) {
     // A second player, unseen, follows the picture: it stops and starts with it and is put right when it drifts.
     const a = document.createElement('audio');
     a.className = 'live';
-    a.src = sound.src;
+    a.src = sound.dataset.src || sound.getAttribute('src');
     const step = () => { if (!a.seeking && Math.abs(a.currentTime - v.currentTime) > 0.3) a.currentTime = v.currentTime; };
     v.addEventListener('playing', () => { step(); a.play().catch(() => {}); });
     for (const ev of ['pause', 'waiting']) v.addEventListener(ev, () => a.pause());
@@ -541,8 +566,11 @@ if (size) {
   set();
 }
 if (innerWidth >= 760 && list.children.length > 1) document.body.classList.add('listed');
+let lastView = null;
 function arrive() {
-  for (const m of document.querySelectorAll('.view video, .view audio')) if (!m.closest('.view:target')) m.pause();
+  // What was playing in the viewer left stops, and gives up its address. (Only it: pause() on a player not yet loaded
+  // would set it loading, and in a file of thousands that is thousands at once.)
+  if (lastView && !lastView.matches(':target')) for (const m of lastView.querySelectorAll('video, audio')) { if (!m.paused) m.pause(); unload(m); }
   const card =/^#g(\d+)$/.exec(location.hash), view = document.querySelector('.view:target');
   if (card && tiles[card[1]]) {
     const t = tiles[card[1]];
@@ -555,6 +583,7 @@ function arrive() {
   // A row of the table of pages is brought to the middle, clear of the bar at the top (the words filter is let go if it hid the row).
   const row = document.querySelector('tr:target');
   if (row) { if (row.hidden) { find.value = ''; sift(); } row.scrollIntoView({ block: 'center' }); }
+  lastView = view;
   if (!view) return;
   shut();
   const i = Number(view.id.slice(1)), reel = view.querySelector('.reel');
@@ -567,9 +596,10 @@ function arrive() {
       reel.append(c);
     }
   }
-  for (const r of reel.querySelectorAll('video')) { load(r); if ('peek' in r.dataset) r.play().catch(() => {}); }
+  for (const r of reel.querySelectorAll('video')) { load(r); if ('peek' in r.dataset && !phone) r.play().catch(() => {}); }   // a phone shows the reel's clips still: its decoders are for the stage
   const v = view.querySelector('.stage video');
   load(v);
+  load(view.querySelector('.stage audio'));
   if (v && 'auto' in v.dataset) v.play().catch(() => {});
   view.querySelector('.stage').classList.remove('full');
 }
@@ -667,7 +697,8 @@ inline std::string cards(const std::string &title, const std::vector<Item> &list
       // The entries it has, for the filter.
       std::string has;
       for (const Part &p : m.item->all) has += (has.empty() ? "" : "|") + p.label;
-      html += "<div class=\"card\" id=\"g" + std::to_string(i) + "\" data-has=\"" + has + "\"><div class=\"thumb\"><a href=\"#v" + std::to_string(i) + "\" title=\"" + escaped(m.name) + "\">";
+      // Past the first page a card arrives hidden: thousands of them are not laid out before the script shows one page (of 60).
+      html += "<div class=\"card\" id=\"g" + std::to_string(i) + "\"" + std::string(i >= 60 ? " hidden" : "") + " data-has=\"" + has + "\"><div class=\"thumb\"><a href=\"#v" + std::to_string(i) + "\" title=\"" + escaped(m.name) + "\">";
       // What stands for it: its picture; else its own moving thumbnail; else the video itself, showing its first frame (a clip plays).
       if (!m.item->thumb.empty()) html += "<img loading=\"lazy\" referrerpolicy=\"no-referrer\" alt=\"\" src=\"" + escaped(m.item->thumb) + "\">";
       else if (!m.item->preview.empty()) html += "<video muted loop playsinline preload=\"metadata\" data-peek data-src=\"" + escaped(m.item->preview) + "\"></video>";
@@ -723,10 +754,11 @@ inline std::string cards(const std::string &title, const std::vector<Item> &list
       html += "</div>";
     }
     html += "<div class=\"wrap\"><div class=\"stage\">";
+    // A viewer's players are given their addresses only when it is opened (the script's load): a file of thousands would otherwise set up thousands.
     if (m.video) html += "<video controls playsinline" + std::string(is_clip(m.video->url) ? " loop data-auto" : "") +
-                         (thumb.empty() ? " preload=\"metadata\" data-src=\"" + escaped(first_frame(m.video->url)) + "\"" : " preload=\"none\" poster=\"" + thumb + "\" src=\"" + escaped(m.video->url) + "\"") + "></video>";
+                         (thumb.empty() ? " preload=\"metadata\" data-src=\"" + escaped(first_frame(m.video->url)) + "\"" : " preload=\"none\" data-poster=\"" + thumb + "\" data-src=\"" + escaped(m.video->url) + "\"") + "></video>";
     else if (!thumb.empty()) html += "<img loading=\"lazy\" referrerpolicy=\"no-referrer\" alt=\"\" title=\"Press for full size\" src=\"" + thumb + "\">";
-    if (m.audio) html += "<audio controls preload=\"none\" src=\"" + escaped(m.audio->url) + "\"></audio>";
+    if (m.audio) html += "<audio controls preload=\"none\" data-src=\"" + escaped(m.audio->url) + "\"></audio>";
     html += "</div>";
     if (i > 0) html += "<a class=\"step prev\" href=\"#v" + std::to_string(i - 1) + "\" title=\"Previous\">‹</a>";
     if (i + 1 < n) html += "<a class=\"step next\" href=\"#v" + std::to_string(i + 1) + "\" title=\"Next\">›</a>";

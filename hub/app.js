@@ -1886,7 +1886,9 @@ async function keepCopy(path, quiet) {
   let stored = true;   // false only when the device had no room
   setGot(path, 0.03);   // a sliver at once: it has been asked for
   try {
-    const r = await call(isHtml(path) || isBinary(path) ? rawUrl(path) : '/api/doc?path=' + encodeURIComponent(path));
+    // A document comes as the server reads it out (/api/doc); a page, a file of links (JSON, a list of addresses: no
+    // document to the server) and anything played or shown as it is, as the file itself.
+    const r = await call(isHtml(path) || isBinary(path) || docOf(path)?.links ? rawUrl(path) : '/api/doc?path=' + encodeURIComponent(path));
     if (r.ok) {
       const body = isBinary(path) ? { blob: await bodyOf(r, path, true) } : { text: await bodyOf(r, path, false) };
       if (await idb.put('docs', { key: keyOf(path), root: config.root, path, ...body, ts: Date.now() })) { kept.add(path); askDurable(); await keepParts(path, body.text); }
@@ -3844,7 +3846,18 @@ const LANG = { c: 'c', h: 'c', cpp: 'cpp', hpp: 'cpp', cc: 'cpp', cxx: 'cpp', hh
   ts: 'typescript', tsx: 'typescript', rs: 'rust', go: 'go', java: 'java', kt: 'kotlin', kts: 'kotlin', swift: 'swift', m: 'objectivec', mm: 'objectivec', rb: 'ruby', php: 'php',
   cs: 'csharp', scala: 'scala', lua: 'lua', sh: 'bash', bash: 'bash', zsh: 'bash', ps1: 'powershell', sql: 'sql', r: 'r', pl: 'perl', hs: 'haskell', ex: 'elixir', exs: 'elixir',
   erl: 'erlang', clj: 'clojure', dart: 'dart', css: 'css', scss: 'scss', less: 'less', yaml: 'yaml', yml: 'yaml', toml: 'ini', ini: 'ini', cfg: 'ini', cmake: 'cmake',
-  gradle: 'gradle', proto: 'protobuf', graphql: 'graphql', vue: 'xml', svelte: 'xml', Makefile: 'makefile', Dockerfile: 'dockerfile', 'CMakeLists.txt': 'cmake' };
+  gradle: 'gradle', proto: 'protobuf', graphql: 'graphql', vue: 'xml', svelte: 'xml', html: 'xml', htm: 'xml', Makefile: 'makefile', Dockerfile: 'dockerfile', 'CMakeLists.txt': 'cmake' };
+// An HTML file in a codebase (a folder added as one, or one of mostly source files, or any folder in such a one) is
+// source code: it is shown as its code, and the page it makes is a press away (and remembered for that file, in
+// state.asPage). Anywhere else an HTML file is a page to read, and is shown as one.
+const inCodebase = (path) => { for (let f = folderOf(path); f; f = folderOf(f)) if (kindOf(f) === 'code') return true; return false; };
+const asCode = (path) => isHtml(path) && !isBookPage(path) && inCodebase(path) && !(state.asPage || []).includes(path);
+function viewAs(pane, path, page) {
+  state.asPage = (state.asPage || []).filter((p) => p !== path);
+  if (page) state.asPage = [...state.asPage, path].slice(-200);
+  save();
+  showDoc(pane, null);
+}
 async function fetchDoc(path) {
   if (docOf(path)?.made) return `# ${config.title}\n`;   // the front page made for a workspace that has none
   let text = await docText(path);
@@ -3973,8 +3986,8 @@ async function drawDoc(pane, hash, keepScroll) {
     return;
   }
 
-  // HTML files are shown as they are, in a frame.
-  if (isHtml(path)) {
+  // HTML files are shown as they are, in a frame (but one in a codebase as its code, further down: see asCode).
+  if (isHtml(path) && !asCode(path)) {
     const frame = el('iframe');
     // A page's own scripts never run: the frame forbids them here, and the
     // server forbids them wherever the file is opened. The reader can still
@@ -4160,6 +4173,15 @@ async function drawDoc(pane, hash, keepScroll) {
       v.body.replaceChildren(wrap);
       return;
     }
+    // A page from a codebase, shown as one on asking: its code is a press away.
+    if (inCodebase(path)) {
+      const wrap = el('div', 'bookwrap'), code = el('button', 'viewAsBtn', 'show the code');
+      code.title = 'Show this file as its HTML, as the rest of the codebase is shown';
+      code.onclick = () => viewAs(pane, path, false);
+      wrap.append(frame, code);
+      v.body.replaceChildren(wrap);
+      return;
+    }
     v.body.replaceChildren(frame);
     return;
   }
@@ -4168,6 +4190,14 @@ async function drawDoc(pane, hash, keepScroll) {
   if (views[pane] !== v || state.panes[pane].active !== path) return; // changed while loading
   const scroller = el('div', 'scroller'), article = el('article', 'md');
   article.replaceChildren(safeHtml(md));
+  if (isHtml(path)) {
+    // Its code, being in a codebase: the page it makes, a press away.
+    const says = el('p', 'viewAs', 'In a codebase, so shown as its code. '), page = el('button', 'link', 'show the page');
+    page.title = 'Show the page this HTML makes, as a browser would (its scripts do not run)';
+    page.onclick = () => viewAs(pane, path, true);
+    says.append(page);
+    (article.querySelector('h1') || article.firstChild)?.after(says);
+  }
   // The main front page gives up its right-hand corner to the latest notes and
   // highlights. The box sits outside the article, so it is not itself highlighted.
   if (docOf(path)?.front) { scroller.classList.add('has-latest'); scroller.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest favs')); }
@@ -5677,7 +5707,13 @@ const shapeCard = (m) => { const w = m.naturalWidth || m.videoWidth, h = m.natur
 // remembered for the file.
 function showLinks(pane, path, at) {
   const v = views[pane], box = el('div', 'viewer lb'), bar = el('div', 'viewbar');
-  bar.append(el('span', '', path.split('/').pop()), ...lightboxBtns(pane));
+  // The file itself, to keep elsewhere: a download in a browser; in the installed app, shown over the reader with the share sheet (see openOut).
+  const save = el('a', '', 'save the file'), name = path.split('/').pop();
+  save.href = rawUrl(path);
+  save.download = name;
+  save.title = 'Save this file of links to the device';
+  save.onclick = (e) => openOut(save.href, name, e);
+  bar.append(el('span', '', name), save, ...lightboxBtns(pane));
   box.append(bar);
   v.bar.style.width = '0%';
   v.body.replaceChildren(box);
