@@ -1,5 +1,21 @@
 # The hub's certificate authority
 
+## For the iPhone — evaluation of 19 October 2026
+
+Scope: the computer hub only (the ESP32 board is being retired). Checked on a disposable chain made by the current `secure.hpp`; nothing on the Mac or the phone was touched.
+
+**What the hub makes today is fit for iOS.** Apple's rules for a TLS certificate under a hand-installed authority, and where the hub stands: key P-256 (allowed); signature SHA-256 (allowed); names in the subject alternative name, not only the common name (yes); `serverAuth` in the extended key usage (yes, critical, on the leaf, issuer and authority); leaf valid 821 days, at most 825 allowed (yes). Forgeries signed with the disposable issuer key were refused by OpenSSL and by Go's verifier: public names and addresses, public and private IPv6, a name only in the common name, a further authority, and S/MIME email and code-signing certificates. As before, other `.local` names and private addresses are accepted: that is the scope, and the worst case below still holds.
+
+**The authority on the Mac is older than that.** `4B:0E:73:…` was made on 3 October; the purpose limit (EKU) was added to the code on 11 October and is not added to an existing authority. So, if it has not been replaced since, its issuer can still sign email and code-signing certificates (finding C02 in `server-cpp/esp32/CERTIFICATE-AUDIT.md`). On an iPhone, "full trust" for a root is not limited to websites. No device has this authority installed yet (table below), so replacing it now costs nothing. Do it before the phone trusts anything:
+
+1. On the Mac: `cd hub && npm run cert:new-authority`, then restart the hub (`npm run start:network`). Paired devices are kept; only the certificates change.
+2. Confirm the new one has the limit. This should print `TLS Web Server Authentication`:
+   `openssl x509 -in ~/.config/hub/ca.pem -noout -text | grep -A1 "Extended Key Usage"`
+3. Note the full SHA-256: `openssl x509 -in ~/.config/hub/ca.pem -noout -fingerprint -sha256`.
+4. Send `~/.config/hub/ca.pem` to the iPhone by **AirDrop** (not over the hub's unencrypted trust page). Then Settings → General → VPN & Device Management → "Hub authority (this hub only)" → Install. Before you tap Install, check that the fingerprint under More Details matches step 3.
+5. Settings → General → About → Certificate Trust Settings → switch on "Hub authority (this hub only)".
+6. Open `https://<the Mac's address>:4321/` in Safari. No warning means it worked; if there is a warning, stop and don't tap through it. Record the new fingerprint in the table at the end of this file.
+
 ## Current security correction — 11 October 2026
 
 Persistence follow-up: normal reset, a BOOT pairing hold, Wi-Fi reconnection and normal firmware flashing preserve the saved CA. The misleading “first start: making certificates” startup message is removed. Firmware now refuses to format a failed state mount; blank new hardware requires explicit state provisioning. `erase-flash` physically removes the state partition, so an erased CA cannot survive without a separately preserved copy; do not use full erase for routine updates. Even a firmware change to CA policy does not automatically rotate valid existing identity. Certificate replacement is an explicit migration. See the ESP32 README's state provisioning section.
