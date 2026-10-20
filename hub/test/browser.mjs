@@ -155,6 +155,12 @@ const checks = [
     check(t, await p.evaluate(() => document.querySelectorAll('#tree .moreRow').length >= 2), 'the rest of each folder on the way is behind "Show N more"');
     await p.evaluate(() => [...document.querySelectorAll('#tree .moreRow')].find((m) => m.title.endsWith(' docs')).click());
     check(t, (await shownLines(p)) > lines, '"Show N more" brings the rest back');
+    // What a closed folder holds is drawn when it is opened (fillOnOpen), so the list costs what is open, not what is there.
+    check(t, await p.evaluate(() => !document.querySelector('#tree [data-path^="shelf/"], #tree [data-folder^="shelf"]')), 'a closed folder\'s contents are not drawn');
+    await p.evaluate(() => { for (const s of document.querySelectorAll('#tree .sect.cat > details:not(.leaf):not([open]) > summary')) s.click(); });
+    await until(p, () => document.querySelector('#tree summary[data-folder="shelf"]'));
+    await p.evaluate(() => document.querySelector('#tree summary[data-folder="shelf"]').click());
+    check(t, !!(await until(p, () => document.querySelector('#tree .file[data-path="shelf/top.md"]')).catch(() => null)), 'and are drawn once it is opened');
   }],
 
   ['notes', async (t) => {

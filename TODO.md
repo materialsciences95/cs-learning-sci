@@ -1,5 +1,17 @@
 # Hub — to do
 
+## Efficiency and a quieter reader (20 October 2026, branch `claude/quieter-reader`; `REVIEW.md`, same date)
+
+- [x] The file list draws a closed folder's contents only when it is opened: 20,000 files went from 557,000 elements and 4.8 s to 3,000 and 1.3 s. A browser check guards it
+- [x] The note box is one line while nothing is being written; it opens out on focus, a selection, a highlight, a reply or an edit
+- [x] No headings over the notes; the highlight types fold into a line of colours under them
+- [x] The front page hides its empty boxes and the kind tiles with nothing in them, and "Everything" when there is one kind; the PDF bar and the outline stop repeating the name the tab says
+- [ ] The server's watcher: the systems' own change notices instead of looking the folder over every 500 ms (10% of a core on 20,000 files while a page is open). macOS, Linux and Windows halves; build and test on each
+- [ ] Compress again on the computer: gzip copies of the page files written by `make` (the board's way, without the board), and a smaller or compressed `/api/docs`
+- [ ] Split `app.js` into modules along its section markers (files, panes, rendering, media, PDFs, books, front page, notes and highlights, anchors, settings), and move the CSS into a file, which would let the security policy drop `style-src 'unsafe-inline'`
+- [ ] On a phone: fold the top bar and tabs away while scrolling down, back on scrolling up (needs the bars laid over the page, so nothing jumps); try on the iPhone
+- [ ] Decide: should the notes column float over the page's edge rather than take a column when a document has no notes?
+
 ## One name, and an authority for it alone (19 October 2026)
 
 - [x] Every other device uses `https://learner-servr.local:4321`: the server announces the name on the home network (`sys::announce`, `platform.hpp`), so a device stays paired and keeps its installed reader when the computer's IP address changes. macOS: through Bonjour, tested with a throwaway name. Windows: `DnsServiceRegister`, written, not built or tried. Linux: prints how to name the machine so avahi announces it

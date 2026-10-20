@@ -3114,7 +3114,7 @@ function renderTree() {
       });
       const kids = el('div', 'kids');
       det.append(kids);
-      draw(sub, kids, prefix + name + '/');
+      fillOnOpen(det, () => draw(sub, kids, prefix + name + '/'));
       parent.append(det);
     }
     for (const f of node.files) if (f !== fp && !shots.includes(f) && !songs.includes(f)) parent.append(fileRow(f, /\.epub\//i.test(f.path) ? pageTitle(f) : undefined, counts));   // a page of a book goes by its name in the contents
@@ -3153,7 +3153,7 @@ function renderTree() {
     sum.prepend(kindIcon(all && md / all > NOTES_SHARE ? 'notes' : kindOfBits([...starter].reduce((b, s) => b | (folderBits.get(s) || 4), 0))));
     holdOpen(det, ':starter');   // no folder can be named so
     det.append(sum, kids);
-    draw(base, kids, '');
+    fillOnOpen(det, () => draw(base, kids, ''));
     section(' up').append(det);
   }
   // The added folders, under their kinds: each kind is one line, closed until it is pressed, with its folders inside.
@@ -3178,7 +3178,7 @@ function renderTree() {
     sum.append(el('small', '', ' \u00b7 ' + mine.length));
     holdOpen(det, ':cat:' + cat);
     det.append(sum, kids);
-    for (const [name, sub] of mine) { const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [name]: sub }, files: [] }, s, ''); }
+    fillOnOpen(det, () => { for (const [name, sub] of mine) { const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [name]: sub }, files: [] }, s, ''); } });
     section(' cat').append(det);
   }
   if (loose.length) draw({ dirs: {}, files: loose }, section('', starter.size ? 'Other files' : ''), '');
@@ -3188,6 +3188,20 @@ function renderTree() {
   stickFolders();
   treeEl.scrollTop = y;
   pinNext();
+}
+// What a closed folder holds is drawn when it is first opened, not with the list: a workspace of 20,000 files was
+// 100,000 lines and buttons in the sidebar, nearly all inside folders nobody had opened. Rows are marked (open,
+// active, playing) as they are made; a copy being kept is marked here.
+function fillOnOpen(det, fill) {
+  if (det.open) return fill();
+  const once = () => {
+    if (!det.open) return;
+    det.removeEventListener('toggle', once);
+    fill();
+    for (const key of getting.keys()) paintGot(key);
+    stickFolders();
+  };
+  det.addEventListener('toggle', once);
 }
 // Each open folder's line is held at the top of the list while its contents
 // scroll (the style sheet does that). A folder inside another is held just
@@ -5548,7 +5562,7 @@ function togglePdfTools() {
 $('mTools').onclick = togglePdfTools;
 function showPdf(pane, path) {
   const v = views[pane], box = el('div', 'viewer pdfv' + (state.pdfTools ? ' tools' : '')), bar = el('div', 'viewbar');
-  bar.append(el('span', '', path.split('/').pop()));
+  bar.append(el('span', 'vname', path.split('/').pop()));   // said only while the tab, which says it, is put away
   const open = el('a', '', 'open in new tab');
   open.target = '_blank';
   open.rel = 'noopener';
@@ -6180,9 +6194,9 @@ function inboxBody(article, pane, folder) {
 function appendBrowse(article, pane, folder, first = null, key = 'browse:' + folder, only = null) {
   const inside = asItems(docs.filter((d) => !isFront(d.path) && inView(d) && (!folder || d.path.startsWith(folder + '/')))).filter((d) => !only || only(d));   // a book is one of them
   const box = el('div', 'browse'), tiles = el('div', 'tiles'), listing = el('div', 'listing');
-  // On a folder's page only the kinds it has are offered; with one kind alone, that one and no "Everything".
+  // Only the kinds that are here are offered; with one kind alone, that one and no "Everything", which would be the same.
   const has = KINDS.filter(([id, , test]) => id !== 'all' && inside.some((d) => test(d.path))).map(([id]) => id);
-  const offered = (id) => !folder || (id === 'all' ? has.length > 1 : has.includes(id));
+  const offered = (id) => (id === 'all' ? has.length > 1 : has.includes(id));
   // A folder with one kind of thing in it lists that, with no tile to press for it. One with several opens on what
   // it was left on, else on `first`, else (unless it is large) on everything: what is in a folder is seen on arriving.
   const lone = !!folder && has.length === 1;
@@ -6349,7 +6363,6 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
     const n = inside.filter((d) => test(d.path)).length;
     const t = el('button', 'tile');
     t.dataset.kind = id;
-    t.disabled = !n;
     t.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${ICONS[id]}</svg>`;
     t.append(el('span', '', label), el('small', '', String(n)));
     t.onclick = () => { state.browse = { ...(state.browse || {}), [key]: chosen() === id ? null : id }; save(); draw(); };
@@ -6499,9 +6512,10 @@ setInterval(() => { if (!document.hidden && config.root) markSeen(); }, 60000);
 function renderOutline() {
   const v = views[state.active];
   tocEl.innerHTML = '';
-  // The label says which document the outline is of; cut short with … when it does not fit.
+  // With two panes the label says which document the outline is of, cut short with … when it does not fit. With one,
+  // the tab and the page's own title are already saying it.
   const of = docOf(activeDoc()), name = of ? (of.front ? config.title : of.title) : '';
-  $('tocLabel').textContent = 'Outline' + (name ? ' · ' + name : '');
+  $('tocLabel').textContent = 'Outline' + (name && state.panes.length > 1 ? ' · ' + name : '');
   $('tocLabel').title = name;
   if (!v) return;
   const heading = (h, cls) => {
@@ -6669,6 +6683,7 @@ document.addEventListener('selectionchange', () => {
 
 function renderContext() {
   const c = $('context'), d = docOf(activeDoc());
+  queueMicrotask(paintIdle);   // once what the box is about has been settled below
   paintFav();
   paintBareWhere();
   c.textContent = '';
@@ -6710,6 +6725,25 @@ function renderContext() {
     c.append('In: ', el('b', '', (d.front ? 'Front page' : titleOf(d)) + (cur && cur.textContent !== d.title ? ' › ' + cur.textContent : '')), '  · select text to pin the note to it');
   }
 }
+// While nothing is being written, the note box is one line: the button that puts the bars away, the box itself, and #fav.
+// What it is about, the help and "Save note" come when the box is pressed into, or while it holds something (text, a
+// quote, a highlight, a reply, an edit, a pick). It goes back to one line a moment after it is left, and never during a
+// press: a button in it must not move from under the finger or the pointer.
+const composerEl = $('composer'), HELP = input.placeholder;
+let pressingComposer = false, idleTimer = 0;
+function paintIdle() {
+  clearTimeout(idleTimer);
+  const busy = !!input.value.trim() || !!replyTo || !!editingNote || !!hlNote() || !!pendingQuote || pick.on || document.activeElement === input;
+  if (!busy && pressingComposer) return;   // tried again when the press is over
+  composerEl.classList.toggle('idle', !busy);
+  input.placeholder = busy ? HELP : 'Write a note…';
+}
+const idleSoon = () => { clearTimeout(idleTimer); idleTimer = setTimeout(paintIdle, 250); };
+input.addEventListener('focus', paintIdle);
+input.addEventListener('input', paintIdle);
+composerEl.addEventListener('focusout', idleSoon);
+composerEl.addEventListener('pointerdown', () => { pressingComposer = true; });
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { if (pressingComposer) { pressingComposer = false; idleSoon(); } }, true);
 
 // ---- notes ---------------------------------------------------------------------
 // A note being replied to (its id): the note box then writes a reply, shown under it in the notes, in its thread.
@@ -7119,6 +7153,7 @@ function paintFav() {
   favBtn.setAttribute('aria-pressed', !pick.on && inIt);
   favBtn.title = pick.on ? 'Put what is picked in #fav' : !item ? 'Open something to put it in #fav' : inIt ? 'In #fav. Press to take it out.' : hlNote() ? 'Put this highlight in #fav' : 'Put what is open in #fav';
   favBtn.setAttribute('aria-label', favBtn.title);
+  paintIdle();   // picking keeps the note box open
 }
 favBtn.onclick = () => {
   if (pick.on) { pickName.value = FAV; savePick(); return; }   // while picking: what is picked goes in
@@ -7418,11 +7453,19 @@ document.addEventListener('pointerdown', (e) => {
   markActive();
 });
 
-// The legend above the notes: rename a type, change its colour, add one.
+// The legend under the notes: rename a type, change its colour, add one. Choosing one is done over the selection (the
+// flyout), so here it is one small line of its colours, closed until it is wanted, and kept open across redraws while
+// it is being used.
+let typesOpen = false;
 function renderTypes() {
-  const box = el('div');
+  const box = el('details'), sum = el('summary');
   box.id = 'types';
-  box.append(el('h4', '', 'Highlight types'));
+  box.open = typesOpen;
+  box.ontoggle = () => { typesOpen = box.open; };
+  sum.title = 'Highlight types: rename one, change its colour, add one';
+  for (const t of types()) { const sw = el('span', 'swatch'); sw.style.background = t.color; sw.title = t.name; sum.append(sw); }
+  sum.append(el('span', '', 'highlight types'));
+  box.append(sum);
   const saveTypes = async () => { config = ours(await api('/api/config', 'PUT', { highlights: types() })); renderNotes(); };
   for (const t of types()) {
     const row = el('div', 'type' + (t.id === curType().id ? ' cur' : ''));
@@ -7744,17 +7787,17 @@ function renderNotes(rehighlight = true) {
     flip.onclick = () => { state.notesTop = !state.notesTop; applyLayout(); renderNotes(false); save(); };
     notesEl.append(flip);
   }
-  const head = el('h4', '', 'Highlights and notes on this document');
-  notesEl.append(renderTypes(), head);
+  // No heading: what is here is this document's, and says so by being here. Export sits on a line of its own, at its end.
   if (mine.length) {
-    const out = el('select', 'exportNotes');
+    const head = el('div', 'notesHead'), out = el('select', 'exportNotes');
+    notesEl.append(head);
     out.title = 'Save the highlights and notes of this document, oldest first, with the colour legend on top';
     out.setAttribute('aria-label', 'Export the highlights and notes');
     for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)']]) out.append(new Option(t, v));
     out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(mine, f); };
     head.append(out);   // on the heading's line, at its end, however wide the panel is
   }
-  if (!mine.length) notesEl.append(el('p', 'empty', 'None yet. Select text to highlight it, or type below.'));
+  if (!mine.length) notesEl.append(el('p', 'empty', 'Select text to highlight it, or write a note below.'));
   // Replies are shown under the note they answer, in its thread, oldest first; a reply to a reply goes in the same
   // thread. A reply whose note was removed stands on its own, and says so.
   const byId = new Map(mine.map((n) => [n.id, n]));
@@ -7824,6 +7867,7 @@ function renderNotes(rehighlight = true) {
       notesEl.append(div);
     }
   }
+  notesEl.append(renderTypes());
   if (rehighlight) views.forEach((v, i) => (v.surface ? highlightAll(v.surface, state.panes[i].active) : v.pdfMarks?.place()));
   renderLatest();
 }
@@ -7841,7 +7885,7 @@ function renderLatest() {
   for (const box of document.querySelectorAll('.latest:not(.favs, .where)')) {
     const recent = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)).sort((x, y) => (y.ts > x.ts ? 1 : y.ts < x.ts ? -1 : 0)).slice(0, 15);
     box.replaceChildren(el('h5', '', 'Latest notes and highlights'));
-    if (!recent.length) box.append(el('p', 'empty', 'None yet.'));
+    box.hidden = !recent.length;   // an empty box says nothing worth its room
     for (const n of recent) {
       const row = el('div', 'tick');
       row.dataset.id = n.id;
@@ -7860,7 +7904,7 @@ function renderLatest() {
     box.replaceChildren(el('h5', '', '#fav'));
     // What is in a locked folder is not named while the folder is locked; it is still in the group.
     const items = (favGroup()?.items || []).filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }).reverse();
-    if (!items.length) box.append(el('p', 'empty', 'Nothing yet. “#fav” over the note box adds what is open.'));
+    box.hidden = !items.length;   // "#fav" on the note box says how to add to it
     for (const item of items) {
       const row = el('div', 'tick');
       row.tabIndex = 0;
