@@ -882,6 +882,45 @@
   .whereCard { position: absolute; z-index: 6; top: 46px; left: 50%; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); padding: 12px 14px 12px; background: var(--paper); border: 1px solid var(--rule); box-shadow: 0 6px 24px rgba(0, 0, 0, .16); font: 13.5px/1.4 var(--head); }
   .whereCard h5 { margin: 0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .whereCard .x { position: absolute; top: 6px; right: 8px; border: 0; color: var(--muted); font-size: 16px; }
+  /* getting around by search ("getting around by search" in app.js): no list; the search is a box under the tab bar */
+  body.seek #side, body.seek #sideEdge { display: none !important; }
+  body.seek #app { grid-template-columns: minmax(0, 1fr) auto; }
+  body.seek #tocBtn { display: block; }   /* the outline, as when the sidebar is in */
+  body.seek :is(.pageCover.tight, .pageCover:not(.byText)) { right: 58px; }
+  .tabs > .seekB { display: none; }
+  body.seek .tabs > .seekB { display: flex; align-items: center; justify-content: center; flex: none; width: 34px; margin-left: 0; padding: 0; border: 0; position: static; background: none; color: var(--muted); }   /* not pushed to the end, as the bar's other buttons are */
+  .tabs > .seekB svg, #mFiles svg { width: 16px; height: 16px; vertical-align: -3px; }
+  #seek { position: absolute; z-index: 8; top: 40px; left: 50%; transform: translateX(-50%); width: min(640px, calc(100% - 28px)); max-height: min(72vh, calc(100% - 56px)); display: flex; flex-direction: column; padding: 10px 12px 8px; border: 1px solid var(--rule); border-radius: 14px; background: var(--paper); box-shadow: 0 16px 40px rgba(0, 0, 0, .18); font: 14px var(--head); }
+  #seek[hidden] { display: none; }
+  #seek.full { inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: 14px max(14px, calc(50% - 380px)) 10px; }
+  #seek .seekHead { flex: none; display: flex; align-items: center; gap: 6px; }
+  #seek #findWrap { flex: 1; margin: 0; }
+  #seek #find { width: 100%; font-size: 16px; padding: 8px 34px 8px 12px; }
+  #seek .seekX { flex: none; width: 30px; height: 30px; border: 0; color: var(--muted); font-size: 18px; }
+  #seek .seekBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
+  #seek #found { max-height: none; margin: 0; padding: 0; border: 0; background: none; font-size: 14px; }
+  #seekNow .sub, #seek #found .sub { color: var(--muted); font-size: 12px; margin: 12px 0 2px; }
+  #seekNow .sub:first-child, #seek #found .sub:first-child { margin-top: 4px; }
+  #seekNow .whereRow { margin-top: 4px; }
+  #seekNow .tags { padding: 4px 0; }
+  #seekNow .tag small { color: var(--muted); }
+  #seek #settings { max-height: none; margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--rule); }
+  #seek #mini { margin: 10px 0 0; padding: 6px 8px; border: 1px solid var(--rule); }
+  #seek #pickBar { padding: 6px 0; }
+  .seekFoot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  .seekFoot > button { padding: 3px 10px; font-size: 12.5px; }
+  .seekFoot #treeTools { margin-left: auto; }
+  .seekFoot :is(#hubSel, #workspace) { margin: 0; }
+  #seekNotices { position: absolute; z-index: 7; top: 40px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: calc(100% - 28px); pointer-events: none; }
+  #seekNotices > * { pointer-events: auto; margin: 0; background: var(--paper); box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
+  #bareBar #bareSeek[hidden] { display: none; }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    #seek, #seek.full { position: fixed; z-index: 30; inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+    #seek .seekX { width: 40px; height: 40px; font-size: 22px; }
+    #seek :is(.seekNotesB, .seekFullB), body.seek .tabs > .seekB { display: none; }   /* the top bar has Notes and Search; the search is the whole screen already */
+    .seekFoot > button { padding: 6px 12px; font-size: 14px; }
+    #seekNotices { top: 50px; }
+  }
   .tick .quote { font-family: var(--body); font-style: italic; color: var(--muted); }
   .tick .meta { margin-top: 2px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   @container (max-width: 560px) { .latest { float: none; width: auto; max-height: 40vh; margin: 16px 0 0; } }
@@ -1210,7 +1249,7 @@
     </div>
     <div id="settings" hidden>
       <div class="label">Text</div>
-      <div id="sideTools"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option></select><button id="themeOne" title="One theme for the whole reader. Release it to give the left and right panes themes of their own.">one theme</button><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div>
+      <div id="sideTools"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option></select><button id="themeOne" title="One theme for the whole reader. Release it to give the left and right panes themes of their own.">one theme</button><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div>
       <div class="label">Connection</div>
       <div id="net" role="status" aria-live="polite"></div>
       <div class="label">This device</div>

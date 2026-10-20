@@ -11,6 +11,9 @@
 - [ ] Split `app.js` into modules along its section markers (files, panes, rendering, media, PDFs, books, front page, notes and highlights, anchors, settings), and move the CSS into a file, which would let the security policy drop `style-src 'unsafe-inline'`
 - [ ] On a phone: fold the top bar and tabs away while scrolling down, back on scrolling up (needs the bars laid over the page, so nothing jumps); try on the iPhone
 - [ ] Decide: should the notes column float over the page's edge rather than take a column when a document has no notes?
+- [x] "Search to get around" (a setting, per device): no file list; a search opened by the tab bar's magnifier, `/`, Cmd/Ctrl+K or a phone's Search, showing where you were, what was opened lately and the tags (#fav first) before anything is typed; browse, notes, settings, expand, adding files and the music in it. A browser check covers it on a computer and a phone
+- [ ] Live with it on the iPhone and the Mac; then keep one way. If search stays, the list's code (renderTree, the short list, pins, the sticky folder lines) can go
+- [ ] If search is the only way around, it needs an index: today the server reads every document for each search (fine on the sample, slow on 20,000 files), and books are not searched inside
 
 ## One name, and an authority for it alone (19 October 2026)
 

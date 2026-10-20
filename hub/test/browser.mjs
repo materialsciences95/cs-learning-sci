@@ -163,6 +163,46 @@ const checks = [
     check(t, !!(await until(p, () => document.querySelector('#tree .file[data-path="shelf/top.md"]')).catch(() => null)), 'and are drawn once it is opened');
   }],
 
+  ['search to get around', async (t) => {
+    const p = await page(t);
+    await open(p, 'docs/02-data-structures/lru-cache.md');
+    await open(p, 'c-lessons-project/README.md');
+    await p.evaluate(() => document.getElementById('navToggle').click());
+    await p.keyboard.press('Escape');
+    await p.reload();
+    await until(p, () => document.body.classList.contains('seek'));
+    check(t, await p.evaluate(() => getComputedStyle(document.getElementById('side')).display === 'none'), 'chosen, there is no file list, and it stays so after a reload');
+    await p.keyboard.press('/');
+    await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
+    const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .sub')].map((e) => e.textContent));
+    check(t, now.includes('Where you were') && now.includes('Lately'), `"/" opens it on where you were and what was opened lately (${now.join(', ')})`);
+    await p.keyboard.type('relations');
+    await until(p, () => document.querySelector('#found .hit[data-path$="4-relations.md"]'));
+    await p.click('#found .hit[data-path$="4-relations.md"]');
+    await until(p, () => new URLSearchParams(location.search).get('doc')?.endsWith('4-relations.md'));
+    check(t, await p.evaluate(() => document.getElementById('seek').hidden), 'what is found opens, and the search closes');
+    await p.keyboard.press('Control+k');
+    await until(p, () => !document.getElementById('seek').hidden);
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Escape');
+    check(t, await p.evaluate(() => document.getElementById('seek').hidden), 'Ctrl+K opens it; Escape empties the box, then closes it');
+    await p.evaluate(() => { document.querySelector('.tabs .seekB').click(); document.querySelector('.seekFoot button[title^="Text"]').click(); document.getElementById('navToggle').click(); });
+    check(t, await p.evaluate(() => !document.body.classList.contains('seek') && !!document.querySelector('#side #findWrap') && !!document.querySelector('#tree #treeTools')), 'switched back, the list and its box return');
+    const q = await page(t, PHONE);
+    await open(q, 'c-lessons-project/README.md');
+    await until(q, () => [...document.querySelectorAll('.pane.active .tab.active')].some((x) => x.textContent.includes('Lesson 01')));   // started: opening a document closes the search
+    await q.evaluate(() => document.getElementById('navToggle').click());
+    await q.click('.seekX');
+    const tabs = await q.evaluate(() => document.querySelectorAll('.pane.active .tab').length);
+    await q.click('.pane.active .tabs .newTab');
+    await until(q, () => !document.getElementById('seek').hidden);
+    await q.fill('#find', 'relations');
+    await until(q, () => document.querySelector('#found .hit[data-path$="4-relations.md"]'));
+    await q.click('#found .hit[data-path$="4-relations.md"]');
+    await until(q, (n) => document.querySelectorAll('.pane.active .tab').length > n, tabs);
+    check(t, true, "on a phone, the tab bar's + opens the search, and what is chosen opens in a tab of its own");
+  }],
+
   ['notes', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');

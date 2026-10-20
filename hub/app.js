@@ -456,6 +456,7 @@ $('work').append(bareBar);
 bareGear.onclick = () => {
   state.bare = false;
   paintBare();
+  if (seekOn()) { save(); openSeek(); setSettingsOpen(true); return; }
   setSideOpen(true);
   save();
   if (phone.matches && !document.body.classList.contains('m-side')) drawer('side');   // on a phone the sidebar is a drawer
@@ -1082,6 +1083,7 @@ for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev
 // add to the tabs instead: while it is open that way (`adding`, said at its top), what is pressed opens in a tab of its own.
 let adding = false;
 function drawer(name) {
+  if (seekOn() && name === 'side') { document.body.classList.toggle('m-add', adding); return openSeek(); }   // no list: the search (see applySeek)
   const side = name === 'side' && !document.body.classList.contains('m-side');
   if (!side) adding = false;
   document.body.classList.toggle('m-side', side);
@@ -3030,7 +3032,7 @@ function renderTree() {
   const st = frontRow?.querySelector('.st');
   $('hubHome').querySelector('.st')?.remove();
   if (st) $('hubHome').querySelector('svg').before(st);
-  if (tools) head.append(tools);
+  if (tools && !seekOn()) head.append(tools);   // with search to get around, they are in the search (see applySeek)
   treeEl.append(head);
   const draw = (node, parent, prefix) => {
     // A folder's own front page comes first, under that name.
@@ -3532,6 +3534,167 @@ function fileRow(d, label, counts) {
   return row;
 }
 
+// ---- getting around by search ---------------------------------------------------------
+// Chosen in the settings ("search to get around"; this device's own, like the text size): no file list. A search over
+// the page is the way to everything: the magnifier at the start of the tab bar, "/" or Cmd/Ctrl+K, and on a phone the
+// top bar's Search (and the tab bar's +, and a swipe in from the left edge, which opened the list). Opened empty, it
+// shows where you were, what was opened lately and the tags, #fav first: not the folders. Typing finds as the find box
+// always has (it is that box, moved here, with what it finds): names at once, then words in the documents and in the
+// notes. "browse" opens the front page, whose folders open one level at a time; "expand" gives the search the whole
+// page. Opening what was found closes it. What else the sidebar held comes along: adding files and making a group,
+// settings, the notes, the music; the outline is the contents button over the page, and the sidebar's notices (a newer
+// reader, another workspace opened) are laid over the top of the page.
+const SEEK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>';
+function seekOn() { return view.nav === 'search'; }   // a declaration: the list and the drawers ask it from the start
+const seekEl = el('div'), seekHead = el('div', 'seekHead'), seekBody = el('div', 'seekBody'), seekNow = el('div'), seekFoot = el('div', 'seekFoot'), seekNotices = el('div');
+seekEl.id = 'seek';
+seekNow.id = 'seekNow';
+seekNotices.id = 'seekNotices';
+seekEl.hidden = true;
+seekEl.setAttribute('role', 'dialog');
+seekEl.setAttribute('aria-label', 'Search');
+seekEl.append(seekHead, seekBody, seekFoot);
+$('work').append(seekEl, seekNotices);
+const seekX = el('button', 'ic seekX', '×');
+seekX.type = 'button';
+seekX.title = 'Close (Escape)';
+seekX.setAttribute('aria-label', 'Close the search');
+seekX.onclick = () => closeSeek();
+seekHead.append(seekX);
+const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
+const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
+const seekNotes = seekBtn('notes', 'Show or hide the notes beside the page', () => { setNotesOpen(!state.notesOpen); save(); });
+const seekSettings = seekBtn('settings', 'Text, connection, this device, hubs', () => { setSettingsOpen($('settings').hidden); if (!$('settings').hidden) $('settings').scrollIntoView({ block: 'nearest' }); });
+const seekFull = seekBtn('expand', 'Give the search the whole page', () => { seekEl.classList.toggle('full'); paintSeekFull(); drawNow(); });
+seekNotes.className = 'seekNotesB';
+seekFull.className = 'seekFullB';
+seekFoot.append(seekBrowse, seekNotes, seekSettings, seekFull);
+function paintSeekFull() {
+  const full = seekEl.classList.contains('full');
+  seekFull.textContent = full ? 'smaller' : 'expand';
+  seekFull.title = full ? 'Back to a box over the page' : 'Give the search the whole page';
+}
+// Where each part of the sidebar was, so it can go back when the list is chosen again.
+const seekMarks = new Map(), FIND_SAYS = findBox.placeholder;
+function seekTake(node, into, first = false) {
+  if (!node) return;
+  if (!seekMarks.has(node)) { const m = document.createComment(node.id || 'part'); node.before(m); seekMarks.set(node, m); }
+  if (first) into.prepend(node); else into.append(node);
+}
+function applySeek() {
+  const on = seekOn();
+  document.body.classList.toggle('seek', on);
+  $('navToggle').setAttribute('aria-pressed', on);
+  const files = $('mFiles');
+  files.innerHTML = on ? SEEK_ICON + ' Search' : '☰ Files';
+  files.setAttribute('aria-label', on ? 'Search' : 'Files and outline');
+  bareSeek.hidden = !on;
+  findBox.placeholder = on ? 'Find a file, words in files and notes, or #tag' : FIND_SAYS;
+  if (on) {
+    if (document.body.classList.contains('m-side')) drawer(null);   // a phone's list drawer, if it was out: there is no list now
+    seekTake($('findWrap'), seekHead, true);
+    for (const id of ['pickNote', 'pickBar']) seekTake($(id), seekBody);
+    seekBody.append(seekNow);
+    for (const id of ['found', 'settings', 'mini']) seekTake($(id), seekBody);
+    for (const id of ['treeTools', 'hubSel', 'workspace']) seekTake($(id), seekFoot);
+    for (const id of ['netBrief', 'fresh', 'moved', 'keptOnly']) seekTake($(id), seekNotices);
+  } else {
+    closeSeek();
+    for (const [node, m] of seekMarks) m.replaceWith(node);
+    seekMarks.clear();
+    seekNow.remove();
+    renderTree();   // which puts the list's own buttons back on its first line
+  }
+  drawNow();
+}
+function openSeek() {
+  if (!seekOn()) return;
+  seekEl.hidden = false;
+  document.body.classList.add('seeking');
+  drawNow();
+  drawFound();
+  seekBody.scrollTop = 0;
+  findBox.focus();
+  findBox.select();
+}
+function closeSeek() {
+  if (seekEl.hidden) return;
+  seekEl.hidden = true;
+  seekEl.classList.remove('full');
+  paintSeekFull();
+  if (!$('settings').hidden) setSettingsOpen(false);   // asked for each time: the search opens on what is found
+  document.body.classList.remove('seeking', 'm-add');
+  adding = false;   // the tab bar's + asked for a tab of its own; closed without a choice, that is dropped
+  if (seekEl.contains(document.activeElement)) document.activeElement.blur();
+}
+// What the search shows before anything is typed.
+function drawNow() {
+  seekNow.hidden = !!finding;
+  seekNow.replaceChildren();
+  if (finding || !seekOn()) return;
+  const full = seekEl.classList.contains('full'), front = (p) => docOf(p)?.front;
+  const where = whereParts(), at = store.get('where:' + config.root)?.path;
+  if (where.length) seekNow.append(el('div', 'sub', 'Where you were'), ...where.map((p) => whereRow(p, closeSeek)));
+  const lately = (state.recent || []).filter((p) => docOf(p) && !gateOf(p) && !front(p) && p !== at && p !== activeDoc());
+  if (lately.length) {
+    seekNow.append(el('div', 'sub', 'Lately'));
+    for (const p of lately.slice(0, full ? 12 : 5)) {
+      const r = el('div', 'hit'), [name, place] = foundWhere(p);
+      r.tabIndex = 0;
+      r.setAttribute('role', 'button');
+      r.dataset.path = p;
+      r.append(el('b', '', name), el('small', '', place));
+      r.onclick = (e) => pressFile(p, e);
+      seekNow.append(r);
+    }
+  }
+  const fav = favGroup(), tags = [...(fav ? [fav] : []), ...recentGroups().filter((g) => g !== fav)];
+  if (tags.length) {
+    const chips = el('div', 'tags');
+    for (const g of tags.slice(0, full ? 60 : 16)) {
+      const b = el('button', 'tag', '#' + g.tag);
+      b.type = 'button';
+      b.append(el('small', '', ' ' + g.items.length));
+      b.onclick = () => findTagged(g.tag);
+      chips.append(b);
+    }
+    seekNow.append(el('div', 'sub', 'Tags'), chips);
+  }
+  if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
+}
+findBox.addEventListener('input', () => { if (!seekEl.hidden) { drawNow(); seekBody.scrollTop = 0; } });
+// Escape in the box: first it is emptied (its own handler), then the search closes.
+seekEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (e.target !== findBox || !findBox.value)) { e.stopPropagation(); closeSeek(); } }, true);
+document.addEventListener('keydown', (e) => {
+  if (!seekOn() || gateOpen()) return;
+  if (e.key === 'Escape' && !seekEl.hidden && !seekEl.contains(e.target)) return closeSeek();   // in it, see just above
+  const typing = e.target.closest?.('input, textarea, select, [contenteditable]');
+  if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+    e.preventDefault();
+    if (seekEl.hidden) openSeek(); else findBox.focus();
+  }
+});
+document.addEventListener('pointerdown', (e) => { if (!seekEl.hidden && !e.target.closest('#seek, .seekB, #bareSeek, #mFiles, #flyout, #gate, #problems')) closeSeek(); });
+// While the tabs are put away, the magnifier is among the small things over the page's top left corner (see bareBar).
+const bareSeek = el('button', 'ic');
+bareSeek.id = 'bareSeek';
+bareSeek.type = 'button';
+bareSeek.title = 'Search (/ or Cmd/Ctrl+K)';
+bareSeek.setAttribute('aria-label', 'Search');
+bareSeek.innerHTML = SEEK_ICON;
+bareSeek.hidden = true;
+bareSeek.onclick = () => openSeek();
+bareBar.prepend(bareSeek);
+// Switched on from the sidebar's settings, the sidebar goes: the search opens on the settings, to show where they went.
+// Switched off from the search, the sidebar comes back on them.
+$('navToggle').onclick = () => {
+  view.nav = seekOn() ? 'list' : 'search';
+  store.set('view', view);
+  applySeek();
+  if (seekOn()) { openSeek(); $('settings').scrollIntoView({ block: 'nearest' }); }
+  else { if (!state.sideOpen) { setSideOpen(true); save(); } if (phone.matches) drawer('side'); setSettingsOpen(true); }   // and back: the list, on the settings
+};
+
 // ---- panes and tabs ---------------------------------------------------------
 // Open a document. A plain open takes the place of the tab being looked at, so
 // the tabs do not pile up: what was there is one press of back away. Only `keep`
@@ -3615,6 +3778,7 @@ document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLe
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false } = {}) {
   if (!docOf(path)) return;
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
+  closeSeek();   // what was found, opened: the search has done its work
   // A document is open in one tab at most. What is open already is gone to, however it is asked for (a press, the +
   // for a tab of its own, "side"), and never opened again in place of another tab: in whichever pane has it (on a
   // computer; a phone shows one pane). A book is one document: a page of a book that has a tab is turned to in that tab.
@@ -3795,7 +3959,12 @@ function renderTabs(pane) {
   more.title = 'The latest opened (also: hold back down)';
   more.setAttribute('aria-label', 'The latest opened');
   more.onclick = () => (recentEl.hidden ? showRecent(pane, more) : hideRecent());
-  bar.append(back, more);
+  const find = el('button', 'seekB keep');
+  find.innerHTML = SEEK_ICON;
+  find.title = 'Search: files, words in them, notes, #tags (/ or Cmd/Ctrl+K)';
+  find.setAttribute('aria-label', 'Search');
+  find.onclick = () => { state.active = pane; openSeek(); };   // what is chosen opens in this pane
+  bar.append(find, back, more);
   for (const path of p.tabs) {
     const d = docOf(path);
     const tab = el('div', 'tab' + (path === p.active ? ' active' : ''));
@@ -6906,6 +7075,7 @@ function chooseRef(kind) {
   refMenu.hidden = true;
   document.body.classList.add('reffing');
   if (kind === 'note') { if (!state.notesOpen) setNotesOpen(true); }
+  else if (seekOn()) openSeek();
   else { if (!state.sideOpen) setSideOpen(true); $('find').focus(); }
   paintRefs();
 }
@@ -7040,6 +7210,7 @@ function tagQuery(q) {
 function findTagged(tag) {
   findBox.value = '#' + tag;
   findBox.dispatchEvent(new Event('input'));
+  if (seekOn()) return openSeek();   // the box is in the search
   setSideOpen(true);   // the box is in the sidebar (on a phone, a drawer)
   if (phone.matches && !document.body.classList.contains('m-side')) drawer('side');
 }
@@ -8270,6 +8441,7 @@ $('moved').onclick = () => { location.href = '/'; };
   }
   setNotesOpen(state.notesOpen);
   setSideOpen(state.sideOpen);
+  applySeek();
   renderTree();
   await buildPanes();
 
