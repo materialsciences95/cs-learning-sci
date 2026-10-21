@@ -128,6 +128,27 @@ const pathLabel = (where) => { const e = el('small', '', shortPath(where)); if (
 // Run at most once per frame, however often it is asked for (scrolling asks constantly).
 const perFrame = (fn) => { let waiting = false; return () => { if (waiting) return; waiting = true; requestAnimationFrame(() => { waiting = false; fn(); }); }; };
 const isHtml = (path) => /\.x?html?$/.test(path);   // .xhtml: a page of a book
+// A page (and a book's page) is shown in a frame sandboxed without scripts, so that its own never run. WebKit (every
+// browser on an iPhone or iPad) then also skips the listeners the reader adds to that frame from outside: it calls a
+// listener on a frame's document only if that frame may run scripts (its JSEventListener::handleEvent). Selecting,
+// the flyout, the note box following the selection, pressing a highlight, links and following the scroll all went
+// deaf there. So the first frame is asked (hears: an event sent in it, listened for from here); where nothing is
+// heard, frames from then on may run scripts as far as the sandbox goes, and a page's own scripts are kept from
+// running by its policy instead: a file from the server forbids every script (CSP_RAW in server-cpp/src/hub.cpp),
+// and a page made here is given `script-src 'none'` before anything else in it (scriptless). Chrome and Firefox hear,
+// and keep the sandbox without scripts as well. `window.__hubFramesHear` (false) makes the reader take the WebKit
+// way, for the browser suite.
+let framesHear = typeof window.__hubFramesHear === 'boolean' ? window.__hubFramesHear : null;   // null: not asked yet
+const frameSandbox = () => (framesHear === false ? 'allow-same-origin allow-scripts' : 'allow-same-origin');
+const scriptless = (html) => html.replace(/^\s*(<!doctype[^>]*>)?/i, (m) => m + `<meta http-equiv="Content-Security-Policy" content="script-src 'none'">`);
+function hears(d) {
+  let heard = false;
+  const h = () => { heard = true; };
+  d.addEventListener('hub-hear', h);
+  d.dispatchEvent(new Event('hub-hear'));
+  d.removeEventListener('hub-hear', h);
+  return heard;
+}
 const isImage = (path) => /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
 const isVideo = (path) => /\.(mp4|m4v|mov|webm|ogv)$/i.test(path);
 const isAudio = (path) => /\.(mp3|m4a|wav|ogg)$/i.test(path);
@@ -4281,7 +4302,7 @@ async function drawDoc(pane, hash, keepScroll) {
     // data or ask the server for anything, and the reader cannot reach into it
     // either (no outline, no highlights there).
     const app = !hub.url && (config.scripts || []).includes(path);
-    frame.setAttribute('sandbox', app ? 'allow-scripts allow-downloads allow-popups allow-modals allow-forms' : 'allow-same-origin');
+    frame.setAttribute('sandbox', app ? 'allow-scripts allow-downloads allow-popups allow-modals allow-forms' : frameSandbox());   // see framesHear
     if (app) frame.allow = 'clipboard-write; picture-in-picture; fullscreen';
     frame.referrerPolicy = 'no-referrer';
     let bounced = false;
@@ -4291,7 +4312,7 @@ async function drawDoc(pane, hash, keepScroll) {
     if (chapter) {
       v.urls = chapter.urls;
       frame.chapter = chapter;
-      frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>';
+      frame.srcdoc = scriptless('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
       if (keepsItself(path)) call(rawUrl(path)).then((r) => (r.ok ? r.text() : null)).then((t) => t != null && rememberDoc(path, t)).catch(() => {});   // the copy kept for reading offline is the server's
     } else if (net.online && !isPending(path) && !hub.url) {
       frame.src = rawUrl(path);
@@ -4300,12 +4321,20 @@ async function drawDoc(pane, hash, keepScroll) {
       // No server: show the copy kept on this device, if there is one.
       const copy = await docText(path);
       if (copy == null) { v.body.replaceChildren(el('p', 'empty', 'The server is not reachable, and no copy of this page was kept on this device.')); return; }
-      frame.srcdoc = app ? copy : await pageFromCopy(path, copy);   // with its styles and pictures, from this device
+      frame.srcdoc = app ? copy : scriptless(await pageFromCopy(path, copy));   // with its styles and pictures, from this device
     }
     frame.onload = () => {
       if (app) { v.heads = []; v.surface = null; if (pane === state.active) { renderOutline(); renderContext(); } return; }
       try {
         const d = frame.contentDocument, used = new Set();
+        // The first frame tells whether listeners in a frame without scripts are heard (see framesHear). Where they are
+        // not, this one is loaded again, as every later one is made: allowed scripts by the sandbox, not by its policy.
+        framesHear ??= hears(d);
+        if (!framesHear && frame.getAttribute('sandbox') !== frameSandbox()) {
+          frame.setAttribute('sandbox', frameSandbox());
+          if (frame.hasAttribute('srcdoc')) frame.srcdoc = frame.srcdoc; else frame.src = frame.src;
+          return;
+        }
         if (frame.chapter) fillChapter(d, frame.chapter);
         v.heads = [...d.querySelectorAll('h1, h2, h3')];
         for (const h of v.heads) h.dataset.slug = slugify(h.textContent, used);

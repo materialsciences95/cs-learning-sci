@@ -1,5 +1,11 @@
 # Hub — to do
 
+## Pages on an iPhone (21 October 2026; `REVIEW.md`, 53)
+
+- [x] Selecting in an HTML page or a book's page did nothing on the iPhone (no flyout, nothing in the note box or the notes): WebKit skips listeners on a frame that may not run scripts. The reader now asks its first frame, and where it is not heard gives frames scripts in their sandbox, with the policy alone keeping a page's own scripts out (`/raw/`: no script allowed; pages made here: `script-src 'none'` first). Browser check "a page on an iPhone" (Chromium made to take WebKit's way)
+- [ ] Try it on the iPhone itself: select in an HTML page and in a book's page, the flyout, highlight, a note, press a highlight, follow a link, scroll on to a book's next page
+- [ ] The page in a frame of its own, on WebKit, is now kept from running scripts by its policy alone; showing pages in a shadow root of the reader instead of a frame would need neither (a larger change: the page's styles, pictures and links, zoom and the scroll would all move)
+
 ## Copies of a paragraph, and web pages in the reader's theme (21 October 2026)
 
 - [x] A highlight's anchor also names the blocks either side (`prev`, `next`: the first 8 hex digits of their hashes), and a highlight is placed in the copy of its paragraph that stands between them; before, a copy of the paragraph put in above the highlighted one took the highlight (its `nth` then named the copy). The server keeps the two fields (`clean_anchor`; contract test). Anchors made before have none and are placed as before, except where the characters around the words reach into the paragraph before or after, which then decide. The same change as the document engine's `marginalia-engine/anchor` (klyle-11/annotation-engine), checked against its cases: `npm run test:anchors` (`:win`), which runs once the hub's engine package carries `anchor-vectors.json`; until then `node test/anchors.mjs <path to it>`. Browser check: "pages in theme"

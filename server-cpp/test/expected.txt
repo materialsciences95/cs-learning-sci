@@ -56,7 +56,7 @@ body: (the page)
 200
 accept-ranges: bytes
 content-length: 74
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/html; charset=utf-8
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -76,7 +76,7 @@ body: <html><body><script>document.title = "ran"</script></body></html>
 200
 accept-ranges: bytes
 content-length: 71
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: image/svg+xml
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -121,7 +121,7 @@ Body one.
 200
 accept-ranges: bytes
 content-length: 20
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -132,7 +132,7 @@ body: 0123456789abcdefghij
 accept-ranges: bytes
 content-length: 4
 content-range: bytes 2-5/20
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -143,7 +143,7 @@ body: 2345
 accept-ranges: bytes
 content-length: 5
 content-range: bytes 15-19/20
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -154,7 +154,7 @@ body: fghij
 accept-ranges: bytes
 content-length: 4
 content-range: bytes 16-19/20
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -165,7 +165,7 @@ body: ghij
 accept-ranges: bytes
 content-length: 10
 content-range: bytes 10-19/20
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -176,7 +176,7 @@ body: abcdefghij
 accept-ranges: bytes
 content-length: 0
 content-range: bytes */20
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -186,7 +186,7 @@ body:
 200
 accept-ranges: bytes
 content-length: 20
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -197,7 +197,7 @@ body: 0123456789abcdefghij
 accept-ranges: bytes
 content-length: 7
 content-range: bytes 0-6/19
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/plain; charset=utf-8
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -1067,7 +1067,7 @@ addEventListener('keydown', (e) => {
 ## book page, raw
 200
 content-length: 306
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: application/xhtml+xml
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer
@@ -1081,7 +1081,7 @@ body: <?xml version="1.0" encoding="utf-8"?>
 ## book picture
 200
 content-length: 23
-content-security-policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: image/png
 cross-origin-resource-policy: same-origin
 referrer-policy: no-referrer

@@ -1738,9 +1738,14 @@ static const char *CSP_PAGE =
     "X-Frame-Options: DENY\r\nCross-Origin-Opener-Policy: same-origin\r\n";
 // A file from the folder: no scripts at all, wherever it is opened (in the
 // reader's frame or in a tab of its own), no forms, no leaving the frame, and
-// pictures, styles and fonts from this server only.
+// pictures, styles and fonts from this server only. No script is allowed by the
+// policy (default-src 'none', and no script-src): that is what keeps a page's own
+// from running. The sandbox lets scripts be, for WebKit (an iPhone): it calls the
+// listeners the reader puts on a frame only if that frame may run scripts, and the
+// reader then gives its frames scripts in their sandbox too (framesHear in
+// hub/app.js). Chrome and Firefox keep the reader's frames without them.
 static const char *CSP_RAW =
-    "Content-Security-Policy: sandbox allow-same-origin; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
+    "Content-Security-Policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; "
     "style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'\r\n";
 // A page named under "scripts" in hub.json is a small program of the user's
 // own, and may run: its own inline scripts, files picked or dropped into it,

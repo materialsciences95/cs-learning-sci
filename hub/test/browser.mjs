@@ -575,6 +575,40 @@ const checks = [
     await theme('plain');
   }],
 
+  ['a page on an iPhone', async (t) => {
+    // WebKit calls no listener on a frame that may not run scripts (framesHear in app.js). Chromium does, so the reader
+    // is made to take WebKit's way here: its frames get scripts from the sandbox, and only the policy keeps a page's own
+    // from running. Then, on a phone: selecting in a page reaches the note box and brings the flyout, a highlight can be
+    // pressed, and neither a page's script nor a book page's runs.
+    const p = await page(t, PHONE);
+    await p.addInitScript(() => { window.__hubFramesHear = false; });
+    const frame = '.body > iframe';
+    await open(p, 'styled.html');
+    await until(p, (f) => document.querySelector(f)?.contentDocument?.querySelector('#orig mark[data-note]'), frame);
+    check(t, /allow-scripts/.test(await p.evaluate((f) => document.querySelector(f).getAttribute('sandbox'), frame)), 'the page\'s frame is allowed scripts by its sandbox');
+    await p.evaluate((f) => {
+      const d = document.querySelector(f).contentDocument, t0 = d.querySelector('p').firstChild, r = d.createRange();
+      r.setStart(t0, 0); r.setEnd(t0, 'Opening, with'.length);
+      d.getSelection().removeAllRanges(); d.getSelection().addRange(r);
+    }, frame);
+    await until(p, () => /Opening, with/.test(document.getElementById('context')?.textContent || ''));
+    check(t, true, 'selecting words in the page puts them in the note box');
+    await until(p, () => !document.getElementById('flyout').hidden);
+    check(t, true, 'and brings the highlight flyout');
+    await p.evaluate(() => document.getElementById('flyout').hidden = true);
+    await p.frameLocator(frame).locator('#orig mark[data-note]').first().tap();
+    await until(p, () => !document.getElementById('flyout').hidden && document.querySelectorAll('#flyout .fl-list button').length > 0);
+    check(t, true, 'pressing a highlight in the page offers its notes');
+    await open(p, 'attack.html');
+    await until(p, (f) => document.querySelector(f)?.contentDocument?.querySelector('h1'), frame);
+    await p.waitForTimeout(1000);
+    check(t, (await p.evaluate(() => window.__ran)) === undefined, 'a page\'s own script still does not run');
+    await open(p, 'cs-learning.epub/EPUB/text/ch002.xhtml');
+    await until(p, () => [...document.querySelectorAll('iframe')].some((x) => x.srcdoc && x.contentDocument?.body?.innerText.length > 100), null, 15000);
+    const policy = await p.evaluate(() => [...document.querySelectorAll('iframe')].find((x) => x.srcdoc).contentDocument.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content);
+    check(t, policy === "script-src 'none'", `a book's page made here forbids scripts itself (${policy})`);
+  }],
+
   ['content cannot act', async (t) => {
     const p = await page(t);
     await open(p, 'attack.md');
