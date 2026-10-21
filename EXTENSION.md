@@ -103,7 +103,7 @@ A `REVIEW.md` entry when it is built, as for anything that changes what is kept 
 
 ## Steps
 
-0. [ ] **The timeline as a module.** `hub/js/marks.js` out of `app.js`; the reader uses it; the `moments` browser check still passes. Small, and worth it alone (`TODO.md` has "split `hub/app.js` into modules").
+0. [x] **The timeline as a module.** `hub/js/marks.js` out of `app.js` (21 October); the reader loads it from `/js/marks.js`, the service worker keeps it for starting without the server, and the `moments` browser check passes as before. Small, and worth it alone (`TODO.md` has "split `hub/app.js` into modules").
 1. [ ] **The extension, on Chromium.** `extension/`: the four parts, the generic video and the YouTube adapter, the strip, the side panel, storage, export, the shortcut. `activeTab` only. Its tests. The bulk of the work.
 2. [ ] **Import into cs-learning.** `media.src` on the server; the import and its checks in the reader; the file format written down in `API.md`; tests.
 3. [ ] **Comfort and safety.** "Always on this site"; the passphrase; Firefox.

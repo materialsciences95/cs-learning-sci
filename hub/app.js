@@ -1,6 +1,7 @@
 // The reader. Loaded as a module so that the page needs no inline script: the
 // server's content policy only lets scripts from this server run.
 import { store, idb, local } from './local.js';
+import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -4543,12 +4544,6 @@ function skipButtons(media) {
   return [back, on];
 }
 const playable = (path) => net.online || kept.has(path);
-// m:ss, or h:mm:ss from an hour on.
-const clock = (t) => {
-  if (!isFinite(t) || t < 0) return '0:00';
-  const s = Math.floor(t), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
-  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
-};
 
 async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
@@ -4819,13 +4814,9 @@ function tickPlayers() {
 // swatches, as pressing a highlight does; "mark" (or M) is on where it is playing; dragging along the timeline is on
 // that stretch, as selecting words is in a document; "end at" makes the moment the note box is on (or the mark chosen)
 // run on to where it is playing. Pins nearer than a pin's width are drawn as one, with a count.
-const ms = (t) => Math.round(t * 1000) / 1000;
-const atLabel = (m) => clock(m.t) + (m.end > m.t ? '–' + clock(m.end) : '');
-const timed = (n) => n.media && Number.isFinite(n.media.t);
 // What is playing a file: the video kept alive, or the music player; null if neither has it.
 const mediaFor = (path) => (bg && bg.path === path ? bg.el : music.path && music.path === path ? player : null);
 const lengthOf = (path) => { const m = mediaFor(path); return m && Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 0; };
-const pct = (f) => (Math.min(1, Math.max(0, f)) * 100).toFixed(3) + '%';
 // The document the notes are on: the one open, or, for the player, the track it has (next and previous change it).
 const notesDoc = () => { const d = activeDoc(); return d && isAudio(d) && music.path && docOf(music.path) ? music.path : d; };
 // Go to a moment of a file: in what is playing it, or, for a sound file, by making it the track. `play` starts it
@@ -4842,56 +4833,30 @@ async function seekMedia(path, t, play) {
   };
   if (media.readyState >= 1) go(); else media.addEventListener('loadedmetadata', go, { once: true });
 }
-// The pins are drawn again when a timeline's width changes (two that would touch become one). The timelines watched
-// are let go once off the page: the player draws its own afresh whenever it changes.
-const railSized = new ResizeObserver(perFrame(() => paintRails())), railBars = new Set();
+// The timelines on the page (js/marks.js draws them), each for one file. One is let go once it is off the page: the
+// player draws its own afresh whenever it changes.
+const rails = new Set();
 function marksRail(path) {
-  const rail = el('div', 'tl'), bar = el('div', 'tl-bar'), row = el('div', 'tl-row'), pick = el('div', 'tl-pick');
-  rail.dataset.path = path;
-  rail.dur = -1;
-  bar.setAttribute('aria-label', 'Timeline, with the notes on it: press to go there, drag to mark a stretch');
-  pick.hidden = true;
-  bar.append(el('div', 'tl-done'), pick);
-  const mark = el('button', 'tl-mark', 'mark 0:00');
-  mark.type = 'button';
-  mark.title = 'Mark where it is playing (M): a highlight on this moment, or a note';
-  mark.onclick = () => markNow(path, mark);
-  const end = el('button', 'tl-end');
-  end.type = 'button';
-  end.hidden = true;
-  end.onclick = () => endAt(path);
-  row.append(mark, end, el('span', 'tl-now'));
-  // A press goes there; a drag marks the stretch dragged over.
-  let from = null;
-  const timeAt = (x) => { const r = bar.getBoundingClientRect(); return Math.min(lengthOf(path), Math.max(0, ((x - r.left) / r.width) * lengthOf(path))); };
-  const dragged = (e) => Math.abs(e.clientX - from.x) >= 5;
-  bar.onpointerdown = (e) => {
-    if (e.button || e.target.closest('.tl-pin') || !lengthOf(path)) return;
-    e.preventDefault();
-    from = { x: e.clientX, t: timeAt(e.clientX) };
-    bar.setPointerCapture(e.pointerId);
-  };
-  bar.onpointermove = (e) => {
-    if (!from) return;
-    const d = lengthOf(path), t = timeAt(e.clientX);
-    pick.hidden = !dragged(e) || !d;
-    pick.classList.remove('moment');
-    if (!pick.hidden) Object.assign(pick.style, { left: pct(Math.min(from.t, t) / d), width: pct(Math.abs(t - from.t) / d) });
-  };
-  bar.onpointerup = (e) => {
-    if (!from) return;
-    const moved = dragged(e), was = from, t = timeAt(e.clientX);
-    from = null;
-    if (!moved) { paintRails(); return void seekMedia(path, t); }
-    holdTime({ path, t: ms(Math.min(was.t, t)), end: ms(Math.max(was.t, t)) });
-    const r = bar.getBoundingClientRect();
-    showFlyout({ left: e.clientX, width: 0, top: r.top, bottom: r.bottom });
-  };
-  bar.onpointercancel = () => { from = null; paintRails(); };
-  rail.append(bar, row);
-  railSized.observe(bar);
-  railBars.add(bar);
-  return rail;
+  const rail = timeline({
+    length: () => lengthOf(path),
+    now: () => mediaFor(path)?.currentTime || 0,
+    marks: () => notes.filter((n) => n.doc === path),
+    held: () => (pendingTime?.path === path ? pendingTime : null),
+    active: () => activeHl,
+    endable: () => endable(path),
+    colour: (n) => (n.type ? typeOf(n.type).color : ''),
+    label: (n, most) => (n.text ? clip(n.text, most) : typeOf(n.type).name),
+    seek: (t) => seekMedia(path, t),
+    mark: (rect) => markNow(path, rect),
+    pick: (span, rect) => { holdTime({ path, ...span }); showFlyout(rect); },
+    choose: (n, rect) => selectHighlight(n.id, rect),
+    show: (n) => showNote(n.id),
+    endAt: () => endAt(path),
+    markTitle: 'Mark where it is playing (M): a highlight on this moment, or a note',
+  });
+  rail.root.dataset.path = path;
+  rails.add(rail);
+  return rail.root;
 }
 // The next note, or highlight, is to be on this moment (or stretch) of a file: what was pending is let go.
 function holdTime(at) {
@@ -4905,7 +4870,7 @@ function markNow(path, near) {
   const media = mediaFor(path);
   if (!media || media.readyState < 1) return;
   holdTime({ path, t: ms(media.currentTime) });
-  showFlyout(near.getBoundingClientRect());
+  showFlyout(near);
 }
 // Where a stretch could start that "end at" would end: the moment the note box is on, or the mark chosen, if on this file.
 function endable(path) {
@@ -4920,73 +4885,16 @@ function endAt(path) {
   if (!from.id) { pendingTime.end = end; return void renderContext(); }
   noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);
 }
-// The pins and bands on every timeline shown, from the notes as they are now.
-function paintRails() {
-  for (const b of railBars) if (!b.isConnected) { railSized.unobserve(b); railBars.delete(b); }
-  for (const rail of document.querySelectorAll('.tl')) {
-    const path = rail.dataset.path, bar = rail.querySelector('.tl-bar'), pick = rail.querySelector('.tl-pick'), d = lengthOf(path);
-    rail.dur = d;
-    rail.marks = notes.filter((n) => n.doc === path && timed(n)).sort((a, b) => a.media.t - b.media.t);
-    rail.querySelector('.tl-now').dataset.id = '-';   // written again on the next tick
-    for (const x of bar.querySelectorAll('.tl-pin, .tl-band')) x.remove();
-    const held = pendingTime?.path === path ? pendingTime : null;
-    pick.hidden = !held || !d;
-    if (!pick.hidden) {
-      pick.classList.toggle('moment', !(held.end > held.t));
-      Object.assign(pick.style, { left: pct(held.t / d), width: held.end > held.t ? pct((held.end - held.t) / d) : '' });
-    }
-    if (!d) continue;
-    const colour = (n) => (n.type ? typeOf(n.type).color : '');
-    for (const n of rail.marks) {
-      if (!(n.media.end > n.media.t)) continue;
-      const band = el('span', 'tl-band');
-      Object.assign(band.style, { left: pct(n.media.t / d), width: pct((Math.min(n.media.end, d) - n.media.t) / d) });
-      if (colour(n)) band.style.setProperty('--c', colour(n));
-      bar.append(band);
-    }
-    const w = bar.clientWidth || 1, groups = [];
-    for (const n of rail.marks) {
-      const x = (Math.min(n.media.t, d) / d) * w, last = groups[groups.length - 1];
-      if (last && x - last.x < 14) last.list.push(n); else groups.push({ x, list: [n] });
-    }
-    for (const { list } of groups) {
-      const first = list[0], many = list.length > 1;
-      const pin = el('button', 'tl-pin' + (list.some((n) => n.id === activeHl) ? ' on' : '') + (list.some((n) => n.text) ? ' said' : ''), many ? String(list.length) : '');
-      pin.type = 'button';
-      pin.style.left = pct(first.media.t / d);
-      if (colour(first)) pin.style.setProperty('--c', colour(first));
-      pin.title = list.slice(0, 12).map((n) => atLabel(n.media) + ' · ' + (n.text ? clip(n.text, 80) : typeOf(n.type).name)).join('\n') + (list.length > 12 ? `\n… and ${list.length - 12} more` : '');
-      pin.setAttribute('aria-label', (many ? `${list.length} notes from ` : 'Note at ') + clock(first.media.t));
-      pin.onclick = () => { seekMedia(path, first.media.t); selectHighlight(first.id, pin.getBoundingClientRect()); };
-      bar.append(pin);
-    }
-  }
-  tickRails();
-}
-// What changes as it plays: the part played, the time on "mark", the note being passed.
-function tickRails() {
-  for (const rail of document.querySelectorAll('.tl')) {
-    const path = rail.dataset.path, media = mediaFor(path), d = lengthOf(path);
-    if (d !== rail.dur) return paintRails();   // its length is known now, or it is another file
-    const now = media ? media.currentTime : 0;
-    rail.querySelector('.tl-done').style.width = d ? pct(now / d) : '0%';
-    rail.querySelector('.tl-mark').textContent = 'mark ' + clock(now);
-    const from = endable(path), end = rail.querySelector('.tl-end');
-    end.hidden = !from || !(now > from.t + 0.5);
-    if (!end.hidden) { end.textContent = 'end at ' + clock(now); end.title = `Make it a stretch, from ${clock(from.t)} to ${clock(now)}`; }
-    const on = (rail.marks || []).filter((n) => n.media.t <= now && now < (n.media.end > n.media.t ? n.media.end : n.media.t + 5)).pop();
-    const said = rail.querySelector('.tl-now');
-    if (said.dataset.id === (on?.id || '')) continue;
-    said.dataset.id = on?.id || '';
-    said.replaceChildren();
-    if (!on) continue;
-    const b = el('button', '', atLabel(on.media) + ' · ' + (on.text ? clip(on.text, 160) : typeOf(on.type).name));
-    b.type = 'button';
-    b.title = 'Show this note';
-    b.onclick = () => showNote(on.id);
-    said.append(b);
+// The pins and bands on every timeline shown, from the notes as they are now; and what moves as it plays. A timeline is
+// put on the page in the same step it is made (nothing draws in between), so one that is not on the page has left it.
+function eachRail(fn) {
+  for (const r of rails) {
+    if (r.root.isConnected) fn(r);
+    else { r.destroy(); rails.delete(r); }
   }
 }
+const paintRails = () => eachRail((r) => r.paint());
+const tickRails = () => eachRail((r) => r.tick());
 // M marks where the file open is playing, as "mark" does (not while typing).
 document.addEventListener('keydown', (e) => {
   if ((e.key !== 'm' && e.key !== 'M') || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -4994,7 +4902,7 @@ document.addEventListener('keydown', (e) => {
   const rail = views[state.active]?.body.querySelector('.tl');
   if (!rail) return;
   e.preventDefault();
-  markNow(rail.dataset.path, rail.querySelector('.tl-mark'));
+  markNow(rail.dataset.path, rail.querySelector('.tl-mark').getBoundingClientRect());
 });
 
 // Pictures, video and sound. A picture starts fitted to the pane; clicking it
