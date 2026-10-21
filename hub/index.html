@@ -622,6 +622,28 @@
   .stage:not(.fit) img { cursor: zoom-out; max-width: none; }
   .stage video { background: #000; }
   .stage audio { width: min(90%, 480px); }
+  /* A sound or video file's timeline, with the notes on it (js/marks.js draws it): under a video, and in the player
+     under its controls. A pin for a moment, a band for a stretch, each in its highlight type's colour (--c).
+     timeline: begin. The browser extension's build (extension/build.mjs) copies the rules from here to "timeline: end". */
+  .tl { flex: none; padding: 6px 12px 8px; border-top: 1px solid var(--rule); font: 13px var(--head); }
+  .player .tl { padding: 2px 0 6px; border-top: 0; }
+  .tl-bar { position: relative; height: 24px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .tl-bar::before { content: ''; position: absolute; left: 0; right: 0; top: 10px; height: 4px; border-radius: 2px; background: var(--rule); }
+  .tl-done { position: absolute; left: 0; top: 10px; height: 4px; border-radius: 2px; background: var(--accent2); pointer-events: none; }
+  .tl-band { position: absolute; top: 7px; height: 10px; border-radius: 3px; background: var(--c, var(--accent)); opacity: .7; pointer-events: none; }
+  .tl-pick { position: absolute; top: 4px; height: 16px; background: color-mix(in srgb, var(--accent) 22%, transparent); outline: 1px solid var(--accent); pointer-events: none; }
+  .tl-pick.moment { width: 2px; transform: translateX(-1px); }
+  .tl-pick[hidden] { display: none; }
+  .tl-pin { position: absolute; top: 2px; min-width: 12px; height: 20px; padding: 0 2px; transform: translateX(-50%); border: 1px solid rgba(0, 0, 0, .35); border-radius: 6px; background: var(--c, var(--accent)); color: #1d1b16; font: 600 10px/18px var(--head); text-align: center; }
+  .tl-pin:not(.said) { top: 5px; height: 14px; line-height: 12px; opacity: .85; }   /* a mark with nothing written: smaller */
+  .tl-pin.on { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 1; }
+  .tl-row { display: flex; gap: 10px; align-items: baseline; margin-top: 2px; min-width: 0; }
+  .tl-mark, .tl-end { flex: none; font-variant-numeric: tabular-nums; }
+  .tl-end[hidden] { display: none; }
+  .tl-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .tl-now button { max-width: 100%; border: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-align: left; }
+  @media (pointer: coarse) { .tl-bar { height: 32px; } .tl-bar::before, .tl-done { top: 14px; } .tl-band { top: 11px; } .tl-pick { top: 6px; height: 20px; } .tl-pin { top: 3px; min-width: 18px; height: 26px; line-height: 24px; } .tl-pin:not(.said) { top: 7px; height: 18px; line-height: 16px; } }
+  /* timeline: end */
   .md img { cursor: zoom-in; }
   /* the one thing a folder holds, on the folder's page: a card at the side of the title, pressed to open it */
   .md .onecard { float: right; width: min(40%, 240px); margin: 1.6em 0 12px 18px; border: 1px solid var(--rule); background: var(--shade); cursor: pointer; font: 13px/1.35 var(--head); }
@@ -936,6 +958,7 @@
   .note.replyNote { margin-left: 14px; padding-left: 10px; border-top: 0; border-left: 2px solid var(--rule); }
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
   .note .quote { font-family: var(--body); font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; }
+  .note .at { display: block; border: 0; border-left: 3px solid var(--mark); padding: 0 0 0 8px; margin-bottom: 6px; color: var(--accent); font-variant-numeric: tabular-nums; }   /* the moment of a sound or video file it is on */
   .note .text { font-family: var(--body); font-size: 15px; white-space: pre-wrap; }
   #notes .notesHead { display: flex; margin: -4px 0 6px; }
   #notes .exportNotes { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }

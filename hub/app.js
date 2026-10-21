@@ -1,6 +1,7 @@
 // The reader. Loaded as a module so that the page needs no inline script: the
 // server's content policy only lets scripts from this server run.
 import { store, idb, local } from './local.js';
+import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -9,6 +10,7 @@ const panesEl = $('panes'), treeEl = $('tree'), tocEl = $('toc'), notesEl = $('n
 let docs = [], config = { title: '' }, notes = [], pendingQuote = '', pendingHead = null, activeHl = null, editing = false;
 let pendingAt = null;   // where the selection behind pendingQuote begins: { article, node, offset }
 let pendingMg = null;   // the same for words selected on a PDF's page: { of, fields(), clear() } (see drawPdf)
+let pendingTime = null; // the same for a moment of a sound or video file, or a stretch of it: { path, t, end } (see marksRail)
 // Layout: one or two panes, each with its open tabs. Saved per folder.
 // Pane 0 is the main reader; pane 1, when present, sits in the right column above or below the notes.
 let state = { panes: [{ tabs: [], active: null }], active: 0, notesOpen: true, sideOpen: true, notesW: 300, notesH: 40, notesTop: false, opened: [] };
@@ -904,9 +906,17 @@ async function offerUpload(files) {
   lock.onchange = () => { fresh.disabled = lock.checked; fresh.title = lock.checked ? 'A lock is for a folder inside a workspace' : 'Nothing is deleted: the current workspace stays on disk and in the workspace menu'; };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
-  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, as.wrap, as.says, pick, lockWrap, add, fresh, anotherFolder(files), cancel), true);
+  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, as.wrap, as.says, pick, lockWrap, add, fresh, anotherFolder(files), cancel, ...servedHint()), true);
   as.paint();
   add.focus();
+}
+// On the hub's own computer an upload is a second copy of a folder already on its disk: it can be shown where it is instead.
+function servedHint() {
+  if (!canServe()) return [];
+  const p = el('p', 'sub', 'This is the hub\u2019s own computer: rather than copying the folder in, it can be shown where it is, taking no room. '), b = el('button', 'link', 'show a folder where it is\u2026');
+  b.onclick = () => { closeGate(); showServed(); };
+  p.append(b);
+  return [p];
 }
 // The folders added as codebases are kept in the workspace's settings, so the library on every device lists them under Code.
 async function markCode(folders) {
@@ -965,7 +975,7 @@ async function offerUploads(files, folders) {
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
   choose(controls.now());
-  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, lockWrap, add, anotherFolder(files), cancel), true);
+  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, lockWrap, add, anotherFolder(files), cancel, ...servedHint()), true);
   add.focus();
 }
 
@@ -1609,6 +1619,11 @@ function renderPrivacy() {
     d.append(link('devices…', showDevices, 'See, add and remove paired devices'));
     rows.push(d);
   }
+  if (canServe()) {
+    const d = line('Folders', 'of this computer, shown where they are ');
+    d.append(link('folders on this computer…', showServed, 'Show a folder of this computer in the workspace without copying it in'));
+    rows.push(d);
+  }
   // What is stored here, and whether it is readable.
   const copies = line('Copies here', local.mode === 'plain' ? 'not encrypted ' : local.mode === 'open' ? 'encrypted, unlocked ' : 'encrypted, locked ');
   if (local.mode === 'plain' && local.canProtect) copies.append(link('protect…', () => askNewPassphrase(), 'Encrypt what is kept on this device with a passphrase'));
@@ -1667,6 +1682,63 @@ function showDevices() {
     await draw();
   }, true);
 }
+// ---- folders of this computer, served where they are ---------------------------------------------------------
+// On the hub's own computer a folder can be shown in the workspace without being copied in: the server links to it
+// where it is and reads it from there (see API.md, "Folders served where they are"), so it takes no room in the hub,
+// and what changes in it on this computer shows at once. It is read-only through the hub: nothing is uploaded into it,
+// updated, given a front page or removed. A browser never says where a folder chosen in it is on the disk, so the path
+// is typed. Only this computer's own page may do this (the session says `here`); every device sees such a folder as
+// any other, with its own notes and highlights, but without "update…" or "remove folder…".
+const canServe = () => !!session?.here && !hub.url;
+// The served folder a path is in (its name at the top of the workspace), or null.
+const servedFolder = (path) => (config.served || []).find((n) => path === n || path.startsWith(n + '/')) || null;
+function showServed() {
+  showGate('Folders on this computer', async (card) => {
+    const list = el('div'), say = el('p', 'say');
+    const [pw, pathBox] = field('Folder on this computer: its path (~ is your own folder)'), [nw, nameBox] = field('Its name in the workspace (if not its own)');
+    pathBox.placeholder = '~/Music';
+    const go = el('button', 'main', 'Show it where it is');
+    card.append(el('p', '', 'A folder here is shown in the workspace without being copied into it: the hub reads it where it is, so it takes no room on the hub, and what changes in it on this computer shows at once. Nothing is added to it, changed or removed through the hub, from any device.'),
+      list, pw, nw, go, say);
+    const draw = async () => {
+      const r = await api('/api/served');
+      const tilde = (p) => (r.home && (p === r.home || p.startsWith(r.home + '/')) ? '~' + p.slice(r.home.length) : p);
+      list.replaceChildren();
+      if (!r.folders.length) list.append(el('p', 'sub', 'None yet.'));
+      for (const f of r.folders) {
+        const row = el('div', 'dev'), stop = el('button', '', 'stop showing');
+        stop.title = 'Take it out of the workspace. The folder itself stays as it is, and the notes on what is in it are kept.';
+        row.append(el('span', '', f.name), el('small', '', tilde(f.path) + (f.found ? '' : ' · not found: moved, or its disk is not connected')), stop);
+        stop.onclick = async () => {
+          if (stop.dataset.sure !== '1') { stop.dataset.sure = '1'; stop.textContent = 'really?'; return; }
+          try { await api('/api/served?name=' + encodeURIComponent(f.name), 'DELETE'); } catch (e) { say.textContent = e.offline ? 'The server is not reachable.' : e.message; return; }
+          await afterServed();
+          draw();
+        };
+        list.append(row);
+      }
+    };
+    const run = async () => {
+      if (!pathBox.value.trim()) return pathBox.focus();
+      go.disabled = true;
+      say.textContent = '';
+      try {
+        const name = nameBox.value.trim();
+        await api('/api/served', 'POST', { path: pathBox.value.trim(), ...(name ? { name } : {}) });
+        pathBox.value = nameBox.value = '';
+        await afterServed();
+        await draw();
+      } catch (e) { say.textContent = e.offline ? 'The server is not reachable.' : e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.'; }
+      go.disabled = false;
+    };
+    go.onclick = run;
+    onEnter(pathBox, run);
+    onEnter(nameBox, run);
+    try { await draw(); }
+    catch (e) { go.disabled = true; list.replaceChildren(el('p', 'say', e.status === 404 ? `The server that is running is older than this page: ${startAgain}.` : e.offline ? 'The server is not reachable.' : e.message)); }
+  }, true);
+}
+async function afterServed() { await loadConfig(); await loadDocs(); }
 function askNewPassphrase(then) {
   showGate('Protect the copies on this device', (card) => {
     const [w1, p1] = field('Passphrase', 'password'), [w2, p2] = field('The same again', 'password'), msg = el('p', 'say'), go = el('button', 'main', 'Encrypt');
@@ -2565,13 +2637,20 @@ function showLock(pane, folder) {
   lockForm(box, folder, locksChanged);
   const rm = el('button', 'link', 'Remove this folder from the workspace…');
   rm.onclick = () => removeFolder(folder);
-  box.append(rm);
+  if (!servedFolder(folder)) box.append(rm);
   v.bar.style.width = '0%';
   v.body.replaceChildren(box);
 }
 // What can be done with a folder as a whole, under its page (its front page, or the one made for it: a gallery,
 // a music page, a page of cards): bring it up to date, lock it, take it out of the workspace.
 function folderActs(folder) {
+  // A folder served where it is is the computer's own, read-only here: only its lock, and (on that computer) a way to stop showing it.
+  const served = servedFolder(folder);
+  if (served) {
+    const out = [el('span', 'sub', served === folder ? 'Shown from this computer, where it is: read-only here. ' : `Inside \u201c${served}\u201d, shown from this computer where it is: read-only here. `), ...lockButtons(folder)];
+    if (canServe() && served === folder) { const b = el('button', '', 'stop showing it…'); b.onclick = showServed; out.push(b); }
+    return out;
+  }
   const rm = el('button', '', 'remove folder…');
   rm.title = 'Take this folder and everything in it out of the workspace';
   rm.onclick = () => removeFolder(folder);
@@ -4425,7 +4504,8 @@ async function drawDoc(pane, hash, keepScroll) {
     // A folder's own front page can also lock the folder, or take it out of the workspace.
     if (folder) acts.append(...folderActs(folder));
     const h1 = article.querySelector('h1'), after = h1?.nextElementSibling?.classList.contains('tiles') ? h1.nextElementSibling.nextElementSibling : h1?.nextElementSibling, says = after?.tagName === 'P' ? after : null;   // a folder's small tiles sit between the title and the description
-    if (says || h1) (says || h1).append(b); else acts.append(b);
+    if (folder && servedFolder(folder)) { /* its front page is the computer's own file: not written through the hub */ }
+    else if (says || h1) (says || h1).append(b); else acts.append(b);
     if (acts.children.length) article.append(acts);   // under everything: these are for now and then
     if (folder) addLockTop(article, folder);
     addKeepTop(article, folder);
@@ -4539,7 +4619,7 @@ function makeVideo() {
   video.playsInline = true;
   video.preload = 'metadata';
   video.addEventListener('play', () => { const was = lastMedia; lastMedia = 'video'; player.pause(); if (was !== 'video') renderPlayers(); else tickPlayers(); });
-  for (const ev of ['pause', 'timeupdate', 'ended']) video.addEventListener(ev, tickPlayers);
+  for (const ev of ['pause', 'timeupdate', 'ended', 'loadedmetadata', 'durationchange']) video.addEventListener(ev, tickPlayers);
   // A video moves on to the next thing only when there is a queue to move through.
   video.addEventListener('ended', () => { if (bg?.el === video && queue.length) ended(video); });
   return video;
@@ -4651,7 +4731,6 @@ function skipButtons(media) {
   return [back, on];
 }
 const playable = (path) => net.online || kept.has(path);
-const clock = (t) => (isFinite(t) ? Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0') : '0:00');
 
 async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
@@ -4671,6 +4750,7 @@ async function playTrack(path, start = true) {
   }
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: path.split('/').pop(), album: path.split('/').slice(0, -1).join(' / ') });
   renderPlayers();
+  if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
 }
 // Next, or previous. "Previous" first goes back to the start of the track; a
 // second press within three seconds goes to the track before.
@@ -4729,7 +4809,7 @@ function ended(media) {
 const togglePlay = () => { if (!music.path) { const first = playList()[0]; if (first) playPath(first); } else if (player.paused) player.play().catch(() => {}); else player.pause(); };
 player.addEventListener('ended', () => ended(player));
 player.addEventListener('play', () => { const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); });
-for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'emptied']) player.addEventListener(ev, tickPlayers);
+for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'durationchange', 'emptied']) player.addEventListener(ev, tickPlayers);
 if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('previoustrack', () => stepTrack(-1));
   navigator.mediaSession.setActionHandler('nexttrack', () => stepTrack(1));
@@ -4816,6 +4896,7 @@ function renderPlayers() {
   const name = music.path ? music.path.split('/').pop() : 'Nothing playing', dir = music.path ? music.path.split('/').slice(0, -1).join(' / ') || 'top level' : '';
   for (const box of document.querySelectorAll('.player')) {
     box.replaceChildren(el('div', 'now', name), el('div', 'where', dir), transport(true));
+    if (music.path) box.append(marksRail(music.path));
     // The queue, under the controls: what plays next, in order.
     box.append(el('h5', '', 'Queue' + (queue.length ? ' · ' + queue.length : '')));
     if (!queue.length) box.append(el('p', 'qnone', 'Nothing queued, so the player goes through every track. Press the queue button on a track or a video to line it up.'));
@@ -4909,7 +4990,107 @@ function tickPlayers() {
   for (const b of document.querySelectorAll('.v-play')) setIcon(b, bg && !bg.el.paused ? 'pause' : 'play', bg && !bg.el.paused ? 'Pause' : 'Play');
   for (const t of document.querySelectorAll('.v-time')) if (bg) t.textContent = clock(bg.el.currentTime) + ' / ' + clock(bg.el.duration);
   for (const sk of document.querySelectorAll('.pl-seek')) if (document.activeElement !== sk) sk.value = isFinite(player.duration) && player.duration ? (player.currentTime / player.duration) * 1000 : 0;
+  tickRails();
 }
+
+// ---- moments of a sound or video file --------------------------------------------------------
+// A note, or a mark (a highlight with nothing written yet), can be on a moment of a sound or video file the hub
+// serves, or on a stretch of it: `media: { t, end }`, in seconds from its start. Under a video, and in the player
+// under its controls, a timeline shows where they are: a pin for each moment, a band for each stretch, in the colour of
+// its highlight type, and the note being passed beside it as it plays. Pressing a pin goes there and brings up the
+// swatches, as pressing a highlight does; "mark" (or M) is on where it is playing; dragging along the timeline is on
+// that stretch, as selecting words is in a document; "end at" makes the moment the note box is on (or the mark chosen)
+// run on to where it is playing. Pins nearer than a pin's width are drawn as one, with a count.
+// What is playing a file: the video kept alive, or the music player; null if neither has it.
+const mediaFor = (path) => (bg && bg.path === path ? bg.el : music.path && music.path === path ? player : null);
+const lengthOf = (path) => { const m = mediaFor(path); return m && Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 0; };
+// The document the notes are on: the one open, or, for the player, the track it has (next and previous change it).
+const notesDoc = () => { const d = activeDoc(); return d && isAudio(d) && music.path && docOf(music.path) ? music.path : d; };
+// Go to a moment of a file: in what is playing it, or, for a sound file, by making it the track. `play` starts it
+// from there; otherwise it stays playing or paused, as it was.
+async function seekMedia(path, t, play) {
+  let media = mediaFor(path);
+  if (!media && isAudio(path) && playable(path)) { await playTrack(path, false); media = mediaFor(path); }
+  if (!media || !Number.isFinite(t)) return;
+  const go = () => {
+    if (mediaFor(path) !== media) return;   // something else was put in its place meanwhile
+    media.currentTime = lengthOf(path) ? Math.min(t, lengthOf(path)) : t;
+    if (play) media.play().catch(() => {});
+    tickPlayers();
+  };
+  if (media.readyState >= 1) go(); else media.addEventListener('loadedmetadata', go, { once: true });
+}
+// The timelines on the page (js/marks.js draws them), each for one file. One is let go once it is off the page: the
+// player draws its own afresh whenever it changes.
+const rails = new Set();
+function marksRail(path) {
+  const rail = timeline({
+    length: () => lengthOf(path),
+    now: () => mediaFor(path)?.currentTime || 0,
+    marks: () => notes.filter((n) => n.doc === path),
+    held: () => (pendingTime?.path === path ? pendingTime : null),
+    active: () => activeHl,
+    endable: () => endable(path),
+    colour: (n) => (n.type ? typeOf(n.type).color : ''),
+    label: (n, most) => (n.text ? clip(n.text, most) : typeOf(n.type).name),
+    seek: (t) => seekMedia(path, t),
+    mark: (rect) => markNow(path, rect),
+    pick: (span, rect) => { holdTime({ path, ...span }); showFlyout(rect); },
+    choose: (n, rect) => selectHighlight(n.id, rect),
+    show: (n) => showNote(n.id),
+    endAt: () => endAt(path),
+    markTitle: 'Mark where it is playing (M): a highlight on this moment, or a note',
+  });
+  rail.root.dataset.path = path;
+  rails.add(rail);
+  return rail.root;
+}
+// The next note, or highlight, is to be on this moment (or stretch) of a file: what was pending is let go.
+function holdTime(at) {
+  pendingQuote = '';
+  dropPendingMg();
+  activeHl = null;
+  pendingTime = at;
+  renderContext();
+}
+function markNow(path, near) {
+  const media = mediaFor(path);
+  if (!media || media.readyState < 1) return;
+  holdTime({ path, t: ms(media.currentTime) });
+  showFlyout(near);
+}
+// Where a stretch could start that "end at" would end: the moment the note box is on, or the mark chosen, if on this file.
+function endable(path) {
+  if (pendingTime) return pendingTime.path === path ? pendingTime : null;
+  const hl = hlNote();
+  return hl && hl.doc === path && timed(hl) && !hl.quote ? { path, t: hl.media.t, id: hl.id, src: hl.media.src } : null;
+}
+function endAt(path) {
+  const from = endable(path), m = mediaFor(path);
+  if (!from || !m || !(m.currentTime > from.t + 0.5)) return;
+  const end = ms(m.currentTime);
+  if (!from.id) { pendingTime.end = end; return void renderContext(); }
+  noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end, ...(from.src ? { src: from.src } : {}) }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);   // where it is on the web, if it came from there, stays
+}
+// The pins and bands on every timeline shown, from the notes as they are now; and what moves as it plays. A timeline is
+// put on the page in the same step it is made (nothing draws in between), so one that is not on the page has left it.
+function eachRail(fn) {
+  for (const r of rails) {
+    if (r.root.isConnected) fn(r);
+    else { r.destroy(); rails.delete(r); }
+  }
+}
+const paintRails = () => eachRail((r) => r.paint());
+const tickRails = () => eachRail((r) => r.tick());
+// M marks where the file open is playing, as "mark" does (not while typing).
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'm' && e.key !== 'M') || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.target.matches?.('input, textarea, select, [contenteditable]') || gateOpen()) return;
+  const rail = views[state.active]?.body.querySelector('.tl');
+  if (!rail) return;
+  e.preventDefault();
+  markNow(rail.dataset.path, rail.querySelector('.tl-mark').getBoundingClientRect());
+});
 
 // Pictures, video and sound. A picture starts fitted to the pane; clicking it
 // (or the button) switches to its real size, keeping the clicked spot in place.
@@ -5068,6 +5249,7 @@ function showMedia(pane, path) {
   const wrap = el('div', 'stagewrap');
   wrap.append(stage);
   box.append(bar, wrap);
+  if (isVideo(path)) box.append(marksRail(path));   // the notes on it, along its length
   if (at >= 0 && around.length > 1) {
     const go = (i) => around[i] && openDoc(around[i].path, { pane });
     box.step = (dir) => go(at + dir);   // for the arrow keys
@@ -6307,7 +6489,7 @@ function showGallery(pane, path) {
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
     say.onclick = () => editFront(pane, `# ${folder.split('/').pop()}\n\n`, folder, () => openDoc(frontOf(folder), { pane }));
-    if (!docOf(frontOf(folder)) && !path.endsWith(':music')) acts.append(say);
+    if (!docOf(frontOf(folder)) && !path.endsWith(':music') && !servedFolder(folder)) acts.append(say);
     acts.append(...folderActs(folder));
     article.append(acts);
   }
@@ -6807,6 +6989,7 @@ function chrome() {
   }
   treeEl.querySelector('.file.active, summary.active')?.scrollIntoView({ block: 'nearest' });
   pendingQuote = '';
+  pendingTime = null;
   activeHl = null;
   replyTo = null;
   hideFlyout();
@@ -6855,8 +7038,9 @@ document.addEventListener('selectionchange', () => {
 });
 
 function renderContext() {
-  const c = $('context'), d = docOf(activeDoc());
+  const c = $('context'), d = docOf(notesDoc());
   queueMicrotask(paintIdle);   // once what the box is about has been settled below
+  paintRails();   // the moment the note box is on, if it is on one
   paintFav();
   paintBareWhere();
   c.textContent = '';
@@ -6886,7 +7070,13 @@ function renderContext() {
     x.onclick = () => { activeHl = null; renderContext(); markActive(); };
     const sw = el('span', 'sw');
     sw.style.background = typeOf(hl.type).color;
-    c.append('Annotating ', sw, ' ', x, el('b', '', '“' + hl.quote + '”'));
+    c.append('Annotating ', sw, ' ', x, el('b', '', hl.quote ? '“' + hl.quote + '”' : timed(hl) ? atLabel(hl.media) : ''));
+  } else if (pendingTime) {
+    const at = pendingTime, x = el('button', '', '×');
+    x.type = 'button';
+    x.title = 'Not on this moment';
+    x.onclick = () => { pendingTime = null; hideFlyout(); renderContext(); };
+    c.append('At ', x, el('b', '', atLabel(at)), ' in ' + showName(at.path));
   } else if (pendingQuote) {
     const x = el('button', '', '×');
     x.type = 'button';
@@ -6895,7 +7085,7 @@ function renderContext() {
     c.append('On: ', x, el('b', '', '“' + pendingQuote + '”'));
   } else {
     const cur = views[state.active].cur;
-    c.append('In: ', el('b', '', (d.front ? 'Front page' : titleOf(d)) + (cur && cur.textContent !== d.title ? ' › ' + cur.textContent : '')), '  · select text to pin the note to it');
+    c.append('In: ', el('b', '', (d.front ? 'Front page' : titleOf(d)) + (cur && cur.textContent !== d.title ? ' › ' + cur.textContent : '')), mediaFor(d.path) ? (touch.matches ? '  · “mark” pins the note to where it is playing' : '  · M, or “mark”, pins the note to where it is playing') : '  · select text to pin the note to it');
   }
 }
 // While nothing is being written, the note box is one line: the button that puts the bars away, the box itself, and #fav.
@@ -6970,9 +7160,10 @@ $('composer').onsubmit = async (e) => {
   if (mine) await noteOp({ kind: 'set', id: mine.id, fields: { text } });
   else if (to) await noteOp({ kind: 'add', note: makeNote({ doc: to.doc, text, replyTo: to.id, heading: to.heading, headingText: to.headingText }) });
   else if (hl && !hl.text) await noteOp({ kind: 'set', id: hl.id, fields: { text } });
-  else if (hl) await noteOp({ kind: 'add', note: makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}) }) });
+  else if (hl) await noteOp({ kind: 'add', note: makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}), ...(timed(hl) ? { media: hl.media } : {}) }) });
   else await createNote(text);
   pendingQuote = '';
+  pendingTime = null;
   dropPendingMg();
   activeHl = null;
   renderContext();
@@ -7493,11 +7684,13 @@ function showNote(id) {
   const n = notes.find((x) => x.id === id);
   if (!n) return;
   seekNote(n);
-  if (n.quote) selectHighlight(id); else flash(notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`));
+  if (n.quote || timed(n)) selectHighlight(id); else flash(notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`));
 }
 
 // The passage a note is on, brought into view in the open document: its mark, its place on a PDF's page, or its heading.
+// On a sound or video file: that moment of it, playing.
 function seekNote(n) {
+  if (timed(n)) return void seekMedia(n.doc, n.media.t, true);
   const v = views[state.active], mark = v.surface?.querySelector(`mark[data-note="${CSS.escape(n.id)}"]`);
   leave(state.active);   // back returns to where the reader was (see "Back")
   if (n.mg && v.pdfMarks) v.pdfMarks.show(n.id);
@@ -7529,9 +7722,14 @@ const laterNotes = perFrame(() => renderNotes(false));
 // A note or highlight on the current selection (or, with no selection, on the
 // section being read).
 async function createNote(text) {
+  if (pendingTime) {   // on a moment of a sound or video file (see marksRail)
+    const at = pendingTime, note = makeNote({ doc: at.path, text, type: curType().id, headingText: atLabel(at), media: at.end > at.t ? { t: at.t, end: at.end } : { t: at.t } });
+    await noteOp({ kind: 'add', note });
+    return note;
+  }
   const head = (pendingQuote && pendingHead) || views[state.active].cur;
   const note = makeNote({
-    doc: activeDoc(), text, quote: pendingQuote, type: pendingQuote ? curType().id : '',
+    doc: notesDoc(), text, quote: pendingQuote, type: pendingQuote ? curType().id : '',
     heading: head?.dataset?.slug || '', headingText: head?.textContent || '',
     ...(await pendingPlace()),
   });
@@ -7575,10 +7773,11 @@ function hideFlyout() { $('flyout').hidden = true; }
 $('flyout').addEventListener('mousedown', (e) => e.preventDefault()); // keep the selection
 
 async function highlightSelection(typeId) {
-  if (!pendingQuote) return;
+  if (!pendingQuote && !pendingTime) return;
   store.set('hlType', typeId);
   const n = await createNote('');
   pendingQuote = '';
+  pendingTime = null;
   dropPendingMg();
   window.getSelection().removeAllRanges();
   views[state.active].surface?.ownerDocument.getSelection()?.removeAllRanges();
@@ -7615,6 +7814,7 @@ function markActive() {
     }
   }
   for (const v of views) v.pdfMarks?.paint();
+  paintRails();
 }
 // Clicking elsewhere in a document drops the flyout and the active highlight.
 document.addEventListener('pointerdown', (e) => {
@@ -7955,7 +8155,7 @@ ${script}
 
 
 function renderNotes(rehighlight = true) {
-  const doc = activeDoc(), mine = doc && gateOf(doc) ? [] : notes.filter((n) => n.doc === doc);
+  const doc = notesDoc(), mine = doc && gateOf(doc) ? [] : notes.filter((n) => n.doc === doc);
   $('mNotes').textContent = 'Notes' + (mine.length ? ` (${mine.length})` : '');
   notesEl.innerHTML = '';
   if (state.panes.length > 1) {
@@ -7997,6 +8197,14 @@ function renderNotes(rehighlight = true) {
         };
         div.append(q);
       }
+      if (timed(n)) {
+        const at = el('button', 'at', '▶ ' + atLabel(n.media));
+        at.type = 'button';
+        at.title = 'Play from here';
+        if (n.type) at.style.borderLeftColor = typeOf(n.type).color;
+        at.onclick = () => { away(); seekNote(n); selectHighlight(n.id); };
+        div.append(at);
+      }
       if (n.id === activeHl) div.classList.add('on');
       if (lost.has(n.id)) div.classList.add('lost');
       if (n.text) div.append(noteText(n.text));
@@ -8005,7 +8213,7 @@ function renderNotes(rehighlight = true) {
       meta.append(new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
       if (n.replyTo) meta.append(' · ', byId.has(n.replyTo) ? 'reply' : 'reply to a note that was removed');
       if (n.type) meta.append(' · ', typeOf(n.type).name);
-      if (n.headingText) {
+      if (n.headingText && !timed(n)) {   // a moment's heading is its time, on the button above
         const where = el('a', '', n.headingText);
         where.href = '#' + n.heading;
         where.onclick = (e) => { e.preventDefault(); seekNote(n); };
@@ -8045,6 +8253,7 @@ function renderNotes(rehighlight = true) {
   }
   notesEl.append(renderTypes());
   if (rehighlight) views.forEach((v, i) => (v.surface ? highlightAll(v.surface, state.panes[i].active) : v.pdfMarks?.place()));
+  paintRails();
   renderLatest();
 }
 // The latest notes and highlights from every document, newest first, beside
@@ -8070,7 +8279,7 @@ function renderLatest() {
       if (n.type) row.style.borderLeftColor = typeOf(n.type).color;
       if (n.quote) row.append(el('div', 'quote', '“' + cut(n.quote, n.text ? 70 : 120) + '”'));
       if (n.text) row.append(el('div', 'said', cut(n.text, 120)));
-      row.append(el('div', 'meta', new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (n.replyTo ? ' · reply' : '') + ' · ' + titleOf(docOf(n.doc))));
+      row.append(el('div', 'meta', new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (n.replyTo ? ' · reply' : '') + (timed(n) ? ' · ' + atLabel(n.media) : '') + ' · ' + titleOf(docOf(n.doc))));
       row.onclick = async () => { await openDoc(n.doc); showNote(n.id); };
       box.append(row);
     }

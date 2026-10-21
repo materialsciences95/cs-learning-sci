@@ -9,7 +9,7 @@
 // start is instant, with the server near, far or absent, and a change to the
 // page shows one load later than it used to.
 const CACHE = 'hub-shell-v1';
-const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
+const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 // What a PDF is drawn with: kept as well, so a PDF kept on the device opens without the server. The reader installs
 // without them if they cannot be had (a server from before it had them); they are then kept the first time one is drawn.

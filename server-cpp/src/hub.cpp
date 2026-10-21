@@ -62,6 +62,10 @@ static string public_origin;   // "https://learner-servr.local:4321", once the c
 static bool authority_broad = false;   // the authority is one from before 19 October 2026, that may vouch for more than the name
 static const char *FRONT = "FRONTPAGE.md";
 static const size_t MAX_JSON = 1 << 20;          // 1 MB for API bodies
+// A folder of this computer served where it is (see "folders served where they are"): its real path, the name it has at
+// the top of the workspace, and that workspace's folder.
+struct Served { string path, name, root; };
+static std::vector<Served> served_list();
 
 // What the server allows itself depends on what it is running on. The profile
 // is picked once at start-up (see detect_profile) and can be forced with --profile.
@@ -483,6 +487,7 @@ static cJSON *read_config() {
   cJSON_DeleteItemFromObjectCaseSensitive(cfg, "root");
   cJSON_DeleteItemFromObjectCaseSensitive(cfg, "workspace");
   cJSON_DeleteItemFromObjectCaseSensitive(cfg, "address");
+  cJSON_DeleteItemFromObjectCaseSensitive(cfg, "served");
   string title;
   if (FILE *f = std::fopen((ROOT + "/" + FRONT).c_str(), "rb")) {
     cJSON_AddStringToObject(cfg, "front", FRONT);
@@ -493,6 +498,9 @@ static cJSON *read_config() {
   }
   cJSON_AddStringToObject(cfg, "root", ROOT.c_str());
   cJSON_AddStringToObject(cfg, "workspace", workspace_id(ROOT).c_str());
+  // The folders at its top that are served where they are: read-only, for the reader to offer no uploads, update or removal on.
+  cJSON *served = cJSON_AddArrayToObject(cfg, "served");
+  for (const Served &f : served_list()) if (f.root == ROOT) cJSON_AddItemToArray(served, cJSON_CreateString(f.name.c_str()));
   if (!public_origin.empty()) cJSON_AddStringToObject(cfg, "address", public_origin.c_str());   // where other devices open it
   return cfg;
 }
@@ -630,8 +638,8 @@ static bool has_addresses(const string &abs) {
 // Whether a path stays inside `top` (the workspace) once every link on the way is followed. A symbolic link put in the
 // workspace by hand (an upload cannot make one) that leads out of it is neither listed, searched, counted nor served,
 // and nothing is written through it; a link to elsewhere in the workspace is followed as before. A path that does not
-// exist yet is judged by the nearest folder above it that does.
-static bool inside(const string &abs, const string &top = ROOT) {
+// exist yet is judged by the nearest folder above it that does. Everything that writes asks this (not `inside`).
+static bool within(const string &abs, const string &top = ROOT) {
   string at = abs, real, root;
   while (!sys::final_path(at, real)) {
     const string up = dirname_of(at);
@@ -641,6 +649,77 @@ static bool inside(const string &abs, const string &top = ROOT) {
   if (!sys::final_path(top, root)) return true;
   return real == root || starts_with(real, root + "/");
 }
+
+// ---- folders served where they are ------------------------------------------------------------
+// A folder elsewhere on this computer (music, videos, books, a codebase) can be shown without being copied in: a link
+// to it is put at the top of the workspace, and the folder is written down in served.json in the state folder, with
+// the name and the workspace it is shown under. Reading follows such a link (the list, search, files, books, the
+// watcher); writing never does (uploads, front pages, removing a folder), and what it holds is not counted towards
+// the quota, as the hub does not hold it. The list is kept where nothing that comes over the network can write it:
+// only a person at this computer adds to it, at the terminal (hubd --add-folder) or from the reader opened on this
+// computer (/api/served, which answers this machine only). A link that leads anywhere else out of the workspace is
+// still not followed (finding 14).
+static const size_t MOST_SERVED = 64;
+static std::mutex served_lock;
+static std::vector<Served> served_held;
+static long long served_stamp = -2;   // the file's time and size when last read; -2 to read it again
+static bool served_damaged = false;   // there, but not readable as the list: nothing is served, and it is never written over
+static std::vector<Served> served_list() {
+  const string file = STATE + "/served.json";
+  struct stat st;
+  const long long now = ::stat(file.c_str(), &st) == 0 ? static_cast<long long>(st.st_mtime) * 1000003LL + static_cast<long long>(st.st_size) : -1;
+  std::lock_guard<std::mutex> g(served_lock);
+  if (now != served_stamp) {
+    served_held.clear();
+    served_damaged = false;
+    string text;
+    if (now >= 0 && !read_file(file, text)) served_damaged = true;
+    else if (now >= 0) {
+      Json list(cJSON_Parse(text.c_str()));
+      if (!cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(list.p, "folders"))) served_damaged = true;
+      const cJSON *f;
+      cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(list.p, "folders")) {
+        Served one{str_of(f, "path"), str_of(f, "name"), str_of(f, "workspace")};
+        if (!one.path.empty() && !one.name.empty() && !one.root.empty() && served_held.size() < MOST_SERVED) served_held.push_back(one);
+      }
+    }
+    served_stamp = now;
+  }
+  return served_held;
+}
+static bool save_served(const std::vector<Served> &list) {
+  { std::lock_guard<std::mutex> g(served_lock); if (served_damaged) return false; }
+  Json out(cJSON_CreateObject());
+  cJSON *folders = cJSON_AddArrayToObject(out.p, "folders");
+  for (const Served &f : list) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "path", f.path.c_str());
+    cJSON_AddStringToObject(o, "name", f.name.c_str());
+    cJSON_AddStringToObject(o, "workspace", f.root.c_str());
+    cJSON_AddItemToArray(folders, o);
+  }
+  const bool ok = write_json(STATE + "/served.json", out.p);
+  sys::owner_only(STATE + "/served.json", 0600);
+  std::lock_guard<std::mutex> g(served_lock);
+  served_stamp = -2;   // read again, whatever its time says
+  return ok;
+}
+// Whether a path is in a folder served where it is, every link on the way followed (one that does not exist yet, such
+// as a page inside a book, by the nearest folder above it that does).
+static bool in_served(const string &abs) {
+  const std::vector<Served> list = served_list();
+  if (list.empty()) return false;
+  string at = abs, real;
+  while (!sys::final_path(at, real)) {
+    const string up = dirname_of(at);
+    if (up.empty() || up == at) return false;
+    at = up;
+  }
+  for (const Served &f : list) if (f.root == ROOT && (real == f.path || starts_with(real, f.path + "/"))) return true;
+  return false;
+}
+// What may be read: what is in the workspace, and what is in a folder served where it is.
+static bool inside(const string &abs) { return within(abs) || in_served(abs); }
 static bool link_out(const string &abs) { return sys::is_link(abs) && !inside(abs); }
 
 // Titles of the previous list, read alongside the new one. Both come out in
@@ -1313,16 +1392,17 @@ static unsigned long long mix(unsigned long long x) { // the last step of splitm
   x ^= x >> 27; x *= 0x94d049bb133111ebULL;
   return x ^ (x >> 31);
 }
-static void scan(const string &dir, const string &rel, bool watched, Scan &s) {
+// `counted`: false inside a folder served where it is, which is watched but is not what the hub holds.
+static void scan(const string &dir, const string &rel, bool watched, Scan &s, bool counted = true) {
   if (depth_of(rel) > profile.max_depth) { too_deep(rel); return; }
   fs::each(dir, [&](const fs::Entry &e) {
     string name = e.name, abs = dir + "/" + name, r = rel.empty() ? name : rel + "/" + name;
-    if (link_out(abs)) return;   // a link put in by hand that leads out of the workspace: not counted, not watched
+    const bool link = sys::is_link(abs), away = link && !within(abs);
+    if (away && !in_served(abs)) return;   // a link put in by hand that leads out of the workspace: not counted, not watched
     const bool w = watched && name[0] != '.' && name != "node_modules";
-    if (e.dir) { if (abs != WWW) scan(abs, r, w, s); return; }
-    s.bytes += e.size;
-    s.files++;
-    if (s.temporary && ends_with(name, ".tmp") && s.temporary->size() < 64) s.temporary->push_back(abs);
+    if (e.dir) { if (abs != WWW) scan(abs, r, w, s, counted && !away); return; }
+    if (counted && !away) { s.bytes += e.size; s.files++; }
+    if (s.temporary && counted && !away && ends_with(name, ".tmp") && s.temporary->size() < 64) s.temporary->push_back(abs);   // never one of a served folder's own
     if (!w || ends_with(name, ".tmp")) return;
     const long long own = e.time * 1000003LL + static_cast<long long>(e.size);
     unsigned long long h = 1469598103934665603ULL;
@@ -1815,6 +1895,25 @@ static cJSON *clean_mg(const cJSON *in) {
   return mg;
 }
 
+// A note on a moment of a sound or video file: { t, end, src }, seconds from its start, to the millisecond. `end` makes
+// it a stretch of the file, and is kept only when it comes after `t`. `src` is where the video is on the web, for a note
+// made on it there (the browser extension: EXTENSION.md) and brought onto the file here: an https address of at most
+// 2,000 visible ASCII characters, kept as text and never fetched. Nothing else is kept. nullptr if it is not usable.
+static cJSON *clean_media(const cJSON *in) {
+  if (!cJSON_IsObject(in)) return nullptr;
+  const double most = 1e7;   // some four months: no recording is that long
+  const cJSON *t = cJSON_GetObjectItemCaseSensitive(in, "t"), *end = cJSON_GetObjectItemCaseSensitive(in, "end");
+  if (!cJSON_IsNumber(t) || !(t->valuedouble >= 0 && t->valuedouble < most)) return nullptr;
+  auto ms = [](double s) { return static_cast<double>(static_cast<long long>(s * 1000 + 0.5)) / 1000; };
+  cJSON *m = cJSON_CreateObject();
+  cJSON_AddNumberToObject(m, "t", ms(t->valuedouble));
+  if (cJSON_IsNumber(end) && end->valuedouble < most && ms(end->valuedouble) > ms(t->valuedouble)) cJSON_AddNumberToObject(m, "end", ms(end->valuedouble));
+  const string src = str_of(in, "src");
+  if (starts_with(src, "https://") && src.size() > 8 && src.size() <= 2000 && std::all_of(src.begin(), src.end(), [](unsigned char c) { return c > 0x20 && c < 0x7f; }))
+    cJSON_AddStringToObject(m, "src", src.c_str());
+  return m;
+}
+
 // ---- when a note was changed ------------------------------------------------------------------
 // The page stamps each change to a note with a hybrid logical clock: 16 digits of milliseconds, 4 of a counter, and a
 // name for the device ("0001760000000000-0002-k3x9a1"). The device takes the later of its own clock and the latest
@@ -1977,7 +2076,8 @@ static void search_tree(const string &dir, const string &rel, const Strings &ign
 static int json_body(http::Request &req, string &body) { return req.read_body(body, MAX_JSON); }
 static http::Response body_error(int status) { return http::error(status, status == 413 ? "body too large" : "body not received"); }
 
-static http::Response session_json(const string &device) {
+// `here`: the request comes from this computer itself, from its own page: it may serve folders where they are.
+static http::Response session_json(const string &device, bool here) {
   Json out(cJSON_CreateObject());
   cJSON *d = cJSON_AddObjectToObject(out.p, "device");
   cJSON_AddStringToObject(d, "id", device.c_str());
@@ -1985,6 +2085,7 @@ static http::Response session_json(const string &device) {
   if (device != "local") { std::lock_guard<std::mutex> g(auth_lock); for (const Device &x : devices) if (x.id == device) name = x.name; }
   cJSON_AddStringToObject(d, "name", name.c_str());
   cJSON_AddBoolToObject(out.p, "local", device == "local");
+  cJSON_AddBoolToObject(out.p, "here", here);
   cJSON_AddBoolToObject(out.p, "tls", tls_on);
   return json_response(out.p);
 }
@@ -2035,6 +2136,109 @@ static bool fit_path(const string &base, Strings &parts) {
     parts[at] = start + tag + ext;
   }
   return !too_long();
+}
+
+// ---- serving a folder where it is (see "folders served where they are", above) ---------------------------------------
+// The folders the open workspace shows so, and whether each is there now: one that was moved, or is on a disk that is
+// not plugged in, is not, and is simply missing from the list until it is back (its notes are kept).
+static std::vector<Served> served_here() {
+  std::vector<Served> out;
+  for (const Served &f : served_list()) if (f.root == ROOT) out.push_back(f);
+  return out;
+}
+static bool served_found(const Served &f) {
+  string real;
+  return sys::is_link(ROOT + "/" + f.name) && sys::final_path(ROOT + "/" + f.name, real) && real == f.path && is_dir(real);
+}
+// Serve the folder at `typed` (a path on this computer; "~" stands for the person's own folder) where it is, at the top
+// of the open workspace, under `name` (the folder's own name if empty). "" when done, with `made` what was added (or
+// what was there already for that folder); otherwise what is wrong, said for a person.
+static string served_unreadable() {
+  served_list();
+  std::lock_guard<std::mutex> g(served_lock);
+  return served_damaged ? STATE + "/served.json is damaged and was left as it is: repair or remove it" : "";
+}
+static string serve_folder(string typed, string name, Served &made) {
+  if (string why = served_unreadable(); !why.empty()) return why;
+  typed = trim(typed);
+  for (char &c : typed) if (c == '\\') c = '/';
+  if (typed == "~" || starts_with(typed, "~/")) {
+    const string home = sys::home_folder();
+    if (home.empty()) return "\"~\" is not known here: type the folder's whole path";
+    typed = home + typed.substr(1);
+  }
+  string real;
+  if (typed.empty() || !sys::final_path(typed, real) || !is_dir(real)) return "there is no folder at " + (typed.empty() ? string("that path") : typed) + " on this computer";
+  while (real.size() > 1 && real.back() == '/') real.pop_back();
+  const bool share_root = starts_with(real, "//") && std::count(real.begin() + 2, real.end(), '/') <= 1;
+  if (real == "/" || (real.size() <= 3 && real.size() >= 2 && real[1] == ':') || share_root) return "a whole disk cannot be served: choose a folder on it";
+  // Not the hub's own folders, nor one that holds them (the folder of documents, the page, the state folder with its keys).
+  for (const string &own : {ROOT, HOME_DIR, WORKSPACES, STATE, WWW}) {
+    string o;
+    if (own.empty()) continue;
+    if (!sys::final_path(own, o)) o = own;
+    if (o == real || starts_with(real, o + "/")) return "that folder is one of the hub's own, or inside one: " + o;
+    if (starts_with(o, real + "/")) return "that folder holds the hub's own files (" + o + "): choose a folder inside it instead";
+  }
+  for (const Served &f : served_here()) if (f.path == real) { made = f; return ""; }   // served already: nothing to do
+  std::vector<Served> list = served_list();
+  if (list.size() >= MOST_SERVED) return "at most " + std::to_string(MOST_SERVED) + " folders can be served: stop serving one first";
+  // Its name in the workspace: one part, as a path in the workspace may have, and not one that is taken.
+  const bool given = !trim(name).empty();
+  name = given ? trim(name) : basename_of(real);
+  Strings parts;
+  if (!clean_parts(name, parts, true) || parts.size() != 1 || parts[0] != name || lower(name) == "notes" || name.size() > 120) return "\"" + name + "\" cannot be the name of a folder here: give it another name";
+  struct stat st;
+  const auto taken = [&](const string &n) { return fs::lstat((ROOT + "/" + n).c_str(), &st) == 0; };
+  if (taken(name)) {
+    if (given) return "there is already something called \"" + name + "\" in the workspace: give it another name";
+    const string base = name;
+    int i = 2;
+    while (i < 100 && taken(name = base + " " + std::to_string(i))) i++;
+    if (i == 100) return "there is already something called \"" + base + "\" in the workspace: give it another name";
+  }
+  const string link = ROOT + "/" + name;
+  if (!sys::make_link(real, link)) {
+#ifdef _WIN32
+    return "the link to it could not be made in the workspace (Windows links only to a folder on a disk of this computer, not one on the network)";
+#else
+    return "the link to it could not be made in the workspace";
+#endif
+  }
+  list.push_back({real, name, ROOT});
+  if (!save_served(list)) { sys::remove_link(link); return "the list of served folders could not be saved in " + STATE; }
+  changed(link, 0);   // the list is made again, with it
+  touch_tree();
+  made = list.back();
+  return "";
+}
+// Stop serving one: only the link in the workspace goes, never what it leads to (and never a folder that has taken its
+// name since). The notes on what was in it are kept.
+static string unserve_folder(const string &name) {
+  if (string why = served_unreadable(); !why.empty()) return why;
+  std::vector<Served> list = served_list();
+  auto it = std::find_if(list.begin(), list.end(), [&](const Served &f) { return f.root == ROOT && f.name == name; });
+  if (it == list.end()) return "nothing is served as \"" + name + "\" in this workspace";
+  const string link = ROOT + "/" + name;
+  if (sys::is_link(link) && !sys::remove_link(link)) return "the link " + link + " could not be removed";
+  list.erase(it);
+  if (!save_served(list)) return "the list of served folders could not be saved in " + STATE;
+  changed(link, 0);
+  touch_tree();
+  return "";
+}
+static http::Response served_response() {
+  Json out(cJSON_CreateObject());
+  cJSON *folders = cJSON_AddArrayToObject(out.p, "folders");
+  for (const Served &f : served_here()) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", f.name.c_str());
+    cJSON_AddStringToObject(o, "path", f.path.c_str());
+    cJSON_AddBoolToObject(o, "found", served_found(f));
+    cJSON_AddItemToArray(folders, o);
+  }
+  cJSON_AddStringToObject(out.p, "home", sys::home_folder().c_str());
+  return json_response(out.p);
 }
 
 static http::Response answer(http::Request &req) {
@@ -2222,7 +2426,32 @@ static http::Response answer(http::Request &req) {
     return r;
   }
 
-  if (p == "/api/session" && m == "GET") return session_json(device);
+  if (p == "/api/session" && m == "GET") return session_json(device, req.local && !cross);
+  // Folders of this computer served where they are: seen, added and stopped only from this computer itself, by its own
+  // page (not a reader loaded from another hub), as at the terminal. A paired device cannot make the hub show more.
+  if (p == "/api/served" && (m == "GET" || m == "POST" || m == "DELETE")) {
+    if (!req.local || cross) return http::error(403, "only on the hub's own computer");
+    if (m != "GET") {
+      string why;
+      if (m == "POST") {
+        string text;
+        if (int bad = json_body(req, text)) return body_error(bad);
+        Json body(cJSON_Parse(text.c_str()));
+        if (!cJSON_IsObject(body.p)) return http::error(400, "json object required");
+        Served made;
+        std::lock_guard<std::mutex> g(store_lock);
+        why = serve_folder(str_of(body.p, "path"), str_of(body.p, "name"), made);
+      } else {
+        auto it = req.query.find("name");
+        if (it == req.query.end()) return http::error(400, "name required");
+        std::lock_guard<std::mutex> g(store_lock);
+        why = unserve_folder(it->second);
+        if (!why.empty() && starts_with(why, "nothing is served")) return http::error(404, why);
+      }
+      if (!why.empty()) return http::error(400, why);
+    }
+    return served_response();
+  }
   if (p == "/api/pair/code" && m == "POST") {
     std::lock_guard<std::mutex> g(auth_lock);
     string code = offer_code(false);
@@ -2619,7 +2848,7 @@ static http::Response answer(http::Request &req) {
     auto it = req.query.find("path");
     struct stat st;
     if (it == req.query.end() || !clean_parts(it->second, parts, true) || lower(parts[0]) == "notes" ||
-        sys::is_link(ROOT + "/" + join(parts)) || !inside(ROOT + "/" + join(parts)) || ::stat((ROOT + "/" + join(parts)).c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return http::error(400, "no such folder");
+        sys::is_link(ROOT + "/" + join(parts)) || !within(ROOT + "/" + join(parts)) || ::stat((ROOT + "/" + join(parts)).c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return http::error(400, "no such folder");
     string key = join(parts);
     // Not the page's own folder, nor a folder that holds it.
     if (in_page_folder(ROOT + "/" + key) || starts_with(WWW + "/", ROOT + "/" + key + "/")) return http::error(400, "no such folder");
@@ -2861,7 +3090,7 @@ static http::Response answer(http::Request &req) {
     string dir = ROOT, folder = str_of(body.p, "folder");
     if (!folder.empty()) {
       Strings parts;
-      if (!clean_parts(folder, parts, true) || !is_dir(ROOT + "/" + join(parts)) || !inside(ROOT + "/" + join(parts))) return http::error(400, "no such folder");
+      if (!clean_parts(folder, parts, true) || !is_dir(ROOT + "/" + join(parts)) || !within(ROOT + "/" + join(parts))) return http::error(400, "no such folder");
       dir = ROOT + "/" + join(parts);
       if (in_page_folder(dir)) return http::error(400, "no such folder");
     }
@@ -2882,9 +3111,10 @@ static http::Response answer(http::Request &req) {
     string raw;
     if (int bad = json_body(req, raw)) return body_error(bad);
     Json body(cJSON_Parse(raw.c_str()));
-    // A highlight is a note with a quote and no text yet.
+    // A highlight is a note with a quote and no text yet; on a sound or video file, a moment of it (`media`) and no text.
     string doc = str_of(body.p, "doc"), text = str_of(body.p, "text"), quote = str_of(body.p, "quote");
-    if (doc.empty() || (text.empty() && quote.empty())) return http::error(400, "doc and text or quote required");
+    Json media(clean_media(cJSON_GetObjectItemCaseSensitive(body.p, "media")));
+    if (doc.empty() || (text.empty() && quote.empty() && !media.p)) return http::error(400, "doc and text, quote or media required");
     // A reply answers another note: its id, in the same characters a note's own id may have.
     const string reply_to = str_of(body.p, "replyTo");
     const bool reply_ok = reply_to.size() >= 1 && reply_to.size() <= 40 && std::all_of(reply_to.begin(), reply_to.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; });
@@ -2911,6 +3141,7 @@ static http::Response answer(http::Request &req) {
     cJSON_AddStringToObject(note, "type", str_of(body.p, "type").c_str());
     if (cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(body.p, "anchor"))) cJSON_AddItemToObject(note, "anchor", a);
     if (cJSON *mg = clean_mg(cJSON_GetObjectItemCaseSensitive(body.p, "mg"))) cJSON_AddItemToObject(note, "mg", mg);
+    if (media.p) { cJSON_AddItemToObject(note, "media", media.p); media.p = nullptr; }
     cJSON_AddStringToObject(note, "text", text.c_str());
     if (reply_ok) cJSON_AddStringToObject(note, "replyTo", reply_to.c_str());
     cJSON_AddStringToObject(note, "ts", ts_ok ? own_ts.c_str() : now_iso().c_str());
@@ -2962,8 +3193,11 @@ static http::Response answer(http::Request &req) {
     if (has_str(body.p, "type") && newer("type")) set_str(note, "type", str_of(body.p, "type"));
     cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(body.p, "anchor"));
     cJSON *mg = clean_mg(cJSON_GetObjectItemCaseSensitive(body.p, "mg"));
-    const bool place = a || mg || has_str(body.p, "quote") || has_str(body.p, "heading") || has_str(body.p, "headingText");
+    Json media(clean_media(cJSON_GetObjectItemCaseSensitive(body.p, "media")));
+    const bool place = a || mg || media.p || has_str(body.p, "quote") || has_str(body.p, "heading") || has_str(body.p, "headingText");
     if (place && newer("place")) {
+      // A moment of a sound or video file is replaced only by another: a new quote leaves it as it is.
+      if (media.p) { cJSON_DeleteItemFromObjectCaseSensitive(note, "media"); cJSON_AddItemToObject(note, "media", media.p); media.p = nullptr; }
       for (const char *key : {"quote", "heading", "headingText"}) if (has_str(body.p, key)) set_str(note, key, str_of(body.p, key));
       // A new quote comes with its own anchor, or with none: the old one is for the old quote.
       if (a || has_str(body.p, "quote")) cJSON_DeleteItemFromObjectCaseSensitive(note, "anchor");
@@ -3014,7 +3248,7 @@ static http::Response answer(http::Request &req) {
     const string asked = join(parts);
     if (!fit_path(base, parts)) return http::error(400, "the name is too long for this system");
     string abs = base + "/" + join(parts);
-    if (!inside(abs, base)) return http::error(400, "bad path");   // not through a link that leads out of the workspace
+    if (!within(abs, base)) return http::error(400, "bad path");   // not through a link that leads out of the workspace, a folder served where it is among them
     if (in_page_folder(abs)) return http::error(400, "bad path");   // the page's own files are not changed through the API
     // A refusal after this point reads the body first: answered while the file
     // is still being sent, the browser sees a broken connection and no answer.
@@ -3089,10 +3323,62 @@ static http::Response route(http::Request &req) {
   return r;
 }
 
+// The folders the server works with: the one it serves (and the workspace that was open last time), the page's, the
+// workspaces', the state folder, each as its real path. 0, or what to exit with (said on stderr).
+static int settle_folders(const string &folder, string www, string workspaces) {
+  string resolved;
+  if (!sys::real_path(folder, resolved) || !is_dir(resolved)) { std::fprintf(stderr, "not a folder: %s\n", folder.c_str()); return 1; }
+  HOME_DIR = open_root = ROOT = resolved;
+  if (sys::real_path(STATE, resolved)) STATE = resolved;
+  if (starts_with(STATE + "/", ROOT + "/")) { std::fprintf(stderr, "the state folder must not be inside the folder being served\n"); return 1; }
+  // The page lives beside the server (../hub from server-cpp/), or inside the folder being served.
+  if (www.empty()) www = is_file(ROOT + "/hub/index.html") ? ROOT + "/hub" : is_file("../hub/index.html") ? "../hub" : "hub";
+  if (!sys::real_path(www, resolved) || !is_file(resolved + "/index.html")) { std::fprintf(stderr, "no index.html in %s\n", www.c_str()); return 1; }
+  WWW = resolved;
+  // Workspaces of their own are kept beside the page, unless the page is part
+  // of what is being served, or where --workspaces says.
+  if (workspaces.empty() && !starts_with(WWW + "/", HOME_DIR + "/")) workspaces = WWW + "/workspaces";
+  if (!workspaces.empty()) {
+    make_dirs(workspaces);
+    if (!sys::real_path(workspaces, resolved)) { std::fprintf(stderr, "cannot use %s for workspaces\n", workspaces.c_str()); return 1; }
+    WORKSPACES = resolved;
+    if (starts_with(STATE + "/", WORKSPACES + "/") || starts_with(WORKSPACES + "/", HOME_DIR + "/")) { std::fprintf(stderr, "the workspaces folder must not hold the state folder, or be inside the folder being served\n"); return 1; }
+    // Start on the workspace that was open last time, if it is still there.
+    string last;
+    if (secure::slurp(WORKSPACES + "/.current", last) && !trim(last).empty() && is_dir(WORKSPACES + "/" + trim(last))) open_root = ROOT = WORKSPACES + "/" + trim(last);
+  }
+  return 0;
+}
+
+// hubd <folder> --add-folder <path> [--name <name>] | --remove-folder <name> | --folders: what "folders on this
+// computer" in the reader's settings does, at the terminal, in the workspace the hub opens (the one open when it last
+// ran). A hub that is running shows the change within a few seconds; nothing needs restarting.
+static int folder_command(const string &what, const string &arg, const string &name) {
+  if (what == "--add-folder") {
+    Served made;
+    const size_t before = served_here().size();
+    const string why = serve_folder(arg, name, made);
+    if (!why.empty()) { std::fprintf(stderr, "not served: %s\n", why.c_str()); return 1; }
+    if (served_here().size() == before) std::printf("%s is served already, as \"%s\"\n", made.path.c_str(), made.name.c_str());
+    else std::printf("serving %s as \"%s\" in %s\n  Nothing was copied: the hub reads it where it is, and writes nothing into it.\n", made.path.c_str(), made.name.c_str(), ROOT.c_str());
+    return 0;
+  }
+  if (what == "--remove-folder") {
+    const string why = unserve_folder(arg);
+    if (!why.empty()) { std::fprintf(stderr, "%s\n", why.c_str()); return 1; }
+    std::printf("stopped serving \"%s\". The folder itself is as it was; notes on what is in it are kept.\n", arg.c_str());
+    return 0;
+  }
+  const std::vector<Served> here = served_here();
+  if (here.empty()) std::printf("no folders are served where they are in %s\n  add one: npm run add-folder -- <path>   (on Windows: npm run add-folder:win -- <path>)\n", ROOT.c_str());
+  for (const Served &f : here) std::printf("%-24s %s%s\n", f.name.c_str(), f.path.c_str(), served_found(f) ? "" : "   (not found: moved, or its disk is not connected)");
+  return 0;
+}
+
 static bool loopback(const string &host) { return starts_with(host, "127.") || host == "localhost"; }
 
 int main(int argc, char **argv) {
-  string folder = ".", host = "127.0.0.1", www, forced, workspaces;
+  string folder = ".", host = "127.0.0.1", www, forced, workspaces, command, command_arg, serve_name;
   int port = 4321;
   bool want_tls = false, insecure = false, make_cert = false, new_authority = false;
   long long quota_mb = -1;
@@ -3114,11 +3400,15 @@ int main(int argc, char **argv) {
     else if (a == "--pair-local") pair_local = true;
     else if (a == "--make-cert") make_cert = true;
     else if (a == "--new-authority") make_cert = new_authority = true;
+    else if ((a == "--add-folder" || a == "--remove-folder") && i + 1 < argc) { command = a; command_arg = argv[++i]; }
+    else if (a == "--folders") command = a;
+    else if (a == "--name" && i + 1 < argc) serve_name = argv[++i];
     else if (a == "--help" || a == "-h") {
       std::printf("usage: hubd [folder] [--port 4321] [--host 127.0.0.1] [--www <folder>/hub] [--profile desktop|small]\n"
                   "            [--state <dir>] [--workspaces <dir>] [--tls] [--insecure-http] [--pair-local] [--allow-host <name>] [--quota-mb <n>] [--title <name>]\n"
                   "       hubd --make-cert [--state <dir>] [--allow-host <name>]\n"
-                  "       hubd --new-authority [--state <dir>] [--allow-host <name>]\n\n"
+                  "       hubd --new-authority [--state <dir>] [--allow-host <name>]\n"
+                  "       hubd [folder] --add-folder <path> [--name <name>] | --remove-folder <name> | --folders\n\n"
                   "  --state         where certificates and the list of paired devices are kept (default ~/.config/hub)\n"
                   "  --workspaces    where uploads opened as workspaces of their own are kept (default: workspaces/ beside the page,\n"
                   "                  when the page is not inside the folder being served; otherwise none are kept)\n"
@@ -3129,12 +3419,18 @@ int main(int argc, char **argv) {
                   "  --quota-mb      most the folder may hold in total; 0 for no limit\n"
                   "  --title         what a workspace is called when neither hub.json nor a front page names it (default: its folder's name)\n"
                   "  --make-cert     make or renew the certificates, print how to trust them, and stop\n"
-                  "  --new-authority replace the authority devices install (each device then installs the new one once)\n");
+                  "  --new-authority replace the authority devices install (each device then installs the new one once)\n"
+                  "  --add-folder    show a folder of this computer in the workspace without copying it in (read-only), and stop\n"
+                  "  --remove-folder stop showing one (the folder itself is not touched); --folders lists them\n");
       return 0;
     } else folder = a;
   }
   make_dirs(STATE);
   sys::owner_only(STATE, 0700);
+  if (!command.empty()) {   // a change to the folders served where they are: nothing is started
+    if (int bad = settle_folders(folder, www, workspaces)) return bad;
+    return folder_command(command, command_arg, serve_name);
+  }
   if (!sys::net_start()) { std::fprintf(stderr, "the network could not be started\n"); return 1; }   // before the machine's names are asked for
   bind_host = host;
   if (!secure::rng().ok) { std::fprintf(stderr, "no source of random numbers\n"); return 1; }
@@ -3204,27 +3500,7 @@ int main(int argc, char **argv) {
     std::printf("WARNING: serving the network without encryption. Anyone on it can read and change what is sent.\n");
   }
 
-  string resolved;
-  if (!sys::real_path(folder, resolved) || !is_dir(resolved)) { std::fprintf(stderr, "not a folder: %s\n", folder.c_str()); return 1; }
-  HOME_DIR = open_root = ROOT = resolved;
-  if (sys::real_path(STATE, resolved)) STATE = resolved;
-  if (starts_with(STATE + "/", ROOT + "/")) { std::fprintf(stderr, "the state folder must not be inside the folder being served\n"); return 1; }
-  // The page lives beside the server (../hub from server-cpp/), or inside the folder being served.
-  if (www.empty()) www = is_file(ROOT + "/hub/index.html") ? ROOT + "/hub" : is_file("../hub/index.html") ? "../hub" : "hub";
-  if (!sys::real_path(www, resolved) || !is_file(resolved + "/index.html")) { std::fprintf(stderr, "no index.html in %s\n", www.c_str()); return 1; }
-  WWW = resolved;
-  // Workspaces of their own are kept beside the page, unless the page is part
-  // of what is being served, or where --workspaces says.
-  if (workspaces.empty() && !starts_with(WWW + "/", HOME_DIR + "/")) workspaces = WWW + "/workspaces";
-  if (!workspaces.empty()) {
-    make_dirs(workspaces);
-    if (!sys::real_path(workspaces, resolved)) { std::fprintf(stderr, "cannot use %s for workspaces\n", workspaces.c_str()); return 1; }
-    WORKSPACES = resolved;
-    if (starts_with(STATE + "/", WORKSPACES + "/") || starts_with(WORKSPACES + "/", HOME_DIR + "/")) { std::fprintf(stderr, "the workspaces folder must not hold the state folder, or be inside the folder being served\n"); return 1; }
-    // Start on the workspace that was open last time, if it is still there.
-    string last;
-    if (secure::slurp(WORKSPACES + "/.current", last) && !trim(last).empty() && is_dir(WORKSPACES + "/" + trim(last))) open_root = ROOT = WORKSPACES + "/" + trim(last);
-  }
+  if (int bad = settle_folders(folder, www, workspaces)) return bad;
   if (port <= 0 || port > 65535) { std::fprintf(stderr, "bad port\n"); return 1; }
 
   detect_profile(forced);

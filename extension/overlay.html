@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>Notes on this video</title>
+  <link rel="stylesheet" href="marks.css">
+  <link rel="stylesheet" href="overlay.css">
+  <script type="module" src="overlay.js"></script>
+</head>
+<body>
+  <div id="strip"></div>
+  <div id="edit" hidden>
+    <span id="types"></span>
+    <input id="text" type="text" autocomplete="off" spellcheck="true" maxlength="10000" placeholder="A note on this moment (Enter to save, Escape to close)" aria-label="A note on this moment">
+    <button id="save" type="button">save</button>
+    <button id="del" type="button" hidden>delete</button>
+    <button id="close" type="button" aria-label="Close" title="Close (Escape)">&times;</button>
+  </div>
+  <div id="said" role="status" aria-live="polite"></div>
+</body>
+</html>

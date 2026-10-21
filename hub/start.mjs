@@ -3,6 +3,8 @@
 //
 //   node start.mjs [folder] [--network] [--insecure] [--https-local] [--pair-local] [--scratch] [hubd options]
 //   node start.mjs cert | new-authority | build | test | test-own
+//   node start.mjs add-folder <path> [--name <name>] | remove-folder <name> | folders
+//     a folder of this computer shown in the workspace where it is, not copied in (read-only; see server-cpp/API.md)
 //
 // The first run makes data/ as a copy of sample/, fetches the page's libraries
 // and builds the server. Settings, all optional (environment variables):
@@ -41,6 +43,8 @@ function build() {
 }
 
 const what = args[0];
+const SERVE = { 'add-folder': '--add-folder', 'remove-folder': '--remove-folder', folders: '--folders' }, serve = SERVE[what];
+if (serve) args.shift();
 if (what === 'build') { build(); process.exit(0); }
 if (what === 'test') { build(); process.exit(run('bash', ['test/contract.sh'], { cwd: server })); }
 // The same tests on a copy of the server built apart (server-cpp/build/hubd-own), so the hub can stay running meanwhile.
@@ -51,7 +55,7 @@ if (what === 'cert' || what === 'new-authority') { build(); process.exit(run(exe
 const flags = new Set(), rest = [];
 for (const a of args) (['--network', '--insecure', '--https-local', '--pair-local', '--scratch'].includes(a) ? flags.add(a) : rest.push(a));
 let folder = env.HUB_ROOT || join(top, 'data');
-if (rest.length && !rest[0].startsWith('-')) folder = resolve(rest.shift());
+if (!serve && rest.length && !rest[0].startsWith('-')) folder = resolve(rest.shift());
 if (flags.has('--scratch')) {
   // The scratch workspace, on its own port, with state of its own: for trying things without touching data/ or the real pairings.
   folder = join(top, 'data-test');
@@ -63,6 +67,18 @@ if (flags.has('--scratch')) {
 if (folder === join(top, 'data') && !existsSync(folder)) {
   if (existsSync(join(top, 'sample'))) cpSync(join(top, 'sample'), folder, { recursive: true }); else mkdirSync(folder, { recursive: true });
   console.log('made data/ from sample/');
+}
+// A folder of this computer served where it is: the server changes its list and stops; a hub that is running shows it
+// within seconds. A path is taken from where the command was typed (npm runs this from hub/, and says where in INIT_CWD).
+if (serve) {
+  if (!existsSync(exe)) build();
+  const target = serve === '--folders' ? null : rest.shift();
+  if (serve !== '--folders' && (!target || target.startsWith('-'))) {
+    console.error(serve === '--add-folder' ? 'Which folder? npm run add-folder -- <path> [--name <name>]' : 'Which one? npm run remove-folder -- <name>  (npm run folders lists them)');
+    process.exit(1);
+  }
+  const at = serve === '--add-folder' && !target.startsWith('~') ? resolve(env.INIT_CWD || process.cwd(), target) : target;
+  process.exit(run(exe, [folder, '--www', here, ...rest, serve, ...(at ? [at] : [])]));
 }
 // The page's libraries (markdown, code colouring, the HTML sanitiser, PDF.js, two reading typefaces) come from npm; the document engine from
 // its package in ../marginalia-engine-integration, which npm unpacks the same way.

@@ -10,8 +10,8 @@
 // is installed. HUBD=<path> tests another copy of the server than server-cpp/hubd. HUB_TEST_PORT moves it off 4420.
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
-import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +40,22 @@ function prepare() {
   writeFileSync(join(ws, 'attack.md'), '# Attack\n\n<img src="x" onerror="window.__ran = 1">\n\n<script>window.__ran = 2</script>\n\nPlain text after.\n');
   writeFileSync(join(ws, 'attack.html'), '<html><body><h1>Page</h1><script>parent.__ran = 3</script></body></html>\n');
   writeFileSync(join(ws, 'fonts.pdf'), pdfNeedingData());
+  // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
+  mkdirSync(join(ws, 'media'), { recursive: true });
+  writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
+  // A folder elsewhere on this computer, to be shown where it is (not copied).
+  mkdirSync(join(work, 'elsewhere', 'Songs'), { recursive: true });
+  writeFileSync(join(work, 'elsewhere', 'Songs', 'about.md'), '# About these songs\n\nRead where they are.\n');
+  writeFileSync(join(work, 'elsewhere', 'Songs', 'hum.wav'), silence(2));
+  spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=160x120:rate=10', '-c:v', 'libvpx', '-b:v', '100k', join(ws, 'media', 'clip.webm')], { stdio: 'ignore' });
+}
+// A WAV file of `seconds` of silence: 8000 samples a second, 8 bits, one channel.
+function silence(seconds) {
+  const n = 8000 * seconds, b = Buffer.alloc(44 + n, 128);
+  b.write('RIFF', 0, 'latin1'); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8, 'latin1');
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34);
+  b.write('data', 36, 'latin1'); b.writeUInt32LE(n, 40);
+  return b;
 }
 // A one-page PDF whose text needs PDF.js's own data: a Symbol line, a Japanese line in a predefined CMap, a plain line.
 function pdfNeedingData() {
@@ -390,6 +406,80 @@ const checks = [
     await until(p, () => document.querySelector('.md [data-notes]'));
     const counts = await p.evaluate(() => [...document.querySelectorAll('.md [data-notes]')].map((b) => b.dataset.notes));
     check(t, counts.includes('2') && counts.length === 1, `a paragraph with a note and its reply shows 2, a bare highlight none (${counts})`);
+  }],
+
+  ['moments', async (t) => {
+    const p = await page(t), file = 'media/quiet.wav';
+    const onDisk = () => notesOnDisk().filter((n) => n.doc === file);
+    await open(p, file);
+    await until(p, () => document.querySelector('.player .tl')?.dur > 0);
+    const bar = p.locator('.player .tl-bar'), box = await bar.boundingBox();
+    await bar.click({ position: { x: box.width * 0.25, y: box.height / 2 } });
+    await p.keyboard.press('m');
+    await until(p, () => !document.getElementById('flyout').hidden && /At .*5/.test(document.getElementById('context').textContent));
+    await p.locator('#flyout .sw').first().click();
+    await until(p, () => document.querySelectorAll('.player .tl-pin').length === 1);
+    let mark = onDisk()[0];
+    check(t, mark && Math.abs(mark.media.t - 5) < 0.3 && mark.status === 'highlight' && mark.headingText === '0:05', `a press on the timeline and M mark that moment (${JSON.stringify(mark?.media)})`);
+    await write(p, 'Why so quiet here?');
+    await until(p, (id) => /Why so quiet/.test(document.querySelector(`#notes .note[data-id="${id}"]`)?.textContent || ''), mark.id);
+    check(t, onDisk().length === 1 && onDisk()[0].text === 'Why so quiet here?', 'writing then puts the note on that mark');
+    await p.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(box.x + box.width * 0.75, box.y + box.height / 2, { steps: 6 });
+    await p.mouse.up();
+    await until(p, () => /At .*0:10–0:15/.test(document.getElementById('context').textContent));
+    await write(p, 'All of this stretch');
+    await until(p, () => document.querySelectorAll('.player .tl-band').length === 1);
+    const stretch = onDisk().find((n) => n.text === 'All of this stretch');
+    check(t, stretch && Math.abs(stretch.media.t - 10) < 0.3 && Math.abs(stretch.media.end - 15) < 0.3, `dragging along it writes a note on that stretch (${JSON.stringify(stretch?.media)})`);
+    await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"] .at`).click(), stretch.id);
+    await until(p, () => document.querySelector('.player .tl-now')?.textContent.includes('All of this stretch'));
+    check(t, true, 'its time in the notes plays from there, and the timeline names the note being passed');
+    if (!existsSync(join(ws, 'media', 'clip.webm'))) return void t.done.push('skip  a video\'s timeline (no ffmpeg to make one)');
+    await open(p, 'media/clip.webm');
+    await until(p, () => document.querySelector('.viewer .tl')?.dur > 0, null, 10000);
+    const vbar = p.locator('.viewer .tl-bar'), vbox = await vbar.boundingBox();
+    await vbar.click({ position: { x: vbox.width * 0.5, y: vbox.height / 2 } });
+    await p.keyboard.press('m');
+    await until(p, () => !document.getElementById('flyout').hidden);
+    await p.locator('#flyout .sw').first().click();
+    await until(p, () => document.querySelectorAll('.viewer .tl-pin').length === 1);
+    const v = notesOnDisk().find((n) => n.doc === 'media/clip.webm');
+    check(t, v && Math.abs(v.media.t - 3) < 0.3, `and a video's, under it (${JSON.stringify(v?.media)})`);
+    await p.evaluate(() => { document.querySelector('.viewer video').currentTime = 4.5; });
+    await until(p, () => !document.querySelector('.viewer .tl-end').hidden);
+    await p.locator('.viewer .tl-end').click();
+    await until(p, () => document.querySelectorAll('.viewer .tl-band').length === 1);
+    const longer = notesOnDisk().find((n) => n.id === v.id);
+    check(t, Math.abs(longer.media.end - 4.5) < 0.3 && longer.headingText === '0:03–0:04', `"end at" makes the mark a stretch (${JSON.stringify(longer.media)})`);
+  }],
+
+  ['served', async (t) => {
+    const p = await page(t), songs = join(work, 'elsewhere', 'Songs');
+    await open(p, 'c-lessons-project/README.md');
+    await p.locator('#settingsBtn').click();
+    await p.getByText('folders on this computer…').click();
+    await p.locator('#gate input').first().fill(songs);
+    await p.locator('#gate button.main').click();
+    await until(p, () => /Songs/.test(document.querySelector('#gate .dev')?.textContent || ''));
+    check(t, lstatSync(join(ws, 'Songs'), { throwIfNoEntry: false })?.isSymbolicLink(), 'from the settings on this computer, a folder is shown where it is: a link, not a copy');
+    check(t, (await api('/api/docs')).some((d) => d.path === 'Songs/about.md'), '  and listed');
+    await p.locator('#gate button.x').click();
+    await open(p, 'Songs/about.md');
+    await until(p, () => /Read where they are/.test(document.querySelector('.md')?.textContent || ''));
+    check(t, true, '  a document in it opens');
+    await p.goto(base + '/?doc=' + encodeURIComponent('Songs/:music'));
+    await until(p, () => /Shown from this computer/.test(document.body.textContent));
+    const acts = await p.evaluate(() => [...document.querySelectorAll('.editFront button')].map((b) => b.textContent));
+    check(t, !acts.some((a) => /remove folder|update|describe/.test(a)) && acts.some((a) => /stop showing/.test(a)), `  its page offers no upload, update or removal (${acts.join(', ')})`);
+    await p.locator('#settingsBtn').click();
+    await p.getByText('folders on this computer…').click();
+    await until(p, () => document.querySelector('#gate .dev button'));
+    await p.locator('#gate .dev button').click();
+    await p.locator('#gate .dev button').click();
+    await until(p, () => /None yet/.test(document.getElementById('gate').textContent));
+    check(t, !existsSync(join(ws, 'Songs')) && existsSync(join(songs, 'hum.wav')), 'stopping takes the link away, and leaves the folder as it was');
   }],
 
   ['typefaces', async (t) => {

@@ -17,6 +17,25 @@
 - [ ] Live with it on the iPhone and the Mac; then keep one way. If search stays, the list's code (renderTree, the short list, pins, the sticky folder lines) can go
 - [ ] If search is the only way around, it needs an index: today the server reads every document for each search (fine on the sample, slow on 20,000 files), and books are not searched inside
 
+## Folders of this computer, shown where they are (21 October 2026)
+
+- [x] A folder on the hub's computer shown in the workspace without being copied in: a link at the top of the workspace, followed for reading only, its folder written down in `served.json` in the state folder (`server-cpp/API.md`, "Folders served where they are"; `REVIEW.md`, 21 October). Added at the terminal (`npm run add-folder -- <path>`, `remove-folder`, `folders`, `:win` twins) or from the reader on that computer (settings → "folders on this computer…"); read-only on every device; not counted towards the quota. `test/served.sh` (56 checks), browser check `served`, `make memory` with its pictures served so
+- [ ] **Yours to do:** restart the hub (the server changed). Then, for each folder whose copy is in `data/`: remove the copy from its page ("remove folder…"; it is kept aside in `.removed/`), and serve the original under the same name ("folders on this computer…", or `npm run add-folder -- <path> --name <name>`). Notes made on the copy are on its paths (`<name>/…`), so they apply to the original as long as its files are laid out as the copy's were. Once it looks right, "removed folders…" → "let go" frees the copy's room at once (otherwise after seven days)
+- [ ] Windows: try it (`WINDOWS.md`, "Still to do"): the junction is written, compiled and linked with MinGW-w64 on Linux, never run
+- [ ] macOS: try it there (only Linux so far)
+- [ ] Copies "kept on this device" in the browser on the hub's own computer are a second copy of what is on its disk: stop offering "keep" there, or say so
+
+## Notes on a moment of a video or sound file (21 October 2026)
+
+- [x] Files the hub serves (`.mp4 .m4v .mov .webm .ogv`, `.mp3 .m4a .wav .ogg`): a note or mark carries `media: { t, end }` (`server-cpp/API.md`, notes); a timeline under a video and in the player shows them as pins and bands; "mark" / M, dragging along the timeline, "end at"; the note being passed named as it plays; a note's time plays from there. Browser check `moments` (a WAV made by the test; a video too where ffmpeg is installed)
+- [ ] Restart the hub to run the server's part: until then the server drops `media` from a note, so a mark is refused and a timed note is saved without its time
+- [ ] Try it on the iPhone: the timeline's pins and dragging on a touch screen (made larger for a finger, not tried on a real one), and in the lightbox
+- Not done, by choice (21 October): timed notes on media in a file of saved links (`https://…/clip.mp4`), which plays in the sandboxed gallery page rather than the reader
+- [ ] Videos on YouTube, Vimeo and other sites, without downloading them (long lectures are too large to keep): a browser extension that puts the same timeline on the video where it plays, keeps the notes in the browser, and exports them as a file that cs-learning imports onto the video if it is in the workspace. Planned in `EXTENSION.md` (21 October), with three decisions open at its end. Downloading (yt-dlp) is then only for videos wanted on the hub anyway; not embedding their players in the reader stands
+  - [x] Step 0, the timeline as `hub/js/marks.js`; step 1, the extension on Chromium (`extension/README.md`: load it from `extension/build/` after `npm run extension:build`); the server's part of step 2, `media.src`
+  - [ ] **Yours to do:** load it in your browser and try it on a real YouTube lecture (only pages made by the tests have been tried); restart the hub for `media.src`
+  - [ ] Step 2's import in the reader, once decision 2 in `EXTENSION.md` is made (notes on a video that is not in the workspace: left out, or kept as a document of timestamped links)
+
 ## One name, and an authority for it alone (19 October 2026)
 
 - [x] Every other device uses `https://learner-servr.local:4321`: the server announces the name on the home network (`sys::announce`, `platform.hpp`), so a device stays paired and keeps its installed reader when the computer's IP address changes. macOS: through Bonjour, tested with a throwaway name. Windows: `DnsServiceRegister`, written, not built or tried. Linux: prints how to name the machine so avahi announces it
@@ -50,7 +69,7 @@ Left at the end of 19 October:
 - [ ] Decide whether the starter material's line in the file list and the library, "cs-learning", is renamed (it names the starter lessons, not the reader)
 - [ ] EPUB noise: the list of what is on this device, search and the inbox treat a book as one thing; the rest of the reader's lists have not been gone through for chapter files or a book's pictures named one by one
 - [ ] Search: the server stops at 60 lines, found in folder order, and only those are put in order of what was read or changed lately; the server could search the newest files first (within a memory budget)
-- [ ] `make memory` (Linux) has not been run since the ESP32 profiles were removed
+- [x] `make memory` (Linux): run 21 October 2026, both profiles within their ceilings
 - [ ] Three compiler warnings from before (`-Wsign-conversion`, a `for (unsigned char c : string)` in `anchor.hpp`, `zip.hpp` and `hub.cpp`)
 - [ ] Housekeeping: `server-cpp/build/` holds about 180 MB of scratch from this day (test workspaces, Playwright's Chromium); two stashes of PlatformIO's settings files from the board; the local branch `learner-servr-local` (merged); the untracked `server-cpp/store` (the board's store program)
 

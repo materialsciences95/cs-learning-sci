@@ -1,0 +1,27 @@
+/* The strip under the video. Its colours are the reader's Plain theme (and a dark one when the system is dark);
+   the timeline's own rules come from the reader's index.html, copied into marks.css by build.mjs. */
+:root {
+  --paper: #fdfcf7; --shade: #f4f1e8; --ink: #1d1b16; --muted: #6f6a5f; --rule: #ddd8ca; --accent: #8c2f1b; --accent2: var(--accent);
+  --mark: #fbeeb0; --head: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #1b1a17; --shade: #24221e; --ink: #ece6d8; --muted: #a59d8c; --rule: #3a372f; --accent: #e0875f; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); font: 13px var(--head); overflow: hidden; }
+button { font: inherit; color: inherit; background: none; border: 1px solid var(--rule); padding: 1px 8px; cursor: pointer; border-radius: 3px; }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tl { border-top: 0; padding: 6px 10px 6px; }
+.tl-row .side { flex: none; }
+.tl-row .side:first-of-type { margin-left: auto; }
+#edit { display: flex; gap: 6px; align-items: center; padding: 0 10px 8px; }
+#edit[hidden] { display: none; }
+#types { display: flex; gap: 5px; flex: none; }
+.sw { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .25); padding: 0; }
+.sw.cur { outline: 2px solid var(--ink); outline-offset: 1px; }
+#text { flex: 1; min-width: 0; font: 14px var(--head); padding: 4px 6px; border: 1px solid var(--rule); background: var(--shade); color: var(--ink); border-radius: 3px; }
+#del { color: var(--accent); }
+#said { padding: 0 10px; color: var(--accent); }
+#said:empty { display: none; }

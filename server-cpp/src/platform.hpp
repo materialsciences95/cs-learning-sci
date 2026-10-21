@@ -21,6 +21,7 @@
 #  include <iphlpapi.h>
 #  include <windows.h>
 #  include <windns.h>
+#  include <winioctl.h>
 #  include <cwctype>
 #  include <direct.h>
 #  include <dirent.h>
@@ -50,6 +51,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <chrono>
 #include <ctime>
 #include <functional>
@@ -198,6 +200,48 @@ inline bool is_link(const std::string &path) {
 #else
   struct stat st;
   return ::lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+#endif
+}
+// Make `link` a link to the folder `target` (a full, real path). On Windows a junction: unlike a symbolic link, any
+// user may make one, without Developer Mode; it can lead only to a folder on a disk of this computer (not a share on
+// the network), which Windows says by refusing it. The junction's data is written by hand, as `mklink /J` does: a
+// reparse point holding the target twice, as Windows reads it ("\??\C:\...") and as it is shown.
+inline bool make_link(const std::string &target, const std::string &link) {
+#ifdef _WIN32
+  const auto wide = [](const std::string &s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(n > 1 ? static_cast<size_t>(n - 1) : 0, L'\0');
+    if (n > 1) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    return w;
+  };
+  std::wstring to = wide(target);
+  for (wchar_t &c : to) if (c == L'/') c = L'\\';
+  if (to.size() < 3 || to[1] != L':') return false;   // a drive's path only ("C:\..."), never a share
+  const std::wstring read_as = L"\\??\\" + to;
+  const size_t read_bytes = read_as.size() * sizeof(wchar_t), shown_bytes = to.size() * sizeof(wchar_t);
+  const size_t data_len = 8 + read_bytes + 2 + shown_bytes + 2;   // four offsets and lengths, then both names, each ending in a 0
+  if (data_len > 16 * 1024 - 8) return false;
+  std::vector<unsigned char> buf(8 + data_len, 0);
+  const auto put32 = [&](size_t at, unsigned long v) { for (int i = 0; i < 4; i++) buf[at + static_cast<size_t>(i)] = static_cast<unsigned char>(v >> (8 * i)); };
+  const auto put16 = [&](size_t at, size_t v) { buf[at] = static_cast<unsigned char>(v); buf[at + 1] = static_cast<unsigned char>(v >> 8); };
+  put32(0, IO_REPARSE_TAG_MOUNT_POINT);
+  put16(4, data_len);
+  put16(8, 0);                                   // where the name Windows reads begins, in the names
+  put16(10, read_bytes);
+  put16(12, read_bytes + 2);                     // where the name shown begins
+  put16(14, shown_bytes);
+  std::memcpy(&buf[16], read_as.data(), read_bytes);
+  std::memcpy(&buf[16 + read_bytes + 2], to.data(), shown_bytes);
+  const std::wstring at = wide(link);
+  if (!CreateDirectoryW(at.c_str(), nullptr)) return false;
+  HANDLE h = CreateFileW(at.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  DWORD got = 0;
+  const bool ok = h != INVALID_HANDLE_VALUE && DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, buf.data(), static_cast<DWORD>(buf.size()), nullptr, 0, &got, nullptr);
+  if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+  if (!ok) RemoveDirectoryW(at.c_str());
+  return ok;
+#else
+  return ::symlink(target.c_str(), link.c_str()) == 0;
 #endif
 }
 // Remove a link itself (not what it points at).
@@ -501,6 +545,17 @@ inline std::string default_state_dir() {
   const char *home = std::getenv("HOME");
   return std::string(home ? home : ".") + "/.config/hub";
 #endif
+}
+// The person's own folder, what "~" stands for in a path typed at this computer, with "/" between its parts. "" if not known.
+inline std::string home_folder() {
+#ifdef _WIN32
+  const char *home = std::getenv("USERPROFILE");
+#else
+  const char *home = std::getenv("HOME");
+#endif
+  std::string dir = home ? home : "";
+  for (char &c : dir) if (c == '\\') c = '/';
+  return dir;
 }
 // A name Windows treats specially whatever its extension (CON, NUL, COM1...),
 // or one it would quietly alter (ending in a dot or a space), or one that
