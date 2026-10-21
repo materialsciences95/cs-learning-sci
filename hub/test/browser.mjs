@@ -392,6 +392,27 @@ const checks = [
     check(t, counts.includes('2') && counts.length === 1, `a paragraph with a note and its reply shows 2, a bare highlight none (${counts})`);
   }],
 
+  ['annotations on a phone', async (t) => {
+    const d = 'c-lessons-project/README.md', q = 'actually works';
+    await api('/api/notes', 'POST', { doc: d, quote: q });   // the highlight, nothing written
+    const a = await api('/api/notes', 'POST', { doc: d, quote: q, text: 'Which part is the trick here?' });
+    await api('/api/notes', 'POST', { doc: d, text: 'The growth', replyTo: a.id });
+    const p = await page(t, PHONE);
+    await open(p, d);
+    await until(p, () => document.querySelector('.md mark[data-note]'));
+    await p.tap('.md mark[data-note]');
+    await until(p, () => !document.getElementById('flyout').hidden);
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#flyout .fl-list button')].map((b) => b.textContent));
+    check(t, lines[0] === '+ new annotation' && lines.length === 3, `tapping a highlight with annotations offers a new one, then each by its first words (${lines.join(' | ')})`);
+    await p.tap('#flyout .fl-list button:nth-child(2)');
+    check(t, await p.evaluate(() => document.getElementById('input').value === 'Which part is the trick here?'), 'tapping one edits it in the note box');
+    await p.evaluate(() => { document.getElementById('input').value = ''; document.querySelector('#context button').click(); });
+    await p.tap('#mNotes');
+    await until(p, () => document.body.classList.contains('m-right'));
+    await p.evaluate(() => [...document.querySelectorAll('#notes .note .meta button')].find((x) => x.textContent === 'edit').click());
+    check(t, await p.evaluate(() => !document.body.classList.contains('m-right') && !!document.getElementById('input').value), '"edit" in the notes drawer closes it, with the note in the box');
+  }],
+
   ['typefaces', async (t) => {
     const p = await page(t);
     const fonts = [];
