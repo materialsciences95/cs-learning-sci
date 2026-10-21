@@ -392,6 +392,16 @@ Content-Type: application/json; charset=utf-8
 200 {"doc": "b/clip.mp4", "heading": "", "headingText": "12:34", "id": "<id>", "media": {"end": 790, "t": 754.2}, "quote": "", "status": "open", "text": "why here?", "ts": "<ts>", "type": "question"}
 ## a moment moved
 200 {"doc": "b/clip.mp4", "heading": "", "headingText": "1:00", "id": "<id>", "media": {"t": 60}, "quote": "", "status": "open", "text": "why here?", "ts": "<ts>", "type": "question"}
+## a moment of a video on the web
+200 {"doc": "b/clip.mp4", "heading": "", "headingText": "", "id": "<id>", "media": {"src": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "t": 12}, "quote": "", "status": "open", "text": "from the extension", "ts": "<ts>", "type": ""}
+## an address that is not kept
+200 {"doc": "b/clip.mp4", "heading": "", "headingText": "", "id": "<id>", "media": {"t": 12}, "quote": "", "status": "open", "text": "not https", "ts": "<ts>", "type": ""}
+## nor one with a space
+200 {"doc": "b/clip.mp4", "heading": "", "headingText": "", "id": "<id>", "media": {"t": 13}, "quote": "", "status": "open", "text": "from the extension", "ts": "<ts>", "type": ""}
+## timed note 3 gone
+200 {"ok": true}
+## timed note 4 gone
+200 {"ok": true}
 ## timed note gone
 200 {"ok": true}
 ## timed note 2 gone

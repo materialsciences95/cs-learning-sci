@@ -4876,14 +4876,14 @@ function markNow(path, near) {
 function endable(path) {
   if (pendingTime) return pendingTime.path === path ? pendingTime : null;
   const hl = hlNote();
-  return hl && hl.doc === path && timed(hl) && !hl.quote ? { path, t: hl.media.t, id: hl.id } : null;
+  return hl && hl.doc === path && timed(hl) && !hl.quote ? { path, t: hl.media.t, id: hl.id, src: hl.media.src } : null;
 }
 function endAt(path) {
   const from = endable(path), m = mediaFor(path);
   if (!from || !m || !(m.currentTime > from.t + 0.5)) return;
   const end = ms(m.currentTime);
   if (!from.id) { pendingTime.end = end; return void renderContext(); }
-  noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);
+  noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end, ...(from.src ? { src: from.src } : {}) }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);   // where it is on the web, if it came from there, stays
 }
 // The pins and bands on every timeline shown, from the notes as they are now; and what moves as it plays. A timeline is
 // put on the page in the same step it is made (nothing draws in between), so one that is not on the page has left it.

@@ -1895,8 +1895,10 @@ static cJSON *clean_mg(const cJSON *in) {
   return mg;
 }
 
-// A note on a moment of a sound or video file: { t, end }, seconds from its start, to the millisecond. `end` makes it
-// a stretch of the file, and is kept only when it comes after `t`. Nothing else is kept. nullptr if it is not usable.
+// A note on a moment of a sound or video file: { t, end, src }, seconds from its start, to the millisecond. `end` makes
+// it a stretch of the file, and is kept only when it comes after `t`. `src` is where the video is on the web, for a note
+// made on it there (the browser extension: EXTENSION.md) and brought onto the file here: an https address of at most
+// 2,000 visible ASCII characters, kept as text and never fetched. Nothing else is kept. nullptr if it is not usable.
 static cJSON *clean_media(const cJSON *in) {
   if (!cJSON_IsObject(in)) return nullptr;
   const double most = 1e7;   // some four months: no recording is that long
@@ -1906,6 +1908,9 @@ static cJSON *clean_media(const cJSON *in) {
   cJSON *m = cJSON_CreateObject();
   cJSON_AddNumberToObject(m, "t", ms(t->valuedouble));
   if (cJSON_IsNumber(end) && end->valuedouble < most && ms(end->valuedouble) > ms(t->valuedouble)) cJSON_AddNumberToObject(m, "end", ms(end->valuedouble));
+  const string src = str_of(in, "src");
+  if (starts_with(src, "https://") && src.size() > 8 && src.size() <= 2000 && std::all_of(src.begin(), src.end(), [](unsigned char c) { return c > 0x20 && c < 0x7f; }))
+    cJSON_AddStringToObject(m, "src", src.c_str());
   return m;
 }
 
