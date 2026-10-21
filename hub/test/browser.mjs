@@ -165,17 +165,39 @@ const checks = [
 
   ['search to get around', async (t) => {
     const p = await page(t);
-    await open(p, 'docs/02-data-structures/lru-cache.md');
+    const started = (q) => until(q, () => document.body.classList.contains('seek') && [...document.querySelectorAll('.pane.active .tab.active')].length);
     await open(p, 'c-lessons-project/README.md');
+    await until(p, () => [...document.querySelectorAll('.pane.active .tab.active')].some((x) => x.textContent.includes('Lesson 01')));
     await p.evaluate(() => document.getElementById('navToggle').click());
     await p.keyboard.press('Escape');
     await p.reload();
-    await until(p, () => document.body.classList.contains('seek'));
+    await started(p);
     check(t, await p.evaluate(() => getComputedStyle(document.getElementById('side')).display === 'none'), 'chosen, there is no file list, and it stays so after a reload');
+    // Two more documents, found and opened from the search, as they would be: "Lately" leaves out what is open and where you were.
+    for (const [words, end] of [['relations', '4-relations.md'], ['induction', '5-induction.md']]) {
+      await p.keyboard.press('/');
+      await until(p, () => !document.getElementById('seek').hidden);
+      await p.fill('#find', words);
+      await until(p, (e) => document.querySelector(`#found .hit[data-path$="${e}"]`), end);
+      await p.click(`#found .hit[data-path$="${end}"]`);
+      await until(p, (e) => new URLSearchParams(location.search).get('doc')?.endsWith(e) && document.getElementById('seek').hidden, end);
+    }
     await p.keyboard.press('/');
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
     const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .sub')].map((e) => e.textContent));
     check(t, now.includes('Where you were') && now.includes('Lately'), `"/" opens it on where you were and what was opened lately (${now.join(', ')})`);
+    // The groups, as the file list has them: pressing one lists what is in it, and that opens from there.
+    await p.evaluate(() => fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groups: [{ tag: 'review', ts: 1, items: [{ label: 'Relations', target: 'discrete-math/lessons/4-relations.md' }] }] }) }));
+    await p.reload();
+    await started(p);
+    await p.keyboard.press('/');
+    await until(p, () => document.querySelector('#seekNow .sect.group .tag'));
+    await p.click('#seekNow .sect.group .tag');
+    await until(p, () => document.querySelector('#seekNow .sect.group .kids .file'));
+    check(t, await p.evaluate(() => document.querySelector('#seekNow .sect.group .kids .file .name').textContent === 'Relations'), 'its groups are listed, and pressing one lists what is in it');
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('/');
+    await until(p, () => !document.getElementById('seek').hidden);
     await p.keyboard.type('relations');
     await until(p, () => document.querySelector('#found .hit[data-path$="4-relations.md"]'));
     await p.click('#found .hit[data-path$="4-relations.md"]');

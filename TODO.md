@@ -12,6 +12,8 @@
 - [ ] On a phone: fold the top bar and tabs away while scrolling down, back on scrolling up (needs the bars laid over the page, so nothing jumps); try on the iPhone
 - [ ] Decide: should the notes column float over the page's edge rather than take a column when a document has no notes?
 - [x] "Search to get around" (a setting, per device): no file list; a search opened by the tab bar's magnifier, `/`, Cmd/Ctrl+K or a phone's Search, showing where you were, what was opened lately and the tags (#fav first) before anything is typed; browse, notes, settings, expand, adding files and the music in it. A browser check covers it on a computer and a phone
+- [x] The groups in the search, as the file list has them (marks that wrap; pressing one lists what is in it). The box opens empty each time; the document the reader starts on no longer closes a search opened meanwhile
+- Decided (21 October 2026): no links from outside the reader, no endpoint for the browser extension, no `?add=` address. Anything that lets another page or program write into the hub is a new way in; kept simple
 - [ ] Live with it on the iPhone and the Mac; then keep one way. If search stays, the list's code (renderTree, the short list, pins, the sticky folder lines) can go
 - [ ] If search is the only way around, it needs an index: today the server reads every document for each search (fine on the sample, slow on 20,000 files), and books are not searched inside
 

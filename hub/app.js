@@ -3623,6 +3623,7 @@ function closeSeek() {
   seekEl.classList.remove('full');
   paintSeekFull();
   if (!$('settings').hidden) setSettingsOpen(false);   // asked for each time: the search opens on what is found
+  if (findBox.value) clearFind();   // and opens empty next time, on where you were, lately and the groups (past searches are on the front page)
   document.body.classList.remove('seeking', 'm-add');
   adding = false;   // the tab bar's + asked for a tab of its own; closed without a choice, that is dropped
   if (seekEl.contains(document.activeElement)) document.activeElement.blur();
@@ -3648,18 +3649,9 @@ function drawNow() {
       seekNow.append(r);
     }
   }
-  const fav = favGroup(), tags = [...(fav ? [fav] : []), ...recentGroups().filter((g) => g !== fav)];
-  if (tags.length) {
-    const chips = el('div', 'tags');
-    for (const g of tags.slice(0, full ? 60 : 16)) {
-      const b = el('button', 'tag', '#' + g.tag);
-      b.type = 'button';
-      b.append(el('small', '', ' ' + g.items.length));
-      b.onclick = () => findTagged(g.tag);
-      chips.append(b);
-    }
-    seekNow.append(el('div', 'sub', 'Tags'), chips);
-  }
+  // Every group, as the file list has them: marks side by side on as many lines as they need; pressing one lists what
+  // is in it under the marks (each to open, or take out), with what carries its tag and what can be played.
+  drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(el('div', 'sub', 'Groups'), box); return box; }, drawNow);
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
 }
 findBox.addEventListener('input', () => { if (!seekEl.hidden) { drawNow(); seekBody.scrollTop = 0; } });
@@ -3775,10 +3767,10 @@ async function goBack(pane = state.active) {
 }
 document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft' && !e.target.matches?.('input, textarea, [contenteditable]')) { e.preventDefault(); goBack(); } });
 
-async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false } = {}) {
+async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false } = {}) {
   if (!docOf(path)) return;
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
-  closeSeek();   // what was found, opened: the search has done its work
+  if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
   // A document is open in one tab at most. What is open already is gone to, however it is asked for (a press, the +
   // for a tab of its own, "side"), and never opened again in place of another tab: in whichever pane has it (on a
   // computer; a phone shows one pane). A book is one document: a page of a book that has a tab is turned to in that tab.
@@ -7378,7 +7370,8 @@ function appendTags(article) {
   draw();
 }
 // The groups, at the top of the file list.
-function drawGroups(section) {
+// `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
+function drawGroups(section, redraw = renderTree) {
   if (!groups.length) return;
   // Every group is a small mark, #name and how many are in it, one after another on as many lines as they need.
   // What is in a group is listed only once its mark is pressed, under the marks; pressing it again, or another, puts the list away.
@@ -7389,7 +7382,7 @@ function drawGroups(section) {
     mark.append(el('small', '', ' ' + g.items.length));
     mark.setAttribute('aria-expanded', on);
     mark.title = on ? 'Put the list of what is in this group away' : `List the ${g.items.length} in this group`;
-    mark.onclick = () => { state.groupsOpen = on ? [] : [g.tag]; save(); renderTree(); };
+    mark.onclick = () => { state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
     bar.append(mark);
     if (!on) continue;
     const kids = el('div', 'kids');
@@ -7404,7 +7397,7 @@ function drawGroups(section) {
       row.title = shownLabel(item);
       out.title = 'Take out of this group';
       out.setAttribute('aria-label', out.title);
-      out.onclick = (e) => { e.stopPropagation(); g.items = g.items.filter((x) => x !== item); if (!g.items.length) groups = groups.filter((x) => x !== g); saveGroups(); renderTree(); };
+      out.onclick = (e) => { e.stopPropagation(); g.items = g.items.filter((x) => x !== item); if (!g.items.length) groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
       row.append(el('span', 'name', shownLabel(item)), out);
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       kids.append(row);
@@ -7426,7 +7419,7 @@ function drawGroups(section) {
       foot.append(play);
     }
     const drop = el('button', 'qlink', 'delete group');
-    drop.onclick = () => { if (drop.textContent === 'delete group') return (drop.textContent = 'really delete?'); groups = groups.filter((x) => x !== g); saveGroups(); renderTree(); };
+    drop.onclick = () => { if (drop.textContent === 'delete group') return (drop.textContent = 'really delete?'); groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
     foot.append(drop);
     kids.append(foot);
     box.append(kids);
@@ -8447,7 +8440,7 @@ $('moved').onclick = () => { location.href = '/'; };
 
   const want = new URLSearchParams(location.search).get('doc');
   const hash = decodeURIComponent(location.hash.slice(1));
-  if (want && docOf(want) && want !== activeDoc()) await openDoc(want, { hash });
+  if (want && docOf(want) && want !== activeDoc()) await openDoc(want, { hash, starting: true });
   else { if (want && hash) goTo(state.active, hash); chrome(); }
   focusTree();   // the list starts short, at where you are
   renderNet();
