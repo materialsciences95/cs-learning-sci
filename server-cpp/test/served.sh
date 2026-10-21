@@ -66,7 +66,8 @@ check "a link out, inside it"               404 "$(code "$B/raw/music/peek/s.md"
 check "a link out on no list"               404 "$(code "$B/raw/sneak/s.md")"
 PATTERN='secret';                   check "  not found"                         no  "$(has "$B/api/search?q=findme")"
 
-check "from the reader on this computer"    200 "$(code -X POST "${J[@]}" -d "{\"path\":\"$WORK/films\",\"name\":\"Films\"}" "$B/api/served")"
+FILMS_BODY="{\"path\":\"$WORK/films\",\"name\":\"Films\"}"
+check "from the reader on this computer"    200 "$(code -X POST "${J[@]}" -d "$FILMS_BODY" "$B/api/served")"
 PATTERN='"name": *"Films"';         check "  listed with the others"            yes "$(has "$B/api/served")"
 check "  served"                            "a film" "$(curl -s "$B/raw/Films/a.webm")"
 check "the hub's own folder"                400 "$(code -X POST "${J[@]}" -d "{\"path\":\"$WORK/ws/notes\"}" "$B/api/served")"
@@ -74,8 +75,10 @@ check "one that holds it"                   400 "$(code -X POST "${J[@]}" -d "{\
 check "the state folder"                    400 "$(code -X POST "${J[@]}" -d "{\"path\":\"$WORK/state\"}" "$B/api/served")"
 check "a whole disk"                        400 "$(code -X POST "${J[@]}" -d '{"path":"/"}' "$B/api/served")"
 check "no such folder"                      400 "$(code -X POST "${J[@]}" -d "{\"path\":\"$WORK/none\"}" "$B/api/served")"
-check "a name that is taken"                400 "$(code -X POST "${J[@]}" -d "{\"path\":\"$WORK/secret\",\"name\":\"notes\"}" "$B/api/served")"
-check "a name that is a path"               400 "$(code -X POST "${J[@]}" -d "{\"path\":\"$WORK/secret\",\"name\":\"../x\"}" "$B/api/served")"
+TAKEN_BODY="{\"path\":\"$WORK/secret\",\"name\":\"notes\"}"
+PATH_BODY="{\"path\":\"$WORK/secret\",\"name\":\"../x\"}"
+check "a name that is taken"                400 "$(code -X POST "${J[@]}" -d "$TAKEN_BODY" "$B/api/served")"
+check "a name that is a path"               400 "$(code -X POST "${J[@]}" -d "$PATH_BODY" "$B/api/served")"
 check "  none of them made a link"          no  "$(ls "$WORK/ws" | grep -qvE '^(FRONTPAGE.md|notes|music|Films|sneak)$' && echo yes || echo no)"
 
 # A reader loaded from another hub, paired with this one, may read the folders but not change the list.

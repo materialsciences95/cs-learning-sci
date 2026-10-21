@@ -9,7 +9,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const box = { URL };
 vm.runInNewContext(readFileSync(join(here, '..', 'ident.js'), 'utf8'), Object.assign(box, { globalThis: box }));
 const { fromUrl, canonical, fromPage, keyOf } = box.videoIdent;
-const { pinGroups, passing, clock, atLabel } = await import(join(here, '..', '..', 'hub', 'js', 'marks.js'));
+// marks.js is an ES module in the browser, while hub/package.json deliberately
+// does not change Node's treatment of every .js file. Import its exact source
+// as a module without changing how the application itself is packaged.
+const marks = readFileSync(join(here, '..', '..', 'hub', 'js', 'marks.js'), 'utf8');
+const { pinGroups, passing, clock, atLabel } = await import(`data:text/javascript;base64,${Buffer.from(marks).toString('base64')}`);
 
 let failed = 0;
 const check = (what, got, want) => {
