@@ -33,7 +33,7 @@ endif
 hubd$(EXE) build/hubd-own$(EXE): build/hub.o build/cJSON.o $(EXTRA)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-build/hub.o: src/hub.cpp src/http.hpp src/fs.hpp src/secure.hpp src/platform.hpp src/anchor.hpp src/zip.hpp src/epub.hpp src/links.hpp vendor/cJSON.h | build
+build/hub.o: src/hub.cpp src/http.hpp src/fs.hpp src/secure.hpp src/platform.hpp src/anchor.hpp src/engine.hpp src/zip.hpp src/epub.hpp src/links.hpp vendor/cJSON.h | build
 	$(CXX) $(CXXFLAGS) -c -o $@ src/hub.cpp
 
 build/cJSON.o: vendor/cJSON.c vendor/cJSON.h | build
@@ -42,6 +42,16 @@ build/cJSON.o: vendor/cJSON.c vendor/cJSON.h | build
 build:
 	mkdir -p build
 
+# Two checks that need nothing but a compiler (no mbedTLS, no server): src/anchor.hpp against the document engine's
+# anchor cases, and which of the engine's files are served (src/engine.hpp), both read from the installed package.
+build/anchors$(EXE): test/anchors.cpp src/anchor.hpp build/cJSON.o | build
+	$(CXX) $(CXXFLAGS) -o $@ test/anchors.cpp build/cJSON.o
+build/engine-files$(EXE): test/engine.cpp src/engine.hpp build/cJSON.o | build
+	$(CXX) $(CXXFLAGS) -o $@ test/engine.cpp build/cJSON.o
+units: build/anchors$(EXE) build/engine-files$(EXE)
+	./build/anchors$(EXE)
+	./build/engine-files$(EXE)
+
 # A build that reports memory errors and undefined behaviour as they happen.
 check: CXXFLAGS += -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 check: CFLAGS += -g -O1 -fsanitize=address,undefined
@@ -49,14 +59,14 @@ check: LDFLAGS += -fsanitize=address,undefined
 check: clean hubd
 
 # Send the recorded requests and compare the answers with test/expected.txt.
-test: hubd
+test: hubd units
 	./test/contract.sh
 	./test/links.sh
 	./test/served.sh
 # The server's memory on 20,000 files, on every profile, against a ceiling for each (Linux only).
 memory: hubd
 	./test/memory.sh
-test-own: build/hubd-own$(EXE)
+test-own: build/hubd-own$(EXE) units
 	HUBD=build/hubd-own$(EXE) ./test/contract.sh
 	HUBD=build/hubd-own$(EXE) ./test/links.sh
 	HUBD=build/hubd-own$(EXE) ./test/served.sh
@@ -64,4 +74,4 @@ test-own: build/hubd-own$(EXE)
 clean:
 	rm -rf build hubd hubd.exe
 
-.PHONY: check test test-own memory clean
+.PHONY: check test test-own units memory clean

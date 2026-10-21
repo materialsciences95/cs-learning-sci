@@ -3,6 +3,19 @@
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 
+// The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
+// (sw.js keeps both), so this page never pairs one version's files with another's. Its text anchors and its highlights
+// on HTML are what every document's highlights are placed and drawn with ("anchors", below), so they come before
+// anything else; the engine itself (WebAssembly, for PDFs and books) the first time one is opened (marginalia()).
+const MG = await fetch('/vendor/marginalia/manifest.json')
+  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`the server answered ${r.status}`))))
+  .then((m) => `/vendor/marginalia/${m.version}/`)
+  .catch((e) => {
+    document.getElementById('panes')?.replaceChildren(`The reader could not load the document engine (${e.message}). On the computer running the hub, run npm install in hub/ and start the hub again.`);
+    throw e;
+  });
+const { clear, domMap, highlight, locate, pointAnchor, themeCss } = await import(MG + 'html.js');
+
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const panesEl = $('panes'), treeEl = $('tree'), tocEl = $('toc'), notesEl = $('notes'), input = $('input'), titleEl = $('hubTitle');
@@ -239,8 +252,8 @@ setFont(store.get('font') || 'serif', !fresh.font);
 // of it is worked out here and written into a style element in the page.
 // Other HTML pages are left looking as their author made them, unless "pages
 // in theme" is on (view.pages): they then take the reader's colours and
-// typeface too, but keep their own layout and sizes (the same style sheet as
-// applyTheme in marginalia-engine/html). Pictures and highlights keep theirs.
+// typeface too, but keep their own layout and sizes (the document engine's
+// style sheet for it: themeCss in marginalia-engine/html). Pictures and highlights keep theirs.
 const isBookPage = (path) => /\.epub\//i.test(path);
 // A page of a book, named anywhere but among the book's own pages, says whose it is after its name: "Contents" alone
 // could be any book's. The book goes by its title, else by its file's name.
@@ -267,15 +280,8 @@ function dressBook(v) {
   // A dark pane gets the browser's dark scrollbar too.
   const [r, g, b] = c.paper.match(/[\d.]+/g).map(Number), dark = r * 0.299 + g * 0.587 + b * 0.114 < 128;
   if (v.dress.dataset.page) {
-    const media = 'img, picture, video, canvas, svg, svg *, iframe, object, embed, mark';
     v.dress.ownerDocument.documentElement.style.setProperty('color-scheme', dark ? 'dark' : 'light');
-    v.dress.textContent = FACES +
-      `html { background: ${c.paper} !important; } body { background: ${c.paper} !important; color: ${c.ink} !important; font-family: ${face.body} !important; }` +
-      ` body *:not(${media}) { color: inherit !important; background-color: transparent !important; border-color: color-mix(in srgb, ${c.ink} 25%, transparent) !important; }` +
-      ` body :is(pre, code, kbd, samp) { background-color: color-mix(in srgb, ${c.ink} 7%, ${c.paper}) !important; } body pre code { background-color: transparent !important; }` +
-      ` body a:any-link, body a:any-link * { color: ${c.accent} !important; }` +
-      ' body :not(pre, code, kbd, samp, tt, pre *, code *) { font-family: inherit !important; }' +
-      ` body :is(h1, h2, h3, h4, h5, h6), body :is(h1, h2, h3, h4, h5, h6) * { font-family: ${face.head} !important; }`;
+    v.dress.textContent = FACES + themeCss({ paper: c.paper, ink: c.ink, accent: c.accent, font: face.body, headings: face.head });
     return;
   }
   v.dress.textContent = FACES +
@@ -3496,7 +3502,7 @@ async function learnBookFronts() {
       // From this hub, read in place (see bookEngine); from another, fetched whole.
       const source = hub.url ? await call(rawUrl(b.book), { quiet: true }).then((r) => (r.ok ? r.blob() : null)) : { url: rawUrl(b.book) };
       if (!source) continue;
-      engine = hub.url ? new lib.Engine() : new lib.Engine(engineWorker);
+      engine = new lib.Engine();
       const summary = await engine.open(source, hub.url ? {} : { fingerprint: ZERO_PRINT }), roles = {};
       for (const f of await engine.frontMatter()) { const href = summary.units[f.unit]?.href; if (href) roles[b.book + '/' + href] = f.role; }
       known[b.book] = { pages: b.pages.length, roles };
@@ -5359,10 +5365,10 @@ function showMedia(pane, path) {
 // here (double-press a word, drag its two handles), the layer highlights are drawn in, and the recolouring of pages.
 // Fetched the first time a PDF is drawn here; without it a PDF is still drawn, and nothing on it can be selected.
 let mgLib = null;
-const marginalia = () => (mgLib ||= Promise.all(['index', 'selection', 'themes'].map((m) => import(`/vendor/marginalia/${m}.js`))).then((parts) => {
+const marginalia = () => (mgLib ||= Promise.all(['index', 'selection', 'themes'].map((m) => import(`${MG}${m}.js`))).then((parts) => {
   const css = el('link');
   css.rel = 'stylesheet';
-  css.href = '/vendor/marginalia/ui.css';
+  css.href = MG + 'ui.css';
   document.head.append(css);
   return Object.assign({}, ...parts);
 }).catch((e) => { mgLib = null; throw e; }));
@@ -5371,7 +5377,7 @@ const pdfBlob = async (path) => (kept.has(path) ? (await idb.get('docs', keyOf(p
 // The file's SHA-256 is what the engine knows it by. Working it out reads the whole file, so it is remembered.
 const mgPrints = () => store.get('mgPrints:' + config.root) || {};
 // A book (an .epub) is opened in the engine while one of its pages is open. From this hub the engine reads it from the
-// server a piece at a time (js/engine-worker.js): the end of the zip and its directory, then each chapter as it is
+// server a piece at a time (engine.open({ url })): the end of the zip and its directory, then each chapter as it is
 // drawn, never the whole file. A page of the book is then drawn from the engine (bookChapter): rebuilt from what is
 // allowed, its text the engine's own letter for letter, so each highlight is placed by the engine's anchor (kept on
 // the note as `mg`, beside the reader's own `anchor`): by the words and those around them, and their place in the
@@ -5383,9 +5389,8 @@ const mgPrints = () => store.get('mgPrints:' + config.root) || {};
 const bookEngines = new Map();   // book -> a promise of { engine, print (a promise of the file's SHA-256, or null), units: page -> its number, texts: number -> its text }, or of null
 const bookOpen = new Map();      // book -> the same, once it is there
 const bookFailed = new Map();    // book -> when the engine last could not be had for it: not asked for again within the minute
-// The engine's worker that also reads files on this server in pieces; the engine is opened in it with a stand-in for
-// the file's SHA-256 (which it would otherwise work out by reading the whole file) and told the real one by the server.
-const engineWorker = () => new Worker('/js/engine-worker.js', { type: 'module' });
+// A file on this server is opened in the engine with a stand-in for its SHA-256 (which the engine would otherwise work
+// out by reading the whole file), and the real one is asked of the server.
 const ZERO_PRINT = '0'.repeat(64);
 // A file's SHA-256 as the server works it out, where the file is; remembered here with the file's size. null if it cannot be had.
 async function serverPrint(path) {
@@ -5406,7 +5411,7 @@ function bookEngine(book) {
       const lib = await marginalia();
       let summary, print;
       if (!hub.url) {
-        engine = new lib.Engine(engineWorker);
+        engine = new lib.Engine();
         summary = await engine.open({ url: rawUrl(book) }, { fingerprint: ZERO_PRINT });
         print = serverPrint(book);
       } else {
@@ -5443,7 +5448,8 @@ function sweepBooks() {
   }
 }
 // Where each piece of a page's text begins in the page's whole text, which is what the engine counts in.
-// Text in <script>, <style> and <noscript> is not part of it, for the engine as for the reader's own map (VISIBLE).
+// Text in <script>, <style> and <noscript> is not part of it, for the engine as for the page's map (domMap).
+const VISIBLE = { acceptNode: (n) => (/^(SCRIPT|STYLE|NOSCRIPT)$/i.test(n.parentNode.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) };
 function rawIndex(article) {
   const walker = article.ownerDocument.createTreeWalker(article, NodeFilter.SHOW_TEXT, VISIBLE), starts = new Map();
   let text = '', node;
@@ -5543,11 +5549,11 @@ async function placeBookMarks(article, path) {
     const old = notes.filter((x) => x.doc === path && x.quote && !x.mg?.anchor && !backfilled.has(x.id));
     const spot = old.length ? bookSpot(article, path) : null, doc = spot ? await rec.print : null;
     if (doc && article.isConnected) {
-      const map = textMap(article), raw = ([node, offset]) => spot.raw.starts.get(node) + offset;
+      const map = domMap(article), raw = ([node, offset]) => spot.raw.starts.get(node) + offset;
       for (const n of old) {
         backfilled.add(n.id);
-        const start = placeOf(map, n, article), length = n.quote.replace(/\s+/g, '').length;
-        if (start < 0 || !length) continue;
+        const { start, length } = placeIn(map, n, article) || {};
+        if (!length) continue;
         try {
           const anchor = await rec.engine.createAnchor(unit, raw(map.at[start]), raw(map.at[start + length - 1]) + 1);
           await noteOp({ kind: 'set', id: n.id, fields: { mg: { doc, anchor } } });
@@ -5820,13 +5826,13 @@ async function drawPdf(pane, path, box, bar, copy) {
   (async () => {
     let engine;
     try {
-      // From this server, a PDF that is not kept here is read in pieces as pages are drawn (js/engine-worker.js), and its
+      // From this server, a PDF that is not kept here is read in pieces as pages are drawn (engine.open({ url })), and its
       // SHA-256 comes from the server; otherwise the engine reads the copy on this device (or another hub's file, whole).
       const lib = await marginalia(), fromHere = !kept.has(path) && net.online && !hub.url;
       const print = fromHere ? await serverPrint(path) : null;
       let summary;
       if (print) {
-        engine = new lib.Engine(engineWorker);
+        engine = new lib.Engine();
         summary = await engine.open({ url: rawUrl(path) }, { fingerprint: print });
       } else {
         const blob = await pdfBlob(path);
@@ -8417,184 +8423,54 @@ function renderLatest() {
 // otherwise take the highlight); otherwise every place the words occur,
 // choosing the one whose surroundings fit best; otherwise (a note from before
 // anchors) the first place under its heading.
-// The same anchors as the document engine's marginalia-engine/anchor, which is
-// checked against the same cases (its anchor-vectors.json).
+// These are the document engine's text anchors (marginalia-engine/anchor and /html, loaded at the top of this file),
+// checked against its cases (anchor-vectors.json: test/anchors.mjs here, and server-cpp's build/anchors for the
+// server, which folds, hashes and reads blocks the same way: server-cpp/src/anchor.hpp). The reader keeps no copy.
 // A highlight that cannot be placed is said to be lost, not dropped.
-// The server folds and hashes the same way (server-cpp/src/anchor.hpp).
-const BLOCK_TAGS = new Set('P LI H1 H2 H3 H4 H5 H6 PRE TD TH DT DD BLOCKQUOTE FIGCAPTION DIV SECTION ARTICLE MAIN ASIDE HEADER FOOTER NAV BODY DETAILS SUMMARY CAPTION ADDRESS FORM UL OL DL TABLE THEAD TBODY TR FIGURE'.split(' '));
-// Text inside <script> and <style> is not part of what the reader sees.
-const VISIBLE = { acceptNode: (n) => (/^(SCRIPT|STYLE|NOSCRIPT)$/i.test(n.parentNode.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) };
 const lost = new Set();   // highlights whose words were not found in the document as it is now
-// Letters and digits only, ASCII letters lowered.
-function fold(s) {
-  let out = '';
-  for (const ch of s) {
-    const c = ch.codePointAt(0);
-    if (c < 0x80) { if ((c >= 48 && c <= 57) || (c >= 97 && c <= 122)) out += ch; else if (c >= 65 && c <= 90) out += ch.toLowerCase(); }
-    else if (!(c === 0xA0 || c === 0x1680 || (c >= 0x2000 && c <= 0x206F) || c === 0x3000 || c === 0xFEFF)) out += ch;
-  }
-  return out;
-}
-// FNV-1a, 64 bits, as 16 hex digits. The number is kept as two halves, since a
-// JavaScript number holds 53 bits exactly: multiplying by the prime
-// 2^40 + 0x1b3 is a shift of the low half into the high one, plus two small products.
-function hash64(text) {
-  let hi = 0xcbf29ce4, lo = 0x84222325;
-  for (const byte of new TextEncoder().encode(text)) {
-    lo = (lo ^ byte) >>> 0;
-    const low = lo * 0x1b3;
-    hi = (hi * 0x1b3 + Math.floor(low / 4294967296) + lo * 256) % 4294967296;
-    lo = low % 4294967296;
-  }
-  return hi.toString(16).padStart(8, '0') + lo.toString(16).padStart(8, '0');
-}
-// The document's text with the spaces taken out, where each character of it
-// is in the page, and where each block begins.
-function textMap(article) {
-  const walker = article.ownerDocument.createTreeWalker(article, NodeFilter.SHOW_TEXT, VISIBLE);
-  const at = [], starts = [];
-  let flat = '', node, last = null;
-  while ((node = walker.nextNode())) {
-    let block = node.parentNode;
-    while (block && block !== article && !BLOCK_TAGS.has(block.nodeName.toUpperCase())) block = block.parentNode;
-    const s = node.data;
-    for (let i = 0; i < s.length; i++) {
-      if (/\s/.test(s[i])) continue;
-      if (block !== last) { starts.push(flat.length); last = block; }
-      flat += s[i];
-      at.push([node, i]);
-    }
-  }
-  return { flat, at, starts, blocks: null };
-}
-// Each block's hash, worked out the first time one is asked for.
-function blocksOf(map) {
-  if (map.blocks) return map.blocks;
-  const seen = new Map();
-  map.blocks = map.starts.map((start, k) => {
-    const folded = fold(map.flat.slice(start, map.starts[k + 1] ?? map.flat.length)), hash = folded ? hash64(folded) : '';
-    const nth = seen.get(hash) || 0;
-    if (hash) seen.set(hash, nth + 1);
-    return { start, hash, nth };
-  });
-  return map.blocks;
-}
-// The anchor of the words that begin at `start` in the map.
-function anchorAt(map, start, length) {
-  const blocks = blocksOf(map), block = blocks.filter((b) => b.start <= start).pop();
-  if (!block?.hash) return null;
-  const anchor = { block: block.hash, nth: block.nth, start: start - block.start, before: map.flat.slice(Math.max(0, start - 24), start), after: map.flat.slice(start + length, start + length + 24) };
-  const { prev, next } = neighbours(blocks, blocks.indexOf(block));
-  if (prev) anchor.prev = prev;
-  if (next) anchor.next = next;
-  return anchor;
-}
-// The hashes (their first 8 hex digits) of the counted blocks either side of block k; '' at either end.
-function neighbours(blocks, k) {
-  let i = k - 1, j = k + 1;
-  while (i >= 0 && !blocks[i].hash) i--;
-  while (j < blocks.length && !blocks[j].hash) j++;
-  return { prev: blocks[i]?.hash.slice(0, 8) ?? '', next: blocks[j]?.hash.slice(0, 8) ?? '' };
-}
 // Where the text now selected is: { anchor, map, start, length } (the anchor to add to a note, and the place in the
 // page's map it was worked out from); null if it cannot be worked out.
 function pendingSpot() {
-  const p = pendingAt, needle = pendingQuote.replace(/\s+/g, '');
-  if (!p || !needle || !p.article.isConnected) return null;
-  try {
-    const map = textMap(p.article), point = p.article.ownerDocument.createRange();
-    point.setStart(p.node, p.offset);
-    point.collapse(true);
-    // The first character at or after the start of the selection (the map is in page order).
-    let lo = 0, hi = map.at.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (point.comparePoint(map.at[mid][0], map.at[mid][1]) < 0) lo = mid + 1; else hi = mid; }
-    // What the browser gives as the selected text can differ a little from the page's text at that point.
-    let start = map.flat.startsWith(needle, lo) ? lo : map.flat.indexOf(needle, Math.max(0, lo - needle.length));
-    if (start < 0 || Math.abs(start - lo) > needle.length + 40) return null;
-    const anchor = anchorAt(map, start, needle.length);
-    return anchor ? { anchor, map, start, length: needle.length } : null;
-  } catch { return null; }
+  const p = pendingAt;
+  if (!p || !pendingQuote || !p.article.isConnected) return null;
+  try { return pointAnchor(p.article, p.node, p.offset, pendingQuote); } catch { return null; }
 }
-// Where a note's words are in the map; -1 if they are not there.
-function placeOf(map, n, article) {
-  const needle = n.quote.replace(/\s+/g, ''), a = n.anchor;
-  if (!needle) return -1;
-  const blocks = blocksOf(map), before = a?.before || '', after = a?.after || '';
-  // How many of the characters around place i are those the highlight was made between.
-  const around = (i) => {
-    let s = 0, t = 0;
-    while (s < before.length && map.flat[i - 1 - s] === before[before.length - 1 - s]) s++;
-    while (t < after.length && map.flat[i + needle.length + t] === after[t]) t++;
-    return s + t;
-  };
-  // How many of the highlight's neighbouring blocks block k has.
-  const beside = (k) => { const { prev, next } = neighbours(blocks, k); return (a?.prev && a.prev === prev ? 1 : 0) + (a?.next && a.next === next ? 1 : 0); };
-  if (a?.block) {
-    // Every block with its hash and its words at its offset (copies of one paragraph): neighbours outweigh any number
-    // of characters around, which outweigh the number.
-    let best = -1, most = -1;
-    blocks.forEach((b, k) => {
-      if (b.hash !== a.block || !map.flat.startsWith(needle, b.start + (a.start || 0))) return;
-      const score = beside(k) * 1000 + around(b.start + (a.start || 0)) * 2 + (b.nth === (a.nth || 0) ? 1 : 0);
-      if (score > most) { most = score; best = b.start + (a.start || 0); }
-    });
-    if (best >= 0) return best;
-  }
-  const hits = [];
-  for (let i = map.flat.indexOf(needle); i >= 0 && hits.length < 200; i = map.flat.indexOf(needle, i + 1)) hits.push(i);
-  if (hits.length < 2) return hits.length ? hits[0] : -1;
-  if (a) {
-    // The place whose surroundings are most like those the highlight was made in.
-    const fit = (i) => {
-      const block = blocks.filter((b) => b.start <= i).pop();
-      return around(i) + (block?.hash === a.block ? 8 : 0) + (block ? beside(blocks.indexOf(block)) * 8 : 0);
-    };
-    let best = hits[0], most = fit(best);
-    for (const i of hits.slice(1)) { const f = fit(i); if (f > most) { most = f; best = i; } }
-    if (most > 0) return best;
-  }
-  // No anchor to go by: the first place at or after the note's heading.
-  let from = 0;
-  try {
-    const head = n.heading && article.querySelector(`[data-slug="${CSS.escape(n.heading)}"]`);
-    if (head) from = Math.max(0, map.at.findIndex(([node]) => head.contains(node)));
-  } catch { /* a heading that cannot be looked for: start from the top */ }
-  return hits.find((i) => i >= from) ?? hits[0];
+// The heading a note was made under, in the page: where a highlight with nothing better to go by is looked for first.
+function headingIn(article, slug) {
+  try { return (slug && article.querySelector(`[data-slug="${CSS.escape(slug)}"]`)) || null; } catch { return null; }
 }
+// Where a note's words are in a page's map (domMap): { start, length }, or null if they are not there.
+const placeIn = (map, n, article) => locate(map, { quote: n.quote, anchor: n.anchor, after: headingIn(article, n.heading) });
 function highlightAll(article, path) {
-  for (const m of article.querySelectorAll('mark[data-note]')) m.replaceWith(...m.childNodes);
-  article.normalize();
+  clear(article);   // first, so a book's page is measured as it is without marks (bookSpot)
   const mine = notes.filter((n) => n.doc === path && n.quote);
-  let map = mine.length ? textMap(article) : null;
-  const placed = [];
-  // On a page of a book the engine's word on where a highlight is comes first, where it has one (see placeBookMarks).
+  // On a page of a book the engine's word on where a highlight is comes first, where it has one (see placeBookMarks):
+  // its offsets are in the page's whole text, and are turned into the map's.
   const book = mine.some((n) => n.mg?.anchor) ? bookSpot(article, path) : null;
-  const rawOf = (k) => book.raw.starts.get(map.at[k][0]) + map.at[k][1];
-  const firstAt = (offset) => { let lo = 0, hi = map.at.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (rawOf(mid) < offset) lo = mid + 1; else hi = mid; } return lo; };
-  for (const n of mine) {
+  const marks = mine.map((n) => {
     const at = book && n.mg?.anchor ? mgPlaces.get(n.id)?.at : null;
-    if (at && at.unit === book.unit) {
-      const start = firstAt(at.start), length = firstAt(at.end) - start;
-      if (length > 0) { lost.delete(n.id); placed.push({ n, start, length }); continue; }
-    }
-    const start = placeOf(map, n, article);
-    if (start < 0) { lost.add(n.id); continue; }
-    lost.delete(n.id);
-    placed.push({ n, start, length: n.quote.replace(/\s+/g, '').length });
-  }
-  // From the end of the document backwards: marking splits the text it marks,
-  // and leaves everything before it where the map says it is.
-  placed.sort((x, y) => y.start - x.start);
-  let marked = Infinity;   // where the marks made so far begin
-  for (const { n, start, length } of placed) {
-    if (start + length > marked) map = textMap(article);   // it overlaps one already marked: measure again
-    mark(article, map, start, length, n.id, n.type ? typeOf(n.type).color : '');
-    marked = Math.min(marked, start);
+    return {
+      id: n.id, quote: n.quote, anchor: n.anchor, color: n.type ? typeOf(n.type).color : '', after: headingIn(article, n.heading),
+      place: at && at.unit === book.unit ? (map) => { const start = rawAt(map, book, at.start); return { start, length: rawAt(map, book, at.end) - start }; } : null,
+    };
+  });
+  const gone = new Set(highlight(article, marks).lost);
+  for (const n of mine) if (gone.has(n.id)) lost.add(n.id); else lost.delete(n.id);
+  // In a frame the reader's style sheet does not reach: the marks carry their look themselves.
+  if (article.ownerDocument !== document) {
+    for (const m of article.querySelectorAll('mark[data-note]')) { m.style.background ||= '#fbeeb0'; m.style.color = '#1d1b16'; m.style.cursor = 'pointer'; }
   }
   for (const d of notesEl.querySelectorAll('.note')) d.classList.toggle('lost', lost.has(d.dataset.id));
   marginCounts(article, path);
   markActive();
   if (isBookPage(path) && mine.some((n) => n.mg?.anchor && mgPlaces.get(n.id)?.exact !== n.mg.anchor.quote?.exact)) placeBookMarks(article, path);   // a highlight the engine has not been asked about yet
+}
+// The first character of a page's map at or after `offset` in the page's whole text (what the engine counts in).
+function rawAt(map, book, offset) {
+  const rawOf = (k) => book.raw.starts.get(map.at[k][0]) + map.at[k][1];
+  let lo = 0, hi = map.at.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (rawOf(mid) < offset) lo = mid + 1; else hi = mid; }
+  return lo;
 }
 // In the margin beside each paragraph that has notes written on it: how many (with the replies to them). A highlight
 // with nothing written shows as its colour already and is not counted. The number is drawn by the style sheet from an
@@ -8629,36 +8505,6 @@ function marginCounts(article, path) {
     for (const d of entries) flash(d);
   }, true);
 }
-function mark(article, map, start, length, id, color) {
-  const doc = article.ownerDocument, framed = doc !== document, at = map.at;
-  const spans = new Map();
-  for (let i = start; i < start + length; i++) {
-    const [nd, off] = at[i];
-    const s = spans.get(nd);
-    if (s) s[1] = off; else spans.set(nd, [off, off]);
-  }
-  // Whitespace-only text between the first and last piece is part of the span too.
-  const first = at[start][0], last = at[start + length - 1][0];
-  const between = doc.createTreeWalker(article, NodeFilter.SHOW_TEXT, VISIBLE);
-  between.currentNode = first;
-  for (let nd = first === last ? null : between.nextNode(); nd && nd !== last; nd = between.nextNode()) {
-    if (!spans.has(nd) && nd.data.length && !nd.data.includes('\n\n')) spans.set(nd, [0, nd.data.length - 1]);
-  }
-  // Last piece first, for the same reason as above.
-  for (const [nd, [a0, b0]] of [...spans].reverse()) {
-    // Pieces in the middle are covered whole, so spaces at their edges are not left as gaps.
-    const a = nd === first ? a0 : 0, b = nd === last ? b0 : nd.data.length - 1;
-    const range = doc.createRange();
-    range.setStart(nd, a);
-    range.setEnd(nd, b + 1);
-    const el = doc.createElement('mark');
-    el.dataset.note = id;
-    if (color) el.style.background = color;
-    if (framed) { el.style.background = color || '#fbeeb0'; el.style.color = '#1d1b16'; el.style.cursor = 'pointer'; }
-    range.surroundContents(el);
-  }
-}
-
 // ---- live reload when files change on disk --------------------------------------
 let events = null;
 let asking = 0;

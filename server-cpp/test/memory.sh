@@ -97,14 +97,16 @@ for PROFILE in desktop small; do
   read -r rest _ < <(tail -1 "$OUT")
   if [ $((rest / 1024)) -gt ${RESTKB[$PROFILE]} ]; then echo "  $PROFILE: $((rest / 1024)) KB in use at rest, over its ceiling of ${RESTKB[$PROFILE]} KB"; FAIL=1; fi
   # The engine's WebAssembly (2.6 MB), twice: kept in memory only within the profile's bound, and never copied for an answer.
-  download "$WORK/engine.wasm" "$B/vendor/marginalia/wasm/marginalia_wasm_bg.wasm"
+  # At the version its manifest names (engine.hpp).
+  ENGINE="$B/vendor/marginalia/$(curl -s "$B/vendor/marginalia/manifest.json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1)"
+  download "$WORK/engine.wasm" "$ENGINE/wasm/marginalia_wasm_bg.wasm"
   python3 - "$WORK/engine.wasm" <<'PYEOF' || exit 1
 import pathlib, sys
 data = pathlib.Path(sys.argv[1]).read_bytes()
 if len(data) <= 1 << 20 or data[:4] != b'\x00asm':
     raise SystemExit('FAIL: expected a real WebAssembly asset larger than 1 MB')
 PYEOF
-  request "$B/vendor/marginalia/wasm/marginalia_wasm_bg.wasm"; step "a large page file, twice"
+  request "$ENGINE/wasm/marginalia_wasm_bg.wasm"; step "a large page file, twice"
   read -r now most < <(tail -1 "$OUT")
   # (64 KB of slack: a connection's own bookkeeping)
   if [ $(((now - rest) / 1024)) -gt $((CACHEKB[$PROFILE] + 64)) ]; then echo "  $PROFILE: the page-file cache grew by $(((now - rest) / 1024)) KB, past its bound of ${CACHEKB[$PROFILE]} KB"; FAIL=1; fi

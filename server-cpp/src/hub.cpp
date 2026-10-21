@@ -27,6 +27,7 @@
 
 #include "../vendor/cJSON.h"
 #include "anchor.hpp"
+#include "engine.hpp"
 #include "epub.hpp"
 #include "http.hpp"
 #include "links.hpp"
@@ -1612,6 +1613,23 @@ static http::Response file_response(const string &abs, const char *type) {
   r.length = size;
   return r;
 }
+// The document engine's manifest (engine.hpp), read again only when the file changes (npm installed another version).
+static std::mutex engine_lock;
+static string engine_path;
+static long long engine_stamp = -2;
+static std::shared_ptr<const engine::Manifest> engine_now = std::make_shared<engine::Manifest>();
+static std::shared_ptr<const engine::Manifest> engine_manifest(const string &abs) {
+  const long long stamp = stamp_of(abs);
+  std::lock_guard<std::mutex> g(engine_lock);
+  if (stamp != engine_stamp || abs != engine_path) {
+    string text;
+    engine_now = std::make_shared<engine::Manifest>(stamp >= 0 && read_file(abs, text) ? engine::parse(text) : engine::Manifest{});
+    engine_stamp = stamp;
+    engine_path = abs;
+  }
+  return engine_now;
+}
+
 static http::Response asset_response(const string &abs, const char *type) {
   long long stamp = stamp_of(abs);
   if (stamp < 0) return http::error(404, "no such file");
@@ -2301,11 +2319,7 @@ static http::Response answer(http::Request &req) {
     // The reader's own modules: hub/js/<name>.js, by plain names only.
     if (starts_with(p, "/js/") && p.size() > 7 && p.compare(p.size() - 3, 3, ".js") == 0 &&
         std::all_of(p.begin() + 4, p.end() - 3, [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-'; })) {
-      http::Response r = asset_response(WWW + p, "text/javascript");
-      // The reader's own worker for the document engine: the engine's worker, which also reads a book on this server a
-      // piece at a time. It runs under the policy its file is sent with, the same as the engine's own worker's.
-      if (p == "/js/engine-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'\r\n";
-      return r;
+      return asset_response(WWW + p, "text/javascript");
     }
     for (const auto &a : ASSETS) {
       if (p != a.first) continue;
@@ -2345,19 +2359,20 @@ static http::Response answer(http::Request &req) {
       return asset_response(is_file(WWW + p) ? WWW + p : WWW + "/node_modules/@fontsource/" + family + "/files/" + name, "font/woff2");
     }
     // The document engine (marginalia-engine): what reads the text of a PDF or a book and where each character is, for
-    // selecting and highlighting on its pages. The seventeen files the reader loads, by name, from the package's dist
-    // folder (or beside the page): the same list sw.js keeps. The rest of the
-    // package (its OCR, its Node and direct entry points) is not served, nor is whatever a newer version adds.
+    // selecting and highlighting on its pages, and the text anchors and highlights of every document. Its manifest says
+    // which version is installed and which files a browser loads (engine.hpp); they are served under a path that names
+    // the version, and nothing else of the package is (its OCR, its Node entry, its type declarations, its docs).
+    // From node_modules, or from a copy beside the page (its dist/ folder as vendor/marginalia/), never a mixture.
     if (starts_with(p, "/vendor/marginalia/")) {
-      static const std::set<string> ENGINE_FILES = {
-        "index.js", "client.js", "worker.js", "selection.js", "selection-engine.js", "frame.js", "geometry.js", "overlay.js", "surfaces.js",
-        "caret.js", "dom.js", "themes.js", "recolor.js", "recolor-worker.js", "ui.css", "wasm/marginalia_wasm.js", "wasm/marginalia_wasm_bg.wasm"};
-      const string name = p.substr(19);
-      if (!ENGINE_FILES.count(name)) return http::error(404, "no such file");
-      const char *type = ends_with(name, ".js") ? "text/javascript" : ends_with(name, ".css") ? "text/css" : "application/wasm";
-      http::Response r = asset_response(is_file(WWW + p) ? WWW + p : WWW + "/node_modules/marginalia-engine/dist/" + name, type);
+      const string dir = is_file(WWW + "/vendor/marginalia/manifest.json") ? WWW + "/vendor/marginalia" : WWW + "/node_modules/marginalia-engine/dist";
+      if (p == "/vendor/marginalia/manifest.json") return asset_response(dir + "/manifest.json", "application/json");
+      const std::shared_ptr<const engine::Manifest> manifest = engine_manifest(dir + "/manifest.json");
+      const string name = engine::file_for(*manifest, p.substr(19));
+      if (name.empty()) return http::error(404, "no such file");
+      http::Response r = asset_response(dir + "/" + name, engine::type_of(name));
       // Its workers, like PDF.js's, run under the policy their own file is sent with. The engine's fetches its
-      // WebAssembly from here and compiles it, and may do nothing else; the one that recolours pages only runs.
+      // WebAssembly from here and compiles it, and reads a file on this server by range requests (engine.open({ url })),
+      // and may do nothing else; the one that recolours pages only runs.
       if (name == "worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'\r\n";
       else if (name == "recolor-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self'\r\n";
       return r;
