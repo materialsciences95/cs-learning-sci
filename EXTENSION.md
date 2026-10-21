@@ -1,6 +1,6 @@
 # Notes on videos where they play: a plan for a browser extension
 
-21 October 2026. A plan, not built yet. Decisions still open are at the end.
+21 October 2026. Steps 0 and 1 are built, and the server's part of step 2 (see "Steps"); how to load and use it is in [`extension/README.md`](extension/README.md). Decisions still open are at the end.
 
 ## Why
 
@@ -104,8 +104,8 @@ A `REVIEW.md` entry when it is built, as for anything that changes what is kept 
 ## Steps
 
 0. [x] **The timeline as a module.** `hub/js/marks.js` out of `app.js` (21 October); the reader loads it from `/js/marks.js`, the service worker keeps it for starting without the server, and the `moments` browser check passes as before. Small, and worth it alone (`TODO.md` has "split `hub/app.js` into modules").
-1. [ ] **The extension, on Chromium.** `extension/`: the four parts, the generic video and the YouTube adapter, the strip, the side panel, storage, export, the shortcut. `activeTab` only. Its tests. The bulk of the work.
-2. [ ] **Import into cs-learning.** `media.src` on the server; the import and its checks in the reader; the file format written down in `API.md`; tests.
+1. [x] **The extension, on Chromium** (21 October). `extension/`: the four parts, the generic video, the YouTube adapter (its addresses, a change of video without a new page, adverts) and Vimeo's addresses, the strip, the side panel, storage, export, the two shortcuts; `activeTab` only. `npm run extension:build`; `npm run test:extension`: 20 checks in Node (names from addresses, the timeline's arithmetic) and 20 in Playwright's Chromium on pages made by the test at a YouTube address and a course site's, among them that the page sees none of the notes, hears none of the keys typed in them, cannot read into the frame and cannot message the extension. **Not yet:** tried on YouTube itself; a video inside a frame of another site (a Vimeo player embedded in a course page): `activeTab` opens only the tab's own page, so that waits for "always on this site" (step 3); fullscreen, written but not tested; the side panel tried as a page, not as the browser's panel; the passphrase (step 3).
+2. [ ] **Import into cs-learning.** [x] `media.src` on the server (21 October: kept if `https:`, at most 2,000 characters; "end at" in the reader keeps it). [ ] The import and its checks in the reader, which waits for decision 2 below; the file format written down in `API.md`; tests.
 3. [ ] **Comfort and safety.** "Always on this site"; the passphrase; Firefox.
 4. [ ] **Both ways.** An export from cs-learning of notes on a downloaded video, in the same format (the address from `media.src`, the file's name or its `.info.json`), imported by the extension, so notes made in the reader show on the site. Safari.
 

@@ -1,0 +1,31 @@
+:root {
+  --paper: #fdfcf7; --shade: #f4f1e8; --ink: #1d1b16; --muted: #6f6a5f; --rule: #ddd8ca; --accent: #8c2f1b;
+  --head: system-ui, -apple-system, "Segoe UI", sans-serif; --body: Georgia, "Times New Roman", serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #1b1a17; --shade: #24221e; --ink: #ece6d8; --muted: #a59d8c; --rule: #3a372f; --accent: #e0875f; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 12px 14px 24px; background: var(--paper); color: var(--ink); font: 13px/1.4 var(--head); }
+h1 { font-size: 16px; margin: 0 0 10px; }
+h2 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 18px 0 6px; }
+#here h2 { text-transform: none; letter-spacing: 0; font-size: 14px; color: var(--ink); }
+button { font: inherit; color: inherit; background: none; border: 1px solid var(--rule); padding: 2px 8px; cursor: pointer; border-radius: 3px; }
+button.link { border: 0; padding: 0; color: var(--accent); }
+button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sub { color: var(--muted); }
+.note { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 8px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--rule); }
+.note .at { font-variant-numeric: tabular-nums; color: var(--accent); }
+.note .text { font: 15px/1.4 var(--body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.note .meta { grid-column: 3; display: flex; gap: 10px; align-items: center; font-size: 12px; }
+.note textarea { width: 100%; min-height: 60px; font: 14px var(--body); background: var(--shade); color: var(--ink); border: 1px solid var(--rule); }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .25); padding: 0; }
+.types { display: flex; gap: 4px; }
+.types .sw { width: 16px; height: 16px; }
+.sw.cur { outline: 2px solid var(--ink); outline-offset: 1px; }
+.video { display: flex; flex-direction: column; padding: 6px 0; border-top: 1px solid var(--rule); }
+.video .link { text-align: left; }
+.video small { color: var(--muted); }
+footer { margin-top: 20px; }
+footer p { color: var(--muted); font-size: 12px; }

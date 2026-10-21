@@ -15,6 +15,9 @@
 - [ ] Try it on the iPhone: the timeline's pins and dragging on a touch screen (made larger for a finger, not tried on a real one), and in the lightbox
 - Not done, by choice (21 October): timed notes on media in a file of saved links (`https://…/clip.mp4`), which plays in the sandboxed gallery page rather than the reader
 - [ ] Videos on YouTube, Vimeo and other sites, without downloading them (long lectures are too large to keep): a browser extension that puts the same timeline on the video where it plays, keeps the notes in the browser, and exports them as a file that cs-learning imports onto the video if it is in the workspace. Planned in `EXTENSION.md` (21 October), with three decisions open at its end. Downloading (yt-dlp) is then only for videos wanted on the hub anyway; not embedding their players in the reader stands
+  - [x] Step 0, the timeline as `hub/js/marks.js`; step 1, the extension on Chromium (`extension/README.md`: load it from `extension/build/` after `npm run extension:build`); the server's part of step 2, `media.src`
+  - [ ] **Yours to do:** load it in your browser and try it on a real YouTube lecture (only pages made by the tests have been tried); restart the hub for `media.src`
+  - [ ] Step 2's import in the reader, once decision 2 in `EXTENSION.md` is made (notes on a video that is not in the workspace: left out, or kept as a document of timestamped links)
 
 ## One name, and an authority for it alone (19 October 2026)
 
