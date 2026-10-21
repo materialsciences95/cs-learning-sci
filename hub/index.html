@@ -691,6 +691,14 @@
   #flyout { position: fixed; z-index: 5; display: flex; gap: 7px; align-items: center; padding: 6px 8px; background: var(--field); border: 1px solid var(--rule); box-shadow: 0 2px 8px rgba(0, 0, 0, .14); }
   #flyout[hidden] { display: none; }
   #flyout button:not(.sw) { border: 0; padding: 0 2px; color: var(--accent); font-size: 12px; }
+  #flyout .fl-bar { display: flex; gap: inherit; align-items: center; }
+  /* over a highlight with annotations: a line to write one more, then each by its first words (showFlyout) */
+  #flyout.list { flex-direction: column; align-items: stretch; gap: 6px; max-width: min(280px, calc(100vw - 16px)); }
+  #flyout .fl-list { display: flex; flex-direction: column; }
+  #flyout .fl-list button { padding: 5px 4px; overflow: hidden; text-align: left; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); font: 13px var(--head); }
+  #flyout .fl-list button + button { border-top: 1px solid var(--rule); }
+  #flyout .fl-list .fl-new { color: var(--accent); }
+  #flyout .fl-list .reply::before { content: '\21b3  '; color: var(--muted); }
   .sw { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .25); padding: 0; flex: none; vertical-align: -3px; }
   .sw.cur { outline: 2px solid var(--ink); outline-offset: 1px; }
   mark.on { box-shadow: 0 0 0 2px var(--accent); }
@@ -1137,6 +1145,7 @@
     #flyout { gap: 12px; padding: 9px 12px; }
     #flyout .sw { width: 28px; height: 28px; }
     #flyout button:not(.sw) { font-size: 15px; padding: 4px; }
+    #flyout .fl-list button { padding: 10px 6px; font-size: 15px; }   /* each a line a finger can press */
   }
 
   /* ---- a phone on its side: little height, much width. The bars take as little of the height as they can; the file

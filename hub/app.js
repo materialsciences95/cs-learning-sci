@@ -7121,6 +7121,7 @@ function editNote(id) {
   pendingQuote = '';
   dropPendingMg();
   hideFlyout();
+  if (phone.matches) away();   // on a phone, the notes drawer goes: what is written now is in the note box
   input.value = n.text || '';
   renderContext();
   renderNotes(false);
@@ -7133,6 +7134,7 @@ function replyToNote(id) {
   pendingQuote = '';
   dropPendingMg();
   hideFlyout();
+  if (phone.matches) away();   // as for editing
   renderContext();
   markActive();
   input.focus();
@@ -7741,26 +7743,49 @@ async function createNote(text) {
 // highlights it; on an existing highlight it changes the type.
 let touchTimer;
 // `below`: on touch screens the system's own selection menu sits above the text.
+// On a highlight with something written on it, what is written comes first: a line to write one more, then each
+// annotation by its first words (a reply under what it answers, marked ↳), which pressed is edited in the note box.
+// That is the way to them without going to the notes, on a phone above all. The colours and remove are under them.
 function showFlyout(rect, below) {
-  const f = $('flyout'), hl = hlNote();
+  const f = $('flyout'), hl = hlNote(), bar = el('div', 'fl-bar');
   const cur = hl ? typeOf(hl.type).id : curType().id;
+  const said = hl ? annotationsOf(hl) : [];
   f.innerHTML = '';
+  f.classList.toggle('list', !!said.length);
+  if (said.length) {
+    const rows = el('div', 'fl-list'), more = el('button', 'fl-new', '+ new annotation');
+    more.type = 'button';
+    more.title = 'Write another note on this passage';
+    more.onclick = () => { hideFlyout(); input.focus(); };   // the highlight is the one being annotated: the box says so
+    rows.append(more);
+    for (const n of said) {
+      const b = el('button', n.replyTo ? 'reply' : '', firstWords(n.text));
+      b.type = 'button';
+      b.title = 'Edit: ' + clip(n.text, 200);
+      b.onclick = () => editNote(n.id);
+      rows.append(b);
+    }
+    f.append(rows);
+  }
   for (const t of types()) {
     const b = el('button', 'sw' + (t.id === cur ? ' cur' : ''));
     b.style.background = t.color;
     b.title = t.name;
     b.onclick = () => pickType(t.id);
-    f.append(b);
+    bar.append(b);
   }
-  const note = el('button', '', 'note');
-  note.title = 'Write a note on this';
-  note.onclick = async () => { if (!hl) await highlightSelection(curType().id); hideFlyout(); input.focus(); };
-  f.append(note);
+  if (!said.length) {
+    const note = el('button', '', 'note');
+    note.title = 'Write a note on this';
+    note.onclick = async () => { if (!hl) await highlightSelection(curType().id); hideFlyout(); input.focus(); };
+    bar.append(note);
+  }
   if (hl) {
     const rm = el('button', '', hl.text ? 'delete' : 'remove');
     rm.onclick = async () => { await noteOp({ kind: 'del', id: hl.id }); activeHl = null; hideFlyout(); renderContext(); loadNotes(); };
-    f.append(rm);
+    bar.append(rm);
   }
+  f.append(bar);
   f.hidden = false;
   const w = f.offsetWidth;
   f.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - w / 2, innerWidth - w - 8)) + 'px';
@@ -7769,6 +7794,24 @@ function showFlyout(rect, below) {
   else f.style.top = (rect.top > h + 14 ? rect.top - h - 8 : rect.bottom + 8) + 'px';
 }
 function hideFlyout() { $('flyout').hidden = true; }
+// What is written on the words a highlight marks: on it, on every other note pinned to the same words in the same
+// document, and in the replies to those (however deep), oldest first.
+function annotationsOf(hl) {
+  const words = (q) => (q || '').replace(/\s+/g, ' ').trim(), q = words(hl.quote), ids = new Set();
+  for (const n of notes) if (n.doc === hl.doc && n.quote && words(n.quote) === q) ids.add(n.id);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const n of notes) if (n.doc === hl.doc && n.replyTo && ids.has(n.replyTo) && !ids.has(n.id)) { ids.add(n.id); grew = true; }
+  }
+  return notes.filter((n) => ids.has(n.id) && (n.text || '').trim()).sort(byTime);
+}
+// The first few words of what was written, enough to tell one annotation from another.
+function firstWords(text, most = 28) {
+  const words = clip(text, 400).split(' ');
+  let out = '';
+  for (const w of words) { if (out && (out + ' ' + w).length > most) return out + '…'; out = out ? out + ' ' + w : w; }
+  return out.length > most ? out.slice(0, most) + '…' : out;
+}
 $('flyout').addEventListener('mousedown', (e) => e.preventDefault()); // keep the selection
 
 async function highlightSelection(typeId) {
