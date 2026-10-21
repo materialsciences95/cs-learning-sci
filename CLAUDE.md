@@ -23,7 +23,7 @@ Several agents work on this repository and on the ones beside it, and each knows
 
 - Here: `TODO.md` (a dated section for the work, `[x]` done and `[ ]` left), `REVIEW.md` (findings and fixes; any change to what is served or who may connect), `server-cpp/API.md` (the contract), `hub/README.md` (scripts and what the browser suite checks), `CERTIFICATES.md`, `WINDOWS.md`, and this file when a convention or a data shape changes.
 - The document engine: `marginalia-engine-integration/README.md` here, and the engine's own repository (`klyle-11/annotation-engine`: its `README.md`, `TODO.md`, `docs/`) when the engine or the way the hub uses it changes. A change made in both (the anchors are one) is written up in both.
-- Do not change OSL (`klyle-11/osl-social-library-pwa`) from work here, docs included, until the user says so: changes are made in this repository and the engine's only.
+- Do not change OSL (`klyle-11/osl-social-library-pwa`) from work here, docs included: changes are made in this repository and the engine's only. OSL is to take up the engine once it is fully extracted from this hub (`TODO.md`, "The document engine": every step there done), and not before.
 
 ## Working on the hub's code
 

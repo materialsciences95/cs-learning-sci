@@ -162,6 +162,8 @@ The engine's source moved on 21 October 2026 from `grounds-cc` (branch `claude/m
 - [ ] CI for the hub (build, contract test, links, browser suite), so a pull request that moves the engine to a new version is checked before it is merged
 - [ ] Then remove `marginalia-engine-integration/`
 
+When every step above is done the engine is fully extracted: the hub keeps no copy of the engine's code (anchors, HTML highlighting and theme, range reading, the list of its files) and installs it from its repository. Only then is OSL (`klyle-11/osl-social-library-pwa`) to take it up; until then OSL is not changed from work here.
+
 - [x] The npm package installed in `hub/`, served by `hubd` under `/vendor/marginalia/`, kept by the service worker
 - [x] PDFs: words on a page can be selected (double-press a word, drag the handles), highlighted with a type, written about, found again after a reload, pressed to open; "night" recolours paper and ink and leaves pictures alone
 - [x] A highlight on a PDF is a note with the engine's anchor in `mg`; the server stores it (contract test) and the outbox carries it like any note
