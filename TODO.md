@@ -1,5 +1,13 @@
 # Hub — to do
 
+## Folders of this computer, shown where they are (21 October 2026)
+
+- [x] A folder on the hub's computer shown in the workspace without being copied in: a link at the top of the workspace, followed for reading only, its folder written down in `served.json` in the state folder (`server-cpp/API.md`, "Folders served where they are"; `REVIEW.md`, 21 October). Added at the terminal (`npm run add-folder -- <path>`, `remove-folder`, `folders`, `:win` twins) or from the reader on that computer (settings → "folders on this computer…"); read-only on every device; not counted towards the quota. `test/served.sh` (56 checks), browser check `served`, `make memory` with its pictures served so
+- [ ] **Yours to do:** restart the hub (the server changed). Then, for each folder whose copy is in `data/`: remove the copy from its page ("remove folder…"; it is kept aside in `.removed/`), and serve the original under the same name ("folders on this computer…", or `npm run add-folder -- <path> --name <name>`). Notes made on the copy are on its paths (`<name>/…`), so they apply to the original as long as its files are laid out as the copy's were. Once it looks right, "removed folders…" → "let go" frees the copy's room at once (otherwise after seven days)
+- [ ] Windows: try it (`WINDOWS.md`, "Still to do"): the junction is written, compiled and linked with MinGW-w64 on Linux, never run
+- [ ] macOS: try it there (only Linux so far)
+- [ ] Copies "kept on this device" in the browser on the hub's own computer are a second copy of what is on its disk: stop offering "keep" there, or say so
+
 ## Notes on a moment of a video or sound file (21 October 2026)
 
 - [x] Files the hub serves (`.mp4 .m4v .mov .webm .ogv`, `.mp3 .m4a .wav .ogg`): a note or mark carries `media: { t, end }` (`server-cpp/API.md`, notes); a timeline under a video and in the player shows them as pins and bands; "mark" / M, dragging along the timeline, "end at"; the note being passed named as it plays; a note's time plays from there. Browser check `moments` (a WAV made by the test; a video too where ffmpeg is installed)

@@ -30,13 +30,14 @@ cc -shared -fPIC -O2 -o build/heapcount.so test/heapcount.c -ldl || { echo "memo
 
 # The folder: a camera roll of 15,000 pictures in one folder, 50 courses of 100
 # documents, 20 books of 30 pages, 30 files of links and 30 text files without.
+# The pictures are elsewhere on the computer, served where they are (a link at the top of the workspace, "photos").
 python3 - "$WORK/ws" <<'PYEOF'
 import os, sys, zipfile
 d = sys.argv[1]
 os.makedirs(d + '/notes'); open(d + '/notes/notes.json', 'w').write('[]')
 open(d + '/FRONTPAGE.md', 'w').write('# Memory test\n')
-os.makedirs(d + '/photos/camera-roll')
-for i in range(15000): open(f'{d}/photos/camera-roll/IMG_{i:05d}_holiday_picture.jpg', 'wb').write(b'x')
+os.makedirs(d + '/../elsewhere/photos/camera-roll')
+for i in range(15000): open(f'{d}/../elsewhere/photos/camera-roll/IMG_{i:05d}_holiday_picture.jpg', 'wb').write(b'x')
 for c in range(50):
     os.makedirs(f'{d}/course-{c:02d}-something-long-enough')
     for k in range(100): open(f'{d}/course-{c:02d}-something-long-enough/{k:03d}-lesson.md', 'w').write(f'# Lesson {k} of course {c}\n\nfindme words ' * 3)
@@ -54,6 +55,9 @@ for i in range(30):
     open(f'{d}/links/saved-{i:02d}.json', 'w').write('[' + ','.join('{"mediaUrl":"https://i.example/%d.jpg","title":"t%d"}' % (k, k) for k in range(50)) + ']')
     open(f'{d}/links/plain-{i:02d}.txt', 'w').write('no addresses here\n' * 100)
 PYEOF
+
+"${HUBD:-./hubd}" "$WORK/ws" --www ../hub --state "$WORK/state-desktop" --add-folder "$WORK/elsewhere/photos" > /dev/null || { echo "FAIL: could not serve the pictures where they are"; exit 1; }
+mkdir -p "$WORK/state-small" && cp "$WORK/state-desktop/served.json" "$WORK/state-small/"
 
 # Ceilings, in KB: the most during any step, and what is in use at rest.
 declare -A PEAK=( [desktop]=6144 [small]=6144 )
@@ -86,7 +90,7 @@ for PROFILE in desktop small; do
   step "3 s with a page open"
   request $B/api/docs; step "the list after the upload"
   request "$B/api/search?q=findme"; step "a search"
-  request "$B/api/files?path=photos"; step "a folder's files"
+  request "$B/api/files?path=photos/camera-roll"; step "a folder's files"
   kill $EV 2>/dev/null
   wait "$EV" 2>/dev/null; EV=
   sleep 0.5; step "at rest"

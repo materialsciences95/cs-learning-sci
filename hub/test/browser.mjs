@@ -11,7 +11,7 @@
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,6 +43,10 @@ function prepare() {
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
+  // A folder elsewhere on this computer, to be shown where it is (not copied).
+  mkdirSync(join(work, 'elsewhere', 'Songs'), { recursive: true });
+  writeFileSync(join(work, 'elsewhere', 'Songs', 'about.md'), '# About these songs\n\nRead where they are.\n');
+  writeFileSync(join(work, 'elsewhere', 'Songs', 'hum.wav'), silence(2));
   spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=160x120:rate=10', '-c:v', 'libvpx', '-b:v', '100k', join(ws, 'media', 'clip.webm')], { stdio: 'ignore' });
 }
 // A WAV file of `seconds` of silence: 8000 samples a second, 8 bits, one channel.
@@ -372,6 +376,33 @@ const checks = [
     await until(p, () => document.querySelectorAll('.viewer .tl-band').length === 1);
     const longer = notesOnDisk().find((n) => n.id === v.id);
     check(t, Math.abs(longer.media.end - 4.5) < 0.3 && longer.headingText === '0:03–0:04', `"end at" makes the mark a stretch (${JSON.stringify(longer.media)})`);
+  }],
+
+  ['served', async (t) => {
+    const p = await page(t), songs = join(work, 'elsewhere', 'Songs');
+    await open(p, 'c-lessons-project/README.md');
+    await p.locator('#settingsBtn').click();
+    await p.getByText('folders on this computer…').click();
+    await p.locator('#gate input').first().fill(songs);
+    await p.locator('#gate button.main').click();
+    await until(p, () => /Songs/.test(document.querySelector('#gate .dev')?.textContent || ''));
+    check(t, lstatSync(join(ws, 'Songs'), { throwIfNoEntry: false })?.isSymbolicLink(), 'from the settings on this computer, a folder is shown where it is: a link, not a copy');
+    check(t, (await api('/api/docs')).some((d) => d.path === 'Songs/about.md'), '  and listed');
+    await p.locator('#gate button.x').click();
+    await open(p, 'Songs/about.md');
+    await until(p, () => /Read where they are/.test(document.querySelector('.md')?.textContent || ''));
+    check(t, true, '  a document in it opens');
+    await p.goto(base + '/?doc=' + encodeURIComponent('Songs/:music'));
+    await until(p, () => /Shown from this computer/.test(document.body.textContent));
+    const acts = await p.evaluate(() => [...document.querySelectorAll('.editFront button')].map((b) => b.textContent));
+    check(t, !acts.some((a) => /remove folder|update|describe/.test(a)) && acts.some((a) => /stop showing/.test(a)), `  its page offers no upload, update or removal (${acts.join(', ')})`);
+    await p.locator('#settingsBtn').click();
+    await p.getByText('folders on this computer…').click();
+    await until(p, () => document.querySelector('#gate .dev button'));
+    await p.locator('#gate .dev button').click();
+    await p.locator('#gate .dev button').click();
+    await until(p, () => /None yet/.test(document.getElementById('gate').textContent));
+    check(t, !existsSync(join(ws, 'Songs')) && existsSync(join(songs, 'hum.wav')), 'stopping takes the link away, and leaves the folder as it was');
   }],
 
   ['typefaces', async (t) => {

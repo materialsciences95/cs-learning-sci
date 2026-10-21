@@ -904,9 +904,17 @@ async function offerUpload(files) {
   lock.onchange = () => { fresh.disabled = lock.checked; fresh.title = lock.checked ? 'A lock is for a folder inside a workspace' : 'Nothing is deleted: the current workspace stays on disk and in the workspace menu'; };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
-  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, as.wrap, as.says, pick, lockWrap, add, fresh, anotherFolder(files), cancel), true);
+  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, as.wrap, as.says, pick, lockWrap, add, fresh, anotherFolder(files), cancel, ...servedHint()), true);
   as.paint();
   add.focus();
+}
+// On the hub's own computer an upload is a second copy of a folder already on its disk: it can be shown where it is instead.
+function servedHint() {
+  if (!canServe()) return [];
+  const p = el('p', 'sub', 'This is the hub\u2019s own computer: rather than copying the folder in, it can be shown where it is, taking no room. '), b = el('button', 'link', 'show a folder where it is\u2026');
+  b.onclick = () => { closeGate(); showServed(); };
+  p.append(b);
+  return [p];
 }
 // The folders added as codebases are kept in the workspace's settings, so the library on every device lists them under Code.
 async function markCode(folders) {
@@ -965,7 +973,7 @@ async function offerUploads(files, folders) {
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
   choose(controls.now());
-  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, lockWrap, add, anotherFolder(files), cancel), true);
+  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, lockWrap, add, anotherFolder(files), cancel, ...servedHint()), true);
   add.focus();
 }
 
@@ -1608,6 +1616,11 @@ function renderPrivacy() {
     d.append(link('devices…', showDevices, 'See, add and remove paired devices'));
     rows.push(d);
   }
+  if (canServe()) {
+    const d = line('Folders', 'of this computer, shown where they are ');
+    d.append(link('folders on this computer…', showServed, 'Show a folder of this computer in the workspace without copying it in'));
+    rows.push(d);
+  }
   // What is stored here, and whether it is readable.
   const copies = line('Copies here', local.mode === 'plain' ? 'not encrypted ' : local.mode === 'open' ? 'encrypted, unlocked ' : 'encrypted, locked ');
   if (local.mode === 'plain' && local.canProtect) copies.append(link('protect…', () => askNewPassphrase(), 'Encrypt what is kept on this device with a passphrase'));
@@ -1666,6 +1679,63 @@ function showDevices() {
     await draw();
   }, true);
 }
+// ---- folders of this computer, served where they are ---------------------------------------------------------
+// On the hub's own computer a folder can be shown in the workspace without being copied in: the server links to it
+// where it is and reads it from there (see API.md, "Folders served where they are"), so it takes no room in the hub,
+// and what changes in it on this computer shows at once. It is read-only through the hub: nothing is uploaded into it,
+// updated, given a front page or removed. A browser never says where a folder chosen in it is on the disk, so the path
+// is typed. Only this computer's own page may do this (the session says `here`); every device sees such a folder as
+// any other, with its own notes and highlights, but without "update…" or "remove folder…".
+const canServe = () => !!session?.here && !hub.url;
+// The served folder a path is in (its name at the top of the workspace), or null.
+const servedFolder = (path) => (config.served || []).find((n) => path === n || path.startsWith(n + '/')) || null;
+function showServed() {
+  showGate('Folders on this computer', async (card) => {
+    const list = el('div'), say = el('p', 'say');
+    const [pw, pathBox] = field('Folder on this computer: its path (~ is your own folder)'), [nw, nameBox] = field('Its name in the workspace (if not its own)');
+    pathBox.placeholder = '~/Music';
+    const go = el('button', 'main', 'Show it where it is');
+    card.append(el('p', '', 'A folder here is shown in the workspace without being copied into it: the hub reads it where it is, so it takes no room on the hub, and what changes in it on this computer shows at once. Nothing is added to it, changed or removed through the hub, from any device.'),
+      list, pw, nw, go, say);
+    const draw = async () => {
+      const r = await api('/api/served');
+      const tilde = (p) => (r.home && (p === r.home || p.startsWith(r.home + '/')) ? '~' + p.slice(r.home.length) : p);
+      list.replaceChildren();
+      if (!r.folders.length) list.append(el('p', 'sub', 'None yet.'));
+      for (const f of r.folders) {
+        const row = el('div', 'dev'), stop = el('button', '', 'stop showing');
+        stop.title = 'Take it out of the workspace. The folder itself stays as it is, and the notes on what is in it are kept.';
+        row.append(el('span', '', f.name), el('small', '', tilde(f.path) + (f.found ? '' : ' · not found: moved, or its disk is not connected')), stop);
+        stop.onclick = async () => {
+          if (stop.dataset.sure !== '1') { stop.dataset.sure = '1'; stop.textContent = 'really?'; return; }
+          try { await api('/api/served?name=' + encodeURIComponent(f.name), 'DELETE'); } catch (e) { say.textContent = e.offline ? 'The server is not reachable.' : e.message; return; }
+          await afterServed();
+          draw();
+        };
+        list.append(row);
+      }
+    };
+    const run = async () => {
+      if (!pathBox.value.trim()) return pathBox.focus();
+      go.disabled = true;
+      say.textContent = '';
+      try {
+        const name = nameBox.value.trim();
+        await api('/api/served', 'POST', { path: pathBox.value.trim(), ...(name ? { name } : {}) });
+        pathBox.value = nameBox.value = '';
+        await afterServed();
+        await draw();
+      } catch (e) { say.textContent = e.offline ? 'The server is not reachable.' : e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.'; }
+      go.disabled = false;
+    };
+    go.onclick = run;
+    onEnter(pathBox, run);
+    onEnter(nameBox, run);
+    try { await draw(); }
+    catch (e) { go.disabled = true; list.replaceChildren(el('p', 'say', e.status === 404 ? `The server that is running is older than this page: ${startAgain}.` : e.offline ? 'The server is not reachable.' : e.message)); }
+  }, true);
+}
+async function afterServed() { await loadConfig(); await loadDocs(); }
 function askNewPassphrase(then) {
   showGate('Protect the copies on this device', (card) => {
     const [w1, p1] = field('Passphrase', 'password'), [w2, p2] = field('The same again', 'password'), msg = el('p', 'say'), go = el('button', 'main', 'Encrypt');
@@ -2564,13 +2634,20 @@ function showLock(pane, folder) {
   lockForm(box, folder, locksChanged);
   const rm = el('button', 'link', 'Remove this folder from the workspace…');
   rm.onclick = () => removeFolder(folder);
-  box.append(rm);
+  if (!servedFolder(folder)) box.append(rm);
   v.bar.style.width = '0%';
   v.body.replaceChildren(box);
 }
 // What can be done with a folder as a whole, under its page (its front page, or the one made for it: a gallery,
 // a music page, a page of cards): bring it up to date, lock it, take it out of the workspace.
 function folderActs(folder) {
+  // A folder served where it is is the computer's own, read-only here: only its lock, and (on that computer) a way to stop showing it.
+  const served = servedFolder(folder);
+  if (served) {
+    const out = [el('span', 'sub', served === folder ? 'Shown from this computer, where it is: read-only here. ' : `Inside \u201c${served}\u201d, shown from this computer where it is: read-only here. `), ...lockButtons(folder)];
+    if (canServe() && served === folder) { const b = el('button', '', 'stop showing it…'); b.onclick = showServed; out.push(b); }
+    return out;
+  }
   const rm = el('button', '', 'remove folder…');
   rm.title = 'Take this folder and everything in it out of the workspace';
   rm.onclick = () => removeFolder(folder);
@@ -4239,7 +4316,8 @@ async function drawDoc(pane, hash, keepScroll) {
     // A folder's own front page can also lock the folder, or take it out of the workspace.
     if (folder) acts.append(...folderActs(folder));
     const h1 = article.querySelector('h1'), after = h1?.nextElementSibling?.classList.contains('tiles') ? h1.nextElementSibling.nextElementSibling : h1?.nextElementSibling, says = after?.tagName === 'P' ? after : null;   // a folder's small tiles sit between the title and the description
-    if (says || h1) (says || h1).append(b); else acts.append(b);
+    if (folder && servedFolder(folder)) { /* its front page is the computer's own file: not written through the hub */ }
+    else if (says || h1) (says || h1).append(b); else acts.append(b);
     if (acts.children.length) article.append(acts);   // under everything: these are for now and then
     if (folder) addLockTop(article, folder);
     addKeepTop(article, folder);
@@ -6316,7 +6394,7 @@ function showGallery(pane, path) {
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
     say.onclick = () => editFront(pane, `# ${folder.split('/').pop()}\n\n`, folder, () => openDoc(frontOf(folder), { pane }));
-    if (!docOf(frontOf(folder)) && !path.endsWith(':music')) acts.append(say);
+    if (!docOf(frontOf(folder)) && !path.endsWith(':music') && !servedFolder(folder)) acts.append(say);
     acts.append(...folderActs(folder));
     article.append(acts);
   }

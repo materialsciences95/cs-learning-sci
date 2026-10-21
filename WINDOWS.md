@@ -71,6 +71,7 @@ From `hub/`. On Windows add `:win`; on macOS, Linux and Raspberry Pi OS use them
 | `npm run cert:new-authority` | `npm run cert:new-authority:win` | Replace the authority |
 | `npm run build` | `npm run build:win` | Build the server |
 | `npm test` | `npm run test:win` | The server's 144 checks |
+| `npm run add-folder -- <path>` | `npm run add-folder:win -- <path>` | Show a folder of this computer in the workspace where it is, without copying it (read-only); `remove-folder -- <name>` stops, `folders` lists them |
 | `npm run test:own` | `npm run test:own:win` | The same checks on a copy of the server built apart (`server-cpp/build/hubd-own`), for when the hub is running: Windows will not replace a running `hubd.exe`, so the ordinary build fails then |
 
 The `:win` scripts do one extra thing: they put MSYS2's folders on the path for that run, so the build tools are found. Settings such as `PORT` are environment variables on every system; in PowerShell that is `$env:PORT = "4400"; npm run start:win`.
@@ -96,6 +97,7 @@ Each line proves one piece. Stop at the first that fails; the error will point i
 - **State folder:** `%APPDATA%\hub` (on macOS and Linux it is `~/.config/hub`). It holds the certificates and paired devices. Moving from the Mac, **do not copy it**: let Windows make its own authority, pair the devices again, and remove the Mac's authority from devices that will no longer use the Mac's hub.
 - **File permissions:** the Mac build marks secret files readable by the owner only. Windows keeps a user's `AppData` private to that user already, so the Windows build does not change permissions.
 - **Links:** a folder that is a link or junction to somewhere else is removed as a link and never followed when a folder is deleted.
+- **Folders served where they are** (`npm run add-folder:win -- <path>`, or settings → "folders on this computer…" in the reader at `http://localhost:4321`): the hub makes a *junction* in the workspace, which any user may make without Developer Mode or admin rights, unlike a symbolic link. A junction can lead only to a folder on a disk of this computer (`C:\Users\you\Music`, `E:\Films`), not to a share on the network, and not to a whole drive (`E:\`): serve a folder on it. Written by hand in `sys::make_link` (`platform.hpp`), as `mklink /J` makes one.
 - **Other hubs:** a Mac hub and a Windows hub can each be added to the other's reader as before.
 
 ## Raspberry Pi and other Linux
@@ -108,6 +110,8 @@ The Pi runs Linux, where the POSIX half of the code applies: the same code as ma
 Not yet tried on a Pi. The first-build checklist above applies, without the Windows-only lines.
 
 ## Still to do for Windows
+
+21 October 2026, folders served where they are: the Windows half (`sys::make_link`, a junction, and `sys::home_folder`) was compiled on Linux with MinGW-w64 (`x86_64-w64-mingw32-g++`, every warning on: none) and the whole server linked into `hubd.exe`, but **it has not been run on Windows**. To try: `npm run build:win`; `npm run add-folder:win -- C:\Users\<you>\Music` (a junction named `Music` appears in `data\`); open it in the reader; check that "folders on this computer…" lists it, that nothing can be uploaded into it, and that "stop showing" removes the junction and leaves the folder. `test/served.sh` checks all this on macOS and Linux and is skipped on Windows for now: its one hand-made symbolic link (a link out that must stay refused) needs extra rights there, or becomes a copy under MSYS2.
 
 11 October 2026: portable socket error capture/reset classification and the TLS BIO EOF correction pass a UCRT64 loopback regression test (wire bytes, ordinary FIN, timeout, forced RST and rejected incomplete request body). POSIX helpers are implemented; Linux/macOS runtime validation was not performed for this follow-up.
 

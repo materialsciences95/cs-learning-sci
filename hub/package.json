@@ -15,6 +15,9 @@
     "test": "node start.mjs test",
     "test:own": "node start.mjs test-own",
     "test:browser": "node test/browser.mjs",
+    "add-folder": "node start.mjs add-folder",
+    "remove-folder": "node start.mjs remove-folder",
+    "folders": "node start.mjs folders",
     "start:win": "node start.mjs --win",
     "start:network:win": "node start.mjs --win --network",
     "start:network:insecure:win": "node start.mjs --win --network --insecure",
@@ -26,7 +29,10 @@
     "build:win": "node start.mjs --win build",
     "test:win": "node start.mjs --win test",
     "test:own:win": "node start.mjs --win test-own",
-    "test:browser:win": "node test/browser.mjs --win"
+    "test:browser:win": "node test/browser.mjs --win",
+    "add-folder:win": "node start.mjs --win add-folder",
+    "remove-folder:win": "node start.mjs --win remove-folder",
+    "folders:win": "node start.mjs --win folders"
   },
   "keywords": [],
   "author": "",

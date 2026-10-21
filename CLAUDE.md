@@ -12,6 +12,7 @@ A self-directed CS learning environment. The user works in small steps, irregula
   - `responses/` — docs Claude writes in answer to the notes.
   - `references.md` — log of everything cited, with links.
   - `discrete-math/sources/` — do not edit.
+  - A folder at its top may be a link to a folder elsewhere on the user's computer, served where it is rather than copied (`npm run folders` lists them; `server-cpp/API.md`, "Folders served where they are"). Those are the user's own files: never write into them, and never move or delete what such a link leads to. A response or a note about one goes in `data/` as for anything else.
 - Run with `cd hub && npm start` (or `./start.sh`), then http://localhost:4321. Both run `server-cpp/hubd`; there is no Node server any more.
 - `marginalia-engine-integration/` — the document engine's packages and guides. The reader uses the npm one (`hub/node_modules/marginalia-engine`, served under `/vendor/marginalia/`) for selecting and highlighting on PDF pages; `INTEGRATION-FOR-AGENTS.md` there has the rules for working with it.
 - `REVIEW.md` — findings and their state; `TODO.md` — the plan; `CERTIFICATES.md` — the hub's certificate authority; `server-cpp/API.md` — the contract between page and server. Keep these in step with the code when it changes.
@@ -24,7 +25,7 @@ A self-directed CS learning environment. The user works in small steps, irregula
 - The user's hub is usually running, and on Windows a running `hubd.exe` cannot be replaced: `make` then fails at the link, and `make test` would test the old program. Claude builds and tests its own copy instead, `server-cpp/build/hubd-own`: `npm run test:own:win` (`make test-own`; to record, `UPDATE=1` in front). Never stop the user's hub to build; tell them the server needs a restart to pick the change up.
 - A server change needs the server restarted. A page change (`hub/`) shows one reload late: the reader opens from the copy it kept and then offers "a newer version is ready".
 - Try things on a scratch copy, never on `data/`: `PORT=4396 HUB_STATE=<dir> ./start.sh data-test --workspaces <dir>`. Put scratch state under `server-cpp/build/` (ignored by git).
-- The real state folder is `~/.config/hub` (certificates, paired devices). Do not make, replace or delete certificates there without being asked: every device that trusts the hub has to follow by hand.
+- The real state folder is `~/.config/hub` (certificates, paired devices, `served.json`: the folders served where they are). Do not make, replace or delete certificates there without being asked: every device that trusts the hub has to follow by hand.
 - Any change to who may connect, what is served, or how certificates are made gets a line in `REVIEW.md` and, if it affects devices, in `CERTIFICATES.md`.
 
 New learning material the user should keep goes in `data/` (so they see it) and, if it is meant as part of the starter set, in `sample/` too. Never commit anything from `data/`. For testing, work on a scratch copy (`data-test/`, also ignored), not on `data/`.
