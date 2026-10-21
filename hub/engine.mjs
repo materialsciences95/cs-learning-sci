@@ -62,7 +62,7 @@ if (!tags.length) {
 }
 const all = tags.map(parse).sort(cmp), newest = all.at(-1), best = all.filter((v) => inRange(v, range)).at(-1);
 console.log(`  newest in range  ${show(best)}    (${range ?? 'no semver range in the spec'})`);
-console.log(`  newest of all    ${show(newest)}    (${all.length} releases, from ${from})`);
+console.log(`  newest of all    ${show(newest)}    (${all.length} release${all.length === 1 ? "" : "s"}, from ${from})`);
 const have = parse(locked?.version ?? installed ?? '');
 if (best && (!have || cmp(best, have) > 0)) console.log('  → a newer release in range: npm run engine:update, then commit package-lock.json');
 if (newest && best && cmp(newest, best) > 0) console.log(`  → ${show(newest)} is outside ${range}: npm install ${where}#semver:^${show(newest)} (read its TODO.md first), then commit package.json and package-lock.json`);
