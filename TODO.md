@@ -14,7 +14,7 @@
 - [ ] Restart the hub to run the server's part: until then the server drops `media` from a note, so a mark is refused and a timed note is saved without its time
 - [ ] Try it on the iPhone: the timeline's pins and dragging on a touch screen (made larger for a finger, not tried on a real one), and in the lightbox
 - Not done, by choice (21 October): timed notes on media in a file of saved links (`https://…/clip.mp4`), which plays in the sandboxed gallery page rather than the reader
-- [ ] Pages on YouTube, Vimeo, SoundCloud: the plan (21 October, to be confirmed) is to fetch the file to the hub (yt-dlp; saved-link files already carry `ytDlpUrls`), which makes it a file the hub serves, and otherwise to note the time by hand with a link that opens the page at it (`&t=754s`). Not embedding their players (the reader would contact the site, and the time can only be read from them by an undocumented protocol)
+- [ ] Videos on YouTube, Vimeo and other sites, without downloading them (long lectures are too large to keep): a browser extension that puts the same timeline on the video where it plays, keeps the notes in the browser, and exports them as a file that cs-learning imports onto the video if it is in the workspace. Planned in `EXTENSION.md` (21 October), with three decisions open at its end. Downloading (yt-dlp) is then only for videos wanted on the hub anyway; not embedding their players in the reader stands
 
 ## One name, and an authority for it alone (19 October 2026)
 
