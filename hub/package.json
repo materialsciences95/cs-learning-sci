@@ -18,6 +18,7 @@
     "add-folder": "node start.mjs add-folder",
     "remove-folder": "node start.mjs remove-folder",
     "folders": "node start.mjs folders",
+    "serve-copies": "node serve-copies.mjs",
     "extension:build": "node ../extension/build.mjs",
     "test:extension": "node ../extension/test/unit.mjs && node ../extension/test/extension.mjs",
     "start:win": "node start.mjs --win",
@@ -35,6 +36,7 @@
     "add-folder:win": "node start.mjs --win add-folder",
     "remove-folder:win": "node start.mjs --win remove-folder",
     "folders:win": "node start.mjs --win folders",
+    "serve-copies:win": "node serve-copies.mjs --win",
     "extension:build:win": "node ../extension/build.mjs --win",
     "test:extension:win": "node ../extension/test/unit.mjs && node ../extension/test/extension.mjs --win"
   },

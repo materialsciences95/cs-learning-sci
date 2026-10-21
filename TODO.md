@@ -1,5 +1,10 @@
 # Hub — to do
 
+## Copies already uploaded, served where they are instead (21 October 2026)
+
+- [x] `npm run serve-copies` (`:win`): lists the folders copied into the workspace, finds each one's original (`--search`), checks every file of the copy against it, and with `--apply` moves the copy aside and serves the original under the same name. Tried on a scratch workspace on Linux (a good copy, an edited one, one with no original); not tried on macOS or Windows
+- [ ] Run it on the real `data/`: `cd hub && npm run serve-copies -- --search ~/dev` to look, then add `--apply`; delete `data.replaced-copies/` once the reader shows them as it should
+
 ## Efficiency and a quieter reader (20 October 2026, branch `claude/quieter-reader`; `REVIEW.md`, same date)
 
 - [x] The file list draws a closed folder's contents only when it is opened: 20,000 files went from 557,000 elements and 4.8 s to 3,000 and 1.3 s. A browser check guards it
