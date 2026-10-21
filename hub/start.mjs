@@ -12,7 +12,8 @@
 //   HUB_STATE=<dir>  certificates and paired devices                  HUB_QUOTA_MB=<n>
 //   HUB_HOSTS=a,b    further names the server may be reached by       HUB_PAIR_LOCAL=1  HUB_TLS=1  HUB_INSECURE_HTTP=1
 import { spawnSync, spawn } from 'node:child_process';
-import { existsSync, cpSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -81,8 +82,20 @@ if (serve) {
   process.exit(run(exe, [folder, '--www', here, ...rest, serve, ...(at ? [at] : [])]));
 }
 // The page's libraries (markdown, code colouring, the HTML sanitiser, PDF.js, two reading typefaces) come from npm; the document engine from
-// its package in ../marginalia-engine-integration, which npm unpacks the same way.
-if (['marked', 'pdfjs-dist', 'marginalia-engine', '@fontsource/atkinson-hyperlegible', '@fontsource/opendyslexic'].some((lib) => !existsSync(join(here, 'node_modules', lib)))) run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install'], { cwd: here });
+// its own repository, at a release tag (package.json: github:klyle-11/annotation-engine#semver:^…), which npm fetches with git: this
+// machine's git must be able to read that private repository (docs: the engine's INTEGRATION.md, "Access"). npm runs again whenever
+// package.json or the lockfile is not what it last installed here (a pull that moved the engine to another version), not only when a
+// library is missing; what it installed is remembered in node_modules/.hub-installed.
+const installed = join(here, 'node_modules', '.hub-installed');
+const wanted = () => createHash('sha256').update(readFileSync(join(here, 'package.json'))).update(existsSync(join(here, 'package-lock.json')) ? readFileSync(join(here, 'package-lock.json')) : '').digest('hex');
+const libsThere = ['marked', 'pdfjs-dist', 'marginalia-engine', '@fontsource/atkinson-hyperlegible', '@fontsource/opendyslexic'].every((lib) => existsSync(join(here, 'node_modules', lib)));
+if (!libsThere || !existsSync(installed) || readFileSync(installed, 'utf8').trim() !== wanted()) {
+  if (run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install'], { cwd: here }) === 0) writeFileSync(installed, wanted() + '\n');
+  else if (!existsSync(join(here, 'node_modules', 'marginalia-engine'))) {
+    console.error('\nThe page\'s libraries could not be installed. The document engine comes from the private repository klyle-11/annotation-engine:\n  this machine\'s git must be able to read it (try: git ls-remote https://github.com/klyle-11/annotation-engine).\n');
+    process.exit(1);
+  }
+}
 build();
 
 const argv = [folder, '--www', here, ...rest];

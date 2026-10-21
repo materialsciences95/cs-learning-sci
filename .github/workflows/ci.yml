@@ -1,0 +1,74 @@
+name: ci
+
+# The hub, checked on every push and pull request: the server built and its tests (the unit checks, the recorded
+# answers, links, folders served where they are, memory on both profiles), and the reader in a browser. A pull request
+# that moves the document engine to a new version is checked here before it is merged.
+#
+# The engine is installed from its private repository (hub/package.json: github:klyle-11/annotation-engine#semver:…),
+# so the job needs to read it: a repository secret ENGINE_READ_TOKEN, a fine-grained token with "Contents: read" on
+# klyle-11/annotation-engine alone (Settings → Secrets and variables → Actions). Without it the install fails, and says so.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  hub:
+    runs-on: ubuntu-latest
+    env:
+      MBEDTLS_VERSION: 3.6.2
+    steps:
+      - uses: actions/checkout@v4
+
+      # mbedTLS 3 (Ubuntu's own is 2.28): built once from its release and kept.
+      - uses: actions/cache@v4
+        id: mbedtls
+        with:
+          path: ~/mbedtls
+          key: mbedtls-${{ env.MBEDTLS_VERSION }}-${{ runner.os }}
+      - if: steps.mbedtls.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$MBEDTLS_VERSION/mbedtls-$MBEDTLS_VERSION.tar.bz2" | tar xj
+          make -C "mbedtls-$MBEDTLS_VERSION" -j4 lib
+          mkdir -p ~/mbedtls/lib
+          cp -r "mbedtls-$MBEDTLS_VERSION/include" ~/mbedtls/
+          cp "mbedtls-$MBEDTLS_VERSION"/library/*.a ~/mbedtls/lib/
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the page's libraries (the engine from its repository)
+        env:
+          TOKEN: ${{ secrets.ENGINE_READ_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "::error::no ENGINE_READ_TOKEN secret: the document engine's private repository cannot be read (see the top of this file)"; exit 1; fi
+          # npm reads GitHub dependencies with git, by https or by their ssh address: both through the token.
+          git config --global url."https://x-access-token:${TOKEN}@github.com/klyle-11/".insteadOf "https://github.com/klyle-11/"
+          git config --global --add url."https://x-access-token:${TOKEN}@github.com/klyle-11/".insteadOf "ssh://git@github.com/klyle-11/"
+          cd hub && npm ci
+
+      - name: The engine's text anchors, as installed
+        run: node hub/test/anchors.mjs
+      - name: Build the server
+        run: make -C server-cpp MBEDTLS="$HOME/mbedtls" hubd
+      - name: Server tests (unit checks, recorded answers, links, folders served where they are)
+        run: make -C server-cpp MBEDTLS="$HOME/mbedtls" test
+      - name: The small profile (only the device's own answers, the quota among them, may differ)
+        run: |
+          cd server-cpp
+          HUBD_ARGS="--profile small" ./test/contract.sh > small.txt 2>&1 || true
+          cat small.txt
+          # One difference, the quota: two lines of `diff`, and nothing else.
+          test "$(grep -cE '^[<>] ' small.txt)" -le 2 && ! grep -E '^[<>] ' small.txt | grep -qv '"quota"'
+      - name: Memory on 20,000 files, both profiles
+        run: make -C server-cpp MBEDTLS="$HOME/mbedtls" memory
+      - name: The reader in a browser
+        run: node hub/test/browser.mjs
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hub-test-scratch
+          path: |
+            server-cpp/build/browser-test
+            server-cpp/small.txt
+          if-no-files-found: ignore

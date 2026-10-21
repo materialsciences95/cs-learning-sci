@@ -11,12 +11,17 @@
 const CACHE = 'hub-shell-v1';
 const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+// The document engine is kept by version: its manifest (/vendor/marginalia/manifest.json) names the version installed,
+// and its files are fetched from /vendor/marginalia/<version>/, so one version's worker is never paired with another's
+// WebAssembly. Its text anchors and HTML highlighting (anchor.js, html.js) are needed for every document, so they are
+// kept with the page itself; the rest (the engine, its workers, the selection on a PDF's pages) when first used.
+const MANIFEST = '/vendor/marginalia/manifest.json';
+const ENGINE = '/vendor/marginalia/';
+const AT_START = ['anchor.js', 'html.js'];
 // What a PDF is drawn with: kept as well, so a PDF kept on the device opens without the server. The reader installs
 // without them if they cannot be had (a server from before it had them); they are then kept the first time one is drawn.
-// The document engine too (selecting and highlighting on a PDF's pages): its modules, its two workers and its WebAssembly.
-const ENGINE = ['index', 'client', 'worker', 'wasm/marginalia_wasm', 'selection', 'selection-engine', 'frame', 'geometry', 'overlay', 'surfaces', 'caret', 'dom', 'themes', 'recolor', 'recolor-worker']
-  .map((m) => `/vendor/marginalia/${m}.js`).concat('/vendor/marginalia/ui.css', '/vendor/marginalia/wasm/marginalia_wasm_bg.wasm');
-const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs', ...ENGINE, '/js/engine-worker.js'];
+const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs'];
+const versionOf = async (response) => { try { return response ? (await response.json()).version || null : null; } catch { return null; } };
 const WAIT = 8000;   // how long the check behind a served file may take
 
 // One transfer at a time, so installing does not crowd out the page's own requests.
@@ -27,10 +32,25 @@ self.addEventListener('install', (e) => e.waitUntil((async () => {
     const response = await refresh(cache, key, null);
     if (!response.ok) throw new Error(`Shell file unavailable: ${key}`);
   }
+  // The engine's version, then the modules the page cannot start without.
+  const manifest = await refresh(cache, MANIFEST, null);
+  const version = manifest.ok ? await versionOf(manifest.clone()) : null;
+  if (!version) throw new Error(`Shell file unavailable: ${MANIFEST}`);
+  for (const name of AT_START) {
+    const response = await refresh(cache, ENGINE + version + '/' + name, null);
+    if (!response.ok) throw new Error(`Shell file unavailable: ${ENGINE + version}/${name}`);
+  }
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+  // What a reader from before versioned engine paths kept: the engine's files by name alone, and its own engine worker.
+  // (Versions are let go only when a newer one comes: see keepEngines.)
+  const cache = await caches.open(CACHE);
+  for (const request of await cache.keys()) {
+    const path = new URL(request.url).pathname;
+    if (path === '/js/engine-worker.js' || (path.startsWith(ENGINE) && path !== MANIFEST && !/^\d+\.\d+\.\d+[-+.\w]*\//.test(path.slice(ENGINE.length)))) await cache.delete(request);
+  }
   await self.clients.claim();
 })()));
 
@@ -43,7 +63,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(caches.open(CACHE).then(async (cache) => (await cache.match(url.pathname)) || fetch(url.pathname).then((r) => { if (r.ok) cache.put(url.pathname, r.clone()); return r; })));
     return;
   }
-  if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname))) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
     if (!held) return refresh(cache, url.pathname, null);   // nothing kept yet: wait for the server
@@ -72,6 +92,7 @@ async function refreshOne(cache, key, held) {
     const r = await fetch(key, { signal: ctl.signal, cache: 'no-cache' });
     if (!r.ok) return r;
     await cache.put(key, r.clone());
+    if (key === MANIFEST && held) await keepEngines(cache, [await versionOf(held.clone()), await versionOf(r.clone())]);
     const was = held && held.headers.get('etag'), now = r.headers.get('etag');
     // A tag changes with a file's time even when its bytes do not: compare the
     // bytes before claiming a page update.
@@ -83,4 +104,14 @@ async function refreshOne(cache, key, held) {
     }
     return r;
   } finally { clearTimeout(timer); }
+}
+
+// A newer engine was installed on the server: the files of every version but it and the one before are let go. The one
+// before stays, for a page that is open with it still (it is told "page-updated", and changes over when reloaded).
+async function keepEngines(cache, versions) {
+  for (const request of await cache.keys()) {
+    const path = new URL(request.url).pathname;
+    if (!path.startsWith(ENGINE) || path === MANIFEST) continue;
+    if (!versions.includes(path.slice(ENGINE.length).split('/')[0])) await cache.delete(request);
+  }
 }

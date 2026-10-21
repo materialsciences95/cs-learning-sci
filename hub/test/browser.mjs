@@ -13,8 +13,7 @@ import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
@@ -58,20 +57,8 @@ function STYLED(copy) {
   return '<!doctype html><html><head><style>body { background: rgb(255, 250, 240); color: rgb(200, 0, 0); } a { color: rgb(0, 128, 0); }</style></head>' +
     `<body>${copy}<h1>A styled page</h1><p>Opening, with <a href="#x">a link</a>.</p><p id="orig">${PARA}</p><p>Closing.</p></body></html>\n`;
 }
-// The reader's own anchor functions (app.js, "anchors"), run here without a page: see test/anchors.mjs.
-function readerAnchors() {
-  const app = readFileSync(join(here, '../app.js'), 'utf8');
-  const ctx = { TextEncoder, NodeFilter: { FILTER_REJECT: 2, FILTER_ACCEPT: 1 } };
-  vm.createContext(ctx);
-  vm.runInContext(app.slice(app.indexOf('// ---- anchors: where in a document'), app.indexOf('\nfunction highlightAll(')) + '\n;globalThis.A = { anchorAt };', ctx);
-  const mapOf = (texts) => {
-    let flat = '';
-    const starts = [];
-    for (const t of texts) { const sq = t.replace(/\s+/g, ''); if (sq) { starts.push(flat.length); flat += sq; } }
-    return { flat, starts, at: [], blocks: null };
-  };
-  return { ...ctx.A, mapOf };
-}
+// The text anchors the reader uses: the document engine's, as installed (see test/anchors.mjs).
+const readerAnchors = () => import(pathToFileURL(join(hubDir, 'node_modules', 'marginalia-engine', 'dist', 'anchor.js')).href);
 
 // A WAV file of `seconds` of silence: 8000 samples a second, 8 bits, one channel.
 function silence(seconds) {
@@ -290,6 +277,25 @@ const checks = [
     await until(p, () => document.getElementById('saved').textContent === 'saved', undefined, 4000).catch(() => {});
     const said = await savedLine(p);
     check(t, said === 'saved', `the saved line says "saved"${said === 'saved' ? '' : ` (it says "${said}")`}`);
+    // Words selected in a document and written about: the note carries the document engine's text anchor for them
+    // (marginalia-engine/html's pointAnchor, from where the selection began), and they are drawn as a highlight.
+    const picked = await p.evaluate(() => {
+      const para = [...document.querySelectorAll('#panes article p')].find((e) => e.firstChild?.nodeType === 3 && e.firstChild.data.trim().split(/\s+/).length > 6);
+      const t0 = para.firstChild, words = t0.data.match(/^\s*\S+\s+\S+\s+\S+/)[0], r = document.createRange();
+      r.setStart(t0, words.search(/\S/)); r.setEnd(t0, words.length);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      document.dispatchEvent(new Event('selectionchange'));
+      return r.toString().replace(/\s+/g, ' ').trim();
+    });
+    await until(p, (s) => (document.getElementById('context')?.textContent || '').includes(s), picked);
+    const about = 'About the selected words ' + Date.now();
+    await write(p, about);
+    await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), about);
+    let kept = null;
+    for (let i = 0; i < 20 && !kept?.anchor; i++) { await p.waitForTimeout(150); kept = notesOnDisk().find((n) => n.text === about); }
+    check(t, kept?.quote === picked && /^[0-9a-f]{16}$/.test(kept?.anchor?.block || '') && kept.anchor.start >= 0, `a note on selected words carries their text anchor (${JSON.stringify(kept?.anchor)})`);
+    const shown = await until(p, (id) => document.querySelector(`#panes article mark[data-note="${id}"]`)?.textContent, kept?.id).then((h) => h.jsonValue()).catch(() => '');
+    check(t, shown.replace(/\s+/g, ' ').trim() === picked, `and the words are drawn as a highlight (${JSON.stringify(shown)})`);
   }],
 
   ['outbox', async (t) => {
@@ -389,6 +395,36 @@ const checks = [
     const frameText = () => p.evaluate(() => { const f = [...document.querySelectorAll('iframe')].find((x) => x.srcdoc); return f?.contentDocument?.body?.innerText.length || 0; });
     await until(p, () => [...document.querySelectorAll('iframe')].some((x) => x.srcdoc && x.contentDocument?.body?.innerText.length > 100), null, 15000);
     check(t, (await frameText()) > 100, 'a page of a book is drawn from the engine');
+    // A highlight with no anchor at all (as made before anchors): placed by its words, given the engine's anchor once
+    // (placeBookMarks: the page's map from marginalia-engine/html, turned into the engine's offsets), then drawn from it.
+    const page2 = 'cs-learning.epub/EPUB/text/ch002.xhtml';
+    const quote = await p.evaluate(() => {
+      const d = [...document.querySelectorAll('iframe')].find((x) => x.srcdoc).contentDocument;
+      const para = [...d.querySelectorAll('p')].find((e) => e.textContent.trim().split(/\s+/).length > 8);
+      return para.textContent.trim().split(/\s+/).slice(2, 6).join(' ');
+    });
+    const made = await api('/api/notes', 'POST', { doc: page2, quote, text: 'On a page of a book' });
+    // Given when the page is drawn: away and back.
+    await open(p, 'cs-learning.epub/EPUB/text/ch003.xhtml');
+    await open(p, page2);
+    await until(p, () => [...document.querySelectorAll('iframe')].some((x) => x.srcdoc && x.contentDocument?.body?.innerText.length > 100), null, 15000);
+    let mg = null;
+    for (let i = 0; i < 40 && !mg; i++) { await p.waitForTimeout(250); mg = notesOnDisk().find((n) => n.id === made.id)?.mg; }
+    check(t, !!mg?.anchor?.quote && mg.doc?.length === 64, `a highlight on a page of a book is given the engine's anchor (${JSON.stringify(mg?.anchor?.quote)})`);
+    const drawn = await until(p, (id) => [...document.querySelectorAll('iframe')].find((x) => x.srcdoc)?.contentDocument?.querySelector(`mark[data-note="${id}"]`)?.textContent, made.id).then((h) => h.jsonValue()).catch(() => '');
+    check(t, quote.startsWith(drawn.trim()) && drawn.trim().length > 0, `and it is drawn on the page (${JSON.stringify(drawn)})`);
+    // Its words changed in the notes file so that the page no longer has them: only the engine's anchor can place it.
+    const all = notesOnDisk();
+    all.find((n) => n.id === made.id).quote = quote + ' zzz';
+    writeFileSync(join(ws, 'notes', 'notes.json'), JSON.stringify(all, null, 2) + '\n');
+    await until(p, () => /zzz/.test(document.getElementById('notes')?.textContent || ''), null, 10000).catch(() => {});
+    await p.waitForTimeout(500);
+    const byEngine = await p.evaluate((id) => {
+      const d = [...document.querySelectorAll('iframe')].find((x) => x.srcdoc)?.contentDocument;
+      return { mark: d?.querySelector(`mark[data-note="${id}"]`)?.textContent || '', lost: !!document.querySelector(`#notes .note.lost[data-id="${id}"]`) };
+    }, made.id);
+    check(t, byEngine.mark.trim().length > 0 && !byEngine.lost, `and drawn by the engine's anchor alone when its words are not on the page (${JSON.stringify(byEngine)})`);
+    await api(`/api/notes/${made.id}`, 'DELETE');
     const was = covers;
     await p.keyboard.press('ArrowRight');
     await until(p, () => location.search.includes('ch003'));
@@ -545,7 +581,7 @@ const checks = [
     const theme = (t) => p.evaluate((v) => { const s = document.getElementById('theme'); s.value = v; s.dispatchEvent(new Event('change')); }, t);
     // A highlight made on the page, then a copy of its paragraph put in above everything: the anchor's neighbours keep
     // it in the paragraph it was made in (its `nth` alone would now name the copy).
-    const A = readerAnchors(), blocks = ['A styled page', 'Opening, with a link.', PARA, 'Closing.'];
+    const A = await readerAnchors(), blocks = ['A styled page', 'Opening, with a link.', PARA, 'Closing.'];
     const quote = 'highlighted somewhere in the middle', map = A.mapOf(blocks), sq = quote.replace(/\s+/g, '');
     const anchor = A.anchorAt(map, map.flat.indexOf(sq), sq.length);
     await api('/api/notes', 'POST', { doc: 'styled.html', quote, anchor, text: 'In the original' });
