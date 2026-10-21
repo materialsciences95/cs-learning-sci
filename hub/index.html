@@ -250,6 +250,10 @@
   .hit:hover b { color: var(--accent); }
   .hit { position: relative; }
   .hit .pickBtn, .hit .refBtn { position: absolute; top: 4px; right: 0; }   /* tagging what was found, or referring to it in a note */
+  .hit .sideB { position: absolute; top: 4px; right: 0; visibility: hidden; padding: 1px 8px; border: 1px solid var(--rule); background: var(--paper); color: var(--accent); font: 11.5px var(--head); }   /* "open on right" (rightBtn) */
+  .hit:hover .sideB, .hit:focus-within .sideB { visibility: visible; }
+  .hit:has(.pickBtn, .refBtn) .sideB { display: none; }   /* tagging or referring: their button is in that place */
+  @media (hover: none) { .hit .sideB { visibility: visible; } }   /* a tablet: nothing to point with, so it is always there */
   .found { outline: 3px solid var(--accent); outline-offset: 4px; }
   #tocLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; }
   /* the file list in sections: the starter material together, then each added folder by itself */
@@ -1033,7 +1037,7 @@
     body.m-right #right { transform: none; visibility: visible; }
     #right.no-notes #notes { display: block; flex: 1 1 0; }
     body.m-side #backdrop, body.m-right #backdrop { display: block; position: fixed; inset: 0; z-index: 7; background: rgba(0, 0, 0, .4); }
-    #sideEdge, #sideToggle, #notesToggle, #rightGrip, .tabs > button:not(.keep), .file .sideBtn { display: none !important; }
+    #sideEdge, #sideToggle, #notesToggle, #rightGrip, .tabs > button:not(.keep), .file .sideBtn, .sideB { display: none !important; }
     /* each drawer's own close, at its top (see drawer); the bar's button for a drawer that is out shows pressed */
     .dClose { display: block; flex: none; width: 38px; height: 38px; padding: 0; border: 0; background: none; color: var(--ink); font-size: 26px; line-height: 1; }
     #sideHead .dClose { margin-left: auto; }

@@ -203,6 +203,15 @@ const checks = [
     await p.click('#found .hit[data-path$="4-relations.md"]');
     await until(p, () => new URLSearchParams(location.search).get('doc')?.endsWith('4-relations.md'));
     check(t, await p.evaluate(() => document.getElementById('seek').hidden), 'what is found opens, and the search closes');
+    // "open on right" on a line found: beside what is open, in the other pane.
+    await p.keyboard.press('/');
+    await until(p, () => !document.getElementById('seek').hidden);
+    await p.fill('#find', 'induction');
+    await until(p, () => document.querySelector('#found .hit[data-path$="5-induction.md"]'));
+    await p.hover('#found .hit[data-path$="5-induction.md"]');
+    await p.click('#found .hit[data-path$="5-induction.md"] .sideB');
+    await until(p, () => document.querySelectorAll('.pane').length === 2 && [...document.querySelectorAll('.pane')][1].querySelector('.tab.active'));
+    check(t, await p.evaluate(() => document.getElementById('seek').hidden), '"open on right" on what was found opens it in the other pane');
     await p.keyboard.press('Control+k');
     await until(p, () => !document.getElementById('seek').hidden);
     await p.keyboard.press('Escape');

@@ -2805,6 +2805,17 @@ function foundWhere(path, line = '') {
 }
 // What was found, under the box: the files by name, then the lines inside documents, then the notes; in each, what was
 // read lately or changed lately first (freshness).
+// The button on a line of what was found (and of what was opened lately, and of what is in a group) that opens it beside
+// what is open, in the other pane, as the tab bar's "open on right" does. Shown while the line is pointed at, on a
+// computer; a phone shows one pane.
+function rightBtn(go) {
+  const b = el('button', 'sideB', state.panes.length > 1 ? 'to other side' : 'open on right');
+  b.type = 'button';
+  b.title = 'Open beside what is open, in the other pane';
+  b.onclick = (e) => { e.stopPropagation(); go(); };
+  return b;
+}
+const aside = (e) => !!(e && (e.metaKey || e.ctrlKey || e.altKey));   // a press that asks for the other pane
 function drawFound() {
   foundEl.replaceChildren();
   foundEl.hidden = !finding;
@@ -2820,6 +2831,7 @@ function drawFound() {
     // What it is, for a group being made or a reference in a note (see refParts): a note, or a file (at one of its saved links).
     if (open.id) r.dataset.id = open.id; else { r.dataset.path = open.path; if (/^item=\d+$/.test(open.hash || '')) r.dataset.hash = open.hash; }
     r.onclick = (e) => { keepSearch(finding, title, open); go(e); };
+    r.append(rightBtn(() => { keepSearch(finding, title, open); go({ altKey: true }); }));
     foundEl.append(r);
   };
   const some = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -2853,17 +2865,17 @@ function drawFound() {
     // The highlights and notes, in the order of the documents they are on, then as they were made.
     const words = findTag.words, mine = taggedNotes(findTag.tags).filter((n) => !words || ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(words));
     mine.sort(newest);
-    for (const n of mine.slice(0, 100)) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async () => { await openDoc(n.doc, { hash: n.heading || undefined }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
+    for (const n of mine.slice(0, 100)) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
     const tags = [...findTag.tags].map((t) => '#' + t).join(', ');
     foundEl.prepend(el('div', 'sub', `${tags}: ${some(names.length, 'file')}${names.length > most ? ` (the first ${most})` : ''}, ${mine.length} ${mine.length === 1 ? 'highlight or note' : 'highlights and notes'}${mine.length > 100 ? ' (the first 100)' : ''}${findTag.words ? ` with \u201c${findTag.words}\u201d` : ''}`));
     return;
   }
   for (const h of hits) {
     // A line of a document opens it there. What was found in a file of saved links is one of its items: the file opens at that item's card, or its row.
-    if (h.item != null) row(titleOf(docOf(h.path)), shortPath(h.path) + ', saved link', h.text, () => openDoc(h.path, { hash: 'item=' + h.item }), { path: h.path, hash: 'item=' + h.item });
-    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async () => { await openDoc(h.path); showFound(state.active, q); }, { path: h.path, words: q });
+    if (h.item != null) row(titleOf(docOf(h.path)), shortPath(h.path) + ', saved link', h.text, (e) => openDoc(h.path, { hash: 'item=' + h.item, side: aside(e) }), { path: h.path, hash: 'item=' + h.item });
+    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async (e) => { await openDoc(h.path, { side: aside(e) }); showFound(state.active, q); }, { path: h.path, words: q });
   }
-  for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async () => { await openDoc(n.doc, { hash: n.heading || undefined }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
+  for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
   let said = some(names.length, 'file') + ' by name' + (names.length > 20 ? ' (the first 20)' : '');
   if (finding.length < 3) said += '. From three letters on, documents and notes are looked inside too.';
   else if (!inside) said += '. Looking inside documents and notes…';
@@ -3644,7 +3656,7 @@ function drawNow() {
       r.tabIndex = 0;
       r.setAttribute('role', 'button');
       r.dataset.path = p;
-      r.append(el('b', '', name), el('small', '', place));
+      r.append(el('b', '', name), el('small', '', place), rightBtn(() => pressFile(p, { altKey: true })));
       r.onclick = (e) => pressFile(p, e);
       seekNow.append(r);
     }
@@ -7398,7 +7410,7 @@ function drawGroups(section, redraw = renderTree) {
       out.title = 'Take out of this group';
       out.setAttribute('aria-label', out.title);
       out.onclick = (e) => { e.stopPropagation(); g.items = g.items.filter((x) => x !== item); if (!g.items.length) groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
-      row.append(el('span', 'name', shownLabel(item)), out);
+      row.append(el('span', 'name', shownLabel(item)), rightBtn(() => openRef(item.target, true)), out);
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       kids.append(row);
     }
