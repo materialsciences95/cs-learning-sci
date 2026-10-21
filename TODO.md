@@ -5,7 +5,7 @@
 - [x] Files the hub serves (`.mp4 .m4v .mov .webm .ogv`, `.mp3 .m4a .wav .ogg`): a note or mark carries `media: { t, end }` (`server-cpp/API.md`, notes); a timeline under a video and in the player shows them as pins and bands; "mark" / M, dragging along the timeline, "end at"; the note being passed named as it plays; a note's time plays from there. Browser check `moments` (a WAV made by the test; a video too where ffmpeg is installed)
 - [ ] Restart the hub to run the server's part: until then the server drops `media` from a note, so a mark is refused and a timed note is saved without its time
 - [ ] Try it on the iPhone: the timeline's pins and dragging on a touch screen (made larger for a finger, not tried on a real one), and in the lightbox
-- [ ] Media in a file of saved links (`https://…/clip.mp4`): it plays in the sandboxed gallery page, not in the reader, so the timeline would be drawn there and the times passed to and from the reader by `postMessage`, as `cardSize` is now. A note's `doc` would be the file of links and the media's address go with `media` (`media.src`, `https:` only)
+- Not done, by choice (21 October): timed notes on media in a file of saved links (`https://…/clip.mp4`), which plays in the sandboxed gallery page rather than the reader
 - [ ] Pages on YouTube, Vimeo, SoundCloud: the plan (21 October, to be confirmed) is to fetch the file to the hub (yt-dlp; saved-link files already carry `ytDlpUrls`), which makes it a file the hub serves, and otherwise to note the time by hand with a link that opens the page at it (`&t=754s`). Not embedding their players (the reader would contact the site, and the time can only be read from them by an undocumented protocol)
 
 ## One name, and an authority for it alone (19 October 2026)
