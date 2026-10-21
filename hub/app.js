@@ -156,7 +156,7 @@ const resolve = (base, rel) => decodeURIComponent(new URL(rel, 'http://x/' + bas
 // the server has. So the look outlasts a browser that forgets it. `fresh` notes, before anything is written,
 // which of them this device has not chosen; what it has chosen is never overruled by the server.
 const fresh = { theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null,
-  panes: store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeRight') == null };
+  panes: store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null };
 let lookReady = false, lookTimer = 0;   // nothing is sent while the reader is starting: nothing has been chosen yet
 function pushLook() {
   if (!lookReady) return;
@@ -164,7 +164,7 @@ function pushLook() {
   lookTimer = setTimeout(() => {
     if (!net.online || hub.url) return;
     const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeOne: oneTheme,
-      themeSide: $('themeSide').value, themeRight: $('themeRight').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft };
+      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft };
     api('/api/config', 'PUT', { look }).catch(() => {});
   }, 1200);
 }
@@ -284,12 +284,11 @@ function setTheme(t, keep = true) {
 }
 $('theme').onchange = () => setTheme($('theme').value);
 setTheme({ focus: 'sun-sound' }[store.get('theme')] || store.get('theme') || 'plain', !fresh.theme);   // "Focus Aid" was renamed
-// The left pane (files and outline) and the right pane (the side document and
-// notes) can each have a theme of their own; '' means the same as the reader.
-// "one theme" switches that off: while it is pressed the whole reader has the
-// one theme and the two pane menus are out of use. What they were set to is
-// kept, and comes back when it is released.
-const paneThemes = [['themeSide', 'side', 'Left'], ['themeRight', 'right', 'Right']];
+// The left pane (files and outline), the middle (the document being read, its tabs, the note box and the search)
+// and the right pane (the side document and notes) can each have a theme of their own; '' means the same as the
+// reader. "one theme" switches that off: while it is pressed the whole reader has the one theme and the three pane
+// menus are out of use. What they were set to is kept, and comes back when it is released.
+const paneThemes = [['themeSide', 'side', 'Left'], ['themeMiddle', 'work', 'Middle'], ['themeRight', 'right', 'Right']];
 let oneTheme = store.get('themeOne') ?? !paneThemes.some(([id]) => store.get(id));   // on, unless a pane already had a theme of its own
 function applyPaneThemes() {
   $('themeOne').setAttribute('aria-pressed', oneTheme);
