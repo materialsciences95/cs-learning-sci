@@ -21,6 +21,12 @@ const here = dirname(fileURLToPath(import.meta.url)), top = resolve(here, '..');
 const server = join(top, 'server-cpp'), exe = join(server, process.platform === 'win32' ? 'hubd.exe' : 'hubd');
 const env = process.env, args = process.argv.slice(2);
 const run = (cmd, argv, opts = {}) => spawnSync(cmd, argv, { stdio: 'inherit', ...opts }).status ?? 1;
+// npm itself: the one running this script when it was started with `npm start` (npm_execpath), run by this same Node,
+// else the `npm` on the PATH. Not `npm.cmd` started directly: since 2024 Node will not start a .cmd without a shell, so
+// on Windows that would always fail.
+const npm = (argv, opts = {}) => (/npm-cli\.c?js$/.test(env.npm_execpath || '')
+  ? run(process.execPath, [env.npm_execpath, ...argv], opts)
+  : run('npm', argv, { ...opts, shell: process.platform === 'win32' }));
 
 // Windows: the compiler, make and bash come from MSYS2, which does not put
 // itself on the PATH. `--win` (what the ":win" scripts pass, and what happens
@@ -90,7 +96,7 @@ const installed = join(here, 'node_modules', '.hub-installed');
 const wanted = () => createHash('sha256').update(readFileSync(join(here, 'package.json'))).update(existsSync(join(here, 'package-lock.json')) ? readFileSync(join(here, 'package-lock.json')) : '').digest('hex');
 const libsThere = ['marked', 'pdfjs-dist', 'marginalia-engine', '@fontsource/atkinson-hyperlegible', '@fontsource/opendyslexic'].every((lib) => existsSync(join(here, 'node_modules', lib)));
 if (!libsThere || !existsSync(installed) || readFileSync(installed, 'utf8').trim() !== wanted()) {
-  if (run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install'], { cwd: here }) === 0) writeFileSync(installed, wanted() + '\n');
+  if (npm(['install'], { cwd: here }) === 0) writeFileSync(installed, wanted() + '\n');
   else if (!existsSync(join(here, 'node_modules', 'marginalia-engine'))) {
     console.error('\nThe page\'s libraries could not be installed. The document engine comes from the private repository klyle-11/annotation-engine:\n  this machine\'s git must be able to read it (try: git ls-remote https://github.com/klyle-11/annotation-engine).\n');
     process.exit(1);

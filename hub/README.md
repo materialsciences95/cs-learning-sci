@@ -16,7 +16,11 @@ npm run cert:new-authority                # replace the authority; every device 
 npm run build        npm test             # build the server; run its checks
 npm run test:browser                      # the reader in a browser: 21 checks on a hub of its own (needs the server built, and Chrome, Edge or Chromium)
 npm run test:anchors                      # the document engine's text anchors, as installed, against its cases; and that the reader keeps no copy
+npm run engine                            # the document engine: installed, locked, and the releases its repository has
+npm run engine:update                     # move to the newest release in package.json's range; then commit package-lock.json
 ```
+
+**The document engine is updated by hand, on purpose.** It comes from its own repository at a release tag, and the lockfile names the exact commit, so `npm install` (and `npm start`) install what the lockfile says and never a newer release by themselves; `npm outdated` does not look at it at all. `npm run engine` says whether a newer release is out. One within the range in `package.json` (`^0.2.0` takes any 0.2.x): `npm run engine:update`. One outside it (0.3.0): `npm install github:klyle-11/annotation-engine#semver:^0.3.0`, after reading what changed in the engine's `TODO.md`. Then run the checks (`npm run test:anchors`, the server's `make test`, the browser suite) and commit `package.json` and `package-lock.json`. Every other machine picks it up on its next `npm start`, which installs again whenever either file changed since it last did (remembered in `node_modules/.hub-installed`); a running hub serves the new version at once, and the reader changes over on the reload after "a newer version is ready". Installing needs git, and a git that can read the private repository (the engine's `docs/INTEGRATION.md`, "Access": on the Raspberry Pi, a read-only deploy key or token).
 
 On Windows every one of these has a twin ending in `:win` (`npm run start:win`, `npm run start:network:win`, …); see `../WINDOWS.md`.
 
