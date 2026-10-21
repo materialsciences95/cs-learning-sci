@@ -200,6 +200,8 @@ run() { # run <port> <root> <log>: the request script
   req "note with bad id"      body -X POST "${J[@]}" -d '{"id":"../x","ts":"yesterday","doc":"a/1-doc.md","text":"bad id and time"}' "$B/api/notes"
   req "note bad"              body -X POST "${J[@]}" -d '{"doc":"a/1-doc.md"}' "$B/api/notes"
   req "highlight with anchor" body -X POST "${J[@]}" -d '{"id":"anchored-1","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","quote":"one","anchor":{"block":"00ff00ff00ff00ff","nth":1,"start":4,"before":"Body","after":".","extra":"dropped"}}' "$B/api/notes"
+  req "anchor with neighbours" body -X POST "${J[@]}" -d '{"id":"anchored-3","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","quote":"one","anchor":{"block":"00ff00ff00ff00ff","nth":0,"start":4,"before":"Body","after":".","prev":"1a2b3c4d","next":"not hex!"}}' "$B/api/notes"
+  req "neighbours note gone"  body -X DELETE "$B/api/notes/anchored-3"
   req "anchor not hex"        body -X POST "${J[@]}" -d '{"id":"anchored-2","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","quote":"one","anchor":{"block":"../x","start":-3}}' "$B/api/notes"
   req "anchor replaced"       body -X PUT "${J[@]}" -d '{"quote":"Body","anchor":{"block":"abc","start":0}}' "$B/api/notes/anchored-1"
   req "quote without anchor"  body -X PUT "${J[@]}" -d '{"quote":"Body one"}' "$B/api/notes/anchored-1"

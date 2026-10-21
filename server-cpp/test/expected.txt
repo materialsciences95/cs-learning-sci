@@ -297,6 +297,10 @@ Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval
 400 {"error": "doc and text, quote or media required"}
 ## highlight with anchor
 200 {"anchor": {"after": ".", "before": "Body", "block": "00ff00ff00ff00ff", "nth": 1, "start": 4}, "doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "one", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
+## anchor with neighbours
+200 {"anchor": {"after": ".", "before": "Body", "block": "00ff00ff00ff00ff", "nth": 0, "prev": "1a2b3c4d", "start": 4}, "doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "one", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
+## neighbours note gone
+200 {"ok": true}
 ## anchor not hex
 200 {"doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "one", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
 ## anchor replaced

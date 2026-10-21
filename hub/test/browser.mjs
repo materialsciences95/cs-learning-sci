@@ -14,6 +14,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
@@ -40,6 +41,8 @@ function prepare() {
   writeFileSync(join(ws, 'attack.md'), '# Attack\n\n<img src="x" onerror="window.__ran = 1">\n\n<script>window.__ran = 2</script>\n\nPlain text after.\n');
   writeFileSync(join(ws, 'attack.html'), '<html><body><h1>Page</h1><script>parent.__ran = 3</script></body></html>\n');
   writeFileSync(join(ws, 'fonts.pdf'), pdfNeedingData());
+  // A web page with a look of its own, whose highlighted paragraph will be copied in above it.
+  writeFileSync(join(ws, 'styled.html'), STYLED(''));
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
@@ -49,6 +52,27 @@ function prepare() {
   writeFileSync(join(work, 'elsewhere', 'Songs', 'hum.wav'), silence(2));
   spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=160x120:rate=10', '-c:v', 'libvpx', '-b:v', '100k', join(ws, 'media', 'clip.webm')], { stdio: 'ignore' });
 }
+// The page the "pages in theme" check uses; `copy` goes in above everything else.
+const PARA = 'A long paragraph, whose words are highlighted somewhere in the middle of it and nowhere near its edges.';
+function STYLED(copy) {
+  return '<!doctype html><html><head><style>body { background: rgb(255, 250, 240); color: rgb(200, 0, 0); } a { color: rgb(0, 128, 0); }</style></head>' +
+    `<body>${copy}<h1>A styled page</h1><p>Opening, with <a href="#x">a link</a>.</p><p id="orig">${PARA}</p><p>Closing.</p></body></html>\n`;
+}
+// The reader's own anchor functions (app.js, "anchors"), run here without a page: see test/anchors.mjs.
+function readerAnchors() {
+  const app = readFileSync(join(here, '../app.js'), 'utf8');
+  const ctx = { TextEncoder, NodeFilter: { FILTER_REJECT: 2, FILTER_ACCEPT: 1 } };
+  vm.createContext(ctx);
+  vm.runInContext(app.slice(app.indexOf('// ---- anchors: where in a document'), app.indexOf('\nfunction highlightAll(')) + '\n;globalThis.A = { anchorAt };', ctx);
+  const mapOf = (texts) => {
+    let flat = '';
+    const starts = [];
+    for (const t of texts) { const sq = t.replace(/\s+/g, ''); if (sq) { starts.push(flat.length); flat += sq; } }
+    return { flat, starts, at: [], blocks: null };
+  };
+  return { ...ctx.A, mapOf };
+}
+
 // A WAV file of `seconds` of silence: 8000 samples a second, 8 bits, one channel.
 function silence(seconds) {
   const n = 8000 * seconds, b = Buffer.alloc(44 + n, 128);
@@ -514,6 +538,41 @@ const checks = [
     await until(p, () => [...document.fonts].some((f) => f.family.includes('OpenDyslexic') && f.status === 'loaded'));
     check(t, before === 0 && fonts.length > 0, 'a reading typeface is fetched only once chosen, and is used');
     await p.selectOption('#fontToggle', 'serif');   // as it was, for the checks after
+  }],
+
+  ['pages in theme', async (t) => {
+    const p = await page(t);
+    const theme = (t) => p.evaluate((v) => { const s = document.getElementById('theme'); s.value = v; s.dispatchEvent(new Event('change')); }, t);
+    // A highlight made on the page, then a copy of its paragraph put in above everything: the anchor's neighbours keep
+    // it in the paragraph it was made in (its `nth` alone would now name the copy).
+    const A = readerAnchors(), blocks = ['A styled page', 'Opening, with a link.', PARA, 'Closing.'];
+    const quote = 'highlighted somewhere in the middle', map = A.mapOf(blocks), sq = quote.replace(/\s+/g, '');
+    const anchor = A.anchorAt(map, map.flat.indexOf(sq), sq.length);
+    await api('/api/notes', 'POST', { doc: 'styled.html', quote, anchor, text: 'In the original' });
+    writeFileSync(join(ws, 'styled.html'), STYLED(`<blockquote>${PARA}</blockquote>`));
+    await open(p, 'styled.html');
+    await theme('eva');
+    await until(p, () => document.querySelector('.body > iframe')?.contentDocument?.querySelector('mark[data-note]'));
+    const where = await p.evaluate(() => document.querySelector('.body > iframe').contentDocument.querySelector('mark[data-note]').closest('#orig, blockquote')?.nodeName);
+    check(t, !!anchor.prev && !!anchor.next && where === 'P', `a highlight stays in its paragraph when a copy of it is put in above (it is in ${where})`);
+    const look = () => p.evaluate(() => {
+      const d = document.querySelector('.body > iframe').contentDocument, cs = (s) => d.defaultView.getComputedStyle(d.querySelector(s));
+      const probe = document.createElement('span');
+      document.querySelector('.body > iframe').parentElement.append(probe);
+      probe.style.color = 'var(--paper)'; const paper = getComputedStyle(probe).color;
+      probe.style.color = 'var(--accent)'; const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return { bg: cs('body').backgroundColor, link: cs('a').color, mark: cs('mark').backgroundColor, paper, accent };
+    });
+    const own = await look();
+    check(t, own.bg === 'rgb(255, 250, 240)' && own.link === 'rgb(0, 128, 0)', `a web page keeps its own look by default (${own.bg})`);
+    await p.evaluate(() => document.getElementById('pagesToggle').click());
+    const themed = await look();
+    check(t, themed.bg === themed.paper && themed.link === themed.accent && themed.mark === own.mark, `"pages in theme": it takes the reader's paper and link colour, its highlights keep theirs (${themed.bg} / ${themed.paper})`);
+    await p.evaluate(() => document.getElementById('pagesToggle').click());
+    check(t, (await look()).bg === own.bg, 'and gives them back when it is switched off');
+    writeFileSync(join(ws, 'styled.html'), STYLED(''));
+    await theme('plain');
   }],
 
   ['content cannot act', async (t) => {

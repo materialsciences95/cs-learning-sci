@@ -1848,6 +1848,12 @@ static cJSON *clean_anchor(const cJSON *in) {
   cJSON_AddNumberToObject(a, "start", number("start"));
   cJSON_AddStringToObject(a, "before", words("before").c_str());
   cJSON_AddStringToObject(a, "after", words("after").c_str());
+  // The neighbouring blocks (the first hex digits of their hashes): what tells copies of one paragraph apart. Kept
+  // only when they are hex; an anchor from before them has none.
+  for (const char *key : {"prev", "next"}) {
+    const string h = str_of(in, key);
+    if (!h.empty() && h.size() <= 32 && std::all_of(h.begin(), h.end(), [](unsigned char c) { return std::isxdigit(c); })) cJSON_AddStringToObject(a, key, h.c_str());
+  }
   return a;
 }
 

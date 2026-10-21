@@ -1,5 +1,12 @@
 # Hub — to do
 
+## Copies of a paragraph, and web pages in the reader's theme (21 October 2026)
+
+- [x] A highlight's anchor also names the blocks either side (`prev`, `next`: the first 8 hex digits of their hashes), and a highlight is placed in the copy of its paragraph that stands between them; before, a copy of the paragraph put in above the highlighted one took the highlight (its `nth` then named the copy). The server keeps the two fields (`clean_anchor`; contract test). Anchors made before have none and are placed as before, except where the characters around the words reach into the paragraph before or after, which then decide. The same change as the document engine's `marginalia-engine/anchor` (klyle-11/annotation-engine), checked against its cases: `npm run test:anchors` (`:win`), which runs once the hub's engine package carries `anchor-vectors.json`; until then `node test/anchors.mjs <path to it>`. Browser check: "pages in theme"
+- [ ] A copy put in right beside the highlighted paragraph, or a whole passage copied with its neighbours, still cannot be told apart: nothing in the anchor differs. Left as it is
+- [x] "pages in theme" (reading settings, with "roomy text"): web pages (HTML files that are not a book's pages) take the reader's paper, ink, link colour and typefaces, as books do, but keep their own layout and sizes; pictures and highlights keep their colours. Off by default; the same style sheet as `applyTheme` in `marginalia-engine/html`. [ ] Per page: one page that looks wrong in the theme cannot be left out yet
+- [ ] When the hub moves to the engine package from its repository: use `marginalia-engine/anchor` and `/html` (`applyTheme`) in place of the reader's own copies, and its `engine.open({ url })` in place of `hub/js/engine-worker.js`
+
 ## Copies already uploaded, served where they are instead (21 October 2026)
 
 - [x] `npm run serve-copies` (`:win`): lists the folders copied into the workspace, finds each one's original (`--search`), checks every file of the copy against it, and with `--apply` moves the copy aside and serves the original under the same name. Tried on a scratch workspace on Linux (a good copy, an edited one, one with no original); not tried on macOS or Windows

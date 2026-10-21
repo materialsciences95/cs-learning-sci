@@ -216,7 +216,10 @@ setFont(store.get('font') || 'serif', !fresh.font);
 // reading it, and the same controls work on it as on everything else.
 // The page is in a frame, where the reader's own styles do not reach, so all
 // of it is worked out here and written into a style element in the page.
-// Other HTML pages are left looking as their author made them.
+// Other HTML pages are left looking as their author made them, unless "pages
+// in theme" is on (view.pages): they then take the reader's colours and
+// typeface too, but keep their own layout and sizes (the same style sheet as
+// applyTheme in marginalia-engine/html). Pictures and highlights keep theirs.
 const isBookPage = (path) => /\.epub\//i.test(path);
 // A page of a book, named anywhere but among the book's own pages, says whose it is after its name: "Contents" alone
 // could be any book's. The book goes by its title, else by its file's name.
@@ -233,6 +236,7 @@ const shownLabel = (item) => {
 };
 function dressBook(v) {
   if (!v?.dress || !v.body) return;
+  if (v.dress.dataset.page && !view.pages) { v.dress.textContent = ''; v.dress.ownerDocument.documentElement.style.removeProperty('color-scheme'); return; }
   const probe = el('span'), c = {};
   v.body.append(probe);
   for (const name of ['paper', 'ink', 'accent']) { probe.style.color = `var(--${name})`; c[name] = getComputedStyle(probe).color; }
@@ -241,6 +245,18 @@ function dressBook(v) {
   probe.remove();
   // A dark pane gets the browser's dark scrollbar too.
   const [r, g, b] = c.paper.match(/[\d.]+/g).map(Number), dark = r * 0.299 + g * 0.587 + b * 0.114 < 128;
+  if (v.dress.dataset.page) {
+    const media = 'img, picture, video, canvas, svg, svg *, iframe, object, embed, mark';
+    v.dress.ownerDocument.documentElement.style.setProperty('color-scheme', dark ? 'dark' : 'light');
+    v.dress.textContent = FACES +
+      `html { background: ${c.paper} !important; } body { background: ${c.paper} !important; color: ${c.ink} !important; font-family: ${face.body} !important; }` +
+      ` body *:not(${media}) { color: inherit !important; background-color: transparent !important; border-color: color-mix(in srgb, ${c.ink} 25%, transparent) !important; }` +
+      ` body :is(pre, code, kbd, samp) { background-color: color-mix(in srgb, ${c.ink} 7%, ${c.paper}) !important; } body pre code { background-color: transparent !important; }` +
+      ` body a:any-link, body a:any-link * { color: ${c.accent} !important; }` +
+      ' body :not(pre, code, kbd, samp, tt, pre *, code *) { font-family: inherit !important; }' +
+      ` body :is(h1, h2, h3, h4, h5, h6), body :is(h1, h2, h3, h4, h5, h6) * { font-family: ${face.head} !important; }`;
+    return;
+  }
   v.dress.textContent = FACES +
     `html { font-size: ${view.fs}px !important; background: ${c.paper} !important; color-scheme: ${dark ? 'dark' : 'light'}; }` +
     ` body { font-size: 1rem !important; background: ${c.paper} !important; color: ${c.ink} !important; font-family: ${face.body} !important;` +
@@ -266,7 +282,7 @@ function dressBook(v) {
 // The block being read in a book's page: the outermost block around `node`.
 const FOCUS_BLOCKS = 'p, li, h1, h2, h3, h4, h5, h6, pre, table, figure, dt, dd';
 function frameHere(v, node) {
-  if (!view.focus || !v.dress) return;
+  if (!view.focus || !v.dress || v.dress.dataset.page) return;   // a book's page only
   let top = null;
   for (let n = node; n && n.nodeType === 1 && n !== v.surface; n = n.parentElement) if (n.matches(FOCUS_BLOCKS)) top = n;
   if (!top || top === v.bookHere) return;
@@ -313,7 +329,7 @@ applyPaneThemes();
 // Reading aids: text size, roomier spacing, and a focus mode that fades
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
-const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, ...(store.get('view') || {}) };
+const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, ...(store.get('view') || {}) };
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
   document.documentElement.dataset.edges = view.soft ? 'soft' : 'square';
@@ -321,6 +337,7 @@ function applyView() {
   document.body.classList.toggle('roomy', view.roomy);
   document.body.classList.toggle('focus', view.focus);
   $('roomyToggle').setAttribute('aria-pressed', view.roomy);
+  $('pagesToggle').setAttribute('aria-pressed', view.pages);
   $('focusToggle').setAttribute('aria-pressed', view.focus);
   $('turnToggle').setAttribute('aria-pressed', view.scrollTurn);
   store.set('view', view);
@@ -331,6 +348,7 @@ function applyView() {
   pushLook();
 }
 $('roomyToggle').onclick = () => { view.roomy = !view.roomy; applyView(); };
+$('pagesToggle').onclick = () => { view.pages = !view.pages; applyView(); };
 $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
@@ -4301,7 +4319,13 @@ async function drawDoc(pane, hash, keepScroll) {
           ' body { overflow-wrap: anywhere; } img, video, svg, canvas, iframe { max-width: 100%; height: auto; }' +
           ' pre { max-width: 100%; overflow-x: auto; }';
         d.head.append(lock);
-        if (isBookPage(path)) {
+        if (!isBookPage(path)) {
+          // A web page: its own look, or the reader's colours and typeface ("pages in theme"; see dressBook).
+          v.dress = d.createElement('style');
+          v.dress.dataset.page = '1';
+          d.head.append(v.dress);
+          dressBook(v);
+        } else {
           v.dress = d.createElement('style');
           d.head.append(v.dress);
           dressBook(v);
@@ -6787,7 +6811,7 @@ function track(pane) {
   } else if (v.frame && v.surface) {
     // A framed page: positions are measured inside the frame's own window.
     const w = v.frame.contentWindow;
-    if (view.focus && v.dress) frameHere(v, v.surface.ownerDocument.elementFromPoint(w.innerWidth / 2, w.innerHeight * 0.35));   // a book's page: the block at the reading line
+    if (view.focus && v.dress && !v.dress.dataset.page) frameHere(v, v.surface.ownerDocument.elementFromPoint(w.innerWidth / 2, w.innerHeight * 0.35));   // a book's page: the block at the reading line
     top = 0;
     scrolled = w.scrollY;
     room = v.surface.ownerDocument.documentElement.scrollHeight - w.innerHeight;
@@ -8355,10 +8379,17 @@ function renderLatest() {
 //   start        how far into the block it begins, counted in characters
 //                that are not spaces
 //   before, after   the few characters on either side
+//   prev, next      the first 8 hex digits of the hashes of the blocks before
+//                   and after (left out at either end)
 //
-// Placing one: the block and offset if the words are still there; otherwise
-// every place the words occur, choosing the one whose surroundings fit best;
-// otherwise (a note from before anchors) the first place under its heading.
+// Placing one: the block and offset if the words are still there (where copies
+// of the paragraph have them, the one between the anchor's neighbours, then the
+// one whose surroundings fit best, then its nth: a copy added before it would
+// otherwise take the highlight); otherwise every place the words occur,
+// choosing the one whose surroundings fit best; otherwise (a note from before
+// anchors) the first place under its heading.
+// The same anchors as the document engine's marginalia-engine/anchor, which is
+// checked against the same cases (its anchor-vectors.json).
 // A highlight that cannot be placed is said to be lost, not dropped.
 // The server folds and hashes the same way (server-cpp/src/anchor.hpp).
 const BLOCK_TAGS = new Set('P LI H1 H2 H3 H4 H5 H6 PRE TD TH DT DD BLOCKQUOTE FIGCAPTION DIV SECTION ARTICLE MAIN ASIDE HEADER FOOTER NAV BODY DETAILS SUMMARY CAPTION ADDRESS FORM UL OL DL TABLE THEAD TBODY TR FIGURE'.split(' '));
@@ -8421,9 +8452,20 @@ function blocksOf(map) {
 }
 // The anchor of the words that begin at `start` in the map.
 function anchorAt(map, start, length) {
-  const block = blocksOf(map).filter((b) => b.start <= start).pop();
+  const blocks = blocksOf(map), block = blocks.filter((b) => b.start <= start).pop();
   if (!block?.hash) return null;
-  return { block: block.hash, nth: block.nth, start: start - block.start, before: map.flat.slice(Math.max(0, start - 24), start), after: map.flat.slice(start + length, start + length + 24) };
+  const anchor = { block: block.hash, nth: block.nth, start: start - block.start, before: map.flat.slice(Math.max(0, start - 24), start), after: map.flat.slice(start + length, start + length + 24) };
+  const { prev, next } = neighbours(blocks, blocks.indexOf(block));
+  if (prev) anchor.prev = prev;
+  if (next) anchor.next = next;
+  return anchor;
+}
+// The hashes (their first 8 hex digits) of the counted blocks either side of block k; '' at either end.
+function neighbours(blocks, k) {
+  let i = k - 1, j = k + 1;
+  while (i >= 0 && !blocks[i].hash) i--;
+  while (j < blocks.length && !blocks[j].hash) j++;
+  return { prev: blocks[i]?.hash.slice(0, 8) ?? '', next: blocks[j]?.hash.slice(0, 8) ?? '' };
 }
 // Where the text now selected is: { anchor, map, start, length } (the anchor to add to a note, and the place in the
 // page's map it was worked out from); null if it cannot be worked out.
@@ -8448,22 +8490,35 @@ function pendingSpot() {
 function placeOf(map, n, article) {
   const needle = n.quote.replace(/\s+/g, ''), a = n.anchor;
   if (!needle) return -1;
+  const blocks = blocksOf(map), before = a?.before || '', after = a?.after || '';
+  // How many of the characters around place i are those the highlight was made between.
+  const around = (i) => {
+    let s = 0, t = 0;
+    while (s < before.length && map.flat[i - 1 - s] === before[before.length - 1 - s]) s++;
+    while (t < after.length && map.flat[i + needle.length + t] === after[t]) t++;
+    return s + t;
+  };
+  // How many of the highlight's neighbouring blocks block k has.
+  const beside = (k) => { const { prev, next } = neighbours(blocks, k); return (a?.prev && a.prev === prev ? 1 : 0) + (a?.next && a.next === next ? 1 : 0); };
   if (a?.block) {
-    const block = blocksOf(map).find((b) => b.hash === a.block && b.nth === (a.nth || 0));
-    if (block && map.flat.startsWith(needle, block.start + (a.start || 0))) return block.start + (a.start || 0);
+    // Every block with its hash and its words at its offset (copies of one paragraph): neighbours outweigh any number
+    // of characters around, which outweigh the number.
+    let best = -1, most = -1;
+    blocks.forEach((b, k) => {
+      if (b.hash !== a.block || !map.flat.startsWith(needle, b.start + (a.start || 0))) return;
+      const score = beside(k) * 1000 + around(b.start + (a.start || 0)) * 2 + (b.nth === (a.nth || 0) ? 1 : 0);
+      if (score > most) { most = score; best = b.start + (a.start || 0); }
+    });
+    if (best >= 0) return best;
   }
   const hits = [];
   for (let i = map.flat.indexOf(needle); i >= 0 && hits.length < 200; i = map.flat.indexOf(needle, i + 1)) hits.push(i);
   if (hits.length < 2) return hits.length ? hits[0] : -1;
   if (a) {
     // The place whose surroundings are most like those the highlight was made in.
-    const before = a.before || '', after = a.after || '';
     const fit = (i) => {
-      let s = 0, t = 0;
-      while (s < before.length && map.flat[i - 1 - s] === before[before.length - 1 - s]) s++;
-      while (t < after.length && map.flat[i + needle.length + t] === after[t]) t++;
-      const block = blocksOf(map).filter((b) => b.start <= i).pop();
-      return s + t + (block?.hash === a.block ? 8 : 0);
+      const block = blocks.filter((b) => b.start <= i).pop();
+      return around(i) + (block?.hash === a.block ? 8 : 0) + (block ? beside(blocks.indexOf(block)) * 8 : 0);
     };
     let best = hits[0], most = fit(best);
     for (const i of hits.slice(1)) { const f = fit(i); if (f > most) { most = f; best = i; } }
