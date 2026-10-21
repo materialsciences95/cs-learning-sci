@@ -294,7 +294,7 @@ Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval
 ## note with bad id
 200 {"doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "", "status": "open", "text": "bad id and time", "ts": "<ts>", "type": ""}
 ## note bad
-400 {"error": "doc and text or quote required"}
+400 {"error": "doc and text, quote or media required"}
 ## highlight with anchor
 200 {"anchor": {"after": ".", "before": "Body", "block": "00ff00ff00ff00ff", "nth": 1, "start": 4}, "doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "one", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
 ## anchor not hex
@@ -379,6 +379,22 @@ Content-Type: application/json; charset=utf-8
 ## engine note gone
 200 {"ok": true}
 ## engine note 2 gone
+200 {"ok": true}
+## a moment of a video
+200 {"doc": "b/clip.mp4", "heading": "", "headingText": "12:34", "id": "<id>", "media": {"end": 790, "t": 754.2}, "quote": "", "status": "highlight", "text": "", "ts": "<ts>", "type": "question"}
+## a stretch that ends before it starts
+200 {"doc": "b/clip.mp4", "heading": "", "headingText": "", "id": "<id>", "media": {"t": 5}, "quote": "", "status": "open", "text": "no end", "ts": "<ts>", "type": ""}
+## a moment not usable
+400 {"error": "doc and text, quote or media required"}
+## a moment as text
+400 {"error": "doc and text, quote or media required"}
+## a moment kept on edit
+200 {"doc": "b/clip.mp4", "heading": "", "headingText": "12:34", "id": "<id>", "media": {"end": 790, "t": 754.2}, "quote": "", "status": "open", "text": "why here?", "ts": "<ts>", "type": "question"}
+## a moment moved
+200 {"doc": "b/clip.mp4", "heading": "", "headingText": "1:00", "id": "<id>", "media": {"t": 60}, "quote": "", "status": "open", "text": "why here?", "ts": "<ts>", "type": "question"}
+## timed note gone
+200 {"ok": true}
+## timed note 2 gone
 200 {"ok": true}
 ## blocks of markdown
 200 {"blocks": [{"hash": "41649cbdc94a899c", "len": 9, "nth": 0}, {"hash": "62bdc245150fdf6a", "len": 28, "nth": 0}, {"hash": "fec3316c9ad911ce", "len": 7, "nth": 0}, {"hash": "fec3316c9ad911ce", "len": 7, "nth": 1}, {"hash": "faa3398f4335d559", "len": 5, "nth": 0}, {"hash": "08ba8707b55f07d2", "len": 2, "nth": 0}, {"hash": "08ba8607b55f061f", "len": 2, "nth": 0}, {"hash": "08a27f07b54a6859", "len": 2, "nth": 0}, {"hash": "08a27c07b54a6340", "len": 2, "nth": 0}]}

@@ -51,6 +51,8 @@ A highlight made in the reader may also carry `"anchor": { "block", "nth", "star
 
 A highlight on a PDF's page carries `"mg": { "doc", "anchor" }` instead: the file's SHA-256 and the document engine's anchor (`marginalia-engine-integration/API.md`, "Anchor"). Its `headingText` is the page ("page 12") and its `heading` is empty. Leave `mg` exactly as it is: the engine finds the words by it.
 
+A note on a sound or video file carries `"media": { "t", "end" }` instead: the moment it is on, in seconds from the start (`end`, if there, makes it a stretch). Its `headingText` is that time ("12:34" or "12:34–13:10"), its `heading` and usually its `quote` are empty. Claude cannot watch or listen to the file: answer from the note's text, the file's name and folder, and any transcript or notes beside it, and say so where the moment itself would be needed.
+
 `status` is `highlight` for a highlight with no note (nothing to answer — but its type name, e.g. "Unclear" or "Question", says how the user read that passage and is useful context), `open` for a note awaiting a reply, `answered` once replied to. Type names and colours are in `hub.json` under `highlights`.
 
 ## When the user asks to assess / answer the notes

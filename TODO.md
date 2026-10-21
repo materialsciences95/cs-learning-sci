@@ -1,5 +1,13 @@
 # Hub — to do
 
+## Notes on a moment of a video or sound file (21 October 2026)
+
+- [x] Files the hub serves (`.mp4 .m4v .mov .webm .ogv`, `.mp3 .m4a .wav .ogg`): a note or mark carries `media: { t, end }` (`server-cpp/API.md`, notes); a timeline under a video and in the player shows them as pins and bands; "mark" / M, dragging along the timeline, "end at"; the note being passed named as it plays; a note's time plays from there. Browser check `moments` (a WAV made by the test; a video too where ffmpeg is installed)
+- [ ] Restart the hub to run the server's part: until then the server drops `media` from a note, so a mark is refused and a timed note is saved without its time
+- [ ] Try it on the iPhone: the timeline's pins and dragging on a touch screen (made larger for a finger, not tried on a real one), and in the lightbox
+- [ ] Media in a file of saved links (`https://…/clip.mp4`): it plays in the sandboxed gallery page, not in the reader, so the timeline would be drawn there and the times passed to and from the reader by `postMessage`, as `cardSize` is now. A note's `doc` would be the file of links and the media's address go with `media` (`media.src`, `https:` only)
+- [ ] Pages on YouTube, Vimeo, SoundCloud: the plan (21 October, to be confirmed) is to fetch the file to the hub (yt-dlp; saved-link files already carry `ytDlpUrls`), which makes it a file the hub serves, and otherwise to note the time by hand with a link that opens the page at it (`&t=754s`). Not embedding their players (the reader would contact the site, and the time can only be read from them by an undocumented protocol)
+
 ## One name, and an authority for it alone (19 October 2026)
 
 - [x] Every other device uses `https://learner-servr.local:4321`: the server announces the name on the home network (`sys::announce`, `platform.hpp`), so a device stays paired and keeps its installed reader when the computer's IP address changes. macOS: through Bonjour, tested with a throwaway name. Windows: `DnsServiceRegister`, written, not built or tried. Linux: prints how to name the machine so avahi announces it
@@ -33,7 +41,7 @@ Left at the end of 19 October:
 - [ ] Decide whether the starter material's line in the file list and the library, "cs-learning", is renamed (it names the starter lessons, not the reader)
 - [ ] EPUB noise: the list of what is on this device, search and the inbox treat a book as one thing; the rest of the reader's lists have not been gone through for chapter files or a book's pictures named one by one
 - [ ] Search: the server stops at 60 lines, found in folder order, and only those are put in order of what was read or changed lately; the server could search the newest files first (within a memory budget)
-- [ ] `make memory` (Linux) has not been run since the ESP32 profiles were removed
+- [x] `make memory` (Linux): run 21 October 2026, both profiles within their ceilings
 - [ ] Three compiler warnings from before (`-Wsign-conversion`, a `for (unsigned char c : string)` in `anchor.hpp`, `zip.hpp` and `hub.cpp`)
 - [ ] Housekeeping: `server-cpp/build/` holds about 180 MB of scratch from this day (test workspaces, Playwright's Chromium); two stashes of PlatformIO's settings files from the board; the local branch `learner-servr-local` (merged); the untracked `server-cpp/store` (the board's store program)
 

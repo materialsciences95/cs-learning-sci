@@ -1815,6 +1815,20 @@ static cJSON *clean_mg(const cJSON *in) {
   return mg;
 }
 
+// A note on a moment of a sound or video file: { t, end }, seconds from its start, to the millisecond. `end` makes it
+// a stretch of the file, and is kept only when it comes after `t`. Nothing else is kept. nullptr if it is not usable.
+static cJSON *clean_media(const cJSON *in) {
+  if (!cJSON_IsObject(in)) return nullptr;
+  const double most = 1e7;   // some four months: no recording is that long
+  const cJSON *t = cJSON_GetObjectItemCaseSensitive(in, "t"), *end = cJSON_GetObjectItemCaseSensitive(in, "end");
+  if (!cJSON_IsNumber(t) || !(t->valuedouble >= 0 && t->valuedouble < most)) return nullptr;
+  auto ms = [](double s) { return static_cast<double>(static_cast<long long>(s * 1000 + 0.5)) / 1000; };
+  cJSON *m = cJSON_CreateObject();
+  cJSON_AddNumberToObject(m, "t", ms(t->valuedouble));
+  if (cJSON_IsNumber(end) && end->valuedouble < most && ms(end->valuedouble) > ms(t->valuedouble)) cJSON_AddNumberToObject(m, "end", ms(end->valuedouble));
+  return m;
+}
+
 // ---- when a note was changed ------------------------------------------------------------------
 // The page stamps each change to a note with a hybrid logical clock: 16 digits of milliseconds, 4 of a counter, and a
 // name for the device ("0001760000000000-0002-k3x9a1"). The device takes the later of its own clock and the latest
@@ -2882,9 +2896,10 @@ static http::Response answer(http::Request &req) {
     string raw;
     if (int bad = json_body(req, raw)) return body_error(bad);
     Json body(cJSON_Parse(raw.c_str()));
-    // A highlight is a note with a quote and no text yet.
+    // A highlight is a note with a quote and no text yet; on a sound or video file, a moment of it (`media`) and no text.
     string doc = str_of(body.p, "doc"), text = str_of(body.p, "text"), quote = str_of(body.p, "quote");
-    if (doc.empty() || (text.empty() && quote.empty())) return http::error(400, "doc and text or quote required");
+    Json media(clean_media(cJSON_GetObjectItemCaseSensitive(body.p, "media")));
+    if (doc.empty() || (text.empty() && quote.empty() && !media.p)) return http::error(400, "doc and text, quote or media required");
     // A reply answers another note: its id, in the same characters a note's own id may have.
     const string reply_to = str_of(body.p, "replyTo");
     const bool reply_ok = reply_to.size() >= 1 && reply_to.size() <= 40 && std::all_of(reply_to.begin(), reply_to.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; });
@@ -2911,6 +2926,7 @@ static http::Response answer(http::Request &req) {
     cJSON_AddStringToObject(note, "type", str_of(body.p, "type").c_str());
     if (cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(body.p, "anchor"))) cJSON_AddItemToObject(note, "anchor", a);
     if (cJSON *mg = clean_mg(cJSON_GetObjectItemCaseSensitive(body.p, "mg"))) cJSON_AddItemToObject(note, "mg", mg);
+    if (media.p) { cJSON_AddItemToObject(note, "media", media.p); media.p = nullptr; }
     cJSON_AddStringToObject(note, "text", text.c_str());
     if (reply_ok) cJSON_AddStringToObject(note, "replyTo", reply_to.c_str());
     cJSON_AddStringToObject(note, "ts", ts_ok ? own_ts.c_str() : now_iso().c_str());
@@ -2962,8 +2978,11 @@ static http::Response answer(http::Request &req) {
     if (has_str(body.p, "type") && newer("type")) set_str(note, "type", str_of(body.p, "type"));
     cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(body.p, "anchor"));
     cJSON *mg = clean_mg(cJSON_GetObjectItemCaseSensitive(body.p, "mg"));
-    const bool place = a || mg || has_str(body.p, "quote") || has_str(body.p, "heading") || has_str(body.p, "headingText");
+    Json media(clean_media(cJSON_GetObjectItemCaseSensitive(body.p, "media")));
+    const bool place = a || mg || media.p || has_str(body.p, "quote") || has_str(body.p, "heading") || has_str(body.p, "headingText");
     if (place && newer("place")) {
+      // A moment of a sound or video file is replaced only by another: a new quote leaves it as it is.
+      if (media.p) { cJSON_DeleteItemFromObjectCaseSensitive(note, "media"); cJSON_AddItemToObject(note, "media", media.p); media.p = nullptr; }
       for (const char *key : {"quote", "heading", "headingText"}) if (has_str(body.p, key)) set_str(note, key, str_of(body.p, key));
       // A new quote comes with its own anchor, or with none: the old one is for the old quote.
       if (a || has_str(body.p, "quote")) cJSON_DeleteItemFromObjectCaseSensitive(note, "anchor");
