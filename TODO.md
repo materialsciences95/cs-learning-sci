@@ -145,12 +145,21 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 
 ## The document engine (started 8 October 2026, branch `marginalia-engine`)
 
-`marginalia-engine-integration/` holds the engine's three packages and its guides. Only the npm package (WebAssembly) is used: the C library and the Python wheel are for Linux on x86-64, and the hub also has to run on Windows, macOS and a Raspberry Pi.
+`marginalia-engine-integration/` holds the engine's three packages and its guides, version 0.1.0 (its `README.md`). Only the npm package (WebAssembly) is used: the C library and the Python wheel are for Linux on x86-64, and the hub also has to run on Windows, macOS and a Raspberry Pi.
+
+The engine's source moved on 21 October 2026 from `grounds-cc` (branch `claude/marginalia`) to its own private repository, `klyle-11/annotation-engine`, with its history; its npm package is private and never published. Changes to the engine are made there. Moving the hub onto it, in order:
+
+- [ ] The engine's release workflow: a tag `vX.Y.Z` builds the package and pushes it under that tag (the engine's `TODO.md`); 0.2.0 the first
+- [ ] `hub/package.json`: `"marginalia-engine": "github:klyle-11/annotation-engine#semver:^0.2.0"` in place of the `.tgz`; `start.mjs` installs again when the lockfile changes; read access to the repository on each machine that installs (the Raspberry Pi: a read-only token)
+- [ ] Serve the engine under a path that names its version (`/vendor/marginalia/<version>/`), from its `manifest.json`, in place of `ENGINE_FILES` (`hub.cpp`), `ENGINE` (`sw.js`) and the Makefile's copy, so the service worker never pairs one version's worker with another's WebAssembly; a line in `REVIEW.md` (what is served changes)
+- [ ] `engine.open({ url })` in place of `hub/js/engine-worker.js`; `marginalia-engine/anchor` and `/html` (and `applyTheme`) in place of the reader's own copies, with `hub/test/anchors.mjs` running on the package's cases; `server-cpp/test` checking `anchor.hpp` against them too
+- [ ] CI for the hub (build, contract test, links, browser suite), so a pull request that moves the engine to a new version is checked before it is merged
+- [ ] Then remove `marginalia-engine-integration/`
 
 - [x] The npm package installed in `hub/`, served by `hubd` under `/vendor/marginalia/`, kept by the service worker
 - [x] PDFs: words on a page can be selected (double-press a word, drag the handles), highlighted with a type, written about, found again after a reload, pressed to open; "night" recolours paper and ink and leaves pictures alone
 - [x] A highlight on a PDF is a note with the engine's anchor in `mg`; the server stores it (contract test) and the outbox carries it like any note
-- [ ] Decide whether `marginalia-engine-integration/` (13 MB of archives) is committed. `hub/package.json` points at the `.tgz` in it, so a fresh clone needs that one file for `npm install`
+- [x] Decide whether `marginalia-engine-integration/` (13 MB of archives) is committed: it is, until the hub installs the engine from its repository (above); then it goes
 - [x] Books drawn from the engine (9 October 2026, review third pass): with the server in reach, a page of a book is drawn from `engine.chapter` into its frame (no scripts, forms or frames; HTML entities resolved; the book's style sheets and pictures from the engine), and the book is read by the reader's own engine worker (`hub/js/engine-worker.js`) a piece at a time by range requests: a chapter in the middle of a 6.3 MB book took 4 requests and 197 KB. The file's SHA-256 comes from the server (`/api/sha256`). Highlights are placed by the engine's anchor first; older book highlights are given one the first time their page is opened. The server's page list stays, so pages, covers, "keep", places and find are unchanged. [ ] Offline, and on another hub, a page is still the server's (named entities still cut such a page short: review, 42); keeping a book as one file would let the engine draw it offline too. [ ] Search and contents from the engine
 - [x] A book with no page to resume at opens at the start of its front matter (from the engine's `frontMatter`), not at its contents (9 October 2026)
 - [x] "space on this device…" in the settings: every kept copy with its size, largest first, removed from the device (not the server) on a second press. A book is one item. Sizes are read without decrypting protected copies. Checked in headless Chromium. [ ] Not tried on an iPhone
@@ -161,7 +170,7 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 - [x] A PDF that is not kept on the device is read by the engine in pieces, by the same worker as books, with the file's SHA-256 from `/api/sha256` (review, 48). [ ] On another hub it is still fetched whole
 - [x] PDF.js is opened afresh past 64 MB of a file, so a long PDF read slowly no longer ends up held whole (review, 47: at most 65 MB held of a 97 MB PDF, where it was all of it); the PDF's small picture is drawn from the document already open (9 October 2026)
 - [x] PDF.js has its character maps and standard typefaces (`/vendor/pdfjs/`, kept by the service worker): Chinese, Japanese and Korean PDFs, and Symbol and ZapfDingbats, are drawn right (review, 49)
-- [x] Each drawn PDF page carries its text for screen readers (review, 50). [ ] The engine misses some of it (Symbol text, predefined character maps): for `grounds-cc`
+- [x] Each drawn PDF page carries its text for screen readers (review, 50). [ ] The engine misses some of it (Symbol text, predefined character maps): for the engine's repository (`annotation-engine`; `grounds-cc` when this was written)
 - [ ] Notes that follow a renamed file by its hash (`mg.doc`)
 - [ ] A real phone (iPhone, Android), Firefox and Safari: checked in headless Chromium only
 - [ ] The native library in a desktop app, if text is ever wanted on the server's side (find across PDFs)

@@ -33,7 +33,7 @@ what is being read.
 | --- | --- | --- | --- | --- |
 | A web app (React, Vue, Svelte, plain JS…) | npm `marginalia-engine` | `npm install ./marginalia-engine-<v>.tgz` | `const engine = new Engine(); const summary = await engine.open(file)` | UTF-16 (JS string indices) |
 | A Node service or script | npm `marginalia-engine/node` | same tarball | `const doc = openFile(path)` (sync) | UTF-16 |
-| Rust | crate `marginalia` | `marginalia = { git = "https://github.com/klyle-11/grounds-cc", branch = "claude/marginalia" }` (or a `path`) | `Session::open_source(Arc::new(FileSource::open(path)?), Limits::default(), None, None)?` | chars |
+| Rust | crate `marginalia` | `marginalia = { git = "https://github.com/klyle-11/annotation-engine" }` (or a `path`) | `Session::open_source(Arc::new(FileSource::open(path)?), Limits::default(), None, None)?` | chars |
 | C, C++, Swift, Kotlin/JNI, C#, Go | C SDK `marginalia-sdk-<v>-<target>.tar.gz` | unpack; `pkg-config --cflags --libs marginalia` with `PKG_CONFIG_PATH=<sdk>/lib/pkgconfig` | `mg_open_path(path, NULL, utf16, &err)` | chars, or UTF-16 with `utf16 = true` |
 | Python | wheel `marginalia_engine-<v>-py3-none-<platform>.whl` | `pip install <wheel>` | `Document.open(path)` | chars (Python `str` indices) |
 | Shell, batch jobs | `bin/marginalia` in the C SDK | – | `marginalia search book.pdf "query"` | chars |
@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
 }
 ```
 
-**Rust** (`Cargo.toml`: `marginalia = { git = "…", branch = "claude/marginalia" }`):
+**Rust** (`Cargo.toml`: `marginalia = { git = "https://github.com/klyle-11/annotation-engine" }`):
 
 ```rust
 use std::sync::Arc;

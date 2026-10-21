@@ -14,8 +14,16 @@ A self-directed CS learning environment. The user works in small steps, irregula
   - `discrete-math/sources/` — do not edit.
   - A folder at its top may be a link to a folder elsewhere on the user's computer, served where it is rather than copied (`npm run folders` lists them; `server-cpp/API.md`, "Folders served where they are"). Those are the user's own files: never write into them, and never move or delete what such a link leads to. A response or a note about one goes in `data/` as for anything else.
 - Run with `cd hub && npm start` (or `./start.sh`), then http://localhost:4321. Both run `server-cpp/hubd`; there is no Node server any more.
-- `marginalia-engine-integration/` — the document engine's packages and guides. The reader uses the npm one (`hub/node_modules/marginalia-engine`, served under `/vendor/marginalia/`) for selecting and highlighting on PDF pages; `INTEGRATION-FOR-AGENTS.md` there has the rules for working with it.
+- `marginalia-engine-integration/` — the document engine's packages and guides, version 0.1.0, as installed. The reader uses the npm one (`hub/node_modules/marginalia-engine`, served under `/vendor/marginalia/`) for selecting and highlighting on PDF pages; `INTEGRATION-FOR-AGENTS.md` there has the rules for working with it. The engine's source is the private repository `klyle-11/annotation-engine` (until 21 October 2026, the `claude/marginalia` branch of `grounds-cc`): change the engine there, not here. Its README in that folder says what is newer there and how the hub is to install it from the repository (`TODO.md`, "The document engine").
 - `REVIEW.md` — findings and their state; `TODO.md` — the plan; `CERTIFICATES.md` — the hub's certificate authority; `server-cpp/API.md` — the contract between page and server. Keep these in step with the code when it changes.
+
+## Docs on every commit
+
+Several agents work on this repository and on the ones beside it, and each knows only what the docs tell it. So every commit brings the docs it touches up to date in the same commit, not later: what changed, why, what was checked (and what was not, e.g. Windows), and what is left. Another agent should be able to pick up from the docs alone, without reading the history.
+
+- Here: `TODO.md` (a dated section for the work, `[x]` done and `[ ]` left), `REVIEW.md` (findings and fixes; any change to what is served or who may connect), `server-cpp/API.md` (the contract), `hub/README.md` (scripts and what the browser suite checks), `CERTIFICATES.md`, `WINDOWS.md`, and this file when a convention or a data shape changes.
+- The document engine: `marginalia-engine-integration/README.md` here, and the engine's own repository (`klyle-11/annotation-engine`: its `README.md`, `TODO.md`, `docs/`) when the engine or the way the hub uses it changes. A change made in both (the anchors are one) is written up in both.
+- Other repositories that use the same code (OSL, `klyle-11/osl-social-library-pwa`, branch `workshop`: `docs/marginalia-engine-decisions.md`) get a line when something they depend on changes.
 
 ## Working on the hub's code
 
@@ -48,7 +56,7 @@ Each entry in `notes/notes.json`:
   "text": "what the user wrote, empty for a bare highlight", "ts": "ISO time", "status": "open" }
 ```
 
-A highlight made in the reader may also carry `"anchor": { "block", "nth", "start", "before", "after" }`: where in the document its `quote` is (see `server-cpp/src/anchor.hpp`). Leave it as it is; a note written here (a terminal question) has none. One made on a PDF or on a page of a book may carry `"mg": { "doc", "anchor" }` as well: the file's SHA-256 and the document engine's own anchor. Leave that as it is too.
+A highlight made in the reader may also carry `"anchor": { "block", "nth", "start", "before", "after", "prev", "next" }`: where in the document its `quote` is (see `server-cpp/src/anchor.hpp`; `prev` and `next`, the neighbouring blocks, are on anchors made since 21 October 2026 and absent from older ones). Leave it as it is; a note written here (a terminal question) has none. One made on a PDF or on a page of a book may carry `"mg": { "doc", "anchor" }` as well: the file's SHA-256 and the document engine's own anchor. Leave that as it is too.
 
 A highlight on a PDF's page carries `"mg": { "doc", "anchor" }` instead: the file's SHA-256 and the document engine's anchor (`marginalia-engine-integration/API.md`, "Anchor"). Its `headingText` is the page ("page 12") and its `heading` is empty. Leave `mg` exactly as it is: the engine finds the words by it.
 

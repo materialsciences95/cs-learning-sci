@@ -87,9 +87,9 @@ Rust needs no package:
 
 ```toml
 [dependencies]
-marginalia = { git = "https://github.com/klyle-11/grounds-cc", branch = "claude/marginalia" }
+marginalia = { git = "https://github.com/klyle-11/annotation-engine" }   # was grounds-cc, branch claude/marginalia, until 21 October 2026
 # or, with a checkout next to your project:
-# marginalia = { path = "../grounds-cc/crates/marginalia" }
+# marginalia = { path = "../annotation-engine/crates/marginalia" }
 # OCR in native builds: features = ["ocrs"]
 ```
 
