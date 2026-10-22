@@ -43,7 +43,7 @@ for (const v of V.place) {
 // The reader uses the engine's, from the version its manifest names, and keeps none of its own.
 const app = readFileSync(path.join(here, '../app.js'), 'utf8');
 check('app.js loads the engine from its version', /fetch\('\/vendor\/marginalia\/manifest\.json'\)/.test(app) && app.includes("await import(MG + 'html.js')"));
-for (const own of ['function fold(', 'function hash64(', 'function textMap(', 'function blocksOf(', 'function anchorAt(', 'function placeOf(', 'function mark(article', 'const BLOCK_TAGS'])
+for (const own of ['function fold(', 'function hash64(', 'function textMap(', 'function blocksOf(', 'function anchorAt(', 'function placeOf(', 'function mark(article', 'const BLOCK_TAGS', 'function annotationsOf(', 'function firstWords(', "el('div', 'fl-bar')"])
   check(`app.js has no ${own}…`, !app.includes(own));
 check('no engine worker of the reader\'s own', !existsSync(path.join(here, '../js/engine-worker.js')));
 

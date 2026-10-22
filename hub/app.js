@@ -15,6 +15,9 @@ const MG = await fetch('/vendor/marginalia/manifest.json')
     throw e;
   });
 const { clear, domMap, highlight, locate, pointAnchor, themeCss } = await import(MG + 'html.js');
+// Its flyout too, the panel over a selection or a highlight (showFlyout, below), with its style sheet.
+const { Flyout, threadOn } = await import(MG + 'flyout.js');
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: MG + 'flyout.css' }));
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -7798,80 +7801,34 @@ async function createNote(text) {
 }
 
 // ---- highlights -------------------------------------------------------------------
-// The flyout: one swatch per highlight type. On a fresh selection a swatch
-// highlights it; on an existing highlight it changes the type.
+// The flyout (the document engine's: marginalia-engine/flyout): one swatch per highlight type. On a fresh selection a
+// swatch highlights it; on an existing highlight it changes the type.
 let touchTimer;
 // `below`: on touch screens the system's own selection menu sits above the text.
 // On a highlight with something written on it, what is written comes first: a line to write one more, then each
 // annotation by its first words (a reply under what it answers, marked ↳), which pressed is edited in the note box.
 // That is the way to them without going to the notes, on a phone above all. The colours and remove are under them.
+// The engine draws it and says what was pressed; what each press does is the reader's. Its look is the reader's theme,
+// through the engine's --mg-flyout-* variables (index.html).
+let flyHl = null;   // the highlight the flyout was shown over, if any
+const fly = new Flyout({ element: $('flyout'), actions: {
+  type: (id) => pickType(id),
+  // On a fresh selection, "note" highlights it first; the highlight is then the one being annotated: the box says so.
+  note: async () => { if (!flyHl) await highlightSelection(curType().id); input.focus(); },
+  newAnnotation: () => input.focus(),
+  edit: (id) => editNote(id),
+  remove: async (id) => { await noteOp({ kind: 'del', id }); activeHl = null; renderContext(); loadNotes(); },
+} });
 function showFlyout(rect, below) {
-  const f = $('flyout'), hl = hlNote(), bar = el('div', 'fl-bar');
-  const cur = hl ? typeOf(hl.type).id : curType().id;
-  const said = hl ? annotationsOf(hl) : [];
-  f.innerHTML = '';
-  f.classList.toggle('list', !!said.length);
-  if (said.length) {
-    const rows = el('div', 'fl-list'), more = el('button', 'fl-new', '+ new annotation');
-    more.type = 'button';
-    more.title = 'Write another note on this passage';
-    more.onclick = () => { hideFlyout(); input.focus(); };   // the highlight is the one being annotated: the box says so
-    rows.append(more);
-    for (const n of said) {
-      const b = el('button', n.replyTo ? 'reply' : '', firstWords(n.text));
-      b.type = 'button';
-      b.title = 'Edit: ' + clip(n.text, 200);
-      b.onclick = () => editNote(n.id);
-      rows.append(b);
-    }
-    f.append(rows);
-  }
-  for (const t of types()) {
-    const b = el('button', 'sw' + (t.id === cur ? ' cur' : ''));
-    b.style.background = t.color;
-    b.title = t.name;
-    b.onclick = () => pickType(t.id);
-    bar.append(b);
-  }
-  if (!said.length) {
-    const note = el('button', '', 'note');
-    note.title = 'Write a note on this';
-    note.onclick = async () => { if (!hl) await highlightSelection(curType().id); hideFlyout(); input.focus(); };
-    bar.append(note);
-  }
-  if (hl) {
-    const rm = el('button', '', hl.text ? 'delete' : 'remove');
-    rm.onclick = async () => { await noteOp({ kind: 'del', id: hl.id }); activeHl = null; hideFlyout(); renderContext(); loadNotes(); };
-    bar.append(rm);
-  }
-  f.append(bar);
-  f.hidden = false;
-  const w = f.offsetWidth;
-  f.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - w / 2, innerWidth - w - 8)) + 'px';
-  const h = f.offsetHeight, under = rect.bottom + 14;
-  if (below && under + h < innerHeight - 8) f.style.top = under + 'px';
-  else f.style.top = (rect.top > h + 14 ? rect.top - h - 8 : rect.bottom + 8) + 'px';
+  const hl = flyHl = hlNote();
+  fly.show(rect, {
+    types: types(),
+    current: hl ? typeOf(hl.type).id : curType().id,
+    highlight: hl ? { id: hl.id, written: !!hl.text } : null,
+    annotations: hl ? threadOn(notes, hl, byTime).map((n) => ({ id: n.id, text: n.text, reply: !!n.replyTo })) : [],
+  }, { below });
 }
-function hideFlyout() { $('flyout').hidden = true; }
-// What is written on the words a highlight marks: on it, on every other note pinned to the same words in the same
-// document, and in the replies to those (however deep), oldest first.
-function annotationsOf(hl) {
-  const words = (q) => (q || '').replace(/\s+/g, ' ').trim(), q = words(hl.quote), ids = new Set();
-  for (const n of notes) if (n.doc === hl.doc && n.quote && words(n.quote) === q) ids.add(n.id);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const n of notes) if (n.doc === hl.doc && n.replyTo && ids.has(n.replyTo) && !ids.has(n.id)) { ids.add(n.id); grew = true; }
-  }
-  return notes.filter((n) => ids.has(n.id) && (n.text || '').trim()).sort(byTime);
-}
-// The first few words of what was written, enough to tell one annotation from another.
-function firstWords(text, most = 28) {
-  const words = clip(text, 400).split(' ');
-  let out = '';
-  for (const w of words) { if (out && (out + ' ' + w).length > most) return out + '…'; out = out ? out + ' ' + w : w; }
-  return out.length > most ? out.slice(0, most) + '…' : out;
-}
-$('flyout').addEventListener('mousedown', (e) => e.preventDefault()); // keep the selection
+function hideFlyout() { fly.hide(); }
 
 async function highlightSelection(typeId) {
   if (!pendingQuote && !pendingTime) return;

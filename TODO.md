@@ -1,5 +1,12 @@
 # Hub — to do
 
+## The flyout is the engine's too (22 October 2026)
+
+- [x] The panel over a selection or a highlight (swatches, "note", what is written on the passage, remove or delete) is the engine's `marginalia-engine/flyout` since its 0.3.0 (made there from this reader's `showFlyout`). The reader keeps only what each button does (`actions`: `pickType`, `highlightSelection` then the note box, `editNote`, the delete) and its look: `#flyout` sets the engine's `--mg-flyout-*` variables from the reader's theme (`index.html`); the engine's `flyout.css` has the rest, and its larger sizes for a finger come from `(pointer: coarse)` where the reader used its phone layout. `showFlyout`/`hideFlyout` stay as the reader's names for it; `annotationsOf` and `firstWords` are gone (the engine's `threadOn` picks what is written on a passage). `hub/package.json` asks for `^0.3.0`; `sw.js` keeps `flyout.js` and `flyout.css` with the page (it cannot start without them); the swatches' class is `mg-fl-sw`, left out of the reader's pressed and hover button styles like `.sw`
+- [x] Checked: the browser suite, 21 of 21 (its flyout steps on the engine's class names; `moments` now waits for the note to reach the file, not only the page: it failed once when the machine was loaded); `test/anchors.mjs` (130, now also: no flyout of the reader's own); `make test` (engine files 53: the flyout's two files served from the manifest, nothing else); screenshots of the flyout over a highlight with a note and a reply, before and after, on a desktop and a phone: the same to the pixel's eye, same size and contents
+- [ ] Next on the same line, in the engine: the note box (writing, editing, replying to a note on a highlight; the engine's `TODO.md`, ninth pass)
+
+
 ## No engine code left here: the server's C++ anchors come from the engine too (22 October 2026)
 
 - [x] `server-cpp/src/anchor.hpp` (the text anchors in C++, for `/api/blocks`, books and link files) moved to the engine's repository, which ships it as `dist/marginalia-anchor.hpp` from 0.2.1 and checks it against its own cases. The server includes it from the installed package: `Makefile`, `ENGINE ?= ../hub/node_modules/marginalia-engine/dist`, on the include path; without it `make` stops and says to run `npm install` in `hub/`. So the server's build needs the engine installed first, as the page always did: `start.mjs` now installs before every build (`npm start`, `build`, `test`, `test-own`, `cert`), and CI did already. `hub/package.json` asks for `^0.2.1`
