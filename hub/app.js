@@ -1858,14 +1858,17 @@ function partlyKept() {
 let partlyOpen = false;   // the list under "partly on this device", open or not: the box is redrawn often
 // One line over the note box that always says, in the same words, whether everything is saved: on the server; waiting
 // on this device to be sent (and since when the server has been out of reach); being sent; or refused.
+// Whether every note and highlight has reached the server: in the settings, on the connection's line ("saved", "3 to
+// send", "2 not saved"), not over the note box, which is for writing. What needs doing about it (a change refused or
+// not saved) also shows in the line over the file list. Held here: renderNet empties the box it is in, and puts it back.
+const savedEl = $('saved');
 function paintSaved() {
-  const s = $('saved');
-  if (!s) return;
+  const s = savedEl;
   const waiting = outbox.length, since = net.lostAt ? new Date(net.lostAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
   s.textContent = refused.length ? `${refused.length} not saved` : flushing && waiting && net.online ? 'saving…' : waiting ? `${waiting} to send` : net.online ? 'saved' : 'all sent';
   if (!net.online) s.textContent += ' · offline' + (since ? ' since ' + since : '');
   s.className = refused.length ? 'say' : waiting || !net.online ? 'wait' : '';
-  s.title = refused.length ? 'The server refused some changes: the settings, under Connection, say which'
+  s.title = refused.length ? 'The server refused some changes: they are listed below'
     : waiting ? `${waiting} change${waiting > 1 ? 's are' : ' is'} kept on this device and will be sent when the server answers`
     : net.online ? 'Every note and highlight is saved on the server' : 'Nothing is waiting: every change was sent before the server went out of reach';
 }
@@ -1874,7 +1877,7 @@ function renderNet() {
   const box = $('net');
   if (!box) return;
   box.textContent = '';
-  box.append(el('span', 'dot'), el('b', '', net.online ? 'Connected to the server' : 'Server not reachable'));
+  box.append(el('span', 'dot'), el('b', '', net.online ? 'Connected to the server' : 'Server not reachable'), savedEl);
   if (!net.online) box.append(el('div', 'sub', 'Working from the copies on this device. New notes and files are held here and sent when it is back.'));
   if (outbox.length) box.append(el('div', 'sub', `${outbox.length} change${outbox.length > 1 ? 's' : ''} waiting to be sent`));
   if (stuck) box.append(el('div', 'say', stuck));

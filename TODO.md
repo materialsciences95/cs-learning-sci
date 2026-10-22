@@ -1,7 +1,8 @@
 # Hub — to do
 
-## No banner for being offline (22 October 2026)
+## No banner for being offline; the saved line in the settings (22 October 2026)
 
+- [x] The note box's line saying whether everything is saved ("saved", "3 to send", "all sent · offline since 7:30") is no longer in the note box's row, where it crowded the writing (most on a phone): it is in the settings, under Connection, on its first line ("● Connected to the server · saved"). Same element (`#saved`) and words, so the browser checks that read it pass as they were (27 of 27). A change refused or not saved still shows in the line over the file list
 - [x] "Server not reachable" no longer shows in the line above the file list, which with search to get around hung over the top of the page, in the way: the reader is used without the server as much as with it. That line still shows a change refused or not saved, and a full storage
 - [x] The dot in a phone's top bar (and in the settings) is yellow while the server is out of reach, not red; green while it answers. Checked with the server stopped and started under an open reader, both ways around, computer and phone: the line gone, the dot yellow at once and green again within the probe's few seconds; the browser suite passes
 - [ ] On a computer wider than 760px no top bar has the dot (the ● beside the sidebar's title is the front page's keep mark, not the connection); the settings say it

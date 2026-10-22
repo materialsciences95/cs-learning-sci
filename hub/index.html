@@ -457,6 +457,12 @@
   body.offline #net .dot, body.offline #mobileBar .dot { background: #e2a400; }
   body.offline #net { border-color: #e2a400; }
   #net .sub { color: var(--muted); }
+  /* whether every note and highlight has reached the server, on the connection's line (see paintSaved) */
+  #net #saved { margin-left: 4px; color: var(--muted); white-space: nowrap; }
+  #net #saved::before { content: '· '; }
+  #net #saved:empty { display: none; }
+  #net #saved.wait { color: var(--accent); }
+  #net #saved.say { color: var(--accent); font-weight: 600; }
   #net button { border: 0; padding: 0; color: var(--accent); font-size: 12.5px; text-decoration: underline; }
   #net .say { color: #c0392b; }
   /* what is only partly on this device: a line that opens to the list */
@@ -997,11 +1003,6 @@
   #grip::before { content: ''; display: block; width: 40px; height: 4px; margin: 6px auto; border-radius: 2px; background: var(--rule); }
   #grip:hover::before, #grip:focus-visible::before { background: var(--muted); }
   #ctxRow { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-  /* whether everything is saved: quiet when it is, in the accent while something waits */
-  #saved { flex: none; font: 11.5px var(--head); color: var(--muted); white-space: nowrap; }
-  #saved:empty { display: none; }
-  #saved.wait { color: var(--accent); }
-  #saved.say { color: var(--accent); font-weight: 600; }
   /* Before "In:": puts the bars over the page away (the tabs, a phone's top bar), and brings them back. The note box stays, so the button does. */
   #bare { flex: none; width: 26px; height: 26px; padding: 4px; border: 0; color: var(--muted); }
   #bare svg { display: block; width: 100%; height: 100%; }
@@ -1038,9 +1039,9 @@
   #composer.idle { padding-top: 6px; padding-bottom: 6px; }
   #composer.idle .inner { display: flex; align-items: center; gap: 6px; }
   #composer.idle #ctxRow { display: contents; }
-  #composer.idle :is(#grip, #context, #send), #composer.idle #saved:not(.wait):not(.say) { display: none; }
+  #composer.idle :is(#grip, #context, #send) { display: none; }
   #composer.idle #input { order: 1; flex: 1; min-width: 0; height: 36px !important; padding-top: 7px; padding-bottom: 7px; border-radius: 18px; }
-  #composer.idle :is(#favBtn, #saved) { order: 2; }
+  #composer.idle #favBtn { order: 2; }
   #input { display: block; width: 100%; height: 56px; resize: none; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 14px; background: var(--field); font: 16px/1.4 var(--body); }
 
   /* A PDF page's text for a screen reader: there for it, out of sight, and not in the way of selecting on the page. */
@@ -1057,7 +1058,6 @@
     .tab .tabWhere:not(:empty) { display: inline; color: var(--muted); font-size: 12px; }
     .tab.paged span { max-width: 90px; }
     #mobileBar #mTools { flex: none; padding: 8px; }
-    #saved:not(.wait):not(.say) { display: none; }   /* on a phone the note box's line says it only while something waits */
     #mTools svg { display: block; width: 18px; height: 18px; }
     #mTools[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
     .viewer.pdfv:not(.tools) > .viewbar, .viewer.pdfv .pdfwhere { display: none; }
@@ -1297,7 +1297,7 @@
       <div class="label">Text</div>
       <div id="sideTools"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option></select><button id="themeOne" title="One theme for the whole reader. Release it to give the left and right panes themes of their own.">one theme</button><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div>
       <div class="label">Connection</div>
-      <div id="net" role="status" aria-live="polite"></div>
+      <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>
       <div class="label">This device</div>
       <div id="privacy" role="status"></div>
       <div class="label">Hubs</div>
@@ -1325,7 +1325,7 @@
     <form id="composer">
       <div class="inner">
         <button type="button" id="grip" aria-label="Make the note box taller or shorter" title="Drag up to make the note box taller, or press to switch between small and tall"></button>
-        <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><span id="saved" aria-live="polite"></span><button type="submit" id="send" title="Save the note">Save note</button></div>
+        <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><button type="submit" id="send" title="Save the note">Save note</button></div>
         <textarea id="input" placeholder="Select words, then write a note or a question…  (Ctrl+Enter or ⌘+Enter to save; // to link to a note, highlight, file or media)"></textarea>
       </div>
     </form>
