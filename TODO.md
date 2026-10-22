@@ -1,5 +1,20 @@
 # Hub — to do
 
+## Settings at the top of the search (22 October 2026)
+
+- [x] With "search to get around", settings are a gear on the search's first line, between its box and the × (the reader's own gear), not a button in the row at its foot, which on a phone was below everything found. They open first under the box, in sight without scrolling; the gear shows they are open (`aria-expanded`, the accent colour). The gear over the page while the bars are away (`bareGear`) opens them in the same place
+- [x] Checked: the browser check "search to get around" now presses the gear to get back to the list, and on a phone checks that the gear is on the first line, that the settings open at the top in sight, and that the foot has no settings button; looked at on a phone (390 px) and a computer (1280 px)
+- [ ] Not checked: Safari and the iPhone itself, Firefox, Windows, macOS
+
+## A selection kept through a redraw (22 October 2026; `REVIEW.md`, 55)
+
+- [x] Words selected in the first seconds after the start were let go (and their flyout hidden) when the reader finished looking through the workspace's books (`learnBookFronts`), as by a lock changed on another device or a tab of the other pane closed: `chrome()` let go of what the note box was on at every call. It now does so only when the pane or its document changes. Since today a note must go on something, a note written on the lost words was refused, which is how CI's "workspaces" check met it (one cause of it; not proved the only one)
+- [x] Browser check "a selection outlasts a redraw" (fails on the old code 5 of 5, passes with the fix). The suite now says the line a check stopped at and what it waited for, and keeps each failure's whole message in `failures.txt` in its scratch copy (CI keeps that copy when a run fails)
+- [x] "panels close": its click on the left edge to bring the sidebar back now and then landed on the sidebar, which peeks out over the edge as the pointer reaches it; the check now hovers the edge and presses the sidebar's "Keep the sidebar open"
+- [ ] The edge's "click to keep open" almost never reaches the edge with a mouse (the sidebar covers it first): for the user to decide (`REVIEW.md`, 55)
+- [ ] Still failing now and then, older than this: "a page on an iPhone" (3 of 6 runs here), "moments" (2 of 18), "workspaces" (once in 13 with the fix, on a 15 s wait); the next failure's `failures.txt` should say why
+- [ ] Not checked: Safari, Firefox, the iPhone, Windows, macOS
+
 ## The panels' × on a computer (22 October 2026; `REVIEW.md`, 54)
 
 - [x] The × on the sidebar and on the notes showed on a computer and did nothing: the phone drawers' own close, whose hiding (`.dClose`) lost to `.ic`'s `display`. On a computer now the sidebar's × tucks the sidebar away, and the notes have their own × in the corner of their first line (`notesX`, in `renderNotes`), which closes the notes alone, also with a document open on the right; the phone drawer's is hidden there by its id
@@ -82,7 +97,7 @@ Every step of "The document engine" (below) is done: the engine's release 0.2.0 
 - [ ] Split `app.js` into modules along its section markers (files, panes, rendering, media, PDFs, books, front page, notes and highlights, anchors, settings), and move the CSS into a file, which would let the security policy drop `style-src 'unsafe-inline'`
 - [ ] On a phone: fold the top bar and tabs away while scrolling down, back on scrolling up (needs the bars laid over the page, so nothing jumps); try on the iPhone
 - [ ] Decide: should the notes column float over the page's edge rather than take a column when a document has no notes?
-- [x] "Search to get around" (a setting, per device): no file list; a search opened by the tab bar's magnifier, `/`, Cmd/Ctrl+K or a phone's Search, showing where you were, what was opened lately and the tags (#fav first) before anything is typed; browse, notes, settings, expand, adding files and the music in it. A browser check covers it on a computer and a phone
+- [x] "Search to get around" (a setting, per device): no file list; a search opened by the tab bar's magnifier, `/`, Cmd/Ctrl+K or a phone's Search, showing where you were, what was opened lately and the tags (#fav first) before anything is typed; browse, notes, expand, adding files and the music in it, and settings by the gear on its first line (22 October 2026). A browser check covers it on a computer and a phone
 - [x] The groups in the search, as the file list has them (marks that wrap; pressing one lists what is in it). The box opens empty each time; the document the reader starts on no longer closes a search opened meanwhile
 - Decided (21 October 2026): no links from outside the reader, no endpoint for the browser extension, no `?add=` address. Anything that lets another page or program write into the hub is a new way in; kept simple
 - [ ] Live with it on the iPhone and the Mac; then keep one way. If search stays, the list's code (renderTree, the short list, pins, the sticky folder lines) can go

@@ -927,6 +927,7 @@
   #seek #findWrap { flex: 1; margin: 0; }
   #seek #find { width: 100%; font-size: 16px; padding: 8px 34px 8px 12px; }
   #seek .seekX { flex: none; width: 30px; height: 30px; border: 0; color: var(--muted); font-size: 18px; }
+  #seek .seekGear { width: 30px; height: 30px; padding: 6px; }
   #seek .seekBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
   #seek #found { max-height: none; margin: 0; padding: 0; border: 0; background: none; font-size: 14px; }
   #seekNow .sub, #seek #found .sub { color: var(--muted); font-size: 12px; margin: 12px 0 2px; }
@@ -936,7 +937,7 @@
   #seekNow .tag small { color: var(--muted); }
   #seekNow .sect.group .kids { padding: 2px 0 0; }   /* what is in the group pressed, under the marks */
   #seekNow .group-foot { padding: 0 4px; }
-  #seek #settings { max-height: none; margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--rule); }
+  #seek #settings { max-height: none; margin: 4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }   /* first under the search's box: its gear opens them */
   #seek #mini { margin: 10px 0 0; padding: 6px 8px; border: 1px solid var(--rule); }
   #seek #pickBar { padding: 6px 0; }
   .seekFoot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
@@ -949,6 +950,7 @@
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     #seek, #seek.full { position: fixed; z-index: 30; inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
     #seek .seekX { width: 40px; height: 40px; font-size: 22px; }
+    #seek .seekGear { width: 40px; height: 40px; padding: 9px; }
     #seek :is(.seekNotesB, .seekFullB), body.seek .tabs > .seekB { display: none; }   /* the top bar has Notes and Search; the search is the whole screen already */
     .seekFoot > button { padding: 6px 12px; font-size: 14px; }
     #seekNotices { top: 50px; }

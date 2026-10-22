@@ -11,7 +11,7 @@
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -259,7 +259,7 @@ const checks = [
     await p.keyboard.press('Escape');
     await p.keyboard.press('Escape');
     check(t, await p.evaluate(() => document.getElementById('seek').hidden), 'Ctrl+K opens it; Escape empties the box, then closes it');
-    await p.evaluate(() => { document.querySelector('.tabs .seekB').click(); document.querySelector('.seekFoot button[title^="Text"]').click(); document.getElementById('navToggle').click(); });
+    await p.evaluate(() => { document.querySelector('.tabs .seekB').click(); document.getElementById('seekGear').click(); document.getElementById('navToggle').click(); });
     check(t, await p.evaluate(() => !document.body.classList.contains('seek') && !!document.querySelector('#side #findWrap') && !!document.querySelector('#tree #treeTools')), 'switched back, the list and its box return');
     const q = await page(t, PHONE);
     await open(q, 'c-lessons-project/README.md');
@@ -274,6 +274,17 @@ const checks = [
     await q.click('#found .hit[data-path$="4-relations.md"]');
     await until(q, (n) => document.querySelectorAll('.pane.active .tab').length > n, tabs);
     check(t, true, "on a phone, the tab bar's + opens the search, and what is chosen opens in a tab of its own");
+    // Settings: the gear on the search's first line, open at the top of what is under it, in sight without scrolling.
+    await q.click('.pane.active .tabs .newTab');
+    await until(q, () => !document.getElementById('seek').hidden);
+    await q.tap('#seekGear');
+    await until(q, () => !document.getElementById('settings').hidden);
+    const gear = await q.evaluate(() => {
+      const box = (s) => document.querySelector(s).getBoundingClientRect(), head = box('#seek .seekHead'), body = box('#seek .seekBody'), set = box('#settings');
+      return { inHead: box('#seekGear').top >= head.top && box('#seekGear').bottom <= head.bottom + 1, seen: set.top >= body.top - 1 && set.top < body.bottom,
+        expanded: document.getElementById('seekGear').getAttribute('aria-expanded'), foot: [...document.querySelectorAll('.seekFoot button')].some((b) => /settings/i.test(b.textContent)) };
+    });
+    check(t, gear.inHead && gear.seen && gear.expanded === 'true' && !gear.foot, `on a phone, settings are the gear on the search's first line, and open in sight at the top (${JSON.stringify(gear)})`);
   }],
 
   ['notes', async (t) => {
@@ -325,6 +336,26 @@ const checks = [
     check(t, kept?.quote === picked && /^[0-9a-f]{16}$/.test(kept?.anchor?.block || '') && kept.anchor.start >= 0, `a note on selected words carries their text anchor (${JSON.stringify(kept?.anchor)})`);
     const shown = await until(p, (id) => document.querySelector(`#panes article mark[data-note="${id}"]`)?.textContent, kept?.id).then((h) => h.jsonValue()).catch(() => '');
     check(t, shown.replace(/\s+/g, ' ').trim() === picked, `and the words are drawn as a highlight (${JSON.stringify(shown)})`);
+  }],
+
+  // Words selected are the note box's until the reader moves to another document or pane: a redraw of the page's
+  // surroundings (here the quiet look through the workspace's books, five seconds after the page starts, which draws
+  // the file list and tabs again) leaves them as they are.
+  ['a selection outlasts a redraw', async (t) => {
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    const on = await selectWords(p, 4);
+    await until(p, () => Object.keys(localStorage).some((k) => k.startsWith('bookFronts:')), null, 15000);
+    await p.waitForTimeout(300);
+    check(t, (await p.textContent('#context')).includes(on), 'words selected before the books were looked through are still the note box\'s');
+    const text = 'Written after a redraw ' + Date.now();
+    await write(p, text);
+    await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
+    check(t, notesOnDisk().find((n) => n.text === text)?.quote === on, 'and the note is saved on them');
+    const again = await selectWords(p, 5);
+    await p.evaluate(() => document.querySelector('#tree .file[data-path="linked-list.md"]').click());
+    await until(p, () => location.search.includes('linked-list.md'));
+    check(t, !(await p.textContent('#context')).includes(again), 'opening another document lets them go');
   }],
 
   ['outbox', async (t) => {
@@ -610,7 +641,12 @@ const checks = [
     await p.click('#notesToggle');
     await p.click('#sideClose');
     check(t, await has(p, 'side-closed'), "the sidebar's × tucks it away");
-    await p.click('#sideEdge');
+    // Back as a person brings it: the edge, hovered, slides the sidebar out over itself (so a click on the edge would
+    // land on the sidebar whenever that came first), and the sidebar's own button keeps it.
+    await p.hover('#sideEdge');
+    await until(p, () => document.body.classList.contains('side-peek'));
+    await p.click('#sideToggle');
+    await until(p, () => !document.body.classList.contains('side-closed'));
     // A document open on the right, over the notes: their × is on them, under it, and leaves it there.
     await p.fill('#find', 'challenge_phase');
     await p.click('#found .hit[data-path]', { modifiers: ['Control'] });
@@ -754,7 +790,13 @@ try {
   for (const [name, fn] of run) {
     const t = { contexts: [], errors: [], done: [], failed: false };
     const started = Date.now();
-    try { await fn(t); } catch (e) { t.failed = true; t.done.push('FAIL  ' + (e.message || e).split('\n')[0]); }
+    try { await fn(t); } catch (e) {
+      // Where in this file it stopped, and what Playwright was waiting for: a timeout alone does not say which step.
+      const said = String(e.message || e).split('\n'), at = [...String(e.stack || '').matchAll(/browser\.mjs:(\d+)/g)].map((m) => m[1]).join(' < '), on = said.find((l) => /waiting for /.test(l))?.replace(/\x1b\[[0-9;]*m/g, '').trim().replace(/^- /, '');
+      t.failed = true;
+      t.done.push('FAIL  ' + said[0] + (at ? ` (line ${at}${on ? ', ' + on : ''})` : ''));
+      appendFileSync(join(work, 'failures.txt'), `${name}\n${e.stack || e}\n\n`);   // the whole of it, call log and all (kept by CI with the scratch copy)
+    }
     if (t.errors.length) { t.failed = true; t.done.push('FAIL  page errors: ' + t.errors.join(' | ')); }
     for (const c of t.contexts) await c.close().catch(() => {});
     console.log(`${t.failed ? 'FAIL' : 'pass'}  ${name} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
