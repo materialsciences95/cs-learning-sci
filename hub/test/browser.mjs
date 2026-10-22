@@ -477,9 +477,11 @@ const checks = [
     await bar.click({ position: { x: box.width * 0.25, y: box.height / 2 } });
     await p.keyboard.press('m');
     await until(p, () => !document.getElementById('flyout').hidden && /At .*5/.test(document.getElementById('context').textContent));
-    await p.locator('#flyout .sw').first().click();
+    await p.locator('#flyout .mg-fl-sw').first().click();
     await until(p, () => document.querySelectorAll('.player .tl-pin').length === 1);
+    // The pin is drawn before the server has written the note: wait for the file, not just the page.
     let mark = onDisk()[0];
+    for (let i = 0; i < 40 && !mark; i++) { await p.waitForTimeout(100); mark = onDisk()[0]; }
     check(t, mark && Math.abs(mark.media.t - 5) < 0.3 && mark.status === 'highlight' && mark.headingText === '0:05', `a press on the timeline and M mark that moment (${JSON.stringify(mark?.media)})`);
     await write(p, 'Why so quiet here?');
     await until(p, (id) => /Why so quiet/.test(document.querySelector(`#notes .note[data-id="${id}"]`)?.textContent || ''), mark.id);
@@ -503,7 +505,7 @@ const checks = [
     await vbar.click({ position: { x: vbox.width * 0.5, y: vbox.height / 2 } });
     await p.keyboard.press('m');
     await until(p, () => !document.getElementById('flyout').hidden);
-    await p.locator('#flyout .sw').first().click();
+    await p.locator('#flyout .mg-fl-sw').first().click();
     await until(p, () => document.querySelectorAll('.viewer .tl-pin').length === 1);
     const v = notesOnDisk().find((n) => n.doc === 'media/clip.webm');
     check(t, v && Math.abs(v.media.t - 3) < 0.3, `and a video's, under it (${JSON.stringify(v?.media)})`);
@@ -552,9 +554,9 @@ const checks = [
     await until(p, () => document.querySelector('.md mark[data-note]'));
     await p.tap('.md mark[data-note]');
     await until(p, () => !document.getElementById('flyout').hidden);
-    const lines = await p.evaluate(() => [...document.querySelectorAll('#flyout .fl-list button')].map((b) => b.textContent));
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#flyout .mg-fl-list button')].map((b) => b.textContent));
     check(t, lines[0] === '+ new annotation' && lines.length === 3, `tapping a highlight with annotations offers a new one, then each by its first words (${lines.join(' | ')})`);
-    await p.tap('#flyout .fl-list button:nth-child(2)');
+    await p.tap('#flyout .mg-fl-list button:nth-child(2)');
     check(t, await p.evaluate(() => document.getElementById('input').value === 'Which part is the trick here?'), 'tapping one edits it in the note box');
     await p.evaluate(() => { document.getElementById('input').value = ''; document.querySelector('#context button').click(); });
     await p.tap('#mNotes');
@@ -633,7 +635,7 @@ const checks = [
     check(t, true, 'and brings the highlight flyout');
     await p.evaluate(() => document.getElementById('flyout').hidden = true);
     await p.frameLocator(frame).locator('#orig mark[data-note]').first().tap();
-    await until(p, () => !document.getElementById('flyout').hidden && document.querySelectorAll('#flyout .fl-list button').length > 0);
+    await until(p, () => !document.getElementById('flyout').hidden && document.querySelectorAll('#flyout .mg-fl-list button').length > 0);
     check(t, true, 'pressing a highlight in the page offers its notes');
     await open(p, 'attack.html');
     await until(p, (f) => document.querySelector(f)?.contentDocument?.querySelector('h1'), frame);
