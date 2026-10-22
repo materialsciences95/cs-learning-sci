@@ -2443,15 +2443,20 @@ async function discardPending(path) {
 $('addBtn').onclick = () => $('fileInput').click();
 $('fileInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
 const sideEl = $('side');
-sideEl.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); sideEl.classList.add('drop'); } });
-sideEl.addEventListener('dragleave', () => sideEl.classList.remove('drop'));
-sideEl.addEventListener('drop', async (e) => {
-  if (!e.dataTransfer?.files.length) return;
-  e.preventDefault();
-  sideEl.classList.remove('drop');
-  const loose = [...e.dataTransfer.files], inFolders = await droppedFolders(e.dataTransfer);   // read at once: what was dropped cannot be asked about later
-  if (inFolders?.length) offerUpload(inFolders); else if (!inFolders) addFiles(loose);
-});
+// Files and folders are dropped on the sidebar; with search to get around, which has none, on the search (which a drag
+// of files over the reader opens: see the search's own section).
+function dropTarget(box) {
+  box.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); box.classList.add('drop'); } });
+  box.addEventListener('dragleave', () => box.classList.remove('drop'));
+  box.addEventListener('drop', async (e) => {
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    box.classList.remove('drop');
+    const loose = [...e.dataTransfer.files], inFolders = await droppedFolders(e.dataTransfer);   // read at once: what was dropped cannot be asked about later
+    if (inFolders?.length) offerUpload(inFolders); else if (!inFolders) addFiles(loose);
+  });
+}
+dropTarget(sideEl);
 
 // ---- file browser -----------------------------------------------------------
 let serverDocs = [];
@@ -3768,8 +3773,11 @@ function applySeek() {
   }
   drawNow();
 }
+// While a group is being made (see startPick), its bar (what is picked, the name, save) is in the search while that is
+// open, and over the page while it is closed: the things to pick are on the page too, and pressing there closes it.
 function openSeek() {
   if (!seekOn()) return;
+  seekNow.before($('pickBar'));
   seekEl.hidden = false;
   document.body.classList.add('seeking');
   drawNow();
@@ -3788,6 +3796,7 @@ function closeSeek() {
   document.body.classList.remove('seeking', 'm-add');
   adding = false;   // the tab bar's + asked for a tab of its own; closed without a choice, that is dropped
   if (seekEl.contains(document.activeElement)) document.activeElement.blur();
+  if (seekOn() && !$('pickBar').hidden) seekNotices.append($('pickBar'));   // see openSeek
 }
 // What the search shows before anything is typed.
 function drawNow() {
@@ -3827,16 +3836,22 @@ seekEl.addEventListener('keydown', (e) => {
   e.stopPropagation();
   if (!$('settings').hidden) { setSettingsOpen(false); findBox.focus(); } else closeSeek();
 }, true);
+// "/" and Cmd/Ctrl+K: the search; with the file list, the list's find box (the same box), the sidebar sliding out for
+// it while it has the cursor if it is tucked away (see setSideOpen), the drawer coming out on a phone.
 document.addEventListener('keydown', (e) => {
-  if (!seekOn() || gateOpen()) return;
-  if (e.key === 'Escape' && !seekEl.hidden && !seekEl.contains(e.target)) return closeSeek();   // in it, see just above
+  if (gateOpen()) return;
+  if (seekOn() && e.key === 'Escape' && !seekEl.hidden && !seekEl.contains(e.target)) return closeSeek();   // in it, see just above
   const typing = e.target.closest?.('input, textarea, select, [contenteditable]');
   if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey)) {
     e.preventDefault();
-    if (seekEl.hidden) openSeek(); else findBox.focus();
+    if (!seekOn()) { if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); findBox.focus(); findBox.select(); }
+    else if (seekEl.hidden) openSeek(); else findBox.focus();
   }
 });
 document.addEventListener('pointerdown', (e) => { if (!seekEl.hidden && !e.target.closest('#seek, .seekB, #bareSeek, #mFiles, #flyout, #gate, #problems')) closeSeek(); });
+// Files dragged over the reader: the search opens to take them, as the sidebar would (see dropTarget).
+dropTarget(seekEl);
+document.addEventListener('dragenter', (e) => { if (seekOn() && seekEl.hidden && e.dataTransfer?.types.includes('Files')) openSeek(); });
 // While the tabs are put away, the magnifier is among the small things over the page's top left corner (see bareBar).
 const bareSeek = el('button', 'ic');
 bareSeek.id = 'bareSeek';
@@ -3908,6 +3923,21 @@ function upFrom(path) {
     if (!folder) return null;
     folder = folderOf(folder);
   }
+}
+// Up one folder, from anything open: to the page of the folder it is in (from a folder's own page, the folder above),
+// pressed again the one above, and so on to the front page. In the tab bar beside back, in either way of getting
+// around, and in a phone's lightbox, which puts the tabs away. A document also has the whole way up over its title,
+// as a folder's page has (addCrumbs).
+const UP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V6M6 11l6-6 6 6"/></svg>';
+function upButton(pane, path, cls) {
+  const b = el('button', cls), to = upFrom(path);
+  b.type = 'button';
+  b.innerHTML = UP_ICON;
+  b.title = to ? `Up to ${docOf(to)?.title || to}` : 'Up';
+  b.setAttribute('aria-label', b.title);
+  b.disabled = !to;
+  b.onclick = () => { if (!to) return; setImmersive(false); openDoc(to, { pane }); };
+  return b;
 }
 // Where back goes: the last place that still exists and is not where the
 // reader is now. Only looks: right after a jump the section being read is not
@@ -4121,12 +4151,13 @@ function renderTabs(pane) {
   more.title = 'The latest opened (also: hold back down)';
   more.setAttribute('aria-label', 'The latest opened');
   more.onclick = () => (recentEl.hidden ? showRecent(pane, more) : hideRecent());
+  const up = upButton(pane, p.active, 'upB keep');
   const find = el('button', 'seekB keep');
   find.innerHTML = SEEK_ICON;
   find.title = 'Search: files, words in them, notes, #tags (/ or Cmd/Ctrl+K)';
   find.setAttribute('aria-label', 'Search');
   find.onclick = () => { state.active = pane; openSeek(); };   // what is chosen opens in this pane
-  bar.append(find, back, more);
+  bar.append(find, back, more, up);
   for (const path of p.tabs) {
     const d = docOf(path);
     const tab = el('div', 'tab' + (path === p.active ? ' active' : ''));
@@ -4582,6 +4613,7 @@ async function drawDoc(pane, hash, keepScroll) {
   hideAnswers(article);
   labelTables(article);
   if (docOf(path)?.front) { appendSearches(article); appendTags(article); }
+  else if (!isFront(path)) addCrumbs(article, pane, path, path, true);   // a front page has its own, after what it lists
   // Under a front page: for the workspace's own, everything in it by kind; for a folder's, what the folder is (see folderBody).
   if (isFront(path)) {
     if (folderOf(path)) { folderBody(article, pane, folderOf(path), frontTile(folderOf(path))); addCrumbs(article, pane, folderOf(path), path); }
@@ -5217,7 +5249,11 @@ function lightboxSync() {
 }
 // Close leaves the pictures altogether: back past the ones stepped through, to the page they were opened from.
 function lightboxBtns(pane) {
-  const filesB = el('button', 'lbOnly', 'files'), notesB = el('button', 'lbOnly', 'notes'), x = el('button', 'lbOnly x', '×');
+  const filesB = el('button', 'lbOnly lbFiles'), notesB = el('button', 'lbOnly', 'notes'), x = el('button', 'lbOnly x', '×');
+  // The file list, or with no list the search (see drawer): a sign, not a word, so the bar keeps to one line with up in it.
+  if (seekOn()) filesB.innerHTML = SEEK_ICON; else filesB.textContent = '☰';
+  filesB.title = seekOn() ? 'Search' : 'Files and outline';
+  filesB.setAttribute('aria-label', filesB.title);
   filesB.onclick = () => drawer('side');   // the bar at the top, with its buttons, is put away while a picture fills the screen
   notesB.onclick = () => drawer('right');
   x.title = 'Close';
@@ -5225,10 +5261,10 @@ function lightboxBtns(pane) {
   x.onclick = () => {
     setImmersive(false);
     const t = trail[pane] || [];
-    while (t.length && (isImage(t[t.length - 1]) || isVideo(t[t.length - 1]))) t.pop();
+    while (t.length && (isImage(t[t.length - 1].path) || isVideo(t[t.length - 1].path))) t.pop();   // places, not paths: see paneSpot
     if (backTo(pane)) goBack(pane); else closeTab(pane, state.panes[pane].active);
   };
-  return [filesB, notesB, x];
+  return [filesB, notesB, x, upButton(pane, state.panes[pane].active, 'lbOnly upL')];   // up: beside the way out (see the style sheet)
 }
 // One of the hub's own files, by itself: what "open in new tab" opens on a picture's, a video's or a PDF's bar, and a
 // link in a document to a file the reader does not show. In a browser that is a new tab, and the browser's own way
@@ -5265,6 +5301,40 @@ function openOut(url, name, e) {
   box.append(bar, frame);
   document.body.append(box);
   back.focus();
+}
+// A swipe across a picture, or across the space around a video, steps to the one before or after, as the arrows do: a
+// quick, mostly sideways move of 50px or more (as for the drawers), or a trackpad's two-finger swipe sideways. Not while
+// the picture is at its own size or pinched larger (a drag then moves over it), nor from a phone's edges (its drawers
+// come in from there), nor along a video's controls at its foot. A trackpad's swipe glides on after the fingers lift:
+// the glide is let go by before the next swipe counts, though the stage it lands on is a new one (`glide` outlives it).
+const glide = { sum: 0, done: false, quiet: 0 };
+function swipeSteps(wrap, stage, step) {
+  const loose = () => stage.classList.contains('fit') && !stage.classList.contains('pinched');
+  let s = null;
+  wrap.addEventListener('touchstart', (e) => {
+    s = null;
+    const t = e.touches[0];
+    if (e.touches.length !== 1 || !loose() || e.target.closest('button') || (phone.matches && (t.clientX < 24 || t.clientX > innerWidth - 24))) return;
+    if (e.target.tagName === 'VIDEO' && t.clientY > e.target.getBoundingClientRect().bottom - 64) return;
+    s = { x: t.clientX, y: t.clientY, at: Date.now() };
+  }, { passive: true });
+  wrap.addEventListener('touchend', (e) => {
+    const from = s, t = e.changedTouches[0];
+    s = null;
+    if (!from || !t || e.touches.length) return;
+    const dx = t.clientX - from.x, dy = t.clientY - from.y;
+    if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - from.at > 800) return;
+    step(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  wrap.addEventListener('wheel', (e) => {
+    if (!loose() || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();   // the browser's own back and forward are not what a swipe over a picture means here
+    clearTimeout(glide.quiet);
+    glide.quiet = setTimeout(() => { glide.sum = 0; glide.done = false; }, 200);
+    if (glide.done) return;
+    glide.sum += e.deltaX * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerWidth : 1);   // pixels, lines or pages
+    if (Math.abs(glide.sum) > 60) { glide.done = true; step(glide.sum > 0 ? 1 : -1); }
+  }, { passive: false });
 }
 function showMedia(pane, path) {
   const v = views[pane], url = rawUrl(path);
@@ -5347,6 +5417,7 @@ function showMedia(pane, path) {
   if (at >= 0 && around.length > 1) {
     const go = (i) => around[i] && openDoc(around[i].path, { pane });
     box.step = (dir) => go(at + dir);   // for the arrow keys
+    swipeSteps(wrap, stage, box.step);
     bar.firstChild.after(el('small', '', `${at + 1} of ${around.length}`));
     for (const [dir, sign, label] of [[-1, '‹', 'Previous in this folder (←)'], [1, '›', 'Next in this folder (→)']]) {
       const b = el('button', 'step ' + (dir < 0 ? 'prev' : 'next'), sign);
@@ -6527,18 +6598,22 @@ function addLibrary(article, pane) {
   for (const [label, list] of groups) box.append(el('h5', '', label), folderCards(pane, list.map((path) => ({ path, unit: unitOf(path) }))));
   article.append(box);
 }
-// Over the title of a folder's page: the pages above it, from the front page down, each one press away.
-function addCrumbs(article, pane, folder, path) {
+// Over the title of a folder's page: the pages above it, from the front page down, each one press away. Over a
+// document's (`folder` is then the document itself): the same, down to the folder it is in. `quiet`: the names are
+// drawn by the style sheet (from data-name), so the document's text is what it was: the engine reads every word in
+// the article into the map highlights are anchored by, and `nav` is one of its blocks.
+function addCrumbs(article, pane, folder, path, quiet = false) {
   const steps = [];
   for (let f = folderOf(folder); f; f = folderOf(f)) { const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
   if (config.front && config.front !== path && docOf(config.front)) steps.unshift({ page: config.front, name: config.title || 'Front page' });
   if (!steps.length) return;
-  const nav = el('nav', 'crumbs');
+  const nav = el('nav', 'crumbs' + (quiet ? ' quiet' : ''));
   nav.setAttribute('aria-label', 'Where this is');
   for (const step of steps) {
-    const b = el('button', '', step.name);
+    const b = el('button', '', quiet ? null : step.name);
+    if (quiet) { b.dataset.name = step.name; b.setAttribute('aria-label', step.name); }
     b.onclick = (e) => { e.stopPropagation(); openDoc(step.page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }); };
-    nav.append(b, el('span', '', '›'));
+    nav.append(b, el('span', '', quiet ? null : '›'));
   }
   article.prepend(nav);
 }
@@ -7384,7 +7459,7 @@ function chooseRef(kind) {
   document.body.classList.add('reffing');
   if (kind === 'note') { if (!state.notesOpen) setNotesOpen(true); }
   else if (seekOn()) openSeek();
-  else { if (!state.sideOpen) setSideOpen(true); $('find').focus(); }
+  else { if (!state.sideOpen) setSideOpen(true); if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); $('find').focus(); }   // on a phone the box is in a drawer
   paintRefs();
 }
 function endRefs() {
@@ -7577,10 +7652,14 @@ function togglePick(item) {
   if (at >= 0) pick.items.splice(at, 1); else pick.items.push(item);
   paintPicks();
 }
+// The bar is where the list is, or in the search: brought into sight however the group was begun (the player's queue
+// begins one from its own page, with the list put away, or the search closed).
 function startPick(items = []) {
   pick.on = true;
   pick.items = [...items];
   pickBar.hidden = false;
+  if (seekOn()) { if (seekEl.hidden) seekNotices.append(pickBar); }   // over the page (see openSeek)
+  else { if (!state.sideOpen) { setSideOpen(true); save(); } if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); }
   pickName.value = '';
   paintHints();
   document.body.classList.add('picking');
@@ -7782,9 +7861,12 @@ async function openRef(target, side) {
   await openDoc(path, { side, hash: id ? undefined : hash || undefined });
   if (id) showNote(id);
 }
-// A folder (in a group, or referred to in a note): its front page if it has one; otherwise it is opened in the file list and brought into view.
+// A folder (in a group, or referred to in a note): its front page if it has one; otherwise it is opened in the file
+// list and brought into view, where the list is in sight. With no list (search to get around), or on a phone, where
+// the list is a drawer that is put away, the page every folder has (see applyLocks).
 async function openFolder(folder, side) {
   if (docOf(frontOf(folder))) return openDoc(frontOf(folder), { side });
+  if ((seekOn() || phone.matches) && pageOf(folder)) return openDoc(pageOf(folder), { side });
   const parts = folder.split('/'), starter = (config.starter || []).map((s) => s.replace(/\/$/, '')).includes(parts[0]);
   state.opened = [...new Set([...state.opened, starter ? ':starter' : ':cat:' + catOf(parts[0]), ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))])];
   save();

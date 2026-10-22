@@ -375,6 +375,10 @@
   .tabs > button.back:disabled { color: var(--rule); cursor: default; }
   /* Beside back: the list of the latest opened. */
   .tabs > button.recentB { position: static; margin-left: 0; padding: 0 7px; border-right: 1px solid var(--rule); font-size: 11px; }
+  /* And up, to the folder of what is open (see upButton). */
+  .tabs > button.upB { position: static; margin-left: 0; padding: 0 9px; border-right: 1px solid var(--rule); color: var(--ink); }
+  .tabs > button.upB svg { display: block; width: 15px; height: 15px; }
+  .tabs > button.upB:disabled { color: var(--rule); cursor: default; }
   /* on a phone only: the list of files, to open one more from (the rules are with the phone's) */
   .tabs > button.newTab, #pickNote, .tab .tabWhere { display: none; }
   .recent { position: fixed; z-index: 6; display: flex; flex-direction: column; min-width: 200px; max-width: min(340px, calc(100vw - 16px)); overflow-y: auto; padding: 4px 0; background: var(--field); border: 1px solid var(--rule); box-shadow: 0 2px 8px rgba(0, 0, 0, .14); font: 13px var(--head); }
@@ -460,7 +464,7 @@
   .file .st { visibility: visible !important; display: inline-block !important; border: 0; padding: 0 2px; font-size: 11px; color: var(--muted); }
   .file .st.kept { color: #3f8f4f; }
   .file .st.wait { color: #b9770e; font-weight: 700; }
-  #side.drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
+  #side.drop, #seek.drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
 
   /* music player: one player for the whole reader, with the playlist as a document */
   .player { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 24px 80px; font: 14px/1.4 var(--head); }
@@ -760,6 +764,8 @@
   .md .crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin: 0 0 -1.2em; font: 12px var(--head); color: var(--muted); }
   .md .crumbs button { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
   .md .crumbs button:hover { text-decoration: underline; }
+  .md .crumbs.quiet button::before { content: attr(data-name); }   /* a document's: no words in its text (see addCrumbs) */
+  .md .crumbs.quiet span::before { content: '›'; }
   /* "lock now" under the title of an open locked folder's page */
   .md .lockTop { margin: -6px 0 10px; }
   /* an HTML file in a codebase: shown as its code, or as its page, the other a press away (see asCode) */
@@ -941,6 +947,7 @@
   #seek #settings { max-height: none; margin: 4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }   /* first under the search's box: its gear opens them */
   #seek #mini { margin: 10px 0 0; padding: 6px 8px; border: 1px solid var(--rule); }
   #seek #pickBar { padding: 6px 0; }
+  #seekNotices #pickBar { width: min(520px, calc(100vw - 28px)); padding: 8px 10px; border: 1px solid var(--rule); border-radius: 10px; }   /* while a group is made with the search closed (see openSeek) */
   .seekFoot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
   .seekFoot > button { padding: 3px 10px; font-size: 12.5px; }
   .seekFoot #treeTools { margin-left: auto; }
@@ -1126,12 +1133,15 @@
     /* a picture, a video or a gallery of links is a lightbox: the whole screen, the top bar and the tabs out of the way, the note box below it */
     body.lightbox #mobileBar, body.lightbox .tabs, body.lightbox .progress, body.lightbox #tocBtn { display: none; }
     /* every control on the screen, nothing to scroll to: the name gives way first, the link says less, and what still does not fit goes on a second row */
-    body.lightbox .viewbar { padding: calc(6px + env(safe-area-inset-top)) 8px 6px; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    body.lightbox .viewbar { padding: calc(6px + env(safe-area-inset-top)) 8px 6px; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
     body.lightbox .viewbar a i { display: none; }
     body.lightbox .viewbar button, body.lightbox .viewbar a { flex: none; white-space: nowrap; }
-    body.lightbox .viewbar button:not(.ic) { padding: 6px 10px; }
+    body.lightbox .viewbar button:not(.ic) { padding: 6px 9px; }   /* close enough to keep the bar on one line, up and all, at 390px */
     body.lightbox .viewbar .lbOnly { display: inline-block; }
-    body.lightbox .viewbar .x { order: -1; margin-right: auto; font-size: 20px; line-height: 1; }   /* the way out, first: at the left end of the bar, the rest at the right */
+    body.lightbox .viewbar .x { order: -1; font-size: 20px; line-height: 1; }   /* the way out, first: at the left end of the bar, the rest at the right */
+    body.lightbox .viewbar .upL { order: -1; margin-right: auto; }   /* and up to the folder, beside it */
+    body.lightbox .viewbar button:is(.upL, .lbFiles) { padding: 6px 7px; line-height: 1; }
+    body.lightbox .viewbar :is(.upL, .lbFiles) svg { display: block; width: 16px; height: 16px; }
     /* a picture at its real size: the screen is the picture; the bar, the arrows and the reel lie over it */
     body.lightbox.immersive #composer { display: none; }
     body.lightbox.immersive .viewer.lb { position: relative; }
@@ -1218,7 +1228,7 @@
     background-size: 100% 1.5px, 100% 100%; background-position: left 0 bottom 6px, 0 0; background-repeat: no-repeat;
   }
   :root[data-edges="soft"] .tab { border-right-color: transparent; border-radius: 10px 10px 0 0; }
-  :root[data-edges="soft"] .tabs > button:is(.back, .recentB, .newTab) { border-color: transparent; background: none; border-radius: 0; }
+  :root[data-edges="soft"] .tabs > button:is(.back, .recentB, .upB, .newTab) { border-color: transparent; background: none; border-radius: 0; }
   :root[data-edges="soft"] .viewbar { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 12px); }
   :root[data-edges="soft"] :is(#mini, .reel) { border-top-color: transparent; background-image: linear-gradient(to bottom, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 12px); }
   /* between the side document and the notes: a fold, the groove in the middle with the leather rising either side */
@@ -1295,7 +1305,7 @@
     <button id="netBrief" hidden title="Open the settings for the details"></button>
     <select id="hubSel" title="Which hub to look at" hidden></select>
     <select id="workspace" title="Workspace" hidden></select>
-    <span id="treeTools"><button id="addBtn" class="ic" aria-label="Add files" title="Add files from this device. If the server is out of reach they are held here and sent later."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="uploadBtn" class="ic" aria-label="Upload a folder" title="Bring a folder from your computer into the hub. For several at once, drop them here on the sidebar, or press “add another folder…” after choosing the first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5"/></svg></button></span><input id="fileInput" type="file" multiple hidden><input id="folderInput" type="file" webkitdirectory multiple hidden>
+    <span id="treeTools"><button id="addBtn" class="ic" aria-label="Add files" title="Add files from this device. If the server is out of reach they are held here and sent later."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="uploadBtn" class="ic" aria-label="Upload a folder" title="Bring a folder from your computer into the hub. For several at once, drop them on the sidebar (on the search, with search to get around), or press “add another folder…” after choosing the first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5"/></svg></button></span><input id="fileInput" type="file" multiple hidden><input id="folderInput" type="file" webkitdirectory multiple hidden>
     <button id="fresh" hidden title="The reader itself has changed since this page was kept on this device">A newer version of the reader is ready. Reload</button>
     <button id="moved" hidden title="The hub has another workspace open now"></button>
     <button id="keptOnly" hidden title="The lists are showing only what is kept on this device. Press to show everything."></button>

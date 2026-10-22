@@ -1,5 +1,16 @@
 # Hub — to do
 
+## Lightbox, the way up, and both ways of getting around (22 October 2026; `REVIEW.md`, 56–59)
+
+- [x] **The lightbox's × closes it** (it went back one picture: the places back keeps were tested as paths): back past every picture stepped through, to the page they were opened from
+- [x] **Swipe in the lightbox**: a swipe across a picture (or around a video) steps to the next or the one before; a trackpad's two-finger swipe sideways too, once per swipe (`swipeSteps`). Not from a phone's edges (the drawers), not while a picture is at its own size or pinched, not along a video's controls
+- [x] **Up to the folder**, from anything open, in both ways around: an arrow beside back in the tab bar, and in a phone's lightbox (`upButton`, by `upFrom`): the folder's page, then the one above, to the front page. Over a document's title, the folders it is in, each a press away, as on a folder's page (`addCrumbs`, "quiet": drawn by the style sheet, so the document's text, and the anchors in it, are unchanged)
+- [x] **An audit of both ways around**, on a computer and a phone; fixed what the search to get around had left behind: dropping files (the search takes them; a drag of files opens it); the bar to name a group (over the page while the search is closed, brought into sight when the player's queue begins one); a note's link to a folder (its page, with no list in sight); the lightbox's button for the list (the search, with none). And with the list: "/" and Cmd/Ctrl+K go to its find box; "//" then "document" brings out a phone's drawer
+- [x] Browser checks "lightbox", "way up", "both ways around" (each fails on the old page); the suite passes 27 of 27 in headless Chromium 141 on Linux; `make test` and the anchors check pass
+- [ ] Not checked: Safari, Firefox, the iPhone, a real trackpad and a real phone's swipe (driven here through Chromium's own touch and wheel input), Windows and macOS
+- [ ] Two folders where one holds nothing but the other ("outer / inner" in the list) are two steps of up and of the path over a title, each with its own page; the outer's page shows the inner's contents. One step would match the list
+- [ ] While files are dragged in with search to get around, only the search takes them; dropped anywhere else on the page, the browser opens the file itself (as with the list, off the sidebar)
+
 ## One more note on a highlight; the search's settings a view of their own (22 October 2026)
 
 - [x] **"+ new annotation" in the flyout** wrote into the note being edited: with a note on a highlight opened from the flyout to be edited, pressing the highlight again and then "+ new annotation" left that note in the box, so what was typed changed it. It now starts a new note on that highlight (`newAnnotation`): the box is emptied of a note being edited or answered (a draft of a new note stays), and the highlight is the one the note goes on. A further note on a PDF's or a book's highlight now keeps the engine's anchor too (`mg`), as it kept the reader's

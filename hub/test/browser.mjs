@@ -33,6 +33,10 @@ function prepare() {
     mkdirSync(dirname(join(ws, f)), { recursive: true });
     writeFileSync(join(ws, f), `# ${f.split('/').pop().replace('.md', '')}\n\nSome text to read in ${f}.\n`);
   }
+  // Four pictures in a folder of their own, for the lightbox (its ×, swiping, up).
+  mkdirSync(join(ws, 'trips', 'pictures'), { recursive: true });
+  for (let i = 1; i <= 4; i++) writeFileSync(join(ws, 'trips', 'pictures', `photo-${i}.png`), Buffer.from(PNG, 'base64'));
+  writeFileSync(join(ws, 'trips', 'notes.md'), '# Trip notes\n\nWhere we went.\n');
   mkdirSync(join(ws, 'gonefolder', 'inner'), { recursive: true });
   writeFileSync(join(ws, 'gonefolder', 'FRONTPAGE.md'), '# Gone folder\n\nA folder to remove.\n');
   writeFileSync(join(ws, 'gonefolder', 'inner', 'a.md'), '# A\n\nText.\n');
@@ -51,6 +55,8 @@ function prepare() {
   writeFileSync(join(work, 'elsewhere', 'Songs', 'hum.wav'), silence(2));
   spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=160x120:rate=10', '-c:v', 'libvpx', '-b:v', '100k', join(ws, 'media', 'clip.webm')], { stdio: 'ignore' });
 }
+// A picture, 8 × 6 pixels of one colour.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAEUlEQVR4nGOw6TmBFTEMpAQA4JFLAUrew4UAAAAASUVORK5CYII=';
 // The page the "pages in theme" check uses; `copy` goes in above everything else.
 const PARA = 'A long paragraph, whose words are highlighted somewhere in the middle of it and nowhere near its edges.';
 function STYLED(copy) {
@@ -696,6 +702,149 @@ const checks = [
     await s.mouse.click(at.x, at.y);
     await s.waitForTimeout(200);
     check(t, await has(s, 'm-right'), "a phone on its side: a paragraph's count, pressed with the notes out, leaves them out");
+  }],
+
+  ['lightbox', async (t) => {
+    const active = (p) => p.evaluate(() => document.querySelector('.pane.active .tab.active')?.title);
+    const nth = (p) => p.evaluate(() => document.querySelector('.viewer.lb .viewbar small')?.textContent || '');
+    const at = (p, n) => until(p, (s) => document.querySelector('.viewer.lb .viewbar small')?.textContent.startsWith(s), `${n} of`);
+    // A phone: opened from the folder's pictures and stepped on twice, × leaves the pictures altogether, back to where
+    // they were opened from (it went back one picture: the places back keeps were taken for paths).
+    const p = await page(t, PHONE);
+    await open(p, 'trips/pictures/');
+    await until(p, () => document.querySelector('.thumb[data-path$="photo-1.png"]'));
+    await p.tap('.thumb[data-path$="photo-1.png"]');
+    await at(p, 1);
+    await p.tap('.viewer.lb .step.next');
+    await at(p, 2);
+    await p.tap('.viewer.lb .step.next');
+    await at(p, 3);
+    await p.tap('.viewer.lb .viewbar .x');
+    await until(p, () => !document.body.classList.contains('lightbox'));
+    check(t, (await active(p)) === 'trips/pictures/', `× after stepping through pictures closes them, back to the page they were opened from (${await active(p)})`);
+    // A swipe across the picture steps, as the arrows do; a short one does not.
+    const cdp = await p.context().newCDPSession(p);
+    const swipe = async (x0, x1, y = 400) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+      for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + ((x1 - x0) * i) / 6, y }] }); await p.waitForTimeout(20); }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await p.waitForTimeout(400);
+    };
+    await p.tap('.thumb[data-path$="photo-2.png"]');
+    await at(p, 2);
+    await swipe(300, 100);
+    const left = await nth(p);
+    await swipe(100, 300);
+    const right = await nth(p);
+    await swipe(200, 180);
+    check(t, left.startsWith('3 of') && right.startsWith('2 of') && (await nth(p)).startsWith('2 of'), `a swipe steps to the next or the one before, a short move does not (${left}, ${right}, ${await nth(p)})`);
+    // Up, from the lightbox (which puts the tabs away): the folder's page.
+    await p.tap('.viewer.lb .upL');
+    await until(p, () => !document.body.classList.contains('lightbox'));
+    check(t, (await active(p)) === 'trips/pictures/', `up, in a phone's lightbox, goes to the folder's page (${await active(p)})`);
+    // A computer: a trackpad's swipe sideways steps once, the glide after it included.
+    const c = await page(t);
+    await open(c, 'trips/pictures/photo-2.png');
+    await at(c, 2);
+    const box = await c.locator('.viewer.lb .stage').boundingBox();
+    await c.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 12; i++) { await c.mouse.wheel(25, 2); await c.waitForTimeout(16); }
+    await c.waitForTimeout(500);
+    check(t, (await nth(c)).startsWith('3 of'), `a trackpad's swipe sideways steps once (${await nth(c)})`);
+  }],
+
+  ['way up', async (t) => {
+    const active = (p) => p.evaluate(() => document.querySelector('.pane.active .tab.active')?.title);
+    for (const nav of ['list', 'search']) {
+      const p = await page(t);
+      await p.context().addInitScript((n) => { try { localStorage.setItem('view', JSON.stringify({ nav: n })); } catch { /* the test fails on its own */ } }, nav);
+      await open(p, 'shelf/notes-a/deep/inner.md');
+      await until(p, () => document.querySelector('.pane.active .tab.active')?.title === 'shelf/notes-a/deep/inner.md' && document.querySelector('.pane.active .md .crumbs'));
+      // Over the title, the folders it is in, from the front page down: drawn by the style sheet, no words in the text.
+      const crumbs = await p.evaluate(() => { const n = document.querySelector('.md .crumbs.quiet'); return n ? { names: [...n.querySelectorAll('button')].map((b) => b.dataset.name), words: n.textContent } : null; });
+      check(t, crumbs?.names.slice(-3).join('/') === 'shelf/notes-a/deep' && crumbs.words === '', `${nav}: over a document's title, the folders it is in, adding no words to it (${JSON.stringify(crumbs)})`);
+      await p.evaluate(() => [...document.querySelectorAll('.md .crumbs.quiet button')].find((b) => b.dataset.name === 'notes-a').click());
+      await until(p, () => document.querySelector('.pane.active .tab.active')?.title === 'shelf/notes-a/');
+      check(t, true, `${nav}: pressing one opens that folder's page`);
+      // Up, in the tab bar: one folder at a time, to the front page, where it can go no further.
+      await open(p, 'shelf/notes-a/deep/inner.md');
+      await until(p, () => document.querySelector('.pane.active .tabs .upB:not(:disabled)'));
+      const went = [];
+      for (let i = 0; i < 6 && !(await p.evaluate(() => document.querySelector('.pane.active .tabs .upB').disabled)); i++) {
+        const was = await active(p);
+        await p.click('.pane.active .tabs .upB');
+        await until(p, (w) => document.querySelector('.pane.active .tab.active')?.title !== w, was);
+        went.push(await active(p));
+      }
+      check(t, went[0] === 'shelf/notes-a/deep/' && went[1] === 'shelf/notes-a/' && went[2] === 'shelf/' && /FRONTPAGE\.md$/.test(went[went.length - 1] || ''), `${nav}: up goes a folder at a time to the front page, and stops there (${went.join(' → ')})`);
+    }
+  }],
+
+  ['both ways around', async (t) => {
+    // What the search to get around moved or took away, checked in both ways of getting around.
+    const shown = (p, sel) => p.evaluate((s) => { const e = document.querySelector(s); if (!e || e.closest('[hidden]')) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && r.right > 0 && r.left < innerWidth; }, sel);
+    const searching = async (opts) => { const p = await page(t, opts); await p.context().addInitScript(() => { try { localStorage.setItem('view', JSON.stringify({ nav: 'search' })); } catch { /* the test fails on its own */ } }); return p; };
+    // The file list, a computer: "/" is the find box, as it is the search with no list.
+    const l = await page(t);
+    await open(l, 'trips/notes.md');
+    await l.click('.md h1');
+    await l.keyboard.press('/');
+    check(t, await l.evaluate(() => document.activeElement?.id === 'find'), 'with the file list, "/" puts the cursor in its find box');
+    // The file list, a phone: "//" in the note box, then "document": the find box, in the drawer, which comes out.
+    const m = await page(t, PHONE);
+    await open(m, 'trips/notes.md');
+    await m.tap('#input');
+    await m.keyboard.type('see //');
+    await until(m, () => !document.getElementById('refMenu').hidden);
+    await m.evaluate(() => [...document.querySelectorAll('#refMenu button')].find((b) => /document/i.test(b.textContent)).click());
+    await m.keyboard.type('Trip notes');
+    check(t, await m.evaluate(() => document.body.classList.contains('m-side') && document.activeElement?.id === 'find') && !!(await until(m, () => document.querySelector('#found .hit .refBtn')).catch(() => null)), 'with the file list on a phone, "//" for a document brings out the drawer, its find box ready and what is found linkable');
+    // The search, a computer: making a group, the bar to name it stays while things on the page are picked.
+    const s = await searching();
+    await open(s, 'trips/pictures/');
+    await until(s, () => document.querySelector('.thumb[data-path]'));
+    await s.click('.tabs .seekB');
+    await s.click('#groupBtn');
+    await s.mouse.click(600, 500);
+    await until(s, () => document.querySelector('.thumb[data-path] .pickBtn'));
+    await s.click('.thumb[data-path] .pickBtn');
+    check(t, await shown(s, '#pickBar') && /1 picked/.test(await s.evaluate(() => document.querySelector('#pickBar span').textContent)), 'with the search, the bar to name a group stays over the page while things on it are picked');
+    await s.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'cancel').click());
+    // Files dragged over the reader open the search, which takes them (the sidebar would, with the list).
+    const took = await s.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['# Dropped\n\nText.\n'], 'dropped-on-search.md', { type: 'text/markdown' }));
+      document.body.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true }));
+      const seek = document.getElementById('seek'), drop = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+      if (seek.hidden) return false;
+      seek.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      seek.dispatchEvent(drop);
+      return drop.defaultPrevented;
+    });
+    let there = false;
+    for (let i = 0; i < 30 && !there; i++) { await s.waitForTimeout(100); there = existsSync(join(ws, 'inbox', 'dropped-on-search.md')); }
+    check(t, took && there, 'with the search, files dragged over the reader open it, and dropped there they are added');
+    // A note's link to a folder with no front page: its page (with the list, it is shown in the list instead).
+    await api('/api/notes', 'POST', { doc: 'trips/notes.md', text: 'Pictures: [the trip](trips/pictures/)' });
+    await open(s, 'trips/notes.md');
+    await until(s, () => [...document.querySelectorAll('#notes .note a')].some((a) => a.textContent === 'the trip'));
+    await s.evaluate(() => [...document.querySelectorAll('#notes .note a')].find((a) => a.textContent === 'the trip').click());
+    await until(s, () => document.querySelector('.pane.active .tab.active')?.title === 'trips/pictures/').catch(() => {});
+    check(t, (await s.evaluate(() => document.querySelector('.pane.active .tab.active')?.title)) === 'trips/pictures/', 'with the search, a note\'s link to a folder opens the folder\'s page');
+    // The player's queue, "save as a group…", with the search closed: the bar to name it comes out over the page.
+    await open(s, 'media/quiet.wav');
+    await until(s, () => [...document.querySelectorAll('.pane button')].some((b) => (b.title || '').startsWith('Queue every track')));
+    await s.evaluate(() => [...document.querySelectorAll('.pane button')].find((b) => (b.title || '').startsWith('Queue every track')).click());
+    await until(s, () => [...document.querySelectorAll('.pane .player .qlink')].some((b) => b.textContent.startsWith('save as a group')));
+    await s.evaluate(() => [...document.querySelectorAll('.pane .player .qlink')].find((b) => b.textContent.startsWith('save as a group')).click());
+    check(t, await shown(s, '#pickBar') && await s.evaluate(() => !!document.activeElement?.closest('#pickBar')), 'with the search closed, the queue\'s "save as a group…" brings out the bar to name it');
+    await s.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'cancel').click());
+    // A phone's lightbox: with no list, its button for it is the search.
+    const q = await searching(PHONE);
+    await open(q, 'trips/pictures/photo-1.png');
+    await until(q, () => document.querySelector('.viewer.lb .lbFiles'));
+    await q.tap('.viewer.lb .lbFiles');
+    check(t, (await q.evaluate(() => document.querySelector('.viewer.lb .lbFiles').getAttribute('aria-label'))) === 'Search' && await shown(q, '#seek'), 'with the search, a phone\'s lightbox has the search where the list was, and it opens');
   }],
 
   ['one more note on a highlight', async (t) => {
