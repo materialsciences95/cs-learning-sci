@@ -442,6 +442,7 @@ $('sideToggle').onclick = () => { setSideOpen(!state.sideOpen); save(); if (stat
 function setSettingsOpen(open) {
   $('settings').hidden = !open;
   $('settingsBtn').setAttribute('aria-expanded', open);
+  $('seekGear')?.setAttribute('aria-expanded', open);   // the search's own, when getting around by search
   if (open) { storageAt = 0; renderPrivacy(); }
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
@@ -1158,15 +1159,22 @@ $('mNotes').onclick = () => drawer('right');
 $('backdrop').onclick = () => drawer(null);
 // On a phone each drawer can also be closed from inside it, at its top: the bar's buttons are not always in reach (a
 // picture fills the screen; on its side, the phone keeps the drawer beside the page, with no shade to press).
+// On a computer there are no drawers: the file list's × tucks the sidebar away, as the button beside it does, and the
+// notes close from their own first line (notesX), so the × is on them even with a document over them in that column.
 for (const [id, into, what] of [['sideClose', $('sideHead'), 'the file list'], ['rightClose', $('right'), 'the notes']]) {
   const b = el('button', 'ic dClose', '\u00d7');
   b.id = id;
   b.type = 'button';
   b.title = 'Close ' + what;
   b.setAttribute('aria-label', b.title);
-  b.onclick = () => drawer(null);
+  b.onclick = () => { if (phone.matches || id === 'rightClose') drawer(null); else { setSideOpen(false); save(); } };
   if (id === 'rightClose') into.prepend(b); else into.append(b);
 }
+const notesX = el('button', 'ic notesX', '\u00d7');
+notesX.type = 'button';
+notesX.title = 'Close the notes';
+notesX.setAttribute('aria-label', notesX.title);
+notesX.onclick = () => { setNotesOpen(false); save(); };
 // And by a swipe: in from the left edge, the file list; in from the right edge, the notes; a drawer swiped back toward
 // its edge goes. A swipe is a quick, mostly sideways move of 50px or more; nothing it starts on is held up by it.
 {
@@ -3699,15 +3707,25 @@ seekX.type = 'button';
 seekX.title = 'Close (Escape)';
 seekX.setAttribute('aria-label', 'Close the search');
 seekX.onclick = () => closeSeek();
-seekHead.append(seekX);
+// Settings are the gear on the search's first line, beside its box, and open at the top of what is under it: at hand
+// without scrolling to the foot, on a phone above all.
+const seekSettings = el('button', 'ic seekGear');
+seekSettings.id = 'seekGear';
+seekSettings.type = 'button';
+seekSettings.title = 'Settings: text, connection, this device, hubs';
+seekSettings.setAttribute('aria-label', seekSettings.title);
+seekSettings.setAttribute('aria-controls', 'settings');
+seekSettings.setAttribute('aria-expanded', 'false');
+seekSettings.append($('settingsBtn').querySelector('svg').cloneNode(true));
+seekSettings.onclick = () => { setSettingsOpen($('settings').hidden); if (!$('settings').hidden) seekBody.scrollTop = 0; };
+seekHead.append(seekSettings, seekX);
 const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
 const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
 const seekNotes = seekBtn('notes', 'Show or hide the notes beside the page', () => { setNotesOpen(!state.notesOpen); save(); });
-const seekSettings = seekBtn('settings', 'Text, connection, this device, hubs', () => { setSettingsOpen($('settings').hidden); if (!$('settings').hidden) $('settings').scrollIntoView({ block: 'nearest' }); });
 const seekFull = seekBtn('expand', 'Give the search the whole page', () => { seekEl.classList.toggle('full'); paintSeekFull(); drawNow(); });
 seekNotes.className = 'seekNotesB';
 seekFull.className = 'seekFullB';
-seekFoot.append(seekBrowse, seekNotes, seekSettings, seekFull);
+seekFoot.append(seekBrowse, seekNotes, seekFull);
 function paintSeekFull() {
   const full = seekEl.classList.contains('full');
   seekFull.textContent = full ? 'smaller' : 'expand';
@@ -3734,7 +3752,8 @@ function applySeek() {
     seekTake($('findWrap'), seekHead, true);
     for (const id of ['pickNote', 'pickBar']) seekTake($(id), seekBody);
     seekBody.append(seekNow);
-    for (const id of ['found', 'settings', 'mini']) seekTake($(id), seekBody);
+    for (const id of ['found', 'mini']) seekTake($(id), seekBody);
+    seekTake($('settings'), seekBody, true);   // first: the gear above opens them
     for (const id of ['treeTools', 'hubSel', 'workspace']) seekTake($(id), seekFoot);
     for (const id of ['netBrief', 'fresh', 'moved', 'keptOnly']) seekTake($(id), seekNotices);
   } else {
@@ -7037,6 +7056,7 @@ document.addEventListener('pointerdown', (e) => { if (!dial.hidden && !e.target.
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dial.hidden) { closeDial(); tocBtn.focus(); } });
 
 // Everything outside the panes that depends on which document has focus.
+let focused = null;   // the pane and document chrome() last drew for
 function chrome() {
   views.forEach((v, i) => v.root.classList.toggle('active', i === state.active));
   lightboxSync();
@@ -7052,12 +7072,19 @@ function chrome() {
     sum.classList.toggle('open', state.panes.some((p) => p.tabs.some((t) => inLine(sum, t))));
   }
   treeEl.querySelector('.file.active, summary.active')?.scrollIntoView({ block: 'nearest' });
-  pendingQuote = '';
-  pendingTime = null;
-  activeHl = null;
-  replyTo = null;
-  hideFlyout();
-  closeDial();
+  // What the note box is on (words selected, a highlight, a moment, the note answered) and the flyout over it are let
+  // go when the reader moves to another document or pane, not when this is only drawn again: the books looked
+  // through quietly after the start (learnBookFronts), a lock changed elsewhere, a tab of the other pane closed.
+  const now = state.active + '\n' + activeDoc();
+  if (now !== focused) {
+    focused = now;
+    pendingQuote = '';
+    pendingTime = null;
+    activeHl = null;
+    replyTo = null;
+    hideFlyout();
+    closeDial();
+  }
   renderOutline();
   renderContext();
   renderNotes(false);
@@ -8230,6 +8257,7 @@ function renderNotes(rehighlight = true) {
   const doc = notesDoc(), mine = doc && gateOf(doc) ? [] : notes.filter((n) => n.doc === doc);
   $('mNotes').textContent = 'Notes' + (mine.length ? ` (${mine.length})` : '');
   notesEl.innerHTML = '';
+  notesEl.append(notesX);   // first, so it is the corner and what else is on the first line stays beside it
   if (state.panes.length > 1) {
     const flip = el('button', 'flip', state.notesTop ? 'move notes below' : 'move notes above');
     flip.onclick = () => { state.notesTop = !state.notesTop; applyLayout(); renderNotes(false); save(); };
@@ -8470,7 +8498,8 @@ function marginCounts(article, path) {
     if (!b || e.clientX < b.getBoundingClientRect().right - 2) return;   // the number sits past the paragraph's right edge
     e.preventDefault();
     e.stopPropagation();
-    if (phone.matches) drawer('right'); else if (!state.notesOpen) setNotesOpen(true);
+    if (phone.matches) { if (!document.body.classList.contains('m-right')) drawer('right'); }   // drawer() toggles: out already (beside the page on a phone on its side), it stays
+    else if (!state.notesOpen) setNotesOpen(true);
     const entries = b.dataset.noteIds.split(' ').map((id) => notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`)).filter(Boolean);
     entries[0]?.scrollIntoView({ block: 'nearest' });
     for (const d of entries) flash(d);

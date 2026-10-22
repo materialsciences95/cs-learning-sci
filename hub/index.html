@@ -198,7 +198,9 @@
   #sideTools button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   #side { display: flex; flex-direction: column; min-height: 0; padding: 14px 0 0 14px; font: 14px/1.4 var(--head); border-right: 1px solid var(--rule); }
   #sideHead { display: flex; align-items: center; gap: 2px; margin: 0 8px 8px 0; }
-  .dClose { display: none; }   /* a drawer's own close: on a phone only */
+  /* the drawers' own × (see drawer): the file list's is on a computer too, where it tucks the sidebar away; the notes'
+     is a phone's alone, a computer's being on the notes' first line (.notesX). An id, to outweigh .ic's display, below */
+  #rightClose { display: none; }
   /* the reader's name and a house: together, the way back to the front page (the name is changed there, by editing the front page) */
   #hubHome { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 700; margin: 0 4px 0 -4px; padding: 2px 4px; cursor: pointer; }
   #hubHome span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -816,6 +818,7 @@
   #notes { flex: 0 0 var(--notes-h, 40%); min-height: 0; overflow-y: auto; padding: 14px; font: 14px/1.4 var(--head); }
   #right.no-doc #notes { flex: 1 1 0; }
   #notes .flip { float: right; border: 0; padding: 0; color: var(--accent); font-size: 12px; }
+  #notes .notesX { float: right; margin: -9px -9px 2px 6px; font-size: 20px; line-height: 1; }   /* in the corner; the first line runs beside it */
   #notes h4 { margin: 0 0 10px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   #notes .empty { padding: 0; }
   /* references: while "//" has just been typed in the note box, everything that can be referred to carries a link button */
@@ -924,6 +927,7 @@
   #seek #findWrap { flex: 1; margin: 0; }
   #seek #find { width: 100%; font-size: 16px; padding: 8px 34px 8px 12px; }
   #seek .seekX { flex: none; width: 30px; height: 30px; border: 0; color: var(--muted); font-size: 18px; }
+  #seek .seekGear { width: 30px; height: 30px; padding: 6px; }
   #seek .seekBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
   #seek #found { max-height: none; margin: 0; padding: 0; border: 0; background: none; font-size: 14px; }
   #seekNow .sub, #seek #found .sub { color: var(--muted); font-size: 12px; margin: 12px 0 2px; }
@@ -933,7 +937,7 @@
   #seekNow .tag small { color: var(--muted); }
   #seekNow .sect.group .kids { padding: 2px 0 0; }   /* what is in the group pressed, under the marks */
   #seekNow .group-foot { padding: 0 4px; }
-  #seek #settings { max-height: none; margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--rule); }
+  #seek #settings { max-height: none; margin: 4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }   /* first under the search's box: its gear opens them */
   #seek #mini { margin: 10px 0 0; padding: 6px 8px; border: 1px solid var(--rule); }
   #seek #pickBar { padding: 6px 0; }
   .seekFoot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
@@ -946,6 +950,7 @@
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     #seek, #seek.full { position: fixed; z-index: 30; inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
     #seek .seekX { width: 40px; height: 40px; font-size: 22px; }
+    #seek .seekGear { width: 40px; height: 40px; padding: 9px; }
     #seek :is(.seekNotesB, .seekFullB), body.seek .tabs > .seekB { display: none; }   /* the top bar has Notes and Search; the search is the whole screen already */
     .seekFoot > button { padding: 6px 12px; font-size: 14px; }
     #seekNotices { top: 50px; }
@@ -1065,7 +1070,8 @@
     /* each drawer's own close, at its top (see drawer); the bar's button for a drawer that is out shows pressed */
     .dClose { display: block; flex: none; width: 38px; height: 38px; padding: 0; border: 0; background: none; color: var(--ink); font-size: 26px; line-height: 1; }
     #sideHead .dClose { margin-left: auto; }
-    #rightClose { position: sticky; top: 0; z-index: 3; align-self: flex-start; margin: 4px 0 0 4px; }
+    #rightClose { display: block; position: sticky; top: 0; z-index: 3; align-self: flex-start; margin: 4px 0 0 4px; }
+    #notes .notesX { display: none; }   /* the drawer's own, over it, closes it */
     #mobileBar button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
     .file .plus { visibility: visible; font-size: 22px; line-height: 1; padding: 0 10px; }
     #tree summary .plus { opacity: 1; font-size: 22px; line-height: 1; padding: 0 10px; }
