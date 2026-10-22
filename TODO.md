@@ -1,5 +1,13 @@
 # Hub — to do
 
+## The panels' × on a computer (22 October 2026; `REVIEW.md`, 54)
+
+- [x] The × on the sidebar and on the notes showed on a computer and did nothing: the phone drawers' own close, whose hiding (`.dClose`) lost to `.ic`'s `display`. On a computer now the sidebar's × tucks the sidebar away, and the notes have their own × in the corner of their first line (`notesX`, in `renderNotes`), which closes the notes alone, also with a document open on the right; the phone drawer's is hidden there by its id
+- [x] A paragraph's note count, pressed on a phone on its side with the notes drawer out, closed it (`drawer('right')` toggles); it now leaves it out
+- [x] Browser check "panels close": a computer (the notes' ×, the sidebar's ×, a document on the right), a phone (each drawer by its × and by the shade), a phone on its side (the count). Fails on the old code; the suite passes 22 of 22 (headless Chromium 141, Linux)
+- [ ] Not checked: Safari, Firefox, Windows, macOS, and the iPhone itself
+- Clicking away still closes only a phone's drawers (by the shade over the page): on a computer the panels are beside the page, and a click in it is how words are selected
+
 ## No engine code left here: the server's C++ anchors come from the engine too (22 October 2026)
 
 - [x] `server-cpp/src/anchor.hpp` (the text anchors in C++, for `/api/blocks`, books and link files) moved to the engine's repository, which ships it as `dist/marginalia-anchor.hpp` from 0.2.1 and checks it against its own cases. The server includes it from the installed package: `Makefile`, `ENGINE ?= ../hub/node_modules/marginalia-engine/dist`, on the include path; without it `make` stops and says to run `npm install` in `hub/`. So the server's build needs the engine installed first, as the page always did: `start.mjs` now installs before every build (`npm start`, `build`, `test`, `test-own`, `cert`), and CI did already. `hub/package.json` asks for `^0.2.1`

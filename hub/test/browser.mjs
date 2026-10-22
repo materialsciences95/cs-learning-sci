@@ -563,6 +563,56 @@ const checks = [
     check(t, await p.evaluate(() => !document.body.classList.contains('m-right') && !!document.getElementById('input').value), '"edit" in the notes drawer closes it, with the note in the box');
   }],
 
+  ['panels close', async (t) => {
+    const shown = (p, sel) => p.evaluate((s) => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length > 0; }, sel);
+    const has = (p, cls) => p.evaluate((c) => document.body.classList.contains(c), cls);
+    // A computer: no drawers. The phone drawer's × was shown here and did nothing (its own display lost to .ic's).
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('#notes .notesX'));   // the notes are drawn once they are in
+    check(t, !(await shown(p, '#rightClose')) && await shown(p, '#notes .notesX'), "a computer: the notes' × is on the notes, the phone drawer's is not shown");
+    await p.click('#notes .notesX');
+    check(t, await has(p, 'no-right'), "the notes' × closes them");
+    await p.click('#notesToggle');
+    await p.click('#sideClose');
+    check(t, await has(p, 'side-closed'), "the sidebar's × tucks it away");
+    await p.click('#sideEdge');
+    // A document open on the right, over the notes: their × is on them, under it, and leaves it there.
+    await p.fill('#find', 'challenge_phase');
+    await p.click('#found .hit[data-path]', { modifiers: ['Control'] });
+    await until(p, () => document.querySelector('#rightDoc .pane'));
+    const under = await p.evaluate(() => document.querySelector('#notes .notesX').getBoundingClientRect().top >= document.querySelector('#rightDoc').getBoundingClientRect().bottom);
+    await p.click('#notes .notesX');
+    check(t, under && await p.evaluate(() => document.getElementById('right').classList.contains('no-notes')) && await shown(p, '#rightDoc'), "with a document on the right, the notes' × is under it, and closes the notes alone");
+    // A phone: each drawer by its ×, and by the shade beside it.
+    const m = await page(t, PHONE);
+    await open(m, 'c-lessons-project/README.md');
+    await until(m, () => document.querySelector('#notes .notesX'));
+    check(t, !(await shown(m, '#notes .notesX')), "a phone: the notes' own × is left to the drawer's");
+    for (const [btn, x, cls, away] of [['#mNotes', '#rightClose', 'm-right', 10], ['#mFiles', '#sideClose', 'm-side', 380]]) {
+      await m.tap(btn);
+      await until(m, (c) => document.body.classList.contains(c), cls);
+      await m.tap(x);
+      const byX = !(await has(m, cls));
+      await m.tap(btn);
+      await until(m, (c) => document.body.classList.contains(c), cls);
+      await m.touchscreen.tap(away, 400);
+      check(t, byX && !(await has(m, cls)), `a phone: ${btn === '#mNotes' ? 'the notes' : 'the file list'} close by the drawer's × and by the shade`);
+    }
+    // A phone on its side: the notes beside the page, no shade. A paragraph's count, pressed, shows its notes and leaves them out.
+    const d = 'discrete-math/lessons/6-counting.md';
+    await api('/api/notes', 'POST', { doc: d, quote: 'without listing them', text: 'How, without listing?' });
+    const s = await page(t, { viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+    await open(s, d);
+    await until(s, () => document.querySelector('.md [data-notes]'));
+    await s.tap('#mNotes');
+    await until(s, () => document.body.classList.contains('m-right'));
+    const at = await s.evaluate(() => { const b = document.querySelector('.md [data-notes]'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.right + 8, y: r.top + 8 }; });
+    await s.mouse.click(at.x, at.y);
+    await s.waitForTimeout(200);
+    check(t, await has(s, 'm-right'), "a phone on its side: a paragraph's count, pressed with the notes out, leaves them out");
+  }],
+
   ['typefaces', async (t) => {
     const p = await page(t);
     const fonts = [];

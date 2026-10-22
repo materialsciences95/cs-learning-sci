@@ -1154,15 +1154,22 @@ $('mNotes').onclick = () => drawer('right');
 $('backdrop').onclick = () => drawer(null);
 // On a phone each drawer can also be closed from inside it, at its top: the bar's buttons are not always in reach (a
 // picture fills the screen; on its side, the phone keeps the drawer beside the page, with no shade to press).
+// On a computer there are no drawers: the file list's × tucks the sidebar away, as the button beside it does, and the
+// notes close from their own first line (notesX), so the × is on them even with a document over them in that column.
 for (const [id, into, what] of [['sideClose', $('sideHead'), 'the file list'], ['rightClose', $('right'), 'the notes']]) {
   const b = el('button', 'ic dClose', '\u00d7');
   b.id = id;
   b.type = 'button';
   b.title = 'Close ' + what;
   b.setAttribute('aria-label', b.title);
-  b.onclick = () => drawer(null);
+  b.onclick = () => { if (phone.matches || id === 'rightClose') drawer(null); else { setSideOpen(false); save(); } };
   if (id === 'rightClose') into.prepend(b); else into.append(b);
 }
+const notesX = el('button', 'ic notesX', '\u00d7');
+notesX.type = 'button';
+notesX.title = 'Close the notes';
+notesX.setAttribute('aria-label', notesX.title);
+notesX.onclick = () => { setNotesOpen(false); save(); };
 // And by a swipe: in from the left edge, the file list; in from the right edge, the notes; a drawer swiped back toward
 // its edge goes. A swipe is a quick, mostly sideways move of 50px or more; nothing it starts on is held up by it.
 {
@@ -8259,6 +8266,7 @@ function renderNotes(rehighlight = true) {
   const doc = notesDoc(), mine = doc && gateOf(doc) ? [] : notes.filter((n) => n.doc === doc);
   $('mNotes').textContent = 'Notes' + (mine.length ? ` (${mine.length})` : '');
   notesEl.innerHTML = '';
+  notesEl.append(notesX);   // first, so it is the corner and what else is on the first line stays beside it
   if (state.panes.length > 1) {
     const flip = el('button', 'flip', state.notesTop ? 'move notes below' : 'move notes above');
     flip.onclick = () => { state.notesTop = !state.notesTop; applyLayout(); renderNotes(false); save(); };
@@ -8499,7 +8507,8 @@ function marginCounts(article, path) {
     if (!b || e.clientX < b.getBoundingClientRect().right - 2) return;   // the number sits past the paragraph's right edge
     e.preventDefault();
     e.stopPropagation();
-    if (phone.matches) drawer('right'); else if (!state.notesOpen) setNotesOpen(true);
+    if (phone.matches) { if (!document.body.classList.contains('m-right')) drawer('right'); }   // drawer() toggles: out already (beside the page on a phone on its side), it stays
+    else if (!state.notesOpen) setNotesOpen(true);
     const entries = b.dataset.noteIds.split(' ').map((id) => notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`)).filter(Boolean);
     entries[0]?.scrollIntoView({ block: 'nearest' });
     for (const d of entries) flash(d);
