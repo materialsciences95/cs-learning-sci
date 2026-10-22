@@ -3,8 +3,8 @@
 ## Find in a PDF (22 October 2026; the engine's find bar, 0.4.0)
 
 - [x] **Find in a PDF**: "find" in the PDF's bar, Ctrl/Cmd+F over a PDF drawn here, and on a phone "find" in the top bar (`mFind`) or, with the bars away, in the corner (`bareFind`). It is the engine's find bar (`marginalia-engine/find`, loaded with the rest of the engine by `marginalia()`, with `find.css`, themed by the reader's colours through `--mg-find-*` in `index.html`) over the PDF's engine (`engineFinder`): every page searched, the count as it goes, the first hit from the page being read (`near`), and each hit brought into view and outlined (`showAt`, which a highlight pressed in the notes now uses too). Ctrl/Cmd+F stays the browser's anywhere else
-- [x] Browser check "find in a pdf"; the suite passes 29 of 29 in headless Chromium 141 with the engine 0.4.0 installed from its package; `make test-own` passes (275 requests as recorded)
-- [ ] **Move the lockfile to the engine's v0.4.0 tag** (`package.json`: `^0.4.0`) once it is released: until then `main` installs 0.3.1, which has no `find.js`, and the buttons do nothing (the reader keeps working)
+- [x] Browser check "find in a pdf"; the suite passes 29 of 29 in headless Chromium 141; `make test-own` passes (275 requests as recorded); the anchors check, 130 of 130
+- [x] **The engine at its v0.4.0 tag** (`package.json`: `^0.4.0`; the lockfile at its package commit `0eb915a`), checked as above with it installed from the tag. On the hub's computer: `git pull`, then `npm start` installs it (the lockfile changed); the server needs no rebuild, and the reader picks the new page up on the reload after "a newer version is ready"
 - [ ] Not checked on an iPhone, nor on the textbook it was asked for (Epp, 1057 pages: expect a few seconds to the full count on a phone)
 - [ ] Find on books' pages and HTML pages: the engine's find bar takes any finder; a book's engine is there (`bookEngine`), HTML pages need one (TODO in the engine)
 - [ ] The search to get around (the find box, `/api/search`) is unchanged: the engine's plan for searching everything, in stages (`//`), with a library index, is its TODO's first item
