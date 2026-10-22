@@ -1,7 +1,7 @@
-// The server's anchors (src/anchor.hpp) against the document engine's cases (marginalia-engine's anchor-vectors.json):
-// the same folding and hashing, and the same blocks read from HTML and Markdown sources, so a highlight the reader or
-// the engine makes is one the server agrees about. The cases were first made by this code; a newer engine must still
-// give them (the format is frozen), and so must this.
+// The server's anchors (the document engine's marginalia-anchor.hpp, as installed) against the engine's cases (anchor-vectors.json):
+// the same folding and hashing, and the same blocks read from HTML and Markdown sources. The header and the cases
+// both come from the installed package; the engine checks them itself too (app/scripts/anchor-hpp-test.mjs), and this
+// is the check that the version installed here, as this server compiles it, still gives them.
 //   build/anchors [path/to/anchor-vectors.json]     (default: the installed package's, ../hub/node_modules/…)
 #include <cstdio>
 #include <fstream>
@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "../src/anchor.hpp"
+#include "marginalia-anchor.hpp"
 #include "../vendor/cJSON.h"
 
 static int checks = 0, failed = 0;

@@ -8425,7 +8425,7 @@ function renderLatest() {
 // anchors) the first place under its heading.
 // These are the document engine's text anchors (marginalia-engine/anchor and /html, loaded at the top of this file),
 // checked against its cases (anchor-vectors.json: test/anchors.mjs here, and server-cpp's build/anchors for the
-// server, which folds, hashes and reads blocks the same way: server-cpp/src/anchor.hpp). The reader keeps no copy.
+// server, which includes the engine's marginalia-anchor.hpp). Neither keeps a copy.
 // A highlight that cannot be placed is said to be lost, not dropped.
 const lost = new Set();   // highlights whose words were not found in the document as it is now
 // Where the text now selected is: { anchor, map, start, length } (the anchor to add to a note, and the place in the

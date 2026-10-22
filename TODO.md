@@ -1,5 +1,13 @@
 # Hub — to do
 
+## No engine code left here: the server's C++ anchors come from the engine too (22 October 2026)
+
+- [x] `server-cpp/src/anchor.hpp` (the text anchors in C++, for `/api/blocks`, books and link files) moved to the engine's repository, which ships it as `dist/marginalia-anchor.hpp` from 0.2.1 and checks it against its own cases. The server includes it from the installed package: `Makefile`, `ENGINE ?= ../hub/node_modules/marginalia-engine/dist`, on the include path; without it `make` stops and says to run `npm install` in `hub/`. So the server's build needs the engine installed first, as the page always did: `start.mjs` now installs before every build (`npm start`, `build`, `test`, `test-own`, `cert`), and CI did already. `hub/package.json` asks for `^0.2.1`
+- [x] Checked with 0.2.1 built locally: `make test` (units: the installed header against the installed cases, 129; 275 requests; links; served), and a build with 0.2.0 installed stops with the message. Then with the release itself: see the next line
+- [ ] Lockfile on the `v0.2.1` tag, once the engine's release workflow makes it; CI on that
+- Not checked: Windows and macOS builds (the include path is the only change for them: standard `-I`, no system-specific code)
+
+
 ## The document engine installed from its repository; the hub keeps no copy of it (21 October 2026)
 
 Every step of "The document engine" (below) is done: the engine's release 0.2.0 is made in its repository (`klyle-11/annotation-engine`: the tag `v0.2.0`, a commit holding the built package), the hub installs it from there, serves it under its version, and uses it for everything it had its own copies of. Left: CI's secret.

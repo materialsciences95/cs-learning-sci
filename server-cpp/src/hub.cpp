@@ -26,7 +26,7 @@
 #include <vector>
 
 #include "../vendor/cJSON.h"
-#include "anchor.hpp"
+#include "marginalia-anchor.hpp"  // the engine's text anchors, from its installed package (Makefile: ENGINE)
 #include "engine.hpp"
 #include "epub.hpp"
 #include "http.hpp"
@@ -3041,7 +3041,7 @@ static http::Response answer(http::Request &req) {
   }
 
   // The blocks of a document, each known by a hash of its words: what a
-  // highlight is anchored to (see anchor.hpp).
+  // highlight is anchored to (see the engine's marginalia-anchor.hpp).
   if (p == "/api/blocks" && m == "GET") {
     Strings parts;
     auto it = req.query.find("path");

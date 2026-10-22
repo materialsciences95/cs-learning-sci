@@ -41,7 +41,27 @@ if (win) {
   env.PATH = [join(root, 'ucrt64', 'bin'), join(root, 'usr', 'bin'), env.PATH].join(';');
 }
 
+// The page's libraries (markdown, code colouring, the HTML sanitiser, PDF.js, two reading typefaces) come from npm; the document engine from
+// its own repository, at a release tag (package.json: github:klyle-11/annotation-engine#semver:^…), which npm fetches with git: this
+// machine's git must be able to read that private repository (docs: the engine's INTEGRATION.md, "Access"). npm runs again whenever
+// package.json or the lockfile is not what it last installed here (a pull that moved the engine to another version), not only when a
+// library is missing; what it installed is remembered in node_modules/.hub-installed.
+// The server is built from them as well (the engine's C++ text anchors), so this comes before every build.
+function install() {
+  const installed = join(here, 'node_modules', '.hub-installed');
+  const wanted = () => createHash('sha256').update(readFileSync(join(here, 'package.json'))).update(existsSync(join(here, 'package-lock.json')) ? readFileSync(join(here, 'package-lock.json')) : '').digest('hex');
+  const libsThere = ['marked', 'pdfjs-dist', 'marginalia-engine', '@fontsource/atkinson-hyperlegible', '@fontsource/opendyslexic'].every((lib) => existsSync(join(here, 'node_modules', lib)));
+  if (!libsThere || !existsSync(installed) || readFileSync(installed, 'utf8').trim() !== wanted()) {
+    if (npm(['install'], { cwd: here }) === 0) writeFileSync(installed, wanted() + '\n');
+    else if (!existsSync(join(here, 'node_modules', 'marginalia-engine'))) {
+      console.error('\nThe page\'s libraries could not be installed. The document engine comes from the private repository klyle-11/annotation-engine:\n  this machine\'s git must be able to read it (try: git ls-remote https://github.com/klyle-11/annotation-engine).\n');
+      process.exit(1);
+    }
+  }
+}
+
 function build() {
+  install();
   const made = run('make', ['-s', '-C', server, 'hubd']);
   if (made !== 0 && !existsSync(exe)) {
     console.error('\nThe server could not be built. It needs a C++ compiler, make and mbedTLS 3.\n  macOS:            brew install mbedtls\n  Windows:          see WINDOWS.md\n  Raspberry Pi OS:  see WINDOWS.md, "Raspberry Pi and other Linux"\n');
@@ -55,7 +75,7 @@ if (serve) args.shift();
 if (what === 'build') { build(); process.exit(0); }
 if (what === 'test') { build(); process.exit(run('bash', ['test/contract.sh'], { cwd: server })); }
 // The same tests on a copy of the server built apart (server-cpp/build/hubd-own), so the hub can stay running meanwhile.
-if (what === 'test-own') process.exit(run('make', ['-s', '-C', server, 'test-own']));
+if (what === 'test-own') { install(); process.exit(run('make', ['-s', '-C', server, 'test-own'])); }
 if (what === 'cert' || what === 'new-authority') { build(); process.exit(run(exe, [what === 'cert' ? '--make-cert' : '--new-authority', ...args.slice(1)])); }
 
 // Options of this script; anything else is handed to the server as it is.
@@ -86,21 +106,6 @@ if (serve) {
   }
   const at = serve === '--add-folder' && !target.startsWith('~') ? resolve(env.INIT_CWD || process.cwd(), target) : target;
   process.exit(run(exe, [folder, '--www', here, ...rest, serve, ...(at ? [at] : [])]));
-}
-// The page's libraries (markdown, code colouring, the HTML sanitiser, PDF.js, two reading typefaces) come from npm; the document engine from
-// its own repository, at a release tag (package.json: github:klyle-11/annotation-engine#semver:^…), which npm fetches with git: this
-// machine's git must be able to read that private repository (docs: the engine's INTEGRATION.md, "Access"). npm runs again whenever
-// package.json or the lockfile is not what it last installed here (a pull that moved the engine to another version), not only when a
-// library is missing; what it installed is remembered in node_modules/.hub-installed.
-const installed = join(here, 'node_modules', '.hub-installed');
-const wanted = () => createHash('sha256').update(readFileSync(join(here, 'package.json'))).update(existsSync(join(here, 'package-lock.json')) ? readFileSync(join(here, 'package-lock.json')) : '').digest('hex');
-const libsThere = ['marked', 'pdfjs-dist', 'marginalia-engine', '@fontsource/atkinson-hyperlegible', '@fontsource/opendyslexic'].every((lib) => existsSync(join(here, 'node_modules', lib)));
-if (!libsThere || !existsSync(installed) || readFileSync(installed, 'utf8').trim() !== wanted()) {
-  if (npm(['install'], { cwd: here }) === 0) writeFileSync(installed, wanted() + '\n');
-  else if (!existsSync(join(here, 'node_modules', 'marginalia-engine'))) {
-    console.error('\nThe page\'s libraries could not be installed. The document engine comes from the private repository klyle-11/annotation-engine:\n  this machine\'s git must be able to read it (try: git ls-remote https://github.com/klyle-11/annotation-engine).\n');
-    process.exit(1);
-  }
 }
 build();
 
