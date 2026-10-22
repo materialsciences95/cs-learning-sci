@@ -139,7 +139,22 @@ const shownLines = (p) => p.evaluate(() => [...document.querySelectorAll('#tree 
   for (let x = e.parentNode; x && x.id !== 'tree'; x = x.parentNode) if (x.tagName === 'DETAILS' && !x.open && !(e.tagName === 'SUMMARY' && e.parentNode === x)) return false;
   return true;
 }).length);
-const write = async (p, text) => { await p.fill('#input', text); await p.press('#input', 'Enter'); };
+// Write a note and save it: Enter is a new line in the note box, Ctrl+Enter saves.
+const write = async (p, text) => { await p.fill('#input', text); await p.press('#input', 'Control+Enter'); };
+// Select the first words of a paragraph of the document being read (the active pane's) (a note goes on words selected, or on a highlight).
+const selectWords = async (p, skip = 0) => {
+  await until(p, () => [...document.querySelectorAll('#panes .pane.active article p')].some((e) => e.firstChild?.nodeType === 3 && e.firstChild.data.trim().split(/\s+/).length > 6), null, 15000);
+  const picked = await p.evaluate((skip) => {
+    const paras = [...document.querySelectorAll('#panes .pane.active article p')].filter((e) => e.firstChild?.nodeType === 3 && e.firstChild.data.trim().split(/\s+/).length > 6);
+    const t0 = paras[skip % paras.length].firstChild, words = t0.data.match(/^\s*\S+\s+\S+\s+\S+/)[0], r = document.createRange();
+    r.setStart(t0, words.search(/\S/)); r.setEnd(t0, words.length);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    document.dispatchEvent(new Event('selectionchange'));
+    return r.toString().replace(/\s+/g, ' ').trim();
+  }, skip);
+  await until(p, (s) => (document.getElementById('context')?.textContent || '').includes(s), picked);
+  return picked;
+};
 const savedLine = (p) => p.evaluate(() => document.getElementById('saved').textContent);
 
 // ---- the checks ---------------------------------------------------------------------------
@@ -264,9 +279,23 @@ const checks = [
   ['notes', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
+    // Enter is a new line, not "save".
+    await p.fill('#input', 'line one');
+    await p.press('#input', 'Enter');
+    await p.keyboard.type('line two');
+    check(t, (await p.inputValue('#input')) === 'line one\nline two', 'Enter in the note box makes a new line');
+    // With nothing selected and no highlight, a note is not saved: it stays in the box, and the box says why.
+    const before = notesOnDisk().length;
+    await p.press('#input', 'Control+Enter');
+    await p.waitForTimeout(400);
+    check(t, notesOnDisk().length === before && (await p.inputValue('#input')) === 'line one\nline two' && /Select the words first/.test(await p.textContent('#context')),
+      'a note with nothing to go on is not saved, and stays in the box');
     const text = 'A note from the browser test ' + Date.now();
+    const on = await selectWords(p);
     await write(p, text);
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
+    const made = notesOnDisk().find((n) => n.text === text);
+    check(t, made?.quote === on && !!made?.type, `on words selected, it is a highlight in the colour in use, and the note on it (${made?.type})`);
     const parent = notesOnDisk().find((n) => n.text === text);
     check(t, !!parent?.stamps?.text, 'a note reaches the server, stamped');
     await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .meta button`)].find((b) => b.textContent === 'reply').click(), parent.id);
@@ -303,6 +332,7 @@ const checks = [
     await open(p, 'c-lessons-project/README.md');
     await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
     const text = 'Written while the server would not take it ' + Date.now();
+    await selectWords(p, 1);   // each check its own paragraph: the highlights of the ones before are redrawn meanwhile
     await write(p, text);
     await until(p, () => /to send/.test(document.getElementById('saved').textContent));
     check(t, true, 'a note the server does not take waits ("to send")');
@@ -318,6 +348,7 @@ const checks = [
     await p.evaluate(() => { const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
     await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
     const text = 'Written with the small store full ' + Date.now();
+    await selectWords(p, 2);
     await write(p, text);
     await until(p, () => /to send/.test(document.getElementById('saved').textContent));
     await p.unroute('**/api/notes');
@@ -337,6 +368,7 @@ const checks = [
       await until(a, () => !document.getElementById('moved').hidden);
       check(t, true, 'a page left on a workspace is told another was opened');
       var text = 'Meant for the first workspace ' + Date.now();
+      await selectWords(a, 3);
       await write(a, text);
       await until(a, () => /to send/.test(document.getElementById('saved').textContent));
       check(t, !notesOnDisk(join(spaces, 'Other')).some((n) => n.text === text) && !notesOnDisk().some((n) => n.text === text), 'its note goes into neither workspace, and waits');

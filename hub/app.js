@@ -16,7 +16,7 @@ const MG = await fetch('/vendor/marginalia/manifest.json')
   });
 const { clear, domMap, highlight, locate, pointAnchor, themeCss } = await import(MG + 'html.js');
 // Its flyout too, the panel over a selection or a highlight (showFlyout, below), with its style sheet.
-const { Flyout, threadOn } = await import(MG + 'flyout.js');
+const { Flyout, threadOn, endRect } = await import(MG + 'flyout.js');
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: MG + 'flyout.css' }));
 
 const $ = (id) => document.getElementById(id);
@@ -25,6 +25,7 @@ const panesEl = $('panes'), treeEl = $('tree'), tocEl = $('toc'), notesEl = $('n
 
 let docs = [], config = { title: '' }, notes = [], pendingQuote = '', pendingHead = null, activeHl = null, editing = false;
 let pendingAt = null;   // where the selection behind pendingQuote begins: { article, node, offset }
+let askWords = false;   // a note was refused for having nothing to go on (see the note box's submit): renderContext says so
 let pendingMg = null;   // the same for words selected on a PDF's page: { of, fields(), clear() } (see drawPdf)
 let pendingTime = null; // the same for a moment of a sound or video file, or a stretch of it: { path, t, end } (see marksRail)
 // Layout: one or two panes, each with its open tabs. Saved per folder.
@@ -4380,7 +4381,7 @@ async function drawDoc(pane, hash, keepScroll) {
           const sel = d.getSelection();
           if (sel.isCollapsed || !sel.rangeCount || !pendingQuote) return;
           activeHl = null;
-          showFlyout(where(sel.getRangeAt(0).getBoundingClientRect()), below);
+          showFlyout(where(selRect(sel.getRangeAt(0))), below);
         };
         d.addEventListener('pointerdown', (e) => {
           setActive(pane);
@@ -4577,7 +4578,7 @@ async function drawDoc(pane, hash, keepScroll) {
     const sel = window.getSelection();
     if (sel.isCollapsed || !sel.rangeCount || !pendingQuote || !article.contains(sel.anchorNode)) return;
     activeHl = null;
-    showFlyout(sel.getRangeAt(0).getBoundingClientRect());
+    showFlyout(selRect(sel.getRangeAt(0)));
   }));
   const follow = perFrame(() => track(pane));   // headings are measured once per frame, not once per scroll event
   scroller.addEventListener('scroll', () => { follow(); hideFlyout(); keepPlace(path, scroller.scrollTop); }, { passive: true });
@@ -5870,7 +5871,9 @@ async function drawPdf(pane, path, box, bar, copy) {
             // The swatches come when the selection has stopped changing, beside it.
             flyTimer = setTimeout(() => {
               const b = pendingMg?.of === scroller ? surface.rects(range.unit, cut.start, cut.end) : [];
-              if (b.length) showFlyout(around(b), touch.matches);
+              // On a touch screen against the end of the last line selected (see selRect), beside it.
+              const end = b.length && touch.matches ? around(b.slice(-1)) : null;
+              if (b.length) showFlyout(end ? { left: end.right, top: end.top, bottom: end.bottom, width: 0 } : around(b), touch.matches);
             }, 350);
           }
           renderContext();
@@ -7094,7 +7097,7 @@ document.addEventListener('selectionchange', () => {
     const s = window.getSelection();
     if (s.isCollapsed || !s.rangeCount || !pendingQuote) return;
     activeHl = null;
-    showFlyout(s.getRangeAt(0).getBoundingClientRect(), true);
+    showFlyout(selRect(s.getRangeAt(0)), true);
   }, 400);
 });
 
@@ -7146,8 +7149,10 @@ function renderContext() {
     c.append('On: ', x, el('b', '', '“' + pendingQuote + '”'));
   } else {
     const cur = views[state.active].cur;
-    c.append('In: ', el('b', '', (d.front ? 'Front page' : titleOf(d)) + (cur && cur.textContent !== d.title ? ' › ' + cur.textContent : '')), mediaFor(d.path) ? (touch.matches ? '  · “mark” pins the note to where it is playing' : '  · M, or “mark”, pins the note to where it is playing') : '  · select text to pin the note to it');
+    if (askWords && input.value.trim()) return c.append(el('b', '', mediaFor(d.path) ? 'Mark a moment first' : 'Select the words first'), mediaFor(d.path) ? ': a note goes on a moment (M, or “mark”). It is kept here meanwhile.' : ': a note goes on a highlight. It is kept here meanwhile.');
+    c.append('In: ', el('b', '', (d.front ? 'Front page' : titleOf(d)) + (cur && cur.textContent !== d.title ? ' › ' + cur.textContent : '')), mediaFor(d.path) ? (touch.matches ? '  · “mark” pins the note to where it is playing' : '  · M, or “mark”, pins the note to where it is playing') : '  · select words to write a note on them');
   }
+  if (hl || pendingQuote || pendingTime || mine || to) askWords = false;
 }
 // While nothing is being written, the note box is one line: the button that puts the bars away, the box itself, and #fav.
 // What it is about, the help and "Save note" come when the box is pressed into, or while it holds something (text, a
@@ -7215,9 +7220,13 @@ $('composer').onsubmit = async (e) => {
   e.preventDefault();
   const text = input.value.trim(), doc = activeDoc();
   if (!text || !doc) return;
+  const hl = hlNote(), to = replyTo && notes.find((n) => n.id === replyTo), mine = editingNote && notes.find((n) => n.id === editingNote);
+  // A note goes on something: a highlight, words selected (made a highlight in the colour in use), a moment of a
+  // recording, or the note it answers. With none of those (the selection was lost, say), it is not saved and what was
+  // written stays in the box, so it never becomes a note on nothing.
+  if (!mine && !to && !hl && !pendingQuote && !pendingTime) { askWords = true; renderContext(); flash($('context')); return; }
   endRefs();
   input.value = '';
-  const hl = hlNote(), to = replyTo && notes.find((n) => n.id === replyTo), mine = editingNote && notes.find((n) => n.id === editingNote);
   replyTo = null;
   editingNote = null;
   if (mine) await noteOp({ kind: 'set', id: mine.id, fields: { text } });
@@ -7234,8 +7243,9 @@ $('composer').onsubmit = async (e) => {
   if (!state.notesOpen) setNotesOpen(true);
   notesEl.lastElementChild?.scrollIntoView({ block: 'nearest' });
 };
+// Enter is a new line, on a phone and a computer alike; Ctrl+Enter (⌘+Enter on a Mac) or "Save note" saves.
 input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('composer').requestSubmit(); }
   if (e.key === 'Escape') { endRefs(); if (editingNote) { editingNote = null; input.value = ''; renderContext(); renderNotes(false); } else if (replyTo) { replyTo = null; renderContext(); } }
 });
 
@@ -7782,8 +7792,8 @@ async function pendingPlace() {
 // The selection on a PDF's page is done with (made into a highlight, or let go).
 function dropPendingMg() { const m = pendingMg; pendingMg = null; m?.clear(); }
 const laterNotes = perFrame(() => renderNotes(false));
-// A note or highlight on the current selection (or, with no selection, on the
-// section being read).
+// A note or highlight on the current selection, in the colour in use (the first kind until one is chosen), or on the
+// moment of a recording. Never on nothing: the note box and highlightSelection only call it with one of the two.
 async function createNote(text) {
   if (pendingTime) {   // on a moment of a sound or video file (see marksRail)
     const at = pendingTime, note = makeNote({ doc: at.path, text, type: curType().id, headingText: atLabel(at), media: at.end > at.t ? { t: at.t, end: at.end } : { t: at.t } });
@@ -7792,7 +7802,7 @@ async function createNote(text) {
   }
   const head = (pendingQuote && pendingHead) || views[state.active].cur;
   const note = makeNote({
-    doc: notesDoc(), text, quote: pendingQuote, type: pendingQuote ? curType().id : '',
+    doc: notesDoc(), text, quote: pendingQuote, type: curType().id,
     heading: head?.dataset?.slug || '', headingText: head?.textContent || '',
     ...(await pendingPlace()),
   });
@@ -7819,6 +7829,10 @@ const fly = new Flyout({ element: $('flyout'), actions: {
   edit: (id) => editNote(id),
   remove: async (id) => { await noteOp({ kind: 'del', id }); activeHl = null; renderContext(); loadNotes(); },
 } });
+// What the flyout is placed against for words selected: on a touch screen the end of the selection, where the finger
+// left the last handle, so that it goes beside the words (the engine's `side`, its default there) and iOS's own Copy and
+// Look Up menu, over or under them, does not cover it; elsewhere the words' whole box, with the flyout above them.
+const selRect = (range) => (touch.matches ? endRect(range) : range.getBoundingClientRect());
 function showFlyout(rect, below) {
   const hl = flyHl = hlNote();
   fly.show(rect, {
