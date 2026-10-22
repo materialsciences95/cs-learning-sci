@@ -1,5 +1,14 @@
 # Hub — to do
 
+## Find in a PDF (22 October 2026; the engine's find bar, 0.4.0)
+
+- [x] **Find in a PDF**: "find" in the PDF's bar, Ctrl/Cmd+F over a PDF drawn here, and on a phone "find" in the top bar (`mFind`) or, with the bars away, in the corner (`bareFind`). It is the engine's find bar (`marginalia-engine/find`, loaded with the rest of the engine by `marginalia()`, with `find.css`, themed by the reader's colours through `--mg-find-*` in `index.html`) over the PDF's engine (`engineFinder`): every page searched, the count as it goes, the first hit from the page being read (`near`), and each hit brought into view and outlined (`showAt`, which a highlight pressed in the notes now uses too). Ctrl/Cmd+F stays the browser's anywhere else
+- [x] Browser check "find in a pdf"; the suite passes 29 of 29 in headless Chromium 141; `make test-own` passes (275 requests as recorded); the anchors check, 130 of 130
+- [x] **The engine at its v0.4.0 tag** (`package.json`: `^0.4.0`; the lockfile at its package commit `0eb915a`), checked as above with it installed from the tag. On the hub's computer: `git pull`, then `npm start` installs it (the lockfile changed); the server needs no rebuild, and the reader picks the new page up on the reload after "a newer version is ready"
+- [ ] Not checked on an iPhone, nor on the textbook it was asked for (Epp, 1057 pages: expect a few seconds to the full count on a phone)
+- [ ] Find on books' pages and HTML pages: the engine's find bar takes any finder; a book's engine is there (`bookEngine`), HTML pages need one (TODO in the engine)
+- [ ] The search to get around (the find box, `/api/search`) is unchanged: the engine's plan for searching everything, in stages (`//`), with a library index, is its TODO's first item
+
 ## The engine on a phone: PDFs selectable again, and their theme (22 October 2026; `REVIEW.md`, 60)
 
 - [x] **The service worker no longer stops the engine from starting on a slow link.** Since the engine moved out of the hub its files have a path for each version, so a phone fetched them all again, the 2.6 MB WebAssembly through `sw.js`, which cut any fetch off at 8 s and handed one answer to two requests at once (the PDF's engine, and the one that learns books' front matter behind the start). On an iPhone a PDF's words could then not be selected, and "theme" turned its pages black. Now only the check behind a copy already handed over has the 8 s limit, each request gets its own copy of the answer, and a file that cannot be kept is still given to the page

@@ -505,7 +505,20 @@ for (const [b, id, title, times] of [[bareLess, 'bareLess', 'Smaller pages', 1 /
   b.setAttribute('aria-label', title);
   b.onclick = () => { const z = views[state.active]?.zoom; if (z?.path === state.panes[state.active]?.active) z.by(times); };
 }
-bareBar.append(bareGear, bareTools, bareLess, bareMore, bareWhere);
+// Find in a PDF: with the bars away, here; on a phone, in its top bar too (mFind), beside the PDF's controls.
+const bareFind = el('button', '', 'find');
+bareFind.id = 'bareFind';
+bareFind.type = 'button';
+bareFind.title = 'Find words in this PDF, every page (Ctrl/Cmd+F)';
+bareFind.setAttribute('aria-label', bareFind.title);
+const openPdfFind = () => {
+  const f = views[state.active]?.pdfFind, here = !!f && f.path === state.panes[state.active]?.active;
+  if (here) f.open();
+  return here;   // false: no PDF of the reader's own is in front, and Ctrl/Cmd+F is the browser's
+};
+bareFind.onclick = openPdfFind;
+$('mFind').onclick = openPdfFind;
+bareBar.append(bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   state.bare = false;
@@ -525,6 +538,7 @@ function paintBareWhere() {
   bareWhere.textContent = w && w.path === open && !said ? w.text : '';
   bareLess.hidden = bareMore.hidden = !(v?.zoom?.path === open && isPdf(open || '')) || said;
   bareTools.hidden = !isPdf(open || '');
+  bareFind.hidden = !(isPdf(open || '') && v?.pdfFind?.path === open);
   bareTools.setAttribute('aria-pressed', !!state.pdfTools);
 }
 addEventListener('resize', paintBareWhere);
@@ -3847,6 +3861,7 @@ document.addEventListener('keydown', (e) => {
   if (gateOpen()) return;
   if (seekOn() && e.key === 'Escape' && !seekEl.hidden && !seekEl.contains(e.target)) return closeSeek();   // in it, see just above
   const typing = e.target.closest?.('input, textarea, select, [contenteditable]');
+  if (e.key === 'f' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && openPdfFind()) { e.preventDefault(); return; }
   if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey)) {
     e.preventDefault();
     if (!seekOn()) { if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); findBox.focus(); findBox.select(); }
@@ -5477,11 +5492,13 @@ function showMedia(pane, path) {
 // here (double-press a word, drag its two handles), the layer highlights are drawn in, and the recolouring of pages.
 // Fetched the first time a PDF is drawn here; without it a PDF is still drawn, and nothing on it can be selected.
 let mgLib = null;
-const marginalia = () => (mgLib ||= Promise.all(['index', 'selection', 'themes'].map((m) => import(`${MG}${m}.js`))).then((parts) => {
-  const css = el('link');
-  css.rel = 'stylesheet';
-  css.href = MG + 'ui.css';
-  document.head.append(css);
+const marginalia = () => (mgLib ||= Promise.all(['index', 'selection', 'themes', 'find'].map((m) => import(`${MG}${m}.js`))).then((parts) => {
+  for (const sheet of ['ui.css', 'find.css']) {
+    const css = el('link');
+    css.rel = 'stylesheet';
+    css.href = MG + sheet;
+    document.head.append(css);
+  }
   return Object.assign({}, ...parts);
 }).catch((e) => { mgLib = null; throw e; }));
 // A PDF's file, for the engine, which reads it in place: the copy kept on this device, or the whole file from the server.
@@ -5734,6 +5751,10 @@ async function drawPdf(pane, path, box, bar, copy) {
   const got = { bytes: 0 };   // what PDF.js has been handed of the file since it was opened (see pdfFrom)
   const opened = new Promise((ok) => (ready = ok)), forget = () => { ready(null); if (openPdfs.get(path) === opened) openPdfs.delete(path); };
   openPdfs.set(path, opened);
+  // Find in this PDF (marginalia-engine/find): there once the engine has the file (null if it cannot have it).
+  let foundBar;
+  const findBar = new Promise((ok) => (foundBar = ok));
+  v.pdfFind = { path, open: async () => (await findBar)?.open() };
   try {
     lib = await pdfjs();
     ({ doc, size: fileSize } = await pdfOpen(lib, path, copy, got));
@@ -5898,19 +5919,24 @@ async function drawPdf(pane, path, box, bar, copy) {
     for (const d of notesEl.querySelectorAll('.note')) d.classList.toggle('lost', lost.has(d.dataset.id));
     paintAll();
   }).catch(() => {}));
-  // Bring a highlight into view: a third of the way down the window, and outlined for a moment once its page is drawn.
-  const showMark = async (id) => {
-    await placeMarks();
-    const at = marks.get(id)?.at, h = at && holders[at.unit];
-    if (!h) return;
-    const page = await doc.getPage(at.unit + 1), boxes = boxesIn(page.getViewport({ scale: h.clientWidth / page.getViewport({ scale: 1 }).width }), at);
-    scroller.scrollTop += h.getBoundingClientRect().top + around(boxes).top - scroller.getBoundingClientRect().top - scroller.clientHeight / 3;
+  // Bring words on a page into view, a third of the way down the window, and outline them for a moment once the page is
+  // drawn: a highlight's (showMark), or a word found (the find bar). `at` has their boxes on the page (`rects`).
+  const showAt = async (unit, at) => {
+    const h = holders[unit];
+    if (!h || !at) return;
+    const page = await doc.getPage(unit + 1), boxes = boxesIn(page.getViewport({ scale: h.clientWidth / page.getViewport({ scale: 1 }).width }), at);
+    scroller.scrollTop += h.getBoundingClientRect().top + (boxes.length ? around(boxes).top : 0) - scroller.getBoundingClientRect().top - scroller.clientHeight / 3;
     let tries = 0;
     const wait = setInterval(() => {
-      const p = pages.get(at.unit);
+      const p = pages.get(unit);
       if (p) p.overlay.flash(boxesIn(p.viewport, at));
       if (p || ++tries > 50 || !scroller.isConnected) clearInterval(wait);
     }, 100);
+  };
+  const showMark = async (id) => {
+    await placeMarks();
+    const at = marks.get(id)?.at;
+    if (at) await showAt(at.unit, at);
   };
   v.pdfMarks = { place: placeMarks, paint: paintAll, show: showMark };
   // The pages' theme was changed (`again`), or the engine has just come: dark pages want their highlights laid over, not multiplied.
@@ -5928,6 +5954,8 @@ async function drawPdf(pane, path, box, bar, copy) {
   sized.observe(scroller);
   const shut = () => {
     sized.disconnect();
+    mg?.find?.destroy();
+    if (v.pdfFind?.path === path) v.pdfFind = null;
     mg?.selection.destroy();
     mg?.recolourer.close();
     mg?.engine.close();
@@ -6004,6 +6032,18 @@ async function drawPdf(pane, path, box, bar, copy) {
         },
       });
       mg = { lib, engine, summary, selection, recolourer: new lib.Recolorer() };
+      // Find: every page searched by the engine, the count as it goes; the word chosen brought into view and outlined, as
+      // a highlight pressed in the notes is. It begins from the page being read.
+      mg.find = new lib.FindBar({
+        finder: lib.engineFinder(engine),
+        go: async (hit) => showAt(hit.unit, { rects: await engine.rects(hit.unit, hit.start, hit.end) }),
+        near: () => {
+          const top = scroller.getBoundingClientRect().top + scroller.clientHeight / 3, at = holders.find((h) => h.getBoundingClientRect().bottom > top);
+          return at ? { unit: Number(at.dataset.n) - 1 } : null;
+        },
+        labels: { placeholder: 'Find in this PDF', panel: 'Find in this PDF' },
+      });
+      foundBar(mg.find);
       scroller.classList.add('mg-selectable');
       // The engine stopped and started again by itself: it has the file again, and nothing here was kept in it.
       engine.onRestart = async () => { read.clear(); marks.clear(); await placeMarks(); };
@@ -6014,6 +6054,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     } catch (e) {
       // No engine (a server from before it had one), or a file it cannot read (locked with a password, or damaged): the pages are drawn all the same.
       engine?.close();
+      foundBar(null);
       console.warn('The document engine did not open ' + path + ': nothing can be selected on its pages.', e?.code || e);
     }
   })();
@@ -6126,6 +6167,12 @@ function showPdf(pane, path) {
     frame.paint = paint;
     open.href = rawUrl(path);
     bar.append(night, keepBtn(path));
+    if (own) {
+      const findB = el('button', '', 'find');
+      findB.title = 'Find words in this PDF, every page (Ctrl/Cmd+F)';
+      findB.onclick = () => views[pane]?.pdfFind?.open();
+      night.before(findB);
+    }
     if (here) { night.after(mine); bar.append(open); }   // a copy has the one way to be shown, and no address a tab of its own could open
     if (own) {
       frame.className = 'pdf pdfwrap';
@@ -7185,6 +7232,7 @@ function chrome() {
   const here = docOf(activeDoc());
   $('mTitle').textContent = here ? (here.front ? config.title : here.title) : config.title;
   $('mTools').hidden = !isPdf(activeDoc());
+  $('mFind').hidden = !isPdf(activeDoc());
   $('mTools').setAttribute('aria-pressed', !!state.pdfTools);
   if (activeDoc()) history.replaceState(null, '', '?doc=' + encodeURIComponent(activeDoc()));
   noteWhere();
