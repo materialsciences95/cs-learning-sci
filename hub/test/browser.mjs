@@ -332,7 +332,7 @@ const checks = [
     await open(p, 'c-lessons-project/README.md');
     await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
     const text = 'Written while the server would not take it ' + Date.now();
-    await selectWords(p);
+    await selectWords(p, 1);   // each check its own paragraph: the highlights of the ones before are redrawn meanwhile
     await write(p, text);
     await until(p, () => /to send/.test(document.getElementById('saved').textContent));
     check(t, true, 'a note the server does not take waits ("to send")');
@@ -348,7 +348,7 @@ const checks = [
     await p.evaluate(() => { const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
     await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
     const text = 'Written with the small store full ' + Date.now();
-    await selectWords(p);
+    await selectWords(p, 2);
     await write(p, text);
     await until(p, () => /to send/.test(document.getElementById('saved').textContent));
     await p.unroute('**/api/notes');
@@ -368,7 +368,7 @@ const checks = [
       await until(a, () => !document.getElementById('moved').hidden);
       check(t, true, 'a page left on a workspace is told another was opened');
       var text = 'Meant for the first workspace ' + Date.now();
-      await selectWords(a);
+      await selectWords(a, 3);
       await write(a, text);
       await until(a, () => /to send/.test(document.getElementById('saved').textContent));
       check(t, !notesOnDisk(join(spaces, 'Other')).some((n) => n.text === text) && !notesOnDisk().some((n) => n.text === text), 'its note goes into neither workspace, and waits');
