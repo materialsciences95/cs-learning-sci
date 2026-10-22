@@ -1,5 +1,14 @@
 # Hub — to do
 
+## The engine on a phone: PDFs selectable again, and their theme (22 October 2026; `REVIEW.md`, 60)
+
+- [x] **The service worker no longer stops the engine from starting on a slow link.** Since the engine moved out of the hub its files have a path for each version, so a phone fetched them all again, the 2.6 MB WebAssembly through `sw.js`, which cut any fetch off at 8 s and handed one answer to two requests at once (the PDF's engine, and the one that learns books' front matter behind the start). On an iPhone a PDF's words could then not be selected, and "theme" turned its pages black. Now only the check behind a copy already handed over has the 8 s limit, each request gets its own copy of the answer, and a file that cannot be kept is still given to the page
+- [x] Browser check "the engine under the service worker" (the first that lets the service worker run): fails on the old `sw.js`, passes on the new; the suite passes 28 of 28 in headless Chromium 141. Reproduced and checked by hand under WebKit (WebKitGTK 2.52, MiniBrowser through WebDriver) behind a proxy letting 200 KB a second through: no engine on any load before; the engine on the first load (22 s at that speed) and every reload after, and "theme" giving the pages the theme's paper
+- [x] The textbook it was reported on is a born-digital PDF (13.4 MB, 1057 pages, not locked): the engine reads it in pieces (0.2 MB to open) and page 223 has its 1812 characters of text, so it needs no OCR
+- [ ] Not checked on an iPhone itself. To get it there: pull on the hub's computer (no restart: `sw.js` is a page file), then open the reader on the phone and reload once more when it offers the newer version. The first PDF opened after that fetches the engine once (slowly on a slow link) and keeps it
+- [ ] No automated check for the 8 s cut-off: it needs a slow link. By hand: a TCP proxy in front of a scratch hub that sends 200,000 bytes a second, and the PDF opened through it in a browser that lets the service worker run
+- [ ] When the engine does not start on a PDF, the reader still says so only in the console, and a dark theme still turns the pages inside out: with no engine the pages could be recoloured as a scan is (`pageJob` with `scan`, from `marginalia-engine/themes`, which needs no engine), keeping the theme's paper
+
 ## No banner for being offline; the saved line in the settings (22 October 2026)
 
 - [x] The note box's line saying whether everything is saved ("saved", "3 to send", "all sent · offline since 7:30") is no longer in the note box's row, where it crowded the writing (most on a phone): it is in the settings, under Connection, on its first line ("● Connected to the server · saved"). Same element (`#saved`) and words, so the browser checks that read it pass as they were (27 of 27). A change refused or not saved still shows in the line over the file list

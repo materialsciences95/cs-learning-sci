@@ -66,7 +66,9 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
-    if (!held) return refresh(cache, url.pathname, null);   // nothing kept yet: wait for the server
+    // Nothing kept yet: wait for the server. Each request gets a copy of its own: two asking at once (the engine's
+    // WebAssembly, for a PDF and a book opened together) share one fetch, and an answer can be read only once.
+    if (!held) return refresh(cache, url.pathname, null).then((r) => r.clone());
     e.waitUntil(refresh(cache, url.pathname, held).catch(() => {}));
     return held;
   })());
@@ -80,18 +82,24 @@ function refresh(cache, key, held) {
   if (refreshing.has(key)) return refreshing.get(key);
   const previous = held && held.clone(); // the browser may consume held while this waits
   const pending = refreshTail.then(() => refreshOne(cache, key, previous));
-  refreshTail = pending.catch(() => {});
+  refreshTail = pending.then(() => {}, () => {});   // not the answer itself: its unread body would be held until the next
   refreshing.set(key, pending);
   pending.then(() => refreshing.delete(key), () => refreshing.delete(key));
   return pending;
 }
 async function refreshOne(cache, key, held) {
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), WAIT);
+  // Only the check behind a copy already handed over is cut short. With nothing kept, the page is waiting on this very
+  // answer, and the largest (the engine's WebAssembly, 2.6 MB, the first time a PDF or a book is opened after the engine
+  // changed) takes longer than WAIT on a slow link to the hub: cut off, it was never kept, so it was cut off again at
+  // every load and the engine never started on that device (a PDF's words could not be selected, and its theme fell
+  // back to turning the page inside out).
+  const ctl = new AbortController(), timer = held ? setTimeout(() => ctl.abort(), WAIT) : 0;
   try {
     // 'no-cache': the browser asks the server whether its copy is still current, and only a changed file is sent again.
     const r = await fetch(key, { signal: ctl.signal, cache: 'no-cache' });
     if (!r.ok) return r;
-    await cache.put(key, r.clone());
+    // A device with no room left to keep it is still given the file.
+    if (!(await cache.put(key, r.clone()).then(() => true, () => false))) return r;
     if (key === MANIFEST && held) await keepEngines(cache, [await versionOf(held.clone()), await versionOf(r.clone())]);
     const was = held && held.headers.get('etag'), now = r.headers.get('etag');
     // A tag changes with a file's time even when its bytes do not: compare the

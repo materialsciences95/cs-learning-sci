@@ -526,6 +526,27 @@ const checks = [
     check(t, asked.some((u) => u.includes('90ms-RKSJ-H')) && asked.some((u) => u.includes('FoxitSymbol')), 'PDF.js is given its character maps and typefaces');
   }],
 
+  // The other checks block the service worker; a phone has it. Two of its faults left the engine unable to start on an
+  // iPhone after the engine moved to versioned paths: an answer shared by two requests at once (one could not read it),
+  // and a first fetch cut off after 8 s (on a slow link the WebAssembly never arrived, so was never kept, every load).
+  ['the engine under the service worker', async (t) => {
+    const p = await page(t, { ...PHONE, serviceWorkers: 'allow' });
+    await open(p, 'README.md');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await open(p, 'README.md');
+    check(t, await p.evaluate(() => !!navigator.serviceWorker.controller), 'the page is the service worker\'s');
+    const got = await p.evaluate(async () => {
+      const { version } = await (await fetch('/vendor/marginalia/manifest.json')).json(), url = `/vendor/marginalia/${version}/wasm/marginalia_wasm_bg.wasm`;
+      const sizes = await Promise.all([fetch(url), fetch(url)].map((r) => r.then((x) => x.arrayBuffer()).then((b) => b.byteLength, (e) => String(e))));
+      return { sizes, kept: !!(await (await caches.open('hub-shell-v1')).match(url)) };
+    });
+    check(t, got.sizes.every((n) => n === got.sizes[0] && n > 1e6), `two asking at once for the engine's WebAssembly both get it (${got.sizes.join(', ')})`);
+    check(t, got.kept, 'and it is kept for the next load');
+    await open(p, 'fonts.pdf');
+    await until(p, () => /Plain words/.test(document.querySelector('.pdftext')?.textContent || '') && document.querySelector('.mg-selectable'), null, 20000);
+    check(t, true, 'a PDF opens in the engine, its words selectable');
+  }],
+
   ['where was I', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
