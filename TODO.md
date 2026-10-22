@@ -4,7 +4,7 @@
 
 - [x] `server-cpp/src/anchor.hpp` (the text anchors in C++, for `/api/blocks`, books and link files) moved to the engine's repository, which ships it as `dist/marginalia-anchor.hpp` from 0.2.1 and checks it against its own cases. The server includes it from the installed package: `Makefile`, `ENGINE ?= ../hub/node_modules/marginalia-engine/dist`, on the include path; without it `make` stops and says to run `npm install` in `hub/`. So the server's build needs the engine installed first, as the page always did: `start.mjs` now installs before every build (`npm start`, `build`, `test`, `test-own`, `cert`), and CI did already. `hub/package.json` asks for `^0.2.1`
 - [x] Checked with 0.2.1 built locally: `make test` (units: the installed header against the installed cases, 129; 275 requests; links; served), and a build with 0.2.0 installed stops with the message. Then with the release itself: see the next line
-- [ ] Lockfile on the `v0.2.1` tag, once the engine's release workflow makes it; CI on that
+- [x] Lockfile on the `v0.2.1` tag (package commit `38c0a3f`, made by the engine's release workflow from the merge `756e9d4`); with it, from a clean build: `make test` (units 129 + 51, 275 requests, links, served) and `test/anchors.mjs` (127). CI on the pull request
 - Not checked: Windows and macOS builds (the include path is the only change for them: standard `-I`, no system-specific code)
 
 
