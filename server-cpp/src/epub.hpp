@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "anchor.hpp"
+#include "marginalia-anchor.hpp"  // the engine's text anchors, from its installed package (Makefile: ENGINE)
 #include "zip.hpp"
 
 namespace epub {

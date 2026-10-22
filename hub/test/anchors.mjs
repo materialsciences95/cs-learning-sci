@@ -1,7 +1,7 @@
 // The text anchors the reader uses, as installed: the document engine's (marginalia-engine/anchor, loaded by app.js
 // from /vendor/marginalia/<version>/) against the engine's own cases (its anchor-vectors.json). Anchors are stored in
 // notes files and never rewritten, so a newer engine must still fold, hash and place them as these cases say; this is
-// what to run after moving the hub to a new version. The server's copy (server-cpp/src/anchor.hpp) is checked against
+// what to run after moving the hub to a new version. The engine's C++ header the server includes (marginalia-anchor.hpp) is checked against
 // the same cases by server-cpp's `make units`. And the reader keeps no anchor code of its own.
 //   node test/anchors.mjs [path/to/marginalia-engine/dist]
 import { existsSync, readFileSync } from 'node:fs';

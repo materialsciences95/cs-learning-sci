@@ -11,6 +11,10 @@ CXXFLAGS += -I$(MBEDTLS)/include
 LDFLAGS  += -L$(MBEDTLS)/lib
 endif
 LDLIBS   ?= -lmbedtls -lmbedx509 -lmbedcrypto
+# The document engine's package, installed by npm in hub/ (cd ../hub && npm install; npm start does it): the server
+# includes its text anchors in C++ from there (marginalia-anchor.hpp) rather than keeping a copy of its own.
+ENGINE   ?= ../hub/node_modules/marginalia-engine/dist
+CXXFLAGS += -I$(ENGINE)
 
 # Windows, built in the MSYS2 "UCRT64" shell (see ../WINDOWS.md).
 #   - the network, adapter and DNS (multicast name) libraries Windows keeps separate
@@ -33,7 +37,7 @@ endif
 hubd$(EXE) build/hubd-own$(EXE): build/hub.o build/cJSON.o $(EXTRA)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-build/hub.o: src/hub.cpp src/http.hpp src/fs.hpp src/secure.hpp src/platform.hpp src/anchor.hpp src/engine.hpp src/zip.hpp src/epub.hpp src/links.hpp vendor/cJSON.h | build
+build/hub.o: src/hub.cpp src/http.hpp src/fs.hpp src/secure.hpp src/platform.hpp $(ENGINE)/marginalia-anchor.hpp src/engine.hpp src/zip.hpp src/epub.hpp src/links.hpp vendor/cJSON.h | build
 	$(CXX) $(CXXFLAGS) -c -o $@ src/hub.cpp
 
 build/cJSON.o: vendor/cJSON.c vendor/cJSON.h | build
@@ -42,9 +46,12 @@ build/cJSON.o: vendor/cJSON.c vendor/cJSON.h | build
 build:
 	mkdir -p build
 
-# Two checks that need nothing but a compiler (no mbedTLS, no server): src/anchor.hpp against the document engine's
+$(ENGINE)/marginalia-anchor.hpp:
+	@echo "No $@: the document engine is not installed (or is older than 0.2.1). Run npm install in hub/ first." >&2; exit 1
+
+# Two checks that need nothing but a compiler (no mbedTLS, no server): the engine's marginalia-anchor.hpp against its
 # anchor cases, and which of the engine's files are served (src/engine.hpp), both read from the installed package.
-build/anchors$(EXE): test/anchors.cpp src/anchor.hpp build/cJSON.o | build
+build/anchors$(EXE): test/anchors.cpp $(ENGINE)/marginalia-anchor.hpp build/cJSON.o | build
 	$(CXX) $(CXXFLAGS) -o $@ test/anchors.cpp build/cJSON.o
 build/engine-files$(EXE): test/engine.cpp src/engine.hpp build/cJSON.o | build
 	$(CXX) $(CXXFLAGS) -o $@ test/engine.cpp build/cJSON.o

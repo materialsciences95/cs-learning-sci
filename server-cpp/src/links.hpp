@@ -36,7 +36,7 @@
 #include <vector>
 
 #include "../vendor/cJSON.h"
-#include "anchor.hpp"
+#include "marginalia-anchor.hpp"  // the engine's text anchors, from its installed package (Makefile: ENGINE)
 
 namespace links {
 
