@@ -937,6 +937,7 @@
   #seekNow .tag small { color: var(--muted); }
   #seekNow .sect.group .kids { padding: 2px 0 0; }   /* what is in the group pressed, under the marks */
   #seekNow .group-foot { padding: 0 4px; }
+  #seek.settingsOn .seekBody > :not(#settings) { display: none; }   /* the gear switches the search to its settings */
   #seek #settings { max-height: none; margin: 4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }   /* first under the search's box: its gear opens them */
   #seek #mini { margin: 10px 0 0; padding: 6px 8px; border: 1px solid var(--rule); }
   #seek #pickBar { padding: 6px 0; }
@@ -961,6 +962,7 @@
   .note.lost .quote::after { content: ' · not found in this document as it is now'; font-style: normal; color: var(--accent); }
   .note { border-top: 1px solid var(--rule); padding: 10px 0; }
   /* a reply, under the note it answers */
+  .note.samePassage { border-top: 0; padding-top: 2px; }   /* one more note on the highlight above: same level, under its words */
   .note.replyNote { margin-left: 14px; padding-left: 10px; border-top: 0; border-left: 2px solid var(--rule); }
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
   .note .quote { font-family: var(--body); font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; }

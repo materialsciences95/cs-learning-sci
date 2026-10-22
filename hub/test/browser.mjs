@@ -237,6 +237,20 @@ const checks = [
     await p.click('#seekNow .sect.group .tag');
     await until(p, () => document.querySelector('#seekNow .sect.group .kids .file'));
     check(t, await p.evaluate(() => document.querySelector('#seekNow .sect.group .kids .file .name').textContent === 'Relations'), 'its groups are listed, and pressing one lists what is in it');
+    // The gear switches the search to its settings, what is found put away; Escape, or using the search, switches back.
+    const showing = () => p.evaluate(() => ({ settings: !document.getElementById('settings').hidden, found: getComputedStyle(document.getElementById('seekNow')).display !== 'none', open: !document.getElementById('seek').hidden }));
+    await p.click('#seekGear');
+    let s = await showing();
+    check(t, s.settings && !s.found, `the gear switches the search to its settings (${JSON.stringify(s)})`);
+    await p.keyboard.press('Escape');
+    s = await showing();
+    check(t, !s.settings && s.found && s.open, `Escape there goes back to the search, not out of it (${JSON.stringify(s)})`);
+    await p.click('#seekGear');
+    await p.click('#find');
+    await p.keyboard.type('rel');
+    s = await showing();
+    check(t, !s.settings && s.open, `using the search while its settings show switches back to it (${JSON.stringify(s)})`);
+    await p.fill('#find', '');
     await p.keyboard.press('Escape');
     await p.keyboard.press('/');
     await until(p, () => !document.getElementById('seek').hidden);
@@ -624,7 +638,8 @@ const checks = [
     await p.evaluate(() => { document.getElementById('input').value = ''; document.querySelector('#context button').click(); });
     await p.tap('#mNotes');
     await until(p, () => document.body.classList.contains('m-right'));
-    await p.evaluate(() => [...document.querySelectorAll('#notes .note .meta button')].find((x) => x.textContent === 'edit').click());
+    // That note's own "edit" (the notes on one highlight are listed together, oldest first: the bare highlight is first).
+    await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .meta button`)].find((x) => x.textContent === 'edit').click(), a.id);
     check(t, await p.evaluate(() => !document.body.classList.contains('m-right') && !!document.getElementById('input').value), '"edit" in the notes drawer closes it, with the note in the box');
   }],
 
@@ -683,6 +698,37 @@ const checks = [
     check(t, await has(s, 'm-right'), "a phone on its side: a paragraph's count, pressed with the notes out, leaves them out");
   }],
 
+  ['one more note on a highlight', async (t) => {
+    // A highlight with a note; that note opened from the flyout to be edited; then "+ new annotation": the box is
+    // emptied, and what is written is a second note on the same highlight, beside the first in the notes panel.
+    const d = 'docs/02-data-structures/open-addressed-hash-map.md', q = 'the most-used data structure';
+    const first = await api('/api/notes', 'POST', { doc: d, quote: q, text: 'Why the most used?' });
+    const p = await page(t);
+    await open(p, d);
+    await until(p, () => document.querySelector('.md mark[data-note]'));
+    await p.click('.md mark[data-note]');
+    await until(p, () => !document.getElementById('flyout').hidden);
+    await p.click('#flyout .mg-fl-list button:nth-child(2)');
+    await until(p, () => document.getElementById('input').value === 'Why the most used?');
+    check(t, true, 'a note opened from the flyout is in the note box to be edited');
+    await p.click('.md mark[data-note]');
+    await until(p, () => !document.getElementById('flyout').hidden);
+    await p.click('#flyout .mg-fl-new');
+    check(t, await p.evaluate(() => document.getElementById('input').value === ''), '"+ new annotation" empties the box of the note that was being edited');
+    await p.keyboard.type('Because every object is one.');
+    await p.keyboard.press('Control+Enter');
+    for (let i = 0; i < 40 && notesOnDisk().filter((n) => n.doc === d).length < 2; i++) await p.waitForTimeout(100);
+    const on = notesOnDisk().filter((n) => n.doc === d).sort((a, b) => (a.ts < b.ts ? -1 : 1));
+    check(t, on.length === 2 && on[0].text === 'Why the most used?' && on[1].text === 'Because every object is one.' && on[1].quote === q && !on[1].replyTo,
+      `the first note is unchanged, and the second is a note of its own on the same words, not a reply (${JSON.stringify(on.map((n) => [n.text, n.replyTo || '']))})`);
+    await until(p, () => document.querySelectorAll('#notes .note.samePassage').length === 1);
+    const panel = await p.evaluate(() => [...document.querySelectorAll('#notes .note')].filter((n) => n.dataset.id).map((n) => ({ id: n.dataset.id, quote: !!n.querySelector('.quote'), same: n.classList.contains('samePassage'), reply: n.classList.contains('replyNote'), time: /\d:\d\d/.test(n.querySelector('.meta')?.textContent || '') })));
+    const at = panel.findIndex((x) => x.id === first.id);
+    check(t, at >= 0 && panel[at].quote && panel[at + 1]?.id === on[1].id && panel[at + 1].same && !panel[at + 1].quote && !panel[at + 1].reply,
+      `in the notes, both are under the highlight's words, shown once, at the same level, oldest first (${JSON.stringify(panel)})`);
+    check(t, panel[at].time && panel[at + 1].time, 'each says its own time');
+  }],
+
   ['typefaces', async (t) => {
     const p = await page(t);
     const fonts = [];
@@ -728,6 +774,8 @@ const checks = [
     await p.evaluate(() => document.getElementById('pagesToggle').click());
     check(t, (await look()).bg === own.bg, 'and gives them back when it is switched off');
     writeFileSync(join(ws, 'styled.html'), STYLED(''));
+    // Wait for the reader to show the page as written back, so that its reload does not land in the next check.
+    await until(p, () => { const d = document.querySelector('.body > iframe')?.contentDocument; return d?.querySelector('#orig') && !d.querySelector('blockquote'); }, null, 15000);
     await theme('plain');
   }],
 

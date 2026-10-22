@@ -441,6 +441,9 @@ $('sideToggle').onclick = () => { setSideOpen(!state.sideOpen); save(); if (stat
 // Settings (text, connection, this device) stay folded away until asked for.
 function setSettingsOpen(open) {
   $('settings').hidden = !open;
+  // In the search (getting around by search) the settings are a view of their own: what is found is put away while
+  // they are open, and comes back as soon as the search is used again (backToSearch).
+  document.getElementById('seek')?.classList.toggle('settingsOn', open);
   $('settingsBtn').setAttribute('aria-expanded', open);
   $('seekGear')?.setAttribute('aria-expanded', open);   // the search's own, when getting around by search
   if (open) { storageAt = 0; renderPrivacy(); }
@@ -3812,9 +3815,18 @@ function drawNow() {
   drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(el('div', 'sub', 'Groups'), box); return box; }, drawNow);
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
 }
+// Using the search while its settings are showing (pressing into its box, typing in it) switches back to what is found.
+const backToSearch = () => { if (seekOn() && !seekEl.hidden && !$('settings').hidden) setSettingsOpen(false); };
+findBox.addEventListener('focus', backToSearch);
+findBox.addEventListener('input', backToSearch);
 findBox.addEventListener('input', () => { if (!seekEl.hidden) { drawNow(); seekBody.scrollTop = 0; } });
 // Escape in the box: first it is emptied (its own handler), then the search closes.
-seekEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (e.target !== findBox || !findBox.value)) { e.stopPropagation(); closeSeek(); } }, true);
+// With its settings showing, Escape goes back to what is found first; the next one closes the search.
+seekEl.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || (e.target === findBox && findBox.value)) return;
+  e.stopPropagation();
+  if (!$('settings').hidden) { setSettingsOpen(false); findBox.focus(); } else closeSeek();
+}, true);
 document.addEventListener('keydown', (e) => {
   if (!seekOn() || gateOpen()) return;
   if (e.key === 'Escape' && !seekEl.hidden && !seekEl.contains(e.target)) return closeSeek();   // in it, see just above
@@ -4396,9 +4408,10 @@ async function drawDoc(pane, hash, keepScroll) {
         }
         if (!isBookPage(path)) fitFrame(frame, d);
         const where = (r) => { const f = frame.getBoundingClientRect(); return { left: r.left + f.left, top: r.top + f.top, bottom: r.bottom + f.top, width: r.width, height: r.height }; };
+        // A page drawn again meanwhile (its file changed) is in a new frame: this one's document then has no selection.
         const offerFlyout = (below) => {
           const sel = d.getSelection();
-          if (sel.isCollapsed || !sel.rangeCount || !pendingQuote) return;
+          if (!sel || sel.isCollapsed || !sel.rangeCount || !pendingQuote) return;
           activeHl = null;
           showFlyout(where(selRect(sel.getRangeAt(0))), below);
         };
@@ -4415,7 +4428,7 @@ async function drawDoc(pane, hash, keepScroll) {
         });
         d.addEventListener('selectionchange', () => {
           const sel = d.getSelection();
-          if (sel.isCollapsed || !sel.rangeCount) return;
+          if (!sel || sel.isCollapsed || !sel.rangeCount) return;
           takeSelection(sel.toString(), pane, sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
           if (touch.matches) { clearTimeout(touchTimer); touchTimer = setTimeout(() => offerFlyout(true), 400); }
         });
@@ -7259,7 +7272,7 @@ $('composer').onsubmit = async (e) => {
   if (mine) await noteOp({ kind: 'set', id: mine.id, fields: { text } });
   else if (to) await noteOp({ kind: 'add', note: makeNote({ doc: to.doc, text, replyTo: to.id, heading: to.heading, headingText: to.headingText }) });
   else if (hl && !hl.text) await noteOp({ kind: 'set', id: hl.id, fields: { text } });
-  else if (hl) await noteOp({ kind: 'add', note: makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}), ...(timed(hl) ? { media: hl.media } : {}) }) });
+  else if (hl) await noteOp({ kind: 'add', note: makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}), ...(hl.mg ? { mg: hl.mg } : {}), ...(timed(hl) ? { media: hl.media } : {}) }) });
   else await createNote(text);
   pendingQuote = '';
   pendingTime = null;
@@ -7852,7 +7865,7 @@ const fly = new Flyout({ element: $('flyout'), actions: {
   type: (id) => pickType(id),
   // On a fresh selection, "note" highlights it first; the highlight is then the one being annotated: the box says so.
   note: async () => { if (!flyHl) await highlightSelection(curType().id); input.focus(); },
-  newAnnotation: () => input.focus(),
+  newAnnotation: () => newAnnotation(flyHl),
   edit: (id) => editNote(id),
   remove: async (id) => { await noteOp({ kind: 'del', id }); activeHl = null; renderContext(); loadNotes(); },
 } });
@@ -7870,6 +7883,19 @@ function showFlyout(rect, below) {
   }, { below });
 }
 function hideFlyout() { fly.hide(); }
+// "+ new annotation" over a highlight: the note box writes one more note on it. If the box held another note (one being
+// edited, or answered) that goes: the box is emptied, so what is written now is a new note on this highlight, beside
+// the others (renderNotes), not a change to one of them. A draft of a new note stays as it is.
+function newAnnotation(hl) {
+  if (editingNote || replyTo) { editingNote = null; replyTo = null; input.value = ''; endRefs(); }
+  if (hl) activeHl = hl.id;
+  pendingQuote = '';
+  dropPendingMg();
+  renderContext();
+  renderNotes(false);
+  markActive();
+  input.focus();
+}
 
 async function highlightSelection(typeId) {
   if (!pendingQuote && !pendingTime) return;
@@ -8253,6 +8279,16 @@ ${script}
 }
 
 
+// Which highlight a note is on, for the notes panel to put the notes on one highlight together: its words and where
+// they are (its anchor, or the engine's on a PDF or a book's page), or its moment of a recording. null for a note on
+// nothing in particular.
+function passageKey(n) {
+  if (timed(n)) return `${n.doc}@${n.media.t}-${n.media.end ?? ''}`;
+  if (!n.quote) return null;
+  const a = n.anchor, m = n.mg?.anchor;
+  const at = a ? `${a.block}:${a.nth || 0}:${a.start || 0}` : m ? `${m.unit}:${m.position?.start ?? ''}` : '';
+  return `${n.doc}|${n.quote.replace(/\s+/g, ' ').trim()}|${at}`;
+}
 function renderNotes(rehighlight = true) {
   const doc = notesDoc(), mine = doc && gateOf(doc) ? [] : notes.filter((n) => n.doc === doc);
   $('mNotes').textContent = 'Notes' + (mine.length ? ` (${mine.length})` : '');
@@ -8281,13 +8317,25 @@ function renderNotes(rehighlight = true) {
   const threads = new Map();
   for (const n of mine) { const r = rootOf(n); if (r !== n) { if (!threads.has(r.id)) threads.set(r.id, []); threads.get(r.id).push(n); } }
   for (const list of threads.values()) list.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
-  // Newest first here; the exported image (exportNotes) runs oldest to newest.
-  for (const top of [...mine].sort(byTime).reverse()) {
-    if (rootOf(top) !== top) continue;
+  // Notes on one highlight (the same words at the same place: the same anchor, or the same words where there is none;
+  // or the same moment of a recording) are one passage: its words once, then each note on them at the same level,
+  // oldest first, each with its own time; replies stay under the note they answer. The passage stands where its first
+  // note does. A further note on a highlight is made by "+ new annotation" in the flyout (newAnnotation).
+  const passages = new Map(), tops = mine.filter((n) => rootOf(n) === n);
+  for (const n of tops) {
+    const k = passageKey(n) ?? 'note:' + n.id;
+    if (!passages.has(k)) passages.set(k, []);
+    passages.get(k).push(n);
+  }
+  for (const list of passages.values()) list.sort(byTime);
+  // Newest first here (by when each passage began); the exported image (exportNotes) runs oldest to newest.
+  for (const passage of [...passages.values()].sort((a, b) => byTime(a[0], b[0])).reverse())
+  for (const [i, top] of passage.entries()) {
+    const shared = passage.length > 1;
     for (const n of [top, ...(threads.get(top.id) || [])]) {
-      const div = el('div', 'note' + (n === top ? '' : ' replyNote'));
+      const div = el('div', 'note' + (n === top ? '' : ' replyNote') + (n === top && i > 0 ? ' samePassage' : ''));
       div.dataset.id = n.id;
-      if (n.quote) {
+      if (n.quote && (n !== top || i === 0)) {
         const q = el('div', 'quote', n.quote.length > 160 ? n.quote.slice(0, 160) + '…' : n.quote);
         if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
         q.onclick = () => {
@@ -8297,7 +8345,7 @@ function renderNotes(rehighlight = true) {
         };
         div.append(q);
       }
-      if (timed(n)) {
+      if (timed(n) && (n !== top || i === 0)) {
         const at = el('button', 'at', '▶ ' + atLabel(n.media));
         at.type = 'button';
         at.title = 'Play from here';
@@ -8310,7 +8358,8 @@ function renderNotes(rehighlight = true) {
       if (n.text) div.append(noteText(n.text));
 
       const meta = el('div', 'meta');
-      meta.append(new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
+      // On a passage with more than one note, each says its time as well as its day, so their order can be read.
+      meta.append(new Date(n.ts).toLocaleString(undefined, shared ? { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { day: 'numeric', month: 'short' }));
       if (n.replyTo) meta.append(' · ', byId.has(n.replyTo) ? 'reply' : 'reply to a note that was removed');
       if (n.type) meta.append(' · ', typeOf(n.type).name);
       if (n.headingText && !timed(n)) {   // a moment's heading is its time, on the button above
