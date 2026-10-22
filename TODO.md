@@ -1,5 +1,12 @@
 # Hub — to do
 
+## No banner for being offline (22 October 2026)
+
+- [x] "Server not reachable" no longer shows in the line above the file list, which with search to get around hung over the top of the page, in the way: the reader is used without the server as much as with it. That line still shows a change refused or not saved, and a full storage
+- [x] The dot in a phone's top bar (and in the settings) is yellow while the server is out of reach, not red; green while it answers. Checked with the server stopped and started under an open reader, both ways around, computer and phone: the line gone, the dot yellow at once and green again within the probe's few seconds; the browser suite passes
+- [ ] On a computer wider than 760px no top bar has the dot (the ● beside the sidebar's title is the front page's keep mark, not the connection); the settings say it
+- [ ] The dot is green until the first answer or its failure (up to 8 s for a phone whose hub is away), and stays green when the connection dies without a word (the server's computer asleep, a phone gone out of the house) until the next request; after a minute offline the server is looked for once a minute. A ping the page can hear (the server's 20 s ping is a comment, which a page never sees) would fix the second; asked not to touch the server for this
+
 ## Lightbox, the way up, and both ways of getting around (22 October 2026; `REVIEW.md`, 56–59)
 
 - [x] **The lightbox's × closes it** (it went back one picture: the places back keeps were tested as paths): back past every picture stepped through, to the page they were opened from

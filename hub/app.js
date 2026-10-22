@@ -1949,8 +1949,10 @@ function renderNet() {
   box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', removed);
   if (net.said) box.append(el('div', 'say', net.said));
   if (local.full) box.append(el('div', 'say', 'This browser\'s storage for the reader is full. Notes waiting to be sent, and the layout, may not survive closing it: connect to the server so they can be sent, or remove some kept copies.'));
-  // With the settings folded away, anything that needs attention still shows, in one line.
-  const brief = net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : '') || (!net.online ? 'Server not reachable' : '');
+  // With the settings folded away, anything that needs attention still shows, in one line. Being out of reach of the
+  // server is not among them: the reader is used without it as much as with it, and a line saying so hung over the
+  // page (with search to get around) in the way. The dot in the top bar says it (yellow), and the settings say more.
+  const brief = net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : '');
   $('netBrief').hidden = !brief;
   $('netBrief').textContent = brief;
   renderPrivacy();
