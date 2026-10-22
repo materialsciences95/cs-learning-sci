@@ -1,5 +1,13 @@
 # Hub — to do
 
+## The panels' × on a computer (22 October 2026; `REVIEW.md`, 54)
+
+- [x] The × on the sidebar and on the notes showed on a computer and did nothing: the phone drawers' own close, whose hiding (`.dClose`) lost to `.ic`'s `display`. On a computer now the sidebar's × tucks the sidebar away, and the notes have their own × in the corner of their first line (`notesX`, in `renderNotes`), which closes the notes alone, also with a document open on the right; the phone drawer's is hidden there by its id
+- [x] A paragraph's note count, pressed on a phone on its side with the notes drawer out, closed it (`drawer('right')` toggles); it now leaves it out
+- [x] Browser check "panels close": a computer (the notes' ×, the sidebar's ×, a document on the right), a phone (each drawer by its × and by the shade), a phone on its side (the count). Fails on the old code; the suite passes 22 of 22 (headless Chromium 141, Linux)
+- [ ] Not checked: Safari, Firefox, Windows, macOS, and the iPhone itself
+- Clicking away still closes only a phone's drawers (by the shade over the page): on a computer the panels are beside the page, and a click in it is how words are selected
+
 ## Writing a note: Enter, a note on nothing, and the flyout on a phone (22 October 2026)
 
 - [x] **Enter is a new line** in the note box, on a phone and a computer; **Ctrl+Enter (⌘+Enter on a Mac) or "Save note"** saves (the button shows once the box is in use). The placeholder says so
