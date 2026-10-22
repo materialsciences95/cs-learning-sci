@@ -19,6 +19,10 @@ jobs:
       MBEDTLS_VERSION: 3.6.2
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Not this repository's own token in the checkout's git config: npm runs git inside the checkout, and that
+          # token's header would be sent to the engine's repository instead of ENGINE_READ_TOKEN ("Repository not found").
+          persist-credentials: false
 
       # mbedTLS 3 (Ubuntu's own is 2.28): built once from its release and kept.
       - uses: actions/cache@v4
