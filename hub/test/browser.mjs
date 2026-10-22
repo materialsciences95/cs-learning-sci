@@ -526,6 +526,37 @@ const checks = [
     check(t, asked.some((u) => u.includes('90ms-RKSJ-H')) && asked.some((u) => u.includes('FoxitSymbol')), 'PDF.js is given its character maps and typefaces');
   }],
 
+  // Find in a PDF (the engine's find bar): Ctrl/Cmd+F over the PDF opens it; a word part finds the word, the count says
+  // so, and the hit is outlined on its page; a misspelling finds the word spelt closest; on a phone, "find" in the top
+  // bar opens it, the width of the window.
+  ['find in a pdf', async (t) => {
+    const p = await page(t);
+    await open(p, 'fonts.pdf');
+    await until(p, () => document.querySelector('.mg-selectable') && /Plain words/.test(document.querySelector('.pdftext')?.textContent || ''), null, 20000);
+    await p.click('.pdfpages');
+    await p.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f');
+    await until(p, () => { const b = document.querySelector('.mg-find'); return b && !b.hidden && document.activeElement === b.querySelector('input'); });
+    check(t, true, 'Ctrl/Cmd+F over the PDF opens its find bar, the box focused');
+    await p.keyboard.type('plai');
+    await until(p, () => document.querySelector('.mg-fd-count')?.textContent === '1 of 1', null, 10000);
+    check(t, true, 'a word part finds the word ("plai" → Plain): 1 of 1');
+    await until(p, () => document.querySelector('.pdfpage .mg-flash rect'), null, 5000);
+    check(t, true, 'the word found is outlined on its page');
+    await p.fill('.mg-find input', 'plian');
+    await until(p, () => /Close spellings of “plian”/.test(document.querySelector('.mg-fd-note')?.textContent || ''), null, 10000);
+    check(t, true, 'a misspelling finds the word spelt closest, and says so');
+    await p.keyboard.press('Escape');
+    check(t, await p.evaluate(() => document.querySelector('.mg-find').hidden), 'Escape closes it');
+    const q = await page(t, PHONE);
+    await open(q, 'fonts.pdf');
+    await until(q, () => document.querySelector('.mg-selectable'), null, 20000);
+    await until(q, () => { const b = document.getElementById('mFind'); return b && !b.hidden; });
+    await q.tap('#mFind');
+    await until(q, () => { const b = document.querySelector('.mg-find'); return b && !b.hidden; });
+    const r = await q.evaluate(() => { const b = document.querySelector('.mg-find').getBoundingClientRect(); return [Math.round(b.left), Math.round(innerWidth - b.right)]; });
+    check(t, r[0] === 8 && r[1] === 8, `on a phone, "find" in the top bar opens it, the width of the window (${r})`);
+  }],
+
   // The other checks block the service worker; a phone has it. Two of its faults left the engine unable to start on an
   // iPhone after the engine moved to versioned paths: an answer shared by two requests at once (one could not read it),
   // and a first fetch cut off after 8 s (on a slow link the WebAssembly never arrived, so was never kept, every load).
