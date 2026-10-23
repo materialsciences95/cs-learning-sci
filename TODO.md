@@ -1,5 +1,9 @@
 # Hub — to do
 
+## The settings' panels in front of the search on a phone (23 October 2026; `REVIEW.md`, 61)
+
+- [x] With search to get around, on a phone, "devices…" (pairing) and every other panel the settings open were behind the search (the gate at z-index 20, the phone's search at 30): they worked, out of sight, and showed when the search was put away. The gate is now in front of everything that is the reader's (35). Browser check "search to get around": each of the seven in front on a phone (fails on the old style). [ ] Not checked on an iPhone itself
+
 ## Writing notes: markdown keys, pictures, the gallery; the notes under their words (23 October 2026; the engine's 0.6.0)
 
 - [x] **Markdown as it is written in the note box** (the engine's `marginalia-engine/markdown`, `markdownKeys(input)`, after the reader's own keys): words selected and `[` make a link with the caret in its address (an address selected goes the other way), `(` and `"` wrap them; `[` and `(` come in pairs; a list (`-`, `*`, `1.`) goes on with Enter and is left by Enter on an empty item; Tab and Shift+Tab take items in and out. Ctrl/Cmd+Enter stays the reader's (saving); each change is one step for undo

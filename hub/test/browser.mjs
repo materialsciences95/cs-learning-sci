@@ -332,6 +332,17 @@ const checks = [
         expanded: document.getElementById('seekGear').getAttribute('aria-expanded'), foot: [...document.querySelectorAll('.seekFoot button')].some((b) => /settings/i.test(b.textContent)) };
     });
     check(t, gear.inHead && gear.seen && gear.expanded === 'true' && !gear.foot, `on a phone, settings are the gear on the search's first line, and open in sight at the top (${JSON.stringify(gear)})`);
+    // Each panel its settings open (devices, kept copies, removed folders, protect, another hub…) comes in front of the
+    // search, which fills a phone's screen; it was behind it, out of sight until the search was put away.
+    const panels = [];
+    for (const label of await q.evaluate(() => [...document.querySelectorAll('#settings a, #settings button')].map((x) => x.textContent.trim()).filter((x) => x.endsWith('…')))) {
+      await q.evaluate((l) => [...document.querySelectorAll('#settings a, #settings button')].find((x) => x.textContent.trim() === l).click(), label);
+      await until(q, () => !document.getElementById('gate').hidden, null, 5000).catch(() => {});
+      const front = await q.evaluate(() => { const g = document.getElementById('gate'); return !g.hidden && g.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2)); });
+      panels.push(`${label} ${front ? 'in front' : 'HIDDEN'}`);
+      await q.evaluate(() => { const x = document.querySelector('#gate .card > .x') || [...document.querySelectorAll('#gate button')].find((b) => /^(close|cancel)$/i.test(b.textContent.trim())); if (x) x.click(); else { const g = document.getElementById('gate'); g.hidden = true; g.replaceChildren(); } });
+    }
+    check(t, panels.length >= 5 && panels.every((x) => x.endsWith('in front')), `on a phone, each panel the search's settings open comes in front of it (${panels.join('; ')})`);
   }],
 
   ['notes', async (t) => {
