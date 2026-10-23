@@ -626,6 +626,7 @@
   .stage img, .stage video, .stage audio { display: block; margin: auto; }
   /* fitted, a picture or video fills the stage whatever its own size: a small one is enlarged to the frame, a large one brought down to it */
   .stage.fit { overflow: hidden; position: relative; }
+  .stage.fit:not(.pinched) { touch-action: pan-y; }   /* a sideways move over a fitted picture is the reader's swipe (swipeSteps), never the browser's */
   /* laid over the whole stage, not sized as a part of it: a phone's browser gave a small video its own size otherwise */
   .stage.fit img, .stage.fit video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   /* pinched larger (see the pinch in app.js): the size is set on the picture or video itself, and the stage scrolls */

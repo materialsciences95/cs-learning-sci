@@ -908,6 +908,25 @@ const checks = [
     const right = await nth(p);
     await swipe(200, 180);
     check(t, left.startsWith('3 of') && right.startsWith('2 of') && (await nth(p)).startsWith('2 of'), `a swipe steps to the next or the one before, a short move does not (${left}, ${right}, ${await nth(p)})`);
+    // The picture follows the finger while it moves, and the move is the reader's (a sideways move is not passed on to
+    // the browser, which could take it for back or forward); a slow drag past a quarter of the width steps, a shorter
+    // one goes back.
+    await p.evaluate(() => { window.__claimed = 0; document.addEventListener('touchmove', (e) => { if (e.defaultPrevented) window.__claimed++; }, { passive: true }); });
+    const drag = async (x0, x1, y = 400) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+      for (let i = 1; i <= 12; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + ((x1 - x0) * i) / 12, y }] }); await p.waitForTimeout(40); }
+      const mid = await p.evaluate(() => document.querySelector('.viewer.lb .stage > img')?.style.transform || '');
+      await p.waitForTimeout(150);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await p.waitForTimeout(600);
+      return mid;
+    };
+    const following = await drag(250, 190);
+    const back = await p.evaluate(() => document.querySelector('.viewer.lb .stage > img')?.style.transform || '');
+    const still = await nth(p);
+    const far = await drag(320, 120);
+    check(t, /translateX\(-60px\)/.test(following) && !back && still.startsWith('2 of') && /translateX\(-200px\)/.test(far) && (await nth(p)).startsWith('3 of') && (await p.evaluate(() => window.__claimed)) > 0,
+      `a picture follows the finger; let go short it goes back, past a quarter it steps; the move is not the browser's (${following} / ${back || 'back'} / ${still} / ${far} / ${await nth(p)})`);
     // Up, from the lightbox (which puts the tabs away): the folder's page.
     await p.tap('.viewer.lb .upL');
     await until(p, () => !document.body.classList.contains('lightbox'));

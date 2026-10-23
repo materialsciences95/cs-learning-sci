@@ -5335,30 +5335,65 @@ function openOut(url, name, e) {
   document.body.append(box);
   back.focus();
 }
-// A swipe across a picture, or across the space around a video, steps to the one before or after, as the arrows do: a
-// quick, mostly sideways move of 50px or more (as for the drawers), or a trackpad's two-finger swipe sideways. Not while
-// the picture is at its own size or pinched larger (a drag then moves over it), nor from a phone's edges (its drawers
-// come in from there), nor along a video's controls at its foot. A trackpad's swipe glides on after the fingers lift:
+// A swipe across a picture, or across the space around a video, steps to the one before or after, as the arrows do,
+// and the picture follows the finger while it moves: once a move is plainly sideways (10px), the picture goes with it
+// (held back to a third at the first or last, where there is nothing to step to); let go past a quarter of the width,
+// or flicked, it slides off that side and the next one comes in from the other (`lbEnter`, in showMedia); else it
+// goes back. The move is the reader's, not the browser's (a fitted stage pans up and down only, and a sideways move is
+// not passed on), so the browser never takes it for its own back or forward. Not while the picture is at its own size
+// or pinched larger (a drag then moves over it), nor from a phone's edges (its drawers come in from there), nor along a
+// video's controls at its foot. A trackpad's two-finger swipe sideways steps too; it glides on after the fingers lift:
 // the glide is let go by before the next swipe counts, though the stage it lands on is a new one (`glide` outlives it).
 const glide = { sum: 0, done: false, quiet: 0 };
-function swipeSteps(wrap, stage, step) {
+let lbEnter = 0;   // the side the next picture comes in from (1: the right), set by a swipe that stepped
+function swipeSteps(wrap, stage, step, can) {
   const loose = () => stage.classList.contains('fit') && !stage.classList.contains('pinched');
+  const media = () => stage.querySelector(':scope > img, :scope > video');
+  const move = (m, x, ms) => { m.style.transition = ms ? `transform ${ms}ms ease-out, opacity ${ms}ms ease-out` : 'none'; m.style.transform = x ? `translateX(${x}px)` : ''; m.style.opacity = x ? String(Math.max(0.35, 1 - Math.abs(x) / (stage.clientWidth * 1.5))) : ''; };
   let s = null;
   wrap.addEventListener('touchstart', (e) => {
     s = null;
     const t = e.touches[0];
     if (e.touches.length !== 1 || !loose() || e.target.closest('button') || (phone.matches && (t.clientX < 24 || t.clientX > innerWidth - 24))) return;
     if (e.target.tagName === 'VIDEO' && t.clientY > e.target.getBoundingClientRect().bottom - 64) return;
-    s = { x: t.clientX, y: t.clientY, at: Date.now() };
+    s = { x: t.clientX, y: t.clientY, at: Date.now(), drag: false, dx: 0, last: [t.clientX, Date.now()], v: 0 };
   }, { passive: true });
-  wrap.addEventListener('touchend', (e) => {
-    const from = s, t = e.changedTouches[0];
+  wrap.addEventListener('touchmove', (e) => {
+    if (!s) return;
+    if (e.touches.length !== 1) { const m = media(); if (s.drag && m) move(m, 0, 150); s = null; return; }   // a second finger: a pinch, not a swipe
+    const t = e.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+    if (!s.drag) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { s = null; return; }   // up and down: not a swipe
+      if (Math.abs(dx) < 10) return;
+      s.drag = true;
+    }
+    if (e.cancelable) e.preventDefault();
+    const now = Date.now(), dt = now - s.last[1];
+    if (dt > 0) s.v = (t.clientX - s.last[0]) / dt;
+    s.last = [t.clientX, now];
+    s.dx = dx;
+    const m = media();
+    if (m) move(m, can(dx < 0 ? 1 : -1) ? dx : dx / 3, 0);
+  }, { passive: false });
+  const end = (e) => {
+    const from = s;
     s = null;
-    if (!from || !t || e.touches.length) return;
-    const dx = t.clientX - from.x, dy = t.clientY - from.y;
-    if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - from.at > 800) return;
-    step(dx < 0 ? 1 : -1);
-  }, { passive: true });
+    if (!from || e.touches?.length) return;
+    const m = media(), t = e.changedTouches?.[0];
+    const dx = from.drag ? from.dx : t ? t.clientX - from.x : 0, dir = dx < 0 ? 1 : -1, w = stage.clientWidth || innerWidth;
+    // Far enough, or quick: a quarter of the width, or a flick (50px or more at half a pixel a millisecond).
+    const goes = from.drag && can(dir) && (Math.abs(dx) > w / 4 || (Math.abs(dx) >= 50 && Math.abs(from.v) > 0.5 && Math.sign(from.v) === -dir));
+    // Without a drag seen (no moves came), a quick sideways move of 50px still steps, as before.
+    const quick = !from.drag && t && Math.abs(dx) >= 50 && Math.abs(t.clientY - from.y) <= Math.abs(dx) * 0.6 && Date.now() - from.at <= 800 && can(dir);
+    if (goes) {
+      if (m) move(m, -dir * w, 160);
+      lbEnter = dir;
+      setTimeout(() => step(dir), m ? 150 : 0);
+    } else if (quick) { lbEnter = dir; step(dir); }
+    else if (m && from.drag) move(m, 0, 180);
+  };
+  wrap.addEventListener('touchend', end, { passive: true });
+  wrap.addEventListener('touchcancel', end, { passive: true });
   wrap.addEventListener('wheel', (e) => {
     if (!loose() || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();   // the browser's own back and forward are not what a swipe over a picture means here
@@ -5446,11 +5481,23 @@ function showMedia(pane, path) {
   const wrap = el('div', 'stagewrap');
   wrap.append(stage);
   box.append(bar, wrap);
+  // Stepped to by a swipe: the picture comes in from the side the finger went away from. A video carried on in the
+  // background is the same element as before, so whatever a swipe left on it is taken off first.
+  {
+    const m = stage.querySelector(':scope > img, :scope > video'), from = lbEnter;
+    lbEnter = 0;
+    if (m) { m.style.transition = 'none'; m.style.transform = ''; m.style.opacity = ''; }
+    if (m && from && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      m.style.transform = `translateX(${from * 40}%)`;
+      m.style.opacity = '0.35';
+      requestAnimationFrame(() => requestAnimationFrame(() => { m.style.transition = 'transform 200ms ease-out, opacity 200ms ease-out'; m.style.transform = ''; m.style.opacity = ''; }));
+    }
+  }
   if (isVideo(path)) box.append(marksRail(path));   // the notes on it, along its length
   if (at >= 0 && around.length > 1) {
     const go = (i) => around[i] && openDoc(around[i].path, { pane });
     box.step = (dir) => go(at + dir);   // for the arrow keys
-    swipeSteps(wrap, stage, box.step);
+    swipeSteps(wrap, stage, box.step, (dir) => !!around[at + dir]);
     bar.firstChild.after(el('small', '', `${at + 1} of ${around.length}`));
     for (const [dir, sign, label] of [[-1, '‹', 'Previous in this folder (←)'], [1, '›', 'Next in this folder (→)']]) {
       const b = el('button', 'step ' + (dir < 0 ? 'prev' : 'next'), sign);
