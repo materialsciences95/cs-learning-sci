@@ -550,6 +550,8 @@ const checks = [
   ['markdown in a note', async (t) => {
     const d = 'discrete-math/lessons/6-counting.md';
     const to = await api('/api/notes', 'POST', { doc: d, quote: 'without listing them', text: 'the one linked to' });
+    const re1 = await api('/api/notes', 'POST', { doc: d, replyTo: to.id, text: 'a reply' });
+    await api('/api/notes', 'POST', { doc: d, replyTo: re1.id, text: 'a reply to the reply' });
     const text = '# Big idea\n\nWhy it works.\n## Smaller\n### Smaller still\n#### Least, with [a link](docs/a.md)\n#fav and #todo stay tags\n'
       + 'Some **bold**, _slanted_, ~~gone~~ and `inline code`; std::vector<int> v; <b>as typed</b>\nline two, under it\n\n'
       + '1. first\n  - nested by the box\'s Tab\n  - [x] a done task\n2. second\n\n> a quote\n\nabove a rule\n---\n\n'
@@ -588,10 +590,19 @@ const checks = [
     // Exported as Markdown: the notes as written, each passage numbered, its words quoted, a link to a note here to its number.
     p.once('dialog', (dl) => dl.accept('Ada'));
     const [file] = await Promise.all([p.waitForEvent('download'), p.selectOption('#notes select.exportNotes', 'md')]);
-    const md = readFileSync(await file.path(), 'utf8');
-    check(t, file.suggestedFilename().endsWith('-ada-annotations.md') && /^# .+\n\n_Annotated by Ada · /.test(md) && md.includes('## 1\n\n> without listing them') && md.includes('```java\npublic class Hi { int n = 1; }\n```')
-      && md.includes('\n### Big idea\n') && md.includes('\n###### Least') && md.includes('std::vector<int> v;') && md.includes('[the other note (→ 1)](#1)') && md.includes('the one linked to'),
-      `"export… as Markdown" saves the notes as written, numbered, the words quoted, a link to a note to its number (${file.suggestedFilename()}: ${JSON.stringify(md.slice(0, 160))}…)`);
+    const md = readFileSync(await file.path(), 'utf8'), at = (/## (\d+)\n\n> without listing them\n\nthe one linked to/.exec(md) || [])[1];   // other checks may have notes here too
+    check(t, file.suggestedFilename().endsWith('-ada-annotations.md') && /^# .+\n\n_Annotated by Ada · /.test(md) && at && md.includes('```java\npublic class Hi { int n = 1; }\n```')
+      && md.includes('\n### Big idea\n') && md.includes('\n###### Least') && md.includes('std::vector<int> v;') && md.includes(`[the other note (→ ${at})](#${at})`) && md.includes('the one linked to\n\n↳ a reply\n\n↳ a reply to the reply'),
+      `"export… as Markdown" saves the replies at any depth, and the notes as written, numbered, the words quoted, a link to a note to its number (${file.suggestedFilename()}: ${JSON.stringify(md.slice(0, 160))}…)`);
+    // As a web page: what was written in the body's weight, not bold; every reply, however deep, one step in.
+    p.once('dialog', (dl) => dl.accept('Ada'));
+    const [page2] = await Promise.all([p.waitForEvent('download'), p.selectOption('#notes select.exportNotes', 'html')]);
+    const html = readFileSync(await page2.path(), 'utf8');
+    const v = await p.context().newPage();
+    await v.setContent(html);
+    const look = await v.evaluate(() => { const ps = [...document.querySelectorAll('.said p')]; return { weights: [...new Set(ps.map((x) => getComputedStyle(x).fontWeight))], re: ps.filter((x) => x.classList.contains('re')).map((x) => [x.textContent, parseFloat(getComputedStyle(x).marginLeft)]) }; });
+    await v.close();
+    check(t, look.weights.join() === '400' && JSON.stringify(look.re) === JSON.stringify([['↳ a reply', 22], ['↳ a reply to the reply', 22]]), `exported as a web page: the notes not bold, each reply (a reply to a reply too) one step in (${JSON.stringify(look)})`);
   }],
 
   ['outbox', async (t) => {

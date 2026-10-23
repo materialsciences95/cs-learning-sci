@@ -8718,7 +8718,7 @@ const byTime = (a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 
 // "export": the highlights and notes of the open document, as one PNG or as one HTML page (chosen from the list over the
 // notes). The legend (the colours in use, in the order they first appear) is on top; below, oldest first, each passage in
-// italics on its colour at the left and what was written about it in bold at the right. Not the whole document: the
+// italics on its colour at the left and what was written about it at the right, its replies (however deep) one step in. Not the whole document: the
 // passages are the preview. A link to another note in the note's text is not shown as [label](path) but as the number
 // that note has here ("→ 3"), and the two are joined by a bracket in the left margin. A link to a picture or video shows
 // a small preview of it under the note. Drawn on a canvas / written as one file, so nothing leaves the device.
@@ -8751,7 +8751,15 @@ async function previewOf(path, w, h) {
 async function exportRows(mine) {
   const ids = new Set(mine.map((n) => n.id));
   const tops = mine.filter((n) => !n.replyTo || !ids.has(n.replyTo)).sort(byTime);
-  const replies = (top) => mine.filter((n) => n !== top && n.replyTo === top.id && n.text).sort(byTime);
+  // Every reply under a note, however deep (a reply to a reply too), oldest first: in the export all at one step in.
+  const replies = (top) => {
+    const under = new Set([top.id]), out = [];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const n of mine) if (!under.has(n.id) && n.replyTo && under.has(n.replyTo)) { under.add(n.id); out.push(n); grew = true; }
+    }
+    return out.filter((n) => n.text).sort(byTime);
+  };
   const numOf = new Map();
   tops.forEach((n, i) => { numOf.set(n.id, i + 1); for (const r of replies(n)) numOf.set(r.id, i + 1); });
   const rows = [];
@@ -8775,11 +8783,11 @@ async function exportRows(mine) {
       out.push({ t: text.slice(at) });
       return out;
     };
-    const said = [n, ...replies(n)].filter((x) => x.text).map((x, k) => ({ lead: k ? '↳ ' : '', parts: partsOf(x.text) }));
+    const said = [n, ...replies(n)].filter((x) => x.text).map((x, k) => ({ lead: k ? '↳ ' : '', reply: k > 0, parts: partsOf(x.text) }));
     const plain = said.map((s) => s.lead + s.parts.map((p) => (p.ref ? '→ ' + p.ref : p.t)).join(''));
     const previews = [];
     for (const p of media.slice(0, 3)) previews.push({ path: p, name: p.split('/').pop(), canvas: await previewOf(p, 180, 110) });
-    rows.push({ n, i, t: typeOf(n.type), said, plain, refs: [...refs], previews });
+    rows.push({ n, i, t: typeOf(n.type), said, plain, replies: replies(n), refs: [...refs], previews });
   }
   return rows;
 }
@@ -8824,7 +8832,7 @@ async function exportNotes(mine, format = 'png') {
   // quoted under it; a link to another note exported here is pointed at that one's number.
   if (format === 'md') {
     const num = new Map();
-    for (const r of rows) { num.set(r.n.id, r.i + 1); for (const x of mine) if (x.replyTo === r.n.id) num.set(x.id, r.i + 1); }
+    for (const r of rows) { num.set(r.n.id, r.i + 1); for (const x of r.replies) num.set(x.id, r.i + 1); }
     const textOf = (text) => text.replace(NOTE_LINK, (all, label, target) => {
       const hash = (target || '').split('#')[1] || '', id = hash.startsWith('note:') ? hash.slice(5) : '';
       return id && num.has(id) ? `[${label} (→ ${num.get(id)})](#${num.get(id)})` : all;
@@ -8838,7 +8846,7 @@ async function exportNotes(mine, format = 'png') {
       out.push(`## ${r.i + 1}${r.n.headingText ? ' · ' + r.n.headingText : ''}`, '');
       if (r.n.quote) out.push(quoted(r.n.quote), '');
       if (r.t?.name && r.n.type) out.push('_' + r.t.name + '_', '');
-      const all = [r.n, ...mine.filter((x) => x !== r.n && x.replyTo === r.n.id && x.text).sort(byTime)].filter((x) => x.text);
+      const all = [r.n, ...r.replies].filter((x) => x.text);
       all.forEach((x, k) => out.push((k ? '↳ ' : '') + under(textOf(x.text)).trim(), ''));
     }
     save(new Blob([out.join('\n').replace(/\n+$/, '\n')], { type: 'text/markdown' }), 'md');
@@ -8848,7 +8856,7 @@ async function exportNotes(mine, format = 'png') {
   if (format === 'html' || format === 'pdf') {
     const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
     const body = rows.map((r) => {
-      const said = r.said.map((s) => '<p>' + esc(s.lead) + s.parts.map((p) => (p.ref ? `<a class="to" href="#n${p.ref}" data-to="${p.ref}">→ ${p.ref}</a>` : p.href ? `<a href="${esc(p.href)}" target="_blank" rel="noopener">${esc(p.t)}</a>` : esc(p.t))).join('') + '</p>').join('');
+      const said = r.said.map((s) => (s.reply ? '<p class="re">' : '<p>') + esc(s.lead) + s.parts.map((p) => (p.ref ? `<a class="to" href="#n${p.ref}" data-to="${p.ref}">→ ${p.ref}</a>` : p.href ? `<a href="${esc(p.href)}" target="_blank" rel="noopener">${esc(p.t)}</a>` : esc(p.t))).join('') + '</p>').join('');
       const pv = r.previews.map((p) => `<figure>${p.canvas ? `<img alt="" src="${p.canvas.toDataURL('image/jpeg', .85)}">` : ''}<figcaption>${esc(p.name)}</figcaption></figure>`).join('');
       return `<section class="row" id="n${r.i + 1}" data-n="${r.i + 1}"><b class="num">${r.i + 1}</b><div class="q">${r.n.headingText ? `<small>${esc(r.n.headingText)}</small>` : ''}${r.n.quote ? `<i style="background:${esc(r.t.color)}">${esc(clipQuote(r.n.quote))}</i>` : ''}</div><div class="said">${said}${pv ? `<div class="pv">${pv}</div>` : ''}</div></section>`;
     }).join('\n');
@@ -8891,7 +8899,8 @@ main { position: relative; padding-left: 96px; margin-top: 24px; }
 .num { color: #9a927f; font-size: 12px; padding-top: 4px; }
 .q small { display: block; color: #8a8272; font-size: 12px; margin-bottom: 4px; }
 .q i { font: italic 17px/1.55 ${SERIF}; padding: 1px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.said p { margin: 0 0 .7em; font-weight: 700; white-space: pre-wrap; }
+.said p { margin: 0 0 .7em; white-space: pre-wrap; }
+.said p.re { margin-left: 22px; }
 .said a { color: #8c2f1b; }
 .to { color: #8c2f1b; text-decoration: none; border-bottom: 1px solid currentColor; }
 .pv { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -8945,12 +8954,12 @@ ${script}
     return lines;
   };
   // Measure first, then draw.
-  const FQ = `italic 17px ${SERIF}`, FN = `bold 16px ${SANS}`, LHQ = 26, LHN = 23, PH = 110 + 18;
+  const FQ = `italic 17px ${SERIF}`, FN = `16px ${SANS}`, RI = 22, LHQ = 26, LHN = 23, PH = 110 + 18;
   const top = 150 + (legend.length ? 0 : -30);
   let at = top;
   for (const r of rows) {
     r.qLines = r.n.quote ? wrap(clipQuote(r.n.quote), FQ, LW - 36) : [];
-    r.nLines = r.plain.flatMap((x, k) => [...wrap(x, FN, RW - 36), ...(k < r.plain.length - 1 ? [''] : [])]);
+    r.nLines = r.plain.flatMap((x, k) => [...wrap(x, FN, RW - 36 - (k ? RI : 0)).map((t) => ({ t, re: k > 0 })), ...(k < r.plain.length - 1 ? [{ t: '' }] : [])]);
     r.place = r.n.headingText ? wrap(r.n.headingText, `12px ${SANS}`, LW - 36)[0] : '';
     r.pv = r.previews.length ? PH + 8 : 0;
     r.h = Math.max(r.qLines.length * LHQ + (r.place ? 22 : 0), r.nLines.length * LHN + r.pv, 24) + 28;
@@ -8990,7 +8999,7 @@ ${script}
     g.fillStyle = '#9a927f'; g.font = `600 12px ${SANS}`;
     if (r.nLines.length) g.fillText(String(r.i + 1), RX, y + 28);
     g.fillStyle = '#1d1b17'; g.font = FN;
-    r.nLines.forEach((line, k) => g.fillText(line, RX + 28, y + 28 + k * LHN));
+    r.nLines.forEach((line, k) => g.fillText(line.t, RX + 28 + (line.re ? RI : 0), y + 28 + k * LHN));
     // Previews of linked pictures and videos, under the note.
     let px = RX + 28;
     const py = y + 28 + Math.max(r.nLines.length, 1) * LHN - 8;
