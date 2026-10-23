@@ -8219,34 +8219,74 @@ input.addEventListener('input', () => {
   const before = input.value.slice(0, input.selectionStart);
   if (/(^|[^:\/])\/\/$/.test(before)) startRefs(before.length - 2); else endRefs();
 });
-// A note's text is shown as typed, except that a reference in it is a link, and a picture in it (![words](path)) is
-// shown, small: pressed, it opens in the gallery of the document's pictures (openGallery).
-function noteText(text) {
-  const box = el('div', 'text');
-  let at = 0;
-  for (const m of text.matchAll(NOTE_PICTURE)) {
-    noteLinks(box, text.slice(at, m.index));
-    box.append(notePicture(m[2], m[1]));
-    at = m.index + m[0].length;
-  }
-  noteLinks(box, text.slice(at));
-  return box;
+// A note's text is markdown, drawn as a document's is (marked, then cleaned: safeHtml's CLEAN), with the rules a note
+// keeps of its own:
+// * a line break stays where it was typed, and HTML typed in a note is shown as typed (`vector<int>`, `<b>`), not drawn;
+// * a heading is a line that begins with one to six # and a space, # the largest (#### and smaller alike); a tag (#fav,
+//   no space) is not one, nor a line under a line of --- or === (--- alone is a rule across);
+// * a list nested with the note box's Tab (two spaces a step: markdownKeys), under `1.` as under `-`, is nested so;
+// * code between ``` lines is coloured by the language named after them (```java), as a document's is (colourCode),
+//   and a task box, [ ] or [x], is drawn as one;
+// * a reference is a link (a document, a heading in one, a note: openRef; one on the web opens in a new tab), and a
+//   picture (![words](path)) is shown, small: pressed, it opens in the gallery of the document's pictures (openGallery).
+//   One on the web is a link, not fetched.
+let noteMd = null;
+const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function noteMarked() {
+  if (noteMd) return noteMd;
+  noteMd = new marked.Marked({ gfm: true, breaks: true });
+  noteMd.use({
+    tokenizer: { lheading: () => undefined },
+    renderer: {
+      html: ({ text, block }) => (block ? '<p>' + escHtml(text.replace(/\n+$/, '')).replace(/\n/g, '<br>') + '</p>' : escHtml(text)),
+      heading: ({ text, raw }) => (text.trim() ? false : '<p>' + escHtml(raw.trim()) + '</p>'),   // a # alone is a #
+      checkbox: ({ checked }) => `<span class="box">${checked ? '☑' : '☐'}</span> `,
+    },
+  });
+  return noteMd;
 }
-function noteLinks(box, text) {
-  const re = new RegExp(NOTE_LINK.source, 'g');
-  let at = 0;
-  for (let m; (m = re.exec(text));) {
-    const web = m[3] || (/^https?:/i.test(m[2]) ? m[2] : '');
-    const a = el('a', 'ref', m[3] || m[1]);
-    if (web) { a.href = web; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); }
+// The items of a list are given the indent markdown wants for their depth, the depth read from how far in each was
+// typed: two spaces a step, as the note box's Tab makes them, would leave an item under `1.` out of it.
+function noteLists(text) {
+  let fence = null, open = null;   // the fence a block of code began with; how far in each list item open is
+  return text.split('\n').map((line) => {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null; return line; }
+    if (f) { fence = f[1]; return line; }
+    const m = /^([ \t]*)(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.exec(line);
+    if (!m) { if (line.trim() && !/^[ \t]/.test(line)) open = null; return line; }   // a paragraph ends the list
+    const w = m[1].replace(/\t/g, '    ').length;
+    open ||= [];
+    while (open.length && open[open.length - 1] >= w) open.pop();
+    const depth = open.length;
+    open.push(w);
+    return '    '.repeat(depth) + line.slice(m[1].length);
+  }).join('\n');
+}
+function noteText(text, opts = {}) {
+  const box = el('div', 'text'), made = document.createElement('template');
+  made.innerHTML = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+  // Pictures are put in place while still in the template, where nothing is fetched.
+  for (const img of made.content.querySelectorAll('img')) img.replaceWith(notePicture(img.getAttribute('src') || '', img.getAttribute('alt') || '', opts));
+  for (const h of made.content.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+    const level = +h.tagName[1], d = el('div', 'nh nh' + Math.min(level, 4));
+    d.setAttribute('role', 'heading');
+    d.setAttribute('aria-level', String(level));
+    d.append(...h.childNodes);
+    h.replaceWith(d);
+  }
+  box.append(made.content);
+  for (const a of box.querySelectorAll('a[href]')) {
+    const target = a.getAttribute('href');
+    a.className = 'ref';
+    if (/^[a-z][a-z\d+.-]*:/i.test(target)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); }
     else {
       a.href = '#';
-      a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openRef(m[2], e.metaKey || e.ctrlKey || e.altKey); };
+      a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openRef(target, e.metaKey || e.ctrlKey || e.altKey); };
     }
-    box.append(text.slice(at, m.index), a);
-    at = re.lastIndex;
   }
-  box.append(text.slice(at));
+  colourCode(box);
+  return box;
 }
 
 // ---- pictures in notes, and the gallery ---------------------------------------------
@@ -8678,7 +8718,7 @@ const byTime = (a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0);
 
 // "export": the highlights and notes of the open document, as one PNG or as one HTML page (chosen from the list over the
 // notes). The legend (the colours in use, in the order they first appear) is on top; below, oldest first, each passage in
-// italics on its colour at the left and what was written about it in bold at the right. Not the whole document: the
+// italics on its colour at the left and what was written about it at the right, its replies (however deep) one step in. Not the whole document: the
 // passages are the preview. A link to another note in the note's text is not shown as [label](path) but as the number
 // that note has here ("→ 3"), and the two are joined by a bracket in the left margin. A link to a picture or video shows
 // a small preview of it under the note. Drawn on a canvas / written as one file, so nothing leaves the device.
@@ -8711,7 +8751,15 @@ async function previewOf(path, w, h) {
 async function exportRows(mine) {
   const ids = new Set(mine.map((n) => n.id));
   const tops = mine.filter((n) => !n.replyTo || !ids.has(n.replyTo)).sort(byTime);
-  const replies = (top) => mine.filter((n) => n !== top && n.replyTo === top.id && n.text).sort(byTime);
+  // Every reply under a note, however deep (a reply to a reply too), oldest first: in the export all at one step in.
+  const replies = (top) => {
+    const under = new Set([top.id]), out = [];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const n of mine) if (!under.has(n.id) && n.replyTo && under.has(n.replyTo)) { under.add(n.id); out.push(n); grew = true; }
+    }
+    return out.filter((n) => n.text).sort(byTime);
+  };
   const numOf = new Map();
   tops.forEach((n, i) => { numOf.set(n.id, i + 1); for (const r of replies(n)) numOf.set(r.id, i + 1); });
   const rows = [];
@@ -8735,11 +8783,11 @@ async function exportRows(mine) {
       out.push({ t: text.slice(at) });
       return out;
     };
-    const said = [n, ...replies(n)].filter((x) => x.text).map((x, k) => ({ lead: k ? '↳ ' : '', parts: partsOf(x.text) }));
+    const said = [n, ...replies(n)].filter((x) => x.text).map((x, k) => ({ lead: k ? '↳ ' : '', reply: k > 0, parts: partsOf(x.text) }));
     const plain = said.map((s) => s.lead + s.parts.map((p) => (p.ref ? '→ ' + p.ref : p.t)).join(''));
     const previews = [];
     for (const p of media.slice(0, 3)) previews.push({ path: p, name: p.split('/').pop(), canvas: await previewOf(p, 180, 110) });
-    rows.push({ n, i, t: typeOf(n.type), said, plain, refs: [...refs], previews });
+    rows.push({ n, i, t: typeOf(n.type), said, plain, replies: replies(n), refs: [...refs], previews });
   }
   return rows;
 }
@@ -8780,10 +8828,35 @@ async function exportNotes(mine, format = 'png') {
   const clipQuote = (q) => { const t = q.replace(/\s+/g, ' ').trim(); return t.length > 420 ? t.slice(0, 420) + '…' : t; };
   const SERIF = 'Georgia, "Times New Roman", serif', SANS = 'system-ui, "Segoe UI", Arial, sans-serif';
 
+  // Markdown: the notes as they were written (their own markdown kept), each passage a numbered heading with its words
+  // quoted under it; a link to another note exported here is pointed at that one's number.
+  if (format === 'md') {
+    const num = new Map();
+    for (const r of rows) { num.set(r.n.id, r.i + 1); for (const x of r.replies) num.set(x.id, r.i + 1); }
+    const textOf = (text) => text.replace(NOTE_LINK, (all, label, target) => {
+      const hash = (target || '').split('#')[1] || '', id = hash.startsWith('note:') ? hash.slice(5) : '';
+      return id && num.has(id) ? `[${label} (→ ${num.get(id)})](#${num.get(id)})` : all;
+    });
+    // A note's own headings go in under its passage's (# becomes ###), code left as it is.
+    const under = (text) => { let fence = ''; return text.split('\n').map((l) => { const f = /^ {0,3}(`{3,}|~{3,})/.exec(l); if (f) { fence = fence ? (f[1][0] === fence[0] ? '' : fence) : f[1]; return l; } return !fence && /^#{1,6}[ \t]/.test(l) ? ('##' + l).replace(/^#{7,}/, '######') : l; }).join('\n'); };
+    const quoted = (t) => t.trim().split('\n').map((l) => '> ' + l).join('\n');
+    const out = ['# ' + title, '', '_' + byline.replace(/ {2}·  /g, ' · ') + '_', ''];
+    if (legend.length) out.push(legend.map((t) => '**' + t.name + '**').join(' · '), '');
+    for (const r of rows) {
+      out.push(`## ${r.i + 1}${r.n.headingText ? ' · ' + r.n.headingText : ''}`, '');
+      if (r.n.quote) out.push(quoted(r.n.quote), '');
+      if (r.t?.name && r.n.type) out.push('_' + r.t.name + '_', '');
+      const all = [r.n, ...r.replies].filter((x) => x.text);
+      all.forEach((x, k) => out.push((k ? '↳ ' : '') + under(textOf(x.text)).trim(), ''));
+    }
+    save(new Blob([out.join('\n').replace(/\n+$/, '\n')], { type: 'text/markdown' }), 'md');
+    return;
+  }
+
   if (format === 'html' || format === 'pdf') {
     const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
     const body = rows.map((r) => {
-      const said = r.said.map((s) => '<p>' + esc(s.lead) + s.parts.map((p) => (p.ref ? `<a class="to" href="#n${p.ref}" data-to="${p.ref}">→ ${p.ref}</a>` : p.href ? `<a href="${esc(p.href)}" target="_blank" rel="noopener">${esc(p.t)}</a>` : esc(p.t))).join('') + '</p>').join('');
+      const said = r.said.map((s) => (s.reply ? '<p class="re">' : '<p>') + esc(s.lead) + s.parts.map((p) => (p.ref ? `<a class="to" href="#n${p.ref}" data-to="${p.ref}">→ ${p.ref}</a>` : p.href ? `<a href="${esc(p.href)}" target="_blank" rel="noopener">${esc(p.t)}</a>` : esc(p.t))).join('') + '</p>').join('');
       const pv = r.previews.map((p) => `<figure>${p.canvas ? `<img alt="" src="${p.canvas.toDataURL('image/jpeg', .85)}">` : ''}<figcaption>${esc(p.name)}</figcaption></figure>`).join('');
       return `<section class="row" id="n${r.i + 1}" data-n="${r.i + 1}"><b class="num">${r.i + 1}</b><div class="q">${r.n.headingText ? `<small>${esc(r.n.headingText)}</small>` : ''}${r.n.quote ? `<i style="background:${esc(r.t.color)}">${esc(clipQuote(r.n.quote))}</i>` : ''}</div><div class="said">${said}${pv ? `<div class="pv">${pv}</div>` : ''}</div></section>`;
     }).join('\n');
@@ -8826,7 +8899,8 @@ main { position: relative; padding-left: 96px; margin-top: 24px; }
 .num { color: #9a927f; font-size: 12px; padding-top: 4px; }
 .q small { display: block; color: #8a8272; font-size: 12px; margin-bottom: 4px; }
 .q i { font: italic 17px/1.55 ${SERIF}; padding: 1px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.said p { margin: 0 0 .7em; font-weight: 700; white-space: pre-wrap; }
+.said p { margin: 0 0 .7em; white-space: pre-wrap; }
+.said p.re { margin-left: 22px; }
 .said a { color: #8c2f1b; }
 .to { color: #8c2f1b; text-decoration: none; border-bottom: 1px solid currentColor; }
 .pv { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -8880,12 +8954,12 @@ ${script}
     return lines;
   };
   // Measure first, then draw.
-  const FQ = `italic 17px ${SERIF}`, FN = `bold 16px ${SANS}`, LHQ = 26, LHN = 23, PH = 110 + 18;
+  const FQ = `italic 17px ${SERIF}`, FN = `16px ${SANS}`, RI = 22, LHQ = 26, LHN = 23, PH = 110 + 18;
   const top = 150 + (legend.length ? 0 : -30);
   let at = top;
   for (const r of rows) {
     r.qLines = r.n.quote ? wrap(clipQuote(r.n.quote), FQ, LW - 36) : [];
-    r.nLines = r.plain.flatMap((x, k) => [...wrap(x, FN, RW - 36), ...(k < r.plain.length - 1 ? [''] : [])]);
+    r.nLines = r.plain.flatMap((x, k) => [...wrap(x, FN, RW - 36 - (k ? RI : 0)).map((t) => ({ t, re: k > 0 })), ...(k < r.plain.length - 1 ? [{ t: '' }] : [])]);
     r.place = r.n.headingText ? wrap(r.n.headingText, `12px ${SANS}`, LW - 36)[0] : '';
     r.pv = r.previews.length ? PH + 8 : 0;
     r.h = Math.max(r.qLines.length * LHQ + (r.place ? 22 : 0), r.nLines.length * LHN + r.pv, 24) + 28;
@@ -8925,7 +8999,7 @@ ${script}
     g.fillStyle = '#9a927f'; g.font = `600 12px ${SANS}`;
     if (r.nLines.length) g.fillText(String(r.i + 1), RX, y + 28);
     g.fillStyle = '#1d1b17'; g.font = FN;
-    r.nLines.forEach((line, k) => g.fillText(line, RX + 28, y + 28 + k * LHN));
+    r.nLines.forEach((line, k) => g.fillText(line.t, RX + 28 + (line.re ? RI : 0), y + 28 + k * LHN));
     // Previews of linked pictures and videos, under the note.
     let px = RX + 28;
     const py = y + 28 + Math.max(r.nLines.length, 1) * LHN - 8;
@@ -8977,7 +9051,7 @@ function renderNotes(rehighlight = true) {
     notesEl.append(head);
     out.title = 'Save the highlights and notes of this document, oldest first, with the colour legend on top';
     out.setAttribute('aria-label', 'Export the highlights and notes');
-    for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)']]) out.append(new Option(t, v));
+    for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)'], ['md', 'as Markdown (.md)']]) out.append(new Option(t, v));
     out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(mine, f); };
     head.append(out);   // on the heading's line, at its end, however wide the panel is
   }
