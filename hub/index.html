@@ -984,11 +984,28 @@
   .note { border-top: 1px solid var(--rule); padding: 10px 0; }
   /* a reply, under the note it answers */
   .note.samePassage { border-top: 0; padding-top: 2px; }   /* one more note on the highlight above: same level, under its words */
-  .note.replyNote { margin-left: 14px; padding-left: 10px; border-top: 0; border-left: 2px solid var(--rule); }
+  .note.replyNote { margin-left: 22px; padding-left: 10px; border-top: 0; border-left: 2px solid var(--rule); }
+  /* The words a note is on stand out to the left, a touch larger, and what is written goes in under them (the replies,
+     above, further in again). A note on nothing in particular stays at the left. */
+  .note.onWords > :not(.quote):not(.at) { margin-left: 22px; }
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
-  .note .quote { font-family: var(--body); font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; }
+  .note .quote { font-family: var(--body); font-size: 16px; font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; }
   .note .at { display: block; border: 0; border-left: 3px solid var(--mark); padding: 0 0 0 8px; margin-bottom: 6px; color: var(--accent); font-variant-numeric: tabular-nums; }   /* the moment of a sound or video file it is on */
   .note .text { font-family: var(--body); font-size: 15px; white-space: pre-wrap; }
+  /* Pictures in a note, and in the strip under the note box while it is written: small; pressed, the gallery. */
+  .notePic { display: inline-block; max-width: min(160px, 100%); max-height: 110px; margin: 4px 6px 4px 0; vertical-align: top; border-radius: 4px; border: 1px solid var(--rule); background: var(--shade); cursor: zoom-in; object-fit: cover; }
+  #notePics { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 2px 0; }
+  #notePics[hidden] { display: none; }
+  #notePics .notePic { max-height: 56px; max-width: 96px; margin: 0; }
+  /* The gallery of a document's pictures and videos, over everything (openGallery). */
+  #gallery { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #121214; color: #eee; }   /* over the pages, under the note box (after it, at the same level) */
+  #gallery .viewbar { display: flex; align-items: center; gap: 10px; padding: max(8px, env(safe-area-inset-top)) 12px 8px; background: transparent; border: 0; color: #eee; }
+  #gallery .viewbar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #gallery .viewbar small { color: #bbb; font-variant-numeric: tabular-nums; }
+  #gallery .viewbar button { color: #eee; background: transparent; border: 1px solid rgba(255, 255, 255, .3); }
+  #gallery .viewbar .x { border: 0; font-size: 24px; width: 40px; height: 40px; }
+  #gallery .viewbar button[hidden] { display: none; }
+  #gallery .stage { background: transparent; }
   #notes .notesHead { display: flex; margin: -4px 0 6px; }
   #notes .exportNotes { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
   .note .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }

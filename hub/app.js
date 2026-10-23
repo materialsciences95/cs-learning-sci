@@ -17,6 +17,8 @@ const MG = await fetch('/vendor/marginalia/manifest.json')
 const { clear, clearFound, domMap, highlight, locate, pageRange, pageText, pointAnchor, showFound: paintFound, themeCss } = await import(MG + 'html.js');
 // Its flyout too, the panel over a selection or a highlight (showFlyout, below), with its style sheet.
 const { Flyout, threadOn, endRect } = await import(MG + 'flyout.js');
+// And its keys for writing markdown in the note box (links, lists, indents), on the reader's own textarea.
+const { markdownKeys } = await import(MG + 'markdown.js');
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: MG + 'flyout.css' }));
 
 const $ = (id) => document.getElementById(id);
@@ -2432,7 +2434,7 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
 async function addFiles(fileList) {
-  const left = [];   // what was not taken, and why: said, not dropped quietly
+  const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
   for (const file of fileList) {
     const name = file.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim();
@@ -2442,6 +2444,7 @@ async function addFiles(fileList) {
     for (let n = 2; docs.some((d) => d.path === path); n++) path = 'inbox/' + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
     if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) { left.push(`no room on this device for “${name}”`); continue; }
     pendingFiles.push({ path });
+    added.push(path);
     outbox.push({ kind: 'file', path });
     allDocs.push({ path, group: 'inbox', title: name, side: false, front: false });
     applyLocks();
@@ -2452,6 +2455,7 @@ async function addFiles(fileList) {
   renderNet();
   await flush();
   renderTree();
+  return added;
 }
 async function discardPending(path) {
   await idb.del('files', keyOf(path));
@@ -3879,7 +3883,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('pointerdown', (e) => { if (!seekEl.hidden && !e.target.closest('#seek, .seekB, #bareSeek, #mFiles, #flyout, #gate, #problems')) closeSeek(); });
 // Files dragged over the reader: the search opens to take them, as the sidebar would (see dropTarget).
 dropTarget(seekEl);
-document.addEventListener('dragenter', (e) => { if (seekOn() && seekEl.hidden && e.dataTransfer?.types.includes('Files')) openSeek(); });
+document.addEventListener('dragenter', (e) => { if (seekOn() && seekEl.hidden && e.dataTransfer?.types.includes('Files') && !e.target.closest?.('#composer')) openSeek(); });   // over the note box a picture goes into the note (notePictures)
 // While the tabs are put away, the magnifier is among the small things over the page's top left corner (see bareBar).
 const bareSeek = el('button', 'ic');
 bareSeek.id = 'bareSeek';
@@ -7548,6 +7552,7 @@ document.addEventListener('selectionchange', () => {
 });
 
 function renderContext() {
+  paintNotePics();   // the box's text may have been set (a note being edited, or saved and emptied)
   const c = $('context'), d = docOf(notesDoc());
   queueMicrotask(paintIdle);   // once what the box is about has been settled below
   paintRails();   // the moment the note box is on, if it is on one
@@ -7694,6 +7699,10 @@ input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('composer').requestSubmit(); }
   if (e.key === 'Escape') { endRefs(); if (editingNote) { editingNote = null; input.value = ''; renderContext(); renderNotes(false); } else if (replyTo) { replyTo = null; renderContext(); } }
 });
+// Markdown as it is written (the engine's marginalia-engine/markdown, after the keys above): words selected and [ makes a
+// link, ( puts them in parentheses; a list goes on with Enter and is left by Enter on an empty item; Tab and Shift+Tab
+// take list items in and out. Ctrl/Cmd+Enter stays the reader's (saving).
+markdownKeys(input);
 
 // ---- references inside a note ----------------------------------------------------
 // Typing "//" in the note box (not followed by a space, and not the "//" of a
@@ -8164,9 +8173,21 @@ input.addEventListener('input', () => {
   const before = input.value.slice(0, input.selectionStart);
   if (/(^|[^:\/])\/\/$/.test(before)) startRefs(before.length - 2); else endRefs();
 });
-// A note's text is shown as typed, except that a reference in it is a link.
+// A note's text is shown as typed, except that a reference in it is a link, and a picture in it (![words](path)) is
+// shown, small: pressed, it opens in the gallery of the document's pictures (openGallery).
 function noteText(text) {
-  const box = el('div', 'text'), re = new RegExp(NOTE_LINK.source, 'g');
+  const box = el('div', 'text');
+  let at = 0;
+  for (const m of text.matchAll(NOTE_PICTURE)) {
+    noteLinks(box, text.slice(at, m.index));
+    box.append(notePicture(m[2], m[1]));
+    at = m.index + m[0].length;
+  }
+  noteLinks(box, text.slice(at));
+  return box;
+}
+function noteLinks(box, text) {
+  const re = new RegExp(NOTE_LINK.source, 'g');
   let at = 0;
   for (let m; (m = re.exec(text));) {
     const web = m[3] || (/^https?:/i.test(m[2]) ? m[2] : '');
@@ -8180,8 +8201,197 @@ function noteText(text) {
     at = re.lastIndex;
   }
   box.append(text.slice(at));
-  return box;
 }
+
+// ---- pictures in notes, and the gallery ---------------------------------------------
+// A note can hold pictures and videos: ![words](path), the path a file of the workspace's (a picture pasted or dropped
+// into the note box is added to the inbox and written in so: notePictures). One on the web (https:) is shown as a link,
+// as the reader's pages take pictures from the hub alone. They are shown small, in the note and in a strip under the
+// note box while it is written; pressed, the gallery opens at that one, with every picture and video of the document in
+// front and of its notes, to step through (‹ ›, the arrow keys, a swipe that follows the finger). It covers the pages
+// only: the note box stays over it, the same box in the same state (writing, a reply, a note being edited), and on a
+// computer the notes stay beside it; on a phone the notes drawer is put away for it.
+const NOTE_PICTURE = /!\[([^\]\n]*)\]\(([^()\s]+)\)/g;
+const notePath = (src) => { try { return decodeURIComponent(src).replace(/^\.?\//, ''); } catch { return null; } };
+const pendingUrls = new Map();
+// Where a picture is read from: as for media (mediaSrc), or, added here and not yet sent, the file on this device.
+async function pictureSrc(path) {
+  if (isPending(path)) {
+    if (!pendingUrls.has(path)) {
+      const f = await idb.get('files', keyOf(path));
+      if (f?.blob) pendingUrls.set(path, URL.createObjectURL(f.blob));
+    }
+    if (pendingUrls.has(path)) return pendingUrls.get(path);
+  }
+  return mediaSrc(path);
+}
+function notePicture(src, alt, opts = {}) {
+  if (/^https?:/i.test(src)) {
+    const a = el('a', 'ref', '🖼 ' + (alt || src));
+    Object.assign(a, { href: src, target: '_blank', rel: 'noopener noreferrer' });
+    a.onclick = (e) => e.stopPropagation();
+    return a;
+  }
+  const path = notePath(src);
+  const pic = el(path && isVideo(path) ? 'video' : 'img', 'notePic');
+  if (pic.tagName === 'VIDEO') { pic.muted = true; pic.preload = 'metadata'; pic.playsInline = true; } else { pic.alt = alt || ''; pic.loading = 'lazy'; }
+  pic.title = (alt ? alt + ' · ' : '') + 'Open in the gallery of this document\'s pictures';
+  pic.tabIndex = 0;
+  pic.setAttribute('role', 'button');
+  if (path) pictureSrc(path).then((u) => { if (u) pic.src = u; });
+  const open = (e) => { e.preventDefault(); e.stopPropagation(); away(); openGallery(docGallery(opts.doc), path ? 'p:' + path : 'u:' + src); };
+  pic.onclick = open;
+  pic.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') open(e); };
+  return pic;
+}
+// The pictures written into the note box, small, under it: what the note will show.
+const notePics = el('div');
+notePics.id = 'notePics';
+input.after(notePics);
+function paintNotePics() {
+  const want = [...input.value.matchAll(NOTE_PICTURE)].map((m) => [m[2], m[1]]), key = JSON.stringify(want);
+  if (notePics.dataset.key === key) return;
+  notePics.dataset.key = key;
+  notePics.replaceChildren(...want.map(([src, alt]) => notePicture(src, alt)));
+  notePics.hidden = !want.length;
+}
+input.addEventListener('input', paintNotePics);
+// A picture or video pasted into the note box, or dropped on it: added to the inbox (as "add files" does: kept on this
+// device until sent) and written in where the caret is. Anything else pasted or dropped is left to the browser.
+async function notePictures(files) {
+  const pics = files.filter((f) => /^(image|video)\//.test(f.type));
+  if (!pics.length) return false;
+  const named = pics.map((f) => (/^image\.(png|jpe?g|gif|webp)$/i.test(f.name) || !f.name ? new File([f], `pasted ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.')}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f));
+  const paths = await addFiles(named);
+  if (!paths.length) return true;
+  const put = paths.map((p) => `![${p.split('/').pop().replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](${encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29')})`).join('\n');
+  input.focus();
+  if (!document.execCommand('insertText', false, put)) { input.setRangeText(put, input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
+  paintNotePics();
+  return true;
+}
+// What a paste holds as pictures: files (a picture copied in a browser, a screenshot, a photo on a phone), as the
+// clipboard lists them or as its items, and pictures written into copied HTML as data. A picture copied from a web page
+// with no file behind it (only its address) is left to the browser: the reader shows pictures from the hub alone.
+function pastedPictures(cd) {
+  const out = [...(cd?.files || [])];
+  for (const it of cd?.items || []) {
+    if (it.kind !== 'file' || !/^(image|video)\//.test(it.type)) continue;
+    const f = it.getAsFile();
+    if (f && !out.some((x) => x.size === f.size && x.type === f.type)) out.push(f);
+  }
+  if (!out.some((f) => /^image\//.test(f.type))) {
+    const html = cd?.getData?.('text/html') || '';
+    for (const m of html.matchAll(/<img[^>]+src="(data:(image\/[a-z+.-]+);base64,([^"]+))"/gi)) {
+      try { out.push(new File([Uint8Array.from(atob(m[3]), (c) => c.charCodeAt(0))], 'image.' + m[2].split('/')[1].replace('jpeg', 'jpg').replace(/\+.*/, ''), { type: m[2] })); } catch { /* not a picture after all */ }
+    }
+  }
+  return out.filter((f) => /^(image|video)\//.test(f.type));
+}
+input.addEventListener('paste', (e) => {
+  const files = pastedPictures(e.clipboardData);
+  if (files.length) { e.preventDefault(); notePictures(files); }
+});
+input.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+input.addEventListener('drop', (e) => {
+  const files = [...(e.dataTransfer?.files || [])];
+  if (!files.some((f) => /^(image|video)\//.test(f.type))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  notePictures(files);
+});
+// Every picture and video of a document, in order: those on its page (the document in front), then those in its notes
+// (oldest first), then those in the note box. Each { key, path?, src?, kind, alt }.
+function docGallery(doc = notesDoc()) {
+  const out = [], seen = new Set();
+  const add = (it) => { if (!seen.has(it.key)) { seen.add(it.key); out.push(it); } };
+  const v = views.find((x, i) => state.panes[i]?.active === doc) || views[state.active], page = v?.surface;
+  for (const m of page ? page.querySelectorAll('img, video') : []) {
+    if (m.closest('#notes') || (m.tagName === 'IMG' && m.naturalWidth && m.naturalWidth < 48 && m.naturalHeight < 48)) continue;   // icons and the like
+    const path = m.dataset.path, src = m.currentSrc || m.src || m.querySelector?.('source')?.src;
+    if (!path && !src) continue;
+    add({ key: path ? 'p:' + path : 'u:' + src, path, src: path ? null : src, kind: m.tagName === 'VIDEO' ? 'video' : 'image', alt: m.alt || m.title || '' });
+  }
+  const texts = notes.filter((n) => n.doc === doc).sort(byTime).map((n) => n.text || '');
+  for (const t of [...texts, input.value]) {
+    for (const m of t.matchAll(NOTE_PICTURE)) {
+      if (/^https?:/i.test(m[2])) continue;
+      const path = notePath(m[2]);
+      if (path) add({ key: 'p:' + path, path, kind: isVideo(path) ? 'video' : 'image', alt: m[1] });
+    }
+  }
+  return out;
+}
+let gallery = null;   // the one open: { el, items, at }
+function openGallery(items, key) {
+  if (!items.length) return;
+  closeGallery();
+  const box = el('div', 'galleryBox'), bar = el('div', 'viewbar'), stage = el('div', 'stage fit'), wrap = el('div', 'stagewrap');
+  box.id = 'gallery';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'Pictures of this document');
+  const count = el('small'), words = el('span'), open = el('button', '', 'open'), x = el('button', 'x', '×');
+  open.title = 'Open it in the reader';
+  x.title = 'Close (Escape)';
+  x.setAttribute('aria-label', x.title);
+  bar.append(words, count, open, x);
+  wrap.append(stage);
+  const steps = [-1, 1].map((dir) => {
+    const b = el('button', 'step ' + (dir < 0 ? 'prev' : 'next'), dir < 0 ? '‹' : '›');
+    b.title = dir < 0 ? 'The one before (←)' : 'The next (→)';
+    b.setAttribute('aria-label', b.title);
+    b.onclick = () => show(gallery.at + dir);
+    wrap.append(b);
+    return b;
+  });
+  box.append(bar, wrap);
+  $('composer').before(box);   // in the reading area, under the note box (see #gallery)
+  // Room at its foot for the note box over it, as tall as that is now.
+  const room = () => { const c = $('composer'); box.style.paddingBottom = (c.offsetParent ? c.offsetHeight + 20 : 0) + 'px'; };
+  const roomy = new ResizeObserver(room);
+  roomy.observe($('composer'));
+  room();
+  gallery = { el: box, items, at: Math.max(0, items.findIndex((it) => it.key === key)), roomy };
+  function show(i) {
+    if (!gallery || !items[i]) return;
+    gallery.at = i;
+    const it = items[i], m = el(it.kind === 'video' ? 'video' : 'img');
+    if (it.kind === 'video') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; } else m.alt = it.alt;
+    (it.path ? pictureSrc(it.path) : Promise.resolve(it.src)).then((u) => { if (u) m.src = u; });
+    stage.replaceChildren(m);
+    words.textContent = it.alt || (it.path ? it.path.split('/').pop() : '');
+    count.textContent = items.length > 1 ? `${i + 1} of ${items.length}` : '';
+    steps[0].disabled = !items[i - 1];
+    steps[1].disabled = !items[i + 1];
+    open.hidden = !(it.path && docOf(it.path));
+    // Stepped to by a swipe: it comes in from the side the finger went away from (as in the viewer, lbEnter).
+    const from = lbEnter;
+    lbEnter = 0;
+    if (from && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      m.style.transform = `translateX(${from * 40}%)`;
+      m.style.opacity = '0.35';
+      requestAnimationFrame(() => requestAnimationFrame(() => { m.style.transition = 'transform 200ms ease-out, opacity 200ms ease-out'; m.style.transform = ''; m.style.opacity = ''; }));
+    }
+  }
+  gallery.show = show;
+  swipeSteps(wrap, stage, (dir) => show(gallery.at + dir), (dir) => !!items[gallery.at + dir]);
+  open.onclick = () => { const it = items[gallery.at]; closeGallery(); if (it?.path) openDoc(it.path); };
+  x.onclick = closeGallery;
+  show(gallery.at);
+  x.focus();
+}
+function closeGallery() {
+  if (!gallery) return;
+  gallery.el.querySelector('video')?.pause();
+  gallery.roomy.disconnect();
+  gallery.el.remove();
+  gallery = null;
+}
+document.addEventListener('keydown', (e) => {
+  if (!gallery || e.target.closest?.('#composer, input, textarea, select, [contenteditable]')) return;   // keys typed in the note box are its own
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeGallery(); }
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopImmediatePropagation(); gallery.show(gallery.at + (e.key === 'ArrowLeft' ? -1 : 1)); }
+}, true);
 async function openRef(target, side) {
   if (/^https?:/i.test(target)) return void window.open(target, '_blank', 'noopener');
   const cut = target.indexOf('#'), hash = cut < 0 ? '' : target.slice(cut + 1), id = hash.startsWith('note:') ? hash.slice(5) : '';
@@ -8748,6 +8958,8 @@ function renderNotes(rehighlight = true) {
     for (const n of [top, ...(threads.get(top.id) || [])]) {
       const div = el('div', 'note' + (n === top ? '' : ' replyNote') + (n === top && i > 0 ? ' samePassage' : ''));
       div.dataset.id = n.id;
+      // On words or a moment: the words (or the moment) stand out to the left, what is written goes in under them.
+      if (n === top && (n.quote || timed(n))) div.classList.add('onWords');
       if (n.quote && (n !== top || i === 0)) {
         const q = el('div', 'quote', n.quote.length > 160 ? n.quote.slice(0, 160) + '…' : n.quote);
         if (n.type) q.style.borderLeftColor = typeOf(n.type).color;

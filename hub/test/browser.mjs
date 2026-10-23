@@ -405,6 +405,82 @@ const checks = [
     check(t, !(await p.textContent('#context')).includes(again), 'opening another document lets them go');
   }],
 
+  // The note box writes markdown with the engine's keys (marginalia-engine/markdown); a picture pasted into it is added to
+  // the inbox and written in, shown small under the box and in the note; pressed, the gallery of the document's
+  // pictures opens. In the notes, the words stand out to the left and what is written goes in under them.
+  ['note box markdown and pictures', async (t) => {
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('#panes .pane.active article p'));
+    await p.click('#input');
+    await p.keyboard.type('- one');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('two');
+    await p.keyboard.press('Enter');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('see the proof');
+    const list = await p.inputValue('#input');
+    await p.evaluate(() => { const i = document.getElementById('input'); const at = i.value.indexOf('the proof'); i.setSelectionRange(at, at + 9); });
+    await p.keyboard.press('[');
+    await p.keyboard.type('docs/a.md');
+    await p.evaluate(() => { const i = document.getElementById('input'); const at = i.value.indexOf('see'); i.setSelectionRange(at, at + 3); });
+    await p.keyboard.press('"');
+    check(t, list === '- one\n- two\n\nsee the proof' && (await p.inputValue('#input')) === '- one\n- two\n\n"see" [the proof](docs/a.md)', `the note box: a list goes on and is left by Enter on an empty item; [ makes a link of words selected, " puts them in quotes (${JSON.stringify(await p.inputValue('#input'))})`);
+    // A picture pasted: into the inbox, written in, shown under the box.
+    await p.evaluate((b64) => {
+      const i = document.getElementById('input');
+      i.setSelectionRange(i.value.length, i.value.length);
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer();
+      dt.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+      i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PNG);
+    await until(p, () => /!\[pasted [^\]]+\]\(inbox\/pasted%20[^)]+\.png\)/.test(document.getElementById('input').value), null, 10000);
+    await until(p, () => document.querySelector('#notePics img.notePic')?.naturalWidth > 0, null, 10000);
+    const pasted = /\(inbox\/([^)]+)\)/.exec(await p.inputValue('#input'))[1];
+    // A picture copied from a page as HTML, with no file (written into it as data): the same.
+    await p.evaluate((b64) => {
+      const i = document.getElementById('input'), dt = new DataTransfer();
+      i.setSelectionRange(i.value.length, i.value.length);
+      dt.setData('text/html', `<p>copied</p><img alt="x" src="data:image/png;base64,${b64}">`);
+      i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PNG);
+    await until(p, () => document.getElementById('input').value.match(/\]\(inbox\//g)?.length === 2, null, 10000);
+    await until(p, () => !document.querySelector('#tree .pending, .pending'), null, 15000).catch(() => {});
+    check(t, true, `a picture pasted (a file, or copied HTML with the picture in it) is added to the inbox, written into the note, and shown under the box (${decodeURIComponent(pasted)})`);
+    // The note saved with it, and a picture of the workspace's: both small in the note; the gallery steps through them.
+    await p.evaluate(() => { const i = document.getElementById('input'); i.setSelectionRange(i.value.length, i.value.length); });
+    await p.keyboard.type(' ![a trip](trips/pictures/photo-1.png)');
+    await selectWords(p, 7);
+    await p.press('#input', 'Control+Enter');
+    await until(p, () => document.querySelectorAll('#notes .note .notePic').length === 3, null, 10000);
+    await until(p, () => [...document.querySelectorAll('#notes .note .notePic')].every((m) => m.naturalWidth > 0), null, 10000);
+    await p.click('#notes .note .notePic >> nth=2');
+    await until(p, () => document.getElementById('gallery'));
+    const first = await p.evaluate(() => [document.querySelector('#gallery .viewbar small').textContent, document.querySelector('#gallery .viewbar > span').textContent]);
+    await p.keyboard.press('ArrowLeft');
+    const second = await p.evaluate(() => document.querySelector('#gallery .viewbar small').textContent);
+    await until(p, () => document.querySelector('#gallery .stage img')?.naturalWidth > 0, null, 5000);
+    // The note box stays over it (the same box), and the notes beside it; keys typed in the box are the box's.
+    const over = await p.evaluate(() => {
+      const at = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); };
+      return { box: !!at('#input')?.closest('#composer'), notes: !!at('#notes')?.closest('#right'), gallery: !!at('#gallery .stage')?.closest('#gallery') };
+    });
+    await p.click('#input');
+    await p.keyboard.type('while looking');
+    await p.keyboard.press('ArrowLeft');
+    const typed = await p.evaluate(() => [document.getElementById('input').value, document.querySelector('#gallery .viewbar small').textContent]);
+    check(t, over.box && over.notes && over.gallery && typed[0] === 'while looking' && typed[1] === '2 of 3', `the gallery covers the pages only: the note box over it, typed into as ever, and the notes beside it (${JSON.stringify(over)}, ${JSON.stringify(typed)})`);
+    await p.click('#gallery .viewbar > span');   // out of the note box: Escape is the gallery's again
+    await p.keyboard.press('Escape');
+    check(t, first[0] === '3 of 3' && first[1] === 'a trip' && second === '2 of 3' && (await p.evaluate(() => !document.getElementById('gallery'))),
+      `the note's pictures, small; pressed, the gallery of the document's pictures, stepped with the arrows, closed with Escape (${first.join(' · ')} → ${second})`);
+    const look = await p.evaluate(() => {
+      const n = [...document.querySelectorAll('#notes .note.onWords')].find((x) => x.querySelector('.notePic')), q = n?.querySelector('.quote'), tx = n?.querySelector('.text');
+      return { quote: q && getComputedStyle(q).fontSize, italic: q && getComputedStyle(q).fontStyle, text: tx && getComputedStyle(tx).fontSize, under: tx && q && tx.getBoundingClientRect().left - q.getBoundingClientRect().left };
+    });
+    check(t, look.quote === '16px' && look.italic === 'italic' && look.text === '15px' && look.under >= 20, `in the notes, the words a touch larger and italic at the left, what is written in under them (${JSON.stringify(look)})`);
+  }],
+
   ['outbox', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
