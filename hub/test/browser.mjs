@@ -585,6 +585,13 @@ const checks = [
     await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .text a.ref`)].find((a) => a.textContent === 'the other note').click(), n.id);
     const on = await until(p, (id) => document.querySelector(`#notes .note.on[data-id="${id}"]`), to.id).then(() => true, () => false);
     check(t, on, 'a link to another note brings that note up');
+    // Exported as Markdown: the notes as written, each passage numbered, its words quoted, a link to a note here to its number.
+    p.once('dialog', (dl) => dl.accept('Ada'));
+    const [file] = await Promise.all([p.waitForEvent('download'), p.selectOption('#notes select.exportNotes', 'md')]);
+    const md = readFileSync(await file.path(), 'utf8');
+    check(t, file.suggestedFilename().endsWith('-ada-annotations.md') && /^# .+\n\n_Annotated by Ada · /.test(md) && md.includes('## 1\n\n> without listing them') && md.includes('```java\npublic class Hi { int n = 1; }\n```')
+      && md.includes('\n### Big idea\n') && md.includes('\n###### Least') && md.includes('std::vector<int> v;') && md.includes('[the other note (→ 1)](#1)') && md.includes('the one linked to'),
+      `"export… as Markdown" saves the notes as written, numbered, the words quoted, a link to a note to its number (${file.suggestedFilename()}: ${JSON.stringify(md.slice(0, 160))}…)`);
   }],
 
   ['outbox', async (t) => {

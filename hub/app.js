@@ -8820,6 +8820,31 @@ async function exportNotes(mine, format = 'png') {
   const clipQuote = (q) => { const t = q.replace(/\s+/g, ' ').trim(); return t.length > 420 ? t.slice(0, 420) + '…' : t; };
   const SERIF = 'Georgia, "Times New Roman", serif', SANS = 'system-ui, "Segoe UI", Arial, sans-serif';
 
+  // Markdown: the notes as they were written (their own markdown kept), each passage a numbered heading with its words
+  // quoted under it; a link to another note exported here is pointed at that one's number.
+  if (format === 'md') {
+    const num = new Map();
+    for (const r of rows) { num.set(r.n.id, r.i + 1); for (const x of mine) if (x.replyTo === r.n.id) num.set(x.id, r.i + 1); }
+    const textOf = (text) => text.replace(NOTE_LINK, (all, label, target) => {
+      const hash = (target || '').split('#')[1] || '', id = hash.startsWith('note:') ? hash.slice(5) : '';
+      return id && num.has(id) ? `[${label} (→ ${num.get(id)})](#${num.get(id)})` : all;
+    });
+    // A note's own headings go in under its passage's (# becomes ###), code left as it is.
+    const under = (text) => { let fence = ''; return text.split('\n').map((l) => { const f = /^ {0,3}(`{3,}|~{3,})/.exec(l); if (f) { fence = fence ? (f[1][0] === fence[0] ? '' : fence) : f[1]; return l; } return !fence && /^#{1,6}[ \t]/.test(l) ? ('##' + l).replace(/^#{7,}/, '######') : l; }).join('\n'); };
+    const quoted = (t) => t.trim().split('\n').map((l) => '> ' + l).join('\n');
+    const out = ['# ' + title, '', '_' + byline.replace(/ {2}·  /g, ' · ') + '_', ''];
+    if (legend.length) out.push(legend.map((t) => '**' + t.name + '**').join(' · '), '');
+    for (const r of rows) {
+      out.push(`## ${r.i + 1}${r.n.headingText ? ' · ' + r.n.headingText : ''}`, '');
+      if (r.n.quote) out.push(quoted(r.n.quote), '');
+      if (r.t?.name && r.n.type) out.push('_' + r.t.name + '_', '');
+      const all = [r.n, ...mine.filter((x) => x !== r.n && x.replyTo === r.n.id && x.text).sort(byTime)].filter((x) => x.text);
+      all.forEach((x, k) => out.push((k ? '↳ ' : '') + under(textOf(x.text)).trim(), ''));
+    }
+    save(new Blob([out.join('\n').replace(/\n+$/, '\n')], { type: 'text/markdown' }), 'md');
+    return;
+  }
+
   if (format === 'html' || format === 'pdf') {
     const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
     const body = rows.map((r) => {
@@ -9017,7 +9042,7 @@ function renderNotes(rehighlight = true) {
     notesEl.append(head);
     out.title = 'Save the highlights and notes of this document, oldest first, with the colour legend on top';
     out.setAttribute('aria-label', 'Export the highlights and notes');
-    for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)']]) out.append(new Option(t, v));
+    for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)'], ['md', 'as Markdown (.md)']]) out.append(new Option(t, v));
     out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(mine, f); };
     head.append(out);   // on the heading's line, at its end, however wide the panel is
   }
