@@ -13,11 +13,11 @@ const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/vendo
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 // The document engine is kept by version: its manifest (/vendor/marginalia/manifest.json) names the version installed,
 // and its files are fetched from /vendor/marginalia/<version>/, so one version's worker is never paired with another's
-// WebAssembly. Its text anchors and HTML highlighting (anchor.js, html.js), and its flyout (flyout.js, flyout.css), are needed for every document, so they are
+// WebAssembly. Its text anchors and HTML highlighting (anchor.js, html.js), its flyout (flyout.js, flyout.css) and the note box's markdown keys (markdown.js) are needed for every document, so they are
 // kept with the page itself; the rest (the engine, its workers, the selection on a PDF's pages) when first used.
 const MANIFEST = '/vendor/marginalia/manifest.json';
 const ENGINE = '/vendor/marginalia/';
-const AT_START = ['anchor.js', 'html.js', 'flyout.js', 'flyout.css'];
+const AT_START = ['anchor.js', 'html.js', 'flyout.js', 'flyout.css', 'markdown.js'];
 // What a PDF is drawn with: kept as well, so a PDF kept on the device opens without the server. The reader installs
 // without them if they cannot be had (a server from before it had them); they are then kept the first time one is drawn.
 const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs'];

@@ -219,6 +219,9 @@ const checks = [
     await p.goto(base + '/');
     await until(p, () => document.getElementById('hubTitle').textContent.length > 0);
     check(t, (await p.title()).length > 0, 'the reader starts, with a title');
+    // The hub here has two workspaces; the menu between them is set aside (WORKSPACES in app.js).
+    await p.waitForTimeout(500);
+    check(t, await p.evaluate(() => document.getElementById('workspace').hidden && document.getElementById('workspace').options.length > 1), 'with two workspaces on the hub, no workspace menu is offered (set aside)');
   }],
 
   ['file list', async (t) => {
@@ -332,6 +335,17 @@ const checks = [
         expanded: document.getElementById('seekGear').getAttribute('aria-expanded'), foot: [...document.querySelectorAll('.seekFoot button')].some((b) => /settings/i.test(b.textContent)) };
     });
     check(t, gear.inHead && gear.seen && gear.expanded === 'true' && !gear.foot, `on a phone, settings are the gear on the search's first line, and open in sight at the top (${JSON.stringify(gear)})`);
+    // Each panel its settings open (devices, kept copies, removed folders, protect, another hub…) comes in front of the
+    // search, which fills a phone's screen; it was behind it, out of sight until the search was put away.
+    const panels = [];
+    for (const label of await q.evaluate(() => [...document.querySelectorAll('#settings a, #settings button')].map((x) => x.textContent.trim()).filter((x) => x.endsWith('…')))) {
+      await q.evaluate((l) => [...document.querySelectorAll('#settings a, #settings button')].find((x) => x.textContent.trim() === l).click(), label);
+      await until(q, () => !document.getElementById('gate').hidden, null, 5000).catch(() => {});
+      const front = await q.evaluate(() => { const g = document.getElementById('gate'); return !g.hidden && g.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2)); });
+      panels.push(`${label} ${front ? 'in front' : 'HIDDEN'}`);
+      await q.evaluate(() => { const x = document.querySelector('#gate .card > .x') || [...document.querySelectorAll('#gate button')].find((b) => /^(close|cancel)$/i.test(b.textContent.trim())); if (x) x.click(); else { const g = document.getElementById('gate'); g.hidden = true; g.replaceChildren(); } });
+    }
+    check(t, panels.length >= 5 && panels.every((x) => x.endsWith('in front')), `on a phone, each panel the search's settings open comes in front of it (${panels.join('; ')})`);
   }],
 
   ['notes', async (t) => {
@@ -405,6 +419,82 @@ const checks = [
     check(t, !(await p.textContent('#context')).includes(again), 'opening another document lets them go');
   }],
 
+  // The note box writes markdown with the engine's keys (marginalia-engine/markdown); a picture pasted into it is added to
+  // the inbox and written in, shown small under the box and in the note; pressed, the gallery of the document's
+  // pictures opens. In the notes, the words stand out to the left and what is written goes in under them.
+  ['note box markdown and pictures', async (t) => {
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('#panes .pane.active article p'));
+    await p.click('#input');
+    await p.keyboard.type('- one');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('two');
+    await p.keyboard.press('Enter');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('see the proof');
+    const list = await p.inputValue('#input');
+    await p.evaluate(() => { const i = document.getElementById('input'); const at = i.value.indexOf('the proof'); i.setSelectionRange(at, at + 9); });
+    await p.keyboard.press('[');
+    await p.keyboard.type('docs/a.md');
+    await p.evaluate(() => { const i = document.getElementById('input'); const at = i.value.indexOf('see'); i.setSelectionRange(at, at + 3); });
+    await p.keyboard.press('"');
+    check(t, list === '- one\n- two\n\nsee the proof' && (await p.inputValue('#input')) === '- one\n- two\n\n"see" [the proof](docs/a.md)', `the note box: a list goes on and is left by Enter on an empty item; [ makes a link of words selected, " puts them in quotes (${JSON.stringify(await p.inputValue('#input'))})`);
+    // A picture pasted: into the inbox, written in, shown under the box.
+    await p.evaluate((b64) => {
+      const i = document.getElementById('input');
+      i.setSelectionRange(i.value.length, i.value.length);
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer();
+      dt.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+      i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PNG);
+    await until(p, () => /!\[pasted [^\]]+\]\(inbox\/pasted%20[^)]+\.png\)/.test(document.getElementById('input').value), null, 10000);
+    await until(p, () => document.querySelector('#notePics img.notePic')?.naturalWidth > 0, null, 10000);
+    const pasted = /\(inbox\/([^)]+)\)/.exec(await p.inputValue('#input'))[1];
+    // A picture copied from a page as HTML, with no file (written into it as data): the same.
+    await p.evaluate((b64) => {
+      const i = document.getElementById('input'), dt = new DataTransfer();
+      i.setSelectionRange(i.value.length, i.value.length);
+      dt.setData('text/html', `<p>copied</p><img alt="x" src="data:image/png;base64,${b64}">`);
+      i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PNG);
+    await until(p, () => document.getElementById('input').value.match(/\]\(inbox\//g)?.length === 2, null, 10000);
+    await until(p, () => !document.querySelector('#tree .pending, .pending'), null, 15000).catch(() => {});
+    check(t, true, `a picture pasted (a file, or copied HTML with the picture in it) is added to the inbox, written into the note, and shown under the box (${decodeURIComponent(pasted)})`);
+    // The note saved with it, and a picture of the workspace's: both small in the note; the gallery steps through them.
+    await p.evaluate(() => { const i = document.getElementById('input'); i.setSelectionRange(i.value.length, i.value.length); });
+    await p.keyboard.type(' ![a trip](trips/pictures/photo-1.png)');
+    await selectWords(p, 7);
+    await p.press('#input', 'Control+Enter');
+    await until(p, () => document.querySelectorAll('#notes .note .notePic').length === 3, null, 10000);
+    await until(p, () => [...document.querySelectorAll('#notes .note .notePic')].every((m) => m.naturalWidth > 0), null, 10000);
+    await p.click('#notes .note .notePic >> nth=2');
+    await until(p, () => document.getElementById('gallery'));
+    const first = await p.evaluate(() => [document.querySelector('#gallery .viewbar small').textContent, document.querySelector('#gallery .viewbar > span').textContent]);
+    await p.keyboard.press('ArrowLeft');
+    const second = await p.evaluate(() => document.querySelector('#gallery .viewbar small').textContent);
+    await until(p, () => document.querySelector('#gallery .stage img')?.naturalWidth > 0, null, 5000);
+    // The note box stays over it (the same box), and the notes beside it; keys typed in the box are the box's.
+    const over = await p.evaluate(() => {
+      const at = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); };
+      return { box: !!at('#input')?.closest('#composer'), notes: !!at('#notes')?.closest('#right'), gallery: !!at('#gallery .stage')?.closest('#gallery') };
+    });
+    await p.click('#input');
+    await p.keyboard.type('while looking');
+    await p.keyboard.press('ArrowLeft');
+    const typed = await p.evaluate(() => [document.getElementById('input').value, document.querySelector('#gallery .viewbar small').textContent]);
+    check(t, over.box && over.notes && over.gallery && typed[0] === 'while looking' && typed[1] === '2 of 3', `the gallery covers the pages only: the note box over it, typed into as ever, and the notes beside it (${JSON.stringify(over)}, ${JSON.stringify(typed)})`);
+    await p.click('#gallery .viewbar > span');   // out of the note box: Escape is the gallery's again
+    await p.keyboard.press('Escape');
+    check(t, first[0] === '3 of 3' && first[1] === 'a trip' && second === '2 of 3' && (await p.evaluate(() => !document.getElementById('gallery'))),
+      `the note's pictures, small; pressed, the gallery of the document's pictures, stepped with the arrows, closed with Escape (${first.join(' · ')} → ${second})`);
+    const look = await p.evaluate(() => {
+      const n = [...document.querySelectorAll('#notes .note.onWords')].find((x) => x.querySelector('.notePic')), q = n?.querySelector('.quote'), tx = n?.querySelector('.text');
+      return { quote: q && getComputedStyle(q).fontSize, italic: q && getComputedStyle(q).fontStyle, text: tx && getComputedStyle(tx).fontSize, under: tx && q && tx.getBoundingClientRect().left - q.getBoundingClientRect().left };
+    });
+    check(t, look.quote === '16px' && look.italic === 'italic' && look.text === '15px' && look.under >= 20, `in the notes, the words a touch larger and italic at the left, what is written in under them (${JSON.stringify(look)})`);
+  }],
+
   ['outbox', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
@@ -455,14 +545,13 @@ const checks = [
     check(t, where.inSearch && !where.overPage && !where.shownOver && where.dot, `"storage on this device is full" is in the search, under its settings, and its gear has a dot; nothing over the page (${JSON.stringify(where)})`);
   }],
 
+  // Set aside with the reader's workspaces (WORKSPACES in app.js, 23 October 2026): not in the default run; run it by
+  // name (node test/browser.mjs workspaces). Another workspace is opened through the server, as another device would.
   ['workspaces', async (t) => {
-    const a = await page(t), ctx = a.context(), b = await ctx.newPage();
-    b.on('pageerror', (e) => t.errors.push(e.message));
+    const a = await page(t);
     await open(a, 'c-lessons-project/README.md');
-    await b.goto(base + '/');
-    await until(b, () => document.getElementById('workspace').options.length > 1);
     try {
-      await b.selectOption('#workspace', { label: '↳ Other' });
+      await api('/api/workspace', 'POST', { root: (await api('/api/workspaces')).find((w) => w.name === 'Other').root });
       await until(a, () => !document.getElementById('moved').hidden);
       check(t, true, 'a page left on a workspace is told another was opened');
       var text = 'Meant for the first workspace ' + Date.now();
@@ -1186,7 +1275,9 @@ const checks = [
 ];
 
 // ---- running them -------------------------------------------------------------------------
-const run = checks.filter(([name]) => !only.length || only.some((o) => name.startsWith(o)));
+// Checks of what is set aside run only when named.
+const SET_ASIDE = ['workspaces'];
+const run = checks.filter(([name]) => (only.length ? only.some((o) => name.startsWith(o)) : !SET_ASIDE.includes(name)));
 let failed = 0;
 try {
   prepare();
