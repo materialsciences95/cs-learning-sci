@@ -945,6 +945,9 @@
   #seek #find { width: 100%; font-size: 16px; padding: 8px 34px 8px 12px; }
   #seek .seekX { flex: none; width: 30px; height: 30px; border: 0; color: var(--muted); font-size: 18px; }
   #seek .seekGear { width: 30px; height: 30px; padding: 6px; }
+  #seek .seekGear.attn { position: relative; }
+  #seek .seekGear.attn::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #c0392b; }   /* something needs attention: the line under the settings says what */
+  #seek #netBrief { margin: 2px 0 8px; }
   #seek .seekBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
   #seek #found { max-height: none; margin: 0; padding: 0; border: 0; background: none; font-size: 14px; }
   #seekNow .sub, #seek #found .sub { color: var(--muted); font-size: 12px; margin: 12px 0 2px; }

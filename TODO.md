@@ -1,10 +1,15 @@
 # Hub — to do
 
+## "Storage on this device is full" in the search, not over the page (23 October 2026)
+
+- [x] With "search to get around", the line saying something needs attention (`#netBrief`: storage on this device full, changes refused, a stuck send) was laid over the top of the page (`#seekNotices`) and stayed there. It is now in the search, under its settings (where the list's panel has it without the search), hidden while the settings show (they say more); while the search is closed, its gear has a red dot (`.attn`) and its title says what. A newer reader, another workspace opened and "only what is on this device" still show over the page: each asks for a press
+- [x] Browser check "full storage, in the search" (the store filled, a note written: the line in the search, nothing over the page, the dot); it fails on the old code. The suite 32 of 32. [ ] Not looked at on a phone itself
+
 ## A picture follows the finger in the lightbox (23 October 2026)
 
 - [x] **Swiping between pictures moves with the finger** (`swipeSteps`): once a touch move is plainly sideways (10 px) the picture (or video) goes with it, held back to a third at the first or last in the folder; let go past a quarter of the width, or flicked (50 px at half a pixel a millisecond), it slides off that side and the next comes in from the other (`lbEnter`, in `showMedia`); a shorter, slower move springs back. Before, nothing moved until the finger lifted, and then the picture changed at once
 - [x] **The move is the reader's**: a fitted, unpinched stage is `touch-action: pan-y` and a sideways `touchmove` is not passed on, so the browser cannot take it for its own back or forward. This is the likely cause of the browser check "lightbox" failing on every CI run since 22 October (on `main` too; Chromium 155 there, 141 here, where it passed): after one swipe the next found no lightbox, as if the page had gone back
-- [x] Browser check "lightbox": also a picture following the finger mid-move, a short slow drag going back, a slow drag past a quarter stepping, and the moves claimed (it fails on the old code); the suite 31 of 31. [ ] Not tried on an iPhone or Android itself; CI (Chromium 155) is the test of the cause
+- [x] Browser check "lightbox": also a picture following the finger mid-move, a short slow drag going back, a slow drag past a quarter stepping, and the moves claimed (it fails on the old code); the suite 31 of 31, and CI (Chromium 155) green again with it, on this branch and on `main` after the merge. [ ] Not tried on an iPhone or Android itself
 
 ## Find in markdown, HTML pages and books; a PDF's pages to go to (23 October 2026; the engine's 0.5.0)
 

@@ -435,6 +435,26 @@ const checks = [
     check(t, notesOnDisk().some((n) => n.text === text), 'a note made with the small store full survives a reload and is sent');
   }],
 
+  // With search to get around, what needs attention (here: the store full) is in the search, under its settings, and its
+  // gear has a dot; nothing hangs over the page.
+  ['full storage, in the search', async (t) => {
+    const p = await page(t);
+    await p.addInitScript(() => { try { if (!localStorage.getItem('view')) localStorage.setItem('view', JSON.stringify({ nav: 'search' })); } catch {} });
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.body.classList.contains('seek'));
+    await p.evaluate(() => { const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
+    await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
+    await selectWords(p, 6);
+    await write(p, 'Written in the search with the store full ' + Date.now());
+    await until(p, () => /full/.test(document.getElementById('netBrief')?.textContent || ''), null, 10000);
+    const where = await p.evaluate(() => {
+      const b = document.getElementById('netBrief'), over = document.getElementById('seekNotices');
+      return { inSearch: !!b.closest('#seek .seekBody'), overPage: over.contains(b), shownOver: [...over.children].some((c) => !c.hidden && c.offsetHeight), dot: document.getElementById('seekGear').classList.contains('attn') };
+    });
+    await p.unroute('**/api/notes');
+    check(t, where.inSearch && !where.overPage && !where.shownOver && where.dot, `"storage on this device is full" is in the search, under its settings, and its gear has a dot; nothing over the page (${JSON.stringify(where)})`);
+  }],
+
   ['workspaces', async (t) => {
     const a = await page(t), ctx = a.context(), b = await ctx.newPage();
     b.on('pageerror', (e) => t.errors.push(e.message));
