@@ -219,6 +219,9 @@ const checks = [
     await p.goto(base + '/');
     await until(p, () => document.getElementById('hubTitle').textContent.length > 0);
     check(t, (await p.title()).length > 0, 'the reader starts, with a title');
+    // The hub here has two workspaces; the menu between them is set aside (WORKSPACES in app.js).
+    await p.waitForTimeout(500);
+    check(t, await p.evaluate(() => document.getElementById('workspace').hidden && document.getElementById('workspace').options.length > 1), 'with two workspaces on the hub, no workspace menu is offered (set aside)');
   }],
 
   ['file list', async (t) => {
@@ -542,14 +545,13 @@ const checks = [
     check(t, where.inSearch && !where.overPage && !where.shownOver && where.dot, `"storage on this device is full" is in the search, under its settings, and its gear has a dot; nothing over the page (${JSON.stringify(where)})`);
   }],
 
+  // Set aside with the reader's workspaces (WORKSPACES in app.js, 23 October 2026): not in the default run; run it by
+  // name (node test/browser.mjs workspaces). Another workspace is opened through the server, as another device would.
   ['workspaces', async (t) => {
-    const a = await page(t), ctx = a.context(), b = await ctx.newPage();
-    b.on('pageerror', (e) => t.errors.push(e.message));
+    const a = await page(t);
     await open(a, 'c-lessons-project/README.md');
-    await b.goto(base + '/');
-    await until(b, () => document.getElementById('workspace').options.length > 1);
     try {
-      await b.selectOption('#workspace', { label: '↳ Other' });
+      await api('/api/workspace', 'POST', { root: (await api('/api/workspaces')).find((w) => w.name === 'Other').root });
       await until(a, () => !document.getElementById('moved').hidden);
       check(t, true, 'a page left on a workspace is told another was opened');
       var text = 'Meant for the first workspace ' + Date.now();
@@ -1273,7 +1275,9 @@ const checks = [
 ];
 
 // ---- running them -------------------------------------------------------------------------
-const run = checks.filter(([name]) => !only.length || only.some((o) => name.startsWith(o)));
+// Checks of what is set aside run only when named.
+const SET_ASIDE = ['workspaces'];
+const run = checks.filter(([name]) => (only.length ? only.some((o) => name.startsWith(o)) : !SET_ASIDE.includes(name)));
 let failed = 0;
 try {
   prepare();

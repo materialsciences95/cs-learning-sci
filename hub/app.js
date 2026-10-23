@@ -602,6 +602,10 @@ async function loadConfig() {
 $('hubHome').onclick = (e) => { if (config.front) openDoc(config.front, { side: e.metaKey || e.ctrlKey || e.altKey }); };
 
 // ---- workspaces and folder upload ---------------------------------------------
+// More than one workspace on a hub is set aside in the reader (23 October 2026): its menu and an upload's "open as its
+// own workspace" are not offered, as the user does not use them and they may suit OSL better. Everything else of it
+// stands (the server's workspaces, its checks, a page told that another was opened elsewhere); true brings them back.
+const WORKSPACES = false;
 // Open another workspace on the hub. From then on this page names that one (see call), until it loads again.
 async function openWorkspace(root) {
   const list = await api('/api/workspace', 'POST', { root });
@@ -621,7 +625,7 @@ async function loadWorkspaces() {
   const sel = $('workspace');
   sel.innerHTML = '';
   for (const w of list) sel.append(new Option((w.home ? '' : '↳ ') + w.name, w.root, w.current, w.current));
-  sel.hidden = list.length < 2;
+  sel.hidden = !WORKSPACES || list.length < 2;
   sel.onchange = async () => { await openWorkspace(sel.value); location.href = '/'; };
 }
 // ---- a folder on this device, and its copy in the workspace ----
@@ -969,6 +973,7 @@ async function offerUpload(files) {
   const fresh = el('button', '', 'Open as its own workspace, in place of this one');
   fresh.title = 'Nothing is deleted: the current workspace stays on disk and in the workspace menu';
   fresh.onclick = () => runUpload(ok, as.name(), as.name(), front());
+  fresh.hidden = !WORKSPACES;   // set aside (see WORKSPACES)
   choose(controls.now());
   // A folder added to this workspace can be locked: its password is chosen the first time it is opened.
   const lockWrap = el('label', 'check'), lock = el('input');
@@ -7330,7 +7335,7 @@ function pageBox(label, pane) {
   for (const t of ['click', 'pointerdown']) wrap.addEventListener(t, (e) => e.stopPropagation());   // not a press on the tab around it
   const done = () => { if (!wrap.isConnected) return; wrap.remove(); label.hidden = false; };
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); done(); } });
-  box.addEventListener('blur', () => setTimeout(done, 0));
+  box.addEventListener('blur', done);   // at once: Enter (which leaves it) or a press elsewhere puts the words back
   label.hidden = true;
   label.after(wrap);
   box.focus();
