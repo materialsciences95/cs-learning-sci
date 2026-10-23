@@ -1025,6 +1025,19 @@
   #bareBar #bareFind { width: auto; padding: 0 10px; border-radius: 15px; font: 600 12px/1 var(--head); }
   #bareBar small { padding: 2px 7px; border-radius: 9px; background: color-mix(in srgb, var(--paper) 78%, transparent); font: 11px var(--head); white-space: nowrap; }
   #bareBar small:empty { display: none; }
+  /* A PDF's page, pressed, becomes a box to key another page into (pageBox); the outline has one too, above its pages. */
+  .pdfwhere, .tab .tabWhere, #bareBar small { cursor: pointer; }
+  #bareBar small { pointer-events: auto; }
+  .pageAsk { white-space: nowrap; color: var(--muted); font: 12px var(--head); }
+  .pageBox { width: 4.5em; padding: 1px 4px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--rule); border-radius: 4px; }
+  #toc .tocPage { padding: 6px 0 4px 10px; color: var(--muted); }
+  #toc .tocSub { margin-top: 10px; padding-left: 10px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  #toc a .tocPg { float: right; padding-right: 4px; color: var(--muted); font-size: 11px; }
+  @media (pointer: coarse) { .pageBox { font-size: 16px; } }   /* iOS does not zoom into a box of 16 px */
+  .pageBox { appearance: textfield; -moz-appearance: textfield; }
+  .pageAsk .pageBox { margin: 0 4px; height: 20px; }
+  .pageBox:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .pageBox::-webkit-inner-spin-button, .pageBox::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   body.lightbox #bareBar { display: none; }
   #bareTools { display: none; }   /* a PDF's own bar is put away only on a phone (below) */
   #bareTools[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 14%, var(--paper)); }

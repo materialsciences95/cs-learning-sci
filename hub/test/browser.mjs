@@ -39,11 +39,14 @@ function prepare() {
   writeFileSync(join(ws, 'trips', 'notes.md'), '# Trip notes\n\nWhere we went.\n');
   mkdirSync(join(ws, 'gonefolder', 'inner'), { recursive: true });
   writeFileSync(join(ws, 'gonefolder', 'FRONTPAGE.md'), '# Gone folder\n\nA folder to remove.\n');
+  mkdirSync(join(ws, 'shelf', 'find'), { recursive: true });
+  writeFileSync(join(ws, 'shelf', 'find', 'find.html'), '<!doctype html><html><head><meta charset="utf-8"><title>Find</title></head><body><h1>Find here</h1><p>Alpha beta gamma.</p><p>And Beta again, in a <b>second</b> paragraph.</p></body></html>');
   writeFileSync(join(ws, 'gonefolder', 'inner', 'a.md'), '# A\n\nText.\n');
   // What must not act: markup that tries to run, and a page with a script.
   writeFileSync(join(ws, 'attack.md'), '# Attack\n\n<img src="x" onerror="window.__ran = 1">\n\n<script>window.__ran = 2</script>\n\nPlain text after.\n');
   writeFileSync(join(ws, 'attack.html'), '<html><body><h1>Page</h1><script>parent.__ran = 3</script></body></html>\n');
   writeFileSync(join(ws, 'fonts.pdf'), pdfNeedingData());
+  writeFileSync(join(ws, 'shelf', 'find', 'pages.pdf'), pdfWithPages());
   // A web page with a look of its own, whose highlighted paragraph will be copied in above it.
   writeFileSync(join(ws, 'styled.html'), STYLED(''));
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
@@ -87,6 +90,30 @@ function pdfNeedingData() {
   add('<< /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /90ms-RKSJ-H /DescendantFonts [7 0 R] >>');
   add('<< /Type /Font /Subtype /CIDFontType0 /BaseFont /MS-Mincho /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor << /Type /FontDescriptor /FontName /MS-Mincho /Flags 6 /FontBBox [0 -141 1000 859] /ItalicAngle 0 /Ascent 859 /Descent -141 /CapHeight 700 /StemV 80 >> /DW 1000 >>');
   add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  let out = Buffer.from('%PDF-1.4\n', 'latin1');
+  const offsets = [];
+  objs.forEach((o, i) => { offsets.push(out.length); out = Buffer.concat([out, Buffer.from(`${i + 1} 0 obj\n`, 'latin1'), o, Buffer.from('\nendobj\n', 'latin1')]); });
+  const xref = out.length;
+  const table = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  return Buffer.concat([out, Buffer.from(table + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1')]);
+}
+
+// Twelve pages, each saying its number, and two bookmarks (the PDF's own contents): "Opening" on page 1, "Middle" on 7.
+function pdfWithPages() {
+  const N = 12, objs = [];
+  const add = (str) => objs.push(Buffer.from(str, 'latin1'));
+  const page = (i) => 5 + 2 * i;   // each page's object, its contents the next
+  add('<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R /PageMode /UseOutlines >>');
+  add(`<< /Type /Pages /Kids [${Array.from({ length: N }, (_, i) => `${page(i)} 0 R`).join(' ')}] /Count ${N} >>`);
+  add(`<< /Type /Outlines /First ${5 + 2 * N} 0 R /Last ${6 + 2 * N} 0 R /Count 2 >>`);
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  for (let i = 0; i < N; i++) {
+    const text = `BT /F1 28 Tf 72 700 Td (Page number ${i + 1}) Tj ET`;
+    add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${page(i) + 1} 0 R /Resources << /Font << /F1 4 0 R >> >> >>`);
+    add(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`);
+  }
+  add(`<< /Title (Opening) /Parent 3 0 R /Next ${6 + 2 * N} 0 R /Dest [${page(0)} 0 R /Fit] >>`);
+  add(`<< /Title (Middle) /Parent 3 0 R /Prev ${5 + 2 * N} 0 R /Dest [${page(6)} 0 R /Fit] >>`);
   let out = Buffer.from('%PDF-1.4\n', 'latin1');
   const offsets = [];
   objs.forEach((o, i) => { offsets.push(out.length); out = Buffer.concat([out, Buffer.from(`${i + 1} 0 obj\n`, 'latin1'), o, Buffer.from('\nendobj\n', 'latin1')]); });
@@ -555,6 +582,95 @@ const checks = [
     await until(q, () => { const b = document.querySelector('.mg-find'); return b && !b.hidden; });
     const r = await q.evaluate(() => { const b = document.querySelector('.mg-find').getBoundingClientRect(); return [Math.round(b.left), Math.round(innerWidth - b.right)]; });
     check(t, r[0] === 8 && r[1] === 8, `on a phone, "find" in the top bar opens it, the width of the window (${r})`);
+  }],
+
+  // Find in markdown, an HTML page and a book: the engine's find bar, over the page's own text (its findText, no file
+  // open) or the whole book (the book's engine), the hits painted by the Highlight API, a book turned to the chapter.
+  ['find in a page and a book', async (t) => {
+    const key = process.platform === 'darwin' ? 'Meta+f' : 'Control+f';
+    const painted = (p, sel) => p.evaluate((sel) => {
+      const w = sel ? document.querySelector(sel)?.contentWindow : window, c = w?.CSS.highlights.get('mg-found-current');
+      return c ? [...c][0].toString() : null;
+    }, sel);
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('#panes .pane.active article p'));
+    await p.keyboard.press(key);
+    await until(p, () => { const b = document.querySelector('.mg-find'); return b && !b.hidden && document.activeElement === b.querySelector('input'); });
+    await p.keyboard.type('dynam');
+    await until(p, () => /^\d+ of \d+$/.test(document.querySelector('.mg-fd-count')?.textContent || ''), null, 15000);   // from where the reader is
+    await until(p, () => CSS.highlights.has('mg-found-current'), null, 5000);
+    const md = await painted(p);
+    check(t, /^dynam/i.test(md || ''), `markdown: Ctrl/Cmd+F finds a word part, painted where it is ("${md}")`);
+    const before = await p.evaluate(() => document.querySelector('#panes .pane.active article').innerHTML);
+    await p.keyboard.press('Escape');
+    check(t, await p.evaluate((b) => !CSS.highlights.has('mg-found') && document.querySelector('#panes .pane.active article').innerHTML === b, before), 'Escape takes the paint away, and the page was never changed');
+    await open(p, 'shelf/find/find.html');
+    await until(p, () => document.querySelector('#panes .pane.active iframe')?.contentDocument?.querySelector('p'));
+    await p.evaluate(() => document.getElementById('mFind') && null);
+    await p.frameLocator('#panes .pane.active iframe').locator('p').first().click();
+    await p.keyboard.press(key);
+    await until(p, () => { const b = document.querySelector('.mg-find'); return b && !b.hidden; });
+    await p.keyboard.type('beta');
+    await until(p, () => document.querySelector('.mg-fd-count')?.textContent === '1 of 2', null, 15000);
+    await until(p, () => document.querySelector('#panes .pane.active iframe').contentWindow.CSS.highlights.has('mg-found-current'), null, 5000);
+    check(t, (await painted(p, '#panes .pane.active iframe')) === 'beta', 'an HTML page: Ctrl/Cmd+F from inside it, 1 of 2, painted in its frame');
+    await p.keyboard.press('Escape');
+    await open(p, 'cs-learning.epub/EPUB/text/ch002.xhtml');
+    await until(p, () => document.querySelector('#panes .pane.active iframe')?.contentDocument?.querySelector('p'), null, 20000);
+    await p.keyboard.press(key);
+    await until(p, () => { const b = document.querySelector('.mg-find'); return b && !b.hidden; });
+    check(t, await p.evaluate(() => document.querySelector('.mg-find input').placeholder === 'Find in this book'), 'a page of a book: the bar finds in the whole book');
+    await p.keyboard.type('bloom');
+    await until(p, () => new URLSearchParams(location.search).get('doc')?.endsWith('ch001.xhtml'), null, 20000);
+    await until(p, () => document.querySelector('#panes .pane.active iframe')?.contentWindow?.CSS.highlights.has('mg-found-current'), null, 10000);
+    const b = await painted(p, '#panes .pane.active iframe');
+    check(t, /^bloom$/i.test(b || ''), `a word only in another chapter turns to it, painted there ("${b}")`);
+    const q = await page(t, PHONE);
+    await open(q, 'c-lessons-project/README.md');
+    await until(q, () => { const m = document.getElementById('mFind'); return m && !m.hidden; });
+    await q.tap('#mFind');
+    await until(q, () => { const b = document.querySelector('.mg-find'); return b && !b.hidden; });
+    check(t, true, 'on a phone, "find" in the top bar opens it over markdown');
+  }],
+
+  // A PDF's pages: the outline and the contents button list them (and the PDF's own contents), and the page shown, pressed,
+  // takes a page keyed in.
+  ['pdf pages', async (t) => {
+    const p = await page(t);
+    await open(p, 'shelf/find/pages.pdf');
+    await until(p, () => /^page 1 of 12$/.test(document.querySelector('.pdfwhere')?.textContent || ''), null, 20000);
+    await until(p, () => document.querySelectorAll('#toc a.pg').length === 12 && [...document.querySelectorAll('#toc a')].some((a) => a.textContent.startsWith('Middle')), null, 10000);
+    const toc = await p.evaluate(() => ({ box: !!document.querySelector('#toc .tocPage input'), here: document.querySelector('#toc a.pg.here')?.textContent, seventh: document.querySelector('#toc a.pg[data-page="7"]')?.textContent }));
+    check(t, toc.box && toc.here === 'Page 1 · Opening' && toc.seventh === 'Page 7 · Middle', `the outline: a page box, the contents, and every page (${JSON.stringify(toc)})`);
+    await p.evaluate(() => [...document.querySelectorAll('#toc a')].find((a) => a.textContent.startsWith('Middle')).click());
+    await until(p, () => /^page 7 of 12$/.test(document.querySelector('.pdfwhere')?.textContent || ''), null, 5000);
+    check(t, true, 'a section of its contents, pressed, goes to its page');
+    await p.click('.pdfwhere');
+    await until(p, () => document.activeElement?.classList.contains('pageBox'));
+    await p.keyboard.type('11');
+    await p.keyboard.press('Enter');
+    await until(p, () => /^page 11 of 12$/.test(document.querySelector('.pdfwhere')?.textContent || ''), null, 5000);
+    check(t, await p.evaluate(() => !document.querySelector('.pageAsk')), 'the page shown, pressed, takes a page keyed in, and Enter goes there');
+    await p.click('#sideToggle');   // with the sidebar in, its outline is the contents; tucked away, the button over the page
+    await p.click('#tocBtn');
+    await until(p, () => !document.getElementById('dial').hidden);
+    const dial = await p.evaluate(() => ({ n: document.querySelectorAll('#dial .d').length, sel: document.querySelector('#dial .d.sel')?.textContent }));
+    check(t, dial.n === 12 && dial.sel === 'Page 11', `the contents button: every page, at the one being read (${JSON.stringify(dial)})`);
+    await p.evaluate(() => [...document.querySelectorAll('#dial .d')].find((d) => d.textContent === 'Page 3').click());
+    await p.waitForTimeout(400);
+    await p.evaluate(() => { const d = [...document.querySelectorAll('#dial .d')].find((x) => x.textContent === 'Page 3'); if (d.classList.contains('sel')) d.click(); });
+    await until(p, () => /^page 3 of 12$/.test(document.querySelector('.pdfwhere')?.textContent || ''), null, 5000);
+    check(t, true, 'a page in it, brought to the middle and pressed, goes there');
+    const q = await page(t, PHONE);
+    await open(q, 'shelf/find/pages.pdf');
+    await until(q, () => /page 1 of 12/.test(document.querySelector('.tab.active .tabWhere')?.textContent || ''), null, 20000);
+    await q.tap('.tab.active .tabWhere');
+    await until(q, () => document.activeElement?.classList.contains('pageBox'));
+    await q.keyboard.type('5');
+    await q.keyboard.press('Enter');
+    await until(q, () => /page 5 of 12/.test(document.querySelector('.tab.active .tabWhere')?.textContent || ''), null, 5000);
+    check(t, true, 'on a phone, the page on the tab, tapped, takes a page keyed in');
   }],
 
   // The other checks block the service worker; a phone has it. Two of its faults left the engine unable to start on an

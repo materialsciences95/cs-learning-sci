@@ -14,7 +14,7 @@ const MG = await fetch('/vendor/marginalia/manifest.json')
     document.getElementById('panes')?.replaceChildren(`The reader could not load the document engine (${e.message}). On the computer running the hub, run npm install in hub/ and start the hub again.`);
     throw e;
   });
-const { clear, domMap, highlight, locate, pointAnchor, themeCss } = await import(MG + 'html.js');
+const { clear, clearFound, domMap, highlight, locate, pageRange, pageText, pointAnchor, showFound: paintFound, themeCss } = await import(MG + 'html.js');
 // Its flyout too, the panel over a selection or a highlight (showFlyout, below), with its style sheet.
 const { Flyout, threadOn, endRect } = await import(MG + 'flyout.js');
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: MG + 'flyout.css' }));
@@ -505,19 +505,22 @@ for (const [b, id, title, times] of [[bareLess, 'bareLess', 'Smaller pages', 1 /
   b.setAttribute('aria-label', title);
   b.onclick = () => { const z = views[state.active]?.zoom; if (z?.path === state.panes[state.active]?.active) z.by(times); };
 }
-// Find in a PDF: with the bars away, here; on a phone, in its top bar too (mFind), beside the PDF's controls.
+// Find in what is open (Ctrl/Cmd+F): with the bars away, here; on a phone, in its top bar too (mFind). A PDF has its own
+// (drawPdf); a page of a book, markdown, a text or code file and an HTML page have the one below (openFind).
 const bareFind = el('button', '', 'find');
 bareFind.id = 'bareFind';
 bareFind.type = 'button';
-bareFind.title = 'Find words in this PDF, every page (Ctrl/Cmd+F)';
+bareFind.title = 'Find words in this document (Ctrl/Cmd+F)';
 bareFind.setAttribute('aria-label', bareFind.title);
 const openPdfFind = () => {
   const f = views[state.active]?.pdfFind, here = !!f && f.path === state.panes[state.active]?.active;
   if (here) f.open();
-  return here;   // false: no PDF of the reader's own is in front, and Ctrl/Cmd+F is the browser's
+  return here;   // false: no PDF of the reader's own is in front
 };
-bareFind.onclick = openPdfFind;
-$('mFind').onclick = openPdfFind;
+bareFind.onclick = () => openFind();
+bareWhere.title = 'Go to a page';
+bareWhere.onclick = () => pageBox(bareWhere, state.active);
+$('mFind').onclick = () => openFind();
 bareBar.append(bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
@@ -538,7 +541,7 @@ function paintBareWhere() {
   bareWhere.textContent = w && w.path === open && !said ? w.text : '';
   bareLess.hidden = bareMore.hidden = !(v?.zoom?.path === open && isPdf(open || '')) || said;
   bareTools.hidden = !isPdf(open || '');
-  bareFind.hidden = !(isPdf(open || '') && v?.pdfFind?.path === open);
+  bareFind.hidden = !(isPdf(open || '') ? v?.pdfFind?.path === open : findable(open));
   bareTools.setAttribute('aria-pressed', !!state.pdfTools);
 }
 addEventListener('resize', paintBareWhere);
@@ -3861,7 +3864,7 @@ document.addEventListener('keydown', (e) => {
   if (gateOpen()) return;
   if (seekOn() && e.key === 'Escape' && !seekEl.hidden && !seekEl.contains(e.target)) return closeSeek();   // in it, see just above
   const typing = e.target.closest?.('input, textarea, select, [contenteditable]');
-  if (e.key === 'f' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && openPdfFind()) { e.preventDefault(); return; }
+  if (e.key === 'f' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && openFind()) { e.preventDefault(); return; }
   if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey)) {
     e.preventDefault();
     if (!seekOn()) { if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); findBox.focus(); findBox.select(); }
@@ -3925,6 +3928,7 @@ function leave(pane) {
   if (mine.length > 2) t.splice(t.indexOf(mine[1]), 1); // keep the first and this, the latest
   if (t.length > 50) t.shift();
 }
+const leavePane = (pane) => leave(pane);   // the same, where a `leave` of its own is in scope (drawPdf's, for a page)
 // A jump inside the open document (a link to a heading, the outline, a note's
 // place) is remembered, so back returns to where the reader was.
 function jumpTo(pane, slug) {
@@ -4196,7 +4200,13 @@ function renderTabs(pane) {
     }
     tab.append(el('span', '', tabName(path)));
     // A PDF being read says its page on its tab (on a phone, where its own bar is put away): the name gives way for it.
-    if (path === p.active && isPdf(path)) { tab.classList.add('paged'); tab.append(el('small', 'tabWhere', views[pane].where?.path === path ? views[pane].where.text : '')); }
+    if (path === p.active && isPdf(path)) {
+      tab.classList.add('paged');
+      const w = el('small', 'tabWhere', views[pane].where?.path === path ? views[pane].where.text : '');
+      w.title = 'Go to a page';
+      w.onclick = (e) => { e.stopPropagation(); pageBox(w, pane); };
+      tab.append(w);
+    }
     // What is being read can be kept on this device from its tab (a file, not a folder's page or one that is locked or still waiting to be sent).
     if (path === p.active && d && !d.gallery && !gateOf(path) && !isPending(path) && canKeep(path)) tab.append(tabKeepBtn(path));
     const x = el('button', '', '×');
@@ -4359,7 +4369,7 @@ async function showDoc(pane, hash, keepScroll) {
   parkVideo(views[pane]?.body);
   const root = views[pane]?.root;
   root?.classList.add('loading');   // a spinner, if this takes more than a moment (see .pane.loading)
-  try { await drawDoc(pane, hash, keepScroll); }
+  try { await drawDoc(pane, hash, keepScroll); refind(pane); }
   catch (e) { if (e?.offline) throw e; views[pane]?.body.replaceChildren(problemBox(e, 'This document could not be shown')); }
   finally { root?.classList.remove('loading'); lightboxSync(); }
 }
@@ -4367,7 +4377,7 @@ async function drawDoc(pane, hash, keepScroll) {
   const v = views[pane], path = state.panes[pane].active;
   const y = v.scroller ? v.scroller.scrollTop : 0;
   for (const u of v.urls || []) URL.revokeObjectURL(u);   // the pictures of a book's page drawn from the engine
-  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, zoom: null, urls: null });
+  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null });
   sweepBooks();
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
   if (gateOf(path)) { showLock(pane, gateOf(path)); return; }
@@ -4453,6 +4463,9 @@ async function drawDoc(pane, hash, keepScroll) {
           d.addEventListener('pointermove', (e) => frameHere(v, e.target), { passive: true });   // focus: the block under the pointer
         }
         if (frame.step) d.addEventListener('keydown', (e) => { if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) stepKey(e); });
+        // Find from inside the page too (a key pressed in a frame is the frame's), and what was found painted on it again.
+        d.addEventListener('keydown', (e) => { if (e.key === 'f' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && openFind()) e.preventDefault(); });
+        refind(pane);
         const wide = d.documentElement.clientWidth;
         for (const t of d.querySelectorAll('table')) {
           if (t.scrollWidth > wide) Object.assign(t.style, { display: 'block', maxWidth: '100%', overflowX: 'auto' });
@@ -5692,6 +5705,121 @@ async function placeBookMarks(article, path) {
     if (news && article.isConnected && notes.some((x) => x.doc === path && x.mg?.anchor)) highlightAll(article, path);
   } catch { /* the engine went away meanwhile */ } finally { placing.delete(article); }
 }
+// ---- find in a page or a book ---------------------------------------------------------------------------------------
+// The engine's find bar (marginalia-engine/find) over what is open, as over a PDF (drawPdf): the count as it goes, next
+// and previous, the closest spellings when nothing is exact. A page of a book is searched whole, every chapter, by the
+// book's engine, and a hit in another chapter turns to it. Markdown, a text or code file and an HTML page are searched
+// by the engine's find over the page's own text (`textFinder` over `/html`'s `pageText`), in a worker of their own with
+// no file open. The hits are painted by `paintFound` (`/html`'s showFound: the browser's Highlight API: nothing in the page changes, so
+// highlights, anchors and selections are left as they are), and the one chosen is brought to the middle of the window.
+// One bar: it closes when another document comes in front, and stays open across a book's pages.
+let pageFind = null;   // { key, pane, bar, lib, rec, found, current }
+let pageEngine = null;   // the engine that finds in pages' own text (no file open in it)
+const findKeyOf = (path) => (!path ? null : isBookPage(path) ? 'book:' + bookOf(path) : 'page:' + path);
+// Whether what is open can be searched here: a PDF (its own bar), or a page drawn as text.
+function findable(path) {
+  if (!path) return false;
+  if (isPdf(path)) return views[state.active]?.pdfFind?.path === path;
+  return !(isMedia(path) || isAudio(path) || docOf(path)?.gallery || docOf(path)?.links || gateOf(path));
+}
+// The find bar's part of the engine, fetched a moment after the start, so Ctrl/Cmd+F opens it at once and what is typed
+// straight after reaches its box (the engine's worker itself starts with the first search).
+setTimeout(() => marginalia().catch(() => {}), 4000);
+function openFind() {
+  const path = state.panes[state.active]?.active;
+  if (!path) return false;
+  if (isPdf(path)) return openPdfFind();
+  if (!views[state.active]?.surface) return false;   // nothing drawn to search (an app's own page, a picture): the browser's
+  startFind(path).catch((e) => console.warn('Find could not start.', e));
+  return true;
+}
+// The page in `pane` was drawn (again): what the find bar found is painted on it.
+function refind(pane) {
+  if (pageFind?.pane === pane && pageFind.key === findKeyOf(state.panes[pane]?.active) && pageFind.bar.shown) showFind(pageFind, false);
+}
+function endFind() {
+  const f = pageFind;
+  pageFind = null;
+  if (!f) return;
+  f.bar.destroy();
+  const s = views[f.pane]?.surface;
+  if (s) clearFound(s.ownerDocument);
+}
+async function startFind(path) {
+  const key = findKeyOf(path), pane = state.active;
+  if (pageFind?.key === key) return pageFind.bar.open();
+  endFind();
+  const lib = await marginalia();
+  const rec = isBookPage(path) ? await bookEngine(bookOf(path)) : null;
+  if (findKeyOf(state.panes[pane]?.active) !== key) return;   // left while the engine came
+  const f = { key, pane, lib, rec, found: null, current: null };
+  let finder, near;
+  if (rec) {
+    finder = lib.engineFinder(rec.engine);
+    near = () => { const u = rec.units.get(state.panes[pane].active); return u == null ? null : { unit: u }; };
+  } else {
+    if (!pageEngine || pageEngine.broken) pageEngine = new lib.Engine();
+    finder = lib.textFinder(pageEngine, () => (views[pane].surface ? pageText(views[pane].surface).units : []));
+    // From the block a third of the way down the window.
+    near = () => {
+      const s = views[pane].surface, pt = s && pageText(s), line = innerHeight / 3;
+      const top = (u) => { const n = pt.at[u][0][0].parentElement, r = n.getBoundingClientRect(), fr = n.ownerDocument.defaultView.frameElement?.getBoundingClientRect(); return r.bottom + (fr ? fr.top : 0); };
+      const u = pt ? pt.units.findIndex((_, i) => top(i) > line) : -1;
+      return u < 0 ? null : { unit: u };
+    };
+  }
+  f.bar = new lib.FindBar({
+    finder,
+    near,
+    go: (hit) => { f.current = hit; return showFind(f, true); },
+    found: (found) => { f.found = found; showFind(f, false); },
+    closed: () => { f.current = null; const s = views[pane]?.surface; if (s) clearFound(s.ownerDocument); },
+    labels: rec ? { placeholder: 'Find in this book', panel: 'Find in this book' } : { placeholder: 'Find in this page', panel: 'Find in this page' },
+  });
+  pageFind = f;
+  f.bar.open();
+}
+// Paint what was found on the page in front, and (`scroll`) bring the hit chosen to the middle of the window; a hit in
+// another chapter of a book turns to it first.
+async function showFind(f, scroll) {
+  const { lib, rec, pane } = f;
+  if (rec && scroll && f.current) {
+    const page = [...rec.units].find(([, u]) => u === f.current.unit)?.[0];
+    if (page && state.panes[pane].active !== page) {
+      await openDoc(page, { pane });
+      for (let i = 0; i < 60 && !(views[pane].surface && bookSpot(views[pane].surface, page)); i++) await new Promise((ok) => setTimeout(ok, 100));
+    }
+  }
+  if (pageFind !== f) return;
+  const s = views[pane]?.surface, path = state.panes[pane].active;
+  if (!s) return;
+  let range;
+  if (rec) {
+    // The engine's offsets are in the chapter's whole text, which is this page's while it is drawn from the engine.
+    const spot = bookSpot(s, path), unit = rec.units.get(path);
+    if (!spot) return;
+    const nodes = [...spot.raw.starts].sort((a, b) => a[1] - b[1]);
+    range = (h) => {
+      const at = (off, end) => { for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i][1] < off || (!end && nodes[i][1] === off)) return [nodes[i][0], off - nodes[i][1]]; return null; };
+      const a = at(h.start, false), b = at(h.end, true);
+      if (!a || !b) return null;
+      const r = s.ownerDocument.createRange();
+      r.setStart(...a);
+      r.setEnd(...b);
+      return r;
+    };
+    const mine = (f.found?.hits || []).filter((h) => h.unit === unit);
+    const cur = f.current?.unit === unit ? range(f.current) : null;
+    paintFound(s.ownerDocument, mine.map(range).filter(Boolean), cur);
+    if (scroll && cur) cur.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+    return;
+  }
+  const pt = pageText(s);
+  const cur = f.current && pageRange(pt, f.current.unit, f.current.start, f.current.end);
+  paintFound(s.ownerDocument, (f.found?.hits || []).map((h) => pageRange(pt, h.unit, h.start, h.end)).filter(Boolean), cur);
+  if (scroll && cur) cur.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+}
+
 let pdfLib = null;   // PDF.js, fetched from the server the first time a PDF is drawn here
 const pdfjs = () => (pdfLib ||= import('/vendor/pdf.mjs').then((m) => { m.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.mjs'; return m; }).catch((e) => { pdfLib = null; throw e; }));
 // The pages of a PDF, drawn by the reader: one under the other, each as wide
@@ -5742,6 +5870,8 @@ const pdfOpen = async (lib, path, copy, got) => { const { size, ...source } = aw
 async function drawPdf(pane, path, box, bar, copy) {
   const v = views[pane], scroller = el('div', 'pdfpages'), status = el('p', 'empty', 'Opening the PDF\u2026');
   const where = el('small', 'pdfwhere'), less = el('button', '', '\u2212'), more = el('button', '', '+');
+  where.title = 'Go to a page: press, key it in, Enter';
+  where.onclick = () => pageBox(where, pane);
   less.title = 'Smaller pages'; more.title = 'Larger pages';
   less.setAttribute('aria-label', less.title); more.setAttribute('aria-label', more.title);
   scroller.append(status);
@@ -5829,6 +5959,33 @@ async function drawPdf(pane, path, box, bar, copy) {
   scroller.append(...holders);
   for (const h of holders) { h.dataset.far = '1'; seen.observe(h); }
   const redraw = () => { for (const h of holders) if (canvasOf(h)) { drop(h); draw(h); } };
+  // Its pages, for the contents (renderOutline, openDial) and for a page keyed in (pageBox): the page a third of the way
+  // down, going to a page, and the PDF's own contents (its bookmarks, else what the engine finds: drawPdf's engine, below).
+  v.pdfNav = {
+    path,
+    pages: holders.length,
+    sections: [],
+    current: () => { const top = scroller.getBoundingClientRect().top + scroller.clientHeight / 3; return Number((holders.find((h) => h.getBoundingClientRect().bottom > top) || holders[holders.length - 1]).dataset.n); },
+    go: (n) => { const h = holders[Math.min(holders.length, Math.max(1, n)) - 1]; if (!h) return; leavePane(pane); scroller.scrollTop += h.getBoundingClientRect().top - scroller.getBoundingClientRect().top; },
+  };
+  const nav = v.pdfNav, navShown = () => { if (views[pane] === v && v.pdfNav === nav && pane === state.active) renderOutline(); };
+  doc.getOutline().then(async (items) => {
+    const out = [], walk = async (list, level) => {
+      for (const it of list || []) {
+        if (out.length >= 2000) return;
+        let page = null;
+        try {
+          const dest = typeof it.dest === 'string' ? await doc.getDestination(it.dest) : it.dest;
+          if (dest?.[0]) page = (typeof dest[0] === 'number' ? dest[0] : await doc.getPageIndex(dest[0])) + 1;
+        } catch { /* a bookmark to nowhere */ }
+        if (page && it.title?.trim()) out.push({ title: it.title.trim(), level, page });
+        await walk(it.items, level + 1);
+      }
+    };
+    await walk(items, 1);
+    if (out.length && !nav.sections.length) { nav.sections = out; navShown(); }
+  }).catch(() => {});
+  navShown();
 
   // ---- words on the pages: selecting, highlighting, notes ----
   // The engine is given the file when the first pages are already showing; from then on each drawn page has its text and
@@ -5956,6 +6113,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     sized.disconnect();
     mg?.find?.destroy();
     if (v.pdfFind?.path === path) v.pdfFind = null;
+    if (v.pdfNav?.path === path) v.pdfNav = null;
     mg?.selection.destroy();
     mg?.recolourer.close();
     mg?.engine.close();
@@ -6032,6 +6190,12 @@ async function drawPdf(pane, path, box, bar, copy) {
         },
       });
       mg = { lib, engine, summary, selection, recolourer: new lib.Recolorer() };
+      // A PDF with no bookmarks: the contents the engine finds in its text (headings by their size), for the outline.
+      engine.sections().then((list) => {
+        if (nav.sections.length || !list?.length) return;
+        nav.sections = list.slice(0, 2000).filter((x) => x.title?.trim()).map((x) => ({ title: x.title.trim(), level: x.level, page: x.unit + 1 }));
+        navShown();
+      }).catch(() => {});
       // Find: every page searched by the engine, the count as it goes; the word chosen brought into view and outlined, as
       // a highlight pressed in the notes is. It begins from the page being read.
       mg.find = new lib.FindBar({
@@ -6067,6 +6231,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     paintBareWhere();
     const onTab = state.panes[pane]?.active === path && v.tabsEl.querySelector('.tab.active .tabWhere');
     if (onTab) onTab.textContent = v.where.text;
+    if (pane === state.active) for (const a of tocEl.querySelectorAll('a.pg')) a.classList.toggle('here', a.dataset.page === at.dataset.n);   // the outline's pages
     v.bar.style.width = (100 * Number(at.dataset.n) / doc.numPages) + '%';
     if (views[pane] === v && state.panes[pane]?.active === path) keepPlace(path, place());
   });
@@ -7087,6 +7252,33 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('pagehide', markSeen);
 setInterval(() => { if (!document.hidden && config.root) markSeen(); }, 60000);
 
+// A box to key a page of a PDF into, `now` in it: Enter (or leaving it changed) goes there.
+function pageInput(nav, now) {
+  const box = el('input', 'pageBox');
+  Object.assign(box, { type: 'number', min: 1, max: nav.pages, value: now, inputMode: 'numeric', enterKeyHint: 'go' });
+  box.setAttribute('aria-label', `Go to page (1 to ${nav.pages})`);
+  box.title = 'Key in a page and press Enter';
+  const go = () => { const n = Math.round(Number(box.value)); if (n >= 1 && n <= nav.pages && n !== nav.current()) nav.go(n); };
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); box.blur(); } });
+  box.addEventListener('change', go);
+  box.addEventListener('focus', () => box.select());
+  return box;
+}
+// "page 12 of 300", pressed (the PDF's bar, its tab on a phone, the corner while the bars are away): it becomes a box to
+// key another page into; Enter goes there, Escape or leaving it puts the words back.
+function pageBox(label, pane) {
+  const nav = views[pane]?.pdfNav;
+  if (!nav || nav.path !== state.panes[pane]?.active || label.hidden) return;
+  const box = pageInput(nav, nav.current()), wrap = el('span', 'pageAsk');
+  wrap.append('page ', box, ` of ${nav.pages}`);
+  for (const t of ['click', 'pointerdown']) wrap.addEventListener(t, (e) => e.stopPropagation());   // not a press on the tab around it
+  const done = () => { if (!wrap.isConnected) return; wrap.remove(); label.hidden = false; };
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); done(); } });
+  box.addEventListener('blur', () => setTimeout(done, 0));
+  label.hidden = true;
+  label.after(wrap);
+  box.focus();
+}
 function renderOutline() {
   const v = views[state.active];
   tocEl.innerHTML = '';
@@ -7096,6 +7288,31 @@ function renderOutline() {
   $('tocLabel').textContent = 'Outline' + (name && state.panes.length > 1 ? ' · ' + name : '');
   $('tocLabel').title = name;
   if (!v) return;
+  // A PDF: its contents (its bookmarks, or what the engine found), and every page, with a box to key one in.
+  const nav = v.pdfNav;
+  if (of && isPdf(of.path) && nav?.path === of.path) {
+    const now = nav.current(), row = el('div', 'tocPage');
+    const box = pageInput(nav, now);
+    row.append('Page ', box, ` of ${nav.pages}`);
+    box.addEventListener('change', () => away());
+    tocEl.append(row);
+    const go = (a, n) => { a.href = '#'; a.onclick = (e) => { e.preventDefault(); nav.go(n); away(); }; };
+    if (nav.sections.length) {
+      tocEl.append(el('div', 'tocSub', 'Contents'));
+      for (const x of nav.sections) { const a = el('a', 'l' + Math.min(3, x.level)); a.append(x.title, el('small', 'tocPg', String(x.page))); go(a, x.page); tocEl.append(a); }
+    }
+    tocEl.append(el('div', 'tocSub', 'Pages'));
+    const starts = new Map();
+    for (const x of nav.sections) if (!starts.has(x.page)) starts.set(x.page, x.title);
+    for (let n = 1; n <= nav.pages; n++) {
+      const a = el('a', 'pg' + (n === now ? ' here' : ''), 'Page ' + n + (starts.has(n) ? ' · ' + starts.get(n) : ''));
+      a.dataset.page = n;
+      go(a, n);
+      tocEl.append(a);
+    }
+    tocEl.querySelector('a.pg.here')?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
   const heading = (h, cls) => {
     const a = el('a', cls, h.textContent);
     a.head = h;
@@ -7183,6 +7400,14 @@ function openDial() {
         if (h === v.cur) at = mine;
       }
     }
+  } else if (v?.pdfNav && of && v.pdfNav.path === of.path) {
+    // A PDF: every page, named by the section that starts on it, at the page being read.
+    const nav = v.pdfNav, now = nav.current(), starts = new Map();
+    for (const x of nav.sections) if (!starts.has(x.page)) starts.set(x.page, x.title);
+    for (let n = 1; n <= nav.pages; n++) {
+      const mine = line(starts.has(n) ? 'l1' : 'l2', 'Page ' + n + (starts.has(n) ? ' · ' + starts.get(n) : ''), () => nav.go(n));
+      if (n === now) at = mine;
+    }
   } else if (v) for (const h of v.heads) { const mine = line('l' + h.tagName[1], h.textContent, () => h.scrollIntoView()); if (h === v.cur) at = mine; }
   if (!dial.children.length) dial.append(el('div', 'none', 'No headings in this document.'));
   dial.hidden = false;
@@ -7218,6 +7443,7 @@ function chrome() {
   const now = state.active + '\n' + activeDoc();
   if (now !== focused) {
     focused = now;
+    if (pageFind && (pageFind.pane !== state.active || pageFind.key !== findKeyOf(activeDoc()))) endFind();   // the find bar is the page's, or the book's
     pendingQuote = '';
     pendingTime = null;
     activeHl = null;
@@ -7232,7 +7458,7 @@ function chrome() {
   const here = docOf(activeDoc());
   $('mTitle').textContent = here ? (here.front ? config.title : here.title) : config.title;
   $('mTools').hidden = !isPdf(activeDoc());
-  $('mFind').hidden = !isPdf(activeDoc());
+  $('mFind').hidden = !findable(activeDoc());
   $('mTools').setAttribute('aria-pressed', !!state.pdfTools);
   if (activeDoc()) history.replaceState(null, '', '?doc=' + encodeURIComponent(activeDoc()));
   noteWhere();
