@@ -8219,34 +8219,74 @@ input.addEventListener('input', () => {
   const before = input.value.slice(0, input.selectionStart);
   if (/(^|[^:\/])\/\/$/.test(before)) startRefs(before.length - 2); else endRefs();
 });
-// A note's text is shown as typed, except that a reference in it is a link, and a picture in it (![words](path)) is
-// shown, small: pressed, it opens in the gallery of the document's pictures (openGallery).
-function noteText(text) {
-  const box = el('div', 'text');
-  let at = 0;
-  for (const m of text.matchAll(NOTE_PICTURE)) {
-    noteLinks(box, text.slice(at, m.index));
-    box.append(notePicture(m[2], m[1]));
-    at = m.index + m[0].length;
-  }
-  noteLinks(box, text.slice(at));
-  return box;
+// A note's text is markdown, drawn as a document's is (marked, then cleaned: safeHtml's CLEAN), with the rules a note
+// keeps of its own:
+// * a line break stays where it was typed, and HTML typed in a note is shown as typed (`vector<int>`, `<b>`), not drawn;
+// * a heading is a line that begins with one to six # and a space, # the largest (#### and smaller alike); a tag (#fav,
+//   no space) is not one, nor a line under a line of --- or === (--- alone is a rule across);
+// * a list nested with the note box's Tab (two spaces a step: markdownKeys), under `1.` as under `-`, is nested so;
+// * code between ``` lines is coloured by the language named after them (```java), as a document's is (colourCode),
+//   and a task box, [ ] or [x], is drawn as one;
+// * a reference is a link (a document, a heading in one, a note: openRef; one on the web opens in a new tab), and a
+//   picture (![words](path)) is shown, small: pressed, it opens in the gallery of the document's pictures (openGallery).
+//   One on the web is a link, not fetched.
+let noteMd = null;
+const escHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function noteMarked() {
+  if (noteMd) return noteMd;
+  noteMd = new marked.Marked({ gfm: true, breaks: true });
+  noteMd.use({
+    tokenizer: { lheading: () => undefined },
+    renderer: {
+      html: ({ text, block }) => (block ? '<p>' + escHtml(text.replace(/\n+$/, '')).replace(/\n/g, '<br>') + '</p>' : escHtml(text)),
+      heading: ({ text, raw }) => (text.trim() ? false : '<p>' + escHtml(raw.trim()) + '</p>'),   // a # alone is a #
+      checkbox: ({ checked }) => `<span class="box">${checked ? '☑' : '☐'}</span> `,
+    },
+  });
+  return noteMd;
 }
-function noteLinks(box, text) {
-  const re = new RegExp(NOTE_LINK.source, 'g');
-  let at = 0;
-  for (let m; (m = re.exec(text));) {
-    const web = m[3] || (/^https?:/i.test(m[2]) ? m[2] : '');
-    const a = el('a', 'ref', m[3] || m[1]);
-    if (web) { a.href = web; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); }
+// The items of a list are given the indent markdown wants for their depth, the depth read from how far in each was
+// typed: two spaces a step, as the note box's Tab makes them, would leave an item under `1.` out of it.
+function noteLists(text) {
+  let fence = null, open = null;   // the fence a block of code began with; how far in each list item open is
+  return text.split('\n').map((line) => {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null; return line; }
+    if (f) { fence = f[1]; return line; }
+    const m = /^([ \t]*)(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.exec(line);
+    if (!m) { if (line.trim() && !/^[ \t]/.test(line)) open = null; return line; }   // a paragraph ends the list
+    const w = m[1].replace(/\t/g, '    ').length;
+    open ||= [];
+    while (open.length && open[open.length - 1] >= w) open.pop();
+    const depth = open.length;
+    open.push(w);
+    return '    '.repeat(depth) + line.slice(m[1].length);
+  }).join('\n');
+}
+function noteText(text, opts = {}) {
+  const box = el('div', 'text'), made = document.createElement('template');
+  made.innerHTML = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+  // Pictures are put in place while still in the template, where nothing is fetched.
+  for (const img of made.content.querySelectorAll('img')) img.replaceWith(notePicture(img.getAttribute('src') || '', img.getAttribute('alt') || '', opts));
+  for (const h of made.content.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+    const level = +h.tagName[1], d = el('div', 'nh nh' + Math.min(level, 4));
+    d.setAttribute('role', 'heading');
+    d.setAttribute('aria-level', String(level));
+    d.append(...h.childNodes);
+    h.replaceWith(d);
+  }
+  box.append(made.content);
+  for (const a of box.querySelectorAll('a[href]')) {
+    const target = a.getAttribute('href');
+    a.className = 'ref';
+    if (/^[a-z][a-z\d+.-]*:/i.test(target)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); }
     else {
       a.href = '#';
-      a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openRef(m[2], e.metaKey || e.ctrlKey || e.altKey); };
+      a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openRef(target, e.metaKey || e.ctrlKey || e.altKey); };
     }
-    box.append(text.slice(at, m.index), a);
-    at = re.lastIndex;
   }
-  box.append(text.slice(at));
+  colourCode(box);
+  return box;
 }
 
 // ---- pictures in notes, and the gallery ---------------------------------------------

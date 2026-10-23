@@ -544,6 +544,49 @@ const checks = [
     check(t, asks === 'beforeunload', `leaving the page with something written, the browser asks (${asks || 'no dialog'})`);
   }],
 
+  // A note's text is markdown: headings (# to ####, # the largest; a tag, #fav, is not one), code coloured by its
+  // language, lists nested by the note box's Tab, quotes, rules, task boxes; HTML typed in it is shown as typed, and a
+  // link to another note opens that note.
+  ['markdown in a note', async (t) => {
+    const d = 'discrete-math/lessons/6-counting.md';
+    const to = await api('/api/notes', 'POST', { doc: d, quote: 'without listing them', text: 'the one linked to' });
+    const text = '# Big idea\n\nWhy it works.\n## Smaller\n### Smaller still\n#### Least, with [a link](docs/a.md)\n#fav and #todo stay tags\n'
+      + 'Some **bold**, _slanted_, ~~gone~~ and `inline code`; std::vector<int> v; <b>as typed</b>\nline two, under it\n\n'
+      + '1. first\n  - nested by the box\'s Tab\n  - [x] a done task\n2. second\n\n> a quote\n\nabove a rule\n---\n\n'
+      + '```java\npublic class Hi { int n = 1; }\n```\n'
+      + `see [the other note](${d}#note:${to.id}) and https://example.com/x.`;
+    const n = await api('/api/notes', 'POST', { doc: d, text });
+    const p = await page(t);
+    await open(p, d);
+    await until(p, (id) => document.querySelector(`#notes .note[data-id="${id}"] .nh`), n.id);
+    const got = await p.evaluate((id) => {
+      const box = document.querySelector(`#notes .note[data-id="${id}"] .text`), q = (s) => box.querySelector(s);
+      const web = [...box.querySelectorAll('a.ref')].find((a) => a.textContent === 'https://example.com/x');
+      return {
+        heads: [...box.querySelectorAll('.nh')].map((h) => [h.textContent, h.getAttribute('aria-level'), parseFloat(getComputedStyle(h).fontSize)]),
+        headLink: !!q('.nh4 a.ref'), tags: box.textContent.includes('#fav and #todo stay tags') && box.textContent.includes('Why it works.'),
+        inline: [q('strong')?.textContent, q('em')?.textContent, q('del')?.textContent, q('p > code')?.textContent],
+        typed: box.textContent.includes('std::vector<int> v; <b>as typed</b>') && !q('b'), br: !!q('p br'),
+        list: [...box.querySelectorAll('ol > li')].map((li) => li.firstChild.textContent.trim()), nested: [...box.querySelectorAll('ol > li > ul > li')].map((li) => li.textContent),
+        quote: q('blockquote')?.textContent.trim(), rule: !!q('hr') && !box.querySelector('.nh')?.textContent.includes('above a rule'),
+        code: q('pre code.language-java')?.textContent, coloured: !!q('pre code .hljs-keyword') && getComputedStyle(q('pre code .hljs-keyword')).color !== getComputedStyle(q('pre code')).color,
+        mono: /mono|menlo|consolas/i.test(getComputedStyle(q('pre code')).fontFamily),
+        web: web ? [web.target, web.getAttribute('href')] : null,
+      };
+    }, n.id);
+    const sizes = got.heads.map((h) => h[2]);
+    check(t, got.heads.map((h) => h[0] + '/' + h[1]).join(' | ') === 'Big idea/1 | Smaller/2 | Smaller still/3 | Least, with a link/4' && sizes.every((x, i) => !i || x < sizes[i - 1]) && got.headLink && got.tags,
+      `# to #### at a line's start are headings, # the largest, links in them work; tags are as typed (${JSON.stringify(got.heads)})`);
+    check(t, got.inline.join('|') === 'bold|slanted|gone|inline code' && got.typed && got.br, `bold, slanted, struck out and inline code; HTML shown as typed; a line break kept (${JSON.stringify([got.inline, got.typed, got.br])})`);
+    check(t, got.list.join('|') === 'first|second' && got.nested.join('|') === "nested by the box's Tab|☑ a done task" && got.quote === 'a quote' && got.rule,
+      `a numbered list with a list nested in it by two spaces, a task box, a quote and a rule (not a heading) (${JSON.stringify([got.list, got.nested, got.quote, got.rule])})`);
+    check(t, got.code === 'public class Hi { int n = 1; }\n' && got.coloured && got.mono, `\`\`\`java code is in the code typeface, coloured as a document's (${JSON.stringify([got.code, got.coloured, got.mono])})`);
+    check(t, got.web?.[0] === '_blank' && got.web?.[1] === 'https://example.com/x', `a web address is a link that opens in a new tab, the full stop after it left out (${JSON.stringify(got.web)})`);
+    await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .text a.ref`)].find((a) => a.textContent === 'the other note').click(), n.id);
+    const on = await until(p, (id) => document.querySelector(`#notes .note.on[data-id="${id}"]`), to.id).then(() => true, () => false);
+    check(t, on, 'a link to another note brings that note up');
+  }],
+
   ['outbox', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');

@@ -62,7 +62,7 @@ A highlight on a PDF's page carries `"mg": { "doc", "anchor" }` instead: the fil
 
 A note on a sound or video file carries `"media": { "t", "end" }` instead: the moment it is on, in seconds from the start (`end`, if there, makes it a stretch). Its `headingText` is that time ("12:34" or "12:34–13:10"), its `heading` and usually its `quote` are empty. Claude cannot watch or listen to the file: answer from the note's text, the file's name and folder, and any transcript or notes beside it, and say so where the moment itself would be needed.
 
-A note's `text` may hold pictures, `![words](path)`, the path a file of the workspace's (one pasted into the note box is in `inbox/`, its name `pasted <time>.png`); the reader shows them small. Leave them as they are; Claude can look at the file at that path in `data/` where it helps to answer.
+A note's `text` is markdown, and the reader draws it so (headings, lists, `**bold**`, code between ```` ``` ```` lines coloured by the language named after them, links), keeping a line break where it was typed and showing any HTML in it as typed; a note written here may use it. A note's `text` may hold pictures, `![words](path)`, the path a file of the workspace's (one pasted into the note box is in `inbox/`, its name `pasted <time>.png`); the reader shows them small. Leave them as they are; Claude can look at the file at that path in `data/` where it helps to answer.
 
 `status` is `highlight` for a highlight with no note (nothing to answer — but its type name, e.g. "Unclear" or "Question", says how the user read that passage and is useful context), `open` for a note awaiting a reply, `answered` once replied to. Type names and colours are in `hub.json` under `highlights`.
 
