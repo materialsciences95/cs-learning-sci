@@ -1975,6 +1975,8 @@ function renderNet() {
   const brief = net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : '');
   $('netBrief').hidden = !brief;
   $('netBrief').textContent = brief;
+  $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
+  if ($('seekGear')) $('seekGear').title = 'Settings: text, connection, this device, hubs' + (brief ? ' (' + brief + ')' : '');
   renderPrivacy();
 }
 
@@ -3783,9 +3785,12 @@ function applySeek() {
     for (const id of ['pickNote', 'pickBar']) seekTake($(id), seekBody);
     seekBody.append(seekNow);
     for (const id of ['found', 'mini']) seekTake($(id), seekBody);
+    // What needs attention (storage on this device full, changes refused) is in the search, under its settings, as it
+    // is in the list's panel without it: never over the page. While the search is closed, its gear has a dot (renderNet).
+    seekTake($('netBrief'), seekBody, true);
     seekTake($('settings'), seekBody, true);   // first: the gear above opens them
     for (const id of ['treeTools', 'hubSel', 'workspace']) seekTake($(id), seekFoot);
-    for (const id of ['netBrief', 'fresh', 'moved', 'keptOnly']) seekTake($(id), seekNotices);
+    for (const id of ['fresh', 'moved', 'keptOnly']) seekTake($(id), seekNotices);
   } else {
     closeSeek();
     for (const [node, m] of seekMarks) m.replaceWith(node);
