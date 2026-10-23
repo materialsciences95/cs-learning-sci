@@ -7564,6 +7564,13 @@ function renderContext() {
   paintFav();
   paintBareWhere();
   c.textContent = '';
+  if (discardAsk) {   // see confirmDiscard
+    const yes = el('button', 'discard', 'discard'), no = el('button', '', 'keep writing');
+    yes.type = no.type = 'button';
+    yes.onclick = discardNow;
+    no.onclick = keepWriting;
+    return c.append(el('b', '', 'Discard what you wrote? '), yes, ' ', no, el('small', '', ' · Esc again to discard'));
+  }
   if (!d) return c.append('Open a document to take notes on it.');
   const to = replyTo && notes.find((n) => n.id === replyTo);
   if (replyTo && !to) replyTo = null;
@@ -7573,7 +7580,7 @@ function renderContext() {
     const x = el('button', '', '×');
     x.type = 'button';
     x.title = 'Stop editing';
-    x.onclick = () => { editingNote = null; input.value = ''; renderContext(); renderNotes(false); };
+    x.onclick = () => confirmDiscard(() => { editingNote = null; input.value = ''; renderContext(); renderNotes(false); });
     const said = (mine.quote || mine.text || '').replace(/\s+/g, ' ').trim();
     c.append('Editing ', x, el('b', '', '“' + (said.length > 80 ? said.slice(0, 80) + '…' : said) + '”'));
   } else if (to) {
@@ -7635,9 +7642,37 @@ for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, (
 let replyTo = null;
 // A note being edited (its id): the note box holds its text, and saving replaces it. A bare highlight gets its text this way too.
 let editingNote = null;
+// What is written in the note box is never thrown away without asking: Escape or × while editing, editing another note,
+// "+ new annotation" over a note being edited or answered. It asks only when something would be lost: a note being
+// edited whose text was changed, or anything written in a new note or a reply. The question is in the line above the
+// box ("Discard what you wrote?"); Escape again, or "discard", lets it go, "keep writing" or typing on keeps it.
+let discardAsk = null;   // what to do once the question is answered "discard"
+function unsaved() {
+  const mine = editingNote && notes.find((n) => n.id === editingNote);
+  return mine ? input.value !== (mine.text || '') : !!input.value.trim();
+}
+function confirmDiscard(go) {
+  if (!unsaved()) { discardAsk = null; return go(); }
+  discardAsk = go;
+  hideFlyout();
+  if (phone.matches) away();   // the note box in sight, with the question over it
+  renderContext();
+  flash($('context'));
+  input.focus();
+}
+function discardNow() { const go = discardAsk; discardAsk = null; go?.(); }
+function keepWriting() { discardAsk = null; renderContext(); input.focus(); }
+input.addEventListener('input', () => { if (discardAsk) keepWriting(); });
+// Leaving the page (closing it, reloading) with something written: the browser asks (where it does: not iOS Safari).
+addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
 function editNote(id) {
   const n = notes.find((x) => x.id === id);
   if (!n) return;
+  if (editingNote === id) return void input.focus();
+  confirmDiscard(() => startEdit(n));
+}
+function startEdit(n) {
+  const id = n.id;
   editingNote = id;
   replyTo = null;
   activeHl = null;
@@ -7674,6 +7709,7 @@ async function loadNotes() {
 
 $('composer').onsubmit = async (e) => {
   e.preventDefault();
+  discardAsk = null;   // saved, not discarded
   const text = input.value.trim(), doc = activeDoc();
   if (!text || !doc) return;
   const hl = hlNote(), to = replyTo && notes.find((n) => n.id === replyTo), mine = editingNote && notes.find((n) => n.id === editingNote);
@@ -7702,7 +7738,12 @@ $('composer').onsubmit = async (e) => {
 // Enter is a new line, on a phone and a computer alike; Ctrl+Enter (⌘+Enter on a Mac) or "Save note" saves.
 input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('composer').requestSubmit(); }
-  if (e.key === 'Escape') { endRefs(); if (editingNote) { editingNote = null; input.value = ''; renderContext(); renderNotes(false); } else if (replyTo) { replyTo = null; renderContext(); } }
+  if (e.key === 'Escape') {
+    endRefs();
+    if (discardAsk) discardNow();   // asked already: Escape again lets it go
+    else if (editingNote) confirmDiscard(() => { editingNote = null; input.value = ''; renderContext(); renderNotes(false); });
+    else if (replyTo) { replyTo = null; renderContext(); }   // what is written stays, now a note of its own
+  }
 });
 // Markdown as it is written (the engine's marginalia-engine/markdown, after the keys above): words selected and [ makes a
 // link, ( puts them in parentheses; a list goes on with Enter and is left by Enter on an empty item; Tab and Shift+Tab
@@ -8515,7 +8556,10 @@ function hideFlyout() { fly.hide(); }
 // edited, or answered) that goes: the box is emptied, so what is written now is a new note on this highlight, beside
 // the others (renderNotes), not a change to one of them. A draft of a new note stays as it is.
 function newAnnotation(hl) {
-  if (editingNote || replyTo) { editingNote = null; replyTo = null; input.value = ''; endRefs(); }
+  if (editingNote || replyTo) return confirmDiscard(() => { editingNote = null; replyTo = null; input.value = ''; endRefs(); startAnnotation(hl); });
+  startAnnotation(hl);
+}
+function startAnnotation(hl) {
   if (hl) activeHl = hl.id;
   pendingQuote = '';
   dropPendingMg();

@@ -495,6 +495,55 @@ const checks = [
     check(t, look.quote === '16px' && look.italic === 'italic' && look.text === '15px' && look.under >= 20, `in the notes, the words a touch larger and italic at the left, what is written in under them (${JSON.stringify(look)})`);
   }],
 
+  // What is written in the note box is not thrown away without asking (Escape, ×, editing another note), and only when
+  // something would be lost; leaving the page with something written, the browser asks.
+  ['nothing written is lost', async (t) => {
+    const d = 'discrete-math/lessons/6-counting.md';
+    const a = await api('/api/notes', 'POST', { doc: d, quote: 'without listing them', text: 'First thought' });
+    const p = await page(t);
+    await open(p, d);
+    await until(p, (id) => document.querySelector(`#notes .note[data-id="${id}"]`), a.id);
+    const ctx = () => p.evaluate(() => document.getElementById('context').textContent);
+    const edit = () => p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .meta button`)].find((b) => b.textContent === 'edit').click(), a.id);
+    await edit();
+    await until(p, () => document.getElementById('input').value === 'First thought');
+    await p.focus('#input');
+    await p.keyboard.press('Escape');
+    const plain = { ctx: await ctx(), box: await p.inputValue('#input') };
+    await edit();
+    await until(p, () => document.getElementById('input').value === 'First thought');
+    await p.focus('#input');
+    await p.keyboard.press('End');
+    await p.keyboard.type(', and more');
+    await p.keyboard.press('Escape');
+    const asked = { ctx: await ctx(), box: await p.inputValue('#input') };
+    await p.click('#context button:has-text("keep writing")');
+    const kept = { ctx: await ctx(), box: await p.inputValue('#input') };
+    await p.focus('#input');
+    await p.keyboard.press('Escape');
+    await p.keyboard.press('Escape');
+    const gone = { ctx: await ctx(), box: await p.inputValue('#input') };
+    check(t, !/Discard/.test(plain.ctx) && plain.box === '' && /Discard what you wrote\?/.test(asked.ctx) && asked.box === 'First thought, and more'
+      && !/Discard/.test(kept.ctx) && kept.box === 'First thought, and more' && /Editing/.test(kept.ctx) && !/Discard|Editing/.test(gone.ctx) && gone.box === '',
+      `Escape with nothing changed leaves at once; with changes it asks, "keep writing" keeps them, Escape again lets them go (${JSON.stringify({ plain, asked, kept, gone })})`);
+    // A draft of a new note, then "edit" on a note: asked first; "discard" goes on to it.
+    await p.fill('#input', 'A draft of my own');
+    await edit();
+    const draft = { ctx: await ctx(), box: await p.inputValue('#input') };
+    await p.click('#context button.discard');
+    await until(p, () => document.getElementById('input').value === 'First thought');
+    check(t, /Discard what you wrote\?/.test(draft.ctx) && draft.box === 'A draft of my own' && notesOnDisk().find((n) => n.id === a.id)?.text === 'First thought',
+      `editing a note over a draft asks first, and "discard" goes on to it; nothing was saved (${JSON.stringify(draft)})`);
+    // Leaving with something written: the browser asks.
+    await p.focus('#input');
+    await p.keyboard.type(' — unsaved');
+    let asks = '';
+    p.on('dialog', (dl) => { asks = dl.type(); dl.dismiss().catch(() => {}); });
+    await p.close({ runBeforeUnload: true });
+    await new Promise((ok) => setTimeout(ok, 500));
+    check(t, asks === 'beforeunload', `leaving the page with something written, the browser asks (${asks || 'no dialog'})`);
+  }],
+
   ['outbox', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
@@ -920,7 +969,7 @@ const checks = [
     check(t, lines[0] === '+ new annotation' && lines.length === 3, `tapping a highlight with annotations offers a new one, then each by its first words (${lines.join(' | ')})`);
     await p.tap('#flyout .mg-fl-list button:nth-child(2)');
     check(t, await p.evaluate(() => document.getElementById('input').value === 'Which part is the trick here?'), 'tapping one edits it in the note box');
-    await p.evaluate(() => { document.getElementById('input').value = ''; document.querySelector('#context button').click(); });
+    await p.evaluate(() => document.querySelector('#context button').click());   // × stops editing: nothing changed, so nothing is asked
     await p.tap('#mNotes');
     await until(p, () => document.body.classList.contains('m-right'));
     // That note's own "edit" (the notes on one highlight are listed together, oldest first: the bare highlight is first).
