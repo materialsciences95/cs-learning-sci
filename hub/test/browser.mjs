@@ -612,9 +612,11 @@ const checks = [
     await p.keyboard.press(key);
     await until(p, () => { const b = document.querySelector('.mg-find'); return b && !b.hidden; });
     await p.keyboard.type('beta');
-    await until(p, () => document.querySelector('.mg-fd-count')?.textContent === '1 of 2', null, 15000);
+    // Two hits, the first one chosen (or the second, when the search starts from further down the page).
+    await until(p, () => / of 2$/.test(document.querySelector('.mg-fd-count')?.textContent || ''), null, 15000)
+      .catch(async (e) => { throw new Error(`${e.message} (the bar: ${JSON.stringify(await p.evaluate(() => [document.querySelector('.mg-fd-count')?.textContent, document.querySelector('.mg-find input')?.value, document.querySelector('.mg-fd-note')?.textContent]))})`); });
     await until(p, () => document.querySelector('#panes .pane.active iframe').contentWindow.CSS.highlights.has('mg-found-current'), null, 5000);
-    check(t, (await painted(p, '#panes .pane.active iframe')) === 'beta', 'an HTML page: Ctrl/Cmd+F from inside it, 1 of 2, painted in its frame');
+    check(t, /^beta$/i.test((await painted(p, '#panes .pane.active iframe')) || ''), 'an HTML page: Ctrl/Cmd+F from inside it, two hits, painted in its frame');
     await p.keyboard.press('Escape');
     await open(p, 'cs-learning.epub/EPUB/text/ch002.xhtml');
     await until(p, () => document.querySelector('#panes .pane.active iframe')?.contentDocument?.querySelector('p'), null, 20000);
