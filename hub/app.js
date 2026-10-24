@@ -7001,7 +7001,8 @@ function inboxBody(article, pane, folder) {
   article.append(wide, grid);
 }
 // A folder's page as a table (the "table" beside "gallery" or "list" over what it shows): a line for each file or book,
-// with the sign of its kind, its name (and the folder it is in, below the one shown), its kind, its size, when it last
+// with the sign of its kind, a small picture of it where it has one (a picture, a video's first frame, a PDF's first
+// page, a book's cover: fetched as the line comes into sight, as the gallery's cards are), its name (and the folder it is in, below the one shown), its kind, its size, when it last
 // changed, and a button that downloads it. The headings sort it (pressed again, the other way), remembered for every
 // folder. Sizes are the server's (/api/files, once for the folder until the list of documents changes); "—" where the
 // server cannot say (a file waiting to be sent, another hub, offline, a folder served where it is). Pressing a line
@@ -7025,18 +7026,19 @@ function fileTable(listing, files, folder, pane, whereOf) {
   const nameOf = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
   const signOf = (d) => KIND_ICONS[d.book || isPdf(d.path) ? 'docs' : isImage(d.path) ? 'pics' : isVideo(d.path) ? 'video' : isAudio(d.path) ? 'audio' : d.links ? 'pics' : isSource(d.path) ? 'code' : 'notes'];
   const spread = new Set(files.map((d) => folderOf(fileOf(d)))).size > 1;
+  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path), pics = files.some(pictured);
   const table = el('table', 'files'), head = el('thead'), body = el('tbody'), hr = el('tr');
-  const cols = [['', ''], ['name', 'Name'], ['kind', 'Kind'], ['size', 'Size'], ['changed', 'Changed'], ['', '']];
-  cols.forEach(([by, label], i) => {
+  const cols = [['', '', 'sign'], ...(pics ? [['', '', 'pic']] : []), ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['changed', 'Changed', 'when'], ['', '', 'dl']];
+  cols.forEach(([by, label, cls]) => {
     const th = el('th');
-    th.className = ['sign', 'name', 'kind', 'size', 'when', 'dl'][i];
+    th.className = cls;
     if (by) {
       const b = el('button', '', label);
       b.type = 'button';
       if (sort.by === by) { th.setAttribute('aria-sort', sort.desc ? 'descending' : 'ascending'); b.append(sort.desc ? ' ▾' : ' ▴'); }
       b.onclick = () => { state.tableSort = { by, desc: sort.by === by ? !sort.desc : by === 'size' || by === 'changed' }; save(); fileTable(listing, files, folder, pane, whereOf); };
       th.append(b);
-    } else th.append(el('span', 'vh', i ? 'Download' : 'Kind of file'));
+    } else th.append(el('span', 'vh', { sign: 'Kind of file', pic: 'Picture', dl: 'Download' }[cls]));
     hr.append(th);
   });
   head.append(hr);
@@ -7073,7 +7075,7 @@ function fileTable(listing, files, folder, pane, whereOf) {
         a.onclick = (e) => { e.stopPropagation(); openOut(a.href, given, e); };
         dl.append(a);
       }
-      tr.append(sign, name, el('td', 'kind', kindOf(d)), el('td', 'size', n != null ? fileSize(n) : '—'), when, dl);
+      tr.append(sign, ...(pics ? [thumbCell(d)] : []), name, el('td', 'kind', kindOf(d)), el('td', 'size', n != null ? fileSize(n) : '—'), when, dl);
       const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
       tr.onclick = go;
       tr.onkeydown = (e) => { if (e.key === 'Enter' && e.target === tr) go(e); };
@@ -7082,6 +7084,21 @@ function fileTable(listing, files, folder, pane, whereOf) {
   };
   fill(new Map());
   sizesIn(folder).then((sizes) => { if (table.isConnected && sizes.size) fill(sizes); });
+}
+// A line's small picture: a picture itself (lazily), a video's first frame (videoThumb), a PDF's first page or a book's
+// cover (coverUrl: drawn once, small, for this visit, when the line comes into sight). Empty for anything else.
+function thumbCell(d) {
+  const td = el('td', 'pic'), p = d.path;
+  if (!d.book && isVideo(p) && playable(p)) { td.append(videoThumb(p)); return td; }
+  if (!d.book && !isPdf(p) && !isImage(p)) return td;
+  const img = el('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.onerror = () => img.remove();
+  if (isImage(p)) { pictureSrc(p).then((u) => { if (u) img.src = u; }); td.append(img); return td; }
+  td.fill = async () => { const u = await coverUrl(d.book || p); if (u && td.isConnected) { img.src = u; td.append(img); } };
+  coverSeen.observe(td);
+  return td;
 }
 const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1 << 30 ? (n / (1 << 20)).toFixed(n < 10 << 20 ? 1 : 0) + ' MB' : (n / (1 << 30)).toFixed(2) + ' GB');
 // `first`: the tile that is pressed until one has been chosen for this folder.

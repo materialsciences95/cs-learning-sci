@@ -620,6 +620,10 @@ const checks = [
     const want = { 'shelf/find/find.html': ['HTML', kb('shelf/find/find.html')], 'shelf/find/pages.pdf': ['PDF', kb('shelf/find/pages.pdf')] };
     check(t, offered === 'gallery:true table:false' && first.every((r) => want[r[0]]?.[0] === r[1] && want[r[0]]?.[1] === r[2] && r[3] && r[4] && /\d{4}/.test(r[5])),
       `"gallery" and "table" over a folder's listing; as a table, a line for each file: its sign, kind, size from the server, date and a download button (${offered}; ${JSON.stringify(first)})`);
+    // A small picture beside the sign where there is one: a PDF's first page; none for an HTML page.
+    const pdfPic = await until(p, () => document.querySelector('table.files tr[data-path="shelf/find/pages.pdf"] td.pic img')?.naturalWidth > 0, null, 15000).then(() => true, () => false);
+    const htmlPic = await p.evaluate(() => document.querySelector('table.files tr[data-path="shelf/find/find.html"] td.pic')?.childElementCount);
+    check(t, pdfPic && htmlPic === 0, `a small picture beside the sign: a PDF's first page, nothing for an HTML page (${JSON.stringify({ pdfPic, htmlPic })})`);
     await p.click('table.files th.size button');
     const bySize = (await rows()).map((r) => r[0]);
     const bigger = statSync(join(ws, 'shelf/find/pages.pdf')).size > statSync(join(ws, 'shelf/find/find.html')).size ? 'shelf/find/pages.pdf' : 'shelf/find/find.html';
@@ -638,6 +642,11 @@ const checks = [
     await p.click('.viewAs button:has-text("gallery")');
     const back = await p.evaluate(() => !document.querySelector('table.files') && !!document.querySelector('.listing .thumbs, .listing .item'));
     check(t, kept && opened && back, `the table is kept for the folder; pressing a line opens the file; "gallery" goes back (${JSON.stringify({ kept, opened, back })})`);
+    await open(p, 'trips/pictures/');
+    await until(p, () => document.querySelector('.viewAs'));
+    await p.click('.viewAs button:has-text("table")');
+    const shots = await until(p, () => { const m = [...document.querySelectorAll('table.files td.pic img')]; return m.length === 4 && m.every((x) => x.naturalWidth > 0); }, null, 10000).then(() => true, () => false);
+    check(t, shots, 'a folder of pictures as a table: each line with its picture, small');
   }],
 
   ['outbox', async (t) => {
