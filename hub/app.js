@@ -6998,7 +6998,9 @@ function inboxBody(article, pane, folder) {
     t.onkeydown = (e) => { if (e.key === 'Enter' && e.target === t) go(e); };
     grid.append(t);
   }
-  article.append(wide, grid);
+  const bar = el('div', 'listBar');   // the size of the cards stays in sight as they scroll
+  bar.append(wide);
+  article.append(bar, grid);
 }
 // A folder's page as a table (the "table" beside "gallery" or "list" over what it shows): a line for each file or book,
 // with the sign of its kind, a small picture of it where it has one (a picture, a video's first frame, a PDF's first
@@ -7134,6 +7136,11 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
     const kind = KINDS.find((k) => k[0] === open);
     if (!kind) return;
     const files = inside.filter((d) => kind[2](d.path));
+    // What sets how the list is shown (gallery or table, the size of the cards, grouped or not) is a bar that stays at
+    // the top of the pane as the list scrolls under it; a table's headings stay just under it (--barH).
+    const bar = el('div', 'listBar');
+    listing.append(bar);
+    new ResizeObserver(() => listing.style.setProperty('--barH', bar.offsetHeight + 'px')).observe(bar);
     const whereOf = (d) => (folderOf(d.path).slice(folder ? folder.length + 1 : 0) || 'here').replace(/\//g, ' / ');
     // A folder's page can list what is shown here as a table instead (fileTable): remembered for each folder.
     if (folder && files.length) {
@@ -7147,7 +7154,7 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
         b.onclick = () => { const t = { ...(state.tables || {}) }; if (on) t[key] = true; else delete t[key]; state.tables = t; save(); draw(); };
         viewAs.append(b);
       }
-      listing.append(viewAs);
+      bar.append(viewAs);
       if (tabled) { fileTable(listing, files, folder, pane, whereOf); return; }
     }
     // Everything is listed together unless "group by folder" is chosen: offered only where what is listed is in more folders than one.
@@ -7158,11 +7165,10 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
       const mode = el('button', '', music ? (flat ? 'group by folder' : 'show as a flat list') : grouped ? 'show all together' : 'group by folder');
       mode.style.cssText = 'border: 0; padding: 0; color: var(--accent); text-decoration: underline;';
       mode.onclick = () => { if (music) state.musicFlat = !flat; else state.grouped = !grouped; save(); draw(); renderPlayers(); };
-      listing.append(mode);
+      bar.append(mode);
     }
-    if (open === 'all' || open === 'media') {
-      listing.append(sizeSlider());
-    }
+    if (open === 'all' || open === 'media') bar.prepend(...bar.querySelectorAll('.viewAs'), sizeSlider());
+    if (!bar.children.length) bar.remove();
     const section = (title, items, build) => { if (items.length) { if (title) listing.append(el('h5', '', title)); build(items); } };
     const itemRow = (d, where) => {
       const row = el('div', 'item');
