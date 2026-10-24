@@ -766,6 +766,34 @@
   .thumb { display: block; padding: 0; margin: 0 0 8px; break-inside: avoid; border: 1px solid var(--rule); background: var(--shade); aspect-ratio: 1; overflow: hidden; position: relative; }
   .cardSize { display: flex; align-items: center; gap: 6px; margin: 4px 0; font: 12px var(--head); color: var(--muted); }
   .cardSize input { width: 150px; accent-color: var(--accent); }
+  /* A folder's page as a table (fileTable in app.js), or as it is drawn otherwise: the switch over what it lists. */
+  .viewAs { display: inline-flex; margin: 4px 10px 4px 0; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; vertical-align: middle; }
+  .viewAs button { border: 0; border-radius: 0; padding: 2px 11px; font: 12px var(--head); color: var(--muted); background: none; cursor: pointer; }
+  .viewAs button + button { border-left: 1px solid var(--rule); }
+  .viewAs button:hover, .viewAs button[aria-pressed="true"] { background: var(--shade); color: var(--ink); }
+  .md table.files { display: table; width: 100%; max-width: none; overflow: visible; border-collapse: collapse; margin-top: 6px; font-size: 14px; }
+  .md table.files th, .md table.files td { border: 0; }
+  .md table.files th { text-align: left; font: 600 12px var(--head); color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+  table.files th button { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+  table.files th[aria-sort] button { color: var(--ink); }
+  .md table.files td { padding: 5px 6px; border-top: 1px solid var(--rule); vertical-align: middle; }
+  table.files tbody tr { cursor: pointer; }
+  table.files tbody tr:hover, table.files tbody tr:focus-visible { background: var(--shade); outline: none; }
+  table.files .sign { width: 22px; padding-right: 0; color: var(--muted); }
+  table.files .sign svg { width: 20px; height: 20px; display: block; }
+  .md table.files .pic { width: 44px; padding: 3px 4px; }
+  table.files .pic img, table.files .pic video { display: block; width: 40px; height: 40px; object-fit: cover; border-radius: 4px; border: 1px solid var(--rule); background: var(--shade); }
+  table.files td.name { overflow-wrap: anywhere; }
+  table.files td.name small { display: block; color: var(--muted); font-size: 12px; }
+  table.files .kind, table.files .size, table.files .when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .md table.files .size { text-align: right; }
+  table.files .dl { width: 30px; text-align: right; white-space: nowrap; }
+  table.files .dl small { color: var(--muted); font-size: 12px; }
+  table.files .dlB { display: inline-flex; width: 28px; height: 28px; padding: 4px; border-radius: 6px; color: var(--accent); }
+  table.files .dlB:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  table.files .dlB svg { width: 20px; height: 20px; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB { width: 36px; height: 36px; padding: 8px; } }
   article:has(.cardSize:not(.auto)) .cardSize.auto { display: none; }   /* the page shows a slider of its own just now */
   .library .cardSize { margin: 0 0 6px; }
   .thumb img, .thumb video, .thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }

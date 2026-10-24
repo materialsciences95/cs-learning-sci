@@ -5820,7 +5820,14 @@ async function startFind(path) {
     near = () => { const u = rec.units.get(state.panes[pane].active); return u == null ? null : { unit: u }; };
   } else {
     if (!pageEngine || pageEngine.broken) pageEngine = new lib.Engine();
-    finder = lib.textFinder(pageEngine, () => (views[pane].surface ? pageText(views[pane].surface).units : []));
+    // A page being drawn again (its file changed, the settings changed) has no surface until its new frame is in
+    // (drawDoc): a search then waits for it, up to ten seconds, rather than finding nothing in nothing.
+    const live = () => { const s = views[pane]?.surface; return s?.ownerDocument.defaultView ? s : null; };
+    const inPage = lib.textFinder(pageEngine, () => (live() ? pageText(live()).units : []));
+    finder = async (query, from, to, signal) => {
+      for (let i = 0; i < 100 && !live() && !signal?.aborted; i++) await new Promise((ok) => setTimeout(ok, 100));
+      return inPage(query, from, to, signal);
+    };
     // From the block a third of the way down the window.
     near = () => {
       const s = views[pane].surface, pt = s && pageText(s), line = innerHeight / 3;
@@ -6993,6 +7000,107 @@ function inboxBody(article, pane, folder) {
   }
   article.append(wide, grid);
 }
+// A folder's page as a table (the "table" beside "gallery" or "list" over what it shows): a line for each file or book,
+// with the sign of its kind, a small picture of it where it has one (a picture, a video's first frame, a PDF's first
+// page, a book's cover: fetched as the line comes into sight, as the gallery's cards are), its name (and the folder it is in, below the one shown), its kind, its size, when it last
+// changed, and a button that downloads it. The headings sort it (pressed again, the other way), remembered for every
+// folder. Sizes are the server's (/api/files, once for the folder until the list of documents changes); "—" where the
+// server cannot say (a file waiting to be sent, another hub, offline, a folder served where it is). Pressing a line
+// opens the file, as in the list; a sound file plays.
+const folderSizes = new Map();   // folder → { at: the docs they were asked with, got: Promise<Map path → { size, changed }> }
+function sizesIn(folder) {
+  const c = folderSizes.get(folder);
+  if (c && c.at === docs) return c.got;
+  const got = !net.online || hub.url ? Promise.resolve(new Map())
+    : api('/api/files?path=' + encodeURIComponent(folder)).then((list) => new Map(list.map((f) => [f.asked || f.path, f]))).catch(() => new Map());
+  folderSizes.delete(folder);
+  folderSizes.set(folder, { at: docs, got });
+  while (folderSizes.size > 8) folderSizes.delete(folderSizes.keys().next().value);   // the last few folders looked at
+  return got;
+}
+const DOWNLOAD_ICON = '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>';
+function fileTable(listing, files, folder, pane, whereOf) {
+  const sort = state.tableSort || { by: 'name', desc: false };
+  const fileOf = (d) => d.book || d.path;
+  const kindOf = (d) => (d.book ? 'EPUB' : (/\.([a-z0-9]{1,6})$/i.exec(d.path)?.[1] || '').toUpperCase() || '—');
+  const nameOf = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
+  const signOf = (d) => KIND_ICONS[d.book || isPdf(d.path) ? 'docs' : isImage(d.path) ? 'pics' : isVideo(d.path) ? 'video' : isAudio(d.path) ? 'audio' : d.links ? 'pics' : isSource(d.path) ? 'code' : 'notes'];
+  const spread = new Set(files.map((d) => folderOf(fileOf(d)))).size > 1;
+  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path), pics = files.some(pictured);
+  const table = el('table', 'files'), head = el('thead'), body = el('tbody'), hr = el('tr');
+  const cols = [['', '', 'sign'], ...(pics ? [['', '', 'pic']] : []), ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['changed', 'Changed', 'when'], ['', '', 'dl']];
+  cols.forEach(([by, label, cls]) => {
+    const th = el('th');
+    th.className = cls;
+    if (by) {
+      const b = el('button', '', label);
+      b.type = 'button';
+      if (sort.by === by) { th.setAttribute('aria-sort', sort.desc ? 'descending' : 'ascending'); b.append(sort.desc ? ' ▾' : ' ▴'); }
+      b.onclick = () => { state.tableSort = { by, desc: sort.by === by ? !sort.desc : by === 'size' || by === 'changed' }; save(); fileTable(listing, files, folder, pane, whereOf); };
+      th.append(b);
+    } else th.append(el('span', 'vh', { sign: 'Kind of file', pic: 'Picture', dl: 'Download' }[cls]));
+    hr.append(th);
+  });
+  head.append(hr);
+  table.append(head, body);
+  listing.querySelector('table.files')?.replaceWith(table) ?? listing.append(table);
+  const fill = (sizes) => {
+    const info = (d) => sizes.get(fileOf(d)) || {};
+    const changed = (d) => info(d).changed || (d.book ? Math.max(0, ...d.pages.map((p) => p.changed || 0)) : d.changed || 0);
+    const value = { name: nameOf, kind: kindOf, size: (d) => info(d).size ?? -1, changed };
+    const rows = [...files].sort((a, b) => {
+      const x = value[sort.by](a), y = value[sort.by](b);
+      const c = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) : x - y;
+      return (sort.desc ? -c : c) || nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true });
+    });
+    body.replaceChildren(...rows.map((d) => {
+      const tr = el('tr'), file = fileOf(d), to = d.book ? bookTarget(d) : d.path, n = info(d).size, t = changed(d);
+      tr.dataset.path = to;
+      tr.tabIndex = 0;
+      const sign = el('td', 'sign'), name = el('td', 'name'), dl = el('td', 'dl');
+      sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">${signOf(d)}</svg>`;
+      name.append(el('span', '', nameOf(d)));
+      if (spread && whereOf(d) !== 'here') name.append(el('small', '', whereOf(d)));
+      name.title = file;
+      const when = el('td', 'when', t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+      if (t) when.title = new Date(t * 1000).toLocaleString();
+      if (isPending(file)) dl.append(el('small', '', 'not sent yet'));
+      else {
+        const a = el('a', 'ic dlB'), given = givenName(file);
+        a.href = rawUrl(file);
+        a.download = given;
+        a.title = 'Download ' + given + (n != null ? ' (' + fileSize(n) + ')' : '');
+        a.setAttribute('aria-label', a.title);
+        a.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DOWNLOAD_ICON}</svg>`;
+        a.onclick = (e) => { e.stopPropagation(); openOut(a.href, given, e); };
+        dl.append(a);
+      }
+      tr.append(sign, ...(pics ? [thumbCell(d)] : []), name, el('td', 'kind', kindOf(d)), el('td', 'size', n != null ? fileSize(n) : '—'), when, dl);
+      const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
+      tr.onclick = go;
+      tr.onkeydown = (e) => { if (e.key === 'Enter' && e.target === tr) go(e); };
+      return tr;
+    }));
+  };
+  fill(new Map());
+  sizesIn(folder).then((sizes) => { if (table.isConnected && sizes.size) fill(sizes); });
+}
+// A line's small picture: a picture itself (lazily), a video's first frame (videoThumb), a PDF's first page or a book's
+// cover (coverUrl: drawn once, small, for this visit, when the line comes into sight). Empty for anything else.
+function thumbCell(d) {
+  const td = el('td', 'pic'), p = d.path;
+  if (!d.book && isVideo(p) && playable(p)) { td.append(videoThumb(p)); return td; }
+  if (!d.book && !isPdf(p) && !isImage(p)) return td;
+  const img = el('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.onerror = () => img.remove();
+  if (isImage(p)) { pictureSrc(p).then((u) => { if (u) img.src = u; }); td.append(img); return td; }
+  td.fill = async () => { const u = await coverUrl(d.book || p); if (u && td.isConnected) { img.src = u; td.append(img); } };
+  coverSeen.observe(td);
+  return td;
+}
+const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1 << 30 ? (n / (1 << 20)).toFixed(n < 10 << 20 ? 1 : 0) + ' MB' : (n / (1 << 30)).toFixed(2) + ' GB');
 // `first`: the tile that is pressed until one has been chosen for this folder.
 // `only`: a test that narrows what is counted and listed (a set's page lists its own files, not those of the folders in it).
 function appendBrowse(article, pane, folder, first = null, key = 'browse:' + folder, only = null) {
@@ -7016,6 +7124,22 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
     const kind = KINDS.find((k) => k[0] === open);
     if (!kind) return;
     const files = inside.filter((d) => kind[2](d.path));
+    const whereOf = (d) => (folderOf(d.path).slice(folder ? folder.length + 1 : 0) || 'here').replace(/\//g, ' / ');
+    // A folder's page can list what is shown here as a table instead (fileTable): remembered for each folder.
+    if (folder && files.length) {
+      const tabled = !!state.tables?.[key], viewAs = el('div', 'viewAs'), cards = files.some((d) => isImage(d.path) || isVideo(d.path) || d.book || isPdf(d.path));
+      viewAs.setAttribute('role', 'group');
+      viewAs.setAttribute('aria-label', 'Show as');
+      for (const [on, label] of [[false, cards ? 'gallery' : 'list'], [true, 'table']]) {
+        const b = el('button', '', label);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(tabled === on));
+        b.onclick = () => { const t = { ...(state.tables || {}) }; if (on) t[key] = true; else delete t[key]; state.tables = t; save(); draw(); };
+        viewAs.append(b);
+      }
+      listing.append(viewAs);
+      if (tabled) { fileTable(listing, files, folder, pane, whereOf); return; }
+    }
     // Everything is listed together unless "group by folder" is chosen: offered only where what is listed is in more folders than one.
     const spread = new Set(files.map((d) => folderOf(d.path))).size > 1, grouped = spread && !!state.grouped;
     if (spread) {
@@ -7029,7 +7153,6 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
     if (open === 'all' || open === 'media') {
       listing.append(sizeSlider());
     }
-    const whereOf = (d) => (folderOf(d.path).slice(folder ? folder.length + 1 : 0) || 'here').replace(/\//g, ' / ');
     const section = (title, items, build) => { if (items.length) { if (title) listing.append(el('h5', '', title)); build(items); } };
     const itemRow = (d, where) => {
       const row = el('div', 'item');
