@@ -7176,6 +7176,154 @@ function thumbCell(d) {
 }
 const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1 << 30 ? (n / (1 << 20)).toFixed(n < 10 << 20 ? 1 : 0) + ' MB' : (n / (1 << 30)).toFixed(2) + ' GB');
 
+
+// ---- one menu on every item ----------------------------------------------------------------------------------------
+// The same few actions wherever a thing is seen: a line in the file list, a card, a row of a table or a listing, a
+// result of the search, a card of the inbox, a tab, a note. The menu opens from the ⋯ that appears at the end of a line
+// or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
+// reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
+// buttons that were there before do the same as the menu.
+const ITEM_TARGETS = '#tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
+// What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
+function itemOf(node) {
+  const e = node.closest?.(ITEM_TARGETS);
+  if (!e) return null;
+  if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
+  if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
+  if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
+  const path = e.dataset.path ?? e.title;
+  if (!path) return null;
+  if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path), el: e };
+  if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6), el: e };
+  if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1), el: e };
+  const at = path.search(/\.epub\//i);
+  if (at >= 0) return { kind: 'book', path: path.slice(0, at + 5), page: path, el: e };
+  if (/\.epub$/i.test(path) && tally.has(path)) return { kind: 'book', path, el: e };
+  return docOf(path) ? { kind: 'file', path, el: e } : null;
+}
+const itemMenu = el('div');
+itemMenu.id = 'itemMenu';
+itemMenu.hidden = true;
+itemMenu.setAttribute('role', 'menu');
+document.body.append(itemMenu);
+const itemDots = el('button', 'ic', '⋯');
+itemDots.id = 'itemDots';
+itemDots.hidden = true;
+itemDots.title = 'What can be done with this';
+itemDots.setAttribute('aria-label', itemDots.title);
+document.body.append(itemDots);
+let dotsFor = null;   // the element the ⋯ is over
+function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); }
+// The menu's lines for an item: [label, what it does, (asks again first)].
+function itemActions(it) {
+  const out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
+  const target = (p) => encPath(p);
+  if (it.kind === 'file' || it.kind === 'book') {
+    const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
+    put('Open beside', () => openDoc(open, { side: true }));
+    if (it.kind === 'book') {
+      const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
+      if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
+      else if (net.online && !keeping) put('Keep the whole book on this device', () => keepAll(givenName(it.path).replace(/\.epub$/i, ''), missing, it.path));
+    } else if (canKeep(it.path) && !gateOf(it.path) && !isPending(it.path)) {
+      if (kept.has(it.path)) put('Remove from this device', () => dropCopy(it.path), true);
+      else if (net.online) put('Keep on this device', () => keepCopy(it.path));
+    }
+    put('Put in a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
+    put('Tag…', () => startPick([{ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }]));
+    if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
+  } else if (it.kind === 'folder') {
+    const page = pageOf(it.path);
+    if (page) put('Open its page', () => openDoc(page));
+    const h = folderHere(it.path);
+    if (h.items.length) {
+      if (h.all) put('Remove the copies from this device', () => dropFolder(it.path), true);
+      else if (net.online && !keeping) put(h.here ? 'Keep the rest on this device' : 'Keep all of it on this device', () => keepFolder(it.path));
+    }
+    put('Put in a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
+    put('Tag…', () => startPick([{ label: lineName(it.path), target: target(it.path) + '/' }]));
+  } else if (it.kind === 'collection') {
+    const c = collById(it.id);
+    if (!c) return out;
+    put('Open', () => openDoc(collPath(it.id)));
+    put('Add things…', () => startPick([], it.id));
+    put('New collection inside…', () => askNewCollection(it.id));
+    put('Rename…', () => showGate(`Rename “${c.name}”`, (card) => { const [w, name] = field('Its name'), go = el('button', 'main', 'Rename'); name.value = c.name; go.onclick = () => { renameCollection(it.id, name.value); closeGate(); }; onEnter(name, () => go.click()); card.append(w, go); }, true));
+    put('Delete collection (nothing in it is removed)', () => { const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(it.id); if (activeDoc() === collPath(it.id) && up && docOf(up)) openDoc(up); }, true);
+  } else if (it.kind === 'note') {
+    const n = notes.find((x) => x.id === it.id);
+    if (!n) return out;
+    put('Go to it', () => showNote(it.id));
+    put('Tag…', () => startPick([{ label: refLabel(n.text || n.quote) || 'note', target: `${target(n.doc)}#note:${n.id}` }]));
+    put('Put in a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => openDoc(collPath(c.id))));
+  }
+  return out;
+}
+// Show the menu for an item, at a point on the screen (kept inside the window).
+function showItemMenu(it, x, y) {
+  const acts = itemActions(it);
+  if (!acts.length) return;
+  itemMenu.replaceChildren(...acts.map(([label, go, ask]) => {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.onclick = () => { if (ask && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = label + ' — sure?'; return; } closeItemMenu(); go(); };
+    return b;
+  }));
+  itemMenu.hidden = false;
+  const w = itemMenu.offsetWidth, h = itemMenu.offsetHeight;
+  itemMenu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+  itemMenu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
+  itemMenu.querySelector('button')?.focus();
+}
+// The context menu on a computer; the ⋯ that follows the pointer; a long press on a touch screen.
+document.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('input, textarea, [contenteditable]')) return;   // a box of text has the browser's own menu
+  const it = itemOf(e.target);   // a document's text is no item, and keeps the browser's menu too
+  if (!it) return;
+  e.preventDefault();
+  showItemMenu(it, e.clientX, e.clientY);
+});
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  // Over one of the item's own buttons or links (keep, download, +), the ⋯ steps aside so that the press reaches them.
+  if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target)) { dotsFor = null; itemDots.hidden = true; } return; }
+  const it = itemOf(e.target);
+  if (!it || it.el === dotsFor) return;
+  dotsFor = it.el;
+  const r = it.el.getBoundingClientRect();
+  itemDots.hidden = false;
+  itemDots.style.left = Math.max(0, r.right - 26) + 'px';
+  itemDots.style.top = (r.top + Math.min(r.height, 28) / 2 - 11) + 'px';
+});
+document.addEventListener('pointerout', (e) => {
+  if (!dotsFor || e.relatedTarget === itemDots || dotsFor.contains(e.relatedTarget) || (e.relatedTarget && itemDots.contains(e.relatedTarget))) return;
+  if (e.target === dotsFor || dotsFor.contains(e.target)) { dotsFor = null; itemDots.hidden = true; }
+});
+itemDots.onclick = (e) => { e.stopPropagation(); const it = dotsFor && itemOf(dotsFor); if (it) { const r = itemDots.getBoundingClientRect(); showItemMenu(it, r.left, r.bottom + 4); } };
+let pressTimer = 0, pressAt = null;
+document.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') return;
+  const it = itemOf(e.target);
+  clearTimeout(pressTimer);
+  if (!it) return;
+  pressAt = { x: e.clientX, y: e.clientY };
+  pressTimer = setTimeout(() => { pressTimer = 0; showItemMenu(it, e.clientX, e.clientY); }, 500);
+}, { passive: true });
+document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 8) { clearTimeout(pressTimer); pressTimer = 0; } }, { passive: true });
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });
+document.addEventListener('pointerdown', (e) => { if (!itemMenu.hidden && !itemMenu.contains(e.target)) closeItemMenu(); }, { capture: true });
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !itemMenu.hidden) { closeItemMenu(); e.stopPropagation(); } }, { capture: true });   // before the reader's own Escape, which may stop there
+addEventListener('scroll', closeItemMenu, { capture: true, passive: true });
+// Keeping on this device, or removing from it, everything that is picked (files and folders; the rest is left as it is).
+async function keepPicked(on) {
+  for (const it of pick.items) {
+    const kind = targetKind(it.target), path = targetPath(it.target);
+    if (kind === 'folder') { if (on) await keepFolder(path); else await dropFolder(path); }
+    else if (kind === 'file' && docOf(path) && canKeep(path) && !gateOf(path)) { if (on) { if (!kept.has(path)) await keepCopy(path, true); } else if (kept.has(path)) await dropCopy(path); }
+  }
+  renderTree(); renderNet(); paintFolderKeeps(); paintKeepBtns();
+}
 // ---- one sort rule over every list -----------------------------------------------------------------------------
 // Each place a list is drawn (a folder's page, a collection's, a kind's: appendBrowse's `key`) keeps its own rule on this
 // device (`state.sort[key]`), and the table's headings set the same rule, so the two never disagree. Within the sections
@@ -8685,11 +8833,16 @@ function paintHints() {
 pickName.addEventListener('input', paintHints);
 // Most recently made or added to, first. (A group from before this was kept has no time: those follow, the last made first.)
 const recentGroups = () => groups.map((g, i) => [g, i]).sort(([a, i], [b, j]) => (b.ts || 0) - (a.ts || 0) || j - i).map(([g]) => g);
-const pickHash = el('b', '', '#'), pickInto = el('button', '', 'into a collection…');
+const pickHash = el('b', '', '#'), pickInto = el('button', '', 'into a collection…'), pickKeep = el('button', '', 'keep on this device'), pickDrop = el('button', '', 'remove from this device');
+pickKeep.type = pickDrop.type = 'button';
+pickKeep.title = 'Keep every file and folder picked on this device';
+pickDrop.title = 'Remove the copies of every file and folder picked from this device (they stay on the hub)';
+pickKeep.onclick = () => { if (pick.items.length) keepPicked(true); };
+pickDrop.onclick = () => { if (pick.items.length) keepPicked(false); };
 pickInto.type = 'button';
 pickInto.title = 'Put what is picked in a collection instead';
 pickInto.onclick = () => { if (!pick.items.length) return; chooseCollection(pick.items.map((it) => it.target), () => endPick()); };
-pickBar.append(pickCount, pickHash, pickName, pickSave, pickInto, pickStop, pickHints);
+pickBar.append(pickCount, pickHash, pickName, pickSave, pickInto, pickKeep, pickDrop, pickStop, pickHints);
 treeEl.before(pickBar);
 const groupBtn = el('button', 'ic', '#');
 groupBtn.id = 'groupBtn';

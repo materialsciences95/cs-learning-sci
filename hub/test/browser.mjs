@@ -1596,6 +1596,57 @@ const checks = [
     check(t, true, 'most notes first');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['item menu', async (t) => {
+    // The same few actions wherever a thing is seen: from the context menu on a computer, a long press on a phone.
+    const p = await page(t);
+    await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'discrete-math/' }] }] });
+    await open(p, 'styled.html');
+    await until(p, () => document.querySelector('#tree .file[data-path="styled.html"]'));
+    await p.click('#tree .file[data-path="styled.html"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, lines.includes('Keep on this device') && lines.includes('Put in a collection…') && lines.includes('Tag…') && lines.includes('Download'), 'a file’s menu: ' + lines.join(' · '));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Keep on this device').click());
+    await until(p, () => document.querySelector('#tree .file[data-path="styled.html"] .st.kept'));
+    check(t, true, 'keep on this device from the menu keeps it');
+    await p.click('#tree .file[data-path="styled.html"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Remove from this device')), 'kept, the menu offers to remove it');
+    await p.mouse.click(3, 3);   // a press elsewhere closes it (Escape does too; with a page in a frame open, Playwright's key press did not return)
+    await until(p, () => document.getElementById('itemMenu').hidden);
+    // A folder's card on a collection's page: put in a collection, from the menu.
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelector('.pane.active .thumb.unit[data-path="discrete-math/"]'));
+    await p.click('.pane.active .thumb.unit[data-path="discrete-math/"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Put in a collection…').click());
+    await until(p, () => !document.getElementById('gate').hidden && document.querySelector('#gate .chooseColl'));
+    check(t, true, 'a folder’s card: put in a collection… opens the chooser');
+    await p.evaluate(() => document.querySelector('#gate .x')?.click());
+    // The tab: the open document's menu.
+    await p.click('.pane.active .tab.active', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Open')), 'a tab has the menu of what it shows');
+    await p.mouse.click(3, 3);
+    await until(p, () => document.getElementById('itemMenu').hidden);
+    // Several picked: keep them all on this device from the bar.
+    await p.evaluate(() => document.getElementById('groupBtn').click());
+    await until(p, () => document.querySelectorAll('#tree .file .pickBtn').length >= 2);
+    await p.evaluate(() => { for (const path of ['attack.md', 'fonts.pdf']) document.querySelector(`#tree .file[data-path="${path}"] .pickBtn`)?.click(); });
+    await until(p, () => /2 picked/.test(document.getElementById('pickBar').textContent));
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'keep on this device').click());
+    await until(p, () => document.querySelector('#tree .file[data-path="attack.md"] .st.kept') && document.querySelector('#tree .file[data-path="fonts.pdf"] .st.kept'), null, 15000);
+    check(t, true, 'everything picked is kept on this device from the bar');
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'cancel').click());
+    // A phone: a long press on a card opens the menu, with room for a finger.
+    const m = await page(t, PHONE);
+    await open(m, 'collection:c1/');
+    await until(m, () => document.querySelector('.pane.active .thumb.unit[data-path="discrete-math/"]'));
+    await m.evaluate(() => { const e = document.querySelector('.pane.active .thumb.unit[data-path="discrete-math/"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 20 })); });
+    await until(m, () => !document.getElementById('itemMenu').hidden);
+    check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
+    await api('/api/config', 'PUT', { collections: [] });
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------
