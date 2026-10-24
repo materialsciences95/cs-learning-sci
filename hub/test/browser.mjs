@@ -655,6 +655,23 @@ const checks = [
     await p.click('.viewAs button:has-text("table")');
     const shots = await until(p, () => { const m = [...document.querySelectorAll('table.files td.pic img')]; return m.length === 4 && m.every((x) => x.naturalWidth > 0); }, null, 10000).then(() => true, () => false);
     check(t, shots, 'a folder of pictures as a table: each line with its picture, small');
+    // Scrolled down, the bar (gallery or table, the cards' size) stays at the top of the pane, and a table's headings under it.
+    await p.setViewportSize({ width: 1000, height: 360 });
+    const stuck = () => p.evaluate(() => {
+      const sc = document.querySelector('#panes .pane.active .scroller'), bar = document.querySelector('#panes .pane.active .listBar'), th = document.querySelector('#panes .pane.active table.files thead th');
+      // Down until what is listed has gone in under the bar by 30 pixels (the table's headings leave with the table's end).
+      const list = bar.nextElementSibling, top0 = sc.getBoundingClientRect().top;
+      sc.scrollTop += list.getBoundingClientRect().top - top0 + 30;
+      const top = sc.getBoundingClientRect().top, b = bar?.getBoundingClientRect();
+      return { scrolled: sc.scrollTop > 40, bar: b ? Math.round(b.top - top) : null, head: th ? Math.round(th.getBoundingClientRect().top - b.bottom) : null, slider: !!bar?.querySelector('.cardSize') };
+    });
+    await p.waitForTimeout(100);
+    const asTable = await stuck();
+    await p.click('.viewAs button:has-text("gallery")');
+    await until(p, () => document.querySelector('#panes .pane.active .listBar .cardSize'));
+    const asCards = await stuck();
+    check(t, asTable.scrolled && asTable.bar === 0 && asTable.head === 0 && asCards.scrolled && asCards.bar === 0 && asCards.slider,
+      `scrolled down, the bar stays at the top of the pane, the table's headings just under it; in the gallery, the bar with the cards' size (${JSON.stringify({ asTable, asCards })})`);
   }],
 
   ['outbox', async (t) => {
