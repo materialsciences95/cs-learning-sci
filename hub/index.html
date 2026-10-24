@@ -767,13 +767,19 @@
   .cardSize { display: flex; align-items: center; gap: 6px; margin: 4px 0; font: 12px var(--head); color: var(--muted); }
   .cardSize input { width: 150px; accent-color: var(--accent); }
   /* A folder's page as a table (fileTable in app.js), or as it is drawn otherwise: the switch over what it lists. */
+  /* What sets how a list is shown (gallery or table, the cards' size, grouped or not) stays at the top of the pane as
+     the list scrolls under it; a table's headings stay just under it (--barH, its height, kept by app.js). */
+  .listBar { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 0; background: var(--paper); }
+  .listBar .viewAs, .listBar .cardSize { margin: 0; }
+  .cardSize.auto { position: sticky; top: 0; z-index: 3; padding: 6px 0; background: var(--paper); }
+  .md table.files thead th { position: sticky; top: var(--barH, 0px); z-index: 2; background: var(--paper); box-shadow: inset 0 -1px 0 var(--rule); }
   .viewAs { display: inline-flex; margin: 4px 10px 4px 0; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; vertical-align: middle; }
   .viewAs button { border: 0; border-radius: 0; padding: 2px 11px; font: 12px var(--head); color: var(--muted); background: none; cursor: pointer; }
   .viewAs button + button { border-left: 1px solid var(--rule); }
   .viewAs button:hover, .viewAs button[aria-pressed="true"] { background: var(--shade); color: var(--ink); }
   .md table.files { display: table; width: 100%; max-width: none; overflow: visible; border-collapse: collapse; margin-top: 6px; font-size: 14px; }
   .md table.files th, .md table.files td { border: 0; }
-  .md table.files th { text-align: left; font: 600 12px var(--head); color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+  .md table.files th { text-align: left; font: 600 12px var(--head); color: var(--muted); padding: 4px 6px; white-space: nowrap; }
   table.files th button { border: 0; padding: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
   table.files th[aria-sort] button { color: var(--ink); }
   .md table.files td { padding: 5px 6px; border-top: 1px solid var(--rule); vertical-align: middle; }
