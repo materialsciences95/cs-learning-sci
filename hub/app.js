@@ -6839,8 +6839,9 @@ function folderCards(pane, kids) {
     t.setAttribute('role', 'button');
     t.title = thing ? name : `${name} · ${count}`;
     sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[kindOf(kid.path)]}</svg>`;
-    const label = el('b', '', name);
-    if (!thing) label.prepend(el('small', '', count));
+    const label = el('b');
+    label.append(el('span', 'nm', name));
+    if (!thing) label.append(el('small', '', count));   // on a line of its own, under the name
     t.append(sign, label);
     t.fill = async () => { const pic = await folderThumb(kid.path); if (pic && t.isConnected) sign.replaceWith(pic); };
     coverSeen.observe(t);
@@ -9294,20 +9295,44 @@ function renderNotes(rehighlight = true) {
 }
 // The latest notes and highlights from every document, newest first, beside
 // the main front page. Pressing one opens its document at that passage.
-const clip = (s, n) => { const t = s.replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, '$1').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+// A note's text is markdown (noteText): in a line of a list it is its words alone, without the marks that shape it.
+const plainMd = (s) => s
+  .replace(/^ {0,3}(`{3,}|~{3,}).*$/gm, '')   // the fences of a block of code (the code stays)
+  .replace(/^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$/gm, '')   // a rule
+  .replace(/^ {0,3}(#{1,6}|>)[ \t]+/gm, '')   // a heading's #, a quote's >
+  .replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, '')   // a list item's marker
+  .replace(/!?\[([^\]\n]*)\]\((?:[^()\s]|\([^()\s]*\))+\)/g, '$1')   // a link or a picture: its words
+  .replace(/(\*\*|__|~~)(?=\S)([^\n]+?)(?<=\S)\1/g, '$2')
+  .replace(/(^|[^\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?!\w)/g, '$1$2')
+  .replace(/(^|[^\w])_(?=\S)([^_\n]+?)(?<=\S)_(?!\w)/g, '$1$2')   // not the _ in a_name
+  .replace(/`+([^`\n]+?)`+/g, '$1');
+const clip = (s, n) => { const t = plainMd(s).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n) + '…' : t; };
+// Each of the three is a box that folds (`latestBox`), its name and how many are in it on the line that folds it:
+// where you were and the recent annotations open, #fav folded, until opened or folded here (kept for this device).
+// On a narrow page they leave a strip at the right free, so the page can be scrolled past them there.
+const LATEST_OPEN = { where: true, recent: true, favs: false };
+function latestBox(box, id, label, count, rows) {
+  const open = { ...LATEST_OPEN, ...(state.latestOpen || {}) }[id];
+  const fold = el('details'), head = el('summary');
+  fold.open = open;
+  head.append(el('span', '', label));
+  if (count) head.append(el('small', '', String(count)));
+  fold.append(head, ...rows);
+  fold.ontoggle = () => { if (fold.open === open) return; state.latestOpen = { ...(state.latestOpen || {}), [id]: fold.open }; save(); };
+  box.replaceChildren(fold);
+}
 function renderLatest() {
   const cut = clip;
   // At the top of the main front page: where the reader was, and the last note (see whereParts).
   for (const box of document.querySelectorAll('.latest.where')) {
     const parts = whereParts();
     box.hidden = !parts.length;
-    box.replaceChildren(el('h5', '', 'Where you were'), ...parts.map((p) => whereRow(p)));
+    latestBox(box, 'where', 'Where you were', 0, parts.map((p) => whereRow(p)));
   }
   for (const box of document.querySelectorAll('.latest:not(.favs, .where)')) {
     const recent = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)).sort((x, y) => (y.ts > x.ts ? 1 : y.ts < x.ts ? -1 : 0)).slice(0, 15);
-    box.replaceChildren(el('h5', '', 'Latest notes and highlights'));
     box.hidden = !recent.length;   // an empty box says nothing worth its room
-    for (const n of recent) {
+    latestBox(box, 'recent', 'Recent annotations', recent.length, recent.map((n) => {
       const row = el('div', 'tick');
       row.dataset.id = n.id;
       row.tabIndex = 0;
@@ -9317,23 +9342,22 @@ function renderLatest() {
       if (n.text) row.append(el('div', 'said', cut(n.text, 120)));
       row.append(el('div', 'meta', new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (n.replyTo ? ' · reply' : '') + (timed(n) ? ' · ' + atLabel(n.media) : '') + ' · ' + titleOf(docOf(n.doc))));
       row.onclick = async () => { await openDoc(n.doc); showNote(n.id); };
-      box.append(row);
-    }
+      return row;
+    }));
   }
   // Under it, what is in #fav, the last added first. Pressing one opens it.
   for (const box of document.querySelectorAll('.latest.favs')) {
-    box.replaceChildren(el('h5', '', '#fav'));
     // What is in a locked folder is not named while the folder is locked; it is still in the group.
     const items = (favGroup()?.items || []).filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }).reverse();
     box.hidden = !items.length;   // "#fav" on the note box says how to add to it
-    for (const item of items) {
+    latestBox(box, 'favs', 'Favourites (#fav)', items.length, items.map((item) => {
       const row = el('div', 'tick');
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.append(el('div', 'said', shownLabel(item)));
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
-      box.append(row);
-    }
+      return row;
+    }));
   }
 }
 

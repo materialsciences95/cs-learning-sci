@@ -674,6 +674,42 @@ const checks = [
       `scrolled down, the bar stays at the top of the pane, the table's headings just under it; in the gallery, the bar with the cards' size (${JSON.stringify({ asTable, asCards })})`);
   }],
 
+  // The main front page: "where you were", the recent annotations and #fav each fold, under a name with how many are
+  // in it; #fav starts folded, the others open, and what is chosen is kept. A note's markdown is plain words there. On a
+  // phone they leave a strip at the right to scroll past them. A folder's card has its count on a line of its own.
+  ['front page', async (t) => {
+    const had = (await api('/api/config')).groups || [];
+    await api('/api/config', 'PUT', { groups: [...had.filter((g) => g.tag !== 'fav'), { tag: 'fav', ts: 1, items: [{ label: 'Relations', target: 'discrete-math/lessons/4-relations.md' }] }] });
+    await api('/api/notes', 'POST', { doc: 'discrete-math/lessons/6-counting.md', text: '## Why it works\n**Each** choice is `independent`, see [the rule](discrete-math/lessons/6-counting.md)' });
+    const home = async (p) => { await p.goto(base + '/'); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
+    try {
+      const p = await page(t);
+      await home(p);
+      await until(p, () => document.querySelector('.latest.favs summary') && !document.querySelector('.latest.favs').hidden && document.querySelector('.latest:not(.favs):not(.where) .tick'));
+      const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('favs') ? 'favs' : b.classList.contains('where') ? 'where' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
+      const first = await boxes();
+      const said = await p.evaluate(() => document.querySelector('.latest:not(.favs):not(.where) .tick .said')?.textContent);
+      check(t, first.favs?.[0] === 'Favourites (#fav)1' && first.favs[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
+        `the front page's boxes each fold under their name and count: #fav folded, the others open (${JSON.stringify(first)})`);
+      check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
+      await p.click('.latest.favs summary');
+      await p.click('.latest:not(.favs):not(.where) summary');
+      await p.waitForTimeout(200);
+      await p.reload();
+      await until(p, () => document.querySelector('.latest.favs summary') && !document.querySelector('.latest.favs').hidden);
+      const after = await boxes();
+      check(t, after.favs?.[1] === true && after.recent?.[1] === false, `opened and folded, they stay so after a reload (${JSON.stringify(after)})`);
+      // A folder's card: its name, then its count on a line of its own under it.
+      const card = await p.evaluate(() => { const b = document.querySelector('.library .thumb.unit b'), nm = b?.querySelector('.nm'), sm = b?.querySelector('small'); return nm && sm ? { below: sm.getBoundingClientRect().top >= nm.getBoundingClientRect().bottom - 1, count: sm.textContent, name: nm.textContent } : null; });
+      check(t, card?.below && /\d/.test(card.count), `a folder's card: its count on a line of its own under the name (${JSON.stringify(card)})`);
+      const ph = await page(t, PHONE);
+      await home(ph);
+      await until(ph, () => document.querySelector('.latest:not([hidden]) summary'));
+      const room = await ph.evaluate(() => { const box = document.querySelector('.latest:not([hidden])'), sc = box.closest('.scroller'); return Math.round(sc.getBoundingClientRect().right - box.getBoundingClientRect().right); });
+      check(t, room >= 56, `on a phone they leave a strip at the right to scroll the page past them (${room} px)`);
+    } finally { await api('/api/config', 'PUT', { groups: had }); }
+  }],
+
   ['outbox', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');

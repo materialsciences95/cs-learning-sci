@@ -1,5 +1,13 @@
 # Hub — to do
 
+## The front page's boxes fold; a card's count on its own line (24 October 2026)
+
+- [x] On the main front page, "Where you were", "Recent annotations" (was "Latest notes and highlights") and "Favourites (#fav)" each fold (`latestBox`): their name in the box's first line, how many are in it at its right, a ▸ that turns. #fav starts folded, the other two open; what is opened or folded is kept for this device (`state.latestOpen`). A little room between them. On a narrow page (a phone, a narrow pane), one under the other, they leave a 56 px strip at the right free, so the page can be scrolled past them with a thumb
+- [x] A note's text in those lists (and in "Your last note", and in a reference's label) is its words alone, without the markdown that shapes it (`plainMd` under `clip`: headings' #, quotes' >, list markers, links' and pictures' brackets, bold, slanted, struck out, inline code, code fences, rules; `a_name` and `a*b` left as they are, tags too)
+- [x] A folder's card: its name (up to two lines) and, on a line of its own under it, how much is in it, so the count no longer cuts the name short (it was at the right of the same line)
+- [x] Browser check "front page" (#fav folded and the others open, with names and counts; a note's markdown as plain words; opened and folded, kept over a reload; a card's count under its name; on a phone, the strip at the right). Screenshots on a computer and a phone. The suite 36 of 36
+- [ ] Not checked: Safari, Firefox, the iPhone
+
 ## What sets a list's look stays in sight (24 October 2026)
 
 - [x] On a folder's page, the switch (gallery or list, and table), the cards' size and "group by folder" are one bar (`.listBar`) that stays at the top of the pane as the list scrolls under it; a table's headings stay just under that bar (`--barH`, the bar's height, kept by a ResizeObserver), until the table itself has scrolled past. The inbox's size slider, and the one put over a page's first cards (`ensureSlider`), stay at the top too
