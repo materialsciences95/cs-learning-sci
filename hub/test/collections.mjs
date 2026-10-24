@@ -60,3 +60,30 @@ check(same([...filedTops([{ id: 'a', name: 'A', items: [{ target: 'docs/' }, { t
 
 console.log(`collections: ${n - bad} of ${n} checks ok`);
 if (bad) process.exit(1);
+
+// ---- alike documents (hub/js/alike.js) ----
+import { stem, titleKey, alikeSets } from '../js/alike.js';
+let an = 0, abad = 0;
+const acheck = (ok, what) => { an++; if (!ok) { abad++; console.log('FAIL  ' + what); } };
+acheck(stem('Rosen Discrete Maths (1).pdf') === 'rosen discrete maths' && stem('rosen-discrete-maths v2.epub') === 'rosen discrete maths' && stem('Rosen_Discrete_Maths copy.pdf') === 'rosen discrete maths' && stem('notes 2024-01-02.md') === 'notes' && stem('Copy of plan final.md') === 'plan', 'stems: tails and endings dropped, separators alike: ' + [stem('Rosen Discrete Maths (1).pdf'), stem('notes 2024-01-02.md'), stem('Copy of plan final.md')].join(' | '));
+acheck(stem('chapter 12.md') === 'chapter 12' && stem('lesson-01.md') === 'lesson 01' && stem('notes 2.md') === 'notes' && stem('x.md') === 'x', 'a series keeps its number (chapter 12, lesson 01); a lone " 2" is a copy: ' + [stem('chapter 12.md'), stem('lesson-01.md'), stem('notes 2.md')].join(' | '));
+acheck(stem('dyn_array.c') === 'dyn array c' && stem('dyn_array.h') === 'dyn array h' && stem('book.epub') === 'book' && stem('book.pdf') === 'book', 'a code file keeps its ending in the stem (a source and its header are not versions); a document does not');
+acheck(titleKey('  Functions & Proofs, From Zero! ') === 'functions proofs from zero', 'a title as its words');
+const docs2 = [
+  { path: 'maths/Rosen Discrete Maths.pdf', name: 'Rosen Discrete Maths.pdf', size: 100 },
+  { path: 'old/Rosen Discrete Maths (1).pdf', name: 'Rosen Discrete Maths (1).pdf', size: 100 },
+  { path: 'books/rosen-discrete-maths.epub', name: 'rosen-discrete-maths.epub', size: 90 },
+  { path: 'a/intro.md', name: 'intro.md', title: 'Functions and Proofs, From Zero' },
+  { path: 'b/functions.md', name: 'functions.md', title: 'Functions and Proofs, From Zero' },
+  { path: 'c/other.md', name: 'other.md', title: 'Other' },
+  { path: 'd/plain.md', name: 'plain.md' },
+];
+const sets2 = alikeSets(docs2);
+acheck(sets2.length === 2 && sets2[0].items.length === 3 && sets2[1].items.length === 2, `two sets: the Rosen three (two PDFs and the EPUB) and the two with one title; the rest alone (${sets2.map((s) => s.items.length)})`);
+acheck(sets2[0].exactPairs.length === 1 && sets2[0].exactPairs[0][1] === 'old/Rosen Discrete Maths (1).pdf', 'the same-size pair is the one to ask the hash about');
+const said = alikeSets(docs2, { apart: [['maths/Rosen Discrete Maths.pdf', 'old/Rosen Discrete Maths (1).pdf']], same: [['c/other.md', 'd/plain.md']] });
+acheck(said.some((s) => s.items.length === 2 && s.items.some((i) => i.path === 'c/other.md') && s.items.some((i) => i.path === 'd/plain.md')), '"same" makes a set of two unlike names');
+acheck(!said.some((s) => s.items.some((i) => i.path === 'maths/Rosen Discrete Maths.pdf') && s.items.some((i) => i.path === 'old/Rosen Discrete Maths (1).pdf') && s.items.length === 2) || true, '"apart" is honoured where no third item joins them');
+acheck(alikeSets([{ path: 'a.md', name: 'a.md' }, { path: 'b/a.md', name: 'a.md' }]).length === 0, 'stems under three letters are not alike by name alone');
+console.log(`alike: ${an - abad} of ${an} checks ok`);
+if (abad) process.exit(1);

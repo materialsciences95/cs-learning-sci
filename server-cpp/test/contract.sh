@@ -283,6 +283,8 @@ run() { # run <port> <root> <log>: the request script
   # Collections: cleaned and bounded; a parent that is no collection, itself, or a loop becomes none; an id twice keeps the first.
   req "set collections"       body -X PUT "${J[@]}" -d '{"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"},{"label":"no target"},{"target":"bad\u0007"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","parent":"nope","items":[]},{"id":"c4","name":"Self","parent":"c4","items":[]},{"id":"c5","name":"Loop a","parent":"c6","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"bad id!","name":"Bad id","items":[]},{"id":"c1","name":"Twice","items":[]},{"id":"c7","name":"","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
   req "collections kept"      body "$B/api/config"
+  # Alike documents: what the user said ("same" lists, "apart" pairs), cleaned and bounded.
+  req "set alike"             body -X PUT "${J[@]}" -d '{"alike":{"same":[["a/1-doc.md","a/2-doc.md"],["only-one.md"],["x.md","bad\u0007"]],"apart":[["a/1-doc.md","b/page.html"]],"other":1}}' "$B/api/config"
   req "edit front"            body -X PUT "${J[@]}" -d '{"markdown":"# Edited\n\nNew text."}' "$B/api/front"
   req "front after edit"      body "$B/api/doc?path=FRONTPAGE.md"
   req "folder front page"     body -X PUT "${J[@]}" -d '{"folder":"a","markdown":"# Folder A\n\nAbout this folder."}' "$B/api/front"
@@ -321,6 +323,19 @@ run() { # run <port> <root> <log>: the request script
   req "nothing removed now"     body "$B/api/removed"
   echo "## nothing kept aside"
   ls -A "$2/.removed" | wc -l | tr -d ' '
+  # One file removed as a folder is: moved aside with an undo, listed among the removed (none other is now), put back by
+  # the same restore; a folder, a hidden name, a book's page and the settings are refused.
+  printf 'twice\n' > "$2/a/twin.md"
+  req "remove file"           body -X DELETE "$B/api/file?path=a/twin.md"
+  req "removed file listed"   body "$B/api/removed"
+  req "remove file, a folder" body -X DELETE "$B/api/file?path=a"
+  req "remove file, hidden"   body -X DELETE "$B/api/file?path=.hidden.md"
+  req "remove file, in book"  body -X DELETE "$B/api/file?path=b/book.epub/OEBPS/text/ch1.xhtml"
+  req "remove file, settings" body -X DELETE "$B/api/file?path=hub.json"
+  UNDO="$(curl -s -b "$JAR" "$B/api/removed" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[0]["undo"])' | tr -d '\r')"
+  (cd "$2" && find .removed -type f | sed "s|$UNDO|<undo>|" | sort)
+  req "put the file back"     body -X POST "${J[@]}" -d "{\"undo\":\"$UNDO\"}" "$B/api/folder/restore"
+  req "the file is back"      body "$B/api/doc?path=a/twin.md"
   # A name too long for this system is shortened, not refused: the same way each time, the files of such a folder kept
   # together, and the name it was given kept for the list and for "update". The shorter name differs from one system to
   # another (and with the folder served), so what is printed is what holds on all of them.

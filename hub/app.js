@@ -2,6 +2,7 @@
 // server's content policy only lets scripts from this server run.
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
+import { alikeSets } from './js/alike.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -2658,6 +2659,7 @@ function applyLocks() {
   // Each collection's page (see collectionBody).
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
   collMembers = new Map();
+  alikeIdx = null;
 }
 // After a lock is opened, closed, set or removed: redraw everything that could show the folder.
 async function locksChanged() {
@@ -4779,7 +4781,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // Under a front page: for the workspace's own, everything in it by kind; for a folder's, what the folder is (see folderBody).
   if (isFront(path)) {
     if (folderOf(path)) { folderBody(article, pane, folderOf(path), frontTile(folderOf(path))); addCrumbs(article, pane, folderOf(path), path); }
-    else { addLibrary(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+    else { addLibrary(article, pane); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
     ensureSlider(article);
   }
   if (isFront(path)) {
@@ -7395,6 +7397,109 @@ async function keepPicked(on) {
   }
   renderTree(); renderNet(); paintFolderKeeps(); paintKeepBtns();
 }
+
+// ---- alike documents: versions and copies of one document, across the uploads ---------------------------------
+// (js/alike.js finds the sets from names and titles; what the user said, hub.json's "alike", overrides it.) In a list,
+// a set's members are one line with "n versions"; pressed, the strip under it lists every version with its upload,
+// kind, size, when it changed, its notes and whether it is here: open, beside (the two panes), keep this one (the
+// others put away on this device), not the same (taken out of the set, for every device). Sizes come from /api/files
+// and, for same-size pairs, the server's SHA-256 says which are the same bytes: such a copy may be removed from the
+// hub (DELETE /api/file, kept aside seven days). "Same and alike" on the front page lists every set.
+let alikeIdx = null;   // { sets, of: Map path -> set }; forgotten when the list of documents, or what was said, changes
+function alikeIndex() {
+  if (alikeIdx) return alikeIdx;
+  const items = asItems(docs.filter((d) => !d.front && !d.gallery && !isFront(d.path) && !isMedia(d.path) && !d.links && !gateOf(d.path))).map((d) => {
+    const path = d.book || d.path, name = givenName(path), title = d.book ? d.title : d.title && d.title !== d.path.split('/').pop() ? d.title : '';
+    return { path, name, title, doc: d };
+  });
+  const sets = alikeSets(items, config.alike || {}), of = new Map();
+  for (const s of sets) for (const it of s.items) of.set(it.path, s);
+  return (alikeIdx = { sets, of });
+}
+const alikeOf = (d) => alikeIndex().of.get(d.book || d.path) || null;
+const noteCountOf = (d) => (d.book ? notes.filter((n) => inBook(d.book, n.doc)).length : notes.filter((n) => n.doc === d.path).length);
+// Of a set's members, the one that stands for it: the most notes, else the newest.
+const alikeLead = (members) => [...members].sort((a, b) => noteCountOf(b) - noteCountOf(a) || sortChanged(b) - sortChanged(a))[0];
+// What the user said of a set, kept on the hub with the settings.
+async function saveAlike(next) {
+  try { config = ours(await api('/api/config', 'PUT', { alike: next })); store.set(configSlot(), config); } catch { config.alike = next; }
+  alikeIdx = null;
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (isFront(p || '') || docOf(p)?.gallery) showDoc(i, null, true); }
+}
+function versionsBadge(set, host, pane) {
+  const b = el('button', 'versions', `${set.items.length} versions`);
+  b.type = 'button';
+  b.title = 'Versions and copies of this document across the uploads: compare, keep one, remove an exact copy';
+  b.setAttribute('aria-expanded', 'false');
+  b.onclick = (e) => { e.stopPropagation(); const had = host.nextElementSibling?.classList.contains('versionsStrip') ? host.nextElementSibling : null; if (had) { had.remove(); b.setAttribute('aria-expanded', 'false'); } else { host.after(versionsStrip(set, pane)); b.setAttribute('aria-expanded', 'true'); } };
+  return b;
+}
+function versionsStrip(set, pane) {
+  const box = el('div', 'versionsStrip'), members = set.items.map((it) => it.doc), lead = alikeLead(members), rowsEl = new Map();
+  for (const d of members) {
+    const path = d.book || d.path, row = el('div', 'version'), to = d.book ? bookTarget(d) : d.path, n = noteCountOf(d), t = sortChanged(d);
+    row.dataset.path = path;
+    if (d === lead) row.classList.add('lead');
+    const size = el('small', 'size', '');
+    const open = el('button', 'qlink', 'open'), beside = el('button', 'qlink', 'beside'), keep = el('button', 'qlink', 'keep this one'), apart = el('button', 'qlink', 'not the same');
+    open.onclick = () => openDoc(to, { pane });
+    beside.onclick = () => openDoc(to, { side: true });
+    keep.title = 'Put the other versions away on this device; they stay on the hub, and “put away…” in the settings brings them back';
+    keep.onclick = () => putAside(members.filter((x) => x !== d).map((x) => x.book || x.path));
+    apart.title = 'Not a version of the others: taken out of this set, for every device';
+    apart.onclick = () => saveAlike({ same: config.alike?.same || [], apart: [...(config.alike?.apart || []), ...members.filter((x) => x !== d).map((x) => [x.book || x.path, path])] });
+    row.append(el('b', '', d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d)),
+      el('small', '', [d.book ? 'EPUB' : sortKind(d), folderOf(path) || 'at the top', t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '', n ? `${n} note${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')),
+      size, open, beside, keep, apart);
+    if (!d.book && kept.has(path)) row.append(el('small', '', 'on this device'));
+    box.append(row);
+    rowsEl.set(path, { row, d, size });
+  }
+  // Sizes, then for the same-size pairs the hashes: the same bytes are said so, and such a copy may be removed from the hub.
+  (async () => {
+    const tops = [...new Set(members.map((d) => (d.book || d.path).split('/')[0]).filter((x) => x && tally.has(x)))].slice(0, 8), all = new Map();
+    for (const m of await Promise.all(tops.map(sizesIn))) for (const [k, v] of m) all.set(k, v);
+    const sized = members.map((d) => ({ path: d.book || d.path, size: all.get(d.book || d.path)?.size }));
+    for (const { path, size } of sized) { const r = rowsEl.get(path); if (r && size != null) r.size.textContent = fileSize(size); }
+    const pairs = [];
+    for (let i = 0; i < sized.length; i++) for (let j = i + 1; j < sized.length; j++) if (sized[i].size != null && sized[i].size > 0 && sized[i].size === sized[j].size) pairs.push([sized[i].path, sized[j].path]);
+    if (!pairs.length || !net.online || hub.url) return;
+    const prints = new Map();
+    for (const p of new Set(pairs.flat())) prints.set(p, await serverPrint(p));
+    for (const [a, b] of pairs) {
+      if (!prints.get(a) || prints.get(a) !== prints.get(b)) continue;
+      for (const [mine, other] of [[a, b], [b, a]]) {
+        const r = rowsEl.get(mine);
+        if (!r || !box.isConnected || r.row.querySelector('.exact')) continue;
+        const o = rowsEl.get(other).d, rm = el('button', 'qlink', 'remove this copy from the hub…');
+        rm.title = 'Taken off the hub for every device, kept aside seven days (“removed folders…” in the settings puts it back)';
+        rm.onclick = async () => {
+          if (rm.textContent === 'remove this copy from the hub…') { rm.textContent = 'remove it from the hub for every device?'; return; }
+          try { const done = await api('/api/file?path=' + encodeURIComponent(mine), 'DELETE'); r.row.replaceChildren(el('b', '', givenName(mine)), el('small', '', 'removed from the hub' + (done.undo ? '; “removed folders…” in the settings puts it back' : ''))); }
+          catch (e) { rm.textContent = e.message; }
+        };
+        r.row.append(el('small', 'exact', `the same bytes as ${o.book ? o.title : givenName(other)}`), rm);
+      }
+    }
+  })();
+  return box;
+}
+// "Same and alike" on the main front page: every set, the one that stands for it with the badge.
+function appendAlike(article, pane) {
+  const sets = alikeIndex().sets;
+  if (!sets.length) return;
+  const box = el('details', 'alike searches'), sum = el('summary', '', 'Same and alike'), list = el('div', 'listing');
+  sum.append(el('small', '', ` · ${sets.length} set${sets.length === 1 ? '' : 's'}`));
+  box.append(sum, el('p', 'sub', 'Documents that look like versions or copies of one another, by name and title, across the uploads: open one, compare two beside each other, keep one and put the others away, or remove an exact copy from the hub.'), list);
+  for (const set of sets) {
+    const members = set.items.map((it) => it.doc), lead = alikeLead(members), row = el('div', 'item');
+    row.dataset.path = lead.book || lead.path;
+    row.append(el('span', '', lead.book ? lead.title : titleOf(lead)), el('small', '', folderOf(lead.book || lead.path) || 'at the top'), versionsBadge(set, row, pane));
+    row.onclick = (e) => { if (e.target.closest('button')) return; openDoc(lead.book ? bookTarget(lead) : lead.path, { pane }); };
+    list.append(row);
+  }
+  article.append(box);
+}
 // ---- one sort rule over every list -----------------------------------------------------------------------------
 // Each place a list is drawn (a folder's page, a collection's, a kind's: appendBrowse's `key`) keeps its own rule on this
 // device (`state.sort[key]`), and the table's headings set the same rule, so the two never disagree. Within the sections
@@ -7518,12 +7623,18 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
       row.onclick = (e) => (isAudio(d.path) && playable(d.path) && !(e.metaKey || e.ctrlKey || e.altKey) ? askPlay(d.path) : openDoc(d.path, { pane, side: e.metaKey || e.ctrlKey || e.altKey }));
       return row;
     };
+    // A set of alike documents (versions, copies) is one line among what is listed, with the badge that opens its strip.
+    const seenSets = new Set();
     const rows = (items) => {
       let group = null;
       for (const d of items) {
+        const set = asideShown.on ? null : alikeOf(d);
+        if (set) { if (seenSets.has(set)) continue; seenSets.add(set); }
         const where = whereOf(d);
         if (grouped && where !== group) { group = where; listing.append(el('h5', '', where)); }
-        listing.append(itemRow(d, !grouped && where));
+        const row = itemRow(d, !grouped && where);
+        if (set) row.append(versionsBadge(set, row, pane));
+        listing.append(row);
       }
     };
     // Sound files by folder, each folder a line that opens out (see musicTree); one list only when asked for.
@@ -7598,6 +7709,8 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
       const grid = el('div', 'thumbs');
       grid.style.setProperty('--card', cardSize() + 'px');
       for (const d of items) {
+        const set = asideShown.on ? null : alikeOf(d);
+        if (set) { if (seenSets.has(set)) continue; seenSets.add(set); }
         const t = el('div', 'thumb book'), to = d.book ? bookTarget(d) : d.path, sign = el('i');
         t.dataset.path = to;
         t.tabIndex = 0;
@@ -7606,6 +7719,7 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
         sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.docs}</svg>`;
         t.append(sign, el('b', '', d.book ? d.title : d.path.split('/').pop().replace(/\.pdf$/i, '')), el('em', '', d.book ? 'EPUB' : 'PDF'));   // which form of the book: it may be here as both
         if (!d.book) t.append(keepBtn(d.path));
+        if (set) t.append(versionsBadge(set, t, pane));
         // Its cover: fetched and drawn when the card comes into sight, one card at a time.
         t.fill = async () => {
           let pic = null;
@@ -10259,7 +10373,7 @@ async function applyChanges() {
   const others = files.filter((f) => !f.endsWith('notes.json'));
   if (!others.length) return;
   if (others.some((f) => f === 'hub.json' || f === config.front || f === 'FRONTPAGE.md')) await loadConfig();
-  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); }
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); alikeIdx = null; }
   await loadDocs();
   if (editing) return;
   if (others.includes('hub.json')) return locksChanged();   // settings changed elsewhere, locks among them: redraw whatever they now hide or show

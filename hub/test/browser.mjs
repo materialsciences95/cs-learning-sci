@@ -1692,6 +1692,49 @@ const checks = [
     check(t, true, 'brought all back');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['alike', async (t) => {
+    // Versions and copies of one document across the uploads: one line with "n versions", the strip, the same bytes said, keep one, not the same, a copy removed from the hub.
+    const p = await page(t);
+    const orig = await (await fetch(base + '/raw/docs/02-data-structures/lru-cache.md')).text();
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('twins/lru-cache.md'), { method: 'POST', body: orig });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('twins/lru-cache (1).md'), { method: 'POST', body: orig + '\nOne more line.\n' });
+    await open(p, '');
+    await until(p, () => document.querySelector('.pane.active details.alike'));
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active details.alike .item')].some((r) => /lru-cache/.test(r.dataset.path) && r.querySelector('.versions')?.textContent === '3 versions')), '"Same and alike" on the front page has the three as one set');
+    await open(p, 'twins/');
+    await until(p, () => document.querySelector('.pane.active .item[data-path^="twins/"] .versions'));
+    check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .item[data-path^="twins/"]').length === 1), 'the folder lists the two as one line');
+    await p.evaluate(() => document.querySelector('.pane.active .item[data-path^="twins/"] .versions').click());
+    await until(p, () => document.querySelectorAll('.pane.active .versionsStrip .version').length === 3);
+    await until(p, () => document.querySelectorAll('.pane.active .versionsStrip .version .exact').length === 2, null, 15000);
+    check(t, await p.evaluate(() => !document.querySelector('.pane.active .versionsStrip .version[data-path="twins/lru-cache (1).md"] .exact')), 'the strip: three versions, the two with the same bytes said so, the changed one not');
+    // Not the same: the changed one leaves the set, for every device.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .versionsStrip .version[data-path="twins/lru-cache (1).md"] button')].find((b) => b.textContent === 'not the same').click());
+    let cfg;
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).alike?.apart?.length; i++) await p.waitForTimeout(100);
+    check(t, cfg.alike.apart.some((pair) => pair.includes('twins/lru-cache (1).md')), '"not the same" is kept on the hub');
+    await until(p, () => [...document.querySelectorAll('.pane.active .item .versions')].some((b) => b.textContent === '2 versions'));
+    check(t, true, 'and the set is two from then on');
+    // A copy removed from the hub, kept aside.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .item .versions')].find((b) => b.textContent === '2 versions').click());
+    await until(p, () => document.querySelectorAll('.pane.active .versionsStrip .version .exact').length === 2, null, 15000);
+    const rm = () => p.evaluate(() => { const b = [...document.querySelectorAll('.pane.active .versionsStrip .version[data-path="twins/lru-cache.md"] button')].find((x) => x.textContent.startsWith('remove')); b.click(); return b.textContent; });
+    await rm();
+    await rm();
+    await until(p, () => /removed from the hub/.test(document.querySelector('.pane.active .versionsStrip')?.textContent || ''));
+    const removed = await api('/api/removed');
+    check(t, removed.some((r) => r.from === 'twins/lru-cache.md'), 'the copy is off the hub, kept aside');
+    await api('/api/folder/restore', 'POST', { undo: removed.find((r) => r.from === 'twins/lru-cache.md').undo });
+    // Keep this one: the others put away on this device.
+    await open(p, 'twins/');
+    await until(p, () => document.querySelector('.pane.active .item[data-path^="twins/"] .versions'));
+    await p.evaluate(() => document.querySelector('.pane.active .item[data-path^="twins/"] .versions').click());
+    await until(p, () => document.querySelectorAll('.pane.active .versionsStrip .version').length >= 2);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .versionsStrip .version.lead button')].find((b) => b.textContent === 'keep this one').click());
+    await until(p, () => /put away on this device/.test(document.getElementById('tree').textContent));
+    check(t, true, '"keep this one" puts the other versions away on this device');
+    await api('/api/config', 'PUT', { alike: { same: [], apart: [] } });
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------

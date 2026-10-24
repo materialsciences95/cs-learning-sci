@@ -2898,6 +2898,39 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "collections");
       cJSON_AddItemToObject(file.p, "collections", clean);
     }
+    // What the user said of alike documents (the reader's sets of versions and copies of one document, TODO.md
+    // "Collections over the uploads", step 7): "same", lists of paths that are versions of one document whatever
+    // their names say, and "apart", pairs that are not. Paths as text without control characters, up to 1000 bytes;
+    // a list of 2 to 50 paths; up to 500 lists under each. The whole object is replaced; the server reads nothing in it.
+    const cJSON *alike = cJSON_GetObjectItemCaseSensitive(body.p, "alike");
+    if (cJSON_IsObject(alike)) {
+      auto plain = [](const cJSON *v) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= 1000 && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
+      };
+      Json clean(cJSON_CreateObject());
+      for (const char *name : {"same", "apart"}) {
+        const cJSON *lists = cJSON_GetObjectItemCaseSensitive(alike, name);
+        cJSON *out_lists = cJSON_AddArrayToObject(clean.p, name);
+        if (!cJSON_IsArray(lists)) continue;
+        int kept = 0;
+        const cJSON *l;
+        cJSON_ArrayForEach(l, lists) {
+          if (kept >= 500 || !cJSON_IsArray(l)) continue;
+          cJSON *o = cJSON_CreateArray();
+          int n = 0;
+          const cJSON *s;
+          cJSON_ArrayForEach(s, l) { if (n >= 50 || !plain(s)) continue; cJSON_AddItemToArray(o, cJSON_CreateString(s->valuestring)); n++; }
+          if (n < 2) { cJSON_Delete(o); continue; }
+          cJSON_AddItemToArray(out_lists, o);
+          kept++;
+        }
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "alike");
+      cJSON_AddItemToObject(file.p, "alike", clean.p);
+      clean.p = nullptr;
+    }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
     Json cfg(read_config());
@@ -2973,6 +3006,41 @@ static http::Response answer(http::Request &req) {
       cJSON_AddStringToObject(info.p, "from", key.c_str());
       cJSON_AddStringToObject(info.p, "at", now_iso().c_str());
       cJSON_AddItemToObject(info.p, "locks", cJSON_Duplicate(taken.p, true));
+      write_file(into + ".json", dump(info.p, true) + "\n");
+      cJSON_AddStringToObject(out.p, "undo", undo.c_str());
+    }
+    return json_response(out.p);
+  }
+
+  // One file taken out of the workspace (an exact copy of another, say: the reader's "alike" sets), as a folder is:
+  // moved into .removed/<undo>/<its name>, put back by POST /api/folder/restore, let go after seven days. 400 for
+  // anything that is not a file of the workspace's own (a folder, a path into a book, a hidden name, notes, the page's
+  // folder, a link out, a file inside a folder served where it is); if it cannot be moved it is deleted, with no undo.
+  if (p == "/api/file" && m == "DELETE") {
+    Strings parts;
+    auto it = req.query.find("path");
+    struct stat st;
+    if (it == req.query.end() || !clean_parts(it->second, parts, true) || lower(parts[0]) == "notes" || parts.size() < 1 ||
+        sys::is_link(ROOT + "/" + join(parts)) || !within(ROOT + "/" + join(parts)) || ::stat((ROOT + "/" + join(parts)).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return http::error(400, "no such file");
+    const string key = join(parts);
+    if (in_page_folder(ROOT + "/" + key) || lower(parts.back()) == "hub.json" || lower(parts.back()) == "frontpage.md") return http::error(400, "no such file");
+    for (size_t i = 1; i < parts.size(); i++) if (sys::is_link(ROOT + "/" + join(Strings(parts.begin(), parts.begin() + static_cast<long>(i))))) return http::error(400, "no such file");   // inside a folder served where it is: never written through
+    std::lock_guard<std::mutex> g(store_lock);
+    std::lock_guard<std::mutex> rl(removed_lock);
+    let_go_old(ROOT);
+    const string undo = new_id(), into = ROOT + "/" + REMOVED + "/" + undo;
+    make_dirs(into);
+    const bool kept = sys::move(ROOT + "/" + key, into + "/" + parts.back());
+    if (!kept) { remove_tree(into); if (::remove((ROOT + "/" + key).c_str()) != 0) return http::error(500, "could not remove"); }
+    else changed(ROOT + "/" + key, 0);
+    touch_tree();
+    Json out(cJSON_CreateObject());
+    cJSON_AddStringToObject(out.p, "removed", key.c_str());
+    if (kept) {
+      Json info(cJSON_CreateObject());
+      cJSON_AddStringToObject(info.p, "from", key.c_str());
+      cJSON_AddStringToObject(info.p, "at", now_iso().c_str());
+      cJSON_AddItemToObject(info.p, "locks", cJSON_CreateObject());
       write_file(into + ".json", dump(info.p, true) + "\n");
       cJSON_AddStringToObject(out.p, "undo", undo.c_str());
     }
