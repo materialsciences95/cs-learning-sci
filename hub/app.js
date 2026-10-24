@@ -2,7 +2,7 @@
 // server's content policy only lets scripts from this server run.
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
-import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, targetKind, targetPath, collPath, isCollPath, collIdOf } from './js/collections.js';
+import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
 // (sw.js keeps both), so this page never pairs one version's files with another's. Its text anchors and its highlights
@@ -1965,6 +1965,14 @@ function renderNet() {
   only.title = view.onlyKept ? 'The lists are showing only what is kept on this device' : 'Narrow the file list, the playlist and the front-page lists to what is kept on this device';
   only.onclick = () => setOnlyKept(!view.onlyKept);
   box.append(el('div', 'sub', '').appendChild(only).parentNode);
+  // The uploads under their kinds, shown or hidden (see uploadsShown); and the uploads in no collection filed by kind in one press.
+  const ups = el('button', '', uploadsShown() ? 'hide the uploads' : 'show the uploads'), left = unfiled().folders.length;
+  ups.title = uploadsShown() ? 'Take the uploads under their kinds out of the file list and the library: the collections, the tags and the inbox remain, with Unfiled for what is in no collection' : 'List the uploads under their kinds again, below the collections';
+  ups.onclick = () => setUploadsShown(!uploadsShown());
+  const row = el('div', 'sub', '');
+  row.append(ups);
+  if (left) { const file = el('button', '', `file the ${left} unfiled upload${left === 1 ? '' : 's'} by kind…`); file.title = 'One collection per kind, each upload put in the one of its kind; undone in one press'; file.onclick = fileByKind; row.append(' ', file); }
+  box.append(row);
   const everything = el('button', '', 'everything on this device…');
   everything.title = 'What is kept here from every hub and workspace, by folder: open it, or remove it to free the room (it stays on the server)';
   everything.onclick = showKept;
@@ -3348,9 +3356,27 @@ function renderTree() {
     section(' cat').append(det);
   }
   drawCollections(section, draw, root, counts);
+  // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
+  if (!uploadsShown() && !finding) {
+    const u = unfiled(), n = u.folders.length + u.files.length;
+    if (n) {
+      const det = el('details'), sum = el('summary', '', 'Unfiled'), kids = el('div', 'kids');
+      sum.dataset.name = 'Unfiled';
+      sum.prepend(kindIcon('mixed'));
+      sum.append(el('small', '', ' \u00b7 ' + n));
+      sum.title = 'Uploads and files at the top that are in no collection';
+      holdOpen(det, ':unfiled');
+      det.append(sum, kids);
+      fillOnOpen(det, () => {
+        for (const f of u.folders) { const node = root.dirs[f]; if (!node) continue; const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [f]: node }, files: [] }, s, ''); }
+        for (const f of u.files) { const d = docOf(f); if (d) kids.append(fileRow(d, undefined, counts)); }
+      });
+      section(' cat unfiled').append(det);
+    }
+  }
   // The starter material is one folder's line, "cs-learning", closed until it is pressed like any other folder: until it
   // is a collection of its own (loadCollections), after which its folders are uploads like the others.
-  const starterLine = !collById(STARTER_ID);
+  const starterLine = uploadsShown() && !collById(STARTER_ID);
   if (starterLine) for (const [name, sub] of Object.entries(root.dirs)) if (starter.has(name)) base.dirs[name] = sub;
   if (Object.keys(base.dirs).length || base.files.length) {
     const det = el('details'), sum = el('summary', '', 'cs-learning'), kids = el('div', 'kids');
@@ -3375,6 +3401,7 @@ function renderTree() {
     const box = section(' pins', 'Pinned');
     for (const f of pins) { const s = el('div', 'sect up'), cut = f.lastIndexOf('/'); box.append(s); draw({ dirs: { [f.slice(cut + 1)]: nodeAt(f) }, files: [] }, s, f.slice(0, cut + 1)); }
   }
+  if (!uploadsShown()) { treeEl.append(nextPin); for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; pinNext(); return; }   // the collections, Unfiled, the pinned and the tags are the whole list
   const added = Object.entries(root.dirs).filter(([name]) => !(starterLine && starter.has(name)) && !pins.includes(name) && !(inboxed && name === INBOX)).sort(([a], [b]) => (b === 'inbox') - (a === 'inbox') || (newest[b] || 0) - (newest[a] || 0));
   for (const [cat, label] of CATS) {
     const mine = added.filter(([name]) => catOf(name) === cat);
@@ -3873,6 +3900,13 @@ function drawNow() {
   }
   // Every group, as the file list has them: marks side by side on as many lines as they need; pressing one lists what
   // is in it under the marks (each to open, or take out), with what carries its tag and what can be played.
+  // The collections at the top, each a mark that opens its page.
+  const roots = collectionTree(collections).roots;
+  if (roots.length) {
+    const bar = el('div', 'tags');
+    for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + c.items.length)); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
+    seekNow.append(el('div', 'sub', 'Collections'), bar);
+  }
   drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(el('div', 'sub', 'Tags'), box); return box; }, drawNow);
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
 }
@@ -6895,10 +6929,15 @@ function addLibrary(article, pane) {
   const rest = [...tops].filter(([n]) => (collById(STARTER_ID) || !starter.has(n)) && !pins.includes(n)).sort(([a, x], [b, y]) => (b === 'inbox') - (a === 'inbox') || y - x).map(([n]) => n);
   const starterLine = !collById(STARTER_ID);   // the starter material has its own heading until it is a collection
   const groups = [['Pinned', pins], ['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
-  const roots = collectionTree(collections).roots;
-  if (!groups.length && !roots.length) return;
+  const roots = collectionTree(collections).roots, loose = uploadsShown() ? [] : unfiled().folders.filter((f) => tops.has(f));
+  if (!groups.length && !roots.length && !loose.length) return;
   const box = el('div', 'library');
   if (roots.length) box.append(el('h5', '', 'Collections'), collectionCards(pane, roots));
+  if (!uploadsShown()) {   // the collections, and what is in none; the kinds live on as the tiles
+    if (loose.length) box.append(el('h5', '', 'Unfiled'), folderCards(pane, loose.map((path) => ({ path, unit: unitOf(path) }))));
+    article.append(box);
+    return;
+  }
   for (const [label, list] of groups) box.append(el('h5', '', label), folderCards(pane, list.map((path) => ({ path, unit: unitOf(path) }))));
   article.append(box);
 }
@@ -8435,12 +8474,67 @@ function drawCollections(section, draw, root, counts) {
 }
 // The section of the list a folder at the top is in: the starter collection's, when the starter material is one; else
 // its own line's, or its kind's.
-// While the uploads are shown, the way to where you are goes through the kinds, as it did (the list stays as short): the
-// starter material's own line while it has one, else its folder's kind. (Through the collections once the uploads can be hidden.)
+
+// ---- the uploads shown or hidden (this device's choice, like the text size) --------------------------------------
+// Shown, the file list and the library have the uploads under their kinds below the collections, as they always had.
+// Hidden, only the collections, the tags and the inbox remain as the ways around, with **Unfiled** for the uploads (and
+// loose files at the top) that are in no collection, so nothing is out of reach for not having been filed; the kinds
+// live on as the tiles on every page.
+const uploadsShown = () => view.uploads !== false;
+function setUploadsShown(on) {
+  view.uploads = on;
+  store.set('view', view);
+  renderTree();
+  renderNet();
+  drawNow();
+  for (let i = 0; i < views.length; i++) if (isFront(state.panes[i]?.active || '')) showDoc(i, null, true);   // the library
+}
+// The uploads (folders at the top of the workspace) and loose files at the top that are in no collection.
+function unfiled() {
+  const filed = filedTops(collections), files = new Set();
+  for (const c of collections) for (const it of c.items) { const k = targetKind(it.target), p = targetPath(it.target); if (k === 'file' && p && !p.includes('/')) files.add(p); }
+  const tops = new Set();
+  for (const d of docs) { const cut = d.path.indexOf('/'); if (cut > 0) tops.add(d.path.slice(0, cut)); }
+  return {
+    folders: [...tops].filter((t) => !filed.has(t) && t !== INBOX && !/\.epub$/i.test(t)),
+    files: docs.filter((d) => !d.path.includes('/') && !d.front && !d.gallery && !files.has(d.path)).map((d) => d.path),
+  };
+}
+// One collection per kind that has unfiled uploads, named as the kinds are, each upload put in the one of its kind
+// (a collection of that name at the top already takes them instead). Says what was done, with one press to undo it.
+function fileByKind() {
+  const { folders } = unfiled();
+  if (!folders.length) return;
+  const made = [], added = [], now = Date.now();
+  for (const [cat, label] of CATS) {
+    const mine = folders.filter((f) => catOf(f) === cat);
+    if (!mine.length) continue;
+    const targets = mine.map((f) => encPath(f) + '/');
+    let c = collections.find((x) => !x.parent && x.name === label);
+    if (c) { for (const t of targets) if (!c.items.some((x) => x.target === t)) { c.items.push({ target: t, ts: now }); added.push([c.id, t]); } c.ts = now; }
+    else { c = { id: newCollectionId(), name: label, ts: now, items: targets.map((t) => ({ target: t, ts: now })) }; collections = [...collections, c]; made.push(c.id); }
+  }
+  saveCollections();
+  showGate('Filed by kind', (card) => {
+    const ok = el('button', 'main', 'OK'), undo = el('button', '', 'undo');
+    card.append(el('p', '', `${folders.length} upload${folders.length === 1 ? '' : 's'} put in ${made.length} new collection${made.length === 1 ? '' : 's'}${added.length ? ` and ${added.length} into ones there were` : ''}, by kind. Nothing moved on the hub: each is a reference, and the upload stays an upload.`));
+    if (uploadsShown()) { const hide = el('button', '', 'and hide the uploads'); hide.onclick = () => { closeGate(); setUploadsShown(false); }; card.append(ok, hide, undo); } else card.append(ok, undo);
+    ok.onclick = closeGate;
+    undo.onclick = () => { collections = collections.filter((c) => !made.includes(c.id)); for (const [id, t] of added) { const c = collById(id); if (c) c.items = c.items.filter((x) => x.target !== t); } saveCollections(); closeGate(); };
+    ok.focus();
+  }, true);
+}
+// The collection a folder at the top is in (the first that has its line), for the way to it in the list.
+const collectionHolding = (top) => collections.find((c) => c.items.some((it) => targetKind(it.target) === 'folder' && targetPath(it.target) === top));
+// The way to where you are in the list. With the uploads shown it goes through the kinds, as it did (the list stays as
+// short): the starter material's own line while it has one, else its folder's kind. With them hidden, through the
+// collection the folder is in (and those that one is in), else Unfiled.
 function sectionKeysFor(top) {
+  if (!top) return [];
+  if (!uploadsShown()) { const c = collectionHolding(top); return c ? [':colls', ...collectionChain(collections, c.id).map((x) => ':coll:' + x.id)] : [':unfiled']; }
   const starter = (config.starter || []).map((x) => x.replace(/\/$/, '')).includes(top);
   if (starter && !collById(STARTER_ID)) return [':starter'];
-  return top ? [':cat:' + catOf(top)] : [];
+  return [':cat:' + catOf(top)];
 }
 // A group's name is a tag on what is in it, and on what that holds: a document's tags are its highlights' and notes'
 // tags too, whenever they were made, before the document was put in the group or after. So are a folder's (everything
@@ -9945,7 +10039,7 @@ $('moved').onclick = () => { location.href = '/'; };
   await loadDocs(early.docs);
 
   const saved = store.get('layout:' + config.root);
-  if (saved?.panes?.length) state = { ...state, ...saved, opened: (saved.opened || []).filter((k) => k.startsWith(':cat:')), groupsOpen: [] };   // every folder, subfolder and group starts closed, whatever was open last time
+  if (saved?.panes?.length) state = { ...state, ...saved, opened: (saved.opened || []).filter((k) => k.startsWith(':cat:') || k === ':colls' || k === ':unfiled'), groupsOpen: [] };   // every folder, subfolder and group starts closed, whatever was open last time
   for (const p of state.panes) {
     p.tabs = p.tabs.filter(docOf);
     if (!p.tabs.includes(p.active)) p.active = p.tabs[0] || null;

@@ -1519,6 +1519,49 @@ const checks = [
     check(t, true, 'put back, it is in the collection as before');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['uploads hidden', async (t) => {
+    // The uploads under their kinds can be hidden on this device: the collections, the tags and the inbox remain, with
+    // Unfiled for what is in no collection; the kinds live on as the tiles; shown again, all is as it was.
+    const p = await page(t);
+    await p.goto(base + '/');
+    await until(p, () => document.querySelector('#tree summary[data-coll="starter"]') && document.querySelector('#tree summary[data-name="Notes"]'));
+    await p.click('#settingsBtn');
+    await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent === 'hide the uploads'));
+    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent === 'hide the uploads').click());
+    await until(p, () => !document.querySelector('#tree summary[data-name="Notes"]') && document.querySelector('#tree summary[data-name="Unfiled"]'));
+    check(t, await p.evaluate(() => ![...document.querySelectorAll('#tree .sect.cat > details > summary')].some((s) => ['Notes', 'Code', 'Mixed', 'Audio', 'Video', 'Image/video galleries', 'Books and documents'].includes(s.dataset.name)) && !!document.querySelector('#tree summary[data-coll="starter"]')), 'hidden: no kind in the list, the collections still there');
+    await p.evaluate(() => { document.querySelector('#tree summary[data-name="Unfiled"]').parentNode.open = true; });
+    await until(p, () => document.querySelector('#tree summary[data-folder="shelf"]'));
+    check(t, await p.evaluate(() => !!document.querySelector('#tree summary[data-folder="trips"]') && !document.querySelector('#tree summary[data-folder="docs"]') && !!document.querySelector('#tree .file[data-path="styled.html"]')), 'Unfiled holds the uploads and loose files in no collection, not the starter material');
+    await p.click('#settingsBtn');
+    await open(p, '');
+    await until(p, () => document.querySelector('.pane.active .library h5'));
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .library h5')].map((h) => h.textContent).join(',') === 'Collections,Unfiled'), 'the library: the collections and Unfiled, no kind');
+    check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .tiles button').length > 0), 'the kinds live on as the tiles');
+    await open(p, 'docs/02-data-structures/lru-cache.md');
+    await until(p, () => document.querySelector('#tree summary[data-folder="docs/02-data-structures"]'));
+    check(t, await p.evaluate(() => document.querySelector('#tree summary[data-coll="starter"]').parentNode.open && !!document.querySelector('#tree .file.active[data-path="docs/02-data-structures/lru-cache.md"]')), 'the way to where you are goes through the collection the folder is in');
+    // Filing by kind: one collection per kind of the unfiled uploads, on the hub; Unfiled is then the loose files alone.
+    await p.click('#settingsBtn');
+    await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent.startsWith('file the ')));
+    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent.startsWith('file the ')).click());
+    await until(p, () => !document.getElementById('gate').hidden);
+    let cfg;
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections?.some((c) => c.items.some((it) => it.target === 'trips/')); i++) await p.waitForTimeout(100);
+    const byKind = cfg.collections.filter((c) => c.id !== 'starter');
+    check(t, byKind.length >= 2 && byKind.every((c) => !c.parent) && byKind.some((c) => c.items.some((it) => it.target === 'trips/')), `filed by kind: ${byKind.map((c) => c.name).join(', ')} on the hub, each upload in the one of its kind`);
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'undo').click());
+    for (let i = 0; i < 40 && (cfg = await api('/api/config')).collections?.length !== 1; i++) await p.waitForTimeout(100);
+    check(t, cfg.collections.length === 1, 'undone in one press');
+    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent === 'show the uploads').click());
+    await until(p, () => document.querySelector('#tree summary[data-name="Notes"]') && !document.querySelector('#tree summary[data-name="Unfiled"]'));
+    check(t, true, 'shown again: the kinds are back and Unfiled gone');
+    // With search to get around, the search's empty page lists the collections.
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent === 'search to get around').click());
+    await until(p, () => document.body.classList.contains('seek') && !document.getElementById('seek').hidden);   // chosen, the search opens at once, empty
+    await until(p, () => [...document.querySelectorAll('#seekNow .sub')].some((s) => s.textContent === 'Collections') && [...document.querySelectorAll('#seekNow .tag')].some((b) => b.textContent.startsWith('cs-learning')));
+    check(t, true, 'the search opened empty lists the collections');
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------
