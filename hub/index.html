@@ -285,6 +285,15 @@
   #tree summary .plus { float: right; margin-left: 4px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: 700 15px/18px var(--head); opacity: 0; }
   #tree summary:hover .plus, #tree summary .plus:focus-visible { opacity: 1; }
   @media (pointer: coarse) { #tree summary .plus { opacity: 1; } }
+  #tree .sect.colls .sect.up { margin-top: 6px; }
+  #tree .sect.colls .sect.up .sect.up { margin-top: 4px; }
+  #tree .file .kind { display: inline-block; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; color: var(--muted); }
+  #tree .file .kind svg { display: block; width: 100%; height: 100%; }
+  #tree .file.gone .name, .item.gone > span:first-child { color: var(--muted); text-decoration: line-through; }
+  #tree .sect.colls .tag { margin: 3px 0 3px 6px; }
+  .chooseColl { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 6px 0 12px; max-height: 40vh; overflow: auto; }
+  .chooseColl button { text-align: left; }
+  .thumb.unit.coll i { color: var(--accent); }
   #tree .sect.pins { border-top: 0; margin-top: 8px; padding-top: 0; }
   #tree .sect.pins .sect.up { margin-top: 6px; }
   /* the sign of its kind, before a folder's name */

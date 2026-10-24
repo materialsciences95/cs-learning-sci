@@ -2,6 +2,7 @@
 // server's content policy only lets scripts from this server run.
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
+import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, targetKind, targetPath, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
 // (sw.js keeps both), so this page never pairs one version's files with another's. Its text anchors and its highlights
@@ -2643,6 +2644,9 @@ function applyLocks() {
   for (const d of docMap.values()) if (d.gallery && d.path.endsWith('/')) d.title = lineName(d.path.slice(0, -1));
   // The inbox (where "add files" puts things) always has its page, with or without anything in it yet: everything in it, the latest first (see inboxBody).
   if (!gateOf(frontOf(INBOX))) docMap.set(INBOX + '/', { path: INBOX + '/', title: 'Inbox', gallery: 'inbox', side: false, front: false });
+  // Each collection's page (see collectionBody).
+  for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
+  collMembers = new Map();
 }
 // After a lock is opened, closed, set or removed: redraw everything that could show the folder.
 async function locksChanged() {
@@ -2740,12 +2744,20 @@ function showLock(pane, folder) {
 }
 // What can be done with a folder as a whole, under its page (its front page, or the one made for it: a gallery,
 // a music page, a page of cards): bring it up to date, lock it, take it out of the workspace.
+// "put in a collection…" on a folder's page: the folder as a whole, a reference (see collections).
+function putInColl(folder) {
+  const b = el('button', '', 'put in a collection…');
+  b.title = 'Put this folder in one of your collections, or a new one. It stays where it is on the hub';
+  b.onclick = () => chooseCollection([encPath(folder) + '/'], (c) => openDoc(collPath(c.id)));
+  return b;
+}
 function folderActs(folder) {
   // A folder served where it is is the computer's own, read-only here: only its lock, and (on that computer) a way to stop showing it.
   const served = servedFolder(folder);
   if (served) {
     const out = [el('span', 'sub', served === folder ? 'Shown from this computer, where it is: read-only here. ' : `Inside \u201c${served}\u201d, shown from this computer where it is: read-only here. `), ...lockButtons(folder)];
     if (canServe() && served === folder) { const b = el('button', '', 'stop showing it…'); b.onclick = showServed; out.push(b); }
+    out.push(putInColl(folder));
     return out;
   }
   const rm = el('button', '', 'remove folder…');
@@ -2754,7 +2766,7 @@ function folderActs(folder) {
   const up = el('button', '', 'update…');
   up.title = 'Bring in what is new or changed in this folder on this device since it was uploaded. Only those files are sent.';
   up.onclick = () => updateFolder(folder);
-  return [up, ...lockButtons(folder), rm];
+  return [up, putInColl(folder), ...lockButtons(folder), rm];
 }
 // "lock now" once more, under the title of a page of a locked folder that is open: the one among the buttons at the
 // foot of the page is a long way down a full folder. The folder that is locked may be one further out than the page's own.
@@ -3127,6 +3139,7 @@ const KIND_ICONS = {
   notes: '<path d="M6 2h9l5 5v15H6zM15 2v5h5M9 12h8M9 16h8M9 8h3"/>',
   pin: '<path d="M9 3h6l-1 7 3 3H7l3-3zM12 13v8"/>',
   inbox: '<path d="M3 13l3-9h12l3 9v7H3zM3 13h5l1 3h6l1-3h5"/>',
+  coll: '<path d="M3 7h6l2 2h10v11H3zM3 7V4h6l2 2"/><path d="M12 11.5l1.1 2.3 2.5.3-1.8 1.7.5 2.5-2.3-1.2-2.3 1.2.5-2.5-1.8-1.7 2.5-.3z"/>',
 };
 // Notes: a folder where more than this share of what is in it, its folders' contents counted too, is markdown.
 const NOTES_SHARE = 0.5;
@@ -3313,7 +3326,8 @@ function renderTree() {
   // begins with) is kept together, first. Each other top-level folder, added
   // since, is a section by itself; files added loose come last.
   const starter = new Set((config.starter || []).map((s) => s.replace(/\/$/, '')));
-  const base = { dirs: {}, files: root.files.filter((f) => starter.has(f.path)) }, loose = root.files.filter((f) => !starter.has(f.path));
+  // A loose starter file is in the starter line, or, once that is a collection, in the collection and nowhere else (the list stays as short).
+  const base = { dirs: {}, files: collById(STARTER_ID) ? [] : root.files.filter((f) => starter.has(f.path)) }, loose = root.files.filter((f) => !starter.has(f.path));
   const section = (cls, heading) => { const s = el('div', 'sect' + cls); if (heading) s.append(el('div', 'sect-h', heading)); treeEl.append(s); return s; };
   drawGroups(section);
   // The inbox is a line of its own, with nothing to open out: its page shows all of it, the latest first.
@@ -3333,8 +3347,11 @@ function renderTree() {
     det.append(sum);
     section(' cat').append(det);
   }
-  for (const [name, sub] of Object.entries(root.dirs)) if (starter.has(name)) base.dirs[name] = sub;
-  // The starter material is one folder's line, "cs-learning", closed until it is pressed like any other folder.
+  drawCollections(section, draw, root, counts);
+  // The starter material is one folder's line, "cs-learning", closed until it is pressed like any other folder: until it
+  // is a collection of its own (loadCollections), after which its folders are uploads like the others.
+  const starterLine = !collById(STARTER_ID);
+  if (starterLine) for (const [name, sub] of Object.entries(root.dirs)) if (starter.has(name)) base.dirs[name] = sub;
   if (Object.keys(base.dirs).length || base.files.length) {
     const det = el('details'), sum = el('summary', '', 'cs-learning'), kids = el('div', 'kids');
     sum.dataset.name = 'cs-learning';
@@ -3358,7 +3375,7 @@ function renderTree() {
     const box = section(' pins', 'Pinned');
     for (const f of pins) { const s = el('div', 'sect up'), cut = f.lastIndexOf('/'); box.append(s); draw({ dirs: { [f.slice(cut + 1)]: nodeAt(f) }, files: [] }, s, f.slice(0, cut + 1)); }
   }
-  const added = Object.entries(root.dirs).filter(([name]) => !starter.has(name) && !pins.includes(name) && !(inboxed && name === INBOX)).sort(([a], [b]) => (b === 'inbox') - (a === 'inbox') || (newest[b] || 0) - (newest[a] || 0));
+  const added = Object.entries(root.dirs).filter(([name]) => !(starterLine && starter.has(name)) && !pins.includes(name) && !(inboxed && name === INBOX)).sort(([a], [b]) => (b === 'inbox') - (a === 'inbox') || (newest[b] || 0) - (newest[a] || 0));
   for (const [cat, label] of CATS) {
     const mine = added.filter(([name]) => catOf(name) === cat);
     if (!mine.length) continue;
@@ -3371,7 +3388,7 @@ function renderTree() {
     fillOnOpen(det, () => { for (const [name, sub] of mine) { const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [name]: sub }, files: [] }, s, ''); } });
     section(' cat').append(det);
   }
-  if (loose.length) draw({ dirs: {}, files: loose }, section('', starter.size ? 'Other files' : ''), '');
+  if (loose.length) draw({ dirs: {}, files: loose }, section('', starter.size && starterLine ? 'Other files' : ''), '');
   treeEl.append(nextPin);
   for (const key of getting.keys()) paintGot(key);
   trimTree();
@@ -3417,10 +3434,9 @@ function focusTree() {
   // The section it is in: the starter material's, or the kind of the folder at the top (a book at the top is listed under
   // a kind as a folder is). A loose file at the top is in none.
   const parts = folder ? folder.split('/') : [], top = parts[0] || (book >= 0 ? at : '');
-  const starter = (config.starter || []).map((x) => x.replace(/\/$/, '')).includes(top || at);
-  const sect = starter ? ':starter' : top ? ':cat:' + catOf(top) : null;
+  const sects = sectionKeysFor(top || at);
   treeFocus = { folder, shown: new Set() };
-  state.opened = [...(sect ? [sect] : []), ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))];
+  state.opened = [...sects, ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))];
   state.groupsOpen = [];
   save();
   renderTree();
@@ -6876,10 +6892,13 @@ function addLibrary(article, pane) {
   }
   const starter = new Set((config.starter || []).map((x) => x.replace(/\/$/, '')));
   const pins = (state.pinned || []).filter((f) => tops.has(f) || tally.has(f));
-  const rest = [...tops].filter(([n]) => !starter.has(n) && !pins.includes(n)).sort(([a, x], [b, y]) => (b === 'inbox') - (a === 'inbox') || y - x).map(([n]) => n);
-  const groups = [['Pinned', pins], ['cs-learning', [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n))], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
-  if (!groups.length) return;
+  const rest = [...tops].filter(([n]) => (collById(STARTER_ID) || !starter.has(n)) && !pins.includes(n)).sort(([a, x], [b, y]) => (b === 'inbox') - (a === 'inbox') || y - x).map(([n]) => n);
+  const starterLine = !collById(STARTER_ID);   // the starter material has its own heading until it is a collection
+  const groups = [['Pinned', pins], ['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
+  const roots = collectionTree(collections).roots;
+  if (!groups.length && !roots.length) return;
   const box = el('div', 'library');
+  if (roots.length) box.append(el('h5', '', 'Collections'), collectionCards(pane, roots));
   for (const [label, list] of groups) box.append(el('h5', '', label), folderCards(pane, list.map((path) => ({ path, unit: unitOf(path) }))));
   article.append(box);
 }
@@ -6921,12 +6940,13 @@ function folderBody(article, pane, folder, first) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'inbox' ? 'Inbox' : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'inbox' ? 'Inbox' : lineName(folder)));
   scroller.append(article);
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
   // The folder's own page is whatever the folder is (see folderBody); its music page lists every sound file in it.
-  if (kind === 'inbox') inboxBody(article, pane, folder);
+  if (kind === 'collection') collectionBody(article, pane, collIdOf(path));
+  else if (kind === 'inbox') inboxBody(article, pane, folder);
   else if (path.endsWith('/')) folderBody(article, pane, folder, ['one', 'set', 'folder'].includes(kind) ? null : kind);
   else {
     // A music page shows the folders under it as cards too, above its list (which has them as lines that open out).
@@ -6938,9 +6958,11 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  addCrumbs(article, pane, folder, path);
+  if (kind === 'collection') addCollectionCrumbs(article, pane, collIdOf(path)); else addCrumbs(article, pane, folder, path);
+  // A collection's page has what is done to it under it, as a folder's has.
+  if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); article.append(acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
-  if (folder && kind !== 'inbox') {
+  if (folder && kind !== 'inbox' && kind !== 'collection') {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
@@ -6950,7 +6972,7 @@ function showGallery(pane, path) {
     article.append(acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox') { addLockTop(article, folder); addKeepTop(article, folder); }
+  if (folder && kind !== 'inbox' && kind !== 'collection') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
@@ -8008,7 +8030,7 @@ function endRefs() {
 // only: what is in #fav can be picked into others later, and stays in both. What is in it is listed on the main
 // front page, under the latest notes.
 let groups = [];
-const pick = { on: false, items: [] };
+const pick = { on: false, items: [], into: null };   // `into`: the collection the picked go in, instead of under a tag
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
 const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); };
@@ -8061,6 +8083,364 @@ function groupsChanged() {
   renderTree();
   if (findTag) { findTag = tagQuery(finding); drawFound(); }
   for (let i = 0; i < views.length; i++) if (docOf(state.panes[i]?.active)?.front) showDoc(i, null, true);   // a front page lists the groups
+}
+
+// ---- collections: the user's own folders in the reader ------------------------------------------------------------
+// (TODO.md, "Collections over the uploads"; js/collections.js has the part that needs no page.) Kept on the hub as the
+// tags are (hub.json's "collections", the same on every device), with a copy on this device for when the hub is out of
+// reach, a change made then sent once it answers ("collectionsDue"), and what this device had of its own merged in the
+// first time it meets the hub's ("collectionsHub"). An item is a reference: one thing may be in any number of
+// collections, and nothing on disk moves. A collection's page is at collPath(id) (made up, as a folder's gallery is).
+let collections = [];
+const STARTER_ID = 'starter';   // the starter material (hub.json's "starter") as a collection, made once (see loadCollections)
+const collById = (id) => collections.find((c) => c.id === id);
+const collName = (id) => collById(id)?.name || 'a collection';
+// The paths a file, folder, book or tag target stands for (collections are followed by membersOf itself).
+function expandTarget(target) {
+  const kind = targetKind(target), path = targetPath(target);
+  const under = (f) => docs.filter((d) => d.path.startsWith(f + '/') && !isFront(d.path) && !d.gallery && !d.front).map((d) => d.path);
+  if (kind === 'folder') return under(path);
+  if (kind === 'file' || kind === 'heading' || kind === 'note') { const d = docOf(path); return d && !d.gallery ? [path] : tally.has(path) ? under(path) : []; }   // a book is a folder of pages
+  if (kind === 'tag') { const g = groups.find((x) => x.tag.toLowerCase() === target.slice(1).toLowerCase()); return (g?.items || []).flatMap((it) => (targetKind(it.target) === 'collection' ? [] : expandTarget(it.target))); }
+  return [];
+}
+let collMembers = new Map();   // id -> the documents in it (membersOf); forgotten when the collections or the list of documents change
+const membersIn = (id) => { if (!collMembers.has(id)) collMembers.set(id, membersOf(collections, id, expandTarget)); return collMembers.get(id); };
+// Whether what a target names is on the hub now (an upload removed on the hub leaves its item, said to be gone).
+function targetThere(target) {
+  const kind = targetKind(target), path = targetPath(target);
+  if (kind === 'tag') return true;   // a tag is a name: there is nothing of it to remove, and one with nothing under it yet is still itself
+  if (kind === 'collection') return !!collById(collIdOf(target));
+  if (kind === 'folder') return tally.has(path) || !!docOf(path + '/');
+  if (kind === 'note') return notes.some((n) => n.id === target.slice(target.indexOf('#note:') + 6));
+  return !!docOf(path) || tally.has(path);
+}
+// What an item is called, from its target alone (the hub keeps no label on it).
+function targetLabel(target) {
+  const kind = targetKind(target), path = targetPath(target);
+  if (kind === 'tag') return target;
+  if (kind === 'collection') return collById(collIdOf(target))?.name || 'a collection';
+  if (kind === 'folder') return tally.has(path) ? lineName(path) : path.split('/').pop();
+  if (kind === 'note') { const n = notes.find((x) => x.id === target.slice(target.indexOf('#note:') + 6)); return n ? refLabel(n.text || n.quote) || 'note' : 'a note'; }
+  if (kind === 'heading') return `${target.slice(target.indexOf('#') + 1)} in ${docOf(path) ? titleOf(docOf(path)) : path.split('/').pop()}`;
+  const d = docOf(path);
+  return d ? (isBinary(path) ? showName(path) : titleOf(d)) : tally.has(path) ? lineName(path) : path.split('/').pop();
+}
+function saveCollections() {
+  collMembers = new Map();
+  store.set('collections:' + config.root, collections);
+  sendCollections();
+  applyLocks();   // a collection's page is registered there
+  refreshCollections();
+}
+async function sendCollections() {
+  const root = config.root;
+  store.set('collectionsDue:' + root, true);
+  try {
+    const c = await api('/api/config', 'PUT', { collections });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('collectionsDue:' + root, false);
+    if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true);   // a server from before collections says nothing of them
+  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
+}
+function loadCollections() {
+  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = validCollections(config.collections);
+  if (mine && store.get('collectionsDue:' + root)) { collections = mine; sendCollections(); }
+  else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); sendCollections(); }
+  else collections = theirs || mine || [];
+  // The starter material as a collection of its own, "cs-learning", made once where there are no collections yet
+  // (the special case the file list and the library made of it goes with this).
+  const starter = (config.starter || []).map((s) => s.replace(/\/$/, ''));
+  if (!collections.length && starter.length && !store.get('collectionsStarted:' + root)) {
+    const now = Date.now();
+    collections = [{ id: STARTER_ID, name: 'cs-learning', ts: now, items: starter.map((s) => ({ target: encPath(s) + (tally.has(s) || !/\.[^/]+$/.test(s) ? '/' : ''), ts: now })) }];
+    store.set('collectionsStarted:' + root, true);
+    sendCollections();
+  }
+  store.set('collections:' + root, collections);
+  collMembers = new Map();
+}
+// The settings were read again because hub.json changed (on another device, perhaps): the collections, if they differ.
+function collectionsChanged() {
+  if (store.get('collectionsDue:' + config.root)) return;
+  const theirs = validCollections(config.collections);
+  if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
+  collections = theirs;
+  store.set('collections:' + config.root, collections);
+  collMembers = new Map();
+  refreshCollections();
+}
+// Draw again whatever shows the collections: the list, the library on the front page, and any collection's page that is open.
+function refreshCollections() {
+  renderTree();
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (docOf(p)?.front || isCollPath(p)) showDoc(i, null, true); }
+}
+function makeCollection(name, parent = null, targets = []) {
+  const now = Date.now(), c = { id: newCollectionId(), name: name.trim().slice(0, 100), ts: now, items: targets.map((t) => ({ target: t, ts: now })) };
+  if (parent && collById(parent)) c.parent = parent;
+  collections = [...collections, c];
+  saveCollections();
+  return c;
+}
+function renameCollection(id, name) {
+  const c = collById(id);
+  if (!c || !name.trim()) return;
+  c.name = name.trim().slice(0, 100);
+  c.ts = Date.now();
+  saveCollections();
+}
+// Takes the collection out of the list, and nothing else: what was in it stays where it is on the hub, the collections
+// inside it move up to where it was, and a reference to it elsewhere goes.
+function deleteCollection(id) {
+  const c = collById(id);
+  if (!c) return;
+  for (const k of collections) if (k.parent === id) { if (c.parent) k.parent = c.parent; else delete k.parent; }
+  collections = collections.filter((x) => x !== c);
+  for (const k of collections) k.items = k.items.filter((it) => it.target !== 'collection:' + id);
+  saveCollections();
+}
+// Put a collection in another (or at the top, with `parent` null): not into itself or anything under it.
+function moveCollection(id, parent) {
+  const c = collById(id);
+  if (!c || parent === id || (parent && collectionsBelow(collections, id).includes(parent))) return;
+  if (parent && collById(parent)) c.parent = parent; else delete c.parent;
+  c.ts = Date.now();
+  saveCollections();
+}
+// How many of `targets` were not in it already.
+function putInCollection(id, targets) {
+  const c = collById(id);
+  if (!c) return 0;
+  const now = Date.now();
+  let n = 0;
+  for (const t of targets) if (t && !c.items.some((x) => x.target === t)) { c.items.push({ target: t, ts: now }); n++; }
+  if (n) { c.ts = now; saveCollections(); }
+  return n;
+}
+function takeOutOf(id, target) {
+  const c = collById(id);
+  if (!c) return;
+  c.items = c.items.filter((x) => x.target !== target);
+  saveCollections();
+}
+// A list of the collections to choose one from, as a tree, each a button: `exclude` ids (and what is under them)
+// are not offered; `top`, if given, is one more choice, for the top of the tree. Then, for `make`, a name for a new one.
+function collectionChoice(card, { exclude = [], top = null, make = null, chosen }) {
+  const list = el('div', 'chooseColl'), out = new Set(exclude.flatMap((id) => [id, ...collectionsBelow(collections, id)]));
+  if (top) { const b = el('button', '', top); b.onclick = () => chosen(null); list.append(b); }
+  for (const { id, depth } of collectionTree(collections).ordered) {
+    if (out.has(id)) continue;
+    const b = el('button', '', collById(id).name);
+    b.style.marginLeft = 16 * depth + 'px';
+    b.onclick = () => chosen(id);
+    list.append(b);
+  }
+  card.append(list);
+  if (!collectionTree(collections).ordered.some(({ id }) => !out.has(id))) card.append(el('p', 'sub', make ? 'No collection yet: make the first one below.' : 'No other collection to choose.'));
+  if (make) {
+    const [nameWrap, name] = field('Or a new collection'), go = el('button', 'main', make);
+    go.onclick = () => { if (!name.value.trim()) { name.focus(); return; } chosen(null, name.value); };
+    onEnter(name, () => go.click());
+    card.append(nameWrap, go);
+  }
+}
+// "Put in a collection…", for anything that can be referred to: an existing collection in one press, or a new one by name.
+function chooseCollection(targets, after = null) {
+  showGate('Put in a collection', (card) => collectionChoice(card, {
+    make: 'Make it and put them in',
+    chosen: (id, name) => { closeGate(); const c = id ? collById(id) : makeCollection(name, null, targets); const n = id ? putInCollection(id, targets) : targets.length; after?.(c, n); },
+  }), true);
+}
+function askNewCollection(parent = null) {
+  showGate(parent ? `A new collection in “${collById(parent)?.name}”` : 'A new collection', (card) => {
+    const [nameWrap, name] = field('Its name'), go = el('button', 'main', 'Make it');
+    go.onclick = () => { if (!name.value.trim()) { name.focus(); return; } const c = makeCollection(name.value, parent); closeGate(); openDoc(collPath(c.id)); };
+    onEnter(name, () => go.click());
+    card.append(nameWrap, go);
+  }, true);
+}
+// Collections as cards (the library on the front page; a collection's page for those inside it): a sign, the name,
+// how much is in it. Pressing one opens its page.
+function collectionCards(pane, list) {
+  const grid = el('div', 'thumbs sets');
+  grid.style.setProperty('--card', cardSize() + 'px');
+  const t = collectionTree(collections);
+  for (const c of list) {
+    const card = el('div', 'thumb unit coll'), sign = el('i'), n = c.items.length + (t.kids.get(c.id) || []).length, label = el('b', '', c.name);
+    sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.coll}</svg>`;
+    label.prepend(el('small', '', `${n} item${n === 1 ? '' : 's'}`));
+    card.dataset.path = collPath(c.id);
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.title = `${c.name} · ${n} item${n === 1 ? '' : 's'}`;
+    card.append(sign, label);
+    const go = (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey });
+    card.onclick = go;
+    card.onkeydown = (e) => { if (e.key === 'Enter' && e.target === card) go(e); };
+    grid.append(card);
+  }
+  return grid;
+}
+// A collection's page: the collections in it as cards, then its items: folders (and books) as cards, tags as marks,
+// its documents listed as a folder's are (the tiles, gallery or table, the sort), and what is gone from the hub named.
+function collectionBody(article, pane, id) {
+  const c = collById(id);
+  if (!c) { article.append(el('p', 'say', 'This collection is gone.')); return; }
+  const kids = collectionTree(collections).kids.get(id) || [];
+  const folders = [], tags = [], gone = [], refs = [];
+  for (const it of c.items) {
+    const kind = targetKind(it.target), path = targetPath(it.target);
+    if (!targetThere(it.target)) { if (kind !== 'collection') gone.push(it); continue; }
+    if (kind === 'folder' || (kind === 'file' && !docOf(path) && tally.has(path))) folders.push(path);
+    else if (kind === 'tag') tags.push(it.target);
+    else if (kind === 'collection') refs.push(collById(collIdOf(it.target)));
+  }
+  // One row of cards: the collections inside it, then those it refers to, then its folders.
+  if (kids.length || refs.length || folders.length) {
+    const grid = collectionCards(pane, [...kids, ...refs]);
+    for (const card of [...grid.children].slice(kids.length)) card.title += ' · here as well';
+    if (folders.length) grid.append(...folderCards(pane, folders.map((path) => ({ path, unit: unitOf(path) }))).children);
+    article.append(grid);
+  }
+  if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.title = `Everything carrying ${tag}`; b.onclick = () => findTagged(tag.slice(1)); row.append(b); } article.append(row); }
+  const members = membersIn(id);
+  if (members.size) appendBrowse(article, pane, '', 'all', 'browse:' + collPath(id), (d) => members.has(d.path));
+  else if (!kids.length && !folders.length && !tags.length && !refs.length) article.append(el('p', 'sub', 'Nothing in it yet. “add things…” below picks what goes in; “put in a collection…” on any folder’s page puts that folder here.'));
+  if (gone.length) {
+    const box = el('div', 'listing');
+    box.append(el('h5', '', 'Not on the hub now'));
+    for (const it of gone) {
+      const row = el('div', 'item gone'), out = el('button', 'qlink', 'take out');
+      out.onclick = (e) => { e.stopPropagation(); takeOutOf(id, it.target); };
+      row.append(el('span', '', targetLabel(it.target)), el('small', '', 'removed from the hub; “removed folders…” in the settings puts it back'), out);
+      box.append(row);
+    }
+    article.append(box);
+  }
+}
+// Over a collection's title: the front page, then the collections it is in, each one press away.
+function addCollectionCrumbs(article, pane, id) {
+  const nav = el('nav', 'crumbs');
+  nav.setAttribute('aria-label', 'Where this is');
+  const steps = [];
+  if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
+  for (const c of collectionChain(collections, id).slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name });
+  if (!steps.length) return;
+  for (const step of steps) { const b = el('button', '', step.name); b.onclick = (e) => { e.stopPropagation(); openDoc(step.page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }); }; nav.append(b, el('span', 'sep', '›')); }
+  const h1 = article.querySelector('h1');
+  if (h1) h1.before(nav); else article.prepend(nav);
+}
+// What is done to a collection, under its page: things picked into it, a collection inside, a new name, another place, or gone.
+function collectionActs(id) {
+  const c = collById(id);
+  if (!c) return [];
+  const add = el('button', '', 'add things…'), inside = el('button', '', 'new collection inside…'), rename = el('button', '', 'rename…'), move = el('button', '', 'move to…'), drop = el('button', '', 'delete collection');
+  add.title = 'Pick files, folders, headings, notes or tags anywhere in the reader; they go in here';
+  add.onclick = () => startPick([], id);
+  inside.onclick = () => askNewCollection(id);
+  rename.onclick = () => showGate(`Rename “${c.name}”`, (card) => {
+    const [w, name] = field('Its name'), go = el('button', 'main', 'Rename');
+    name.value = c.name;
+    go.onclick = () => { renameCollection(id, name.value); closeGate(); };
+    onEnter(name, () => go.click());
+    card.append(w, go);
+  }, true);
+  move.onclick = () => showGate(`Move “${c.name}” to`, (card) => collectionChoice(card, { exclude: [id], top: 'The top', chosen: (parent) => { closeGate(); moveCollection(id, parent); } }), true);
+  drop.title = 'Take this collection out of the list. Nothing in it is removed from the hub.';
+  drop.onclick = () => { if (drop.textContent === 'delete collection') return (drop.textContent = 'really delete? (nothing in it is removed)'); const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(id); if (up && docOf(up)) openDoc(up); };
+  return [add, inside, rename, move, drop];
+}
+// The collections, in the file list: one section, each collection a line that opens out to the collections in it and
+// then its items (a folder as its lines, a file as its line, a tag as a mark, another collection as a line to its page).
+// `draw`, `root` and `counts` are renderTree's.
+function drawCollections(section, draw, root, counts) {
+  if (finding || !collections.length) return;
+  const t = collectionTree(collections);
+  const det = el('details'), sum = el('summary', '', 'Collections'), kids = el('div', 'kids'), add = el('button', 'plus', '+');
+  sum.dataset.name = 'Collections';
+  sum.prepend(kindIcon('coll'));
+  sum.append(el('small', '', ' · ' + collections.length));
+  add.title = 'Make a new collection';
+  add.setAttribute('aria-label', add.title);
+  add.onclick = (e) => { e.preventDefault(); e.stopPropagation(); askNewCollection(null); };
+  sum.append(add);
+  holdOpen(det, ':colls');
+  det.append(sum, kids);
+  const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
+  const goneRow = (c, it) => {
+    const row = el('div', 'file gone'), out = el('button', '', '×');
+    row.title = 'Removed from the hub; “removed folders…” in the settings puts it back';
+    out.title = 'Take out of this collection';
+    out.setAttribute('aria-label', out.title);
+    out.onclick = (e) => { e.stopPropagation(); takeOutOf(c.id, it.target); };
+    row.append(el('span', 'name', targetLabel(it.target)), el('small', '', 'removed'), out);
+    return row;
+  };
+  const drawColl = (c, into) => {
+    const d = el('details'), s = el('summary', '', c.name), k = el('div', 'kids'), n = c.items.length + (t.kids.get(c.id) || []).length;
+    s.prepend(kindIcon('coll'));
+    s.dataset.name = c.name;
+    s.dataset.coll = c.id;
+    s.append(el('small', '', ' · ' + n));
+    s.append(plusBtn(() => collPath(c.id)));
+    if (state.panes.some((p) => p.tabs.includes(collPath(c.id)))) s.classList.add('open');
+    if (activeDoc() === collPath(c.id)) s.classList.add('active');
+    holdOpen(d, ':coll:' + c.id);
+    d.append(s, k);
+    fillOnOpen(d, () => {
+      for (const kid of t.kids.get(c.id) || []) { const sec = el('div', 'sect up'); k.append(sec); drawColl(kid, sec); }
+      for (const it of c.items) {
+        const kind = targetKind(it.target), path = targetPath(it.target);
+        if (kind === 'folder' || (kind === 'file' && !docOf(path) && tally.has(path))) {
+          const node = nodeAt(path);
+          if (!node) { k.append(goneRow(c, it)); continue; }
+          const sec = el('div', 'sect up'), cut = path.lastIndexOf('/');
+          k.append(sec);
+          draw({ dirs: { [path.slice(cut + 1)]: node }, files: [] }, sec, path.slice(0, cut + 1));
+        } else if (kind === 'file') {
+          const doc = docOf(path);
+          k.append(doc ? fileRow(doc, undefined, counts) : goneRow(c, it));
+        } else if (kind === 'tag') {
+          const b = el('button', 'tag', it.target);
+          b.title = `Everything carrying ${it.target}`;
+          b.onclick = () => findTagged(it.target.slice(1));
+          k.append(b);
+        } else if (kind === 'collection') {
+          const r = collById(collIdOf(it.target));
+          if (!r) { k.append(goneRow(c, it)); continue; }
+          const row = el('div', 'file');
+          row.tabIndex = 0;
+          row.setAttribute('role', 'button');
+          row.dataset.path = collPath(r.id);
+          row.append(kindIcon('coll'), el('span', 'name', r.name), el('small', '', 'here as well'));
+          row.onclick = (e) => openDoc(collPath(r.id), { side: e.metaKey || e.ctrlKey || e.altKey });
+          k.append(row);
+        } else if (targetThere(it.target)) {
+          const row = el('div', 'file');
+          row.tabIndex = 0;
+          row.setAttribute('role', 'button');
+          row.dataset.path = path;
+          row.append(el('span', 'name', targetLabel(it.target)));
+          row.onclick = (e) => openRef(it.target, e.metaKey || e.ctrlKey || e.altKey);
+          k.append(row);
+        } else k.append(goneRow(c, it));
+      }
+    });
+    into.append(d);
+  };
+  for (const c of t.roots) { const sec = el('div', 'sect up'); kids.append(sec); drawColl(c, sec); }
+  section(' cat colls').append(det);
+}
+// The section of the list a folder at the top is in: the starter collection's, when the starter material is one; else
+// its own line's, or its kind's.
+// While the uploads are shown, the way to where you are goes through the kinds, as it did (the list stays as short): the
+// starter material's own line while it has one, else its folder's kind. (Through the collections once the uploads can be hidden.)
+function sectionKeysFor(top) {
+  const starter = (config.starter || []).map((x) => x.replace(/\/$/, '')).includes(top);
+  if (starter && !collById(STARTER_ID)) return [':starter'];
+  return top ? [':cat:' + catOf(top)] : [];
 }
 // A group's name is a tag on what is in it, and on what that holds: a document's tags are its highlights' and notes'
 // tags too, whenever they were made, before the document was put in the group or after. So are a folder's (everything
@@ -8155,7 +8535,11 @@ function paintHints() {
 pickName.addEventListener('input', paintHints);
 // Most recently made or added to, first. (A group from before this was kept has no time: those follow, the last made first.)
 const recentGroups = () => groups.map((g, i) => [g, i]).sort(([a, i], [b, j]) => (b.ts || 0) - (a.ts || 0) || j - i).map(([g]) => g);
-pickBar.append(pickCount, el('b', '', '#'), pickName, pickSave, pickStop, pickHints);
+const pickHash = el('b', '', '#'), pickInto = el('button', '', 'into a collection…');
+pickInto.type = 'button';
+pickInto.title = 'Put what is picked in a collection instead';
+pickInto.onclick = () => { if (!pick.items.length) return; chooseCollection(pick.items.map((it) => it.target), () => endPick()); };
+pickBar.append(pickCount, pickHash, pickName, pickSave, pickInto, pickStop, pickHints);
 treeEl.before(pickBar);
 const groupBtn = el('button', 'ic', '#');
 groupBtn.id = 'groupBtn';
@@ -8171,7 +8555,11 @@ function paintPick(b) {
 }
 function paintPicks() {
   paintFav();
-  pickCount.textContent = pick.items.length ? `${pick.items.length} picked · save as` : 'Press + on what belongs together · save as';
+  const n = pick.items.length;
+  pickCount.textContent = pick.into ? (n ? `${n} picked · into “${collName(pick.into)}”` : `Press + on what goes into “${collName(pick.into)}”`) : n ? `${n} picked · save as` : 'Press + on what belongs together · save as';
+  pickName.hidden = pickHints.hidden = pickHash.hidden = !!pick.into;
+  if (pick.into) pickSave.textContent = 'add to it';
+  pickInto.hidden = !!pick.into;
   for (const b of document.querySelectorAll('.pickBtn')) paintPick(b);
 }
 function togglePick(item) {
@@ -8181,9 +8569,10 @@ function togglePick(item) {
 }
 // The bar is where the list is, or in the search: brought into sight however the group was begun (the player's queue
 // begins one from its own page, with the list put away, or the search closed).
-function startPick(items = []) {
+function startPick(items = [], into = null) {
   pick.on = true;
   pick.items = [...items];
+  pick.into = into && collById(into) ? into : null;
   pickBar.hidden = false;
   if (seekOn()) { if (seekEl.hidden) seekNotices.append(pickBar); }   // over the page (see openSeek)
   else { if (!state.sideOpen) { setSideOpen(true); save(); } if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); }
@@ -8194,11 +8583,12 @@ function startPick(items = []) {
   paintRefs();
   paintPicks();
   watchItems();
-  if (items.length) pickName.focus();
+  if (items.length && !pick.into) pickName.focus();
 }
 function endPick() {
   pick.on = false;
   pick.items = [];
+  pick.into = null;
   pickBar.hidden = true;
   watchItems();
   document.body.classList.remove('picking');
@@ -8207,6 +8597,7 @@ function endPick() {
   for (const b of document.querySelectorAll('.pickBtn')) b.remove();
 }
 function savePick() {
+  if (pick.into) { const id = pick.into, n = putInCollection(id, pick.items.map((it) => it.target)); endPick(); if (!n) renderTree(); return; }
   const tag = pickName.value.replace(/^#+/, '').trim().replace(/\s+/g, '-');
   if (!tag) { pickName.focus(); return; }
   if (!pick.items.length) return;
@@ -8635,8 +9026,8 @@ async function openRef(target, side) {
 async function openFolder(folder, side) {
   if (docOf(frontOf(folder))) return openDoc(frontOf(folder), { side });
   if ((seekOn() || phone.matches) && pageOf(folder)) return openDoc(pageOf(folder), { side });
-  const parts = folder.split('/'), starter = (config.starter || []).map((s) => s.replace(/\/$/, '')).includes(parts[0]);
-  state.opened = [...new Set([...state.opened, starter ? ':starter' : ':cat:' + catOf(parts[0]), ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))])];
+  const parts = folder.split('/');
+  state.opened = [...new Set([...state.opened, ...sectionKeysFor(parts[0]), ...parts.map((_, i) => parts.slice(0, i + 1).join('/'))])];
   save();
   renderTree();
   const sum = [...treeEl.querySelectorAll('summary[data-folder]')].find((s) => s.dataset.folder === folder);
@@ -9485,12 +9876,13 @@ async function applyChanges() {
   const others = files.filter((f) => !f.endsWith('notes.json'));
   if (!others.length) return;
   if (others.some((f) => f === 'hub.json' || f === config.front || f === 'FRONTPAGE.md')) await loadConfig();
-  if (others.includes('hub.json')) groupsChanged();
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); }
   await loadDocs();
   if (editing) return;
   if (others.includes('hub.json')) return locksChanged();   // settings changed elsewhere, locks among them: redraw whatever they now hide or show
   for (let i = 0; i < state.panes.length; i++) {
-    if (!others.includes(state.panes[i].active)) continue;
+    // A document that changed is drawn again; so is a collection's page, whose members are whatever the list now holds.
+    if (!others.includes(state.panes[i].active) && !isCollPath(state.panes[i].active)) continue;
     renderTabs(i);
     await showDoc(i, null, true);
     if (i === state.active) renderOutline();
@@ -9542,6 +9934,7 @@ $('moved').onclick = () => { location.href = '/'; };
   outbox = store.get('outbox:' + config.root) || [];
   loadQueue();
   loadGroups();
+  loadCollections();
   pendingFiles = store.get('pending:' + config.root) || [];
   kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
   if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();

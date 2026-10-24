@@ -234,7 +234,8 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#tree .moreRow')].find((m) => m.title.endsWith(' docs')).click());
     check(t, (await shownLines(p)) > lines, '"Show N more" brings the rest back');
     // What a closed folder holds is drawn when it is opened (fillOnOpen), so the list costs what is open, not what is there.
-    check(t, await p.evaluate(() => !document.querySelector('#tree [data-path^="shelf/"], #tree [data-folder^="shelf"]')), 'a closed folder\'s contents are not drawn');
+    // (Its own line may be in sight, under its kind, since the starter material's folders are uploads under the kinds like any other; what is in it is not.)
+    check(t, await p.evaluate(() => !document.querySelector('#tree [data-path^="shelf/"], #tree [data-folder^="shelf/"]')), 'a closed folder\'s contents are not drawn');
     await p.evaluate(() => { for (const s of document.querySelectorAll('#tree .sect.cat > details:not(.leaf):not([open]) > summary')) s.click(); });
     await until(p, () => document.querySelector('#tree summary[data-folder="shelf"]'));
     await p.evaluate(() => document.querySelector('#tree summary[data-folder="shelf"]').click());
@@ -1464,6 +1465,58 @@ const checks = [
     await open(p, 'attack.html');
     await p.waitForTimeout(1500);
     check(t, (await p.evaluate(() => window.__ran)) === undefined, 'nor does an HTML page shown in the reader');
+  }],
+  ['collections', async (t) => {
+    // A workspace with no collections yet: the starter material becomes one, "cs-learning", made once and sent to the hub.
+    const p = await page(t);
+    await p.goto(base + '/');
+    await until(p, () => document.querySelector('#tree summary[data-coll="starter"]'));
+    let cfg = await api('/api/config');
+    check(t, cfg.collections?.[0]?.id === 'starter' && cfg.collections[0].items.some((i) => i.target === 'docs/'), 'the starter material is a collection of its own on the hub, made once, with its folders as references');
+    check(t, await p.evaluate(() => !document.querySelector('#tree summary[data-name="cs-learning"]:not([data-coll])') && [...document.querySelectorAll('#tree summary')].some((s) => s.textContent.startsWith('Collections'))), 'the list has a Collections section with it, and no starter line of its own any more');
+    // Collections made elsewhere (another device, through the hub) reach the page: a folder, a file, a tag, and one inside.
+    await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'discrete-math/' }, { target: 'linked-list.md' }, { target: '#review' }] }, { id: 'c2', name: 'Inside', parent: 'c1', ts: 1, items: [] }] });
+    await until(p, () => document.querySelector('#tree summary[data-coll="c1"]') && !document.querySelector('#tree summary[data-coll="starter"]'));
+    check(t, true, 'a change to the collections on the hub shows in the list without a reload');
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
+    await until(p, () => document.querySelector('.pane.active .item[data-path="linked-list.md"]'));
+    check(t, await p.evaluate(() => !!document.querySelector('.pane.active .thumb.unit.coll[data-path="collection:c2/"]') && !!document.querySelector('.pane.active .thumb.unit[data-path="discrete-math/"]') && [...document.querySelectorAll('.pane.active .item')].some((r) => r.dataset.path === 'linked-list.md') && !!document.querySelector('.pane.active .tag')), "its page: the collection inside it as a card, the folder as a card, the file in the listing, the tag as a mark");
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .item')].some((r) => r.dataset.path === 'discrete-math/lessons/4-relations.md')), 'the folder’s documents are listed with the file, as members');
+    // "put in a collection…" on a folder's page: the folder goes in as a reference, and the hub lists no more files than before.
+    const before = (await api('/api/docs')).length;
+    await open(p, 'trips/');
+    await until(p, () => [...document.querySelectorAll('.pane.active button')].some((b) => b.textContent === 'put in a collection…'));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active button')].find((b) => b.textContent === 'put in a collection…').click());
+    await until(p, () => !document.getElementById('gate').hidden && [...document.querySelectorAll('#gate .chooseColl button')].some((b) => b.textContent === 'Inside'));
+    await p.evaluate(() => [...document.querySelectorAll('#gate .chooseColl button')].find((b) => b.textContent === 'Inside').click());
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Inside');
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections?.find((c) => c.id === 'c2')?.items.some((it) => it.target === 'trips/'); i++) await p.waitForTimeout(100);
+    check(t, cfg.collections.find((c) => c.id === 'c2').items.some((it) => it.target === 'trips/'), 'the folder is in the collection on the hub');
+    check(t, (await api('/api/docs')).length === before, 'as a reference: the hub has no more files than before');
+    check(t, await p.evaluate(() => !!document.querySelector('.pane.active .thumb.unit[data-path="trips/"]') || [...document.querySelectorAll('.pane.active .thumb.unit')].some((x) => (x.dataset.path || x.dataset.folder || '').startsWith('trips'))), 'and on its page as a card');
+    // A new collection inside, from the page.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active button')].find((b) => b.textContent === 'new collection inside…').click());
+    await until(p, () => !document.getElementById('gate').hidden && document.querySelector('#gate input'));
+    await p.fill('#gate input', 'Fresh');
+    await p.press('#gate input', 'Enter');
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Fresh');
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections?.some((c) => c.name === 'Fresh'); i++) await p.waitForTimeout(100);
+    check(t, cfg.collections.find((c) => c.name === 'Fresh')?.parent === 'c2', 'a new collection made on its parent’s page is on the hub, inside it');
+    // A folder removed on the hub stays in its collection, said to be gone; put back, it is there again.
+    await fetch(base + '/api/upload?path=collfolder/x.md', { method: 'POST', body: '# X\n' });
+    await until(p, () => [...document.querySelectorAll('#tree summary, #tree .file')].length > 0);
+    cfg = await api('/api/config');
+    cfg.collections.find((c) => c.id === 'c1').items.push({ target: 'collfolder/' });
+    await api('/api/config', 'PUT', { collections: cfg.collections });
+    const gone = await api('/api/folder?path=collfolder', 'DELETE');
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelector('.pane.active .item.gone'));
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .item.gone span').textContent === 'collfolder'), 'an upload removed on the hub is still in the collection, named as gone');
+    await api('/api/folder/restore', 'POST', { undo: gone.undo });
+    await until(p, () => !document.querySelector('.pane.active .item.gone') && document.querySelector('.pane.active .item[data-path="collfolder/x.md"]'));
+    check(t, true, 'put back, it is in the collection as before');
+    await api('/api/config', 'PUT', { collections: [] });
   }],
 ];
 

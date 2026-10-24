@@ -16,6 +16,7 @@ npm run cert:new-authority                # replace the authority; every device 
 npm run build        npm test             # build the server; run its checks
 npm run test:browser                      # the reader in a browser: 29 checks on a hub of its own (needs the server built, and Chrome, Edge or Chromium)
 npm run test:anchors                      # the document engine's text anchors, as installed, against its cases; and that the reader keeps no copy
+npm run test:collections                  # the collections' helpers (hub/js/collections.js) on their own, in Node
 npm run engine                            # the document engine: installed, locked, and the releases its repository has
 npm run engine:update                     # move to the newest release in package.json's range; then commit package-lock.json
 ```
