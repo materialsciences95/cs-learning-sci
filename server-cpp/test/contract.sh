@@ -67,7 +67,7 @@ PYEOF
   printf 'No addresses in this one.\n' > "$1/b/plain.txt"
   printf '[{"mediaUrl":"https://i.example/thumb.jpg?x=1","postUrl":"https://site.example/search","linkUrl":"https://site.example/watch?v=1&t=2","title":"A <Saved> Video","isVideo":false,"directUrls":["https://cdn.example/videoplayback?itag=401&mime=video%%2Fmp4","https://cdn.example/videoplayback?itag=251&mime=audio%%2Fwebm"]},{"nested":{"mediaUrl":"https://i.example/pic.png","ytDlpUrls":[]}},{"directUrls":["https://c.example/loop.webm"]},{"mediaUrl":"https://t.example/small.webm","isVideo":true,"title":"Clip as thumbnail","linkUrl":"https://site.example/item","directUrls":["https://d.example/full.mp4"]},{"mediaUrl":"https://t.example/only.webm","isVideo":true},{"thumbnailUrl":"https://t.example/new.jpg","sourcePage":"https://site.example/found","mediaPage":"https://site.example/leads","title":"New names","directMedia":["https://d.example/new.mp4"]},{"ThumbnailURL":"https://t.example/case.jpg","directMedia":"https://d.example/one.mp4"},{"postUrl":"https://site.example/untitled"}]\n' > "$1/b/items.json"
   printf '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<TITLE>Bookmarks</TITLE>\n<DL><p>\n<DT><A HREF="https://v.example/a.mp4" ADD_DATE="1">A clip &amp; more</A>\n<DT><A HREF="https://site.example/page">A page</A>\n<DT><A HREF="http://plain.example/">Not kept</A>\n</DL>\n' > "$1/b/marks.html"
-  printf '{\n  "title": "From hub.json",\n  "side": ["references.md"],\n  "ignore": ["CLAUDE.md"],\n  "scripts": ["b/app.html", "page.html"]\n}\n' > "$1/hub.json"
+  printf '{\n  "title": "From hub.json",\n  "side": ["references.md"],\n  "ignore": ["CLAUDE.md"],\n  "scripts": ["b/app.html", "page.html"],\n  "groups": [{"tag": "old", "ts": 1, "items": [{"label": "Old", "target": "a/1-doc.md"}]}]\n}\n' > "$1/hub.json"
   echo '[]' > "$1/notes/notes.json"
   printf '0123456789abcdefghij' > "$1/b/clip.mp4"
   printf 'not really a png' > "$1/b/pic.png"
@@ -277,6 +277,9 @@ run() { # run <port> <root> <log>: the request script
   req "rename title"          body -X PUT "${J[@]}" -d '{"title":"  Renamed   Title "}' "$B/api/config"
   req "front after rename"    body "$B/api/doc?path=FRONTPAGE.md"
   req "set highlights"        body -X PUT "${J[@]}" -d '{"highlights":[{"id":"a","name":" Alpha ","color":"#AABBCC"},{"id":"b","name":"","color":"#112233"},{"id":"c","name":"bad colour","color":"red"},{"name":"no id","color":"#000000"}]}' "$B/api/config"
+  # Tags: cleaned and bounded; sent as "tags", or as "groups" by a page from before 24 October 2026; the file then has "tags" only.
+  req "set tags"              body -X PUT "${J[@]}" -d '{"tags":[{"tag":"t1","ts":5,"items":[{"label":"One","target":"a/1-doc.md"},{"target":"b/"},{"label":"no target"}]},{"tag":"","items":[]},{"tag":"bad\u0007","items":[]},{"tag":"noitems"}]}' "$B/api/config"
+  req "set tags, old name"    body -X PUT "${J[@]}" -d '{"groups":[{"tag":"older","items":[{"label":"L","target":"a/2-doc.md"}]}]}' "$B/api/config"
   req "edit front"            body -X PUT "${J[@]}" -d '{"markdown":"# Edited\n\nNew text."}' "$B/api/front"
   req "front after edit"      body "$B/api/doc?path=FRONTPAGE.md"
   req "folder front page"     body -X PUT "${J[@]}" -d '{"folder":"a","markdown":"# Folder A\n\nAbout this folder."}' "$B/api/front"

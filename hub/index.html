@@ -218,7 +218,7 @@
   #settings[hidden] { display: none; }
   #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: #c0392b; font-size: 12.5px; }
   #netBrief[hidden], #settings:not([hidden]) ~ #netBrief { display: none; }
-  /* Make a group, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
+  /* Make a tag, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
   #treeTools { flex: none; align-self: center; display: flex; align-items: center; gap: 2px; margin-left: auto; }
   #treeTools .ic { visibility: visible; width: 22px; height: 22px; padding: 3px; color: var(--muted); }
   #treeTools .ic:hover { color: var(--accent); }
@@ -882,14 +882,14 @@
   body.reffing #toc a button.refBtn, body.picking #toc a button.pickBtn { float: right; }
   body.picking button.pickBtn { font: 700 13px/1 var(--head); }
   body.picking button.pickBtn[aria-pressed="true"] { background: var(--accent); color: var(--paper); }
-  /* focus groups: the bar while one is being made, and the groups at the top of the file list */
+  /* tags (the code says groups): the bar while one is being made, and the tags at the top of the file list */
   #pickBar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 8px 8px 0; font-size: 12px; color: var(--muted); }
   #pickBar[hidden] { display: none; }
   /* the latest searches, over the main front page's title */
   .searches { margin: 0 0 10px; font-family: var(--head); font-size: 14px; }
   .searches summary { cursor: pointer; color: var(--muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
   .searches .item button { flex: none; border: 0; padding: 0 6px; color: var(--muted); }
-  /* the groups on the main front page */
+  /* the tags on the main front page */
   .tags.searches { margin: 0 0 10px; }
   .tags .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px; }
   .tags .chips button { padding: 3px 10px; font-size: 14px; }
@@ -901,7 +901,7 @@
   #groupBtn { font: 700 14px/1 var(--head); }
   #groupBtn[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
   #tree .sect.group { border-top: 0; margin-top: 2px; padding-top: 0; }
-  /* a group's mark: #name and how many are in it; in the list they run on, wrapping, and one that is pressed lists what is in it under them */
+  /* a tag's mark: #name and how many are under it; in the list they run on, wrapping, and one that is pressed lists what is in it under them */
   .tags { display: flex; flex-wrap: wrap; gap: 4px 5px; }
   .tags[hidden] { display: none; }
   .tag { flex: none; max-width: 100%; padding: 1px 8px; border: 1px solid var(--rule); border-radius: 11px; background: none; color: var(--accent); font: 12px/1.5 var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1125,7 +1125,7 @@
   /* Saves the note, over the box's top right corner. Where there is a keyboard, Enter does it; a phone's keyboard
      cannot be counted on to send Enter as a key, so there (and on any touch screen) this is shown. */
   #send { display: none; flex: none; padding: 6px 12px; border-color: var(--accent); color: var(--accent); font: 600 13px var(--head); }
-  /* puts what is open in the group #fav, and takes it out: dark while it is in */
+  /* puts what is open under the tag #fav, and takes it out: dark while it is under it */
   #favBtn { flex: none; padding: 3px 9px; color: var(--muted); font: 600 12px var(--head); }
   #favBtn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   #favBtn:disabled { opacity: .45; }

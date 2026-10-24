@@ -472,6 +472,12 @@ static string default_title;
 // "front" (the landing page, if there is one) and "root".
 static cJSON *read_config() {
   cJSON *cfg = read_settings_file();
+  // A file from before 24 October 2026 has the tags under "groups": read as they are, and answered under both names
+  // until the file is next written (then only "tags" is in it).
+  if (!cJSON_GetObjectItemCaseSensitive(cfg, "tags")) {
+    const cJSON *old = cJSON_GetObjectItemCaseSensitive(cfg, "groups");
+    if (cJSON_IsArray(old)) cJSON_AddItemToObject(cfg, "tags", cJSON_Duplicate(old, true));
+  }
   if (!has_str(cfg, "title")) set_str(cfg, "title", default_title.empty() ? basename_of(ROOT) : default_title);
   if (!cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(cfg, "side"))) { cJSON_DeleteItemFromObjectCaseSensitive(cfg, "side"); cJSON_AddItemToObject(cfg, "side", cJSON_CreateArray()); }
   if (!cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(cfg, "ignore"))) {
@@ -2792,11 +2798,13 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "code");
       cJSON_AddItemToObject(file.p, "code", clean);
     }
-    // The groups ("#name"), kept here so that every device has the same ones: each a name, when it was last added to,
+    // The tags ("#name"), kept here so that every device has the same ones: each a name, when it was last added to,
     // and its items, each what it is called and the address of what it is (a file, a heading, a note, a folder). Text
-    // only, with no control characters: names up to 60 bytes, labels 200, addresses 1000; up to 200 groups of up to
-    // 2000 items. The whole list is replaced.
-    const cJSON *groups = cJSON_GetObjectItemCaseSensitive(body.p, "groups");
+    // only, with no control characters: names up to 60 bytes, labels 200, addresses 1000; up to 200 tags of up to
+    // 2000 items. The whole list is replaced. They were "groups" until 24 October 2026: a page from before sends that
+    // name and is read the same; the file is written under the new name from then on, and the old one taken out of it.
+    const cJSON *groups = cJSON_GetObjectItemCaseSensitive(body.p, "tags");
+    if (!cJSON_IsArray(groups)) groups = cJSON_GetObjectItemCaseSensitive(body.p, "groups");
     if (cJSON_IsArray(groups)) {
       auto shown = [](const cJSON *v, size_t most) {
         if (!cJSON_IsString(v) || !v->valuestring) return false;
@@ -2828,7 +2836,8 @@ static http::Response answer(http::Request &req) {
         kept++;
       }
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "groups");
-      cJSON_AddItemToObject(file.p, "groups", clean);
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "tags");
+      cJSON_AddItemToObject(file.p, "tags", clean);
     }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();

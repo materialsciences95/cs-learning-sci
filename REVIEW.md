@@ -1,5 +1,7 @@
 # Architecture, security and design review
 
+**24 October 2026, tags, not groups: what a paired device may store.** The list `hub.json` kept as `groups` is kept as `tags`, cleaned and bounded exactly as before (`API.md`, "Settings"); `PUT /api/config` takes either name (a page from before sends the old one), writes the new and drops the old from the file; `GET` answers an unwritten old file under both. Nothing else served changes, and who may connect does not.
+
 **24 October 2026, the engine at 0.7.1: what is served changed.** The engine's files are now served under `/vendor/marginalia/0.7.1/` from the installed package's manifest, by the same rules as before (`engine.hpp`; `make test`'s engine-files check); the flyout gains a check button on touch screens. Nothing else served changes, and who may connect does not.
 
 **24 October 2026, the reader on a phone, assessed (branch `claude/in-app-folder-organization-qtskhp`).** Ten findings on reading and annotating at phone widths, 64 to 73 below ("The reader on a phone, for reading and annotating"), measured in headless Chromium; nothing changed in the code, what is served or who may connect. The fixes are planned in `TODO.md`.

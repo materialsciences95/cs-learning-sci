@@ -264,15 +264,15 @@ const checks = [
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
     const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .sub')].map((e) => e.textContent));
     check(t, now.includes('Where you were') && now.includes('Lately'), `"/" opens it on where you were and what was opened lately (${now.join(', ')})`);
-    // The groups, as the file list has them: pressing one lists what is in it, and that opens from there.
-    await p.evaluate(() => fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groups: [{ tag: 'review', ts: 1, items: [{ label: 'Relations', target: 'discrete-math/lessons/4-relations.md' }] }] }) }));
+    // The tags, as the file list has them: pressing one lists what is in it, and that opens from there.
+    await p.evaluate(() => fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: [{ tag: 'review', ts: 1, items: [{ label: 'Relations', target: 'discrete-math/lessons/4-relations.md' }] }] }) }));
     await p.reload();
     await started(p);
     await p.keyboard.press('/');
     await until(p, () => document.querySelector('#seekNow .sect.group .tag'));
     await p.click('#seekNow .sect.group .tag');
     await until(p, () => document.querySelector('#seekNow .sect.group .kids .file'));
-    check(t, await p.evaluate(() => document.querySelector('#seekNow .sect.group .kids .file .name').textContent === 'Relations'), 'its groups are listed, and pressing one lists what is in it');
+    check(t, await p.evaluate(() => document.querySelector('#seekNow .sect.group .kids .file .name').textContent === 'Relations'), 'its tags are listed, and pressing one lists what is under it');
     // The gear switches the search to its settings, what is found put away; Escape, or using the search, switches back.
     const showing = () => p.evaluate(() => ({ settings: !document.getElementById('settings').hidden, found: getComputedStyle(document.getElementById('seekNow')).display !== 'none', open: !document.getElementById('seek').hidden }));
     await p.click('#seekGear');
@@ -1290,7 +1290,7 @@ const checks = [
     await m.evaluate(() => [...document.querySelectorAll('#refMenu button')].find((b) => /document/i.test(b.textContent)).click());
     await m.keyboard.type('Trip notes');
     check(t, await m.evaluate(() => document.body.classList.contains('m-side') && document.activeElement?.id === 'find') && !!(await until(m, () => document.querySelector('#found .hit .refBtn')).catch(() => null)), 'with the file list on a phone, "//" for a document brings out the drawer, its find box ready and what is found linkable');
-    // The search, a computer: making a group, the bar to name it stays while things on the page are picked.
+    // The search, a computer: making a tag, the bar to name it stays while things on the page are picked.
     const s = await searching();
     await open(s, 'trips/pictures/');
     await until(s, () => document.querySelector('.thumb[data-path]'));
@@ -1299,7 +1299,7 @@ const checks = [
     await s.mouse.click(600, 500);
     await until(s, () => document.querySelector('.thumb[data-path] .pickBtn'));
     await s.click('.thumb[data-path] .pickBtn');
-    check(t, await shown(s, '#pickBar') && /1 picked/.test(await s.evaluate(() => document.querySelector('#pickBar span').textContent)), 'with the search, the bar to name a group stays over the page while things on it are picked');
+    check(t, await shown(s, '#pickBar') && /1 picked/.test(await s.evaluate(() => document.querySelector('#pickBar span').textContent)), 'with the search, the bar to name a tag stays over the page while things on it are picked');
     await s.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'cancel').click());
     // Files dragged over the reader open the search, which takes them (the sidebar would, with the list).
     const took = await s.evaluate(() => {
@@ -1322,13 +1322,13 @@ const checks = [
     await s.evaluate(() => [...document.querySelectorAll('#notes .note a')].find((a) => a.textContent === 'the trip').click());
     await until(s, () => document.querySelector('.pane.active .tab.active')?.title === 'trips/pictures/').catch(() => {});
     check(t, (await s.evaluate(() => document.querySelector('.pane.active .tab.active')?.title)) === 'trips/pictures/', 'with the search, a note\'s link to a folder opens the folder\'s page');
-    // The player's queue, "save as a group…", with the search closed: the bar to name it comes out over the page.
+    // The player's queue, "save as a tag…", with the search closed: the bar to name it comes out over the page.
     await open(s, 'media/quiet.wav');
     await until(s, () => [...document.querySelectorAll('.pane button')].some((b) => (b.title || '').startsWith('Queue every track')));
     await s.evaluate(() => [...document.querySelectorAll('.pane button')].find((b) => (b.title || '').startsWith('Queue every track')).click());
-    await until(s, () => [...document.querySelectorAll('.pane .player .qlink')].some((b) => b.textContent.startsWith('save as a group')));
-    await s.evaluate(() => [...document.querySelectorAll('.pane .player .qlink')].find((b) => b.textContent.startsWith('save as a group')).click());
-    check(t, await shown(s, '#pickBar') && await s.evaluate(() => !!document.activeElement?.closest('#pickBar')), 'with the search closed, the queue\'s "save as a group…" brings out the bar to name it');
+    await until(s, () => [...document.querySelectorAll('.pane .player .qlink')].some((b) => b.textContent.startsWith('save as a tag')));
+    await s.evaluate(() => [...document.querySelectorAll('.pane .player .qlink')].find((b) => b.textContent.startsWith('save as a tag')).click());
+    check(t, await shown(s, '#pickBar') && await s.evaluate(() => !!document.activeElement?.closest('#pickBar')), 'with the search closed, the queue\'s "save as a tag…" brings out the bar to name it');
     await s.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'cancel').click());
     // A phone's lightbox: with no list, its button for it is the search.
     const q = await searching(PHONE);

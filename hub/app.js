@@ -3014,8 +3014,8 @@ function drawFound() {
   // "#name" with no group of that name: the groups there are, as marks to press.
   if (findTag && !findTag.tags.size) {
     const near = recentGroups().filter((g) => g.tag.toLowerCase().includes(findTag.name)), list = near.length ? near : recentGroups();
-    foundEl.append(el('div', 'sub', !groups.length ? 'No groups yet. Press # beside Files to make one, or #fav over the note box.'
-      : findTag.name ? `No group is called #${findTag.name}. ${near.length ? 'Groups with that in their name:' : 'The groups there are:'}` : 'Find what carries a tag: a group, and everything on what is in it.'));
+    foundEl.append(el('div', 'sub', !groups.length ? 'No tags yet. Press # beside Files to make one, or #fav over the note box.'
+      : findTag.name ? `No tag is called #${findTag.name}. ${near.length ? 'Tags with that in their name:' : 'The tags there are:'}` : 'Find what carries a tag: what was put under it, and everything on that.'));
     const chips = el('div', 'tags');
     for (const g of list.slice(0, 12)) { const b = el('button', 'tag', '#' + g.tag); b.onclick = () => findTagged(g.tag); chips.append(b); }
     if (groups.length) foundEl.append(chips);
@@ -3857,7 +3857,7 @@ function drawNow() {
   }
   // Every group, as the file list has them: marks side by side on as many lines as they need; pressing one lists what
   // is in it under the marks (each to open, or take out), with what carries its tag and what can be played.
-  drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(el('div', 'sub', 'Groups'), box); return box; }, drawNow);
+  drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(el('div', 'sub', 'Tags'), box); return box; }, drawNow);
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
 }
 // Using the search while its settings are showing (pressing into its box, typing in it) switches back to what is found.
@@ -5077,7 +5077,7 @@ function renderPlayers() {
     if (queue.length) {
       const clear = el('button', 'qlink', 'clear the queue');
       clear.onclick = () => { queue = []; saveQueue(); renderPlayers(); };
-      const keep = el('button', 'qlink', 'save as a group…');
+      const keep = el('button', 'qlink', 'save as a tag…');
       keep.onclick = () => startPick(queue.filter((p) => !gateOf(p)).map((p) => ({ label: p.split('/').pop(), target: encPath(p) })));
       box.append(clear, keep);
     }
@@ -8012,9 +8012,11 @@ const pick = { on: false, items: [] };
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
 const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); };
-// The groups are the workspace's, kept on the hub (hub.json's "groups"), so every device has the same ones; this device
-// keeps a copy, for when the hub is out of reach. A change made then is sent once it answers ("groupsDue"). The first
-// time a device meets the groups on the hub, what it had of its own is added to them, not lost ("groupsHub").
+// The tags (called groups in this code and in this device's store; "tags" in the reader and on the hub since 24 October
+// 2026, "groups" in hub.json before: the server reads either and writes the new name) are the workspace's, kept on the
+// hub so every device has the same ones; this device keeps a copy, for when the hub is out of reach. A change made then
+// is sent once it answers ("groupsDue"). The first time a device meets the tags on the hub, what it had of its own is
+// added to them, not lost ("groupsHub").
 const validGroups = (g) => (Array.isArray(g) ? g.filter((x) => x && typeof x.tag === 'string' && Array.isArray(x.items)) : null);
 function mergeGroups(a, b) {
   const out = a.map((g) => ({ ...g, items: [...g.items] }));
@@ -8030,16 +8032,16 @@ async function sendGroups() {
   const root = config.root;
   store.set('groupsDue:' + root, true);
   try {
-    const c = await api('/api/config', 'PUT', { groups });
+    const c = await api('/api/config', 'PUT', { tags: groups });
     if (root !== config.root) return;
     config = ours(c);
     store.set(configSlot(), config);
     store.set('groupsDue:' + root, false);
-    if (Array.isArray(c.groups)) store.set('groupsHub:' + root, true);   // a server from before groups were kept there says nothing of them
+    if (Array.isArray(c.tags) || Array.isArray(c.groups)) store.set('groupsHub:' + root, true);   // a server from before tags were kept there says nothing of them
   } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
 }
 function loadGroups() {
-  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = validGroups(config.groups);
+  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = validGroups(config.tags ?? config.groups);
   if (mine && store.get('groupsDue:' + root)) { groups = mine; sendGroups(); }   // changed here while the hub was out of reach
   else if (mine?.length && !store.get('groupsHub:' + root)) { groups = mergeGroups(theirs || [], mine); sendGroups(); }   // kept here before the hub kept them
   else groups = theirs || mine || [];
@@ -8049,7 +8051,7 @@ function loadGroups() {
 // The settings were read again because hub.json changed (on another device, perhaps): its groups, if they differ.
 function groupsChanged() {
   if (store.get('groupsDue:' + config.root)) return;   // this device's own change is still to be sent, and goes first
-  const theirs = validGroups(config.groups);
+  const theirs = validGroups(config.tags ?? config.groups);
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(groups)) return;
   groups = theirs;
   store.set('groups:' + config.root, groups);
@@ -8126,7 +8128,7 @@ const pickBar = el('div'), pickCount = el('span'), pickName = el('input'), pickS
 pickBar.id = 'pickBar';
 pickBar.hidden = true;
 pickName.placeholder = 'name';
-pickName.setAttribute('aria-label', 'Name of the group');
+pickName.setAttribute('aria-label', 'Name of the tag');
 pickName.maxLength = 40;
 // The groups there are already are offered under the name, as marks to press: five, the most recently made or added
 // to first; once something is typed, the five whose names have it in them (those that begin with it first). Pressing
@@ -8142,7 +8144,7 @@ function paintHints() {
     b.type = 'button';
     b.append(el('small', '', ' ' + g.items.length));
     b.setAttribute('aria-pressed', same);
-    b.title = same ? 'What is picked joins this group' : 'Add to this group: writes its name';
+    b.title = same ? 'What is picked goes under this tag' : 'Put under this tag: writes its name';
     b.onclick = () => { pickName.value = g.tag; paintHints(); pickName.focus(); };
     return b;
   }));
@@ -8157,14 +8159,14 @@ pickBar.append(pickCount, el('b', '', '#'), pickName, pickSave, pickStop, pickHi
 treeEl.before(pickBar);
 const groupBtn = el('button', 'ic', '#');
 groupBtn.id = 'groupBtn';
-groupBtn.title = 'Make a focus group: pick items, then name it';
+groupBtn.title = 'Make a tag: pick items, then name it';
 groupBtn.setAttribute('aria-label', groupBtn.title);
 $('addBtn').before(groupBtn);
 function paintPick(b) {
   const inIt = pick.items.some((x) => x.target === b.dataset.target);
   b.textContent = inIt ? '✓' : '+';
   b.setAttribute('aria-pressed', inIt);
-  b.title = inIt ? 'In the group being made. Press to take it out.' : 'Add to the group being made';
+  b.title = inIt ? 'Under the tag being made. Press to take it out.' : 'Put under the tag being made';
   b.setAttribute('aria-label', b.title);
 }
 function paintPicks() {
@@ -8256,7 +8258,7 @@ pickName.addEventListener('keydown', (e) => { if (e.key === 'Enter') savePick();
 // until pressed, like them. Pressing a group lists what is in it, there.
 function appendTags(article) {
   if (!groups.length) return;
-  const box = el('details', 'tags searches'), sum = el('summary', '', 'Groups'), chips = el('div', 'chips'), listing = el('div', 'listing');
+  const box = el('details', 'tags searches'), sum = el('summary', '', 'Tags'), chips = el('div', 'chips'), listing = el('div', 'listing');
   sum.append(el('small', '', ' · ' + groups.length));
   let open = null;
   const draw = () => {
@@ -8301,7 +8303,7 @@ function drawGroups(section, redraw = renderTree) {
     const on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
     mark.append(el('small', '', ' ' + g.items.length));
     mark.setAttribute('aria-expanded', on);
-    mark.title = on ? 'Put the list of what is in this group away' : `List the ${g.items.length} in this group`;
+    mark.title = on ? 'Put the list of what is under this tag away' : `List the ${g.items.length} under this tag`;
     mark.onclick = () => { state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
     bar.append(mark);
     if (!on) continue;
@@ -8315,7 +8317,7 @@ function drawGroups(section, redraw = renderTree) {
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.title = shownLabel(item);
-      out.title = 'Take out of this group';
+      out.title = 'Take out from under this tag';
       out.setAttribute('aria-label', out.title);
       out.onclick = (e) => { e.stopPropagation(); g.items = g.items.filter((x) => x !== item); if (!g.items.length) groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
       row.append(el('span', 'name', shownLabel(item)), rightBtn(() => openRef(item.target, true)), out);
@@ -8329,7 +8331,7 @@ function drawGroups(section, redraw = renderTree) {
     const carry = taggedNotes(new Set([g.tag.toLowerCase()])).length;
     if (carry) {
       const find = el('button', 'qlink', `${carry} ${carry === 1 ? 'highlight or note carries' : 'highlights and notes carry'} #${g.tag}`);
-      find.title = 'Find them: every highlight and note on what is in this group, and those put in it';
+      find.title = 'Find them: every highlight and note on what is under this tag, and those put under it themselves';
       find.onclick = () => findTagged(g.tag);
       foot.append(find);
     }
@@ -8338,8 +8340,8 @@ function drawGroups(section, redraw = renderTree) {
       play.onclick = () => { queue = [...queue, ...plays.filter((p) => !queue.includes(p))]; saveQueue(); renderPlayers(); };
       foot.append(play);
     }
-    const drop = el('button', 'qlink', 'delete group');
-    drop.onclick = () => { if (drop.textContent === 'delete group') return (drop.textContent = 'really delete?'); groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
+    const drop = el('button', 'qlink', 'delete tag');
+    drop.onclick = () => { if (drop.textContent === 'delete tag') return (drop.textContent = 'really delete?'); groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
     foot.append(drop);
     kids.append(foot);
     box.append(kids);
