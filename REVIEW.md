@@ -1,5 +1,7 @@
 # Architecture, security and design review
 
+**24 October 2026, collections: what a paired device may store.** `hub.json` keeps one more bounded list, `collections` (`API.md`, "Settings"): ids, names, parents and item addresses as text without control characters, 500 collections and 20,000 items at most, the parents checked into a tree, the whole list replaced on each `PUT /api/config` as the tags are. The server reads nothing in it; nothing served changes, and who may connect does not.
+
 **24 October 2026, tags, not groups: what a paired device may store.** The list `hub.json` kept as `groups` is kept as `tags`, cleaned and bounded exactly as before (`API.md`, "Settings"); `PUT /api/config` takes either name (a page from before sends the old one), writes the new and drops the old from the file; `GET` answers an unwritten old file under both. Nothing else served changes, and who may connect does not.
 
 **24 October 2026, the engine at 0.7.1: what is served changed.** The engine's files are now served under `/vendor/marginalia/0.7.1/` from the installed package's manifest, by the same rules as before (`engine.hpp`; `make test`'s engine-files check); the flyout gains a check button on touch screens. Nothing else served changes, and who may connect does not.

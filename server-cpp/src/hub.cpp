@@ -2839,6 +2839,65 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "tags");
       cJSON_AddItemToObject(file.p, "tags", clean);
     }
+    // The collections (24 October 2026; TODO.md, "Collections over the uploads"): folders of the user's own, kept here so
+    // every device has the same ones. Each an id (1 to 40 letters, digits, _ or -), a name (text without control
+    // characters, up to 100 bytes), the id of the collection it is in or none, when it was last added to, and its
+    // items, each the address of what it is (a file, a folder ending in "/", "#tag", "collection:<id>"; up to 1000
+    // bytes) and when it was put there. Up to 500 collections and 20,000 items in all. An id seen twice keeps the
+    // first; a parent that names no collection, the collection itself, or one that leads back to it (a loop) becomes
+    // none. The whole list is replaced; the server reads nothing in it beyond this.
+    const cJSON *colls = cJSON_GetObjectItemCaseSensitive(body.p, "collections");
+    if (cJSON_IsArray(colls)) {
+      auto plain = [](const cJSON *v, size_t most) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= most && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
+      };
+      auto is_id = [](const cJSON *v) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
+      };
+      cJSON *clean = cJSON_CreateArray();
+      std::map<string, string> parent_of;   // id -> parent id (only parents that are ids; checked below)
+      int kept = 0, all_items = 0;
+      const cJSON *c;
+      cJSON_ArrayForEach(c, colls) {
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(c, "id"), *name = cJSON_GetObjectItemCaseSensitive(c, "name"), *parent = cJSON_GetObjectItemCaseSensitive(c, "parent");
+        const cJSON *ts = cJSON_GetObjectItemCaseSensitive(c, "ts"), *items = cJSON_GetObjectItemCaseSensitive(c, "items");
+        if (kept >= 500 || !is_id(id) || !plain(name, 100) || parent_of.count(id->valuestring)) continue;
+        cJSON *o = cJSON_CreateObject(), *list = cJSON_CreateArray();
+        cJSON_AddStringToObject(o, "id", id->valuestring);
+        cJSON_AddStringToObject(o, "name", name->valuestring);
+        if (is_id(parent)) cJSON_AddStringToObject(o, "parent", parent->valuestring);
+        if (cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
+        const cJSON *it;
+        if (cJSON_IsArray(items)) cJSON_ArrayForEach(it, items) {
+          const cJSON *target = cJSON_GetObjectItemCaseSensitive(it, "target"), *its = cJSON_GetObjectItemCaseSensitive(it, "ts");
+          if (all_items >= 20000 || !plain(target, 1000)) continue;
+          cJSON *x = cJSON_CreateObject();
+          cJSON_AddStringToObject(x, "target", target->valuestring);
+          if (cJSON_IsNumber(its) && its->valuedouble >= 0) cJSON_AddNumberToObject(x, "ts", its->valuedouble);
+          cJSON_AddItemToArray(list, x);
+          all_items++;
+        }
+        cJSON_AddItemToObject(o, "items", list);
+        cJSON_AddItemToArray(clean, o);
+        parent_of[id->valuestring] = is_id(parent) ? parent->valuestring : "";
+        kept++;
+      }
+      // A parent must be a kept collection other than itself, and following parents up must not come back: otherwise none.
+      cJSON *o;
+      cJSON_ArrayForEach(o, clean) {
+        const string id = str_of(o, "id");
+        const string par = parent_of[id];
+        bool ok = !par.empty() && par != id && parent_of.count(par) > 0;
+        for (string at = par; ok && !at.empty(); at = parent_of[at]) if (at == id) ok = false;
+        if (!ok) { cJSON_DeleteItemFromObjectCaseSensitive(o, "parent"); parent_of[id] = ""; }
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "collections");
+      cJSON_AddItemToObject(file.p, "collections", clean);
+    }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
     Json cfg(read_config());
