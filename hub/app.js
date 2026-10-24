@@ -7003,7 +7003,8 @@ function inboxBody(article, pane, folder) {
 // A folder's page as a table (the "table" beside "gallery" or "list" over what it shows): a line for each file or book,
 // with the sign of its kind, a small picture of it where it has one (a picture, a video's first frame, a PDF's first
 // page, a book's cover: fetched as the line comes into sight, as the gallery's cards are), its name (and the folder it is in, below the one shown), its kind, its size, when it last
-// changed, and a button that downloads it. The headings sort it (pressed again, the other way), remembered for every
+// changed, and at its end the button that keeps it on this device (as on a gallery's card: a copy to open without the
+// server; pressed again, the copy goes; a book, the whole book) and one that downloads it. The headings sort it (pressed again, the other way), remembered for every
 // folder. Sizes are the server's (/api/files, once for the folder until the list of documents changes); "—" where the
 // server cannot say (a file waiting to be sent, another hub, offline, a folder served where it is). Pressing a line
 // opens the file, as in the list; a sound file plays.
@@ -7018,7 +7019,8 @@ function sizesIn(folder) {
   while (folderSizes.size > 8) folderSizes.delete(folderSizes.keys().next().value);   // the last few folders looked at
   return got;
 }
-const DOWNLOAD_ICON = '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>';
+// Out of the reader, to keep elsewhere: an arrow leaving its box (the keep button's arrow goes down into the device).
+const DOWNLOAD_ICON = '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>';
 function fileTable(listing, files, folder, pane, whereOf) {
   const sort = state.tableSort || { by: 'name', desc: false };
   const fileOf = (d) => d.book || d.path;
@@ -7038,7 +7040,7 @@ function fileTable(listing, files, folder, pane, whereOf) {
       if (sort.by === by) { th.setAttribute('aria-sort', sort.desc ? 'descending' : 'ascending'); b.append(sort.desc ? ' ▾' : ' ▴'); }
       b.onclick = () => { state.tableSort = { by, desc: sort.by === by ? !sort.desc : by === 'size' || by === 'changed' }; save(); fileTable(listing, files, folder, pane, whereOf); };
       th.append(b);
-    } else th.append(el('span', 'vh', { sign: 'Kind of file', pic: 'Picture', dl: 'Download' }[cls]));
+    } else th.append(el('span', 'vh', { sign: 'Kind of file', pic: 'Picture', dl: 'Keep on this device, or download' }[cls]));
     hr.append(th);
   });
   head.append(hr);
@@ -7066,10 +7068,12 @@ function fileTable(listing, files, folder, pane, whereOf) {
       if (t) when.title = new Date(t * 1000).toLocaleString();
       if (isPending(file)) dl.append(el('small', '', 'not sent yet'));
       else {
+        if (d.book && d.pages.length) dl.append(bookKeep(d));
+        else if (!d.book && canKeep(file) && !gateOf(file)) dl.append(keepBtn(file));
         const a = el('a', 'ic dlB'), given = givenName(file);
         a.href = rawUrl(file);
         a.download = given;
-        a.title = 'Download ' + given + (n != null ? ' (' + fileSize(n) + ')' : '');
+        a.title = 'Download ' + given + (n != null ? ' (' + fileSize(n) + ')' : '') + ': save the file itself, out of the reader';
         a.setAttribute('aria-label', a.title);
         a.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DOWNLOAD_ICON}</svg>`;
         a.onclick = (e) => { e.stopPropagation(); openOut(a.href, given, e); };
@@ -7084,6 +7088,12 @@ function fileTable(listing, files, folder, pane, whereOf) {
   };
   fill(new Map());
   sizesIn(folder).then((sizes) => { if (table.isConnected && sizes.size) fill(sizes); });
+}
+// A book's keep button in a line of the table: the whole book (tabKeepBtn), drawn again once it has been pressed.
+function bookKeep(d) {
+  const b = tabKeepBtn(d.pages[0].path), press = b.onclick;
+  b.onclick = async (e) => { await press(e); if (b.isConnected) b.replaceWith(bookKeep(d)); };
+  return b;
 }
 // A line's small picture: a picture itself (lazily), a video's first frame (videoThumb), a PDF's first page or a book's
 // cover (coverUrl: drawn once, small, for this visit, when the line comes into sight). Empty for anything else.

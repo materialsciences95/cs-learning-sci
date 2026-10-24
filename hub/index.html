@@ -787,13 +787,14 @@
   table.files td.name small { display: block; color: var(--muted); font-size: 12px; }
   table.files .kind, table.files .size, table.files .when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
   .md table.files .size { text-align: right; }
-  table.files .dl { width: 30px; text-align: right; white-space: nowrap; }
+  table.files .dl { width: 64px; text-align: right; white-space: nowrap; }
+  table.files .dl .keepB { width: 28px; height: 28px; padding: 4px; margin-right: 2px; vertical-align: middle; }
   table.files .dl small { color: var(--muted); font-size: 12px; }
-  table.files .dlB { display: inline-flex; width: 28px; height: 28px; padding: 4px; border-radius: 6px; color: var(--accent); }
+  table.files .dlB { display: inline-flex; vertical-align: middle; width: 28px; height: 28px; padding: 4px; border-radius: 6px; color: var(--accent); }
   table.files .dlB:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
   table.files .dlB svg { width: 20px; height: 20px; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB { width: 36px; height: 36px; padding: 8px; } }
+  @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB, table.files .dl .keepB { width: 36px; height: 36px; padding: 8px; } }
   article:has(.cardSize:not(.auto)) .cardSize.auto { display: none; }   /* the page shows a slider of its own just now */
   .library .cardSize { margin: 0 0 6px; }
   .thumb img, .thumb video, .thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }

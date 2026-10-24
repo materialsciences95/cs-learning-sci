@@ -633,6 +633,14 @@ const checks = [
     const same = readFileSync(await file.path()).equals(readFileSync(join(ws, 'shelf/find/pages.pdf')));
     const stayed = await p.evaluate(() => !!document.querySelector('table.files'));
     check(t, file.suggestedFilename() === 'pages.pdf' && same && stayed, `the download button saves the file itself, and the page stays (${file.suggestedFilename()}, same bytes: ${same})`);
+    // Kept on this device from its line, as from a gallery's card; pressed again, the copy goes.
+    const keepB = 'table.files tr[data-path="shelf/find/pages.pdf"] button.keepB';
+    const keepTitle = await p.evaluate((s) => document.querySelector(s)?.title, keepB);
+    await p.click(keepB);
+    const keptHere = await until(p, (s) => document.querySelector(s)?.classList.contains('kept'), keepB, 10000).then(() => true, () => false);
+    await p.click(keepB);
+    const dropped = await until(p, (s) => { const b = document.querySelector(s); return b && !b.classList.contains('kept') && !b.disabled; }, keepB, 10000).then(() => true, () => false);
+    check(t, /keep a copy on this device/i.test(keepTitle || '') && keptHere && dropped, `each line can be kept on this device ("${keepTitle}"), and the copy removed again (${JSON.stringify({ keptHere, dropped })})`);
     await open(p, 'shelf/find/');
     const kept = await until(p, () => document.querySelector('table.files tbody tr')).then(() => true, () => false);
     await p.click('table.files tr[data-path="shelf/find/find.html"] td.name');
