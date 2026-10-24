@@ -11,7 +11,7 @@
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -605,6 +605,41 @@ const checks = [
     check(t, look.weights.join() === '400' && JSON.stringify(look.re) === JSON.stringify([['↳ a reply', 22], ['↳ a reply to the reply', 22]]), `exported as a web page: the notes not bold, each reply (a reply to a reply too) one step in (${JSON.stringify(look)})`);
   }],
 
+  // A folder's page as a table: the switch over its listing; a line for each file with its kind, its size from the
+  // server, when it changed and a download button; the headings sort it; the choice kept for the folder.
+  ['folder as a table', async (t) => {
+    const p = await page(t);
+    await open(p, 'shelf/find/');
+    await until(p, () => document.querySelector('.viewAs'));
+    const offered = await p.evaluate(() => [...document.querySelectorAll('.viewAs button')].map((b) => b.textContent + ':' + b.getAttribute('aria-pressed')).join(' '));
+    await p.click('.viewAs button:has-text("table")');
+    await until(p, () => document.querySelectorAll('table.files tbody tr').length === 2 && [...document.querySelectorAll('table.files td.size')].every((c) => c.textContent !== '—'));
+    const rows = () => p.evaluate(() => [...document.querySelectorAll('table.files tbody tr')].map((r) => [r.dataset.path, r.querySelector('.kind').textContent, r.querySelector('.size').textContent, !!r.querySelector('.sign svg'), !!r.querySelector('a.dlB'), r.querySelector('.when').textContent]));
+    const first = await rows();
+    const kb = (f) => { const n = statSync(join(ws, f)).size; return n < 1024 ? n + ' B' : Math.max(1, Math.round(n / 1024)) + ' KB'; };
+    const want = { 'shelf/find/find.html': ['HTML', kb('shelf/find/find.html')], 'shelf/find/pages.pdf': ['PDF', kb('shelf/find/pages.pdf')] };
+    check(t, offered === 'gallery:true table:false' && first.every((r) => want[r[0]]?.[0] === r[1] && want[r[0]]?.[1] === r[2] && r[3] && r[4] && /\d{4}/.test(r[5])),
+      `"gallery" and "table" over a folder's listing; as a table, a line for each file: its sign, kind, size from the server, date and a download button (${offered}; ${JSON.stringify(first)})`);
+    await p.click('table.files th.size button');
+    const bySize = (await rows()).map((r) => r[0]);
+    const bigger = statSync(join(ws, 'shelf/find/pages.pdf')).size > statSync(join(ws, 'shelf/find/find.html')).size ? 'shelf/find/pages.pdf' : 'shelf/find/find.html';
+    const sorted = await p.evaluate(() => document.querySelector('table.files th.size').getAttribute('aria-sort'));
+    check(t, bySize[0] === bigger && sorted === 'descending', `"Size" sorts it, the largest first (${JSON.stringify(bySize)}, ${sorted})`);
+    const [file] = await Promise.all([p.waitForEvent('download'), p.click('table.files tr[data-path="shelf/find/pages.pdf"] a.dlB')]);
+    const same = readFileSync(await file.path()).equals(readFileSync(join(ws, 'shelf/find/pages.pdf')));
+    const stayed = await p.evaluate(() => !!document.querySelector('table.files'));
+    check(t, file.suggestedFilename() === 'pages.pdf' && same && stayed, `the download button saves the file itself, and the page stays (${file.suggestedFilename()}, same bytes: ${same})`);
+    await open(p, 'shelf/find/');
+    const kept = await until(p, () => document.querySelector('table.files tbody tr')).then(() => true, () => false);
+    await p.click('table.files tr[data-path="shelf/find/find.html"] td.name');
+    const opened = await until(p, () => new URLSearchParams(location.search).get('doc') === 'shelf/find/find.html').then(() => true, () => false);
+    await open(p, 'shelf/find/');
+    await until(p, () => document.querySelector('.viewAs'));
+    await p.click('.viewAs button:has-text("gallery")');
+    const back = await p.evaluate(() => !document.querySelector('table.files') && !!document.querySelector('.listing .thumbs, .listing .item'));
+    check(t, kept && opened && back, `the table is kept for the folder; pressing a line opens the file; "gallery" goes back (${JSON.stringify({ kept, opened, back })})`);
+  }],
+
   ['outbox', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
@@ -836,6 +871,20 @@ const checks = [
       .catch(async (e) => { throw new Error(`${e.message} (the bar: ${JSON.stringify(await p.evaluate(() => [document.querySelector('.mg-fd-count')?.textContent, document.querySelector('.mg-find input')?.value, document.querySelector('.mg-fd-note')?.textContent]))})`); });
     await until(p, () => document.querySelector('#panes .pane.active iframe').contentWindow.CSS.highlights.has('mg-found-current'), null, 5000);
     check(t, /^beta$/i.test((await painted(p, '#panes .pane.active iframe')) || ''), 'an HTML page: Ctrl/Cmd+F from inside it, two hits, painted in its frame');
+    // A page drawn again (its file changed) has nothing to search until its new frame is in: a search typed then waits
+    // for it, rather than finding nothing. The page's answer is held back here, to make that moment long.
+    let release;
+    const held = new Promise((ok) => { release = ok; });
+    await p.route('**/raw/shelf/find/find.html', async (r) => { await held; await r.continue(); }, { times: 1 });
+    const oldFrame = await p.evaluateHandle(() => document.querySelector('#panes .pane.active iframe'));
+    const page0 = readFileSync(join(ws, 'shelf/find/find.html'), 'utf8');
+    writeFileSync(join(ws, 'shelf/find/find.html'), page0.replace('</body>', ' </body>'));
+    await until(p, (o) => document.querySelector('#panes .pane.active iframe') !== o, oldFrame, 10000);
+    await p.fill('.mg-find input', 'alpha');
+    await p.waitForTimeout(600);
+    release();
+    const again = await until(p, () => document.querySelector('.mg-fd-count')?.textContent === '1 of 1', null, 10000).then(() => 'found', async () => p.evaluate(() => document.querySelector('.mg-fd-count')?.textContent));
+    check(t, again === 'found', `a search typed while the page is drawn again finds in the page once it is in (${again})`);
     await p.keyboard.press('Escape');
     await open(p, 'cs-learning.epub/EPUB/text/ch002.xhtml');
     await until(p, () => document.querySelector('#panes .pane.active iframe')?.contentDocument?.querySelector('p'), null, 20000);
