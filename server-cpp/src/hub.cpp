@@ -472,6 +472,12 @@ static string default_title;
 // "front" (the landing page, if there is one) and "root".
 static cJSON *read_config() {
   cJSON *cfg = read_settings_file();
+  // A file from before 24 October 2026 has the tags under "groups": read as they are, and answered under both names
+  // until the file is next written (then only "tags" is in it).
+  if (!cJSON_GetObjectItemCaseSensitive(cfg, "tags")) {
+    const cJSON *old = cJSON_GetObjectItemCaseSensitive(cfg, "groups");
+    if (cJSON_IsArray(old)) cJSON_AddItemToObject(cfg, "tags", cJSON_Duplicate(old, true));
+  }
   if (!has_str(cfg, "title")) set_str(cfg, "title", default_title.empty() ? basename_of(ROOT) : default_title);
   if (!cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(cfg, "side"))) { cJSON_DeleteItemFromObjectCaseSensitive(cfg, "side"); cJSON_AddItemToObject(cfg, "side", cJSON_CreateArray()); }
   if (!cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(cfg, "ignore"))) {
@@ -2792,11 +2798,13 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "code");
       cJSON_AddItemToObject(file.p, "code", clean);
     }
-    // The groups ("#name"), kept here so that every device has the same ones: each a name, when it was last added to,
+    // The tags ("#name"), kept here so that every device has the same ones: each a name, when it was last added to,
     // and its items, each what it is called and the address of what it is (a file, a heading, a note, a folder). Text
-    // only, with no control characters: names up to 60 bytes, labels 200, addresses 1000; up to 200 groups of up to
-    // 2000 items. The whole list is replaced.
-    const cJSON *groups = cJSON_GetObjectItemCaseSensitive(body.p, "groups");
+    // only, with no control characters: names up to 60 bytes, labels 200, addresses 1000; up to 200 tags of up to
+    // 2000 items. The whole list is replaced. They were "groups" until 24 October 2026: a page from before sends that
+    // name and is read the same; the file is written under the new name from then on, and the old one taken out of it.
+    const cJSON *groups = cJSON_GetObjectItemCaseSensitive(body.p, "tags");
+    if (!cJSON_IsArray(groups)) groups = cJSON_GetObjectItemCaseSensitive(body.p, "groups");
     if (cJSON_IsArray(groups)) {
       auto shown = [](const cJSON *v, size_t most) {
         if (!cJSON_IsString(v) || !v->valuestring) return false;
@@ -2828,7 +2836,100 @@ static http::Response answer(http::Request &req) {
         kept++;
       }
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "groups");
-      cJSON_AddItemToObject(file.p, "groups", clean);
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "tags");
+      cJSON_AddItemToObject(file.p, "tags", clean);
+    }
+    // The collections (24 October 2026; TODO.md, "Collections over the uploads"): folders of the user's own, kept here so
+    // every device has the same ones. Each an id (1 to 40 letters, digits, _ or -), a name (text without control
+    // characters, up to 100 bytes), the id of the collection it is in or none, when it was last added to, and its
+    // items, each the address of what it is (a file, a folder ending in "/", "#tag", "collection:<id>"; up to 1000
+    // bytes) and when it was put there. Up to 500 collections and 20,000 items in all. An id seen twice keeps the
+    // first; a parent that names no collection, the collection itself, or one that leads back to it (a loop) becomes
+    // none. The whole list is replaced; the server reads nothing in it beyond this.
+    const cJSON *colls = cJSON_GetObjectItemCaseSensitive(body.p, "collections");
+    if (cJSON_IsArray(colls)) {
+      auto plain = [](const cJSON *v, size_t most) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= most && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
+      };
+      auto is_id = [](const cJSON *v) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
+      };
+      cJSON *clean = cJSON_CreateArray();
+      std::map<string, string> parent_of;   // id -> parent id (only parents that are ids; checked below)
+      int kept = 0, all_items = 0;
+      const cJSON *c;
+      cJSON_ArrayForEach(c, colls) {
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(c, "id"), *name = cJSON_GetObjectItemCaseSensitive(c, "name"), *parent = cJSON_GetObjectItemCaseSensitive(c, "parent");
+        const cJSON *ts = cJSON_GetObjectItemCaseSensitive(c, "ts"), *items = cJSON_GetObjectItemCaseSensitive(c, "items");
+        if (kept >= 500 || !is_id(id) || !plain(name, 100) || parent_of.count(id->valuestring)) continue;
+        cJSON *o = cJSON_CreateObject(), *list = cJSON_CreateArray();
+        cJSON_AddStringToObject(o, "id", id->valuestring);
+        cJSON_AddStringToObject(o, "name", name->valuestring);
+        if (is_id(parent)) cJSON_AddStringToObject(o, "parent", parent->valuestring);
+        if (cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
+        const cJSON *it;
+        if (cJSON_IsArray(items)) cJSON_ArrayForEach(it, items) {
+          const cJSON *target = cJSON_GetObjectItemCaseSensitive(it, "target"), *its = cJSON_GetObjectItemCaseSensitive(it, "ts");
+          if (all_items >= 20000 || !plain(target, 1000)) continue;
+          cJSON *x = cJSON_CreateObject();
+          cJSON_AddStringToObject(x, "target", target->valuestring);
+          if (cJSON_IsNumber(its) && its->valuedouble >= 0) cJSON_AddNumberToObject(x, "ts", its->valuedouble);
+          cJSON_AddItemToArray(list, x);
+          all_items++;
+        }
+        cJSON_AddItemToObject(o, "items", list);
+        cJSON_AddItemToArray(clean, o);
+        parent_of[id->valuestring] = is_id(parent) ? parent->valuestring : "";
+        kept++;
+      }
+      // A parent must be a kept collection other than itself, and following parents up must not come back: otherwise none.
+      cJSON *o;
+      cJSON_ArrayForEach(o, clean) {
+        const string id = str_of(o, "id");
+        const string par = parent_of[id];
+        bool ok = !par.empty() && par != id && parent_of.count(par) > 0;
+        for (string at = par; ok && !at.empty(); at = parent_of[at]) if (at == id) ok = false;
+        if (!ok) { cJSON_DeleteItemFromObjectCaseSensitive(o, "parent"); parent_of[id] = ""; }
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "collections");
+      cJSON_AddItemToObject(file.p, "collections", clean);
+    }
+    // What the user said of alike documents (the reader's sets of versions and copies of one document, TODO.md
+    // "Collections over the uploads", step 7): "same", lists of paths that are versions of one document whatever
+    // their names say, and "apart", pairs that are not. Paths as text without control characters, up to 1000 bytes;
+    // a list of 2 to 50 paths; up to 500 lists under each. The whole object is replaced; the server reads nothing in it.
+    const cJSON *alike = cJSON_GetObjectItemCaseSensitive(body.p, "alike");
+    if (cJSON_IsObject(alike)) {
+      auto plain = [](const cJSON *v) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= 1000 && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
+      };
+      Json clean(cJSON_CreateObject());
+      for (const char *name : {"same", "apart"}) {
+        const cJSON *lists = cJSON_GetObjectItemCaseSensitive(alike, name);
+        cJSON *out_lists = cJSON_AddArrayToObject(clean.p, name);
+        if (!cJSON_IsArray(lists)) continue;
+        int kept = 0;
+        const cJSON *l;
+        cJSON_ArrayForEach(l, lists) {
+          if (kept >= 500 || !cJSON_IsArray(l)) continue;
+          cJSON *o = cJSON_CreateArray();
+          int n = 0;
+          const cJSON *s;
+          cJSON_ArrayForEach(s, l) { if (n >= 50 || !plain(s)) continue; cJSON_AddItemToArray(o, cJSON_CreateString(s->valuestring)); n++; }
+          if (n < 2) { cJSON_Delete(o); continue; }
+          cJSON_AddItemToArray(out_lists, o);
+          kept++;
+        }
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "alike");
+      cJSON_AddItemToObject(file.p, "alike", clean.p);
+      clean.p = nullptr;
     }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
@@ -2905,6 +3006,41 @@ static http::Response answer(http::Request &req) {
       cJSON_AddStringToObject(info.p, "from", key.c_str());
       cJSON_AddStringToObject(info.p, "at", now_iso().c_str());
       cJSON_AddItemToObject(info.p, "locks", cJSON_Duplicate(taken.p, true));
+      write_file(into + ".json", dump(info.p, true) + "\n");
+      cJSON_AddStringToObject(out.p, "undo", undo.c_str());
+    }
+    return json_response(out.p);
+  }
+
+  // One file taken out of the workspace (an exact copy of another, say: the reader's "alike" sets), as a folder is:
+  // moved into .removed/<undo>/<its name>, put back by POST /api/folder/restore, let go after seven days. 400 for
+  // anything that is not a file of the workspace's own (a folder, a path into a book, a hidden name, notes, the page's
+  // folder, a link out, a file inside a folder served where it is); if it cannot be moved it is deleted, with no undo.
+  if (p == "/api/file" && m == "DELETE") {
+    Strings parts;
+    auto it = req.query.find("path");
+    struct stat st;
+    if (it == req.query.end() || !clean_parts(it->second, parts, true) || lower(parts[0]) == "notes" || parts.size() < 1 ||
+        sys::is_link(ROOT + "/" + join(parts)) || !within(ROOT + "/" + join(parts)) || ::stat((ROOT + "/" + join(parts)).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return http::error(400, "no such file");
+    const string key = join(parts);
+    if (in_page_folder(ROOT + "/" + key) || lower(parts.back()) == "hub.json" || lower(parts.back()) == "frontpage.md") return http::error(400, "no such file");
+    for (size_t i = 1; i < parts.size(); i++) if (sys::is_link(ROOT + "/" + join(Strings(parts.begin(), parts.begin() + static_cast<long>(i))))) return http::error(400, "no such file");   // inside a folder served where it is: never written through
+    std::lock_guard<std::mutex> g(store_lock);
+    std::lock_guard<std::mutex> rl(removed_lock);
+    let_go_old(ROOT);
+    const string undo = new_id(), into = ROOT + "/" + REMOVED + "/" + undo;
+    make_dirs(into);
+    const bool kept = sys::move(ROOT + "/" + key, into + "/" + parts.back());
+    if (!kept) { remove_tree(into); if (::remove((ROOT + "/" + key).c_str()) != 0) return http::error(500, "could not remove"); }
+    else changed(ROOT + "/" + key, 0);
+    touch_tree();
+    Json out(cJSON_CreateObject());
+    cJSON_AddStringToObject(out.p, "removed", key.c_str());
+    if (kept) {
+      Json info(cJSON_CreateObject());
+      cJSON_AddStringToObject(info.p, "from", key.c_str());
+      cJSON_AddStringToObject(info.p, "at", now_iso().c_str());
+      cJSON_AddItemToObject(info.p, "locks", cJSON_CreateObject());
       write_file(into + ".json", dump(info.p, true) + "\n");
       cJSON_AddStringToObject(out.p, "undo", undo.c_str());
     }

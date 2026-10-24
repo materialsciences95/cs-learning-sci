@@ -1,5 +1,11 @@
 # Architecture, security and design review
 
+**24 October 2026, one file removed, and what was said of alike documents: what a paired device may do and store.** `DELETE /api/file` takes one file of the workspace's own out of it, exactly as `DELETE /api/folder` takes a folder: moved into `.removed/` with an undo, put back by the same restore, let go after seven days; the same refusals (a hidden name, `notes`, the page's folder, a link out, a folder served where it is), and `hub.json`, a `FRONTPAGE.md` and a book's page besides (`API.md`). A paired device could already remove whole folders; one file more widens nothing. `hub.json` keeps one more bounded object, `alike` (lists of paths, text only). Nothing served changes, and who may connect does not.
+
+**24 October 2026, collections: what a paired device may store.** `hub.json` keeps one more bounded list, `collections` (`API.md`, "Settings"): ids, names, parents and item addresses as text without control characters, 500 collections and 20,000 items at most, the parents checked into a tree, the whole list replaced on each `PUT /api/config` as the tags are. The server reads nothing in it; nothing served changes, and who may connect does not.
+
+**24 October 2026, tags, not groups: what a paired device may store.** The list `hub.json` kept as `groups` is kept as `tags`, cleaned and bounded exactly as before (`API.md`, "Settings"); `PUT /api/config` takes either name (a page from before sends the old one), writes the new and drops the old from the file; `GET` answers an unwritten old file under both. Nothing else served changes, and who may connect does not.
+
 **24 October 2026, the engine at 0.7.1: what is served changed.** The engine's files are now served under `/vendor/marginalia/0.7.1/` from the installed package's manifest, by the same rules as before (`engine.hpp`; `make test`'s engine-files check); the flyout gains a check button on touch screens. Nothing else served changes, and who may connect does not.
 
 **24 October 2026, the reader on a phone, assessed (branch `claude/in-app-folder-organization-qtskhp`).** Ten findings on reading and annotating at phone widths, 64 to 73 below ("The reader on a phone, for reading and annotating"), measured in headless Chromium; nothing changed in the code, what is served or who may connect. The fixes are planned in `TODO.md`.

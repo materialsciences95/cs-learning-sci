@@ -67,7 +67,7 @@ PYEOF
   printf 'No addresses in this one.\n' > "$1/b/plain.txt"
   printf '[{"mediaUrl":"https://i.example/thumb.jpg?x=1","postUrl":"https://site.example/search","linkUrl":"https://site.example/watch?v=1&t=2","title":"A <Saved> Video","isVideo":false,"directUrls":["https://cdn.example/videoplayback?itag=401&mime=video%%2Fmp4","https://cdn.example/videoplayback?itag=251&mime=audio%%2Fwebm"]},{"nested":{"mediaUrl":"https://i.example/pic.png","ytDlpUrls":[]}},{"directUrls":["https://c.example/loop.webm"]},{"mediaUrl":"https://t.example/small.webm","isVideo":true,"title":"Clip as thumbnail","linkUrl":"https://site.example/item","directUrls":["https://d.example/full.mp4"]},{"mediaUrl":"https://t.example/only.webm","isVideo":true},{"thumbnailUrl":"https://t.example/new.jpg","sourcePage":"https://site.example/found","mediaPage":"https://site.example/leads","title":"New names","directMedia":["https://d.example/new.mp4"]},{"ThumbnailURL":"https://t.example/case.jpg","directMedia":"https://d.example/one.mp4"},{"postUrl":"https://site.example/untitled"}]\n' > "$1/b/items.json"
   printf '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<TITLE>Bookmarks</TITLE>\n<DL><p>\n<DT><A HREF="https://v.example/a.mp4" ADD_DATE="1">A clip &amp; more</A>\n<DT><A HREF="https://site.example/page">A page</A>\n<DT><A HREF="http://plain.example/">Not kept</A>\n</DL>\n' > "$1/b/marks.html"
-  printf '{\n  "title": "From hub.json",\n  "side": ["references.md"],\n  "ignore": ["CLAUDE.md"],\n  "scripts": ["b/app.html", "page.html"]\n}\n' > "$1/hub.json"
+  printf '{\n  "title": "From hub.json",\n  "side": ["references.md"],\n  "ignore": ["CLAUDE.md"],\n  "scripts": ["b/app.html", "page.html"],\n  "groups": [{"tag": "old", "ts": 1, "items": [{"label": "Old", "target": "a/1-doc.md"}]}]\n}\n' > "$1/hub.json"
   echo '[]' > "$1/notes/notes.json"
   printf '0123456789abcdefghij' > "$1/b/clip.mp4"
   printf 'not really a png' > "$1/b/pic.png"
@@ -277,6 +277,14 @@ run() { # run <port> <root> <log>: the request script
   req "rename title"          body -X PUT "${J[@]}" -d '{"title":"  Renamed   Title "}' "$B/api/config"
   req "front after rename"    body "$B/api/doc?path=FRONTPAGE.md"
   req "set highlights"        body -X PUT "${J[@]}" -d '{"highlights":[{"id":"a","name":" Alpha ","color":"#AABBCC"},{"id":"b","name":"","color":"#112233"},{"id":"c","name":"bad colour","color":"red"},{"name":"no id","color":"#000000"}]}' "$B/api/config"
+  # Tags: cleaned and bounded; sent as "tags", or as "groups" by a page from before 24 October 2026; the file then has "tags" only.
+  req "set tags"              body -X PUT "${J[@]}" -d '{"tags":[{"tag":"t1","ts":5,"items":[{"label":"One","target":"a/1-doc.md"},{"target":"b/"},{"label":"no target"}]},{"tag":"","items":[]},{"tag":"bad\u0007","items":[]},{"tag":"noitems"}]}' "$B/api/config"
+  req "set tags, old name"    body -X PUT "${J[@]}" -d '{"groups":[{"tag":"older","items":[{"label":"L","target":"a/2-doc.md"}]}]}' "$B/api/config"
+  # Collections: cleaned and bounded; a parent that is no collection, itself, or a loop becomes none; an id twice keeps the first.
+  req "set collections"       body -X PUT "${J[@]}" -d '{"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"},{"label":"no target"},{"target":"bad\u0007"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","parent":"nope","items":[]},{"id":"c4","name":"Self","parent":"c4","items":[]},{"id":"c5","name":"Loop a","parent":"c6","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"bad id!","name":"Bad id","items":[]},{"id":"c1","name":"Twice","items":[]},{"id":"c7","name":"","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
+  req "collections kept"      body "$B/api/config"
+  # Alike documents: what the user said ("same" lists, "apart" pairs), cleaned and bounded.
+  req "set alike"             body -X PUT "${J[@]}" -d '{"alike":{"same":[["a/1-doc.md","a/2-doc.md"],["only-one.md"],["x.md","bad\u0007"]],"apart":[["a/1-doc.md","b/page.html"]],"other":1}}' "$B/api/config"
   req "edit front"            body -X PUT "${J[@]}" -d '{"markdown":"# Edited\n\nNew text."}' "$B/api/front"
   req "front after edit"      body "$B/api/doc?path=FRONTPAGE.md"
   req "folder front page"     body -X PUT "${J[@]}" -d '{"folder":"a","markdown":"# Folder A\n\nAbout this folder."}' "$B/api/front"
@@ -315,6 +323,19 @@ run() { # run <port> <root> <log>: the request script
   req "nothing removed now"     body "$B/api/removed"
   echo "## nothing kept aside"
   ls -A "$2/.removed" | wc -l | tr -d ' '
+  # One file removed as a folder is: moved aside with an undo, listed among the removed (none other is now), put back by
+  # the same restore; a folder, a hidden name, a book's page and the settings are refused.
+  printf 'twice\n' > "$2/a/twin.md"
+  req "remove file"           body -X DELETE "$B/api/file?path=a/twin.md"
+  req "removed file listed"   body "$B/api/removed"
+  req "remove file, a folder" body -X DELETE "$B/api/file?path=a"
+  req "remove file, hidden"   body -X DELETE "$B/api/file?path=.hidden.md"
+  req "remove file, in book"  body -X DELETE "$B/api/file?path=b/book.epub/OEBPS/text/ch1.xhtml"
+  req "remove file, settings" body -X DELETE "$B/api/file?path=hub.json"
+  UNDO="$(curl -s -b "$JAR" "$B/api/removed" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[0]["undo"])' | tr -d '\r')"
+  (cd "$2" && find .removed -type f | sed "s|$UNDO|<undo>|" | sort)
+  req "put the file back"     body -X POST "${J[@]}" -d "{\"undo\":\"$UNDO\"}" "$B/api/folder/restore"
+  req "the file is back"      body "$B/api/doc?path=a/twin.md"
   # A name too long for this system is shortened, not refused: the same way each time, the files of such a folder kept
   # together, and the name it was given kept for the list and for "update". The shorter name differs from one system to
   # another (and with the folder served), so what is printed is what holds on all of them.
