@@ -1647,6 +1647,51 @@ const checks = [
     check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['put away', async (t) => {
+    // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.
+    const p = await page(t);
+    await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'trips/' }, { target: 'styled.html' }] }] });
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelector('.pane.active .item[data-path="styled.html"]') && document.querySelector('.pane.active .thumb.unit[data-path="trips/"]'));
+    await p.click('.pane.active .item[data-path="styled.html"]', { button: 'right' });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Put away on this device'));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Put away on this device').click());
+    await until(p, () => !document.querySelector('.pane.active .item[data-path="styled.html"]') && !document.querySelector('#tree .file[data-path="styled.html"]'));
+    check(t, true, 'a file put away leaves the collection’s page and the file list');
+    check(t, (await api('/api/docs')).some((d) => d.path === 'styled.html') && (await api('/api/config')).collections[0].items.some((it) => it.target === 'styled.html'), 'on the hub and in the collection as before');
+    await p.click('.pane.active .thumb.unit[data-path="trips/"]', { button: 'right' });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Put away on this device'));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Put away on this device').click());
+    await until(p, () => !document.querySelector('.pane.active .thumb.unit[data-path="trips/"]'));
+    check(t, true, 'a folder put away leaves its card');
+    // The search says what it left out, and shows it this once.
+    await p.fill('#find', 'styled');
+    await until(p, () => /put away/.test(document.getElementById('found').textContent));
+    check(t, await p.evaluate(() => !document.querySelector('#found .hit[data-path="styled.html"]')), 'the search leaves it out and says so');
+    await p.evaluate(() => [...document.querySelectorAll('#found button')].find((b) => b.textContent === 'show them').click());
+    await until(p, () => document.querySelector('#found .hit[data-path="styled.html"]'));
+    check(t, true, '“show them” brings it into the results this once');
+    await p.fill('#find', '');
+    // The inbox says so too.
+    await open(p, 'inbox/');
+    await until(p, () => document.querySelector('.pane.active article'));
+    check(t, await p.evaluate(() => /put away/.test(document.querySelector('.pane.active article').textContent) && !document.querySelector('.pane.active .thumb[data-path="trips/notes.md"]')), 'the inbox leaves it out and says so');
+    // Another device (another page with its own storage) sees everything.
+    const q = await page(t);
+    await open(q, 'collection:c1/');
+    await until(q, () => document.querySelector('.pane.active .item[data-path="styled.html"]') && document.querySelector('.pane.active .thumb.unit[data-path="trips/"]'));
+    check(t, true, 'another device sees them as before: it is this device’s alone');
+    // The panel: bring back.
+    await p.click('#settingsBtn');
+    await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent.startsWith('put away…')));
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent.startsWith('put away…')).textContent) === 'put away… (2)', 'the settings count what is put away');
+    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent.startsWith('put away…')).click());
+    await until(p, () => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .item').length === 2);
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'bring all back').click());
+    await until(p, () => document.querySelector('#tree .file[data-path="styled.html"]'));
+    check(t, true, 'brought all back');
+    await api('/api/config', 'PUT', { collections: [] });
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------

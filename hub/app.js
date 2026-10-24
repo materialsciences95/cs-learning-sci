@@ -1979,10 +1979,13 @@ function renderNet() {
   const space = el('button', '', 'space on this device…');
   space.title = 'How much each kept copy takes on this device, and remove copies to free the space (they stay on the server)';
   space.onclick = showSpace;
+  const asideB = el('button', '', `put away…${(state.aside || []).length ? ` (${state.aside.length})` : ''}`);
+  asideB.title = 'What was put away on this device: out of the lists for a while, still on the hub. Bring it back, or remove its copies too';
+  asideB.onclick = showAside;
   const removed = el('button', '', 'removed folders…');
   removed.title = 'Folders removed from this workspace in the last seven days: put one back, or let it go for good';
   removed.onclick = showRemoved;
-  box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', removed);
+  box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', asideB, ' ', removed);
   if (net.said) box.append(el('div', 'say', net.said));
   if (local.full) box.append(el('div', 'say', 'This browser\'s storage for the reader is full. Notes waiting to be sent, and the layout, may not survive closing it: connect to the server so they can be sent, or remove some kept copies.'));
   // With the settings folded away, anything that needs attention still shows, in one line. Being out of reach of the
@@ -2904,7 +2907,66 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
 // One switch (in the settings, beside the counts) narrows every list to what
 // is kept here: the file list, the playlist and the front-page lists. A line
 // above the file list says so while it is on, and turns it off.
-const inView = (d) => !view.onlyKept || d.front || kept.has(d.path) || isPending(d.path);
+const inView = (d) => (!view.onlyKept || d.front || kept.has(d.path) || isPending(d.path)) && (d.front || asideShown.on || !putAway(d.path));
+// ---- put away: out of the library for a while, on this device alone ----------------------------------------------
+// A file, a book or a folder put away leaves every list, the library, the search's results and the inbox on this device
+// (`state.aside`, this device's, like the pins), but stays on the hub, in its collections and on every other device,
+// and its copies stay here unless the panel is told otherwise. "Put away" in the settings, and under the collections,
+// lists it all, to bring back one or all, or to remove the copies too. Not the hub's "remove folder…" (for every
+// device, seven days): this is a view, undone in one press.
+let asideFiles = new Set(), asideDirs = [];   // from state.aside, for inView: one lookup and a few prefixes
+function learnAside() {
+  asideFiles = new Set(); asideDirs = [];
+  for (const a of state.aside || []) { if (a.target.endsWith('/')) asideDirs.push(a.target); else asideFiles.add(a.target); }
+}
+const putAway = (path) => !!path && (asideFiles.has(path) || asideDirs.some((d) => path.startsWith(d)));
+const asideShown = { on: false };   // "show them" in the search or the inbox, until the box is cleared or the page left
+function putAside(targets) {
+  const now = Date.now(), list = [...(state.aside || [])];
+  for (const t of targets) if (t && !list.some((a) => a.target === t)) list.push({ target: t, ts: now });
+  state.aside = list;
+  asideChanged();
+}
+function bringBack(target) { state.aside = (state.aside || []).filter((a) => a.target !== target); asideChanged(); }
+function asideChanged() {
+  save();
+  learnAside();
+  renderTree();
+  renderNet();
+  renderPlayers();
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (isFront(p || '') || docOf(p)?.gallery) showDoc(i, null, true); }
+  if (finding) drawFound();
+  if (!$('seekNow')?.hidden) drawNow();
+}
+// What a put-away target is called: a file by its title, a folder by its name, a book by its own.
+const asideLabel = (t) => (t.endsWith('/') ? lineName(t.slice(0, -1)) : docOf(t) ? (isBinary(t) ? showName(t) : titleOf(docOf(t))) : tally.has(t) ? givenName(t) : t.split('/').pop());
+// The panel: everything put away on this device, the latest first.
+function showAside() {
+  showGate('Put away on this device', (card) => {
+    const list = [...(state.aside || [])].sort((a, b) => b.ts - a.ts), box = el('div', 'listing');
+    card.append(el('p', 'sub', 'Out of the lists, the library, the search and the inbox on this device alone; on the hub, in its collections and on every other device as before. Not the hub’s “remove folder…”.'));
+    if (!list.length) card.append(el('p', '', 'Nothing is put away. “Put away” is in the menu of any file, book or folder (the ⋯, the context menu, a long press).'));
+    for (const a of list) {
+      const row = el('div', 'item'), back = el('button', 'qlink', 'bring back'), drop = el('button', 'qlink', 'also remove its copies from this device');
+      row.append(el('span', '', asideLabel(a.target)), el('small', '', new Date(a.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })), back);
+      back.onclick = () => { bringBack(a.target); showAside(); };
+      const path = a.target.endsWith('/') ? a.target.slice(0, -1) : a.target;
+      const copies = a.target.endsWith('/') ? folderHere(path).here : (kept.has(path) ? 1 : docs.filter((d) => inBook(path, d.path) && kept.has(d.path)).length);
+      if (copies) { drop.onclick = async () => { if (a.target.endsWith('/')) await dropFolder(path); else if (kept.has(path)) await dropCopy(path); else for (const d of docs) if (inBook(path, d.path) && kept.has(d.path)) await dropCopy(d.path); showAside(); }; row.append(drop); }
+      box.append(row);
+    }
+    card.append(box);
+    if (list.length > 1) { const all = el('button', '', 'bring all back'); all.onclick = () => { state.aside = []; asideChanged(); showAside(); }; card.append(all); }
+  }, true);
+}
+// The line that says some of what was found, or of what reached the inbox, is put away: pressed, it is shown this once.
+function asideNote(n, redraw) {
+  const line = el('div', 'sub'), show = el('button', 'qlink', asideShown.on ? 'hide them again' : 'show them');
+  line.append(`${n} put away ${n === 1 ? 'is' : 'are'} left out · `, show);
+  show.onclick = () => { asideShown.on = !asideShown.on; redraw(); };
+  return line;
+}
+
 function setOnlyKept(on) {
   view.onlyKept = on;
   store.set('view', view);
@@ -2947,7 +3009,7 @@ findBox.addEventListener('input', () => {
   else if (finding.length < 3) inside = null; else findTimer = setTimeout(runFind, 350);
   drawFound();
 });
-const clearFind = () => { findBox.value = ''; findBox.dispatchEvent(new Event('input')); };
+const clearFind = () => { findBox.value = ''; asideShown.on = false; findBox.dispatchEvent(new Event('input')); };
 findBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { clearFind(); findBox.blur(); } });
 findClear.onclick = () => { clearFind(); findBox.focus(); };   // the × over the end of the box
 async function findInside(q) {
@@ -3054,7 +3116,7 @@ function drawFound() {
     row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path });
   }
   // Lines in the same document stay in their order; the documents go by freshness. Notes: by their document, then the newest first.
-  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path)).map((h, i) => [h, i]).sort(([a, i], [b, j]) => byFresh(a.path, b.path) || i - j).map(([h]) => h);
+  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => byFresh(a.path, b.path) || i - j).map(([h]) => h);
   const newest = (a, b) => byFresh(a.doc, b.doc) || String(b.ts || '').localeCompare(String(a.ts || ''));
   const mine = (inside?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
   if (findTag) {
@@ -3072,6 +3134,9 @@ function drawFound() {
     else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async (e) => { await openDoc(h.path, { side: aside(e) }); showFound(state.active, q); }, { path: h.path, words: q });
   }
   for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
+  // What is put away on this device is left out of the results, and said to be.
+  const away = asideShown.on ? 0 : asItems(docs.filter((d) => matchesFind(d) && putAway(d.path))).length + (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && putAway(h.path)).length;
+  if (away) foundEl.prepend(asideNote(away, drawFound));
   let said = some(names.length, 'file') + ' by name' + (names.length > 20 ? ' (the first 20)' : '');
   if (finding.length < 3) said += '. From three letters on, documents and notes are looked inside too.';
   else if (!inside) said += '. Looking inside documents and notes…';
@@ -7026,6 +7091,8 @@ function inboxBody(article, pane, folder) {
   const items = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
     .sort((a, b) => when(b) - when(a)).slice(0, 150);
   article.append(el('p', 'sub', 'What is in the inbox, and whatever reached the hub in the last two weeks, from any device: the latest first.'));
+  const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
+  if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   if (!items.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
   const wide = sizeSlider(), grid = el('div', 'thumbs');
   grid.style.setProperty('--card', cardSize() + 'px');
@@ -7232,6 +7299,8 @@ function itemActions(it) {
     put('Put in a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => startPick([{ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }]));
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
+    if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
+    else put('Put away on this device', () => putAside([it.path]));
   } else if (it.kind === 'folder') {
     const page = pageOf(it.path);
     if (page) put('Open its page', () => openDoc(page));
@@ -7242,6 +7311,8 @@ function itemActions(it) {
     }
     put('Put in a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => startPick([{ label: lineName(it.path), target: target(it.path) + '/' }]));
+    if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
+    else put('Put away on this device', () => putAside([it.path + '/']));
   } else if (it.kind === 'collection') {
     const c = collById(it.id);
     if (!c) return out;
@@ -7314,7 +7385,7 @@ document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && M
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });
 document.addEventListener('pointerdown', (e) => { if (!itemMenu.hidden && !itemMenu.contains(e.target)) closeItemMenu(); }, { capture: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !itemMenu.hidden) { closeItemMenu(); e.stopPropagation(); } }, { capture: true });   // before the reader's own Escape, which may stop there
-addEventListener('scroll', closeItemMenu, { capture: true, passive: true });
+for (const ev of ['wheel', 'touchmove']) addEventListener(ev, closeItemMenu, { capture: true, passive: true });   // the user scrolling, not a page drawn again and scrolled back to where it was
 // Keeping on this device, or removing from it, everything that is picked (files and folders; the rest is left as it is).
 async function keepPicked(on) {
   for (const it of pick.items) {
@@ -8533,9 +8604,11 @@ function collectionBody(article, pane, id) {
   if (!c) { article.append(el('p', 'say', 'This collection is gone.')); return; }
   const kids = collectionTree(collections).kids.get(id) || [];
   const folders = [], tags = [], gone = [], refs = [];
+  let away = 0;   // items put away on this device: left out, and counted (asideNote)
   for (const it of c.items) {
     const kind = targetKind(it.target), path = targetPath(it.target);
     if (!targetThere(it.target)) { if (kind !== 'collection') gone.push(it); continue; }
+    if (!asideShown.on && (kind === 'folder' || kind === 'file') && (putAway(path) || putAway(path + '/'))) { away++; continue; }
     if (kind === 'folder' || (kind === 'file' && !docOf(path) && tally.has(path))) folders.push(path);
     else if (kind === 'tag') tags.push(it.target);
     else if (kind === 'collection') refs.push(collById(collIdOf(it.target)));
@@ -8548,6 +8621,7 @@ function collectionBody(article, pane, id) {
     article.append(grid);
   }
   if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.title = `Everything carrying ${tag}`; b.onclick = () => findTagged(tag.slice(1)); row.append(b); } article.append(row); }
+  if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   const members = membersIn(id);
   if (members.size) appendBrowse(article, pane, '', 'all', 'browse:' + collPath(id), (d) => members.has(d.path));
   else if (!kids.length && !folders.length && !tags.length && !refs.length) article.append(el('p', 'sub', 'Nothing in it yet. “add things…” below picks what goes in; “put in a collection…” on any folder’s page puts that folder here.'));
@@ -8674,6 +8748,8 @@ function drawCollections(section, draw, root, counts) {
     into.append(d);
   };
   for (const c of t.roots) { const sec = el('div', 'sect up'); kids.append(sec); drawColl(c, sec); }
+  const away = (state.aside || []).length;
+  if (away) { const line = el('button', 'qlink asideLine', `${away} put away on this device…`); line.title = 'Out of the lists for a while; press to bring back'; line.onclick = (e) => { e.preventDefault(); showAside(); }; kids.append(line); }
   section(' cat colls').append(det);
 }
 // The section of the list a folder at the top is in: the starter collection's, when the starter material is one; else
@@ -8842,7 +8918,11 @@ pickDrop.onclick = () => { if (pick.items.length) keepPicked(false); };
 pickInto.type = 'button';
 pickInto.title = 'Put what is picked in a collection instead';
 pickInto.onclick = () => { if (!pick.items.length) return; chooseCollection(pick.items.map((it) => it.target), () => endPick()); };
-pickBar.append(pickCount, pickHash, pickName, pickSave, pickInto, pickKeep, pickDrop, pickStop, pickHints);
+const pickAside = el('button', '', 'put away');
+pickAside.type = 'button';
+pickAside.title = 'Take everything picked out of the lists on this device, for a while (the hub keeps it; "Put away" in the settings brings it back)';
+pickAside.onclick = () => { if (!pick.items.length) return; putAside(pick.items.map((it) => { const k = targetKind(it.target), p = targetPath(it.target); return k === 'folder' ? p + '/' : k === 'file' ? p : ''; }).filter(Boolean)); endPick(); };
+pickBar.append(pickCount, pickHash, pickName, pickSave, pickInto, pickKeep, pickDrop, pickAside, pickStop, pickHints);
 treeEl.before(pickBar);
 const groupBtn = el('button', 'ic', '#');
 groupBtn.id = 'groupBtn';
@@ -10249,6 +10329,7 @@ $('moved').onclick = () => { location.href = '/'; };
 
   const saved = store.get('layout:' + config.root);
   if (saved?.panes?.length) state = { ...state, ...saved, opened: (saved.opened || []).filter((k) => k.startsWith(':cat:') || k === ':colls' || k === ':unfiled'), groupsOpen: [] };   // every folder, subfolder and group starts closed, whatever was open last time
+  learnAside();
   for (const p of state.panes) {
     p.tabs = p.tabs.filter(docOf);
     if (!p.tabs.includes(p.active)) p.active = p.tabs[0] || null;
