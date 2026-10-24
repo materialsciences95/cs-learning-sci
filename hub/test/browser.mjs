@@ -1562,6 +1562,40 @@ const checks = [
     await until(p, () => [...document.querySelectorAll('#seekNow .sub')].some((s) => s.textContent === 'Collections') && [...document.querySelectorAll('#seekNow .tag')].some((b) => b.textContent.startsWith('cs-learning')));
     check(t, true, 'the search opened empty lists the collections');
   }],
+  ['sort', async (t) => {
+    // One rule over a list, kept for the place on this device; the table's headings set the same rule.
+    const p = await page(t);
+    await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'discrete-math/' }, { target: 'linked-list.md' }] }] });
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelectorAll('.pane.active .item[data-path]').length >= 4);
+    const docs = await api('/api/docs'), changed = new Map(docs.map((d) => [d.path, d.changed]));
+    const order = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .item[data-path]')].map((r) => r.dataset.path));
+    let rows = await order();
+    check(t, rows.every((x, i) => !i || changed.get(rows[i - 1]) >= changed.get(x)), 'a collection lists newest first by default');
+    await p.selectOption('.pane.active .listBar select.sortSel', 'name:desc');
+    await until(p, () => document.querySelector('.pane.active .listBar select.sortSel').value === 'name:desc');
+    rows = await order();
+    const names = await p.evaluate(() => [...document.querySelectorAll('.pane.active .item[data-path] > span:first-child')].map((e) => e.textContent));
+    check(t, names.length > 2 && names.every((x, i) => !i || names[i - 1].localeCompare(x, undefined, { numeric: true, sensitivity: 'base' }) >= 0), 'Name, Z to A: ' + names.slice(0, 3).join(' · '));
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelector('.pane.active .listBar select.sortSel'));
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .listBar select.sortSel').value) === 'name:desc', 'kept for the place');
+    // The table shows the same rule, and its heading changes it for the list too.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'table')?.click());
+    await until(p, () => document.querySelector('.pane.active table.files th[aria-sort]'));
+    check(t, await p.evaluate(() => document.querySelector('.pane.active table.files th.name')?.getAttribute('aria-sort')) === 'descending', 'the table’s Name heading shows Z to A');
+    await p.evaluate(() => document.querySelector('.pane.active table.files th.when button').click());
+    await until(p, () => document.querySelector('.pane.active table.files th.when')?.getAttribute('aria-sort') === 'descending');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent !== 'table')?.click());
+    await until(p, () => document.querySelector('.pane.active .listBar select.sortSel'));
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .listBar select.sortSel').value) === 'added:desc', 'pressing Changed in the table makes the list newest first');
+    // Most notes first: a note on one of them puts it first.
+    await api('/api/notes', 'POST', { doc: 'discrete-math/lessons/6-counting.md', text: 'a note for the sort' });
+    await p.selectOption('.pane.active .listBar select.sortSel', 'notes:desc');
+    await until(p, () => document.querySelector('.pane.active .item[data-path]')?.dataset.path === 'discrete-math/lessons/6-counting.md');
+    check(t, true, 'most notes first');
+    await api('/api/config', 'PUT', { collections: [] });
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------

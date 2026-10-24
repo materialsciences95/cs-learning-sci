@@ -7084,8 +7084,9 @@ function sizesIn(folder) {
 }
 // Out of the reader, to keep elsewhere: an arrow leaving its box (the keep button's arrow goes down into the device).
 const DOWNLOAD_ICON = '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>';
-function fileTable(listing, files, folder, pane, whereOf) {
-  const sort = state.tableSort || { by: 'name', desc: false };
+// The table's headings set the list's rule (sortFor), so the table and the gallery or list agree: 'changed' is the rule's 'added'.
+function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + folder) {
+  const rule = sortFor(key), sort = { by: rule.by === 'added' ? 'changed' : ['name', 'kind', 'size'].includes(rule.by) ? rule.by : 'name', desc: ['name', 'kind', 'size', 'added'].includes(rule.by) ? rule.desc : false };
   const fileOf = (d) => d.book || d.path;
   const kindOf = (d) => (d.book ? 'EPUB' : (/\.([a-z0-9]{1,6})$/i.exec(d.path)?.[1] || '').toUpperCase() || '—');
   const nameOf = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
@@ -7101,7 +7102,7 @@ function fileTable(listing, files, folder, pane, whereOf) {
       const b = el('button', '', label);
       b.type = 'button';
       if (sort.by === by) { th.setAttribute('aria-sort', sort.desc ? 'descending' : 'ascending'); b.append(sort.desc ? ' ▾' : ' ▴'); }
-      b.onclick = () => { state.tableSort = { by, desc: sort.by === by ? !sort.desc : by === 'size' || by === 'changed' }; save(); fileTable(listing, files, folder, pane, whereOf); };
+      b.onclick = () => { setSort(key, by === 'changed' ? 'added' : by, sort.by === by ? !sort.desc : by === 'size' || by === 'changed'); fileTable(listing, files, folder, pane, whereOf, key); };
       th.append(b);
     } else th.append(el('span', 'vh', { sign: 'Kind of file', pic: 'Picture', dl: 'Keep on this device, or download' }[cls]));
     hr.append(th);
@@ -7174,6 +7175,58 @@ function thumbCell(d) {
   return td;
 }
 const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : n < 1 << 30 ? (n / (1 << 20)).toFixed(n < 10 << 20 ? 1 : 0) + ' MB' : (n / (1 << 30)).toFixed(2) + ' GB');
+
+// ---- one sort rule over every list -----------------------------------------------------------------------------
+// Each place a list is drawn (a folder's page, a collection's, a kind's: appendBrowse's `key`) keeps its own rule on this
+// device (`state.sort[key]`), and the table's headings set the same rule, so the two never disagree. Within the sections
+// a list already has (Pictures and video, Music, Books, Documents; or by folder), the items go by the rule.
+const SORTS = [
+  ['name', false, 'Name, A to Z'], ['name', true, 'Name, Z to A'], ['added', true, 'Newest first'], ['added', false, 'Oldest first'],
+  ['opened', false, 'Last opened first'], ['size', true, 'Largest first'], ['notes', true, 'Most notes first'], ['kind', false, 'By kind of file'],
+];
+const defaultSort = (key) => (key.startsWith('browse:collection:') ? { by: 'added', desc: true } : { by: 'name', desc: false });
+const sortFor = (key) => state.sort?.[key] || defaultSort(key);
+function setSort(key, by, desc) { state.sort = { ...(state.sort || {}), [key]: { by, desc } }; save(); }
+const sortName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
+const sortChanged = (d) => (d.book ? Math.max(0, ...d.pages.map((p) => p.changed || 0)) : d.changed || 0);
+const sortKind = (d) => (d.book ? 'EPUB' : (/\.([a-z0-9]{1,6})$/i.exec(d.path)?.[1] || '').toUpperCase());
+// `sizes`: what /api/files gave for the folders concerned (sizesIn), for "largest first"; without it sizes are unknown and alike.
+function sortItems(items, { by, desc }, sizes = new Map()) {
+  const recent = new Map((state.recent || []).map((p, i) => [p, i]));
+  const counts = new Map();
+  if (by === 'notes') for (const n of notes) { counts.set(n.doc, (counts.get(n.doc) || 0) + 1); const at = n.doc?.search(/\.epub\//i); if (at >= 0) { const b = n.doc.slice(0, at + 5); counts.set(b, (counts.get(b) || 0) + 1); } }
+  const fileOf = (d) => d.book || d.path;
+  const value = {
+    name: sortName, kind: sortKind, added: sortChanged,
+    opened: (d) => (d.book ? Math.min(...d.pages.map((p) => recent.get(p.path) ?? Infinity)) : recent.get(d.path) ?? Infinity),
+    size: (d) => sizes.get(fileOf(d))?.size ?? -1,
+    notes: (d) => counts.get(fileOf(d)) || 0,
+  }[by] || sortName;
+  return [...items].sort((a, b) => {
+    const x = value(a), y = value(b);
+    const c = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) : (x === y ? 0 : x < y ? -1 : 1);
+    return (desc ? -c : c) || sortName(a).localeCompare(sortName(b), undefined, { numeric: true, sensitivity: 'base' });
+  });
+}
+// The chooser, for a list's bar.
+function sortSelect(key, redraw) {
+  const sel = el('select', 'sortSel'), { by, desc } = sortFor(key);
+  sel.title = 'The order of this list, kept for this place on this device';
+  sel.setAttribute('aria-label', sel.title);
+  for (const [b, d, label] of SORTS) { const o = new Option(label, b + (d ? ':desc' : '')); o.selected = b === by && d === desc; sel.append(o); }
+  sel.onchange = () => { const [b, d] = sel.value.split(':'); setSort(key, b, d === 'desc'); redraw(); };
+  return sel;
+}
+// Sizes for "largest first": the folder's own, or, for a collection (no one folder), those of the top folders of what
+// is listed, a few at most (the last eight folders asked about are kept: sizesIn).
+const sizesForSort = new Map();   // key -> Map of sizes, once fetched
+async function fetchSizesFor(key, folder, items) {
+  const tops = folder ? [folder] : [...new Set(items.map((d) => (d.book || d.path).split('/')[0]).filter((t) => t && tally.has(t)))].slice(0, 8);
+  const all = new Map();
+  for (const m of await Promise.all(tops.map(sizesIn))) for (const [k, v] of m) all.set(k, v);
+  sizesForSort.set(key, all);
+  return all;
+}
 // `first`: the tile that is pressed until one has been chosen for this folder.
 // `only`: a test that narrows what is counted and listed (a set's page lists its own files, not those of the folders in it).
 function appendBrowse(article, pane, folder, first = null, key = 'browse:' + folder, only = null) {
@@ -7196,7 +7249,9 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
     listing.replaceChildren();
     const kind = KINDS.find((k) => k[0] === open);
     if (!kind) return;
-    const files = inside.filter((d) => kind[2](d.path));
+    const sort = sortFor(key), sizes = sizesForSort.get(key);
+    if (sort.by === 'size' && !sizes) fetchSizesFor(key, folder, inside).then(() => { if (listing.isConnected) draw(); });   // drawn again once the sizes are known
+    const files = sortItems(inside.filter((d) => kind[2](d.path)), sort, sizes);
     // What sets how the list is shown (gallery or table, the size of the cards, grouped or not) is a bar that stays at
     // the top of the pane as the list scrolls under it; a table's headings stay just under it (--barH).
     const bar = el('div', 'listBar');
@@ -7204,7 +7259,7 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
     new ResizeObserver(() => listing.style.setProperty('--barH', bar.offsetHeight + 'px')).observe(bar);
     const whereOf = (d) => (folderOf(d.path).slice(folder ? folder.length + 1 : 0) || 'here').replace(/\//g, ' / ');
     // A folder's page can list what is shown here as a table instead (fileTable): remembered for each folder.
-    if (folder && files.length) {
+    if ((folder || key.startsWith('browse:collection:')) && files.length) {   // a folder's page, or a collection's
       const tabled = !!state.tables?.[key], viewAs = el('div', 'viewAs'), cards = files.some((d) => isImage(d.path) || isVideo(d.path) || d.book || isPdf(d.path));
       viewAs.setAttribute('role', 'group');
       viewAs.setAttribute('aria-label', 'Show as');
@@ -7216,8 +7271,9 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
         viewAs.append(b);
       }
       bar.append(viewAs);
-      if (tabled) { fileTable(listing, files, folder, pane, whereOf); return; }
+      if (tabled) { fileTable(listing, files, folder, pane, whereOf, key); return; }
     }
+    if (files.length > 1) bar.append(sortSelect(key, draw));
     // Everything is listed together unless "group by folder" is chosen: offered only where what is listed is in more folders than one.
     const spread = new Set(files.map((d) => folderOf(d.path))).size > 1, grouped = spread && !!state.grouped;
     if (spread) {
