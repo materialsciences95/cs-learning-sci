@@ -415,8 +415,9 @@ const checks = [
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
     check(t, notesOnDisk().find((n) => n.text === text)?.quote === on, 'and the note is saved on them');
     const again = await selectWords(p, 5);
-    await p.evaluate(() => document.querySelector('#tree .file[data-path="linked-list.md"]').click());
-    await until(p, () => location.search.includes('linked-list.md'));
+    // A loose file at the top (a starter file's line is inside the starter collection now, closed).
+    await p.evaluate(() => document.querySelector('#tree .file[data-path="styled.html"]').click());
+    await until(p, () => location.search.includes('styled.html'));
     check(t, !(await p.textContent('#context')).includes(again), 'opening another document lets them go');
   }],
 
