@@ -1,5 +1,13 @@
 # Hub — to do
 
+## The front page's boxes fold; a card's count on its own line (24 October 2026)
+
+- [x] On the main front page, "Where you were", "Recent annotations" (was "Latest notes and highlights") and "Favourites (#fav)" each fold (`latestBox`): their name in the box's first line, how many are in it at its right, a ▸ that turns. #fav starts folded, the other two open; what is opened or folded is kept for this device (`state.latestOpen`). A little room between them. On a narrow page (a phone, a narrow pane), one under the other, they leave a 56 px strip at the right free, so the page can be scrolled past them with a thumb
+- [x] A note's text in those lists (and in "Your last note", and in a reference's label) is its words alone, without the markdown that shapes it (`plainMd` under `clip`: headings' #, quotes' >, list markers, links' and pictures' brackets, bold, slanted, struck out, inline code, code fences, rules; `a_name` and `a*b` left as they are, tags too)
+- [x] A folder's card: its name (up to two lines) and, on a line of its own under it, how much is in it, so the count no longer cuts the name short (it was at the right of the same line)
+- [x] Browser check "front page" (#fav folded and the others open, with names and counts; a note's markdown as plain words; opened and folded, kept over a reload; a card's count under its name; on a phone, the strip at the right). Screenshots on a computer and a phone. The suite 36 of 36
+- [ ] Not checked: Safari, Firefox, the iPhone
+
 ## The engine's 0.7.1 taken up; the plans re-read against the engine's (24 October 2026)
 
 - [x] The hub moves to the engine's 0.7.1 (`npm run engine:update`; the lockfile pins its commit, `7a4823cb87ea`; served under `/vendor/marginalia/0.7.1/`): the flyout's short form on a touch screen now has a check beside the swatch, and one press on it highlights in the colour in use (the engine's fifteenth pass; `REVIEW.md` 68, closed). Checked here: `make test` (units, the contract, links, served) with the server built against the new header; `test/anchors.mjs`, 130 against 0.7.1's cases; on a scratch hub at 390 px, the flyout over a selection shows swatch (28 px), check (32 px) and "note", and one press on the check leaves one highlight on the page, with no script error. The browser suite against 0.7.1: 35 of 35 (headless Chromium). Not checked: an iPhone (the engine's pass says the same)

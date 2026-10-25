@@ -856,7 +856,10 @@
   .thumb.unit { cursor: pointer; }
   .thumb.unit:hover, .thumb.unit:focus-visible { border-color: var(--accent); }
   .thumb.unit i svg { width: 34%; height: auto; }
-  .thumb.unit b small { float: right; margin-left: 8px; color: var(--muted); font-weight: 400; }
+  /* Its name (up to two lines) and, on a line of its own under it, how much is in it: the count never cuts the name short. */
+  .thumb.unit b { white-space: normal; }
+  .thumb.unit b .nm { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  .thumb.unit b small { display: block; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* a book on a shelf: upright, its cover whole */
   .thumb.book { aspect-ratio: 2 / 3; cursor: pointer; background: var(--paper); }
   .thumb.book img, .thumb.book canvas { object-fit: contain; object-position: top; }
@@ -952,10 +955,16 @@
   .latest { float: right; width: 230px; max-height: 70vh; overflow-y: auto; margin: 16px 0 12px 24px; padding: 8px 10px; border: 1px solid var(--rule); background: var(--shade); font: 13px/1.35 var(--head); }
   .latest h5 { margin: 0 0 2px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .latest .empty { margin: 6px 0 0; color: var(--muted); }
-  .latest.favs { clear: right; margin-top: 0; max-height: 50vh; }   /* what is in #fav, under the latest notes */
+  /* Each folds (latestBox): its name and how many are in it on the line that folds it. */
+  .latest summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; list-style: none; font: 600 13px/1.3 var(--head); color: var(--ink); }
+  .latest summary::-webkit-details-marker { display: none; }
+  .latest summary::before { content: '\25B8'; flex: none; width: 10px; color: var(--muted); font-size: 11px; transition: transform .15s; }
+  .latest details[open] > summary::before { transform: rotate(90deg); }
+  .latest summary small { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .latest.favs { clear: right; margin-top: 8px; max-height: 50vh; }   /* what is in #fav, under the latest notes */
   .tick { border-left: 3px solid var(--rule); padding: 3px 0 3px 8px; margin-top: 8px; cursor: pointer; }
   /* where you were, at the top of the main front page's column */
-  .latest.where + .latest { clear: right; margin-top: 0; }
+  .latest.where + .latest { clear: right; margin-top: 8px; }
   .latest[hidden] { display: none; }
   .whereRow { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   .whereRow .words { flex: 1; min-width: 0; }
@@ -1016,7 +1025,8 @@
   }
   .tick .quote { font-family: var(--body); font-style: italic; color: var(--muted); }
   .tick .meta { margin-top: 2px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  @container (max-width: 560px) { .latest { float: none; width: auto; max-height: 40vh; margin: 16px 0 0; } }
+  /* On a narrow page, one under the other, with a strip at the right left free to scroll the page past them. */
+  @container (max-width: 560px) { .latest { float: none; width: auto; max-height: 40vh; margin: 16px 56px 0 0; } .latest.favs, .latest.where + .latest { margin-top: 8px; } }
   .note.lost .quote::after { content: ' · not found in this document as it is now'; font-style: normal; color: var(--accent); }
   .note { border-top: 1px solid var(--rule); padding: 10px 0; }
   /* a reply, under the note it answers */
