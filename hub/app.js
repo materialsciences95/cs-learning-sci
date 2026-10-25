@@ -3799,6 +3799,35 @@ function plusBtn(target) {
   plus.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openDoc(target(), { keep: true }); };
   return plus;
 }
+// Where a file is, as a mark that changes it: waiting to be sent (↑; pressed, it is discarded), copied to this device
+// (●; pressed, the copy is removed) or on the server only (○; pressed, a copy is kept). Null for what cannot be kept.
+// `after`: what to draw again once it has changed, besides the file list (which keepCopy and dropCopy draw).
+function keepMark(path, after) {
+  if (!isPending(path) && !canKeep(path)) return null;
+  const pend = isPending(path), here = kept.has(path);
+  const st = el('button', 'st ' + (pend ? 'wait' : here ? 'kept' : ''), pend ? '↑' : here ? '●' : '○');
+  st.type = 'button';
+  st.title = pend ? 'Added on this device, waiting to be sent to the server. Press to discard it.'
+    : here ? 'A copy is on this device, so it opens without the server. Press to remove the copy.'
+    : 'On the server only. Press to keep a copy on this device.';
+  st.setAttribute('aria-label', st.title);
+  st.onclick = async (e) => { e.stopPropagation(); if (pend) await discardPending(path); else if (here) await dropCopy(path); else await keepCopy(path); after?.(); };
+  return st;
+}
+// The file itself, saved out of the reader: a download in a browser; in the installed app, shown over the reader with
+// the share sheet (openOut). `n`: its size, for the title, where it is known. The icon: an arrow leaving its box (the
+// keep button's arrow goes down into the device).
+const DOWNLOAD_ICON = '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>';
+function dlLink(file, n) {
+  const a = el('a', 'ic dlB'), given = givenName(file);
+  a.href = rawUrl(file);
+  a.download = given;
+  a.title = 'Download ' + given + (n != null ? ' (' + fileSize(n) + ')' : '') + ': save the file itself, out of the reader';
+  a.setAttribute('aria-label', a.title);
+  a.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DOWNLOAD_ICON}</svg>`;
+  a.onclick = (e) => { e.stopPropagation(); openOut(a.href, given, e); };
+  return a;
+}
 function fileRow(d, label, counts) {
   const row = el('div', 'file');
   row.tabIndex = 0;
@@ -3811,17 +3840,8 @@ function fileRow(d, label, counts) {
   const n = counts.get(d.path) || 0;
   if (n) row.append(el('small', '', n));
   row.append(plusBtn(() => d.path));
-  // Where this file is: waiting to be sent, copied to this device, or on the server only.
-  if (isPending(d.path) || canKeep(d.path)) {
-    const pend = isPending(d.path), here = kept.has(d.path);
-    const st = el('button', 'st ' + (pend ? 'wait' : here ? 'kept' : ''), pend ? '↑' : here ? '●' : '○');
-    st.title = pend ? 'Added on this device, waiting to be sent to the server. Press to discard it.'
-      : here ? 'A copy is on this device, so it opens without the server. Press to remove the copy.'
-      : 'On the server only. Press to keep a copy on this device.';
-    st.setAttribute('aria-label', st.title);
-    st.onclick = (e) => { e.stopPropagation(); if (pend) discardPending(d.path); else if (here) dropCopy(d.path); else keepCopy(d.path); };
-    row.append(st);
-  }
+  const st = keepMark(d.path);
+  if (st) row.append(st);
   if (isAudio(d.path) || isVideo(d.path)) row.append(queueBtn(d.path));
   const side = el('button', 'sideBtn', '\u2192');   // a small arrow, as rightBtn's
   side.title = 'Open on the right, beside what is open';
@@ -7164,8 +7184,6 @@ function sizesIn(folder) {
   while (folderSizes.size > 8) folderSizes.delete(folderSizes.keys().next().value);   // the last few folders looked at
   return got;
 }
-// Out of the reader, to keep elsewhere: an arrow leaving its box (the keep button's arrow goes down into the device).
-const DOWNLOAD_ICON = '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>';
 // The table's headings set the list's rule (sortFor), so the table and the gallery or list agree: 'changed' is the rule's 'added'.
 function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + folder) {
   const rule = sortFor(key), sort = { by: rule.by === 'added' ? 'changed' : ['name', 'kind', 'size'].includes(rule.by) ? rule.by : 'name', desc: ['name', 'kind', 'size', 'added'].includes(rule.by) ? rule.desc : false };
@@ -7216,14 +7234,7 @@ function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + fold
       else {
         if (d.book && d.pages.length) dl.append(bookKeep(d));
         else if (!d.book && canKeep(file) && !gateOf(file)) dl.append(keepBtn(file));
-        const a = el('a', 'ic dlB'), given = givenName(file);
-        a.href = rawUrl(file);
-        a.download = given;
-        a.title = 'Download ' + given + (n != null ? ' (' + fileSize(n) + ')' : '') + ': save the file itself, out of the reader';
-        a.setAttribute('aria-label', a.title);
-        a.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DOWNLOAD_ICON}</svg>`;
-        a.onclick = (e) => { e.stopPropagation(); openOut(a.href, given, e); };
-        dl.append(a);
+        dl.append(dlLink(file, n));
       }
       tr.append(sign, ...(pics ? [thumbCell(d)] : []), name, el('td', 'kind', kindOf(d)), el('td', 'size', n != null ? fileSize(n) : '—'), when, dl);
       const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
@@ -7265,7 +7276,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '#tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
+const ITEM_TARGETS = '.sect.group .file[data-target], .latest.favs .tick[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -7273,6 +7284,11 @@ function itemOf(node) {
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
   if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
   if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
+  if (e.dataset.target) {   // a line under a tag: what it was put there as
+    const t = e.dataset.target, kind = targetKind(t), path = targetPath(t);
+    const it = kind === 'collection' ? { kind, id: collIdOf(t) } : kind === 'note' ? { kind, id: t.slice(t.indexOf('#note:') + 6) } : kind === 'folder' ? { kind, path } : itemFromPath(path);
+    return { ...(it || { kind: 'none' }), el: e };
+  }
   const it = itemFromPath(e.dataset.path ?? e.title);
   return it ? { ...it, el: e } : null;
 }
@@ -7350,8 +7366,13 @@ function itemActions(it) {
   }
   return out;
 }
-// Show the menu for an item, at a point on the screen (kept inside the window).
-function showItemMenu(it, x, y) { showMenu(itemActions(it), x, y); }
+// Show the menu for an item, at a point on the screen (kept inside the window). A line under a tag has, last, the way
+// out from under it.
+function showItemMenu(it, x, y) {
+  const acts = itemActions(it), tag = it.el?.dataset.tag, target = it.el?.dataset.target;
+  if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }]);
+  showMenu(acts, x, y);
+}
 // The menu itself, for any list of [label, what it does, (asks again first)].
 function showMenu(acts, x, y) {
   if (!acts.length) return;
@@ -9384,6 +9405,34 @@ function appendTags(article) {
   if (over) over.after(box); else article.prepend(box);
   draw();
 }
+// The buttons on a line of what is under a tag, wherever a tag's items are listed (the file list, the search, the
+// front page's #fav): for a file, download it and keep it on this device or remove the copy (○ ●, as in the file list);
+// for anything, open it on the right (→) and take it out from under the tag (×) (REVIEW.md 76). The rest (put in a
+// collection, put away…) is under ⋯ or a right click on the line, as on any item.
+function tagLineButtons(item, g, redraw) {
+  const out = [], path = targetKind(item.target) === 'file' ? targetPath(item.target) : '', d = path ? docOf(path) : null;
+  if (d && !d.gallery && !gateOf(path)) {
+    if (!isPending(path)) out.push(dlLink(path));
+    const st = keepMark(path, redraw);
+    if (st) out.push(st);
+  }
+  out.push(rightBtn(() => openRef(item.target, true)));
+  const x = el('button', 'untag', '\u00d7');
+  x.type = 'button';
+  x.title = `Take out from under #${g.tag}`;
+  x.setAttribute('aria-label', x.title);
+  x.onclick = (e) => { e.stopPropagation(); untag(g.tag, item.target); redraw(); };
+  out.push(x);
+  return out;
+}
+// Take what a target names out from under a tag (the tag goes when nothing is left under it).
+function untag(tag, target) {
+  const g = groups.find((x) => x.tag === tag);
+  if (!g) return;
+  g.items = g.items.filter((x) => x.target !== target);
+  if (!g.items.length) groups = groups.filter((x) => x !== g);
+  saveGroups();
+}
 // The groups, at the top of the file list.
 // `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
 function drawGroups(section, redraw = renderTree) {
@@ -9406,17 +9455,16 @@ function drawGroups(section, redraw = renderTree) {
       let inFolder = '';
       try { inFolder = decodeURIComponent(item.target.split('#')[0]); } catch { /* as it is */ }
       if (inFolder && gateOf(inFolder)) continue;
-      const row = el('div', 'file'), out = el('button', '', '\u00d7');
+      const row = el('div', 'file');
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.title = shownLabel(item);
-      // What it is, so that it can be picked into another tag, or referred to in a note, from here (paintRefs).
+      // What it is, so that it can be picked into another tag, or referred to in a note, from here (paintRefs), and
+      // what can be done with it is under ⋯ or a right click (itemOf).
       row.dataset.target = item.target;
       row.dataset.label = item.label || '';
-      out.title = 'Take out from under this tag';
-      out.setAttribute('aria-label', out.title);
-      out.onclick = (e) => { e.stopPropagation(); g.items = g.items.filter((x) => x !== item); if (!g.items.length) groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
-      row.append(el('span', 'name', shownLabel(item)), rightBtn(() => openRef(item.target, true)), out);
+      row.dataset.tag = g.tag;
+      row.append(el('span', 'name', shownLabel(item)), ...tagLineButtons(item, g, redraw));
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       kids.append(row);
     }
@@ -10462,10 +10510,13 @@ function renderLatest() {
     const items = (favGroup()?.items || []).filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }).reverse();
     box.hidden = !items.length;   // "#fav" on the note box says how to add to it
     latestBox(box, 'favs', 'Favourites (#fav)', items.length, items.map((item) => {
-      const row = el('div', 'tick');
+      const row = el('div', 'tick tagged'), g = favGroup();
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
-      row.append(el('div', 'said', shownLabel(item)));
+      Object.assign(row.dataset, { target: item.target, label: item.label || '', tag: g.tag });
+      const acts = el('span', 'acts');
+      acts.append(...tagLineButtons(item, g, renderLatest));
+      row.append(el('div', 'said', shownLabel(item)), acts);
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       return row;
     }));

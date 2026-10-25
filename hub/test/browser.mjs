@@ -1708,6 +1708,46 @@ const checks = [
     check(t, tag && ['attack.md', 'fonts.pdf'].every((x) => tag.items.some((it) => it.target === x)), `what is under #fav is picked into a new tag (${JSON.stringify(tag?.items)})`);
     await api('/api/config', 'PUT', { tags: [] });
   }],
+  ['a tag\'s lines', async (t) => {
+    // Each line under a tag, in the file list and in the front page's #fav: download, kept here or not, open on the
+    // right, take out from under the tag; and the item menu on a right click (REVIEW.md 76).
+    await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Attack', target: 'attack.md', ts: 1 }, { label: 'Fonts', target: 'fonts.pdf', ts: 1 }, { label: 'trips', target: 'trips/', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'styled.html');
+    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
+    await p.click('#tree .sect.group .tags .tag');
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 3);
+    const line = '#tree .sect.group .kids .file[data-target="attack.md"]';
+    const has = await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, [...r.querySelectorAll('a, button')].map((b) => b.classList[b.classList.length - 1])]));
+    check(t, JSON.stringify(has) === JSON.stringify([['attack.md', ['dlB', 'st', 'sideB', 'untag']], ['fonts.pdf', ['dlB', 'st', 'sideB', 'untag']], ['trips/', ['sideB', 'untag']]]), `a file under a tag has download, keep, → and ×; a folder → and × (${JSON.stringify(has)})`);
+    const href = await p.getAttribute(`${line} .dlB`, 'href');
+    check(t, /attack\.md/.test(href) && (await p.getAttribute(`${line} .dlB`, 'download')) === 'attack.md' && (await fetch(new URL(href, base))).ok, `its download is the file itself (${href})`);
+    await p.click(`${line} .st`);
+    await until(p, (l) => document.querySelector(l + ' .st.kept'), line, 15000);
+    await p.click(`${line} .st`);
+    await until(p, (l) => document.querySelector(l + ' .st') && !document.querySelector(l + ' .st.kept'), line);
+    check(t, await p.evaluate(() => !document.querySelector('#tree .file.active[data-path="attack.md"]')), 'kept on this device and the copy removed from the line, without opening it');
+    await p.click(line, { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, menu.includes('Download') && menu.includes('Put in a collection…') && menu.at(-1) === 'Take out of #fav', `a right click on it gives the item's menu, with taking it out of the tag (${menu})`);
+    await p.mouse.click(3, 3);
+    await p.click(`${line} .untag`);
+    let fav;
+    for (let i = 0; i < 40; i++) { await p.waitForTimeout(100); fav = (await api('/api/config')).tags.find((g) => g.tag === 'fav'); if (fav && !fav.items.some((it) => it.target === 'attack.md')) break; }
+    check(t, fav && fav.items.length === 2 && !fav.items.some((it) => it.target === 'attack.md'), `× takes it out from under the tag, on the hub (${JSON.stringify(fav?.items.map((it) => it.target))})`);
+    // The front page's #fav box: the same buttons on each line.
+    await open(p, (await api('/api/config')).front);
+    await until(p, () => document.querySelector('.latest.favs summary'));
+    if (!(await p.evaluate(() => document.querySelector('.latest.favs details')?.open ?? document.querySelector('.latest.favs .tick')))) await p.click('.latest.favs summary');
+    await until(p, () => document.querySelector('.latest.favs .tick.tagged[data-target="fonts.pdf"] .dlB'));
+    const front = await p.evaluate(() => [...document.querySelectorAll('.latest.favs .tick.tagged')].map((r) => [r.dataset.target, r.querySelectorAll('.dlB, .st, .untag').length]));
+    check(t, JSON.stringify(front) === JSON.stringify([['trips/', 1], ['fonts.pdf', 3]]), `the front page's #fav has them too (${JSON.stringify(front)})`);
+    await p.click('.latest.favs .tick.tagged[data-target="fonts.pdf"] .untag');
+    await until(p, () => !document.querySelector('.latest.favs .tick.tagged[data-target="fonts.pdf"]'));
+    check(t, !(await api('/api/config')).tags.find((g) => g.tag === 'fav').items.some((it) => it.target === 'fonts.pdf'), '  and its × takes it out of #fav');
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
   ['put away', async (t) => {
     // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.
     const p = await page(t);
