@@ -124,6 +124,21 @@ const api = async (url, method = 'GET', body) => {
 // styles. (The server's content policy would stop a script anyway; this keeps
 // the page from being rearranged or made to phone home.)
 const CLEAN = { FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'option', 'iframe', 'frame', 'object', 'embed', 'link', 'meta', 'base'], FORBID_ATTR: ['style', 'srcset', 'ping', 'formaction', 'action'] };
+// A markdown file's front matter: a first line of "---", up to a line of "---" or "..." starting in its first 64 KB. It
+// is YAML for programs (a clip exported from Focus Aid carries its id and tags so), and is not shown; the server reads
+// its tags and title by the same rule (read_front in server-cpp/src/hub.cpp). Only what is drawn goes without it: the
+// front page's editor is given the whole file, so saving keeps it.
+function withoutFront(md) {
+  if (!/^[ \t]*---[ \t]*\r?\n/.test(md)) return md;
+  for (let at = md.indexOf('\n') + 1; at > 0 && at < md.length && at < 65536;) {
+    let end = md.indexOf('\n', at);
+    if (end < 0) end = md.length;
+    const line = md.slice(at, end).trim();
+    if (line === '---' || line === '...') return md.slice(end + 1);
+    at = end + 1;
+  }
+  return md;   // never closed: a rule, then the document
+}
 function safeHtml(markdown) {
   const box = document.createElement('template');
   box.innerHTML = DOMPurify.sanitize(marked.parse(markdown), CLEAN);
@@ -2662,6 +2677,7 @@ function applyLocks() {
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
   collMembers = new Map();
   alikeIdx = null;
+  fileTagIdx = tagIdx = null;   // the tags files give themselves are the list's (see fileTagged)
 }
 // After a lock is opened, closed, set or removed: redraw everything that could show the folder.
 async function locksChanged() {
@@ -3099,12 +3115,12 @@ function drawFound() {
   const some = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
   // "#name" with no group of that name: the groups there are, as marks to press.
   if (findTag && !findTag.tags.size) {
-    const near = recentGroups().filter((g) => g.tag.toLowerCase().includes(findTag.name)), list = near.length ? near : recentGroups();
-    foundEl.append(el('div', 'sub', !groups.length ? 'No tags yet. Press # beside Files to make one, or #fav over the note box.'
+    const every = tagsShown(true), near = every.filter((g) => g.tag.toLowerCase().includes(findTag.name)), list = near.length ? near : every;
+    foundEl.append(el('div', 'sub', !every.length ? 'No tags yet. Press # beside Files to make one, or #fav over the note box.'
       : findTag.name ? `No tag is called #${findTag.name}. ${near.length ? 'Tags with that in their name:' : 'The tags there are:'}` : 'Find what carries a tag: what was put under it, and everything on that.'));
     const chips = el('div', 'tags');
     for (const g of list.slice(0, 12)) { const b = el('button', 'tag', '#' + g.tag); b.onclick = () => findTagged(g.tag); chips.append(b); }
-    if (groups.length) foundEl.append(chips);
+    if (every.length) foundEl.append(chips);
     return;
   }
   const fresh = freshness(), byFresh = (a, b) => fresh(b) - fresh(a);
@@ -4746,7 +4762,7 @@ async function drawDoc(pane, hash, keepScroll) {
   const md = await fetchDoc(path);
   if (views[pane] !== v || state.panes[pane].active !== path) return; // changed while loading
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.replaceChildren(safeHtml(md));
+  article.replaceChildren(safeHtml(/\.md$/i.test(path) ? withoutFront(md) : md));
   if (isHtml(path)) {
     // Its code, being in a codebase: the page it makes, a press away.
     const says = el('p', 'viewAs', 'In a codebase, so shown as its code. '), page = el('button', 'link', 'show the page');
@@ -7544,7 +7560,7 @@ function carryOffers(doc) {
 async function planCarries(list, to) {
   const r = await call('/api/doc?path=' + encodeURIComponent(to), { quiet: true });
   if (!r.ok) throw new Error('the document could not be read');
-  const src = await r.text(), texts = /\.md$/i.test(to) ? markdownBlocks(src) : isHtml(to) ? htmlBlocks(src) : textBlocks(src);
+  const src = await r.text(), texts = /\.md$/i.test(to) ? markdownBlocks(withoutFront(src)) : isHtml(to) ? htmlBlocks(src) : textBlocks(src);   // the blocks drawn: front matter is not
   const v = views.find((x, i) => state.panes[i]?.active === to);
   const heads = (v?.heads || []).map((h) => ({ slug: h.dataset.slug, text: h.textContent.trim() }));
   const mod = { mapOf, blocksOf, place, anchorAt, squeeze };
@@ -8652,7 +8668,12 @@ function expandTarget(target, seen = new Set()) {
   const under = (f) => docs.filter((d) => d.path.startsWith(f + '/') && !isFront(d.path) && !d.gallery && !d.front).map((d) => d.path);
   if (kind === 'folder') return under(path);
   if (kind === 'file' || kind === 'heading' || kind === 'note') { const d = docOf(path); return d && !d.gallery ? [path] : tally.has(path) ? under(path) : []; }   // a book is a folder of pages
-  if (kind === 'tag') { if (seen.has(target)) return []; seen.add(target); const g = groups.find((x) => x.tag.toLowerCase() === target.slice(1).toLowerCase()); return (g?.items || []).flatMap((it) => expandTarget(it.target, seen)); }
+  if (kind === 'tag') {
+    if (seen.has(target)) return [];
+    seen.add(target);
+    const name = target.slice(1).toLowerCase(), g = groups.find((x) => x.tag.toLowerCase() === name);
+    return [...(g?.items || []).flatMap((it) => expandTarget(it.target, seen)), ...(fileTagged().get(name)?.paths || [])];   // and the files tagged so in themselves
+  }
   return [];
 }
 let collMembers = new Map();   // id -> the documents in it (membersOf); forgotten when the collections or the list of documents change
@@ -9079,8 +9100,41 @@ function tagIndex() {
       else put(docsT, path, tag);
     }
   }
+  for (const [tag, e] of fileTagged()) for (const p of e.paths) put(docsT, p, tag);   // and those the files give themselves
   return (tagIdx = { docs: docsT, heads, partly, noteIds, dirs });
 }
+// The tags a file gives itself: a markdown file's front matter (`tags: [a, b]`), which the server lists as the
+// document's `tags` (read_front in server-cpp/src/hub.cpp; a clip exported from Focus Aid carries its tags so). They
+// are tags as those of hub.json are, found by "#name", shown with them and carried by the notes on the file, but they
+// are the file's: here nothing can be taken out from under them or deleted, and they change when the file does.
+// Lower case, as tags are compared. Made again with the list of documents (applyLocks), which leaves out what is locked.
+let fileTagIdx = null;
+function fileTagged() {
+  if (fileTagIdx) return fileTagIdx;
+  const out = new Map();   // tag -> { tag, paths, ts: when the latest of them changed }
+  for (const d of docs) for (const t of d.tags || []) {
+    const tag = String(t).toLowerCase(), e = out.get(tag) || out.set(tag, { tag, paths: [], ts: 0 }).get(tag);
+    if (e.paths[e.paths.length - 1] !== d.path) e.paths.push(d.path);   // each document once (its tags differ, but may differ only in case)
+    e.ts = Math.max(e.ts, (d.changed || 0) * 1000);
+  }
+  return (fileTagIdx = out);
+}
+// Every tag there is, as the lists show them: each of hub.json's (`group`, what was put under it as `items`) and then
+// those that only files give, by name; `files` are the documents that carry it in their own front matter and were not
+// put under it as well. With `recent`, the most recently made, added to or changed first.
+function tagsShown(recent = false) {
+  const ft = fileTagged(), seen = new Set();
+  const targetOf = (it) => { try { return decodeURIComponent(it.target); } catch { return it.target; } };
+  const out = (recent ? recentGroups() : groups).map((g) => {
+    const key = g.tag.toLowerCase(), put = new Set(g.items.map(targetOf));
+    seen.add(key);
+    return { tag: g.tag, group: g, items: g.items, files: (ft.get(key)?.paths || []).filter((p) => !put.has(p)), ts: g.ts || 0 };
+  });
+  const own = [...ft.values()].filter((e) => !seen.has(e.tag)).map((e) => ({ tag: e.tag, group: null, items: [], files: e.paths, ts: e.ts }));
+  own.sort((a, b) => a.tag.localeCompare(b.tag));
+  return recent ? [...out, ...own].sort((a, b) => b.ts - a.ts) : [...out, ...own];   // the sort keeps the groups' order where times tie
+}
+const tagCount = (t) => t.items.length + t.files.length;
 // The tags a document carries: its own, the book it is a page of, the folders it is in. With `partly`, also those of a
 // heading in it (the document is then where something with the tag is).
 function docTags(path, partly) {
@@ -9107,7 +9161,7 @@ const taggedNotes = (tags) => notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)
 function tagQuery(q) {
   const m = /^#+([^\s#]*)\s*(.*)$/.exec(q);
   if (!m) return null;
-  const name = m[1], all = groups.map((g) => g.tag.toLowerCase()), same = all.filter((t) => t === name);
+  const name = m[1], all = tagsShown().map((g) => g.tag.toLowerCase()), same = all.filter((t) => t === name);
   return { name, words: m[2].trim(), tags: new Set(same.length ? same : name ? all.filter((t) => t.startsWith(name)) : []) };
 }
 // Look for what carries a tag, from a group's line.
@@ -9271,21 +9325,24 @@ pickName.addEventListener('keydown', (e) => { if (e.key === 'Enter') savePick();
 // Every group on the main front page, the most recent first, under the latest searches and over the title: closed
 // until pressed, like them. Pressing a group lists what is in it, there.
 function appendTags(article) {
-  if (!groups.length) return;
+  const every = tagsShown(true);
+  if (!every.length) return;
   const box = el('details', 'tags searches'), sum = el('summary', '', 'Tags'), chips = el('div', 'chips'), listing = el('div', 'listing');
-  sum.append(el('small', '', ' · ' + groups.length));
+  sum.append(el('small', '', ' · ' + every.length));
   let open = null;
   const draw = () => {
     for (const c of chips.children) c.setAttribute('aria-pressed', c.dataset.tag === open);
-    const g = groups.find((x) => x.tag === open);
-    listing.replaceChildren(...(g ? g.items : []).map((item) => {
+    const g = every.find((x) => x.tag === open);
+    const line = (label, go) => {
       const row = el('div', 'item');
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
-      row.append(el('span', '', shownLabel(item)));
-      row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
+      row.append(el('span', '', label));
+      row.onclick = go;
       return row;
-    }));
+    };
+    listing.replaceChildren(...(g ? g.items : []).map((item) => line(shownLabel(item), (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey))),
+      ...(g ? g.files : []).map((p) => line(titleOf(docOf(p)), (e) => openRef(p, e.metaKey || e.ctrlKey || e.altKey))));
     const carry = g ? taggedNotes(new Set([g.tag.toLowerCase()])).length : 0;
     if (carry) {
       const find = el('button', 'qlink', `${carry} ${carry === 1 ? 'highlight or note carries' : 'highlights and notes carry'} #${g.tag}`);
@@ -9293,10 +9350,10 @@ function appendTags(article) {
       listing.append(find);
     }
   };
-  for (const g of recentGroups()) {
+  for (const g of every) {
     const c = el('button', '', '#' + g.tag);
     c.dataset.tag = g.tag;
-    c.append(el('small', '', ' \u00b7 ' + g.items.length));
+    c.append(el('small', '', ' \u00b7 ' + tagCount(g)));
     c.onclick = () => { open = open === g.tag ? null : g.tag; draw(); };
     chips.append(c);
   }
@@ -9308,16 +9365,18 @@ function appendTags(article) {
 // The groups, at the top of the file list.
 // `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
 function drawGroups(section, redraw = renderTree) {
-  if (!groups.length) return;
+  const every = tagsShown();
+  if (!every.length) return;
   // Every group is a small mark, #name and how many are in it, one after another on as many lines as they need.
   // What is in a group is listed only once its mark is pressed, under the marks; pressing it again, or another, puts the list away.
+  // A tag that files give themselves (fileTagged) lists them after what was put under it, with no × (the file says so).
   const box = section(' group'), bar = el('div', 'tags'), open = state.groupsOpen || [];
   box.append(bar);
-  for (const g of groups) {
-    const on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
-    mark.append(el('small', '', ' ' + g.items.length));
+  for (const t of every) {
+    const g = t.group || t, n = tagCount(t), on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
+    mark.append(el('small', '', ' ' + n));
     mark.setAttribute('aria-expanded', on);
-    mark.title = on ? 'Put the list of what is under this tag away' : `List the ${g.items.length} under this tag`;
+    mark.title = on ? 'Put the list of what is under this tag away' : `List the ${n} under this tag`;
     mark.onclick = () => { state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
     bar.append(mark);
     if (!on) continue;
@@ -9338,6 +9397,15 @@ function drawGroups(section, redraw = renderTree) {
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       kids.append(row);
     }
+    for (const p of t.files) {
+      const row = el('div', 'file from-file');
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.title = `${titleOf(docOf(p))}: tagged so in the file itself`;
+      row.append(el('span', 'name', titleOf(docOf(p))), rightBtn(() => openRef(p, true)));
+      row.onclick = (e) => openRef(p, e.metaKey || e.ctrlKey || e.altKey);
+      kids.append(row);
+    }
     // What can be played goes to the queue in one press.
     const plays = g.items.map((x) => { try { return x.target.includes('#') ? '' : decodeURIComponent(x.target); } catch { return ''; } }).filter((p) => p && (isAudio(p) || isVideo(p)) && docOf(p));
     const foot = el('div', 'group-foot');
@@ -9354,9 +9422,13 @@ function drawGroups(section, redraw = renderTree) {
       play.onclick = () => { queue = [...queue, ...plays.filter((p) => !queue.includes(p))]; saveQueue(); renderPlayers(); };
       foot.append(play);
     }
-    const drop = el('button', 'qlink', 'delete tag');
-    drop.onclick = () => { if (drop.textContent === 'delete tag') return (drop.textContent = 'really delete?'); groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
-    foot.append(drop);
+    // Deleting takes away what was put under it; a tag the files give themselves stays while they do.
+    if (t.group) {
+      const drop = el('button', 'qlink', 'delete tag');
+      if (t.files.length) drop.title = `What was put under it goes; the ${t.files.length} tagged so in the file itself keep the tag`;
+      drop.onclick = () => { if (drop.textContent === 'delete tag') return (drop.textContent = 'really delete?'); groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
+      foot.append(drop);
+    } else foot.append(el('small', 'from-files', 'tagged so in the files themselves'));
     kids.append(foot);
     box.append(kids);
   }

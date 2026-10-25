@@ -72,6 +72,14 @@ PYEOF
   printf '0123456789abcdefghij' > "$1/b/clip.mp4"
   printf 'not really a png' > "$1/b/pic.png"
   printf '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > "$1/b/drawing.svg"
+  # Front matter (read_front): tags in each way YAML writes a list, a title for a file with no heading, a comment that
+  # is not a title, a first rule that is not front matter at all, and Windows line ends.
+  mkdir -p "$1/fm"
+  printf -- '---\nid: q_1\ntags: [linear-algebra, "ch-3:eigen", '"'"'#Quoted Tag'"'"', linear-algebra]\ntitle: Not this one\n---\n# Clip heading\n\nBody.\n' > "$1/fm/clip.md"
+  printf -- '---\ntitle: "From the front matter"\ntags:\n  - one\n  - two  words\n- "#three"\nother: x\n---\nNo heading in the body.\n' > "$1/fm/listed.md"
+  printf -- '---\n# a comment, not the title\ntags: a, b c\n---\nNo heading either.\n' > "$1/fm/plain.md"
+  printf -- '---\n# Ruled\n\ntags: [none]\n' > "$1/fm/rule.md"
+  printf -- '---\r\ntags: [win]\r\n---\r\n# Windows\r\n' > "$1/fm/crlf.md"
 }
 fixture "$WORK/cpp/ws"
 
