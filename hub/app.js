@@ -2900,6 +2900,7 @@ function applyLocks() {
     if (gateOf(frontOf(f)) === f && !docs.some((d) => d.path === frontOf(f)) && allDocs.some((d) => d.path.startsWith(f + '/')))
       docs.push({ path: frontOf(f), group: f, title: f.split('/').pop(), side: false, front: false });
   }
+  nameAlike(docs);
   docMap = new Map(docs.map((d) => [d.path, d]));
   countKinds();
   // A folder with pictures or videos of its own has a gallery: a page that is
@@ -3940,6 +3941,20 @@ const FRONT_NAMES = { cover: 'Cover', titlePage: 'Title page', copyright: 'Copyr
 let fronts = null;
 const bookFronts = () => (fronts?.root === config.root ? fronts.books : (fronts = { root: config.root, books: store.get('bookFronts:' + config.root) || {} }).books);
 const frontRole = (path) => (isBookPage(path) ? bookFronts()[bookOf(path)]?.roles?.[path] : undefined);
+// An HTML page's title is its <title>, which an app's exports all share ("Chordbook" on every song exported from it):
+// one that two pages or more have says nothing of either, so each of those is named by its file instead ("At Your
+// Best You Are Love The Isley Brothers" for At-Your-Best-You-Are-Love-The-Isley-Brothers.html), and the title it
+// gives itself is kept as `ownTitle` (shown on hovering its line). Pages of a book are named by the book (pageTitle).
+const fileTitle = (path) => { const n = path.split('/').pop().replace(/\.x?html?$/i, ''); return /\s/.test(n) ? n : n.replace(/[-_]+/g, ' ').trim() || n; };
+function nameAlike(list) {
+  const seen = new Map();
+  for (const d of list) if (isHtml(d.path) && !isBookPage(d.path) && d.title) seen.set(d.ownTitle ?? d.title, (seen.get(d.ownTitle ?? d.title) || 0) + 1);
+  for (const d of list) {
+    if (!isHtml(d.path) || isBookPage(d.path) || !d.title) continue;
+    const own = d.ownTitle ?? d.title;
+    if (seen.get(own) > 1) { d.ownTitle = own; d.title = fileTitle(d.path); }
+  }
+}
 const pageTitle = (d) => { const named = FRONT_NAMES[frontRole(d.path)]; return named && (!d.title || d.title === d.path.split('/').pop().replace(/\.x?html?$/i, '')) ? named : d.title; };
 async function learnBookFronts() {
   const known = bookFronts();
@@ -4126,7 +4141,7 @@ function fileRow(d, label, counts) {
   row.tabIndex = 0;
   row.setAttribute('role', 'button');
   row.dataset.path = d.path;
-  row.title = d.title;
+  row.title = d.ownTitle ? `${d.title} (it calls itself “${d.ownTitle}”)` : d.title;
   if (state.panes.some((p) => p.tabs.includes(d.path))) row.classList.add('open');
   if (d.path === activeDoc()) row.classList.add('active');
   row.append(el('span', 'name', label || showName(d.path)));
@@ -4922,6 +4937,14 @@ async function drawDoc(pane, hash, keepScroll) {
           if (t.scrollWidth > wide) Object.assign(t.style, { display: 'block', maxWidth: '100%', overflowX: 'auto' });
         }
         if (!isBookPage(path)) fitFrame(frame, d);
+        // A page drawn by its own scripts (an app's export: its body an empty <div id="root"> and a script) shows nothing
+        // here, where they do not run: it says so, rather than being a blank pane.
+        if (!isBookPage(path) && d.querySelector('script:not([type="application/json"]):not([type="application/ld+json"])') && !d.body.innerText.trim() && !d.body.querySelector('img, svg, video, canvas')) {
+          const say = d.createElement('p');
+          say.textContent = 'This page is drawn by its own scripts, and the hub does not run the scripts of a page it is given, so there is nothing to show here. A page may run its own when it is listed under "scripts" in hub.json (server-cpp/API.md, "Pages that may run their own scripts").';
+          say.setAttribute('style', 'margin: 2em auto; max-width: 34em; padding: 1em 1.2em; border: 1px solid #8884; border-radius: 6px; font: 15px/1.5 system-ui, sans-serif; user-select: none; -webkit-user-select: none;');
+          d.body.prepend(say);
+        }
         const where = (r) => { const f = frame.getBoundingClientRect(); return { left: r.left + f.left, top: r.top + f.top, bottom: r.bottom + f.top, width: r.width, height: r.height }; };
         // A page drawn again meanwhile (its file changed) is in a new frame: this one's document then has no selection.
         const offerFlyout = (below) => {

@@ -38,6 +38,16 @@ What the user chose from the evaluation below: the five theme suggestions (made 
 - [ ] 101: the "keep a tag" check waits on the menu, not on time
 - [ ] Not covered by this pass: a real iPhone and VoiceOver, Windows and macOS, a real trackpad, another hub, a locked folder, 20,000 files in the browser
 
+## Uploaded HTML pages that are apps: their names, and why they were blank (25 October 2026)
+
+Reported from the phone: a folder of chord sheets exported from Chordbook (one HTML file each) all showed as "Chordbook", and opening one showed an empty page. Each export is a small app: its `<body>` is `<div id="root">`, the song as JSON in `<script type="application/json">`, and a bundled React script that draws it. The hub never runs a page's own scripts (`/raw/`: `CSP_RAW`; the frame's sandbox), so nothing was drawn; and the server names an HTML file by its `<title>` (`html_title` in `hub.cpp`), which every export shares.
+
+- [x] Names: `nameAlike` (`app.js`, beside `pageTitle`), run as the list is taken in: a `<title>` that two HTML pages or more share (pages of a book aside) names neither, so each is named by its file instead (`fileTitle`: the name without `.html`, its `-` and `_` read as spaces when it has none), and the title it gives itself is kept as `ownTitle`, shown on hovering its line. Tabs, search, cards and notes take the new name, as they read `d.title`. The server's `title` is unchanged (`server-cpp/API.md` is as it was).
+- [x] A blank page drawn by scripts says so: a page whose body shows no text and no picture but holds a script (one not of JSON) gets a paragraph at its top saying the hub does not run a page's scripts, and where to list it under `"scripts"` in `hub.json`.
+- [x] Checked on a scratch copy, headless Chromium, Linux: two Chordbook exports in a folder are named "Another Song" and "At Your Best You Are Love The Isley Brothers" (hover: "… (it calls itself “Chordbook”)"); opened, the paragraph shows; with one listed under `"scripts"` it draws whole (the song, its fretboard, its chords). Browser suite 58 of 58.
+- [ ] Running such pages without editing `hub.json` page by page (a folder entry, or a switch in the reader): a change to what may run, waiting on the user's choice.
+- [ ] A page listed under `"scripts"` does not run offline: with the hub out of reach the reader writes the kept copy into the frame as `srcdoc`, which takes the reader's own policy (no inline script), so it stays blank. It wants the worker to keep and hand over the server's answer with its policy, as for a gallery (`keepCards`).
+
 ## Tags kept whole on this device; a tag's chip has the menu; nothing in the nav selected on a phone (25 October 2026)
 
 Asked from the phone, after the long-press fix below: the no-selection held for the file list's own lines but not for the rest of the nav (the tags' chips among them), the chips had no menu, and a whole tag could not be kept on the device in one go.
