@@ -1685,6 +1685,29 @@ const checks = [
     check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['picking from a tag', async (t) => {
+    // What is under a tag in the file list can be picked into a new one: the line's "open on right" is a small arrow at
+    // its end, and while picking the "+" takes its place (REVIEW.md 75).
+    await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Attack', target: 'attack.md', ts: 1 }, { label: 'Fonts', target: 'fonts.pdf', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
+    await p.click('#tree .sect.group .tags .tag');
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 2);
+    const row = await p.evaluate(() => { const r = document.querySelector('#tree .sect.group .kids .file'), b = r.querySelector('.sideB'); return { arrow: b?.textContent, label: b?.getAttribute('aria-label'), name: r.querySelector('.name').getBoundingClientRect().width, all: r.getBoundingClientRect().width, side: b.getBoundingClientRect().width }; });
+    check(t, row.arrow === '\u2192' && /right|other pane/.test(row.label) && row.side <= 24, `open on right is a small arrow on a line under a tag (${JSON.stringify(row)})`);
+    await p.click('#groupBtn');
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file .pickBtn').length === 2);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .kids .file .sideB')].every((b) => !b.offsetWidth)), 'while picking, the arrow gives its place to the +');
+    await p.evaluate(() => { for (const b of document.querySelectorAll('#tree .sect.group .kids .file .pickBtn')) b.click(); });
+    await until(p, () => /2 picked/.test(document.getElementById('pickBar').textContent));
+    await p.fill('#pickBar input', 'reading');
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'save').click());
+    let tag;
+    for (let i = 0; i < 40 && !tag; i++) { await p.waitForTimeout(100); tag = ((await api('/api/config')).tags || []).find((g) => g.tag === 'reading'); }
+    check(t, tag && ['attack.md', 'fonts.pdf'].every((x) => tag.items.some((it) => it.target === x)), `what is under #fav is picked into a new tag (${JSON.stringify(tag?.items)})`);
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
   ['put away', async (t) => {
     // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.
     const p = await page(t);
@@ -1906,6 +1929,34 @@ const checks = [
     await p.tap('#mBack');
     await until(p, () => new URLSearchParams(location.search).get('doc') === 'discrete-math/sources/1-functions-and-proofs.md');
     check(t, true, 'back goes back');
+  }],
+  ['annotating on a phone', async (t) => {
+    // The note box on a touch screen names no keys; the words a note is written on stay above the note box while it is
+    // open; the count of notes beside a paragraph stays inside the screen.
+    const p = await page(t, PHONE);
+    await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
+    await until(p, () => document.querySelectorAll('.pane.active article p').length > 10);
+    // Words in a paragraph scrolled to the foot of the screen, under where the note box will open.
+    const picked = await p.evaluate(() => {
+      const sc = document.querySelector('.pane.active .scroller'), paras = [...document.querySelectorAll('.pane.active article p')].filter((e) => e.firstChild?.nodeType === 3 && e.firstChild.data.trim().split(/\s+/).length > 6);
+      const para = paras[6], t0 = para.firstChild, words = t0.data.match(/^\s*\S+\s+\S+\s+\S+/)[0];
+      sc.scrollTop += para.getBoundingClientRect().top - (innerHeight - 70);
+      const r = document.createRange(); r.setStart(t0, words.search(/\S/)); r.setEnd(t0, words.length);
+      getSelection().removeAllRanges(); getSelection().addRange(r); document.dispatchEvent(new Event('selectionchange'));
+      return r.toString().replace(/\s+/g, ' ').trim();
+    });
+    await until(p, (w) => (document.getElementById('context')?.textContent || '').includes(w), picked);
+    check(t, await p.evaluate(() => !/Ctrl|⌘|Enter/.test(document.getElementById('input').placeholder) && /these words/.test(document.getElementById('input').placeholder)), 'the note box names no keys on a touch screen: ' + await p.evaluate(() => document.getElementById('input').placeholder));
+    await p.evaluate(() => document.getElementById('input').focus());
+    await p.waitForTimeout(500);
+    const at = await p.evaluate((w) => { const para = [...document.querySelectorAll('.pane.active article p')].find((e) => e.textContent.replace(/\s+/g, ' ').trim().startsWith(w)), r = para?.getBoundingClientRect(), top = document.getElementById('composer').getBoundingClientRect().top; return { words: r ? Math.round(r.top + 24) : null, box: Math.round(top) }; }, picked);
+    check(t, at.words != null && at.words < at.box && at.words > 60, `the words written on stay in sight above the note box (${JSON.stringify(at)})`);
+    // A note saved: its count beside the paragraph is inside the screen.
+    await p.fill('#input', 'a note on a phone');
+    await p.evaluate(() => document.getElementById('send')?.click() ?? document.getElementById('composer').requestSubmit());
+    await until(p, () => document.querySelector('.pane.active .md [data-notes]'));
+    const edge = await p.evaluate(() => { const e = document.querySelector('.pane.active .md [data-notes]'), cs = getComputedStyle(e, '::after'); return Math.round(e.getBoundingClientRect().right - parseFloat(cs.right)); });
+    check(t, edge <= await p.evaluate(() => innerWidth) - 2, `the count beside the paragraph ends inside the screen (${edge} px)`);
   }],
 ];
 

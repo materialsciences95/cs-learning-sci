@@ -252,7 +252,10 @@
   .hit:hover b { color: var(--accent); }
   .hit { position: relative; }
   .hit .pickBtn, .hit .refBtn { position: absolute; top: 4px; right: 0; }   /* tagging what was found, or referring to it in a note */
-  .hit .sideB { position: absolute; top: 4px; right: 0; visibility: hidden; padding: 1px 8px; border: 1px solid var(--rule); background: var(--paper); color: var(--accent); font: 11.5px var(--head); }   /* "open on right" (rightBtn) */
+  .hit .sideB { position: absolute; top: 4px; right: 0; visibility: hidden; }
+  .sideB { flex: none; min-width: 20px; padding: 0 4px; border: 0; border-radius: 3px; background: var(--paper); color: var(--accent); font: 14px/1.2 var(--head); }   /* "open on right" (rightBtn): a small arrow */
+  .sideB:hover { background: var(--shade); }
+  body:is(.picking, .reffing) :is(.sideB, .file .sideBtn) { display: none; }   /* picking for a tag, or referring: the "+" or the link button is in its place */
   .hit:hover .sideB, .hit:focus-within .sideB { visibility: visible; }
   .hit:has(.pickBtn, .refBtn) .sideB { display: none; }   /* tagging or referring: their button is in that place */
   @media (hover: none) { .hit .sideB { visibility: visible; } }   /* a tablet: nothing to point with, so it is always there */
@@ -721,7 +724,7 @@
      the text. Pressing it opens the notes at them. */
   .md [data-notes] { position: relative; }
   .md [data-notes]::after { content: attr(data-notes); position: absolute; top: .15em; right: -2.4em; min-width: 1.5em; padding: 0 .35em; border-radius: .75em; background: color-mix(in srgb, var(--accent) 14%, var(--paper)); color: var(--accent); font: 600 12px/1.6 var(--head); font-style: normal; text-align: center; cursor: pointer; }
-  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .md [data-notes]::after { right: -1.3em; min-width: 1.3em; padding: 0 .25em; font-size: 11px; } }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .md [data-notes]::after { right: -1.05em; min-width: 1.3em; padding: 0 .2em; font-size: 11px; } }   /* inside the page's 16 px gutter (REVIEW.md 65) */
   .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
   .md td, .md th { border: 1px solid var(--rule); padding: 6px 10px; vertical-align: top; }
   .md img { max-width: 100%; }
