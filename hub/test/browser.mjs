@@ -320,15 +320,15 @@ const checks = [
     await q.evaluate(() => document.getElementById('navToggle').click());
     await q.click('.seekX');
     const tabs = await q.evaluate(() => document.querySelectorAll('.pane.active .tab').length);
-    await q.click('.pane.active .tabs .newTab');
+    await (async () => { await q.tap('#mMore'); await until(q, () => !document.getElementById('itemMenu').hidden); await q.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), 'Open another page in a new tab'); })();   // on a phone the tabs are in ⋯
     await until(q, () => !document.getElementById('seek').hidden);
     await q.fill('#find', 'relations');
     await until(q, () => document.querySelector('#found .hit[data-path$="4-relations.md"]'));
     await q.click('#found .hit[data-path$="4-relations.md"]');
     await until(q, (n) => document.querySelectorAll('.pane.active .tab').length > n, tabs);
-    check(t, true, "on a phone, the tab bar's + opens the search, and what is chosen opens in a tab of its own");
+    check(t, true, "on a phone, ⋯ \u203a \u201cOpen another page in a new tab\u201d opens the search, and what is chosen opens in a tab of its own");
     // Settings: the gear on the search's first line, open at the top of what is under it, in sight without scrolling.
-    await q.click('.pane.active .tabs .newTab');
+    await (async () => { await q.tap('#mMore'); await until(q, () => !document.getElementById('itemMenu').hidden); await q.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), 'Open another page in a new tab'); })();
     await until(q, () => !document.getElementById('seek').hidden);
     await q.tap('#seekGear');
     await until(q, () => !document.getElementById('settings').hidden);
@@ -1008,13 +1008,13 @@ const checks = [
     check(t, true, 'a page in it, brought to the middle and pressed, goes there');
     const q = await page(t, PHONE);
     await open(q, 'shelf/find/pages.pdf');
-    await until(q, () => /page 1 of 12/.test(document.querySelector('.tab.active .tabWhere')?.textContent || ''), null, 20000);
-    await q.tap('.tab.active .tabWhere');
+    await until(q, () => /page 1 of 12/.test(document.getElementById('mWhere')?.textContent || '') && !document.getElementById('mWhere').hidden, null, 20000);
+    await q.tap('#mWhere');   // on a phone the page is under the title in the one bar
     await until(q, () => document.activeElement?.classList.contains('pageBox'));
     await q.keyboard.type('5');
     await q.keyboard.press('Enter');
-    await until(q, () => /page 5 of 12/.test(document.querySelector('.tab.active .tabWhere')?.textContent || ''), null, 5000);
-    check(t, true, 'on a phone, the page on the tab, tapped, takes a page keyed in');
+    await until(q, () => /page 5 of 12/.test(document.getElementById('mWhere')?.textContent || ''), null, 5000);
+    check(t, true, 'on a phone, the page under the title, tapped, takes a page keyed in');
   }],
 
   // The other checks block the service worker; a phone has it. Two of its faults left the engine unable to start on an
@@ -1685,6 +1685,29 @@ const checks = [
     check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['picking from a tag', async (t) => {
+    // What is under a tag in the file list can be picked into a new one: the line's "open on right" is a small arrow at
+    // its end, and while picking the "+" takes its place (REVIEW.md 75).
+    await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Attack', target: 'attack.md', ts: 1 }, { label: 'Fonts', target: 'fonts.pdf', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
+    await p.click('#tree .sect.group .tags .tag');
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 2);
+    const row = await p.evaluate(() => { const r = document.querySelector('#tree .sect.group .kids .file'), b = r.querySelector('.sideB'); return { arrow: b?.textContent, label: b?.getAttribute('aria-label'), name: r.querySelector('.name').getBoundingClientRect().width, all: r.getBoundingClientRect().width, side: b.getBoundingClientRect().width }; });
+    check(t, row.arrow === '\u2192' && /right|other pane/.test(row.label) && row.side <= 24, `open on right is a small arrow on a line under a tag (${JSON.stringify(row)})`);
+    await p.click('#groupBtn');
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file .pickBtn').length === 2);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .kids .file .sideB')].every((b) => !b.offsetWidth)), 'while picking, the arrow gives its place to the +');
+    await p.evaluate(() => { for (const b of document.querySelectorAll('#tree .sect.group .kids .file .pickBtn')) b.click(); });
+    await until(p, () => /2 picked/.test(document.getElementById('pickBar').textContent));
+    await p.fill('#pickBar input', 'reading');
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'save').click());
+    let tag;
+    for (let i = 0; i < 40 && !tag; i++) { await p.waitForTimeout(100); tag = ((await api('/api/config')).tags || []).find((g) => g.tag === 'reading'); }
+    check(t, tag && ['attack.md', 'fonts.pdf'].every((x) => tag.items.some((it) => it.target === x)), `what is under #fav is picked into a new tag (${JSON.stringify(tag?.items)})`);
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
   ['put away', async (t) => {
     // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.
     const p = await page(t);
@@ -1877,6 +1900,63 @@ const checks = [
     await frame.locator('#orderSel').waitFor();
     for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
     check(t, (await frame.locator('#orderSel').inputValue()) === 'name' && JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'back from last first to a name order: loaded again, by name');
+  }],
+  ['phone bar', async (t) => {
+    // One bar over the page on a phone: no tab bar; every button 44 px or more; back, the title opening the contents,
+    // and ⋯ with the tabs and what can be done with the document.
+    const p = await page(t, PHONE);
+    await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
+    await until(p, () => document.querySelector('.pane.active article h1'));
+    const m = await p.evaluate(() => {
+      const bar = document.getElementById('mobileBar'), tabs = document.querySelector('.pane.active .tabs');
+      const small = [...bar.querySelectorAll('button')].filter((b) => b.offsetParent && b.id !== 'mHead').map((b) => [b.id, Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]).filter(([, w, h]) => w < 44 || h < 44);
+      return { height: Math.round(bar.getBoundingClientRect().height), tabs: tabs ? getComputedStyle(tabs).display : 'none', small };
+    });
+    check(t, m.tabs === 'none' && m.height <= 56 && !m.small.length, `one bar, ${m.height} px tall, no tab bar, no button under 44 px (${JSON.stringify(m)})`);
+    await p.tap('#mHead');
+    await until(p, () => !document.getElementById('dial').hidden);
+    check(t, true, 'the title opens the contents');
+    await p.evaluate(() => document.getElementById('dial').hidden || document.getElementById('tocBtn').click());
+    await open(p, 'discrete-math/lessons/4-relations.md');
+    await until(p, () => !document.getElementById('mBack').disabled);
+    await p.tap('#mMore');
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, lines.includes('Find in this page') && lines.includes('Close this tab') && lines.includes('Open another page in a new tab') && lines.includes('Keep on this device') && lines.includes('Put in a collection…') && lines.some((l) => l.startsWith('Up to')), 'the page menu: ' + lines.join(' · '));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Keep on this device').click());
+    await until(p, () => /kept|copy is on this device/i.test(document.querySelector('.pane.active .tab.active .keepB')?.title || '') || document.querySelector('.pane.active .tab.active .keepB.kept'));
+    check(t, true, 'keep on this device from ⋯ keeps it');
+    await p.tap('#mBack');
+    await until(p, () => new URLSearchParams(location.search).get('doc') === 'discrete-math/sources/1-functions-and-proofs.md');
+    check(t, true, 'back goes back');
+  }],
+  ['annotating on a phone', async (t) => {
+    // The note box on a touch screen names no keys; the words a note is written on stay above the note box while it is
+    // open; the count of notes beside a paragraph stays inside the screen.
+    const p = await page(t, PHONE);
+    await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
+    await until(p, () => document.querySelectorAll('.pane.active article p').length > 10);
+    // Words in a paragraph scrolled to the foot of the screen, under where the note box will open.
+    const picked = await p.evaluate(() => {
+      const sc = document.querySelector('.pane.active .scroller'), paras = [...document.querySelectorAll('.pane.active article p')].filter((e) => e.firstChild?.nodeType === 3 && e.firstChild.data.trim().split(/\s+/).length > 6);
+      const para = paras[6], t0 = para.firstChild, words = t0.data.match(/^\s*\S+\s+\S+\s+\S+/)[0];
+      sc.scrollTop += para.getBoundingClientRect().top - (innerHeight - 70);
+      const r = document.createRange(); r.setStart(t0, words.search(/\S/)); r.setEnd(t0, words.length);
+      getSelection().removeAllRanges(); getSelection().addRange(r); document.dispatchEvent(new Event('selectionchange'));
+      return r.toString().replace(/\s+/g, ' ').trim();
+    });
+    await until(p, (w) => (document.getElementById('context')?.textContent || '').includes(w), picked);
+    check(t, await p.evaluate(() => !/Ctrl|⌘|Enter/.test(document.getElementById('input').placeholder) && /these words/.test(document.getElementById('input').placeholder)), 'the note box names no keys on a touch screen: ' + await p.evaluate(() => document.getElementById('input').placeholder));
+    await p.evaluate(() => document.getElementById('input').focus());
+    await p.waitForTimeout(500);
+    const at = await p.evaluate((w) => { const para = [...document.querySelectorAll('.pane.active article p')].find((e) => e.textContent.replace(/\s+/g, ' ').trim().startsWith(w)), r = para?.getBoundingClientRect(), top = document.getElementById('composer').getBoundingClientRect().top; return { words: r ? Math.round(r.top + 24) : null, box: Math.round(top) }; }, picked);
+    check(t, at.words != null && at.words < at.box && at.words > 60, `the words written on stay in sight above the note box (${JSON.stringify(at)})`);
+    // A note saved: its count beside the paragraph is inside the screen.
+    await p.fill('#input', 'a note on a phone');
+    await p.evaluate(() => document.getElementById('send')?.click() ?? document.getElementById('composer').requestSubmit());
+    await until(p, () => document.querySelector('.pane.active .md [data-notes]'));
+    const edge = await p.evaluate(() => { const e = document.querySelector('.pane.active .md [data-notes]'), cs = getComputedStyle(e, '::after'); return Math.round(e.getBoundingClientRect().right - parseFloat(cs.right)); });
+    check(t, edge <= await p.evaluate(() => innerWidth) - 2, `the count beside the paragraph ends inside the screen (${edge} px)`);
   }],
 ];
 

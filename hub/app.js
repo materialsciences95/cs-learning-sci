@@ -403,11 +403,12 @@ function setInputH(px) {
 }
 if (view.inputH) input.style.height = view.inputH + 'px';
 // The note box floats over the foot of the page. How tall it is, with the gap under it, is kept where the styles can
-// use it (--note-room), so what scrolls behind it can be scrolled clear of it.
-new ResizeObserver(() => { const c = $('composer'), h = c.offsetHeight; $('work').style.setProperty('--note-room', (h ? h + parseFloat(getComputedStyle(c).bottom || 0) + 8 : 0) + 'px'); }).observe($('composer'));
+// use it (--note-room), so what scrolls behind it can be scrolled clear of it; and when it opens out, the words written
+// on stay above it (passageInSight).
+new ResizeObserver(() => { const c = $('composer'), h = c.offsetHeight; $('work').style.setProperty('--note-room', (h ? h + parseFloat(getComputedStyle(c).bottom || 0) + 8 : 0) + 'px'); requestAnimationFrame(() => passageInSight()); }).observe($('composer'));
 // A phone's keyboard covers the foot of the page without making the page shorter (iOS): the note box is lifted by as much.
 if (window.visualViewport) {
-  const lift = () => $('composer').style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px');
+  const lift = () => { $('composer').style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px'); requestAnimationFrame(passageInSight); };
   visualViewport.addEventListener('resize', lift);
   visualViewport.addEventListener('scroll', lift);
 }
@@ -3068,12 +3069,14 @@ function foundWhere(path, line = '') {
 // What was found, under the box: the files by name, then the lines inside documents, then the notes; in each, what was
 // read lately or changed lately first (freshness).
 // The button on a line of what was found (and of what was opened lately, and of what is in a group) that opens it beside
-// what is open, in the other pane, as the tab bar's "open on right" does. Shown while the line is pointed at, on a
-// computer; a phone shows one pane.
+// what is open, in the other pane, as the tab bar's "open on right" does: a small arrow at the line's end, so the line
+// keeps its room for its name and for the "+" of picking (which takes its place then; REVIEW.md 75). Shown while the
+// line is pointed at, on a computer; a phone shows one pane.
 function rightBtn(go) {
-  const b = el('button', 'sideB', state.panes.length > 1 ? 'to other side' : 'open on right');
+  const b = el('button', 'sideB', '\u2192');
   b.type = 'button';
-  b.title = 'Open beside what is open, in the other pane';
+  b.title = state.panes.length > 1 ? 'Open in the other pane' : 'Open on the right, beside what is open';
+  b.setAttribute('aria-label', b.title);
   b.onclick = (e) => { e.stopPropagation(); go(); };
   return b;
 }
@@ -3820,8 +3823,9 @@ function fileRow(d, label, counts) {
     row.append(st);
   }
   if (isAudio(d.path) || isVideo(d.path)) row.append(queueBtn(d.path));
-  const side = el('button', 'sideBtn', 'side');
-  side.title = 'Open to the side';
+  const side = el('button', 'sideBtn', '\u2192');   // a small arrow, as rightBtn's
+  side.title = 'Open on the right, beside what is open';
+  side.setAttribute('aria-label', side.title);
   side.onclick = (e) => { e.stopPropagation(); openDoc(d.path, { side: true }); };
   row.append(side);
   // A sound file plays without taking the place of what is being read: the
@@ -3896,7 +3900,7 @@ function applySeek() {
   document.body.classList.toggle('seek', on);
   $('navToggle').setAttribute('aria-pressed', on);
   const files = $('mFiles');
-  files.innerHTML = on ? SEEK_ICON + ' Search' : '☰ Files';
+  files.innerHTML = on ? SEEK_ICON : '☰';
   files.setAttribute('aria-label', on ? 'Search' : 'Files and outline');
   bareSeek.hidden = !on;
   findBox.placeholder = on ? 'Find a file, words in files and notes, or #tag' : FIND_SAYS;
@@ -4291,6 +4295,7 @@ function showRecent(pane, from) {
 addEventListener('pointerdown', (e) => { if (!recentEl.hidden && !recentEl.contains(e.target) && !e.target.closest?.('.tabs > .back, .tabs > .recentB')) hideRecent(); }, true);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') hideRecent(); });
 function renderTabs(pane) {
+  if (pane === state.active) queueMicrotask(paintPhoneBar);
   const p = state.panes[pane], bar = views[pane].tabsEl;
   bar.innerHTML = '';
   const back = el('button', 'back keep', '‹');
@@ -6418,6 +6423,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     paintBareWhere();
     const onTab = state.panes[pane]?.active === path && v.tabsEl.querySelector('.tab.active .tabWhere');
     if (onTab) onTab.textContent = v.where.text;
+    if (pane === state.active && state.panes[pane]?.active === path) { const m = $('mWhere'); if (!m.nextElementSibling?.classList.contains('pageAsk')) { m.hidden = false; m.textContent = v.where.text; } }   // the phone's bar, under the title
     if (pane === state.active) for (const a of tocEl.querySelectorAll('a.pg')) a.classList.toggle('here', a.dataset.page === at.dataset.n);   // the outline's pages
     v.bar.style.width = (100 * Number(at.dataset.n) / doc.numPages) + '%';
     if (views[pane] === v && state.panes[pane]?.active === path) keepPlace(path, place());
@@ -7267,15 +7273,19 @@ function itemOf(node) {
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
   if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
   if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
-  const path = e.dataset.path ?? e.title;
+  const it = itemFromPath(e.dataset.path ?? e.title);
+  return it ? { ...it, el: e } : null;
+}
+// What a path in the reader stands for, as itemOf gives it (without the element).
+function itemFromPath(path) {
   if (!path) return null;
-  if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path), el: e };
-  if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6), el: e };
-  if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1), el: e };
+  if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path) };
+  if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6) };
+  if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1) };
   const at = path.search(/\.epub\//i);
-  if (at >= 0) return { kind: 'book', path: path.slice(0, at + 5), page: path, el: e };
-  if (/\.epub$/i.test(path) && tally.has(path)) return { kind: 'book', path, el: e };
-  return docOf(path) ? { kind: 'file', path, el: e } : null;
+  if (at >= 0) return { kind: 'book', path: path.slice(0, at + 5), page: path };
+  if (/\.epub$/i.test(path) && tally.has(path)) return { kind: 'book', path };
+  return docOf(path) ? { kind: 'file', path } : null;
 }
 const itemMenu = el('div');
 itemMenu.id = 'itemMenu';
@@ -7341,8 +7351,9 @@ function itemActions(it) {
   return out;
 }
 // Show the menu for an item, at a point on the screen (kept inside the window).
-function showItemMenu(it, x, y) {
-  const acts = itemActions(it);
+function showItemMenu(it, x, y) { showMenu(itemActions(it), x, y); }
+// The menu itself, for any list of [label, what it does, (asks again first)].
+function showMenu(acts, x, y) {
   if (!acts.length) return;
   itemMenu.replaceChildren(...acts.map(([label, go, ask]) => {
     const b = el('button', '', label);
@@ -7619,6 +7630,51 @@ function carriedMark(n) {
     line.onclick = () => { store.set('carrySeen:' + config.root, [...seen, n.id].slice(-2000)); line.classList.remove('fresh'); line.replaceChildren(`carried from ${givenName(n.from.doc)}`); };
   }
   return line;
+}
+
+// ---- the phone's one bar ----------------------------------------------------------------------------------------
+// On a phone the tab bar is not shown (index.html): the top bar has back, files, the title (pressed: the contents; a
+// PDF's page under it, pressed: go to a page), find, notes, and ⋯ (pageMenu): the tabs, up, the latest opened, a PDF's
+// controls, and what the item menu offers for the document open. (REVIEW.md 64; TODO.md, the phone fixes, a.)
+function paintPhoneBar() {
+  const pane = state.active, b = $('mBack'), to = backTo(pane);
+  b.disabled = !to;
+  b.title = to ? `Back to ${docOf(to.path)?.title || to.path} (hold for the latest opened)` : 'Back';
+  const v = views[pane], path = state.panes[pane]?.active, w = $('mWhere');
+  w.hidden = !(isPdf(path || '') && v?.where?.path === path);
+  if (!w.hidden) w.textContent = v.where.text;
+}
+{
+  const b = $('mBack');
+  let held = 0, listed = false;
+  b.onpointerdown = () => { listed = false; held = setTimeout(() => { listed = true; showRecent(state.active, b); }, 500); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(held);
+  b.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, b); };
+  b.onclick = () => { if (listed) listed = false; else goBack(state.active); };
+  $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
+  $('mHead').onclick = (e) => {
+    if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
+    if (!$('tocBtn').hidden && getComputedStyle($('tocBtn')).display !== 'none') $('tocBtn').click();
+  };
+  $('mMore').onclick = () => { const r = $('mMore').getBoundingClientRect(); showMenu(pageMenu(), r.right - 240, r.bottom + 4); };
+}
+// What ⋯ offers for the page open in the active pane.
+function pageMenu() {
+  const pane = state.active, p = state.panes[pane], path = p?.active, out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
+  if (path && findable(path)) put('Find in this page', () => openFind());
+  if (path && isPdf(path)) {
+    put(state.pdfTools ? 'Put this PDF’s controls away' : 'This PDF’s controls (size, theme, keep)', () => $('mTools').click());
+    if (views[pane]?.pdfNav) put('Go to a page…', () => { const w = $('mWhere'); w.hidden = false; pageBox(w, pane); });
+  }
+  const up = path ? upButton(pane, path, '') : null;
+  if (up && !up.disabled) put(up.title, () => up.click());
+  put('The latest opened…', () => showRecent(pane, $('mMore')));
+  for (const t of (p?.tabs || []).filter((x) => x !== path)) put('Tab: ' + tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); });
+  if (path) put('Close this tab', () => closeTab(pane, path));
+  put('Open another page in a new tab', () => addTab());
+  const it = path ? itemFromPath(path) : null;
+  if (it) for (const a of itemActions(it).filter(([label]) => label !== 'Open beside' && label !== 'Open')) out.push(a);
+  return out;
 }
 // ---- one sort rule over every list -----------------------------------------------------------------------------
 // Each place a list is drawn (a folder's page, a collection's, a kind's: appendBrowse's `key`) keeps its own rule on this
@@ -8227,6 +8283,7 @@ function chrome() {
   setTabTitle();
   const here = docOf(activeDoc());
   $('mTitle').textContent = here ? (here.front ? config.title : here.title) : config.title;
+  paintPhoneBar();
   $('mTools').hidden = !isPdf(activeDoc());
   $('mFind').hidden = !findable(activeDoc());
   $('mTools').setAttribute('aria-pressed', !!state.pdfTools);
@@ -8337,10 +8394,32 @@ function paintIdle() {
   const busy = !!input.value.trim() || !!replyTo || !!editingNote || !!hlNote() || !!pendingQuote || pick.on || document.activeElement === input;
   if (!busy && pressingComposer) return;   // tried again when the press is over
   composerEl.classList.toggle('idle', !busy);
-  input.placeholder = busy ? HELP : 'Write a note…';
+  input.placeholder = !busy ? 'Write a note…' : touch.matches ? (pendingQuote || hlNote() ? 'Write a note on these words…' : 'Write a note…') : HELP;   // a touch screen has no keys to name (REVIEW.md 66)
 }
 const idleSoon = () => { clearTimeout(idleTimer); idleTimer = setTimeout(paintIdle, 250); };
 input.addEventListener('focus', paintIdle);
+// While a note is written on words (a selection, or a highlight), the words stay in sight just above the note box: on a
+// phone the box opens taller, and the keyboard comes up under it (REVIEW.md 67). Scrolled only if they are under it.
+function passageInSight() {
+  if (document.activeElement !== input) return;
+  const v = views[state.active], sc = v?.scroller;
+  if (!sc) return;
+  let r = null;
+  // The words selected: the page's selection is the note box's once it has the focus, so where they are is taken from
+  // what the reader kept of it (pendingAt: the text node they begin in), the first lines of their block.
+  // (or, where the page was drawn again since, the first block of it that has the words).
+  const at = pendingQuote && pendingAt?.node?.isConnected && pendingAt.node.ownerDocument === document ? pendingAt.node : null;
+  const flat = (x) => x.replace(/\s+/g, ' ').trim(), want = flat(pendingQuote || '').slice(0, 80);
+  const block = at ? (at.nodeType === 3 ? at.parentElement : at)
+    : want && v.surface?.ownerDocument === document ? [...v.surface.querySelectorAll('p, li, td, th, pre, blockquote, h1, h2, h3, h4, h5, h6, dd, dt')].find((e) => flat(e.textContent).includes(want)) : null;
+  if (block) { const b = block.getBoundingClientRect(); r = { top: b.top, bottom: Math.min(b.bottom, b.top + 56) }; }
+  if (!r) { const n = hlNote(), m = n && v.surface?.querySelector(`mark[data-note="${CSS.escape(n.id)}"]`); if (m) r = m.getBoundingClientRect(); }
+  if (!r) return;
+  const top = $('composer').getBoundingClientRect().top, head = sc.getBoundingClientRect().top;
+  if (r.bottom > top - 12) sc.scrollTop += r.bottom - top + 24;
+  else if (r.top < head) sc.scrollTop -= head - r.top + 24;
+}
+input.addEventListener('focus', () => setTimeout(passageInSight, 250));   // once the box has opened out
 input.addEventListener('input', paintIdle);
 composerEl.addEventListener('focusout', idleSoon);
 composerEl.addEventListener('pointerdown', () => { pressingComposer = true; });
@@ -8426,6 +8505,7 @@ $('composer').onsubmit = async (e) => {
   // recording, or the note it answers. With none of those (the selection was lost, say), it is not saved and what was
   // written stays in the box, so it never becomes a note on nothing.
   if (!mine && !to && !hl && !pendingQuote && !pendingTime) { askWords = true; renderContext(); flash($('context')); return; }
+  const was = pendingNow();
   endRefs();
   input.value = '';
   replyTo = null;
@@ -8435,10 +8515,7 @@ $('composer').onsubmit = async (e) => {
   else if (hl && !hl.text) await noteOp({ kind: 'set', id: hl.id, fields: { text } });
   else if (hl) await noteOp({ kind: 'add', note: makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}), ...(hl.mg ? { mg: hl.mg } : {}), ...(timed(hl) ? { media: hl.media } : {}) }) });
   else await createNote(text);
-  pendingQuote = '';
-  pendingTime = null;
-  dropPendingMg();
-  activeHl = null;
+  letGo(was);
   renderContext();
   await loadNotes();
   if (!state.notesOpen) setNotesOpen(true);
@@ -8485,7 +8562,7 @@ for (const [kind, text] of [['note', 'annotation / highlight'], ['doc', 'documen
   refMenu.append(b);
 }
 $('composer').append(refMenu);
-const REF_TARGETS = '#found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
+const REF_TARGETS = '.sect.group .file[data-target], #found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
 const REF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
 const refWatch = new MutationObserver(() => paintRefs());   // lists are redrawn while the buttons are showing
 // What an item on the page is, as a label and a target to open: a file, a heading, a note or highlight.
@@ -8493,6 +8570,7 @@ const encPath = (p) => p.split('/').map(encodeURIComponent).join('/').replace(/\
 const refLabel = (s) => { const t = s.replace(/[\[\]\s]+/g, ' ').trim(); return t.length > 60 ? t.slice(0, 60) + '…' : t; };
 function refParts(node) {
   const label = refLabel;
+  if (node.dataset.target) return { label: node.dataset.label || label(targetLabel(node.dataset.target)), target: node.dataset.target };   // a line under a tag: what it was put there as
   if (node.dataset.id) {
     const n = notes.find((x) => x.id === node.dataset.id);
     return n ? { label: label(n.text || n.quote) || 'note', target: `${encPath(n.doc)}#note:${n.id}` } : null;
@@ -8723,6 +8801,7 @@ function collectionsChanged() {
   store.set('collections:' + config.root, collections);
   collMembers = new Map();
   tagIdx = null;
+  applyLocks();   // each collection's page is registered there
   refreshCollections();
 }
 // Draw again whatever shows the collections: the list, the library on the front page, and any collection's page that is open.
@@ -9331,6 +9410,9 @@ function drawGroups(section, redraw = renderTree) {
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.title = shownLabel(item);
+      // What it is, so that it can be picked into another tag, or referred to in a note, from here (paintRefs).
+      row.dataset.target = item.target;
+      row.dataset.label = item.label || '';
       out.title = 'Take out from under this tag';
       out.setAttribute('aria-label', out.title);
       out.onclick = (e) => { e.stopPropagation(); g.items = g.items.filter((x) => x !== item); if (!g.items.length) groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
@@ -9696,6 +9778,16 @@ async function pendingPlace() {
 }
 // The selection on a PDF's page is done with (made into a highlight, or let go).
 function dropPendingMg() { const m = pendingMg; pendingMg = null; m?.clear(); }
+// What a note was on is let go once the hub has it, unless something else was picked while it answered (a stretch
+// dragged on the timeline just after a note was saved, say): that stays held (REVIEW.md 74).
+const pendingNow = () => ({ q: pendingQuote, t: pendingTime, mg: pendingMg, hl: activeHl });
+const pickedSince = (was) => pendingQuote !== was.q || pendingTime !== was.t || pendingMg !== was.mg;
+function letGo(was) {
+  if (pendingQuote === was.q) pendingQuote = '';
+  if (pendingTime === was.t) pendingTime = null;
+  if (pendingMg === was.mg) dropPendingMg();
+  if (activeHl === was.hl) activeHl = null;
+}
 const laterNotes = perFrame(() => renderNotes(false));
 // A note or highlight on the current selection, in the colour in use (the first kind until one is chosen), or on the
 // moment of a recording. Never on nothing: the note box and highlightSelection only call it with one of the two.
@@ -9768,10 +9860,9 @@ function startAnnotation(hl) {
 async function highlightSelection(typeId) {
   if (!pendingQuote && !pendingTime) return;
   store.set('hlType', typeId);
-  const n = await createNote('');
-  pendingQuote = '';
-  pendingTime = null;
-  dropPendingMg();
+  const was = pendingNow(), n = await createNote('');
+  if (pickedSince(was)) { letGo(was); await loadNotes(); return renderContext(); }   // something new was picked meanwhile: it stays
+  letGo(was);
   window.getSelection().removeAllRanges();
   views[state.active].surface?.ownerDocument.getSelection()?.removeAllRanges();
   activeHl = n.id;
@@ -10526,11 +10617,18 @@ async function applyChanges() {
   if (files.some((f) => f.endsWith('notes.json'))) loadNotes();
   const others = files.filter((f) => !f.endsWith('notes.json'));
   if (!others.length) return;
+  // The settings but the tags and the collections, which are redrawn by their own (groupsChanged, collectionsChanged).
+  const rest = () => JSON.stringify({ ...config, tags: 0, groups: 0, collections: 0 }), was = rest();
   if (others.some((f) => f === 'hub.json' || f === config.front || f === 'FRONTPAGE.md')) await loadConfig();
+  // hub.json written by this page itself (the collections or the tags it sent) comes back as a change too, and one
+  // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
+  // what was being done there, a drag along a timeline among them (REVIEW.md 74).
+  const settings = others.includes('hub.json') && rest() !== was;
   if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); alikeIdx = null; }
+  if (others.every((f) => f === 'hub.json') && !settings) return;
   await loadDocs();
   if (editing) return;
-  if (others.includes('hub.json')) return locksChanged();   // settings changed elsewhere, locks among them: redraw whatever they now hide or show
+  if (settings) return locksChanged();   // settings changed elsewhere, locks among them: redraw whatever they now hide or show
   for (let i = 0; i < state.panes.length; i++) {
     // A document that changed is drawn again; so is a collection's page, whose members are whatever the list now holds.
     if (!others.includes(state.panes[i].active) && !isCollPath(state.panes[i].active)) continue;
