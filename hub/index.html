@@ -218,7 +218,7 @@
   #settings[hidden] { display: none; }
   #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: #c0392b; font-size: 12.5px; }
   #netBrief[hidden], #settings:not([hidden]) ~ #netBrief { display: none; }
-  /* Make a group, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
+  /* Make a tag, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
   #treeTools { flex: none; align-self: center; display: flex; align-items: center; gap: 2px; margin-left: auto; }
   #treeTools .ic { visibility: visible; width: 22px; height: 22px; padding: 3px; color: var(--muted); }
   #treeTools .ic:hover { color: var(--accent); }
@@ -285,6 +285,33 @@
   #tree summary .plus { float: right; margin-left: 4px; padding: 0 4px; border: 0; background: none; color: var(--accent); font: 700 15px/18px var(--head); opacity: 0; }
   #tree summary:hover .plus, #tree summary .plus:focus-visible { opacity: 1; }
   @media (pointer: coarse) { #tree summary .plus { opacity: 1; } }
+  #tree .sect.colls .sect.up { margin-top: 6px; }
+  #tree .sect.colls .sect.up .sect.up { margin-top: 4px; }
+  #tree .file .kind { display: inline-block; width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; color: var(--muted); }
+  #tree .file .kind svg { display: block; width: 100%; height: 100%; }
+  #tree .file.gone .name, .item.gone > span:first-child { color: var(--muted); text-decoration: line-through; }
+  #tree .sect.colls .tag { margin: 3px 0 3px 6px; }
+  #tree .asideLine { display: block; margin: 6px 0 2px 6px; font-size: 12px; }
+  .versions { flex: none; margin-left: 8px; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 11px; background: none; color: var(--accent); font: 12px/1.5 var(--head); }
+  .versions[aria-expanded="true"] { background: var(--accent); color: var(--paper); }
+  .thumb .versions { position: absolute; right: 4px; bottom: 30px; }
+  .versionsStrip { margin: 2px 0 10px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--shade); }
+  .thumbs .versionsStrip { grid-column: 1 / -1; }
+  .version { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 5px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
+  .version:last-child { border-bottom: 0; }
+  .version.lead b::after { content: ' · stands for the set'; font-weight: 400; color: var(--muted); font-size: 12px; }
+  .version small { color: var(--muted); font-size: 12px; }
+  .version .exact { color: var(--accent); }
+  details.alike > .listing .item { display: flex; align-items: center; gap: 10px; }
+  .carryBox { margin: 0 0 10px; padding: 6px 8px; border-left: 3px solid var(--accent); background: var(--shade); }
+  .carryBox .sub { font-size: 13px; line-height: 1.5; }
+  .carryPreview .note.preview { opacity: .7; border-left: 2px dashed var(--rule); padding-left: 8px; margin: 6px 0; }
+  .carriedFrom { font-size: 12px; color: var(--muted); margin: 2px 0; }
+  .carriedFrom.fresh { color: var(--accent); cursor: pointer; }
+  .carriedFrom .was { color: var(--muted); }
+  .chooseColl { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 6px 0 12px; max-height: 40vh; overflow: auto; }
+  .chooseColl button { text-align: left; }
+  .thumb.unit.coll i { color: var(--accent); }
   #tree .sect.pins { border-top: 0; margin-top: 8px; padding-top: 0; }
   #tree .sect.pins .sect.up { margin-top: 6px; }
   /* the sign of its kind, before a folder's name */
@@ -771,6 +798,7 @@
      the list scrolls under it; a table's headings stay just under it (--barH, its height, kept by app.js). */
   .listBar { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 0; background: var(--paper); }
   .listBar .viewAs, .listBar .cardSize { margin: 0; }
+  .listBar select.sortSel { font: 12px var(--head); color: var(--ink); background: var(--field); border: 1px solid var(--rule); border-radius: 6px; padding: 2px 4px; max-width: 46vw; }
   .cardSize.auto { position: sticky; top: 0; z-index: 3; padding: 6px 0; background: var(--paper); }
   .md table.files thead th { position: sticky; top: var(--barH, 0px); z-index: 2; background: var(--paper); box-shadow: inset 0 -1px 0 var(--rule); }
   .viewAs { display: inline-flex; margin: 4px 10px 4px 0; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; vertical-align: middle; }
@@ -885,14 +913,14 @@
   body.reffing #toc a button.refBtn, body.picking #toc a button.pickBtn { float: right; }
   body.picking button.pickBtn { font: 700 13px/1 var(--head); }
   body.picking button.pickBtn[aria-pressed="true"] { background: var(--accent); color: var(--paper); }
-  /* focus groups: the bar while one is being made, and the groups at the top of the file list */
+  /* tags (the code says groups): the bar while one is being made, and the tags at the top of the file list */
   #pickBar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 8px 8px 0; font-size: 12px; color: var(--muted); }
   #pickBar[hidden] { display: none; }
   /* the latest searches, over the main front page's title */
   .searches { margin: 0 0 10px; font-family: var(--head); font-size: 14px; }
   .searches summary { cursor: pointer; color: var(--muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
   .searches .item button { flex: none; border: 0; padding: 0 6px; color: var(--muted); }
-  /* the groups on the main front page */
+  /* the tags on the main front page */
   .tags.searches { margin: 0 0 10px; }
   .tags .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px; }
   .tags .chips button { padding: 3px 10px; font-size: 14px; }
@@ -904,7 +932,7 @@
   #groupBtn { font: 700 14px/1 var(--head); }
   #groupBtn[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
   #tree .sect.group { border-top: 0; margin-top: 2px; padding-top: 0; }
-  /* a group's mark: #name and how many are in it; in the list they run on, wrapping, and one that is pressed lists what is in it under them */
+  /* a tag's mark: #name and how many are under it; in the list they run on, wrapping, and one that is pressed lists what is in it under them */
   .tags { display: flex; flex-wrap: wrap; gap: 4px 5px; }
   .tags[hidden] { display: none; }
   .tag { flex: none; max-width: 100%; padding: 1px 8px; border: 1px solid var(--rule); border-radius: 11px; background: none; color: var(--accent); font: 12px/1.5 var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -946,6 +974,14 @@
   .linksAsk .fly small { display: inline-block; width: 3.6em; color: var(--muted); }
   #refMenu { position: absolute; left: 12px; bottom: calc(100% + 6px); z-index: 6; display: flex; flex-direction: column; min-width: 220px; padding: 4px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
   #refMenu[hidden] { display: none; }
+  #itemMenu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
+  #itemMenu[hidden] { display: none; }
+  #itemMenu button { text-align: left; padding: 9px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
+  @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
+  #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #itemDots { position: fixed; z-index: 39; width: 22px; height: 22px; padding: 0; border-radius: 6px; background: var(--paper); color: var(--muted); font: 700 14px/1 var(--head); opacity: .85; }
+  #itemDots[hidden] { display: none; }
+  @media (pointer: coarse) { #itemDots { display: none; } }
   #refMenu button { text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
   #refMenu button:hover, #refMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   body.reffing #input { outline: 2px solid var(--accent2); outline-offset: 1px; }
@@ -1135,7 +1171,7 @@
   /* Saves the note, over the box's top right corner. Where there is a keyboard, Enter does it; a phone's keyboard
      cannot be counted on to send Enter as a key, so there (and on any touch screen) this is shown. */
   #send { display: none; flex: none; padding: 6px 12px; border-color: var(--accent); color: var(--accent); font: 600 13px var(--head); }
-  /* puts what is open in the group #fav, and takes it out: dark while it is in */
+  /* puts what is open under the tag #fav, and takes it out: dark while it is under it */
   #favBtn { flex: none; padding: 3px 9px; color: var(--muted); font: 600 12px var(--head); }
   #favBtn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   #favBtn:disabled { opacity: .45; }

@@ -285,8 +285,18 @@ struct Look {
   std::string paper = "fdfcf7", shade = "f4f1e8", ink = "1d1b16", muted = "6f6a5f", rule = "ddd8ca", accent = "8c2f1b";
   int card = 150;
   bool reversed = false;   // last first: the grid, the table of pages and the list all turned round
+  std::string order = "file";   // the cards' order, as the "Order" menu offers it: file, name, name-desc, kind, kind-desc, shuffle (file-rev is `reversed`)
   size_t item = static_cast<size_t>(-1);   // the item, by its place in the file, the page opens at (one the reader's find came upon); none if past the end
 };
+// The "Order" menu's choices, the one in use chosen: the file's order either way, by name either way, by kind either way, shuffled.
+inline std::string order_options(const Look &look) {
+  static const char *const choices[][2] = {{"file", "As in the file"}, {"file-rev", "As in the file, last first"}, {"name", "Name, A to Z"}, {"name-desc", "Name, Z to A"},
+                                           {"kind", "Kind: pictures, then video, then sound"}, {"kind-desc", "Kind: sound, then video, then pictures"}, {"shuffle", "Shuffled"}};
+  const std::string now = look.reversed ? "file-rev" : look.order;
+  std::string out;
+  for (const auto &c : choices) out += std::string("<option value=\"") + c[0] + "\"" + (now == c[0] ? " selected" : "") + ">" + c[1] + "</option>";
+  return out;
+}
 // What to call a thing with no title: the end of its address, or its site.
 inline std::string name_of(const std::string &url) {
   const size_t cut = url.find_first_of("?#");
@@ -377,10 +387,11 @@ body.listed .list{display:block}
 //   - the grid is shown a page (60) at a time
 //   - the size slider sets how wide a card is, and tells the reader, which remembers it
 //   - the filters (a kind, an entry the item has, and words in the name or in any of its addresses) choose which cards the pages are made of
-//   - "sort" puts the cards in order of their names, "shuffle" in a random order
+//   - "Order" puts the cards as in the file (either way round), by name (A to Z, Z to A), by kind, or shuffled
 //   - a card whose item groups several addresses lists them; pressing one shows it in the card,
 //     (the viewer's bar has the address of what it shows, and under it every address of the item: written by the server)
-//   - "reverse" tells the reader, which asks for the page again with the order turned round
+//   - choosing an order tells the reader, which remembers it; the file's order last first is the server's, so for
+//     that (or back from it) the reader asks for the page again
 //   - the list at the side marks what is on the page being shown; its links,
 //     and "close" in the viewer, go to the page a card is on
 //   - coming to a viewer: stop what was playing elsewhere, make its reel from
@@ -543,23 +554,37 @@ document.addEventListener('click', (e) => {
   if (!b) return;
   if (b.classList.contains('prev') || b.classList.contains('next')) { show(page + (b.classList.contains('next') ? 1 : -1)); scrollTo(0, 0); }
   if (b.id === 'listBtn') document.body.classList.toggle('listed');
-  // The order is turned round by the server, so the page has to be asked for again. This page may not ask (to the
-  // server it is a stranger); it tells the reader, which remembers the choice and loads the page anew.
-  if (b.id === 'revBtn') parent.postMessage({ cardsReversed: b.getAttribute('aria-pressed') !== 'true' }, '*');
   if (b.classList.contains('play')) playHere(b.closest('.card'));
   if (b.classList.contains('shut')) { const t = b.closest('.card'); shut(); t.querySelector('.play')?.focus(); }
   if (b.dataset.url) { if (b.classList.contains('on')) shut(); else playHere(b.closest('.card'), b); }
-  // Sorting and shuffling move the cards themselves, then the filters and pages are made again.
-  if (b.id === 'sortBtn' || b.id === 'shuffleBtn') {
-    const sort = document.getElementById('sortBtn'), on = b === sort && sort.getAttribute('aria-pressed') !== 'true';
-    sort.setAttribute('aria-pressed', on);
-    order = tiles.slice();
-    if (on) order.sort((x, y) => nameOf(x).localeCompare(nameOf(y), undefined, { numeric: true }));
-    if (b.id === 'shuffleBtn') for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-    grid.append(...order);
-    sift();
-  }
 });
+// The "Order" menu. By name, by kind and shuffled move the cards themselves (ties keep the file's order), then the
+// filters and pages are made again. The file's order last first is the server's (the table of pages and the list turn
+// round with it), so choosing it, or leaving it, asks the reader to load the page again; this page may not ask the
+// server itself. Every choice is told to the reader, which remembers it.
+const orderSel = document.getElementById('orderSel');
+const KIND_RANK = { image: 0, webm: 1, video: 1, sound: 2 };
+function arrange(v) {
+  order = tiles.slice();
+  const byName = (x, y) => nameOf(x).localeCompare(nameOf(y), undefined, { numeric: true, sensitivity: 'base' });
+  const byKind = (x, y) => (KIND_RANK[kindOf(x)] ?? 3) - (KIND_RANK[kindOf(y)] ?? 3);
+  if (v === 'name') order.sort(byName);
+  else if (v === 'name-desc') order.sort((x, y) => byName(y, x));
+  else if (v === 'kind') order.sort(byKind);
+  else if (v === 'kind-desc') order.sort((x, y) => byKind(y, x));
+  else if (v === 'shuffle') for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  if (grid) grid.append(...order);
+  sift();
+}
+if (orderSel) {
+  orderSel.addEventListener('change', () => {
+    const v = orderSel.value, wasRev = orderSel.dataset.rev === '1';
+    parent.postMessage({ cardsOrder: v }, '*');
+    if ((v === 'file-rev') !== wasRev) return;   // the reader loads the page again, turned round or back
+    arrange(v);
+  });
+  if (!['file', 'file-rev'].includes(orderSel.value)) arrange(orderSel.value);
+}
 if (size) {
   const set = () => document.body.style.setProperty('--card', size.value + 'px');
   size.addEventListener('input', () => { set(); parent.postMessage({ cardSize: Number(size.value) }, '*'); });
@@ -688,8 +713,7 @@ inline std::string cards(const std::string &title, const std::vector<Item> &list
             "<select id=\"kind\" aria-label=\"Show only one kind\"><option value=\"\">everything</option><option value=\"image\">pictures</option><option value=\"video\">video</option><option value=\"webm\">webm</option><option value=\"sound\">sound</option></select>" + entries +
             "<input id=\"find\" type=\"search\" placeholder=\"filter by name or address\" aria-label=\"Show only what has these words in its name or in one of its addresses\"><span id=\"count\"></span>"
             "<button id=\"listBtn\" title=\"Show or hide the list of everything in this file\">list</button>"
-            "<button id=\"sortBtn\" aria-pressed=\"false\" title=\"Put the cards in order of their names. Press again for the order in the file.\">sort</button><button id=\"shuffleBtn\" title=\"Put the cards in a random order\">shuffle</button>"
-            "<button id=\"revBtn\" aria-pressed=\"" + std::string(look.reversed ? "true" : "false") + "\" title=\"Turn the order round: the last in the file first\">reverse</button></div>"
+            "<label class=\"order\">Order <select id=\"orderSel\" data-rev=\"" + std::string(look.reversed ? "1" : "0") + "\" title=\"The order of the cards (the table of pages stays by site)\">" + order_options(look) + "</select></label></div>"
             "<h5>Pictures, video and sound · " + std::to_string(n) + "</h5><div class=\"thumbs\" id=\"grid\">";
     for (size_t i = 0; i < n; i++) {
       const Seen &m = media[i];
