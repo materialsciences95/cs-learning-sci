@@ -7709,6 +7709,10 @@ document.addEventListener('pointerout', (e) => {
   if (e.target === dotsFor || dotsFor.contains(e.target)) { dotsFor = null; itemDots.hidden = true; }
 });
 itemDots.onclick = (e) => { e.stopPropagation(); const it = dotsFor && itemOf(dotsFor); if (it) { const r = itemDots.getBoundingClientRect(); showItemMenu(it, r.left, r.bottom + 4); } };
+// On a touch screen the long press is the menu's, not the browser's: the items of the lists (not a note, whose text is
+// there to be copied) are not selected by it, and iOS shows no callout over them (a link's preview, "Copy", "Look up").
+const NO_SELECT = ITEM_TARGETS.split(', ').filter((s) => !s.startsWith('#notes')).join(', ');
+document.head.append(el('style', '', `@media (pointer: coarse) { :is(${NO_SELECT}), :is(${NO_SELECT}) * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } :is(${NO_SELECT}) :is(input, textarea, [contenteditable]) { -webkit-user-select: text; user-select: text; } }`));   // a box of text in one still takes typing
 let pressTimer = 0, pressAt = null;
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse') return;
@@ -7716,7 +7720,7 @@ document.addEventListener('pointerdown', (e) => {
   clearTimeout(pressTimer);
   if (!it) return;
   pressAt = { x: e.clientX, y: e.clientY };
-  pressTimer = setTimeout(() => { pressTimer = 0; showItemMenu(it, e.clientX, e.clientY); }, 500);
+  pressTimer = setTimeout(() => { pressTimer = 0; const sel = getSelection(); if (sel.anchorNode && it.el.contains(sel.anchorNode)) sel.removeAllRanges(); showItemMenu(it, e.clientX, e.clientY); }, 500);   // a selection the browser made anyway goes
 }, { passive: true });
 document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 8) { clearTimeout(pressTimer); pressTimer = 0; } }, { passive: true });
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });

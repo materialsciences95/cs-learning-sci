@@ -2007,6 +2007,7 @@ const checks = [
     await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 20 })); });
     await until(m, () => !document.getElementById('itemMenu').hidden);
     check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
+    check(t, await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'); return getComputedStyle(e).userSelect === 'none' && getComputedStyle(e.querySelector('*') || e).userSelect === 'none'; }), '  and the press selects none of its text (no iOS selection or callout over it)');
     await api('/api/config', 'PUT', { collections: [] });
   }],
   ['picking from a tag', async (t) => {
