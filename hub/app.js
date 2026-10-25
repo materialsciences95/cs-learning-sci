@@ -616,6 +616,7 @@ async function loadConfig() {
   try { config = ours(await api('/api/config')); store.set(configSlot(), config); }
   catch (e) { const last = store.get(configSlot()); if (!last) throw e; config = homeOf(last); }
   titleEl.textContent = config.title;
+  $('flourish').dataset.text = config.title;   // behind the middle pane, in the panel themes
   setTabTitle();
 }
 // The name is not changed here (that is done on the front page, whose heading it is): with the house beside it, it is the way home.

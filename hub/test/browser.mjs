@@ -1454,10 +1454,23 @@ const checks = [
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
     check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha', `the panel themes come after the reader's own, which are as they were (${values})`);
     const plainBefore = await look();
+    const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, behind: f.content, behindInk: f.color }; });
+    const sideBefore = await side();
+    // The room things take, and whether the buttons beside the name are pressed through it.
+    const room = () => p.evaluate(() => {
+      const h1 = document.querySelector('.pane.active .md h1').getBoundingClientRect(), head = document.getElementById('sideHead').getBoundingClientRect(), next = document.querySelector('.pane.active .md h1 + *')?.getBoundingClientRect();
+      const hit = [...document.querySelectorAll('#sideHead button')].filter((b) => b.offsetWidth).map((b) => { const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && (e === b || b.contains(e)); });
+      return { h1: Math.round(h1.height), below: next ? Math.round(next.top) : null, head: Math.round(head.height), pressable: hit.every(Boolean) && hit.length > 0 };
+    });
+    const roomBefore = await room();
     await theme('panel-gold');
     await until(p, () => [...document.fonts].some((f) => f.family === 'Ballet' && f.status === 'loaded'));
     const gold = await look();
     check(t, gold.paper === '#fffcf5' && /Ballet/.test(gold.face) && gold.ink === 'rgb(0, 47, 167)' && gold.weight === '400' && gold.scheme === 'light', `Gold: its paper, and the title in Ballet in its hover ink, Klein blue (${JSON.stringify(gold)})`);
+    const goldSide = await side();
+    const goldRoom = await room();
+    check(t, goldRoom.h1 === roomBefore.h1 && goldRoom.below === roomBefore.below && goldRoom.head === roomBefore.head && goldRoom.pressable, `the script takes no more room than the plain titles (the page's title, what follows it, the head of the list), and the buttons beside the name are pressed through it (${JSON.stringify({ roomBefore, goldRoom })})`);
+    check(t, /Ballet/.test(goldSide.face) && goldSide.ink === 'rgb(0, 47, 167)' && /^"/.test(goldSide.behind) && goldSide.behind.length > 2, `Gold: the hub's name over the list in Ballet, in the hover ink, and large behind the page (${JSON.stringify(goldSide)})`);
     await theme('panel-midnight');
     const night = await look();
     check(t, night.paper === '#0f1327' && night.scheme === 'dark' && night.ink === 'rgb(255, 246, 0)', `Midnight: dark, its title in cadmium yellow (${JSON.stringify(night)})`);
@@ -1465,7 +1478,8 @@ const checks = [
     const peri = await look();
     await theme('plain');
     const plainAfter = await look();
-    check(t, !/Ballet/.test(peri.face) && JSON.stringify(plainAfter) === JSON.stringify(plainBefore), `the reader's own themes keep their titles (Periwinkle ${peri.face}; Plain the same before and after)`);
+    const sideAfter = await side();
+    check(t, !/Ballet/.test(peri.face) && JSON.stringify(plainAfter) === JSON.stringify(plainBefore) && JSON.stringify(sideAfter) === JSON.stringify(sideBefore) && sideBefore.behind === 'none' && !/Ballet/.test(sideBefore.face), `the reader's own themes keep their titles, the name over the list as it was and nothing behind the page (Periwinkle ${peri.face}; Plain ${JSON.stringify(sideAfter)})`);
     check(t, fonts.every((f) => f.startsWith('ballet-')), `only Ballet was fetched for the titles (${fonts})`);
     await p.evaluate(() => document.getElementById('settingsBtn').click());
     await p.selectOption('#uiFont', 'jersey-10');

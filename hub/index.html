@@ -40,6 +40,8 @@
     --accent2: var(--accent);              /* a second accent for small marks (progress, what is playing); most themes have just the one */
     /* a page's title (its h1): the reader's own themes as they always were; the panel themes, in Ballet in their hover ink */
     --title-face: var(--head); --title-ink: var(--ink); --title-weight: 700; --title-scale: 1;
+    /* on in the panel themes alone (set empty there): what uses it is left as it was everywhere else (see #hubTitle) */
+    --panel-on: initial;
   }
   /* Themes. Each one only redefines the colour tokens above. */
   #side[data-theme], #work[data-theme], #right[data-theme] { background: var(--paper); color: var(--ink); }   /* a pane with a theme of its own */
@@ -139,7 +141,7 @@
     --accent: #2563eb; --accent2: #fc0fc0; --mark: #f3d3af; --reply: #e3f4e9; --field: #ffffff; --quote: #4a4a4a;
     --press: #fc0fc0; --press-ink: #000000;
     --c-kw: #dc2626; --c-str: #16a34a; --c-com: #888888; --c-num: #a05b0c; --c-fn: #2563eb; --c-type: #a2137e;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   [data-theme="panel-periwinkle"] { /* Periwinkle (panel): hover ink neon orange */
     color-scheme: light;
@@ -147,7 +149,7 @@
     --accent: #6366f1; --accent2: #ff5f1f; --mark: #f3d3af; --reply: #d4e7ed; --field: #f9faff; --quote: #4a4a6a;
     --press: #ff5f1f; --press-ink: #000000;
     --c-kw: #dc2626; --c-str: #059669; --c-com: #7a7a9a; --c-num: #a5611a; --c-fn: #6366f1; --c-type: #ab4b30;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   [data-theme="panel-gold"] { /* Gold: hover ink International Klein Blue */
     color-scheme: light;
@@ -155,7 +157,7 @@
     --accent: #8a6914; --accent2: #002fa7; --mark: #e8d8b1; --reply: #ebeedd; --field: #fffefb; --quote: #5a4a35;
     --press: #002fa7; --press-ink: #fff6e0;
     --c-kw: #c44a30; --c-str: #5a8a30; --c-com: #8a7a60; --c-num: #936c11; --c-fn: #8a6914; --c-type: #182f71;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   [data-theme="panel-mint"] { /* Mint: hover ink quinacridone magenta */
     color-scheme: light;
@@ -163,7 +165,7 @@
     --accent: #0e7490; --accent2: #e4007c; --mark: #edd5b1; --reply: #d7eee6; --field: #fafefc; --quote: #35574c;
     --press: #e4007c; --press-ink: #ffffff;
     --c-kw: #d14343; --c-str: #0f8a5f; --c-com: #6b8a80; --c-num: #946916; --c-fn: #0e7490; --c-type: #95175e;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   [data-theme="panel-rose"] { /* Rose: hover ink neon viridian */
     color-scheme: light;
@@ -171,7 +173,7 @@
     --accent: #b0336a; --accent2: #00d47e; --mark: #ebd1b1; --reply: #e6e8e3; --field: #fffbfc; --quote: #6a3547;
     --press: #00d47e; --press-ink: #000000;
     --c-kw: #c02650; --c-str: #2f8a4f; --c-com: #9a6a7a; --c-num: #9e5815; --c-fn: #b0336a; --c-type: #1e8c5e;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   [data-theme="panel-dark"] { /* Dark (dark): hover ink Opera Pink */
     color-scheme: dark;
@@ -179,7 +181,7 @@
     --accent: #60a5fa; --accent2: #ff36a3; --mark: #fbbf24; --reply: #203b2c; --field: #101012; --quote: #b4b4bc;
     --press: #ff36a3; --press-ink: #000000;
     --c-kw: #f87171; --c-str: #4ade80; --c-com: #80808a; --c-num: #fbbf24; --c-fn: #60a5fa; --c-type: #f77fc2;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   [data-theme="panel-midnight"] { /* Midnight (dark): hover ink cadmium yellow light */
     color-scheme: dark;
@@ -187,7 +189,7 @@
     --accent: #818cf8; --accent2: #fff600; --mark: #fbbf24; --reply: #16363c; --field: #0a0e1b; --quote: #aab2d8;
     --press: #fff600; --press-ink: #0f1428;
     --c-kw: #fb7185; --c-str: #34d399; --c-com: #737ca8; --c-num: #fbbf24; --c-fn: #818cf8; --c-type: #f4f066;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   [data-theme="panel-forest"] { /* Forest (dark): hover ink vermilion */
     color-scheme: dark;
@@ -195,7 +197,7 @@
     --accent: #7dd3c0; --accent2: #ff4433; --mark: #e8c060; --reply: #224130; --field: #0c1410; --quote: #a8c8b0;
     --press: #ff4433; --press-ink: #000000;
     --c-kw: #f58a7a; --c-str: #6ee7a0; --c-com: #739a7e; --c-num: #e8c060; --c-fn: #7dd3c0; --c-type: #f38a7b;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   [data-theme="panel-mocha"] { /* Mocha (dark): hover ink cerulean */
     color-scheme: dark;
@@ -203,7 +205,7 @@
     --accent: #e0a870; --accent2: #00b4ff; --mark: #f2b950; --reply: #3a3d28; --field: #181310; --quote: #cdb8a2;
     --press: #00b4ff; --press-ink: #000000;
     --c-kw: #f08a6e; --c-str: #a3d977; --c-com: #9a8470; --c-num: #f2b950; --c-fn: #e0a870; --c-type: #61c8f0;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
   }
   :root[data-font="sans"] { --body: var(--sans); --head: var(--serif); }
   /* Two typefaces made for reading (served by the hub; see FACES in app.js): Atkinson Hyperlegible, whose letters are
@@ -293,6 +295,17 @@
   /* the reader's name and a house: together, the way back to the front page (the name is changed there, by editing the front page) */
   #hubHome { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 700; margin: 0 4px 0 -4px; padding: 2px 4px; cursor: pointer; }
   #hubHome span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The panel themes' script beyond the page titles (REVIEW.md 80): the hub's name over the list in Ballet, in the hover
+     ink; and the same name very large and faint behind the middle pane, running off its edge, as the panel's flourish
+     (#flourish). Each declaration starts with var(--panel-on), which is empty in those themes and invalid in the
+     reader's own, where the declaration is then dropped and what was there before holds. */
+  /* The script takes no room of its own: the name keeps the place the plain one had, and runs on over the buttons
+     beside it (its line-height cut by as much as its size grows: the line is as tall as before; overflow visible: not cut short). Presses go through it to
+     what is under it: on the name's own place, home; beyond it, the buttons. */
+  #hubHome #hubTitle { font-family: var(--panel-on) "Ballet", var(--head); font-weight: var(--panel-on) 400; color: var(--panel-on) var(--press); font-size: var(--panel-on) 1.8em; line-height: var(--panel-on) calc(1.4 / 1.8); overflow: var(--panel-on) visible; text-overflow: var(--panel-on) clip; pointer-events: var(--panel-on) none; position: var(--panel-on) relative; z-index: var(--panel-on) 2; }   /* over the buttons it runs across, which are pressed through it */
+  #flourish { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  #flourish::before { content: var(--panel-on) attr(data-text); position: absolute; right: -.06em; bottom: .25em; font: 400 clamp(120px, 17vw, 240px)/1.1 "Ballet", var(--head); color: color-mix(in srgb, var(--ink) 9%, transparent); white-space: nowrap; }
+  @media (max-width: 760px) { #flourish::before { font-size: 120px; bottom: .6em; } }
   #hubHome svg { flex: none; width: 17px; height: 17px; color: var(--muted); }
   #hubHome:hover, #hubHome:hover svg { color: var(--accent); }
   #hubHome .st { flex: none; border: 0; padding: 0 2px; font-size: 11px; font-weight: 400; color: var(--muted); }   /* the front page's keep mark (see renderTree) */
@@ -796,7 +809,9 @@
   /* a rendered document */
   .md { max-width: 40em; margin: 0 auto; padding: 16px 0 120px; }
   .md h1, .md h2, .md h3, .md h4 { font-family: var(--head); line-height: 1.25; scroll-margin-top: 12px; }
-  .md h1 { font-size: calc(1.7em * var(--title-scale)); margin-top: 1.6em; border-bottom: 1px solid var(--rule); padding-bottom: .2em; font-family: var(--title-face); font-weight: var(--title-weight); color: var(--title-ink); }
+  .md h1 { font-size: calc(1.7em * var(--title-scale)); line-height: calc(1.25 / var(--title-scale)); margin-top: calc(1.6em / var(--title-scale)); margin-bottom: calc(.67em / var(--title-scale)); border-bottom: 1px solid var(--rule); padding-bottom: calc(.2em / var(--title-scale)); font-family: var(--title-face); font-weight: var(--title-weight); color: var(--title-ink); }
+  /* (In the panel themes the title is drawn larger than its line, which keeps the height the reader's own titles have:
+     the script runs over what is above and below it rather than pushing it away; it takes no presses beyond its line.) */
   .md h2 { font-size: 1.25em; margin-top: 1.8em; }
   .md blockquote { margin: 1em 0; padding: 0 1em; border-left: 3px solid var(--rule); color: var(--quote); }
   .md pre { background: var(--shade); padding: 12px; overflow-x: auto; font-size: 14px; line-height: 1.45; }
@@ -1645,7 +1660,7 @@
     <div id="toc"></div>
     <div id="mini" hidden></div>
   </nav>
-  <div id="work" role="main">
+  <div id="work" role="main"><div id="flourish" aria-hidden="true"></div>
     <div id="panes"></div>
     <button id="tocBtn" type="button" aria-label="Contents of this document" aria-expanded="false" title="Contents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M3 5h3M9 5h12M3 12h3M9 12h9M3 19h3M9 19h6"/></svg></button>
     <div id="dial" hidden></div>
