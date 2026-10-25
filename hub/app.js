@@ -507,15 +507,29 @@ function setNotesOpen(open) {
 // Size and arrange the right column from the saved layout.
 // The bars over the page (the tabs, and a phone's top bar) put away while reading, so the text has the room. The
 // button is at the start of the line over the note box, which stays, so it is always there to bring them back.
+// On a phone on its side the bars took a quarter of the height (REVIEW.md 73): there they are away unless brought back
+// (state.bareSide, kept apart from the choice made upright, state.bare), and a press on the strip along the page's top
+// edge (#bareEdge), or the gear, brings them back.
+const sidewaysNow = () => matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').matches;
+const bareOn = () => (sidewaysNow() ? state.bareSide ?? true : !!state.bare);
+function setBare(on) { if (sidewaysNow()) state.bareSide = on; else state.bare = on; save(); paintBare(); }
 function paintBare() {
-  const on = !!state.bare, b = $('bare');
+  const on = bareOn(), b = $('bare');
   document.body.classList.toggle('bare', on);
   b.setAttribute('aria-pressed', on);
   b.title = on ? 'Show the tabs and the top bar again' : 'Put the tabs and the top bar away, for more room to read';
   b.setAttribute('aria-label', b.title);
   if (on) paintBareWhere();
 }
-$('bare').onclick = () => { state.bare = !state.bare; save(); paintBare(); };
+$('bare').onclick = () => setBare(!bareOn());
+matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').addEventListener('change', () => paintBare());
+const bareEdge = el('button');
+bareEdge.id = 'bareEdge';
+bareEdge.type = 'button';
+bareEdge.title = 'Bring the bar back';
+bareEdge.setAttribute('aria-label', bareEdge.title);
+bareEdge.onclick = () => setBare(false);
+$('work').append(bareEdge);
 // While they are away, two small muted things lie over the page's top left corner: a gear, which brings the bars back
 // and opens the sidebar at its settings; and, for a PDF, the page being read ("page 7 of 120"), which the tab said.
 const bareBar = el('div'), bareGear = el('button', 'ic'), bareTools = el('button', 'ic'), bareWhere = el('small'), bareLess = el('button', '', '−'), bareMore = el('button', '', '+');
@@ -561,7 +575,7 @@ $('mFind').onclick = () => openFind();
 bareBar.append(bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
-  state.bare = false;
+  if (sidewaysNow()) state.bareSide = false; else state.bare = false;
   paintBare();
   if (seekOn()) { save(); openSeek(); setSettingsOpen(true); return; }
   setSideOpen(true);
@@ -1222,6 +1236,28 @@ function drawer(name) {
   $('mNotes').setAttribute('aria-pressed', document.body.classList.contains('m-right'));
 }
 function addTab() { drawer(null); adding = true; drawer('side'); }
+// The notes' handle, at the top of the sheet they are on a phone held upright (the style sheet shows it only there):
+// pressed, the sheet goes to nearly the whole height or back to half; dragged down by more than a little, it goes.
+const sheetGrip = el('button');
+sheetGrip.id = 'sheetGrip';
+sheetGrip.type = 'button';
+sheetGrip.title = 'Press for more of the notes, or less; drag down to put them away';
+sheetGrip.setAttribute('aria-label', sheetGrip.title);
+$('right').prepend(sheetGrip);
+{
+  let from = null;
+  sheetGrip.onpointerdown = (e) => { from = { y: e.clientY, moved: false }; sheetGrip.setPointerCapture(e.pointerId); };
+  sheetGrip.onpointermove = (e) => { if (from && Math.abs(e.clientY - from.y) > 8) from.moved = true; };
+  sheetGrip.onpointerup = (e) => {
+    if (!from) return;
+    const dy = e.clientY - from.y, moved = from.moved;
+    from = null;
+    if (dy > 70) { $('right').classList.remove('full'); drawer(null); }
+    else if (dy < -40) $('right').classList.add('full');
+    else if (!moved) $('right').classList.toggle('full');
+  };
+  sheetGrip.onpointercancel = () => { from = null; };
+}
 $('mFiles').onclick = () => drawer('side');
 $('mNotes').onclick = () => drawer('right');
 $('backdrop').onclick = () => drawer(null);
@@ -7841,6 +7877,7 @@ function paintPhoneBar() {
   $('mMore').onclick = () => { const r = $('mMore').getBoundingClientRect(); showMenu(pageMenu(), r.right - 240, r.bottom + 4); };
 }
 // What ⋯ offers for the page open in the active pane.
+document.body.classList.toggle('phoneCards', !!view.phoneCards);
 function pageMenu() {
   const pane = state.active, p = state.panes[pane], path = p?.active, out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
   if (path && findable(path)) put('Find in this page', () => openFind());
@@ -7855,7 +7892,12 @@ function pageMenu() {
   if (path) put('Close this tab', () => closeTab(pane, path));
   put('Open another page in a new tab', () => addTab());
   const it = path ? itemFromPath(path) : null;
-  if (it) for (const a of itemActions(it).filter(([label]) => label !== 'Open beside' && label !== 'Open')) out.push(a);
+  if (it) for (const a of itemActions(it).filter(([label]) => label !== 'Open beside' && label !== 'Open' && label !== 'Open its page')) out.push(a);
+  // What is done to a folder or a collection, from the foot of its page (describe, update, lock, remove; rename, move…),
+  // and the folders on it as cards or as a list.
+  const article = views[pane]?.scroller;
+  for (const b of article?.querySelectorAll('.editFront > button') || []) if (!b.disabled && !out.some(([l]) => l.toLowerCase() === b.textContent.trim().toLowerCase())) put(b.textContent.trim().replace(/^./, (c) => c.toUpperCase()), () => b.click());
+  if (article?.querySelector('.thumbs.sets')) put(view.phoneCards ? 'Show the folders as a list' : 'Show the folders as cards', () => { view.phoneCards = !view.phoneCards; store.set('view', view); document.body.classList.toggle('phoneCards', view.phoneCards); });
   return out;
 }
 // ---- one sort rule over every list -----------------------------------------------------------------------------

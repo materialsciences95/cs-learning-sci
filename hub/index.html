@@ -1251,6 +1251,7 @@
   #notes .exportNotes { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
   .note .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
   .note .meta button { border: 0; padding: 0; margin-left: 8px; color: var(--accent); font-size: 12px; }
+  #sheetGrip { display: none; }   /* the notes' handle, a sheet on a phone held upright only */
   .note .reply { background: var(--reply); padding: 8px 10px; margin-top: 8px; font-family: var(--body); font-size: 15px; }
   .note .reply p { margin: 0 0 .5em; }
 
@@ -1278,6 +1279,11 @@
   /* over the page's top left corner while the bars are away: a gear (settings, and the bars back) and a PDF's page, both muted */
   #bareBar { display: none; position: absolute; z-index: 4; top: 6px; left: 8px; align-items: center; gap: 4px; color: var(--muted); opacity: .6; pointer-events: none; }
   body.bare #bareBar { display: flex; }
+  #bareEdge { display: none; }
+  @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+    body.bare #work .md { padding-top: 28px; }   /* the gear and "find" lie over the page's top corner: the crumbs clear of them */
+    body.bare #bareEdge { display: block; position: absolute; z-index: 3; left: 0; right: 0; top: 0; height: 14px; padding: 0; border: 0; background: linear-gradient(var(--shade), transparent); opacity: .8; }
+  }
   body.bare.side-closed #bareBar { left: 20px; }
   #bareBar:hover, #bareBar:focus-within { opacity: 1; }
   #bareBar button { pointer-events: auto; width: 30px; height: 30px; padding: 5px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--paper) 78%, transparent); color: inherit; }
@@ -1469,6 +1475,14 @@
     #mobileBar button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
     .file .plus { visibility: visible; font-size: 22px; line-height: 1; padding: 0 10px; }
     #tree summary .plus { opacity: 1; font-size: 22px; line-height: 1; padding: 0 10px; }
+    /* The Files drawer on a phone (REVIEW.md 71; TODO.md, the phone fixes, d): the search and the list, no more. The
+       red "+" on each line (open in a new tab) only while a new tab is being chosen (body.m-add; ⋯ › "Open another page
+       in a new tab"): otherwise a press on a line opens it, and two kinds of "+" on one line were one too many. The
+       outline is the contents button over the page (the dial), not half the drawer. The list's own buttons sized for a
+       finger. */
+    body:not(.m-add) :is(.file, #tree summary) .plus { display: none; }
+    #side :is(#tocLabel, #toc) { display: none; }
+    #treeTools .ic, #treeTools #groupBtn { width: 40px; height: 40px; padding: 9px; }
     .tag { padding: 4px 10px; border-radius: 15px; font-size: 13px; }
     .tags { gap: 6px; }
     /* + at the end of the tab bar, held there while the tabs scroll: opens the list to add a tab from, which then says so at its top */
@@ -1488,6 +1502,24 @@
     .collAddB { padding: 10px 18px; font-size: 15px; }
     .track .q, .listing .item .q, .viewbar .q { width: 34px; height: 34px; padding: 6px; }
     .viewbar .keepB, .thumb .keepB { width: 34px; height: 34px; padding: 7px; }
+    /* Lists on a phone (REVIEW.md 69; TODO.md, the phone fixes, c): a folder's, a collection's and the library's folders
+       are one line each (the sign, or the picture from inside, the name and how much is in it, keep, play), not two
+       columns of large cards with the same sign; ⋯ › "Show the folders as cards" brings the cards back (view.phoneCards).
+       The card-size slider over them goes with the cards; the keep line under a title is one short line; the list's
+       sticky bar is slimmer. */
+    body:not(.phoneCards) .thumbs.sets { columns: auto; display: flex; flex-direction: column; margin: 8px 0; }
+    body:not(.phoneCards) .thumbs.sets .thumb.unit { aspect-ratio: auto; display: flex; align-items: center; gap: 12px; min-height: 56px; margin: 0; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--rule); background: none; break-inside: auto; }
+    body:not(.phoneCards) .thumbs.sets .thumb.unit > i { position: static; inset: auto; flex: none; width: 40px; height: 40px; border-radius: 6px; background: var(--shade); }
+    body:not(.phoneCards) .thumbs.sets .thumb.unit > i svg { width: 22px; }
+    body:not(.phoneCards) .thumbs.sets .thumb.unit > :is(img, video, canvas) { flex: none; width: 40px; height: 40px; border-radius: 6px; object-fit: cover; }
+    body:not(.phoneCards) .thumbs.sets .thumb.unit > b { position: static; flex: 1; min-width: 0; padding: 0; background: none; font: 15px var(--head); }
+    body:not(.phoneCards) .thumbs.sets .thumb.unit > b small { font-size: 12px; }
+    body:not(.phoneCards) .thumbs.sets .thumb.unit > :is(.keepB, .playB) { position: static; flex: none; order: 3; width: 40px; height: 40px; padding: 10px; }
+    body:not(.phoneCards) :is(.cardSize.auto:has(+ .thumbs.sets), .library > .cardSize.auto) { display: none; }
+    .md .keepTop { display: flex; align-items: center; gap: 8px; margin: -6px 0 10px; font-size: 12px; }
+    .md .keepTop > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .md .keepTop button { flex: none; min-height: 36px; }
+    .listBar { padding: 3px 0; gap: 4px 10px; }
 
     /* icons and settings sized for a thumb */
     #sideHead .ic { width: 38px; height: 38px; padding: 8px; }
@@ -1504,6 +1536,9 @@
     #bare { width: 34px; height: 34px; padding: 7px; margin-left: -6px; }
     #sideTools { gap: 6px; }
     #sideTools button, #sideTools select { padding: 6px 10px; font-size: 14px; }
+    /* The settings on a phone (REVIEW.md 70): one pane, so no pane themes and no "one theme"; every control 44 px tall. */
+    #sideTools :is(#themeOne, #themeSide, #themeMiddle, #themeRight) { display: none; }
+    #sideTools :is(button, select) { min-height: 44px; }
     #net, #privacy, #hubsBox, #net button, #privacy button, #hubsBox button, #netBrief { font-size: 13.5px; }
     #gate { padding: 5vh 12px; }
     #gate button:not(.x):not(.link) { padding: 9px 14px; }
@@ -1574,6 +1609,24 @@
     body.m-side #backdrop, body.m-right #backdrop { display: none !important; }
     body.m-side #work, body.m-side #mobileBar { margin-left: min(38vw, 320px); }
     body.m-right #work, body.m-right #mobileBar { margin-right: min(42vw, 380px); }   /* the note box is inside #work, and moves with it */
+  }
+  /* The notes on a phone held upright (REVIEW.md 72; TODO.md, the phone fixes, e): a sheet from the foot, half the
+     screen high, the page in sight above it with the passage a note is on brought into that part (scroll-padding, so
+     flash's "center" is the middle of what is in sight); its handle, pressed, takes it to nearly the whole height and
+     back, dragged down it goes. On its side the notes stay beside the page (above). A note's edit, reply and delete
+     are buttons a finger can press. */
+  @media (max-width: 760px) {
+    #right { left: 0; right: 0; top: auto; width: 100% !important; height: 58vh; height: 58dvh; border-radius: 14px 14px 0 0; box-shadow: 0 -6px 20px rgba(0, 0, 0, .22); transform: translateY(105%); transition: height .15s; }
+    #right.full { height: 92vh; height: 92dvh; }
+    body.m-right #right { transform: none; }
+    body.m-right #backdrop { background: rgba(0, 0, 0, .12); }
+    body.m-right #work .scroller { scroll-padding-bottom: 58dvh; }
+    #sheetGrip { display: block; flex: none; position: sticky; top: 0; z-index: 4; width: 100%; height: 26px; padding: 0; border: 0; background: var(--paper); cursor: grab; touch-action: none; }
+    #sheetGrip::before { content: ''; display: block; width: 44px; height: 5px; margin: 0 auto; border-radius: 3px; background: var(--rule); }
+    #right { flex-direction: column; }
+    #right #rightClose { position: absolute; top: 0; left: 6px; z-index: 5; margin: 0; }   /* on the handle's line, not a line of its own */
+    #sheetGrip { height: 38px; padding-top: 16px; }
+    .note .meta button { min-height: 36px; padding: 0 6px; margin-left: 4px; font-size: 14px; }
   }
 
   /* ---- Soft edges (settings: "soft edges"). The same colours, in any theme, with rounded corners and controls that

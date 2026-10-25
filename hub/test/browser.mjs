@@ -158,6 +158,24 @@ async function launch() {
   throw new Error('no browser found: install Chrome, or name one with HUB_TEST_BROWSER=<path>');
 }
 let browser;
+// The tags in the list (and the search) are folded away at first (the "Tags" and "Focus Aid clips tags" folds of
+// drawGroups, 25 October 2026): open them, as a press on each fold's name would.
+// (Opened until they stay open: the list may be drawn again before the reader has noted a fold as open.)
+const openTagFolds = (p, scope = '#tree') => until(p, (sc) => { const all = [...document.querySelectorAll(sc + ' details.nav-tags')]; let open = all.length > 0; for (const d of all) if (!d.open) { d.open = true; open = false; } return open; }, scope);
+// Press a tag's mark there, once its fold is open (opened again if the list was drawn anew meanwhile; a mark inside a
+// closed fold still has a width in Chromium, so the fold itself is what is looked at), and wait for the fold to be
+// open after the press too, the list being drawn again by it.
+async function pressTag(p, name, scope = '#tree') {
+  const fold = ([sc, n]) => {
+    for (const d of document.querySelectorAll(sc + ' details.nav-tags')) if (!d.open) d.open = true;
+    const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n);
+    return !!b && !!b.closest('details.nav-tags')?.open && b;
+  };
+  await until(p, fold, [scope, name]);
+  await p.waitForTimeout(100);   // the fold's toggle noted by the reader (state.navTagsOpen), so a redraw keeps it open
+  await p.evaluate(([sc, n]) => [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n).click(), [scope, name]);
+  await until(p, ([sc, n]) => { for (const d of document.querySelectorAll(sc + ' details.nav-tags')) if (!d.open) d.open = true; const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n); return !!b && b.getAttribute('aria-expanded') === 'true' && !!b.closest('details.nav-tags')?.open; }, [scope, name]);
+}
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 const COMPUTER = { viewport: { width: 1300, height: 900 } };
 // A page in a context of its own (its own storage). Its script errors are collected: any is a failure of the check.
@@ -236,7 +254,7 @@ const checks = [
     await open(p, 'docs/02-data-structures/lru-cache.md');
     await until(p, () => document.querySelectorAll('#tree .moreRow').length >= 2);
     const lines = await shownLines(p);
-    check(t, lines < 20, `the list opens short at the folder being read (${lines} lines)`);
+    check(t, lines < 22, `the list opens short at the folder being read (${lines} lines; two of them the folded tags')`);
     check(t, await p.evaluate(() => document.querySelectorAll('#tree .moreRow').length >= 2), 'the rest of each folder on the way is behind "Show N more"');
     await p.evaluate(() => [...document.querySelectorAll('#tree .moreRow')].find((m) => m.title.endsWith(' docs')).click());
     check(t, (await shownLines(p)) > lines, '"Show N more" brings the rest back');
@@ -277,8 +295,7 @@ const checks = [
     await p.reload();
     await started(p);
     await p.keyboard.press('/');
-    await until(p, () => document.querySelector('#seekNow .sect.group .tag'));
-    await p.click('#seekNow .sect.group .tag');
+    await pressTag(p, 'review', '#seekNow');
     await until(p, () => document.querySelector('#seekNow .sect.group .kids .file'));
     check(t, await p.evaluate(() => document.querySelector('#seekNow .sect.group .kids .file .name').textContent === 'Relations'), 'its tags are listed, and pressing one lists what is under it');
     // The gear switches the search to its settings, what is found put away; Escape, or using the search, switches back.
@@ -770,6 +787,71 @@ const checks = [
     });
     check(t, laid.n === 3 && laid.shapes && laid.above, `over the title, each whole, as wide as its shape asks (${JSON.stringify(laid)})`);
     await api('/api/config', 'PUT', { frontPics: [] });
+  }],
+
+  ['phone lists, drawer and sheet', async (t) => {
+    // The phone fixes c to e and 73 (REVIEW.md 69 to 73): a folder's folders one line each (cards from ⋯), its actions
+    // in ⋯; the Files drawer the search and the list (no outline, no "+" but when choosing a new tab); the settings
+    // without pane themes, 44 px rows; the notes a sheet from the foot, its handle taking it higher and dragging it
+    // away; on its side the bars away at first, a press at the top bringing them back.
+    const m = await page(t, PHONE);
+    await open(m, 'docs/');
+    await until(m, () => document.querySelectorAll('.pane.active .thumbs.sets .thumb.unit').length >= 4);
+    const row = () => m.evaluate(() => { const r = document.querySelector('.pane.active .thumbs.sets .thumb.unit').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) }; });
+    const asRow = await row();
+    check(t, asRow.w > 300 && asRow.h < 80, `a folder's folders are one line each, the width of the screen (${JSON.stringify(asRow)})`);
+    await m.click('#mMore');
+    await until(m, () => !document.getElementById('itemMenu').hidden);
+    const menu = await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, menu.includes('Show the folders as cards') && menu.some((l) => /^Describe/.test(l)) && menu.some((l) => /^Lock/.test(l)), `⋯ has cards on request and the folder's own actions (${menu.join(' · ')})`);
+    await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Show the folders as cards').click());
+    const asCard = await row();
+    check(t, asCard.h > 120 && asCard.w < 300, `  as cards on request (${JSON.stringify(asCard)})`);
+    await m.click('#mMore');
+    await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Show the folders as a list').click());
+    check(t, (await row()).h < 80, '  and back to a list');
+    // The Files drawer.
+    await open(m, 'discrete-math/lessons/4-relations.md');
+    await m.click('#mFiles');
+    await until(m, () => document.body.classList.contains('m-side'));
+    const drawer = await m.evaluate(() => ({ outline: getComputedStyle(document.getElementById('toc')).display, plus: [...document.querySelectorAll('#tree .file .plus, #tree summary .plus')].filter((b) => b.offsetWidth).length }));
+    check(t, drawer.outline === 'none' && drawer.plus === 0, `the Files drawer: no outline, no "+" on its lines (${JSON.stringify(drawer)})`);
+    await m.evaluate(() => document.getElementById('backdrop').click());
+    await m.click('#mMore');
+    await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open another page in a new tab').click());
+    await until(m, () => document.body.classList.contains('m-add'));
+    check(t, await m.evaluate(() => [...document.querySelectorAll('#tree .file .plus')].some((b) => b.offsetWidth)), '  the "+" back while choosing what to open in a new tab');
+    await m.evaluate(() => document.getElementById('backdrop').click());
+    // The settings.
+    await m.click('#mFiles');
+    await m.click('#settingsBtn');
+    const settings = await m.evaluate(() => ({ panes: ['themeOne', 'themeSide', 'themeMiddle', 'themeRight'].map((id) => getComputedStyle(document.getElementById(id)).display), small: [...document.querySelectorAll('#sideTools :is(button, select)')].filter((b) => b.offsetWidth && b.getBoundingClientRect().height < 43).length }));
+    check(t, settings.panes.every((d) => d === 'none') && settings.small === 0, `the settings: no pane themes, every control 44 px (${JSON.stringify(settings)})`);
+    await m.evaluate(() => document.getElementById('backdrop').click());
+    // The notes, a sheet.
+    await m.click('#mNotes');
+    await until(m, () => document.body.classList.contains('m-right'));
+    await m.waitForTimeout(400);
+    const sheet = () => m.evaluate(() => { const r = document.getElementById('right').getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), w: Math.round(r.width) }; });
+    const half = await sheet();
+    check(t, half.w === 390 && half.bottom === 844 && half.top > 300 && half.top < 420, `the notes are a sheet from the foot, about half the height, the page above it (${JSON.stringify(half)})`);
+    await m.click('#sheetGrip');
+    await m.waitForTimeout(400);
+    const full = await sheet();
+    check(t, full.top < 100, `  its handle takes it nearly to the top (${JSON.stringify(full)})`);
+    const g = await m.locator('#sheetGrip').boundingBox();
+    await m.mouse.move(g.x + g.width / 2, g.y + 10); await m.mouse.down(); await m.mouse.move(g.x + g.width / 2, g.y + 200, { steps: 5 }); await m.mouse.up();
+    await until(m, () => !document.body.classList.contains('m-right'));
+    check(t, true, '  dragged down, it goes');
+    // On its side.
+    await m.setViewportSize({ width: 844, height: 390 });
+    await until(m, () => document.body.classList.contains('bare'));
+    check(t, await m.evaluate(() => getComputedStyle(document.getElementById('mobileBar')).display === 'none'), 'on its side the bars are away at first');
+    await m.click('#bareEdge');
+    await until(m, () => !document.body.classList.contains('bare'));
+    check(t, true, '  a press at the top brings them back');
+    await m.setViewportSize({ width: 390, height: 844 });
+    check(t, await m.evaluate(() => !document.body.classList.contains('bare')), '  upright, as they were chosen there');
   }],
 
   ['outbox', async (t) => {
@@ -1266,6 +1348,10 @@ const checks = [
     const s = await page(t, { viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
     await open(s, d);
     await until(s, () => document.querySelector('.md [data-notes]'));
+    // On its side the bars are away at first (REVIEW.md 73): the strip along the top brings them back.
+    await until(s, () => document.body.classList.contains('bare'));
+    await s.tap('#bareEdge');
+    await until(s, () => !document.body.classList.contains('bare'));
     await s.tap('#mNotes');
     await until(s, () => document.body.classList.contains('m-right'));
     const at = await s.evaluate(() => { const b = document.querySelector('.md [data-notes]'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return { x: r.right + 8, y: r.top + 8 }; });
@@ -1486,8 +1572,7 @@ const checks = [
     await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Photo', target: 'trips/pictures/photo-1.png' }, { label: 'trips', target: 'trips/' }, { label: 'Fonts', target: 'fonts.pdf' }, { label: 'Attack', target: 'attack.md' }] }] });
     const p = await page(t);
     await open(p, 'styled.html');
-    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
-    await p.click('#tree .sect.group .tags .tag');
+    await pressTag(p, 'fav');
     const kinds = () => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((r) => { const b = r.querySelector('.tthumb'); const i = b?.querySelector('img, video'); return [r.dataset.target, !b ? 'none' : i ? (i.tagName === 'IMG' ? (i.naturalWidth > 0 ? 'picture' : 'loading') : 'video') : b.querySelector('svg') ? 'sign' : b.textContent]; }), '#tree .sect.group .kids .file');
     await until(p, () => [...document.querySelectorAll('#tree .sect.group .kids .file .tthumb img')].filter((i) => i.naturalWidth > 0).length >= 3, null, 15000).catch(() => {});
     const got = await kinds();
@@ -1930,10 +2015,9 @@ const checks = [
     await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Attack', target: 'attack.md', ts: 1 }, { label: 'Fonts', target: 'fonts.pdf', ts: 1 }] }] });
     const p = await page(t);
     await open(p, 'attack.md');
-    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
-    await p.click('#tree .sect.group .tags .tag');
-    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 2);
-    const row = await p.evaluate(() => { const r = document.querySelector('#tree .sect.group .kids .file'), b = r.querySelector('.sideB'); return { arrow: b?.textContent, label: b?.getAttribute('aria-label'), name: r.querySelector('.name').getBoundingClientRect().width, all: r.getBoundingClientRect().width, side: b.getBoundingClientRect().width }; });
+    await pressTag(p, 'fav');
+    // Measured inside the wait: the list is drawn once more as the hub's word of the changed tags comes back.
+    const row = await (await until(p, () => { if (document.querySelectorAll('#tree .sect.group .kids .file').length !== 2) return null; const r = document.querySelector('#tree .sect.group .kids .file'), b = r.querySelector('.sideB'); return { arrow: b?.textContent, label: b?.getAttribute('aria-label'), name: r.querySelector('.name').getBoundingClientRect().width, all: r.getBoundingClientRect().width, side: b.getBoundingClientRect().width }; })).jsonValue();
     check(t, row.arrow === '\u2192' && /right|other pane/.test(row.label) && row.side <= 24, `open on right is a small arrow on a line under a tag (${JSON.stringify(row)})`);
     await p.click('#groupBtn');
     await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file .pickBtn').length === 2);
@@ -1955,8 +2039,7 @@ const checks = [
     const p = await page(t), fav = async () => (await api('/api/config')).tags.find((g) => g.tag === 'fav');
     const waitFav = async (ok) => { let g; for (let i = 0; i < 40; i++) { g = await fav(); if (ok(g)) break; await p.waitForTimeout(100); } return g; };
     await open(p, 'styled.html');
-    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
-    await p.click('#tree .sect.group .tags .tag');
+    await pressTag(p, 'fav');
     await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 3);
     const has = await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, [...r.querySelectorAll('a, button')].map((b) => b.classList[b.classList.length - 1])]));
     check(t, JSON.stringify(has) === JSON.stringify([['attack.md', ['st', 'sideB']], ['fonts.pdf', ['st', 'sideB']], ['trips/', ['sideB']]]), `in the file list, a file under a tag has keep and →, a folder →; nothing to take it out (${JSON.stringify(has)})`);
