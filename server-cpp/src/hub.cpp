@@ -388,21 +388,118 @@ static bool first_h1(const string &md, string &title, size_t *line_start = nullp
 // small buffer: most titles are in the first line anyway.
 static const size_t TITLE_SCAN = 64 * 1024;
 
-// The first "# Heading" among the lines that start in the first 64 KB. A line
-// longer than the buffer is judged by its first kilobyte.
-static bool md_title(FILE *f, string &title) {
-  char line[1024];
-  size_t seen = 0;
-  while (seen < TITLE_SCAN && std::fgets(line, sizeof line, f)) {
-    size_t n = std::strlen(line);
+// One line of a file, without its line break, of which at most `cap` bytes are kept (the rest is read past); `seen`
+// counts what was read, and nothing is read once it reaches `limit`. False at the end.
+static bool next_line(FILE *f, string &line, size_t cap, size_t &seen, size_t limit) {
+  line.clear();
+  char buf[1024];
+  bool any = false;
+  while (seen < limit && std::fgets(buf, sizeof buf, f)) {
+    any = true;
+    size_t n = std::strlen(buf);
     seen += n;
-    if (line[0] == '#' && first_h1(string(line, n), title)) return true;
-    if (n > 0 && line[n - 1] != '\n') {
-      int c;
-      while (seen < TITLE_SCAN && (c = std::fgetc(f)) != EOF && c != '\n') seen++;
-    }
+    const bool end = n > 0 && buf[n - 1] == '\n';
+    if (end) n--;
+    if (line.size() < cap) line.append(buf, std::min(n, cap - line.size()));
+    if (end) break;
   }
+  if (!line.empty() && line.back() == '\r') line.pop_back();
+  return any;
+}
+
+// Front matter: a markdown file whose first line is "---", up to a line of "---" or "...", is YAML that the reader
+// does not show. The hub reads two of its keys, at the start of a line: `tags`, as `tags: [a, "b c"]`, `tags: a, b`
+// or a `- a` line each under `tags:`; and `title`, the file's title when it has no "# Heading". A tag is trimmed, any
+// '#' before it and quotes round it taken off, its spaces made '-' (so "#name" finds it); one with a control
+// character, or longer than 60 bytes (as a tag of hub.json's may be), is left out, as is one seen already, and a file
+// gives at most 32. Front matter that does not end in the first 64 KB is none.
+static const size_t FRONT_LINE = 4096, TAG_MAX = 60, TAGS_PER_FILE = 32;
+static string unquote(const string &s) {
+  string t = trim(s);
+  if (t.size() >= 2 && (t[0] == '"' || t[0] == '\'') && t.back() == t[0]) t = t.substr(1, t.size() - 2);
+  return t;
+}
+static void add_tag(Strings &tags, const string &raw) {
+  string t = unquote(raw);
+  const size_t start = t.find_first_not_of('#');
+  t = start == string::npos ? "" : trim(t.substr(start));
+  string out;
+  for (char c : t) {
+    const unsigned char u = static_cast<unsigned char>(c);
+    if (c == ' ' || c == '\t') { if (!out.empty() && out.back() != '-') out += '-'; continue; }
+    if (u < 0x20 || u == 0x7f) return;
+    out += c;
+  }
+  if (out.empty() || out.size() > TAG_MAX || tags.size() >= TAGS_PER_FILE) return;
+  if (std::find(tags.begin(), tags.end(), out) == tags.end()) tags.push_back(out);
+}
+// The items of `a, b` or of `[a, "b, c"]`: split at commas outside quotes (and, unbracketed and unquoted, at spaces).
+static void add_tags(Strings &tags, string value) {
+  value = trim(value);
+  const bool flow = !value.empty() && value[0] == '[';
+  if (flow) value = value.substr(1, value.size() - (value.size() > 1 && value.back() == ']' ? 2 : 1));
+  string item;
+  char quote = 0;
+  for (char c : value) {
+    if (quote) { item += c; if (c == quote) quote = 0; continue; }
+    if ((c == '"' || c == '\'') && trim(item).empty()) { quote = c; item += c; continue; }
+    if (c == ',' || (!flow && (c == ' ' || c == '\t'))) { if (!trim(item).empty()) add_tag(tags, item); item.clear(); continue; }
+    item += c;
+  }
+  if (!trim(item).empty()) add_tag(tags, item);
+}
+// The key of a front matter line ("tags" for "tags: …"), lower case, and what follows its colon; empty for a line
+// that does not start with `key:`.
+static string front_key(const string &line, string &value) {
+  const size_t colon = line.find(':');
+  if (colon == string::npos || colon == 0) return "";
+  for (size_t i = 0; i < colon; i++) if (!std::isalnum(static_cast<unsigned char>(line[i])) && line[i] != '_' && line[i] != '-') return "";
+  value = line.substr(colon + 1);
+  return lower(line.substr(0, colon));
+}
+// The front matter at the start of `f`, read as far as its closing line: its `title` and, unless `tags` is null, its
+// tags. False, and `f` back at its start, if the file has none.
+static bool read_front(FILE *f, size_t &seen, string &title, Strings *tags) {
+  string line;
+  if (!next_line(f, line, FRONT_LINE, seen, TITLE_SCAN) || trim(line) != "---") { std::rewind(f); seen = 0; return false; }
+  Strings found;
+  string named;
+  bool listing = false;   // under "tags:", reading its "- a" lines
+  while (next_line(f, line, FRONT_LINE, seen, TITLE_SCAN)) {
+    const string t = trim(line);
+    if (t == "---" || t == "...") {
+      title = named;
+      if (tags) *tags = found;
+      return true;
+    }
+    if (listing) {
+      if (!t.empty() && t[0] == '-' && (t.size() == 1 || t[1] == ' ' || t[1] == '\t')) { add_tag(found, t.substr(1)); continue; }
+      listing = false;
+    }
+    string value;
+    const string key = front_key(line, value);
+    if (key == "tags") { if (trim(value).empty()) listing = true; else add_tags(found, value); }
+    else if (key == "title") named = unquote(value).substr(0, 1024);
+  }
+  std::rewind(f);   // never closed: an ordinary file whose first line is a rule
+  seen = 0;
   return false;
+}
+
+// The title of a markdown file: the first "# Heading" among the lines that start in the first 64 KB (a line judged by
+// its first kilobyte), else its front matter's `title`. With `tags`, also the tags its front matter gives.
+static bool md_title(FILE *f, string &title, Strings *tags = nullptr) {
+  size_t seen = 0;
+  string line, named;
+  if (tags) tags->clear();
+  read_front(f, seen, named, tags);
+  while (next_line(f, line, 1023, seen, TITLE_SCAN))
+    if (!line.empty() && line[0] == '#' && first_h1(line, title)) return true;
+  for (char &c : named) if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+  named = squeeze(named);
+  if (named.empty()) return false;
+  title = named;
+  return true;
 }
 
 // <title>…</title> in the first 64 KB, in any case.
@@ -552,12 +649,13 @@ static bool natural_less(std::string_view a, std::string_view b) {
 // "a1") put in byte order so the order is total and the same on every disk.
 static bool name_less(std::string_view a, std::string_view b) { return natural_less(a, b) || (!natural_less(b, a) && a < b); }
 
-static string title_of(const string &abs, const string &name) {
+// A document's title; for a markdown file, also the tags of its front matter, into `tags` if given.
+static string title_of(const string &abs, const string &name, Strings *tags = nullptr) {
   const bool html = is_html(name), md = ends_with(name, ".md");
   if (!html && !md) return name;
   string title;
   if (FILE *f = std::fopen(abs.c_str(), "rb")) {
-    bool found = html ? html_title(f, title) : md_title(f, title);
+    bool found = html ? html_title(f, title) : md_title(f, title, tags);
     std::fclose(f);
     if (found) return title;
   }
@@ -734,7 +832,9 @@ static bool link_out(const string &abs) { return sys::is_link(abs) && !inside(ab
 // reused (its file's size and time unchanged) without opening the file. After
 // a change, a new list then costs a look at each folder rather than reading
 // the start of every document.
-// Each line: stamp, tab, path, tab, kind, tab, title, with \\ \t \n \r escaped.
+// Each line: stamp, tab, path, tab, kind, tab, title, with \\ \t \n \r escaped;
+// then, for a markdown file whose front matter gives tags, a tab and the tags,
+// one to a line, escaped likewise (see read_front).
 // The kind is what the start of the file said, kept so it is not read again
 // either: 'd' a document, 'l' a page of links (a browser's bookmarks, a file of
 // saved links), 'n' not listed (a text file with no web address in it).
@@ -775,10 +875,11 @@ struct OldTitles {
   bool have = false;
   int64_t stamp = 0;
   string path, title;
+  Strings tags;
   char kind = 'd';
   void next() {
     have = false;
-    char line[1024];
+    char line[4096];
     while (f && std::fgets(line, sizeof line, f)) {
       size_t n = std::strlen(line);
       if (n == 0 || line[n - 1] != '\n') { int c; while ((c = std::fgetc(f)) != EOF && c != '\n') {} continue; } // too long: not kept
@@ -787,16 +888,28 @@ struct OldTitles {
       stamp = std::strtoll(line, nullptr, 16);
       path = unescape_line(tab1 + 1, static_cast<size_t>(tab2 - tab1 - 1));
       kind = tab2[1];
-      title = unescape_line(tab2 + 3, n - 1 - static_cast<size_t>(tab2 + 3 - line));
+      char *tab3 = std::strchr(tab2 + 3, '\t');
+      const char *end = line + n - 1;
+      title = unescape_line(tab2 + 3, static_cast<size_t>((tab3 ? tab3 : end) - (tab2 + 3)));
+      tags.clear();
+      if (tab3) {
+        const string all = unescape_line(tab3 + 1, static_cast<size_t>(end - tab3 - 1));
+        for (size_t at = 0; at < all.size();) {
+          size_t nl = all.find('\n', at);
+          if (nl == string::npos) nl = all.size();
+          if (nl > at) tags.push_back(all.substr(at, nl - at));
+          at = nl + 1;
+        }
+      }
       have = true;
       return;
     }
   }
-  bool find(const string &p, int64_t st, string &out, char &out_kind) {
+  bool find(const string &p, int64_t st, string &out, char &out_kind, Strings &out_tags) {
     while (have && path_less(path, p)) next();
     if (!have || path != p) return false;
     bool same = stamp == st;
-    if (same) { out = title; out_kind = kind; }
+    if (same) { out = title; out_kind = kind; out_tags = tags; }
     next();
     return same;
   }
@@ -823,7 +936,9 @@ static bool listed(bool is_dir, const string &name, const string &r, const strin
   return readable(name) || is_media(name) || lower(ext_of(name)) == ".epub" || is_link_file(name);
 }
 // One document of the list. `changed`, in seconds, is left out when negative (a book's pages carry the book file's).
-static void put_doc(Listing &ls, const string &path, const string &group, string title, bool side, bool front, bool links, int64_t changed, const string &book_title) {
+// `tags`, if any, are those its front matter gives (see read_front).
+static void put_doc(Listing &ls, const string &path, const string &group, string title, bool side, bool front, bool links, int64_t changed, const string &book_title,
+                    const Strings *tags = nullptr) {
   // A file saved under a shorter name, or a page of such a book, says the path it was given ("asked"), and goes by the
   // name it was given where it would have gone by its file's name.
   string asked;
@@ -849,6 +964,11 @@ static void put_doc(Listing &ls, const string &path, const string &group, string
   if (changed >= 0) { char num[32]; std::snprintf(num, sizeof num, ",\"changed\":%lld", static_cast<long long>(changed)); o.put(num); }
   if (links) o.put(",\"links\":true");
   if (!asked.empty()) { o.put(",\"asked\":"); o.str(asked); }
+  if (tags && !tags->empty()) {
+    o.put(",\"tags\":[");
+    for (size_t i = 0; i < tags->size(); i++) { if (i) o.put(","); o.str((*tags)[i]); }
+    o.put("]");
+  }
   o.put("}");
 }
 // The pages of a book, as documents, in reading order. Each says when the book's file last changed (`time`): a book
@@ -875,23 +995,30 @@ static void list_entry(const string &dir, const string &rel, const string &name,
   // What needs the start of the file read (a title; whether it holds web addresses) comes from the last list
   // when the file is unchanged.
   string title = name;
+  Strings tags;
   char kind = 'd';
   if (is_html(name) || ends_with(name, ".md") || !doc) {
     const int64_t stamp = time * 1000003LL + static_cast<int64_t>(size);
-    if (!ls.old || !ls.old->find(r, stamp, title, kind)) {
-      if (doc) { title = title_of(abs, name); kind = is_html(name) && is_bookmarks(abs) ? 'l' : 'd'; }
+    if (!ls.old || !ls.old->find(r, stamp, title, kind, tags)) {
+      if (doc) { title = title_of(abs, name, &tags); kind = is_html(name) && is_bookmarks(abs) ? 'l' : 'd'; }
       else { title = name; kind = has_addresses(abs) ? 'l' : 'n'; }
     }
     if (ls.titles) {
       char head[32];
       std::snprintf(head, sizeof head, "%llx\t", static_cast<unsigned long long>(stamp));
       ls.titles->put(head);
-      string line = escape_line(r) + "\t" + kind + "\t" + escape_line(title) + "\n";
+      string line = escape_line(r) + "\t" + kind + "\t" + escape_line(title);
+      if (!tags.empty()) {
+        string all;
+        for (const string &t : tags) all += (all.empty() ? "" : "\n") + t;
+        line += "\t" + escape_line(all);
+      }
+      line += "\n";
       ls.titles->put(line.data(), line.size());
     }
     if (kind == 'n') return;
   }
-  put_doc(ls, r, rel, title, matches(r, ls.side), doc && r == FRONT, kind == 'l', time, "");
+  put_doc(ls, r, rel, title, matches(r, ls.side), doc && r == FRONT, kind == 'l', time, "", &tags);
 }
 
 // Some of one folder's names, held compactly: one buffer of entries ("d" or

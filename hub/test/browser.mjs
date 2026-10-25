@@ -56,6 +56,10 @@ function prepare() {
   mkdirSync(join(work, 'elsewhere', 'Songs'), { recursive: true });
   writeFileSync(join(work, 'elsewhere', 'Songs', 'about.md'), '# About these songs\n\nRead where they are.\n');
   writeFileSync(join(work, 'elsewhere', 'Songs', 'hum.wav'), silence(2));
+  // Clips as Focus Aid exports them: markdown with front matter whose tags the hub takes as tags (the "tags from files" check).
+  mkdirSync(join(ws, 'Focus Aid clips', 'desk', '2026-04'), { recursive: true });
+  writeFileSync(join(ws, 'Focus Aid clips', 'desk', '2026-04', 'q_a.md'), '---\nid: q_a\ntags: [linear-algebra, eigen]\n---\n# A clip about eigenvalues\n\nAn eigenvector is a direction that a matrix only stretches, never turns.\n');
+  writeFileSync(join(ws, 'Focus Aid clips', 'desk', '2026-04', 'q_b.md'), '---\nid: q_b\ntags:\n  - eigen\n---\n# Another clip\n\nThe eigenvalue is how much the eigenvector is stretched by the matrix.\n');
   spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=160x120:rate=10', '-c:v', 'libvpx', '-b:v', '100k', join(ws, 'media', 'clip.webm')], { stdio: 'ignore' });
 }
 // A picture, 8 × 6 pixels of one colour.
@@ -1998,6 +2002,54 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .item[data-path="discrete-math/lessons/4-relations.md"]'));
     check(t, true, 'a tag in a collection: what carries the tag, through the other collection, is listed, and no loop');
     await api('/api/config', 'PUT', { collections: [], tags: [] });
+  }],
+  ['tags from files', async (t) => {
+    // A markdown file's front matter (a clip exported from Focus Aid): not drawn; its tags are tags, found by "#name",
+    // listed with the hub's own (one of the same name merged with it), carried by the notes on the file, and not the
+    // reader's to take out or delete.
+    const clipA = 'Focus Aid clips/desk/2026-04/q_a.md', clipB = 'Focus Aid clips/desk/2026-04/q_b.md';
+    await api('/api/config', 'PUT', { tags: [{ tag: 'eigen', ts: 1, items: [{ label: 'Trip notes', target: 'trips/notes.md' }] }] });
+    const listed = await api('/api/docs');
+    check(t, JSON.stringify(listed.find((d) => d.path === clipA)?.tags) === '["linear-algebra","eigen"]' && JSON.stringify(listed.find((d) => d.path === clipB)?.tags) === '["eigen"]', 'the server lists the tags of each file\u2019s front matter');
+    const p = await page(t);
+    await open(p, clipA);
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'A clip about eigenvalues');
+    const drawn = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { text: a.textContent, rules: a.querySelectorAll('hr').length }; });
+    check(t, !/tags:|id: q_a/.test(drawn.text) && !drawn.rules && /only stretches/.test(drawn.text), 'the front matter is not drawn; the clip\u2019s own words are');
+    const marks = async () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#tree .sect.group .tags .tag')].map((b) => [b.firstChild.textContent, b.querySelector('small')?.textContent.trim()])));
+    await until(p, () => [...document.querySelectorAll('#tree .tag')].some((b) => b.textContent.startsWith('#linear-algebra')));
+    const m = await marks();
+    check(t, m['#linear-algebra'] === '1' && m['#eigen'] === '3', `the file list has #linear-algebra (1, from a file) and #eigen (3: the hub\u2019s item and the two files): ${JSON.stringify(m)}`);
+    await p.evaluate(() => [...document.querySelectorAll('#tree .tag')].find((b) => b.textContent.startsWith('#linear-algebra')).click());
+    await until(p, () => document.querySelector('#tree .sect.group .kids .file'));
+    const kids = await p.evaluate(() => { const k = document.querySelector('#tree .sect.group .kids'); return { rows: k.querySelectorAll('.file.from-file').length, outs: [...k.querySelectorAll('.file button')].filter((b) => b.textContent === '\u00d7').length, foot: k.querySelector('.group-foot').textContent }; });
+    check(t, kids.rows === 1 && kids.outs === 0 && /tagged so in the files themselves/.test(kids.foot) && !/delete tag/.test(kids.foot), `a tag only files give lists them with nothing to take out and no "delete tag": ${JSON.stringify(kids)}`);
+    await p.evaluate(() => [...document.querySelectorAll('#tree .tag')].find((b) => b.textContent.startsWith('#eigen')).click());
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 3);
+    const eigen = await p.evaluate(() => { const k = document.querySelector('#tree .sect.group .kids'); return { files: k.querySelectorAll('.file.from-file').length, own: k.querySelectorAll('.file[data-tag]').length, fileTagged: k.querySelectorAll('.file.from-file[data-tag]').length, drop: /delete tag/.test(k.querySelector('.group-foot').textContent) }; });
+    check(t, eigen.files === 2 && eigen.own === 1 && !eigen.fileTagged && eigen.drop, `a hub tag of the same name: its item and the two files (not marked to be taken out), and "delete tag" for what was put under it: ${JSON.stringify(eigen)}`);
+    // The tags' own pages: one only files give lists them with nothing to take out and only "add things…"; one of the hub's lists its item, then the files.
+    await open(p, 'tag:linear-algebra/');
+    await until(p, () => document.querySelector('.pane.active .tagList .item.from-file'));
+    const only = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
+    check(t, only.files === 1 && !only.removes && JSON.stringify(only.acts) === '["add things…"]', `#linear-algebra's page: the clip, no "remove…", only "add things…": ${JSON.stringify(only)}`);
+    await open(p, 'tag:eigen/');
+    await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 3);
+    const both = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
+    check(t, both.files === 2 && both.removes === 1 && both.acts.includes('delete tag'), `#eigen's page: its item with "remove…", then the two clips without: ${JSON.stringify(both)}`);
+    await open(p, clipA);
+    await p.fill('#find', '#eigen');
+    await until(p, (paths) => paths.every((x) => document.querySelector(`#found .hit[data-path="${x}"]`)), [clipA, clipB, 'trips/notes.md']);
+    check(t, true, '#eigen finds both clips and what was put under the hub\u2019s tag');
+    await p.fill('#find', '');
+    // A note on a clip carries the clip's tags.
+    await api('/api/notes', 'POST', { doc: clipA, quote: 'only stretches', text: 'So a rotation has none (over the reals)?' });
+    await until(p, () => /\(1\)/.test(document.getElementById('mNotes').textContent));   // the page has it (the notes file changed)
+    await p.fill('#find', '#linear-algebra');
+    await until(p, () => /1 highlight or note/.test(document.querySelector('#found .sub')?.textContent || ''));
+    check(t, true, 'a note on the clip carries its tags');
+    await p.fill('#find', '');
+    await api('/api/config', 'PUT', { tags: [] });
   }],
   ['carry notes', async (t) => {
     // Notes on one version of a document, carried to another: the same words placed exactly, edited words placed where
