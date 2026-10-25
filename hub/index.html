@@ -38,6 +38,8 @@
     --c-kw: #8c2f1b; --c-str: #2f6f4f; --c-com: #8a8473; --c-num: #a05a00; --c-fn: #1f4e8c; --c-type: #6b3fa0;
     --press: #1d163e; --press-ink: #fff;   /* a button or link being pressed (or pointed at, with a mouse) */
     --accent2: var(--accent);              /* a second accent for small marks (progress, what is playing); most themes have just the one */
+    /* a page's title (its h1): the reader's own themes as they always were; the panel themes, in Ballet in their hover ink */
+    --title-face: var(--head); --title-ink: var(--ink); --title-weight: 700; --title-scale: 1;
   }
   /* Themes. Each one only redefines the colour tokens above. */
   #side[data-theme], #work[data-theme], #right[data-theme] { background: var(--paper); color: var(--ink); }   /* a pane with a theme of its own */
@@ -125,11 +127,98 @@
     66.6% { --sun: #ffa500; }      /* orange */
     83.3% { --sun: #ff8c00; }      /* dark orange */
   }
+  /* The panel themes (25 October 2026; from the panel of ig-rb-ext, its ThemeContext.tsx, by the user's guide "Panel
+     Theme Guides"), after the reader's own. Each role of the panel's in the reader's token: paper its background,
+     shade its expanded rows, ink its text, muted its quieter text, rule its border, quote its secondary text; the accent
+     its "info" colour (the one that reads as text on the paper); its hover ink, the colour of a control pressed or
+     pointed at, is the reader's press and second accent; the code colours from its status colours. Their titles are in
+     Ballet, the panel's script, in the hover ink (below); the reader's own themes are as they were. */
+  [data-theme="panel-light"] { /* Light: hover ink Shocking Pink */
+    color-scheme: light;
+    --paper: #ffffff; --shade: #f5f5f5; --ink: #1a1a1a; --muted: #666666; --rule: #e0e0e0;
+    --accent: #2563eb; --accent2: #fc0fc0; --mark: #f3d3af; --reply: #e3f4e9; --field: #ffffff; --quote: #4a4a4a;
+    --press: #fc0fc0; --press-ink: #000000;
+    --c-kw: #dc2626; --c-str: #16a34a; --c-com: #888888; --c-num: #a05b0c; --c-fn: #2563eb; --c-type: #a2137e;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
+  [data-theme="panel-periwinkle"] { /* Periwinkle (panel): hover ink neon orange */
+    color-scheme: light;
+    --paper: #f0f2ff; --shade: #e4e8fc; --ink: #2d2d4a; --muted: #5a5a7a; --rule: #d5d9f1;
+    --accent: #6366f1; --accent2: #ff5f1f; --mark: #f3d3af; --reply: #d4e7ed; --field: #f9faff; --quote: #4a4a6a;
+    --press: #ff5f1f; --press-ink: #000000;
+    --c-kw: #dc2626; --c-str: #059669; --c-com: #7a7a9a; --c-num: #a5611a; --c-fn: #6366f1; --c-type: #ab4b30;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
+  [data-theme="panel-gold"] { /* Gold: hover ink International Klein Blue */
+    color-scheme: light;
+    --paper: #fffcf5; --shade: #faf1de; --ink: #3d3020; --muted: #6a5a40; --rule: #ece3d1;
+    --accent: #8a6914; --accent2: #002fa7; --mark: #e8d8b1; --reply: #ebeedd; --field: #fffefb; --quote: #5a4a35;
+    --press: #002fa7; --press-ink: #fff6e0;
+    --c-kw: #c44a30; --c-str: #5a8a30; --c-com: #8a7a60; --c-num: #936c11; --c-fn: #8a6914; --c-type: #182f71;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
+  [data-theme="panel-mint"] { /* Mint: hover ink quinacridone magenta */
+    color-scheme: light;
+    --paper: #f2fcf8; --shade: #e0f2eb; --ink: #1e3a32; --muted: #4a6a60; --rule: #c5e3d8;
+    --accent: #0e7490; --accent2: #e4007c; --mark: #edd5b1; --reply: #d7eee6; --field: #fafefc; --quote: #35574c;
+    --press: #e4007c; --press-ink: #ffffff;
+    --c-kw: #d14343; --c-str: #0f8a5f; --c-com: #6b8a80; --c-num: #946916; --c-fn: #0e7490; --c-type: #95175e;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
+  [data-theme="panel-rose"] { /* Rose: hover ink neon viridian */
+    color-scheme: light;
+    --paper: #fff5f7; --shade: #fae8ec; --ink: #4a1f2e; --muted: #7a4a5a; --rule: #f1d3dc;
+    --accent: #b0336a; --accent2: #00d47e; --mark: #ebd1b1; --reply: #e6e8e3; --field: #fffbfc; --quote: #6a3547;
+    --press: #00d47e; --press-ink: #000000;
+    --c-kw: #c02650; --c-str: #2f8a4f; --c-com: #9a6a7a; --c-num: #9e5815; --c-fn: #b0336a; --c-type: #1e8c5e;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
+  [data-theme="panel-dark"] { /* Dark (dark): hover ink Opera Pink */
+    color-scheme: dark;
+    --paper: #17171a; --shade: #2e2e31; --ink: #ececf0; --muted: #a0a0aa; --rule: #515153;
+    --accent: #60a5fa; --accent2: #ff36a3; --mark: #fbbf24; --reply: #203b2c; --field: #101012; --quote: #b4b4bc;
+    --press: #ff36a3; --press-ink: #000000;
+    --c-kw: #f87171; --c-str: #4ade80; --c-com: #80808a; --c-num: #fbbf24; --c-fn: #60a5fa; --c-type: #f77fc2;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
+  [data-theme="panel-midnight"] { /* Midnight (dark): hover ink cadmium yellow light */
+    color-scheme: dark;
+    --paper: #0f1327; --shade: #191f3c; --ink: #e4e8ff; --muted: #9aa4d8; --rule: #29325d;
+    --accent: #818cf8; --accent2: #fff600; --mark: #fbbf24; --reply: #16363c; --field: #0a0e1b; --quote: #aab2d8;
+    --press: #fff600; --press-ink: #0f1428;
+    --c-kw: #fb7185; --c-str: #34d399; --c-com: #737ca8; --c-num: #fbbf24; --c-fn: #818cf8; --c-type: #f4f066;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
+  [data-theme="panel-forest"] { /* Forest (dark): hover ink vermilion */
+    color-scheme: dark;
+    --paper: #111d17; --shade: #1d2e24; --ink: #e2f2e6; --muted: #94b8a0; --rule: #2e4837;
+    --accent: #7dd3c0; --accent2: #ff4433; --mark: #e8c060; --reply: #224130; --field: #0c1410; --quote: #a8c8b0;
+    --press: #ff4433; --press-ink: #000000;
+    --c-kw: #f58a7a; --c-str: #6ee7a0; --c-com: #739a7e; --c-num: #e8c060; --c-fn: #7dd3c0; --c-type: #f38a7b;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
+  [data-theme="panel-mocha"] { /* Mocha (dark): hover ink cerulean */
+    color-scheme: dark;
+    --paper: #231b17; --shade: #352921; --ink: #f2e6da; --muted: #b8a08a; --rule: #513f2f;
+    --accent: #e0a870; --accent2: #00b4ff; --mark: #f2b950; --reply: #3a3d28; --field: #181310; --quote: #cdb8a2;
+    --press: #00b4ff; --press-ink: #000000;
+    --c-kw: #f08a6e; --c-str: #a3d977; --c-com: #9a8470; --c-num: #f2b950; --c-fn: #e0a870; --c-type: #61c8f0;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5;
+  }
   :root[data-font="sans"] { --body: var(--sans); --head: var(--serif); }
   /* Two typefaces made for reading (served by the hub; see FACES in app.js): Atkinson Hyperlegible, whose letters are
      told apart even when blurred, for text and headings; OpenDyslexic, weighted at the foot, for the text. */
   :root[data-font="legible"] { --body: "Atkinson Hyperlegible", var(--sans); --head: "Atkinson Hyperlegible", var(--sans); }
   :root[data-font="dyslexic"] { --body: "OpenDyslexic", var(--sans); --head: var(--sans); }
+  /* The typeface of the reader's controls, labels and headings, if one is chosen (the panel themes' faces, served by the
+     hub; see FACES in app.js): it takes the place of the one the text's typeface goes with. This device only. */
+  :root[data-ui-font="dotgothic16"] { --head: "DotGothic16", var(--sans); }
+  :root[data-ui-font="jersey-10"] { --head: "Jersey 10", var(--sans); }
+  :root[data-ui-font="handjet"] { --head: "Handjet", var(--sans); }
+  :root[data-ui-font="space-grotesk"] { --head: "Space Grotesk", var(--sans); }
+  :root[data-ui-font="dm-mono"] { --head: "DM Mono", var(--sans); }
+  :root[data-ui-font="space-mono"] { --head: "Space Mono", var(--sans); }
+  :root[data-ui-font="syne-mono"] { --head: "Syne Mono", var(--sans); }
 
   * { box-sizing: border-box; }
   /* Scroll bars: no track of their own, so the theme's colour shows through; the handle is a tint of the ink. */
@@ -707,7 +796,7 @@
   /* a rendered document */
   .md { max-width: 40em; margin: 0 auto; padding: 16px 0 120px; }
   .md h1, .md h2, .md h3, .md h4 { font-family: var(--head); line-height: 1.25; scroll-margin-top: 12px; }
-  .md h1 { font-size: 1.7em; margin-top: 1.6em; border-bottom: 1px solid var(--rule); padding-bottom: .2em; }
+  .md h1 { font-size: calc(1.7em * var(--title-scale)); margin-top: 1.6em; border-bottom: 1px solid var(--rule); padding-bottom: .2em; font-family: var(--title-face); font-weight: var(--title-weight); color: var(--title-ink); }
   .md h2 { font-size: 1.25em; margin-top: 1.8em; }
   .md blockquote { margin: 1em 0; padding: 0 1em; border-left: 3px solid var(--rule); color: var(--quote); }
   .md pre { background: var(--shade); padding: 12px; overflow-x: auto; font-size: 14px; line-height: 1.45; }
@@ -1366,7 +1455,7 @@
     .md table.wide td:empty { display: none; }
     .md table.wide td[data-label]::before { content: attr(data-label); display: block; font: 400 11px var(--head); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
     .md { padding: 8px 0 60px; }
-    .md h1 { font-size: 1.45em; }
+    .md h1 { font-size: calc(1.45em * var(--title-scale)); }
     .tab { padding: 9px 8px 8px 12px; }
 
     /* a picture, a video or a gallery of links is a lightbox: the whole screen, the top bar and the tabs out of the way, the note box below it */
@@ -1533,7 +1622,7 @@
     </div>
     <div id="settings" hidden>
       <div class="label">Text</div>
-      <div id="sideTools"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option></select><button id="themeOne" title="One theme for the whole reader. Release it to give the left and right panes themes of their own.">one theme</button><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div>
+      <div id="sideTools"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup></select><button id="themeOne" title="One theme for the whole reader. Release it to give the left and right panes themes of their own.">one theme</button><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div>
       <div class="label">Connection</div>
       <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>
       <div class="label">This device</div>
