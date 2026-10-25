@@ -2230,7 +2230,7 @@ async function keepCopy(path, quiet) {
       const viewer = await keepViewer();
       if (viewer !== true) { await idb.del('docs', key); throw viewer; }
     }
-    if (isHtml(path) && !hub.url && stranger(r.headers.get('Content-Security-Policy'))) {   // a page that runs: the server's answer too, with its policy
+    if (isHtml(path) && !hub.url && notePolicy(path, r.headers.get('Content-Security-Policy'))) {   // a page that runs: the server's answer too, with its policy
       const page = await keepPage(path);
       if (page !== true) { await idb.del('docs', key); throw page; }
     }
@@ -4910,6 +4910,12 @@ async function drawDoc(pane, hash, keepScroll) {
     }
     frame.onload = () => {
       if (app) { v.heads = []; v.surface = null; if (pane === state.active) { renderOutline(); renderContext(); } return; }
+      // A page the server sends as a stranger (one that runs: runsItself) has no document the reader can reach, though
+      // the frame allows it: asked, once that is so, and drawn again to run.
+      if (!frame.contentDocument && !frame.hasAttribute('srcdoc')) {
+        askPolicy(path).then((runs) => { if (runs && views[pane] === v && state.panes[pane].active === path) showDoc(pane, hash, keepScroll); });
+        return;
+      }
       try {
         const d = frame.contentDocument, used = new Set();
         // The first frame tells whether listeners in a frame without scripts are heard (see framesHear). Where they are
@@ -7097,19 +7103,24 @@ const dropCards = async (path) => { try { await (await caches.open(SHELL_CACHE))
 // sandbox without allow-same-origin (CSP_APP, csp_player), read here from the first byte of the file, once for each
 // version of it. With the server out of reach: a page whose copy the service worker keeps (keepPage).
 const stranger = (csp) => /(^|;)\s*sandbox\b/.test(csp || '') && !/allow-same-origin/.test(csp || '');
+// Not asked before a page is opened (that would hold every page up by a request): a page opened as a document whose
+// frame then turns out to have no document the reader can reach is asked then (askPolicy, in drawDoc's frame.onload),
+// and drawn again; the answer is kept for that version of the file, and given by keeping it (keepCopy).
 const ownPolicy = new Map();   // path -> { changed, app }
 async function runsItself(path) {
   if (hub.url || !isHtml(path) || isBookPage(path) || isPending(path)) return false;
-  if (net.online) {
-    const changed = docOf(path)?.changed, had = ownPolicy.get(path);
-    if (had && had.changed === changed) return had.app;
-    try {
-      const r = await call(rawUrl(path), { headers: { Range: 'bytes=0-0' } });
-      r.body?.cancel().catch(() => {});
-      if (r.ok) { const app = stranger(r.headers.get('Content-Security-Policy')); ownPolicy.set(path, { changed, app }); return app; }
-    } catch { /* out of reach: as below */ }
-  }
-  return pageKept(path);
+  const had = ownPolicy.get(path);
+  if (had && had.changed === docOf(path)?.changed) return had.app;
+  return !net.online && pageKept(path);
+}
+const notePolicy = (path, csp) => { const app = stranger(csp); ownPolicy.set(path, { changed: docOf(path)?.changed, app }); return app; };
+async function askPolicy(path) {
+  if (hub.url || !isHtml(path) || isBookPage(path) || !net.online) return false;
+  try {
+    const r = await call(rawUrl(path), { headers: { Range: 'bytes=0-0' } });
+    r.body?.cancel().catch(() => {});
+    return r.ok && notePolicy(path, r.headers.get('Content-Security-Policy'));
+  } catch { return false; }
 }
 // Such a page, kept by the service worker (sw.js, page()) beside the file's own copy, with the server's policy, so that
 // it opens and runs with the hub out of reach: a copy written into the frame by the reader would take the reader's own
@@ -11884,7 +11895,7 @@ $('moved').onclick = () => { location.href = '/'; };
   // Files of links kept before their galleries were kept with them: kept now, behind the start.
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && docOf(p)?.links && !(await cardsKept(p))) await keepCards(p); }, 5000);
   // Pages that run (runsItself) kept before their answer was kept too: caught up the same way.
-  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await runsItself(p))) await keepPage(p); }, 7000);
+  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
   if (net.online && [...kept].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
