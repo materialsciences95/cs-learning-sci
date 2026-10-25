@@ -13,6 +13,7 @@
 - [x] A note's text in those lists (and in "Your last note", and in a reference's label) is its words alone, without the markdown that shapes it (`plainMd` under `clip`: headings' #, quotes' >, list markers, links' and pictures' brackets, bold, slanted, struck out, inline code, code fences, rules; `a_name` and `a*b` left as they are, tags too)
 - [x] A folder's card: its name (up to two lines) and, on a line of its own under it, how much is in it, so the count no longer cuts the name short (it was at the right of the same line)
 - [x] Browser check "front page" (#fav folded and the others open, with names and counts; a note's markdown as plain words; opened and folded, kept over a reload; a card's count under its name; on a phone, the strip at the right). Screenshots on a computer and a phone. The suite 36 of 36
+- [x] Merged with the collections work (25 October 2026): a collection's card in the library takes the same layout, its name and then its count on a line of its own (`collectionCards`); the check "front page" looks at the library's first card, which is now a collection's. The whole suite 45 of 45 on the merge
 - [ ] Not checked: Safari, Firefox, the iPhone
 
 ## The engine's 0.7.1 taken up; the plans re-read against the engine's (24 October 2026)

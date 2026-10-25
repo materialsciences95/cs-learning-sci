@@ -8821,9 +8821,9 @@ function collectionCards(pane, list) {
   grid.style.setProperty('--card', cardSize() + 'px');
   const t = collectionTree(collections);
   for (const c of list) {
-    const card = el('div', 'thumb unit coll'), sign = el('i'), n = c.items.length + (t.kids.get(c.id) || []).length, label = el('b', '', c.name);
+    const card = el('div', 'thumb unit coll'), sign = el('i'), n = c.items.length + (t.kids.get(c.id) || []).length, label = el('b');
     sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.coll}</svg>`;
-    label.prepend(el('small', '', `${n} item${n === 1 ? '' : 's'}`));
+    label.append(el('span', 'nm', c.name), el('small', '', `${n} item${n === 1 ? '' : 's'}`));   // as a folder's card: the count under the name
     card.dataset.path = collPath(c.id);
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
