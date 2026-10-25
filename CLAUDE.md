@@ -47,6 +47,15 @@ The ESP32 board was retired on 19 October 2026: its firmware, its profiles and t
 
 Other devices reach the hub at one name, `https://learner-servr.local:4321`, whatever the computer's IP address: the server announces it on the home network (`sys::announce` in `platform.hpp`), and an authority made now vouches for that name and nothing else (`secure.hpp`; `CERTIFICATES.md`). This computer itself uses `http://localhost:4321`, which needs no certificate.
 
+## The reader on a phone, offline
+
+The hub is installed on the user's phone (an iPhone) as a home-screen web app and used there heavily; reading what was downloaded with the hub out of reach is a core requirement, not an extra.
+
+- Storage quota, eviction, and how the Cache API (the service worker's `hub-shell-v1`: the page, PDF.js, the engine) and IndexedDB (`local.js`: the kept copies) behave are first-class. Before blaming the device, look at what the browser reports (`navigator.storage.estimate()`, `persisted()` / `persist()`) and at the platform's own limits (Safari's per-site quota and its 7-day eviction of sites not persisted; Android Chrome's), and say which it was.
+- Never report a download as saved until it has been read back from this device's storage, and is openable without the server (a PDF also needs what draws it kept: `keepViewer` in `app.js`). Quota errors are shown in the UI with what the browser reports, never as a generic failure (`noteRefusal`; `REVIEW.md` 83).
+- Test such a change with the server's process stopped, not only with the browser's offline switch: `cd hub && npm run test:offline` (`hub/README.md`).
+- Open a pull request for review rather than pushing to `main`.
+
 ## Notes
 
 Each entry in `notes/notes.json`:

@@ -29,13 +29,18 @@ const db = {
       } catch { resolve(null); }
     }));
   },
+  // Why the last write was refused: the browser's error (its name says whether it was for want of room,
+  // QuotaExceededError), or null. A caller that needs to say why reads it at once (idb.refused).
+  refused: null,
   async run(name, how, fn) {
     const d = await this.open();
-    if (!d) return null;
+    if (!d) { if (how === 'readwrite') this.refused = new DOMException('This browser keeps no storage for the reader.', 'UnknownError'); return null; }
     return new Promise((resolve) => {
-      const tx = d.transaction(name, how), req = fn(tx.objectStore(name));
-      tx.oncomplete = () => resolve(req ? req.result : null);
-      tx.onerror = tx.onabort = () => resolve(null);
+      let tx, req;
+      try { tx = d.transaction(name, how); req = fn(tx.objectStore(name)); }
+      catch (e) { if (how === 'readwrite') this.refused = e; return resolve(null); }   // a value it cannot store (DataCloneError) throws here
+      tx.oncomplete = () => { if (how === 'readwrite') this.refused = null; resolve(req ? req.result : null); };
+      tx.onerror = tx.onabort = () => { if (how === 'readwrite') this.refused = tx.error || req?.error || new DOMException('The write was not completed.', 'AbortError'); resolve(null); };
     });
   },
   get: (name, key) => db.run(name, 'readonly', (s) => s.get(key)),
@@ -131,14 +136,36 @@ export const idb = {
     if (!rec) return null;
     try { return unpack(await vault.open(rec.data, hashed)); } catch { return null; }
   },
-  // True if the record was stored. False when there was no room, or the store is locked.
+  // True if the record was stored. False when the browser refused it (idb.refused says why: QuotaExceededError when
+  // there was no room), or the store is locked.
   async put(name, value) {
     if (mode === 'plain') return (await db.put(name, value)) != null;
-    if (mode !== 'open') return false;
+    if (mode !== 'open') { db.refused = new DOMException('The copies on this device are locked.', 'InvalidStateError'); return false; }
     const hashed = await vault.name(name + '|' + value.key);
-    if ((await db.put(name, { key: hashed, data: await vault.seal(await pack(value), hashed) })) == null) return false;
+    let sealed;
+    try { sealed = await vault.seal(await pack(value), hashed); } catch (e) { db.refused = e; return false; }   // too large to hold whole while encrypting
+    if ((await db.put(name, { key: hashed, data: sealed })) == null) return false;
     if (!index(name).includes(value.key)) store.set('idx:' + name, [...index(name), value.key]);
     return true;
+  },
+  get refused() { return db.refused; },
+  // Whether what was just stored can be read back from this device as it was written: the record is there, its file
+  // is the size it should be, and its first and last bytes can be read (a file the browser lost, or only part of,
+  // fails here), or its text is the same length. Nothing is counted as kept on this device until this says so.
+  async readable(name, key, { size, length } = {}) {
+    let rec;
+    try { rec = await this.get(name, key); } catch { return false; }
+    if (!rec) return false;
+    if (rec.blob) {
+      if (size != null && rec.blob.size !== size) return false;
+      try {
+        const n = rec.blob.size;
+        await rec.blob.slice(0, Math.min(n, 64)).arrayBuffer();
+        if (n > 64) await rec.blob.slice(n - 64).arrayBuffer();
+        return true;
+      } catch { return false; }
+    }
+    return typeof rec.text === 'string' && (length == null || rec.text.length === length);
   },
   async del(name, key) {
     if (mode === 'plain') return db.del(name, key);

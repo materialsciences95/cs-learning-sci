@@ -1307,6 +1307,7 @@ notesX.onclick = () => { setNotesOpen(false); save(); };
 // open when the server is out of reach. Notes and highlights made meanwhile, and
 // files added from this device, wait in an outbox and are sent when it answers.
 const net = { online: true, said: '' };
+let roomSaid = '';   // why the last copy could not be kept, for want of room: see noteRefusal
 let outbox = [], pendingFiles = [], kept = new Set(), flushing = false;
 const keyOf = (path) => config.root + '|' + path;
 const isPending = (path) => pendingFiles.some((f) => f.path === path);
@@ -2063,11 +2064,18 @@ function renderNet() {
   removed.onclick = showRemoved;
   box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', asideB, ' ', removed);
   if (net.said) box.append(el('div', 'say', net.said));
+  if (roomSaid) {
+    const full = el('div', 'say', roomSaid + ' '), ok = el('button', '', 'dismiss'), see = el('button', '', 'on this device…');
+    ok.onclick = () => { roomSaid = ''; renderNet(); };
+    see.onclick = () => showSpace();
+    full.append(see, ' ', ok);
+    box.append(full);
+  }
   if (local.full) box.append(el('div', 'say', 'This browser\'s storage for the reader is full. Notes waiting to be sent, and the layout, may not survive closing it: connect to the server so they can be sent, or remove some kept copies.'));
   // With the settings folded away, anything that needs attention still shows, in one line. Being out of reach of the
   // server is not among them: the reader is used without it as much as with it, and a line saying so hung over the
   // page (with search to get around) in the way. The dot in the top bar says it (yellow), and the settings say more.
-  const brief = net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : '');
+  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : '');
   $('netBrief').hidden = !brief;
   $('netBrief').textContent = brief;
   $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
@@ -2099,7 +2107,8 @@ async function docText(path) {
 const keepsItself = (path) => kept.has(path) || isFront(path);
 async function rememberDoc(path, text) {
   const had = kept.has(path);
-  if (!(await idb.put('docs', { key: keyOf(path), root: config.root, path, text, ts: Date.now() }))) return;   // no room: it is simply not marked as kept
+  if (!(await idb.put('docs', { key: keyOf(path), root: config.root, path, text, ts: Date.now() }))) { if (!had) noteRefusal(idb.refused, path); return; }   // refused: it is simply not marked as kept
+  if (!had && !(await idb.readable('docs', keyOf(path), { length: text.length }))) { await idb.del('docs', keyOf(path)); return; }
   kept.add(path);
   keepParts(path, text);   // its pictures and styles, behind it
   askDurable();
@@ -2125,32 +2134,116 @@ async function bodyOf(r, path, binary) {
   const total = Number(r.headers.get('Content-Length')) || 0;
   if (!r.body || !total) return binary ? r.blob() : r.text();
   const parts = [], reader = r.body.getReader();
-  for (let got = 0; ;) {
+  let got = 0;
+  for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     parts.push(value);
     setGot(path, (got += value.length) / total);
   }
+  // The connection closed before the whole file came (the phone slept, the server stopped): what came is not the file.
+  if (got !== total && !r.headers.get('Content-Encoding')) throw Object.assign(new Error(`only ${got} of ${total} bytes arrived`), { name: 'AbortError', short: true });
   const blob = new Blob(parts, { type: r.headers.get('Content-Type') || '' });
   return binary ? blob : blob.text();
 }
+// Keep a copy of a file on this device. It counts as kept (its mark filled, "on this device") only once it has been
+// read back from this device's storage whole, and, for a PDF, once what draws it is kept as well: so nothing is said to
+// be here that will not open with the server off. The answer: true when kept; 'room' when the browser has no room left
+// for it (nothing more is worth trying until room is made); false for any other failure (said in the settings).
 async function keepCopy(path, quiet) {
-  let stored = true;   // false only when the device had no room
+  let stored = false;
   setGot(path, 0.03);   // a sliver at once: it has been asked for
+  const name = path.split('/').pop(), key = keyOf(path);
   try {
     // A document comes as the server reads it out (/api/doc); a page, a file of links (JSON, a list of addresses: no
     // document to the server) and anything played or shown as it is, as the file itself.
     const r = await call(isHtml(path) || isBinary(path) || docOf(path)?.links ? rawUrl(path) : '/api/doc?path=' + encodeURIComponent(path));
-    if (r.ok) {
-      const body = isBinary(path) ? { blob: await bodyOf(r, path, true) } : { text: await bodyOf(r, path, false) };
-      if (await idb.put('docs', { key: keyOf(path), root: config.root, path, ...body, ts: Date.now() })) { kept.add(path); askDurable(); await keepParts(path, body.text); }
-      else { stored = false; net.said = `There was no room on this device to keep “${path.split('/').pop()}”.`; setTimeout(() => { net.said = ''; renderNet(); }, 8000); }
+    if (!r.ok) throw Object.assign(new Error('the server answered ' + r.status), { status: r.status });
+    // Larger than the room the browser says is left: not fetched at all, rather than refused once it has all come.
+    const length = Number(r.headers.get('Content-Length')) || 0, room = await roomLeft();
+    if (length && room != null && length > room) { r.body?.cancel().catch(() => {}); throw new DOMException(`${length} bytes, with ${Math.max(0, room)} left`, 'QuotaExceededError'); }
+    const body = isBinary(path) ? { blob: await bodyOf(r, path, true) } : { text: await bodyOf(r, path, false) };
+    if (!(await idb.put('docs', { key, root: config.root, path, ...body, ts: Date.now() }))) throw idb.refused || new DOMException('The copy was not stored.', 'UnknownError');
+    if (!(await idb.readable('docs', key, body.blob ? { size: body.blob.size } : { length: body.text.length }))) { await idb.del('docs', key); throw new DOMException('The copy could not be read back from this device.', 'NotReadableError'); }
+    if (isPdf(path)) {
+      const viewer = await keepViewer();
+      if (viewer !== true) { await idb.del('docs', key); throw viewer; }
     }
-  } catch {}
+    kept.add(path);
+    askDurable();
+    stored = true;
+    if (roomSaid) { roomSaid = ''; renderNet(); }   // room was found after all
+    await keepParts(path, body.text);
+  } catch (e) {
+    if (!e?.offline) stored = noteRefusal(e, path) ? 'room' : false;
+  }
   setGot(path, null);
   if (!quiet) { renderTree(); renderNet(); renderPlayers(); }
   return stored;
 }
+// How many bytes the browser says the reader may still store here, or null when it does not say. Approximate: a
+// browser rounds, and pads what it reports of other sites' use. Only used to stop before fetching what will not fit.
+async function roomLeft() {
+  try { const e = await navigator.storage?.estimate?.(); return e?.quota ? e.quota - (e.usage || 0) : null; } catch { return null; }
+}
+// Why a copy was not kept, said where it stays seen. For want of room: a lasting line (in the settings and the line
+// over the file list, until a copy is kept again or it is dismissed) with what the browser reports it uses and allows,
+// and whether it has agreed to keep the copies; true is returned so a "keep all" stops. Anything else: the line for
+// a few seconds, with the browser's reason. (`roomSaid` is declared with `net`.)
+function noteRefusal(err, path) {
+  const name = (path || '').split('/').pop(), why = err?.name || '';
+  const full = why === 'QuotaExceededError' || /quota|no space|disk.*full|storage.*full/i.test(err?.message || '');
+  if (full) {
+    roomSaid = `This browser has no room left to keep “${name}” on this device.`;
+    renderNet();
+    navigator.storage?.estimate?.().then((e) => {
+      if (!roomSaid || !e?.quota) return;
+      roomSaid += ` It reports ${mb(e.usage || 0)} used of the ${mb(e.quota)} it allows the reader here.`;
+      if (durable !== true) roomSaid += ' It has not agreed to keep the copies, so it may also clear them.';
+      roomSaid += ' Remove copies under “On this device”, or free room on the device, then keep it again.';
+      renderNet();
+    }, () => {});
+    return true;
+  }
+  if (err?.status) net.said = `“${name}” was not kept on this device: ${explain(err)}`;
+  else if (err?.short) net.said = `“${name}” was not kept on this device: the connection closed before all of it came (${err.message}). Keep it again.`;
+  else net.said = `“${name}” was not kept on this device: ${err?.message || explain(err)}${why ? ' (' + why + ')' : ''}.`;
+  setTimeout(() => { net.said = ''; renderNet(); }, 12000);
+  return false;
+}
+// What draws a PDF (PDF.js and the document engine, as the engine's manifest lists its files, all but its OCR), kept by
+// the service worker so that a PDF kept here opens with the server off. The service worker keeps each of these the
+// first time it is fetched; they are fetched here, through it, when a PDF is kept, so it no longer depends on a PDF
+// having been opened once with the server in reach. True once every one is in its store (sw.js's CACHE); otherwise the
+// error that says why. Asked once per start; asked again if it failed.
+const SHELL_CACHE = 'hub-shell-v1';   // sw.js's CACHE
+let viewerKept = null;
+const keepViewer = () => (viewerKept ||= (async () => {
+  // No service worker here (a page not served over HTTPS, or a browser that will not have one): the reader itself does
+  // not open without the server, whatever is kept, so a PDF is kept as anything else is.
+  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  if (!reg || !('caches' in self)) return true;
+  if (!navigator.serviceWorker.controller) {
+    // Just installed, the worker may not yet have this page: a moment, then it does (sw.js claims open pages).
+    await Promise.race([new Promise((ok) => navigator.serviceWorker.addEventListener('controllerchange', ok, { once: true })), new Promise((ok) => setTimeout(ok, 3000))]);
+    if (!navigator.serviceWorker.controller) return new DOMException('the reader is not installed on this device yet: reload it once with the server in reach, then keep this PDF again', 'InvalidStateError');
+  }
+  // From the hub this page came from (its own origin, the worker's), whichever hub is viewed.
+  const get = async (p) => { try { return await fetch(p, { signal: AbortSignal.timeout(60000) }); } catch { throw unreachable({}); } };
+  const m = await (await get('/vendor/marginalia/manifest.json')).json();
+  const ocr = new Set(m.ocr || []);
+  const paths = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs', ...(m.files || []).filter((f) => !ocr.has(f) && !/\.d\.ts$/.test(f)).map((f) => MG + f)];
+  const cache = await caches.open(SHELL_CACHE);
+  for (const p of paths) {
+    if (await cache.match(p)) continue;
+    const r = await get(p);
+    if (!r.ok) return Object.assign(new Error(`what draws a PDF could not be had from the server (${p}: ${r.status})`), { status: r.status });
+    await r.arrayBuffer();
+    // The worker keeps a file before handing it over, and hands it over all the same when the browser refuses to keep it.
+    if (!(await cache.match(p))) return new DOMException(`what draws a PDF could not be kept on this device (${p})`, 'QuotaExceededError');
+  }
+  return true;
+})().then((ok) => { if (ok !== true) viewerKept = null; return ok; }, (e) => { viewerKept = null; return e; }));
 // ---- what a page needs beside itself ----
 // A page of a book, or an HTML page, is its text and the stylesheets and pictures it names; a markdown document is
 // its text and its pictures. Keeping the page keeps those too (a book's are files inside the book, which the list
@@ -2197,6 +2290,7 @@ async function keepParts(path, text) {
       if (!r.ok) return;
       const body = isCss(p) ? { text: await r.text() } : { blob: await r.blob() };
       if (!(await idb.put('docs', { key: keyOf(p), root: config.root, path: p, ...body, ts: Date.now() }))) return;
+      if (!(await idb.readable('docs', keyOf(p), body.blob ? { size: body.blob.size } : { length: body.text.length }))) { await idb.del('docs', keyOf(p)); return; }
       kept.add(p);
       // a stylesheet's own pictures
       if (isCss(p)) for (const u of cssUrls(body.text)) { if (!relOnly(u)) continue; const q = resolve(p, u); if (isImage(q)) await one(q); }
@@ -2258,11 +2352,13 @@ async function keepAll(label, items, key) {   // `key`: the book these are the p
   if (key) setGot(key, 0.03);
   for (const d of items) {
     if (!net.online) break;
-    if (!(await keepCopy(d.path, true))) break;   // no room: the rest would fail the same way
-    keeping.done++;
+    const got = await keepCopy(d.path, true);
+    if (got === 'room') break;   // no room: the rest would fail the same way
+    if (got) keeping.done++; else keeping.failed = (keeping.failed || 0) + 1;
     if (key) setGot(key, keeping.done / keeping.total);
     if (keeping.done % 5 === 0) { renderNet(); paintFolderKeeps(); }   // the count moves in fives; the box is not rebuilt for every file
   }
+  if (keeping.failed) { net.said = `${keeping.failed} of ${keeping.total} could not be kept on this device; the rest are here.` + (net.said ? ' The last: ' + net.said : ''); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
   keeping = null;
   if (key) setGot(key, null);
   renderTree();
@@ -6289,7 +6385,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     forget();
     // No PDF.js to be had: without the server, it was never kept on this device; with it, the server is one from before it had PDF.js, still running since then.
     status.textContent = pdfLib ? 'This PDF could not be drawn here' + (e?.message ? ' (' + e.message + ')' : '') + '.' + (copy ? '' : ' "open in new tab" hands it to the PDF viewer of this device.')
-      : !net.online ? 'What the reader draws a PDF with is not on this device yet: open the reader once with the server in reach, and from then on a kept PDF is drawn here without it.'
+      : !net.online ? 'What the reader draws a PDF with is not on this device yet. With the server in reach, open the reader once: it is kept then, and from then on a kept PDF is drawn here without the server.'
       : `The server that is running is older than the reader's PDF pages: ${startAgain}, and the PDF is drawn here, every page.`;
     return;
   }
@@ -11511,6 +11607,8 @@ $('moved').onclick = () => { location.href = '/'; };
   pendingFiles = store.get('pending:' + config.root) || [];
   kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
   if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();
+  // PDFs kept before what draws them was kept with them (it was kept only once a PDF had been opened): kept now, behind the start.
+  if (net.online && [...kept].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
   try { notes = outbox.some((op) => op.kind !== 'file') ? store.get('notes:' + config.root) || [] : (await early.notes) || await api('/api/notes'); seeStamps(notes); saveLocal(); }
