@@ -7994,7 +7994,10 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 8) { clearTimeout(pressTimer); pressTimer = 0; } }, { passive: true });
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });
 // The finger lifted after a long press is not also a press on the item (a tag's chip would open or close its list).
-document.addEventListener('click', (e) => { if (pressed && pressed.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } pressed = null; }, { capture: true });
+// The list may be drawn again while the finger is down (a list arriving, a copy kept): the item lifted from is then a new
+// element standing for the same thing, and its click is caught too.
+const sameItem = (a, b) => !!a && !!b && !a.isConnected && a.tagName === b.tagName && a.className === b.className && JSON.stringify({ ...a.dataset }) === JSON.stringify({ ...b.dataset });
+document.addEventListener('click', (e) => { if (pressed && (pressed.contains(e.target) || sameItem(pressed, e.target.closest?.(ITEM_TARGETS)))) { e.preventDefault(); e.stopPropagation(); } pressed = null; }, { capture: true });
 document.addEventListener('pointerdown', (e) => { if (!itemMenu.hidden && !itemMenu.contains(e.target)) closeItemMenu(); }, { capture: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !itemMenu.hidden) { closeItemMenu(); e.stopPropagation(); } }, { capture: true });   // before the reader's own Escape, which may stop there
 for (const ev of ['wheel', 'touchmove']) addEventListener(ev, closeItemMenu, { capture: true, passive: true });   // the user scrolling, not a page drawn again and scrolled back to where it was
