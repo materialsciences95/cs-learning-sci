@@ -160,7 +160,9 @@ async function page(t, opts = COMPUTER) {
   const ctx = await browser.newContext({ serviceWorkers: 'block', ...opts });
   t.contexts.push(ctx);
   const p = await ctx.newPage();
-  p.on('pageerror', (e) => t.errors.push(e.message));
+  // Playwright's own blocking of service workers throws in a frame sandboxed without allow-same-origin (a gallery of
+  // saved links): its error, not the page's (seen 25 October 2026, gone with service workers allowed).
+  p.on('pageerror', (e) => { if (!/Service worker is disabled because the context is sandboxed/.test(e.message)) t.errors.push(e.message); });
   return p;
 }
 const open = async (p, path, hash = '') => { await p.goto(base + '/?doc=' + encodeURIComponent(path) + hash); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
@@ -674,6 +676,42 @@ const checks = [
     const asCards = await stuck();
     check(t, asTable.scrolled && asTable.bar === 0 && asTable.head === 0 && asCards.scrolled && asCards.bar === 0 && asCards.slider,
       `scrolled down, the bar stays at the top of the pane, the table's headings just under it; in the gallery, the bar with the cards' size (${JSON.stringify({ asTable, asCards })})`);
+  }],
+
+  // The main front page: "where you were", the recent annotations and #fav each fold, under a name with how many are
+  // in it; #fav starts folded, the others open, and what is chosen is kept. A note's markdown is plain words there. On a
+  // phone they leave a strip at the right to scroll past them. A folder's card has its count on a line of its own.
+  ['front page', async (t) => {
+    const had = (await api('/api/config')).groups || [];
+    await api('/api/config', 'PUT', { groups: [...had.filter((g) => g.tag !== 'fav'), { tag: 'fav', ts: 1, items: [{ label: 'Relations', target: 'discrete-math/lessons/4-relations.md' }] }] });
+    await api('/api/notes', 'POST', { doc: 'discrete-math/lessons/6-counting.md', text: '## Why it works\n**Each** choice is `independent`, see [the rule](discrete-math/lessons/6-counting.md)' });
+    const home = async (p) => { await p.goto(base + '/'); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
+    try {
+      const p = await page(t);
+      await home(p);
+      await until(p, () => document.querySelector('.latest.favs summary') && !document.querySelector('.latest.favs').hidden && document.querySelector('.latest:not(.favs):not(.where) .tick'));
+      const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('favs') ? 'favs' : b.classList.contains('where') ? 'where' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
+      const first = await boxes();
+      const said = await p.evaluate(() => document.querySelector('.latest:not(.favs):not(.where) .tick .said')?.textContent);
+      check(t, first.favs?.[0] === 'Favourites (#fav)1' && first.favs[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
+        `the front page's boxes each fold under their name and count: #fav folded, the others open (${JSON.stringify(first)})`);
+      check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
+      await p.click('.latest.favs summary');
+      await p.click('.latest:not(.favs):not(.where) summary');
+      await p.waitForTimeout(200);
+      await p.reload();
+      await until(p, () => document.querySelector('.latest.favs summary') && !document.querySelector('.latest.favs').hidden);
+      const after = await boxes();
+      check(t, after.favs?.[1] === true && after.recent?.[1] === false, `opened and folded, they stay so after a reload (${JSON.stringify(after)})`);
+      // A folder's card: its name, then its count on a line of its own under it.
+      const card = await p.evaluate(() => { const b = document.querySelector('.library .thumb.unit b'), nm = b?.querySelector('.nm'), sm = b?.querySelector('small'); return nm && sm ? { below: sm.getBoundingClientRect().top >= nm.getBoundingClientRect().bottom - 1, count: sm.textContent, name: nm.textContent } : null; });
+      check(t, card?.below && /\d/.test(card.count), `a folder's card: its count on a line of its own under the name (${JSON.stringify(card)})`);
+      const ph = await page(t, PHONE);
+      await home(ph);
+      await until(ph, () => document.querySelector('.latest:not([hidden]) summary'));
+      const room = await ph.evaluate(() => { const box = document.querySelector('.latest:not([hidden])'), sc = box.closest('.scroller'); return Math.round(sc.getBoundingClientRect().right - box.getBoundingClientRect().right); });
+      check(t, room >= 56, `on a phone they leave a strip at the right to scroll the page past them (${room} px)`);
+    } finally { await api('/api/config', 'PUT', { groups: had }); }
   }],
 
   ['outbox', async (t) => {
@@ -1734,6 +1772,111 @@ const checks = [
     await until(p, () => /put away on this device/.test(document.getElementById('tree').textContent));
     check(t, true, '"keep this one" puts the other versions away on this device');
     await api('/api/config', 'PUT', { alike: { same: [], apart: [] } });
+  }],
+  ['tags and collections', async (t) => {
+    // A collection under a tag: everything in it carries the tag. A tag in a collection: everything carrying it is a member.
+    const p = await page(t);
+    await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'discrete-math/' }] }, { id: 'c2', name: 'Tagged', ts: 1, items: [{ target: '#maths' }] }], tags: [] });
+    // From the collection's own menu (its tab, which does not depend on how the list is laid out), "Tag…": the pick bar names the tag; saved as #maths.
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
+    await p.click('.pane.active .tab.active', { button: 'right' });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Tag…'));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => !document.getElementById('pickBar').hidden && /1 picked/.test(document.getElementById('pickBar').textContent));
+    await p.fill('#pickBar input', 'maths');
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'save').click());
+    let cfg;
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).tags?.some((g) => g.tag === 'maths'); i++) await p.waitForTimeout(100);
+    check(t, cfg.tags.find((g) => g.tag === 'maths')?.items.some((it) => it.target === 'collection:c1'), 'the collection is under the tag on the hub, as "collection:<id>"');
+    // #maths finds the documents in the collection.
+    await p.fill('#find', '#maths');
+    await until(p, () => document.querySelector('#found .hit[data-path="discrete-math/lessons/4-relations.md"]'));
+    check(t, true, '#maths finds a document inside the collection: the tag follows into it');
+    await p.fill('#find', '');
+    // The tag's list opens the collection.
+    await p.evaluate(() => { const b = [...document.querySelectorAll('#tree .tag')].find((x) => x.textContent.startsWith('#maths')); if (b.getAttribute('aria-expanded') !== 'true') b.click(); });   // open after saving already: left so
+    await until(p, () => document.querySelector('#tree .sect.group .kids .file'));
+    await p.evaluate(() => document.querySelector('#tree .sect.group .kids .file').click());
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
+    check(t, true, 'the collection in the tag’s list opens its page');
+    // The tag as a collection's item: the collection "Tagged" holds #maths, so its members are the documents under the tag, through the collection.
+    await open(p, 'collection:c2/');
+    await until(p, () => document.querySelector('.pane.active .tag'));
+    await until(p, () => document.querySelector('.pane.active .item[data-path="discrete-math/lessons/4-relations.md"]'));
+    check(t, true, 'a tag in a collection: what carries the tag, through the other collection, is listed, and no loop');
+    await api('/api/config', 'PUT', { collections: [], tags: [] });
+  }],
+  ['carry notes', async (t) => {
+    // Notes on one version of a document, carried to another: the same words placed exactly, edited words placed where
+    // they come closest with the old words kept, a deleted paragraph's note on its heading, a reply following its note,
+    // the originals unchanged.
+    const v1 = '# Caches\n\nA cache keeps the most recent entries and drops the oldest ones when it is full.\n\n## Lookup\n\nThe hash map finds an entry in constant time on average.\n\nLinked lists keep the order of use, newest at the front.\n';
+    const v2 = '# Caches\n\nA cache holds the most recent entries and drops the oldest ones when it is full.\n\n## Lookup\n\nLinked lists keep the order of use, newest at the front.\n';
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('versions/cache-notes.md'), { method: 'POST', body: v1 });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('versions/cache-notes v2.md'), { method: 'POST', body: v2 });
+    const post = (b) => api('/api/notes', 'POST', { doc: 'versions/cache-notes.md', ...b });
+    const same = await post({ quote: 'order of use', text: 'same words', heading: 'lookup', headingText: 'Lookup', type: 'important' });
+    const edited = await post({ quote: 'cache keeps the most recent entries', text: 'edited words', heading: 'caches', headingText: 'Caches' });
+    const gone = await post({ quote: 'finds an entry in constant time', text: 'paragraph gone', heading: 'lookup', headingText: 'Lookup' });
+    await post({ text: 'a reply', replyTo: same.id });
+    const before = JSON.stringify((await api('/api/notes')).filter((n) => n.doc === 'versions/cache-notes.md'));
+    const p = await page(t);
+    await open(p, 'versions/cache-notes v2.md');
+    await until(p, () => document.querySelector('#notes .carryOffer'));
+    check(t, await p.evaluate(() => /4 notes on another version \(cache-notes\.md\)/.test(document.querySelector('#notes .carryOffer').textContent)), 'the notes panel offers the four notes of the other version');
+    await p.evaluate(() => [...document.querySelectorAll('#notes .carryOffer button')].find((b) => b.textContent === 'show them here').click());
+    await until(p, () => document.querySelectorAll('#notes .carryPreview .note.preview').length === 4);
+    const says = await p.evaluate(() => [...document.querySelectorAll('#notes .carryPreview .meta')].map((m) => m.textContent).join(' | '));
+    check(t, /at the same words/.test(says) && /where the words come closest|by nearby words/.test(says) && /on its heading/.test(says) && /with the note it answers/.test(says) && !/not found/.test(says), 'shown here first, each with where it would go: ' + says);
+    await p.evaluate(() => [...document.querySelectorAll('#notes .carryOffer button')].find((b) => b.textContent === 'carry them here').click());
+    await until(p, () => /Carried from cache-notes\.md/.test(document.querySelector('#notes .carryBox')?.textContent || ''));
+    const all = await api('/api/notes'), copies = all.filter((n) => n.doc === 'versions/cache-notes v2.md' && n.from);
+    const of = (id) => copies.find((n) => n.from.id === id);
+    check(t, copies.length === 4, 'four copies on the other version');
+    check(t, of(same.id)?.placed === 'exact' && of(same.id).quote === 'order of use' && of(same.id).type === 'important' && of(same.id).ts === same.ts && of(same.id).text === 'same words', 'the same words: exact, with its type, time and text');
+    check(t, ['fuzzy', 'nearby'].includes(of(edited.id)?.placed) && of(edited.id).quote === 'cache holds the most recent entries' && of(edited.id).quoteFrom === 'cache keeps the most recent entries', `edited words: placed where they come closest (${of(edited.id)?.placed}), the old words kept`);
+    check(t, of(gone.id)?.placed === 'heading' && of(gone.id).heading === 'lookup', 'a paragraph gone: on its heading');
+    check(t, copies.some((n) => n.text === 'a reply' && n.replyTo === of(same.id).id), 'the reply follows its note');
+    check(t, JSON.stringify(all.filter((n) => n.doc === 'versions/cache-notes.md')) === before, 'the originals are byte for byte as they were');
+    await until(p, () => document.querySelector('#notes .carriedFrom.fresh'));
+    check(t, await p.evaluate(() => !document.querySelector('#notes .carryOffer') && [...document.querySelectorAll('#notes .carriedFrom')].length === 4), 'no more offer; each copy says where it came from, how it was placed where not exactly');
+    await until(p, () => document.querySelector('.pane.active mark[data-note]'));
+    check(t, true, 'the copies are highlighted on the page');
+  }],
+  ['gallery order', async (t) => {
+    // A file of saved links shown as a gallery: one labelled "Order" menu (as in the file either way round, by name either
+    // way, by kind either way, shuffled), remembered by the reader for the next gallery.
+    const saved = JSON.stringify([{ title: 'Bravo', thumbnailUrl: 'https://img.example/b.jpg' }, { title: 'alpha', thumbnailUrl: 'https://img.example/a.jpg' }, { title: 'Charlie', thumbnailUrl: 'https://img.example/c.jpg' }]);
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('saved/order.json'), { method: 'POST', body: saved });
+    const p = await page(t);
+    await open(p, 'saved/order.json');
+    await until(p, () => [...document.querySelectorAll('.pane.active button')].some((b) => b.textContent.startsWith('Show the pictures and media')));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active button')].find((b) => b.textContent.startsWith('Show the pictures and media')).click());
+    const frame = p.frameLocator('iframe.cards');
+    await frame.locator('#orderSel').waitFor();
+    const names = () => frame.locator('#grid .card a[title]').evaluateAll((as) => as.map((a) => a.title));
+    check(t, (await frame.locator('label.order').textContent()).startsWith('Order') && (await frame.locator('#orderSel').inputValue()) === 'file' && (await frame.locator('#orderSel option').count()) === 7, 'a labelled Order menu, as in the file to begin with, seven choices');
+    check(t, JSON.stringify(await names()) === '["Bravo","alpha","Charlie"]', 'as in the file');
+    await frame.locator('#orderSel').selectOption('name');
+    await until(p, () => true);
+    for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
+    check(t, JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'Name, A to Z (case aside)');
+    await frame.locator('#orderSel').selectOption('name-desc');
+    for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["Charlie","Bravo","alpha"]'; i++) await p.waitForTimeout(100);
+    check(t, JSON.stringify(await names()) === '["Charlie","Bravo","alpha"]', 'Name, Z to A');
+    await until(p, () => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('layout:'))) || '{}').cardsOrder === 'name-desc');
+    check(t, true, 'the reader remembers it');
+    await frame.locator('#orderSel').selectOption('file-rev');
+    await until(p, () => /[?&]rev=1/.test(document.querySelector('iframe.cards')?.src || ''));
+    await frame.locator('#orderSel').waitFor();
+    for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["Charlie","alpha","Bravo"]'; i++) await p.waitForTimeout(100);
+    check(t, JSON.stringify(await names()) === '["Charlie","alpha","Bravo"]' && (await frame.locator('#orderSel').inputValue()) === 'file-rev', 'as in the file, last first: the gallery loaded again, turned round');
+    await frame.locator('#orderSel').selectOption('name');
+    await until(p, () => /[?&]rev=0/.test(document.querySelector('iframe.cards')?.src || '') && /order=name/.test(document.querySelector('iframe.cards')?.src || ''));
+    await frame.locator('#orderSel').waitFor();
+    for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
+    check(t, (await frame.locator('#orderSel').inputValue()) === 'name' && JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'back from last first to a name order: loaded again, by name');
   }],
 ];
 

@@ -96,7 +96,7 @@ status, root = sys.argv[1], sys.argv[2]
 raw = sys.stdin.read()
 def scrub(v):
     if isinstance(v, dict):
-        return {k: ("<" + k + ">" if k in ("id", "ts", "code", "created", "seen", "used", "free", "changed", "workspace", "undo", "at") else scrub(x)) for k, x in v.items()}
+        return {k: ("<" + k + ">" if k in ("id", "ts", "code", "created", "seen", "used", "free", "changed", "workspace", "undo", "at") else "<id>" if k == "replyTo" and isinstance(x, str) and len(x) == 12 else scrub(x)) for k, x in v.items()}
     if isinstance(v, list): return [scrub(x) for x in v]
     if isinstance(v, str): return v.replace(root, "<root>")
     return v
@@ -256,6 +256,8 @@ run() { # run <port> <root> <log>: the request script
   req "links, none in it"     body "$B/api/links?path=b/plain.txt"
   req "links, not that kind"  body "$B/api/links?path=a/1-doc.md"
   req "links, no such file"   body "$B/api/links?path=b/none.txt"
+  # The "Order" menu marks the order asked for: the file's by default, last first with rev=1, the others with order=; anything else is the file's.
+  echo "## cards' order";      for q in "" "rev=1" "order=name-desc" "order=kind" "order=shuffle" "order=bogus" "rev=1&order=name"; do curl -s -m 5 -b "$JAR" "$B/cards/b/items.json?$q" | grep -o '<option value="[a-z-]*" selected>' | tr -d '\r'; done
   req "cards, hidden"         body "$B/cards/.hidden.txt"
   req "book page"             body "$B/api/doc?path=b/book.epub/OEBPS/text/ch1.xhtml"
   hreq "book page, raw"                "$B/raw/b/book.epub/OEBPS/text/ch1.xhtml"
@@ -274,6 +276,14 @@ run() { # run <port> <root> <log>: the request script
   req "note delete"           body -X DELETE "$B/api/notes/$ID"
   req "note delete missing"   body -X DELETE "$B/api/notes/$ID"
   req "note put missing"      body -X PUT "${J[@]}" -d '{"text":"x"}' "$B/api/notes/nope"
+  # Notes carried to another version: the copies have every field, a new id, the other document, the place given, from, placed; a reply follows; the original stands.
+  CARRIED="$(curl -s -b "$JAR" "${J[@]}" -d '{"doc":"a/1-doc.md","quote":"first paragraph","text":"carry me","type":"a","heading":"same-words","headingText":"Same Words","id":"carrysrc01","ts":"2026-10-20T10:00:00.000Z","at":"0001760000000000-0001-carrydev"}' "$B/api/notes" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["id"])' | tr -d '\r')"
+  curl -s -b "$JAR" "${J[@]}" -d "{\"doc\":\"a/1-doc.md\",\"text\":\"a reply to carry\",\"replyTo\":\"$CARRIED\",\"id\":\"carryrep01\",\"ts\":\"2026-10-20T11:00:00.000Z\"}" "$B/api/notes" > /dev/null
+  req "carry notes"           body -X POST "${J[@]}" -d '{"to":"a/2-doc.md","notes":[{"id":"carrysrc01","quote":"first paragraph","placed":"nearby","quoteFrom":"first paragraph","anchor":{"block":"abcdef0123456789","nth":0,"start":2,"before":"A","after":"with"}},{"id":"carryrep01","placed":"wrong"},{"id":"nope"}]}' "$B/api/notes/carry"
+  req "carry needs to"        body -X POST "${J[@]}" -d '{"notes":[{"id":"carrysrc01"}]}' "$B/api/notes/carry"
+  req "carried and originals" body "$B/api/notes"
+  echo "the reply's copy answers the note's copy: $(curl -s -b "$JAR" "$B/api/notes" | "$PY" -c 'import sys,json; n=json.load(sys.stdin); c=[x for x in n if x.get("from")]; note=[x for x in c if x["from"]["id"]=="carrysrc01"][0]; rep=[x for x in c if x["from"]["id"]=="carryrep01"][0]; print("yes" if rep.get("replyTo")==note["id"] and note["id"]!="carrysrc01" else "no")')"
+
   req "rename title"          body -X PUT "${J[@]}" -d '{"title":"  Renamed   Title "}' "$B/api/config"
   req "front after rename"    body "$B/api/doc?path=FRONTPAGE.md"
   req "set highlights"        body -X PUT "${J[@]}" -d '{"highlights":[{"id":"a","name":" Alpha ","color":"#AABBCC"},{"id":"b","name":"","color":"#112233"},{"id":"c","name":"bad colour","color":"red"},{"name":"no id","color":"#000000"}]}' "$B/api/config"

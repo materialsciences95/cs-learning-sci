@@ -3144,6 +3144,9 @@ static http::Response answer(http::Request &req) {
         look.card = std::min(420, std::max(70, std::stoi(wide->second)));
       const auto rev = req.query.find("rev");
       look.reversed = rev != req.query.end() && rev->second == "1";
+      // The order the reader remembers for the cards, one of the menu's; anything else is the file's.
+      const auto ord = req.query.find("order");
+      if (ord != req.query.end()) for (const char *v : {"name", "name-desc", "kind", "kind-desc", "shuffle"}) if (ord->second == v) look.order = v;
       // From the reader's find: the item to open the page at, counted as /api/search counts it.
       const auto want = req.query.find("item");
       if (want != req.query.end() && !want->second.empty() && want->second.size() <= 9 && std::all_of(want->second.begin(), want->second.end(), [](unsigned char ch) { return std::isdigit(ch); }))
@@ -3315,6 +3318,70 @@ static http::Response answer(http::Request &req) {
     cJSON_AddItemToArray(notes.p, note);
     if (!write_notes(notes.p)) return http::error(500, "could not save");
     return json_response(note);
+  }
+  // Notes carried to another version of their document (24 October 2026; TODO.md, "Collections over the uploads",
+  // step 9). The page says where each goes in the other version; the server makes the copies, so nothing of a note is
+  // lost or made up: each copy has every field of its original (text, type, time, stamps, status, media, Claude's
+  // reply) but a new id, the other document, the place given (quote, anchor, heading, headingText), `from` (the
+  // original's id and document, and when), `quoteFrom` where the words differed, and `placed`, how it was placed
+  // (exact, nearby, fuzzy, heading, lost). A reply whose note is carried in the same call follows it. The originals
+  // are untouched. {"to": "<path>", "notes": [{ "id", "quote", "anchor"?, "heading"?, "headingText"?, "placed", "quoteFrom"? }]}
+  // → the copies, in order. 400 without `to` or notes (up to 500); an id that is no note is left out.
+  if (p == "/api/notes/carry" && m == "POST") {
+    string raw;
+    if (int bad = json_body(req, raw)) return body_error(bad);
+    Json body(cJSON_Parse(raw.c_str()));
+    const string to = str_of(body.p, "to");
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(body.p, "notes");
+    Strings to_parts;
+    if (to.empty() || !clean_parts(to, to_parts, true) || !cJSON_IsArray(list) || cJSON_GetArraySize(list) > 500) return http::error(400, "to and notes required");
+    std::lock_guard<std::mutex> g(store_lock);
+    bool intact;
+    Json notes(read_notes(intact));
+    if (!intact) return damaged_error("notes.json");
+    if (!room_for(raw.size() * 2)) return http::error(507, "storage is full");
+    std::map<string, const cJSON *> by_id;
+    const cJSON *n;
+    cJSON_ArrayForEach(n, notes.p) by_id[str_of(n, "id")] = n;
+    std::map<string, string> new_ids;   // the original's id -> its copy's
+    Json out(cJSON_CreateArray());
+    const string at = now_iso();
+    const cJSON *want;
+    cJSON_ArrayForEach(want, list) {
+      const string id = str_of(want, "id");
+      auto found = by_id.find(id);
+      if (found == by_id.end()) continue;
+      const cJSON *orig = found->second;
+      cJSON *copy = cJSON_Duplicate(orig, true);
+      cJSON_DeleteItemFromObjectCaseSensitive(copy, "id");
+      cJSON_DeleteItemFromObjectCaseSensitive(copy, "doc");
+      cJSON_DeleteItemFromObjectCaseSensitive(copy, "anchor");
+      cJSON_DeleteItemFromObjectCaseSensitive(copy, "mg");   // the engine's anchor is the other file's
+      for (const char *k : {"from", "quoteFrom", "placed", "quote", "heading", "headingText"}) cJSON_DeleteItemFromObjectCaseSensitive(copy, k);
+      const string made = new_id();
+      cJSON_AddStringToObject(copy, "id", made.c_str());
+      cJSON_AddStringToObject(copy, "doc", join(to_parts).c_str());
+      cJSON_AddStringToObject(copy, "quote", str_of(want, "quote").substr(0, 20000).c_str());
+      cJSON_AddStringToObject(copy, "heading", str_of(want, "heading").substr(0, 500).c_str());
+      cJSON_AddStringToObject(copy, "headingText", str_of(want, "headingText").substr(0, 500).c_str());
+      if (cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(want, "anchor"))) cJSON_AddItemToObject(copy, "anchor", a);
+      const string placed = str_of(want, "placed");
+      cJSON_AddStringToObject(copy, "placed", (placed == "exact" || placed == "nearby" || placed == "fuzzy" || placed == "heading" ? placed : "lost").c_str());
+      const string quote_from = str_of(want, "quoteFrom");
+      if (!quote_from.empty()) cJSON_AddStringToObject(copy, "quoteFrom", quote_from.substr(0, 20000).c_str());
+      cJSON *from = cJSON_AddObjectToObject(copy, "from");
+      cJSON_AddStringToObject(from, "id", id.c_str());
+      cJSON_AddStringToObject(from, "doc", str_of(orig, "doc").c_str());
+      cJSON_AddStringToObject(from, "at", at.c_str());
+      // A reply follows the note it answers when that is carried too (in order: the note before its replies).
+      const string reply_to = str_of(orig, "replyTo");
+      if (!reply_to.empty() && new_ids.count(reply_to)) { cJSON_DeleteItemFromObjectCaseSensitive(copy, "replyTo"); cJSON_AddStringToObject(copy, "replyTo", new_ids[reply_to].c_str()); }
+      new_ids[id] = made;
+      cJSON_AddItemToArray(notes.p, copy);
+      cJSON_AddItemToArray(out.p, cJSON_Duplicate(copy, true));
+    }
+    if (cJSON_GetArraySize(out.p) && !write_notes(notes.p)) return http::error(500, "could not save");
+    return json_response(out.p);
   }
   if (starts_with(p, "/api/notes/") && (m == "PUT" || m == "DELETE")) {
     string id = p.substr(11);
