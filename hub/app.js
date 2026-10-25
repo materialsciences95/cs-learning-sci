@@ -5119,6 +5119,7 @@ async function drawDoc(pane, hash, keepScroll) {
     if (m.tagName === 'VIDEO') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; }
   }
   colourCode(article);
+  sandboxButtons(article, path);
   hideAnswers(article);
   labelTables(article);
   if (docOf(path)?.front) appendSearches(article);   // the tags are a box over the title (renderLatest)
@@ -5183,6 +5184,42 @@ function colourCode(root) {
     if (!lang || !hljs.getLanguage(lang)) continue;
     code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value;
   }
+}
+
+// The code sandbox (js/sandbox.js): under each block of JavaScript, a button that opens it in an editor, runs it on this
+// device and shows what it printed and returned; a ```tests block straight after it is its cases (shown as they are,
+// marked as cases). A whole source file is one block, so a .js file runs too, and a C, C++ or Python file opens there
+// to edit a copy (on this device only: the file itself, an added folder's above all, is never written). The buttons
+// carry no text of their own (their label is the style sheet's), so a highlight's words and the document's blocks
+// are what they were without them.
+let sandboxLib = null;
+const sandboxMod = () => (sandboxLib ||= import('./js/sandbox.js').catch((e) => { sandboxLib = null; throw e; }));
+async function sandboxButtons(article, path) {
+  const blocks = [...article.querySelectorAll('pre > code')];
+  if (!blocks.length) return;
+  const whole = !/\.md$/i.test(path);
+  const langOf = (code) => (code.className.match(/language-([\w+#-]+)/) || [])[1] || '';
+  const quick = /^(js|javascript|mjs|cjs)$/i, edits = /^(js|javascript|mjs|cjs|c|cpp|python)$/i;
+  if (!blocks.some((c) => quick.test(langOf(c)) || (whole && edits.test(langOf(c))))) return;
+  let sb;
+  try { sb = await sandboxMod(); } catch { return; }   // not on this device (an old copy of the reader, kept before the sandbox)
+  blocks.forEach((code, i) => {
+    const lang = langOf(code), pre = code.parentElement;
+    if (lang === 'tests') { pre.classList.add('sbCases'); return; }
+    if (!sb.runnable(lang) && !(whole && sb.editable(lang))) return;
+    const next = blocks[i + 1], tests = next && langOf(next) === 'tests' && pre.nextElementSibling === next.parentElement ? next.textContent.replace(/\n$/, '') : '';
+    const bar = el('div', 'sbBar'), go = el('button', 'sbOpen');
+    go.type = 'button';
+    go.dataset.label = sb.runnable(lang) ? (tests ? '▶ Try it: ' + sb.parseTests(tests).length + ' test cases' : '▶ Try it') : '✎ Open in sandbox';
+    go.setAttribute('aria-label', go.dataset.label.replace(/^\W+/, ''));
+    go.title = sb.runnable(lang) ? 'Open this code in the sandbox, to edit and run it here' : 'Open a copy of this file in the sandbox, to edit (running ' + lang + ' is not there yet)';
+    go.onclick = () => sb.openSandbox({
+      code: code.textContent.replace(/\n$/, ''), lang, tests, store, key: path + '#' + i,
+      title: whole ? path.split('/').pop() : (docOf(path)?.title || path.split('/').pop()), source: whole ? path : path + ', block ' + (i + 1),
+    }).catch(showProblem);
+    bar.append(go);
+    pre.after(bar);
+  });
 }
 
 // ---- music ---------------------------------------------------------------------------

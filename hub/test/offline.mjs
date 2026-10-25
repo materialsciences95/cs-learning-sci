@@ -187,6 +187,16 @@ async function run(name, userAgent, roomToo) {
   song = await pageFrame(/Drawn by its player/);
   check(!!song && song.origin === 'null', `a kept page with a trusted player runs with the server off, still a stranger (${song?.t.trim()})`);
   await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
+  // The code sandbox is part of the page (sw.js keeps its editor and its runner): a lesson's code runs with the server off.
+  await opens('sandbox/two-sum.md', () => document.querySelector('#panes .pane.active article .sbOpen'), 'a lesson with code offers the sandbox');
+  try {
+    await p.click('#panes .pane.active article .sbOpen');
+    await until(() => document.querySelector('.sandbox .cm-content'), null, 20000);
+    await p.click('.sbHead .sbRun');
+    await until(() => document.querySelector('.sbOut .sbLine.sum'), null, 20000);
+    const sum = await p.textContent('.sbOut .sbLine.sum');
+    check(sum === '3 of 3 test cases passed', `and its code runs against its cases, from this device (${sum})`);
+  } catch (e) { check(false, 'and its code runs against its cases, from this device  [' + String(e.message || e).slice(0, 160) + ']'); }
   await ctx.close();
 }
 async function outOfRoom() {
