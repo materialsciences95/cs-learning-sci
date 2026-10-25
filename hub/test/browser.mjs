@@ -1445,6 +1445,55 @@ const checks = [
     await p.selectOption('#fontToggle', 'serif');   // as it was, for the checks after
   }],
 
+  ['panel themes', async (t) => {
+    // The nine panel themes after the reader's own, each with its colours; their titles in Ballet in the hover ink, and
+    // the reader's own themes' titles as before; a UI typeface fetched only once chosen, and used (REVIEW.md 80).
+    const p = await page(t);
+    const fonts = [];
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url().split('/').pop()); });
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane.active .md h1'));
+    const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
+    const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
+    const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
+    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha', `the panel themes come after the reader's own, which are as they were (${values})`);
+    const plainBefore = await look();
+    const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, behind: f.content, behindInk: f.color }; });
+    const sideBefore = await side();
+    // The room things take, and whether the buttons beside the name are pressed through it.
+    const room = () => p.evaluate(() => {
+      const h1 = document.querySelector('.pane.active .md h1').getBoundingClientRect(), head = document.getElementById('sideHead').getBoundingClientRect(), next = document.querySelector('.pane.active .md h1 + *')?.getBoundingClientRect();
+      const hit = [...document.querySelectorAll('#sideHead button')].filter((b) => b.offsetWidth).map((b) => { const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && (e === b || b.contains(e)); });
+      return { h1: Math.round(h1.height), below: next ? Math.round(next.top) : null, head: Math.round(head.height), pressable: hit.every(Boolean) && hit.length > 0 };
+    });
+    const roomBefore = await room();
+    await theme('panel-gold');
+    await until(p, () => [...document.fonts].some((f) => f.family === 'Ballet' && f.status === 'loaded'));
+    const gold = await look();
+    check(t, gold.paper === '#fffcf5' && /Ballet/.test(gold.face) && gold.ink === 'rgb(0, 47, 167)' && gold.weight === '400' && gold.scheme === 'light', `Gold: its paper, and the title in Ballet in its hover ink, Klein blue (${JSON.stringify(gold)})`);
+    const goldSide = await side();
+    const goldRoom = await room();
+    check(t, goldRoom.h1 === roomBefore.h1 && goldRoom.below === roomBefore.below && goldRoom.head === roomBefore.head && goldRoom.pressable, `the script takes no more room than the plain titles (the page's title, what follows it, the head of the list), and the buttons beside the name are pressed through it (${JSON.stringify({ roomBefore, goldRoom })})`);
+    check(t, /Ballet/.test(goldSide.face) && goldSide.ink === 'rgb(0, 47, 167)' && /^"/.test(goldSide.behind) && goldSide.behind.length > 2, `Gold: the hub's name over the list in Ballet, in the hover ink, and large behind the page (${JSON.stringify(goldSide)})`);
+    await theme('panel-midnight');
+    const night = await look();
+    check(t, night.paper === '#0f1327' && night.scheme === 'dark' && night.ink === 'rgb(255, 246, 0)', `Midnight: dark, its title in cadmium yellow (${JSON.stringify(night)})`);
+    await theme('periwinkle');
+    const peri = await look();
+    await theme('plain');
+    const plainAfter = await look();
+    const sideAfter = await side();
+    check(t, !/Ballet/.test(peri.face) && JSON.stringify(plainAfter) === JSON.stringify(plainBefore) && JSON.stringify(sideAfter) === JSON.stringify(sideBefore) && sideBefore.behind === 'none' && !/Ballet/.test(sideBefore.face), `the reader's own themes keep their titles, the name over the list as it was and nothing behind the page (Periwinkle ${peri.face}; Plain ${JSON.stringify(sideAfter)})`);
+    check(t, fonts.every((f) => f.startsWith('ballet-')), `only Ballet was fetched for the titles (${fonts})`);
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    await p.selectOption('#uiFont', 'jersey-10');
+    await until(p, () => [...document.fonts].some((f) => f.family === 'Jersey 10' && f.status === 'loaded'));
+    const ui = await p.evaluate(() => getComputedStyle(document.querySelector('#sideTools button')).fontFamily);
+    check(t, /Jersey 10/.test(ui) && fonts.some((f) => f.startsWith('jersey-10-latin-400-normal')), `a UI typeface, chosen, is fetched and used on the controls (${ui})`);
+    await p.selectOption('#uiFont', '');
+    check(t, !/Jersey/.test(await p.evaluate(() => getComputedStyle(document.querySelector('#sideTools button')).fontFamily)), '  and "as the text\'s" puts it back');
+  }],
+
   ['pages in theme', async (t) => {
     const p = await page(t);
     const theme = (t) => p.evaluate((v) => { const s = document.getElementById('theme'); s.value = v; s.dispatchEvent(new Event('change')); }, t);

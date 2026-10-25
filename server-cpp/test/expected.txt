@@ -390,6 +390,21 @@ Content-Type: application/json; charset=utf-8
 opendyslexic-latin-400-normal.woff
 404
 Content-Type: application/json; charset=utf-8
+dotgothic16-latin-400-normal.woff2
+200
+Content-Type: font/woff2
+ballet-latin-ext-400-normal.woff2
+200
+Content-Type: font/woff2
+space-mono-latin-700-normal.woff2
+404
+Content-Type: application/json; charset=utf-8
+dotgothic16-japanese-400-normal.woff2
+404
+Content-Type: application/json; charset=utf-8
+handjet-latin-400-normal.woff2
+200
+Content-Type: font/woff2
 ../../package.json
 404
 Content-Type: application/json; charset=utf-8

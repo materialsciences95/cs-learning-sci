@@ -2479,17 +2479,31 @@ static http::Response answer(http::Request &req) {
       const string folder = cmap ? "cmaps/" : "standard_fonts/";
       return asset_response(is_file(WWW + p) ? WWW + p : WWW + "/node_modules/pdfjs-dist/" + folder + name, type);
     }
-    // Two typefaces made for reading, offered beside the reader's serif and sans: Atkinson Hyperlegible and OpenDyslexic
-    // (both under the SIL Open Font License, from @fontsource in node_modules, or beside the page). A
-    // browser fetches one only when it is chosen. Their files by the names @fontsource gives them, and nothing else.
+    // Two typefaces made for reading, offered beside the reader's serif and sans: Atkinson Hyperlegible and OpenDyslexic;
+    // and, since 25 October 2026, the faces of the panel themes: seven for the reader's controls and headings
+    // (DotGothic16, Jersey 10, Handjet, Space Grotesk, DM Mono, Space Mono, Syne Mono) and Ballet, the script of those
+    // themes' titles (all under the SIL Open Font License, from @fontsource in node_modules, or beside the page). A
+    // browser fetches one only when it is chosen. Their files by the names @fontsource gives them, and nothing else:
+    // for each family its Latin cuts (and Latin Extended where named), the reading faces in four, the others regular.
     if (starts_with(p, "/vendor/fonts/")) {
       const string name = p.substr(14);
-      const bool atkinson = starts_with(name, "atkinson-hyperlegible-latin-"), dyslexic = starts_with(name, "opendyslexic-latin-");
-      const string rest = name.substr(atkinson ? 28 : dyslexic ? 19 : 0);
+      struct Face { const char *family; bool ext; bool four; };
+      static const Face FACES[] = {
+        {"atkinson-hyperlegible", true, true}, {"opendyslexic", false, true},
+        {"dotgothic16", true, false}, {"jersey-10", true, false}, {"handjet", true, false}, {"space-grotesk", true, false},
+        {"dm-mono", true, false}, {"space-mono", true, false}, {"syne-mono", true, false}, {"ballet", true, false},
+      };
       static const std::set<string> CUTS = {"400-normal.woff2", "400-italic.woff2", "700-normal.woff2", "700-italic.woff2"};
-      if (!(atkinson || dyslexic) || !(CUTS.count(rest) || (atkinson && starts_with(rest, "ext-") && CUTS.count(rest.substr(4))))) return http::error(404, "no such file");
-      const string family = atkinson ? "atkinson-hyperlegible" : "opendyslexic";
-      return asset_response(is_file(WWW + p) ? WWW + p : WWW + "/node_modules/@fontsource/" + family + "/files/" + name, "font/woff2");
+      for (const Face &f : FACES) {
+        const string head = string(f.family) + "-latin-";
+        if (!starts_with(name, head)) continue;
+        string rest = name.substr(head.size());
+        const bool ext = starts_with(rest, "ext-");
+        if (ext) rest = rest.substr(4);
+        if ((ext && !f.ext) || !(f.four ? CUTS.count(rest) > 0 : rest == "400-normal.woff2")) break;
+        return asset_response(is_file(WWW + p) ? WWW + p : WWW + "/node_modules/@fontsource/" + f.family + "/files/" + name, "font/woff2");
+      }
+      return http::error(404, "no such file");
     }
     // The document engine (marginalia-engine): what reads the text of a PDF or a book and where each character is, for
     // selecting and highlighting on its pages, and the text anchors and highlights of every document. Its manifest says

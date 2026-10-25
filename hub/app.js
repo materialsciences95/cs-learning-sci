@@ -257,7 +257,22 @@ const FACES = [['Atkinson Hyperlegible', 'atkinson-hyperlegible', true], ['OpenD
   ['400-normal', '400-italic', '700-normal', '700-italic'].flatMap((cut) => [['latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'],
     ...(ext ? [['latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF']] : [])]
     .map(([set, range]) => `@font-face { font-family: "${family}"; font-weight: ${cut.slice(0, 3)}; font-style: ${cut.slice(4)}; font-display: swap; src: url(/vendor/fonts/${file}-${set}-${cut}.woff2) format("woff2"); unicode-range: ${range}; }`))).join('\n');
-document.head.append(Object.assign(document.createElement('style'), { textContent: FACES }));
+// The panel themes' faces (25 October 2026): seven for the controls and headings (the "UI" menu) and Ballet, the script
+// of those themes' titles; regular only, Latin and Latin Extended, each scaled as the panel scales it (size-adjust), so
+// a face set small or large by its maker reads at the size of the rest.
+const PANEL_FACES = [['DotGothic16', 'dotgothic16', 100], ['Jersey 10', 'jersey-10', 135], ['Handjet', 'handjet', 115], ['Space Grotesk', 'space-grotesk', 100], ['DM Mono', 'dm-mono', 95], ['Space Mono', 'space-mono', 95], ['Syne Mono', 'syne-mono', 100], ['Ballet', 'ballet', 100]]
+  .flatMap(([family, file, size]) => [['latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'], ['latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF']]
+    .map(([set, range]) => `@font-face { font-family: "${family}"; font-weight: 400; font-style: normal; font-display: swap; size-adjust: ${size}%; src: url(/vendor/fonts/${file}-${set}-400-normal.woff2) format("woff2"); unicode-range: ${range}; }`)).join('\n');
+document.head.append(Object.assign(document.createElement('style'), { textContent: FACES + '\n' + PANEL_FACES }));
+const UI_FONTS = ['', 'dotgothic16', 'jersey-10', 'handjet', 'space-grotesk', 'dm-mono', 'space-mono', 'syne-mono'];
+function setUiFont(f) {
+  if (!UI_FONTS.includes(f)) f = '';
+  if (f) document.documentElement.dataset.uiFont = f; else delete document.documentElement.dataset.uiFont;
+  $('uiFont').value = f;
+  store.set('uiFont', f);
+}
+$('uiFont').onchange = () => setUiFont($('uiFont').value);
+setUiFont(store.get('uiFont') || '');
 // `keep` false: a default being shown, not a choice to remember.
 function setFont(f, keep = true) {
   if (!FONTS.includes(f)) f = 'serif';
@@ -616,6 +631,7 @@ async function loadConfig() {
   try { config = ours(await api('/api/config')); store.set(configSlot(), config); }
   catch (e) { const last = store.get(configSlot()); if (!last) throw e; config = homeOf(last); }
   titleEl.textContent = config.title;
+  $('flourish').dataset.text = config.title;   // behind the middle pane, in the panel themes
   setTabTitle();
 }
 // The name is not changed here (that is done on the front page, whose heading it is): with the house beside it, it is the way home.
