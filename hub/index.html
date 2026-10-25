@@ -832,11 +832,18 @@
   table.files .dlB svg { width: 20px; height: 20px; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB, table.files .dl .keepB { width: 36px; height: 36px; padding: 8px; } }
-  article:has(.cardSize:not(.auto)) .cardSize.auto { display: none; }   /* the page shows a slider of its own just now */
   .library .cardSize { margin: 0 0 6px; }
   .thumb img, .thumb video, .thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
   /* the library on the front page: the folders at the top of the workspace as cards, under their kinds */
   .library { clear: both; }
+  /* On a computer, a page that is mostly cards or lists (the front page's library, a folder's, a collection's or a tag's
+     page) takes more of the pane's width, with a narrower gutter at its sides; its paragraphs keep the reading width. */
+  @media (min-width: 761px) {
+    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList)) { padding-left: 18px; padding-right: 18px; }
+    .md:has(:is(.library, .browse, .thumbs, .accList, .tagList)) { max-width: 72em; }
+    .md:has(:is(.library, .browse, .thumbs, .accList, .tagList)) > :is(p, ul, ol, blockquote, pre) { max-width: 40em; }
+    .scroller:has(> .md .library) > .latestRow { max-width: 72em; }
+  }
   .library h5 { margin: 18px 0 6px; font: 400 11px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .library .thumbs.sets { margin: 0 0 4px; }
   /* over a folder page's title: the pages above it */
@@ -994,7 +1001,10 @@
   @media (pointer: coarse) { body.reffing button.refBtn { width: 30px; height: 30px; padding: 5px; } }
   /* the latest notes and highlights: a box cut out of the main front page's right-hand corner; the text runs round it */
   .scroller.has-latest { container-type: inline-size; }
-  .latest { float: right; width: 230px; max-height: 70vh; overflow-y: auto; margin: 16px 0 12px 24px; padding: 8px 10px; border: 1px solid var(--rule); background: var(--shade); font: 13px/1.35 var(--head); }
+  /* the main front page's boxes (where you were, recent annotations, #fav): two across over the title, in the page's flow */
+  .latestRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; align-items: start; max-width: 40em; margin: 16px auto 0; }
+  .latestRow:not(:has(.latest:not([hidden]))) { display: none; }
+  .latest { min-width: 0; max-height: 40vh; overflow-y: auto; margin: 0; padding: 8px 10px; border: 1px solid var(--rule); background: var(--shade); font: 13px/1.35 var(--head); }
   .latest h5 { margin: 0 0 2px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .latest .empty { margin: 6px 0 0; color: var(--muted); }
   /* Each folds (latestBox): its name and how many are in it on the line that folds it. */
@@ -1003,7 +1013,6 @@
   .latest summary::before { content: '\25B8'; flex: none; width: 10px; color: var(--muted); font-size: 11px; transition: transform .15s; }
   .latest details[open] > summary::before { transform: rotate(90deg); }
   .latest summary small { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-  .latest.favs { clear: right; margin-top: 8px; max-height: 50vh; }   /* what is in #fav, under the latest notes */
   .tick { border-left: 3px solid var(--rule); padding: 3px 0 3px 8px; margin-top: 8px; cursor: pointer; }
   .tick.tagged { display: flex; align-items: center; gap: 6px; }   /* a line of #fav on the front page, with its buttons at the end */
   .tick.tagged .said { flex: 1; min-width: 0; }
@@ -1012,7 +1021,6 @@
   .tick.tagged .acts .st.kept { color: #3f8f4f; }
   .tick.tagged .acts .sideB { color: var(--accent); }
   /* where you were, at the top of the main front page's column */
-  .latest.where + .latest { clear: right; margin-top: 8px; }
   .latest[hidden] { display: none; }
   .whereRow { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   .whereRow .words { flex: 1; min-width: 0; }
@@ -1074,7 +1082,7 @@
   .tick .quote { font-family: var(--body); font-style: italic; color: var(--muted); }
   .tick .meta { margin-top: 2px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* On a narrow page, one under the other, with a strip at the right left free to scroll the page past them. */
-  @container (max-width: 560px) { .latest { float: none; width: auto; max-height: 40vh; margin: 16px 56px 0 0; } .latest.favs, .latest.where + .latest { margin-top: 8px; } }
+  @container (max-width: 560px) { .latestRow { grid-template-columns: minmax(0, 1fr); margin-right: 56px; } }   /* one under another, a strip at the right to scroll the page past them */
   .note.lost .quote::after { content: ' · not found in this document as it is now'; font-style: normal; color: var(--accent); }
   .note { border-top: 1px solid var(--rule); padding: 10px 0; }
   /* a reply, under the note it answers */
@@ -1216,6 +1224,27 @@
   .tagList .item .sideB { visibility: visible; }
   .tagList .item .untag { flex: none; color: var(--muted); }
   .tagList .item .untag.sure { color: #b03a2e; font-weight: 600; }
+  /* a collection's page: "+ Add…", then what is in it as lines that open out where they are (collInside) */
+  .collAddB { display: inline-block; margin: 0 0 12px; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 18px; background: none; color: var(--accent); font: 600 14px var(--head); }
+  .collAddB:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .accList { margin: 0 0 16px; border-top: 1px solid var(--rule); font-family: var(--head); }
+  .accList details.acc > summary, .accList .accFile { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 4px; border-bottom: 1px solid var(--rule); cursor: pointer; list-style: none; font-size: 15px; }
+  .accList details.acc > summary::-webkit-details-marker { display: none; }
+  .accList details.acc > summary::before { content: '\25b8'; flex: none; width: 12px; color: var(--muted); font-size: 12px; transition: transform .15s; }
+  .accList details.acc[open] > summary::before { transform: rotate(90deg); }
+  .accList .accFile { padding-left: 24px; color: var(--ink); }
+  .accList .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .accList small { flex: none; color: var(--muted); font-size: 12px; }
+  .accList .kind { flex: none; display: inline-block; width: 16px; height: 16px; color: var(--muted); }
+  .accList .kind svg { display: block; width: 100%; height: 100%; }
+  .accList .accBody { padding-left: 18px; }
+  .accList .accBody > .sub { margin: 6px 0 6px 24px; }
+  .accList .accGo { flex: none; border: 0; padding: 0 8px; background: none; color: var(--accent); font-size: 20px; line-height: 1; }
+  .accList .st { flex: none; border: 0; background: none; color: var(--muted); font-size: 12px; }
+  .accList .st.kept { color: #3f8f4f; }
+  .accList .sideB { visibility: hidden; }
+  .accList :is(.accFile, summary):is(:hover, :focus-within) .sideB { visibility: visible; }
+  .accList .tag { margin: 6px 4px 6px 24px; }
   @media (max-width: 760px), (pointer: coarse) { #send { display: block; } }
   #context b { color: var(--ink); font-weight: 600; }
   #context button { border: 0; padding: 0 4px; color: var(--accent); }
@@ -1296,6 +1325,11 @@
     .tagList .item .dlB { padding: 8px; }
     .tagList .item .untag { min-height: 36px; }
     .tagList .item .where { display: none; }
+    .accList details.acc > summary, .accList .accFile { min-height: 44px; font-size: 16px; }
+    .accList .accGo { min-width: 44px; min-height: 44px; font-size: 24px; }
+    .accList .st { min-width: 36px; min-height: 36px; font-size: 15px; }
+    .accList .accBody { padding-left: 12px; }
+    .collAddB { padding: 10px 18px; font-size: 15px; }
     .track .q, .listing .item .q, .viewbar .q { width: 34px; height: 34px; padding: 6px; }
     .viewbar .keepB, .thumb .keepB { width: 34px; height: 34px; padding: 7px; }
 
