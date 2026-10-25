@@ -53,6 +53,8 @@ writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
 writeFileSync(join(ws, 'kept', 'paper.pdf'), pdf());
 writeFileSync(join(ws, 'kept', 'quiet.wav'), silence(3));
 writeFileSync(join(ws, 'kept', 'photo.png'), Buffer.from(PNG, 'base64'));
+// A file of saved links (what a browser extension or Focus Aid saves): its gallery is the hub's page, its media on the web.
+writeFileSync(join(ws, 'kept', 'saved.json'), JSON.stringify([{ title: 'A saved clip', thumbnailUrl: 'https://media.example/a.jpg', directMedia: 'https://media.example/a.mp4' }, { title: 'A saved picture', thumbnailUrl: 'https://media.example/b.png' }]));
 
 let server;
 async function startHub() {
@@ -151,6 +153,13 @@ async function run(name, userAgent, roomToo) {
   await opens('kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'a kept picture shows');
   // The player is not in the page: its length shown says it read the file.
   await opens('kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'a kept sound file is loaded into the player');
+  // A file of links: its gallery, kept with it, from this device; the media it shows are asked of their sites (here
+  // unreachable, so only that they are asked for is looked at).
+  await opens('kept/saved.json', () => document.querySelector('#panes iframe.cards') || [...document.querySelectorAll('#panes button')].some((b) => /Show the pictures and media/.test(b.textContent)), 'a kept file of links offers its gallery');
+  await p.evaluate(() => [...document.querySelectorAll('#panes button')].find((b) => /Show the pictures and media/.test(b.textContent))?.click());
+  const galleryFrame = async () => { for (let i = 0; i < 40; i++) { const f = p.frames().find((x) => x.url().includes('/cards/')); const t = f && await f.evaluate(() => document.body?.innerText || '').catch(() => ''); if (t && /A saved clip/.test(t)) return { t, origin: await f.evaluate(() => origin) }; await p.waitForTimeout(250); } return null; };
+  const g = await galleryFrame();
+  check(!!g && /A saved picture/.test(g.t) && g.origin === 'null', `and its gallery opens from this device, its cards named, the page still a stranger to the reader (origin ${g?.origin})`);
   await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
   await ctx.close();
 }
