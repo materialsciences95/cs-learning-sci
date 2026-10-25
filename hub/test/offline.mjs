@@ -120,6 +120,28 @@ async function run(name, userAgent, roomToo) {
     await until(all, what, 60000).catch(async () => { throw new Error(`not all ${what} kept: ` + await p.evaluate(() => document.getElementById('settings').innerText.replace(/\s+/g, ' ').slice(600, 2000))); });
     check(true, `the settings say every one of the ${what} is copied to this device`);
   }
+  // The compiler for C and C++, kept through the sandbox's own button (105 MB, asked for), on the sample C project's
+  // test.c, compiled with the files beside it; it is run again below with the server stopped.
+  const runCProject = async () => {
+    await start('c-lessons-project/test.c');
+    await until(() => document.querySelector('#panes .pane.active article .sbOpen'), null, 20000);
+    await p.click('#panes .pane.active article .sbOpen');
+    await until(() => document.querySelector('.sandbox .sbHead .sbRun'), null, 20000);
+    await p.click('.sbHead .sbRun');
+  };
+  try {
+    await runCProject();
+    await until(() => document.querySelector('.sbKeep .sbGet'), null, 20000);
+    await p.click('.sbKeep .sbGet');
+    await until(() => /All tests passed|Not kept|could not/.test(document.querySelector('.sbOut')?.textContent || ''), null, 300000);
+    const said = await p.textContent('.sbOut');
+    check(/All tests passed\./.test(said) && /exited with code 0/.test(said), `the compiler for C is kept from the sandbox, and the C project compiles and passes (${said.replace(/\s+/g, ' ').slice(0, 160)})`);
+    await p.keyboard.press('Escape');
+  } catch (e) { check(false, 'the compiler for C is kept from the sandbox  [' + String(e.message || e).slice(0, 160) + ']'); }
+  await start();
+  await p.click('#mFiles');
+  await p.click('#settingsBtn');
+
   // Whatever the reader says it keeps for opening offline, it has said so by now.
   await p.waitForTimeout(1500);
   const saidKept = await p.evaluate(() => document.getElementById('settings').textContent.match(/\d+ of \d+ [a-z ]+ copied/g));
@@ -197,6 +219,13 @@ async function run(name, userAgent, roomToo) {
     const sum = await p.textContent('.sbOut .sbLine.sum');
     check(sum === '3 of 3 test cases passed', `and its code runs against its cases, from this device (${sum})`);
   } catch (e) { check(false, 'and its code runs against its cases, from this device  [' + String(e.message || e).slice(0, 160) + ']'); }
+  // And C, by the compiler kept above: the project's three files from their copies, Clang from the service worker's.
+  try {
+    await runCProject();
+    await until(() => /All tests passed|exited with code|Not kept|Download|could not/.test(document.querySelector('.sbOut')?.textContent || ''), null, 300000);
+    const said = await p.textContent('.sbOut');
+    check(/All tests passed\./.test(said) && /exited with code 0/.test(said), `and C compiles and runs from this device, with the files beside it (${said.replace(/\s+/g, ' ').slice(0, 160)})`);
+  } catch (e) { check(false, 'and C compiles and runs from this device  [' + String(e.message || e).slice(0, 160) + ']'); }
   await ctx.close();
 }
 async function outOfRoom() {

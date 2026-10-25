@@ -2571,8 +2571,22 @@ static http::Response answer(http::Request &req) {
       // The code sandbox's runner (js/sandbox.js) runs what is typed into it with eval, and under this policy may do
       // nothing else: fetch, import and connect to nothing. It takes the storage it would share with the reader out of
       // its own reach before running anything. See REVIEW.md, 86.
-      if (p == "/js/sandbox-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'\r\n";
+      // A C or C++ program compiled on the device is WebAssembly, which it runs too: 'wasm-unsafe-eval'.
+      if (p == "/js/sandbox-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval' 'wasm-unsafe-eval'\r\n";
+      // Its compiler (js/clang-worker.js) loads Clang from this server (below) and compiles its WebAssembly; nothing else.
+      if (p == "/js/clang-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'\r\n";
       return r;
+    }
+    // The code sandbox's compiler for C and C++: Clang and LLD built for WebAssembly (node_modules/@yowasp/clang/gen),
+    // by these names only. The page fetches them only when asked to keep them on the device (105 MB, the largest file
+    // 75 MB: sent from disk in pieces, as any large file is, never held whole).
+    if (starts_with(p, "/vendor/clang/")) {
+      static const std::pair<const char *, const char *> CLANG[] = {
+          {"bundle.js", "text/javascript"}, {"llvm.core.wasm", "application/wasm"}, {"llvm.core2.wasm", "application/wasm"},
+          {"llvm.core3.wasm", "application/wasm"}, {"llvm.core4.wasm", "application/wasm"}, {"llvm-resources.tar", "application/x-tar"}};
+      for (const auto &f : CLANG)
+        if (p.compare(14, string::npos, f.first) == 0) return asset_response(WWW + "/node_modules/@yowasp/clang/gen/" + f.first, f.second);
+      return http::error(404, "no such file");
     }
     for (const auto &a : ASSETS) {
       if (p != a.first) continue;

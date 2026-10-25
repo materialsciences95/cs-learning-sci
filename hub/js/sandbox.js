@@ -5,11 +5,19 @@
 //
 // Which blocks: JavaScript (```js, ```javascript, a .js/.mjs/.cjs file). A ```tests block straight after one holds
 // its cases, one a line, `call => expected` (both JavaScript expressions; `#` starts a comment line), and is shown as
-// the cases rather than as code. Other languages open in the editor but do not run yet (TODO.md, the code sandbox).
+// the cases rather than as code.
+//
+// C and C++ (```c, ```cpp, a .c/.cpp file) are compiled on this device by Clang built for WebAssembly
+// (clang-worker.js), once it is kept here (keepCompiler: 105 MB, asked for, never fetched on its own), and the program
+// runs in the same kind of worker (sandbox-worker.js, runProgram), its stdin the "Input" box. A file of a folder is
+// compiled with the files beside it (`files`): every header, and the other .c/.cpp files that have no main of their
+// own, so `#include "dyn_array.h"` and the functions behind it are there. Python opens to edit, without running.
 
-const RUNS = new Set(['js', 'javascript', 'mjs', 'cjs']);
+const RUNS = new Set(['js', 'javascript', 'mjs', 'cjs', 'c', 'cpp', 'c++', 'cc', 'cxx']);
+const COMPILED = new Set(['c', 'cpp']);
 const EDITS = { js: 'js', javascript: 'js', mjs: 'js', cjs: 'js', c: 'c', h: 'c', cpp: 'cpp', 'c++': 'cpp', cc: 'cpp', hpp: 'cpp', python: 'python', py: 'python' };
 export const runnable = (lang) => RUNS.has(String(lang || '').toLowerCase());
+export const compiled = (lang) => COMPILED.has(EDITS[String(lang || '').toLowerCase()]);
 export const editable = (lang) => !!EDITS[String(lang || '').toLowerCase()];
 const TIME = 5000;   // how long a run may take before its worker is ended
 
@@ -56,14 +64,141 @@ export function run(code, tests, log) {
   });
 }
 
+// ---- the compiler for C and C++ ----
+// Clang's files, as the hub serves them (/vendor/clang/, from @yowasp/clang in package.json), kept in a cache of their
+// own named by the version, so a newer compiler is never mixed with an older one's files. sw.js answers for
+// /vendor/clang/ from that cache when it holds the file, and from the hub otherwise; it never keeps them by itself.
+export const CLANG_VERSION = '22.0.0-git20542-10';   // @yowasp/clang's, exactly (test/sandbox.mjs checks package.json)
+export const CLANG_CACHE = 'hub-clang-' + CLANG_VERSION;
+export const CLANG_FILES = ['bundle.js', 'llvm.core.wasm', 'llvm.core2.wasm', 'llvm.core3.wasm', 'llvm.core4.wasm', 'llvm-resources.tar'];
+export const CLANG_SIZES = [253926, 75532134, 37626, 5458, 787, 29665280];   // their sizes in bytes, at that version (checked as for the version)
+const MB = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+
+// Whether every file of the compiler is kept on this device. Read from the cache, not from a note of having kept it.
+export async function compilerKept() {
+  if (!('caches' in self)) return false;
+  try {
+    const cache = await caches.open(CLANG_CACHE);
+    for (const f of CLANG_FILES) if (!(await cache.match('/vendor/clang/' + f))) return false;
+    return true;
+  } catch { return false; }
+}
+// What the browser says of this site's storage: { usage, quota, persisted }, or null where it says nothing.
+export async function storageNow() {
+  try { const e = await navigator.storage.estimate(); return { usage: e.usage || 0, quota: e.quota || 0, persisted: await navigator.storage.persisted?.() }; } catch { return null; }
+}
+// Keep the compiler on this device: each file fetched from the hub, put in the cache, then read back from the cache
+// and counted, byte for byte, against what the hub said it sent. Only then is it kept; anything less is removed and
+// said, with what the browser reports (a quota refusal by name). `progress(done, total)` as the bytes arrive.
+export async function keepCompiler(progress) {
+  if (!('caches' in self)) throw new Error('this browser keeps nothing for the reader here (the page is not served over HTTPS, or it is a private window)');
+  const sizes = CLANG_SIZES;
+  const total = sizes.reduce((a, b) => a + b, 0), room = await storageNow();
+  if (room && room.quota && room.quota - room.usage < total * 1.05) {
+    throw Object.assign(new Error(`no room: the compiler needs ${MB(total)}, and the browser reports ${MB(Math.max(0, room.quota - room.usage))} free for the reader (${MB(room.usage)} used of ${MB(room.quota)})`), { name: 'QuotaExceededError' });
+  }
+  for (const name of await caches.keys()) if (name.startsWith('hub-clang-') && name !== CLANG_CACHE) await caches.delete(name);   // an older compiler's
+  await navigator.storage?.persist?.().catch(() => false);   // asked, so Safari's seven-day eviction spares it; the browser may say no
+  const cache = await caches.open(CLANG_CACHE);
+  let done = 0;
+  try {
+    for (let i = 0; i < CLANG_FILES.length; i++) {
+      const key = '/vendor/clang/' + CLANG_FILES[i];
+      const r = await fetch(key, { cache: 'no-store' }).catch(() => null);
+      if (!r) throw new Error('the hub is out of reach: the compiler can only be downloaded from it');
+      if (!r.ok) throw new Error(`the hub has no compiler to give (${CLANG_FILES[i]}: ${r.status}); it needs \`npm install\` in hub/ and a restart`);
+      if (Number(r.headers.get('content-length') || sizes[i]) !== sizes[i]) throw new Error(`the hub has another version of the compiler than this reader expects (${CLANG_FILES[i]}): reload the reader, then try again`);
+      const counted = new Response(r.body.pipeThrough(new TransformStream({ transform(chunk, c) { done += chunk.length; progress?.(done, total); c.enqueue(chunk); } })), { headers: r.headers });
+      await cache.put(key, counted);
+      // Read back from this device's storage, a piece at a time, and counted.
+      const back = await cache.match(key);
+      let n = 0;
+      if (back) { const reader = back.body.getReader(); for (;;) { const { done: end, value } = await reader.read(); if (end) break; n += value.length; } }
+      if (!back || n !== sizes[i]) throw new Error(`${CLANG_FILES[i]} did not read back whole from this device (${n} of ${sizes[i]} bytes)`);
+    }
+  } catch (e) {
+    await caches.delete(CLANG_CACHE).catch(() => {});
+    if (e?.name === 'QuotaExceededError') {
+      const now = await storageNow();
+      throw Object.assign(new Error(`no room left: the browser refused to keep the compiler (${MB(total)})${now ? `; it reports ${MB(now.usage)} used of ${MB(now.quota)}` : ''}`), { name: 'QuotaExceededError' });
+    }
+    throw e;
+  }
+  return total;
+}
+export const dropCompiler = () => caches.delete(CLANG_CACHE);
+
+// One compiler worker while a sandbox is open; ended with it (it holds the compiler, several hundred MB, in memory).
+let compiler = null, asked = 0;
+const waiting = new Map();
+function compile(lang, files, main, progress) {
+  if (!compiler) {
+    compiler = new Worker('/js/clang-worker.js', { type: 'module' });
+    compiler.onmessage = ({ data }) => {
+      const w = waiting.get(data.id);
+      if (!w) return;
+      if (data.progress) { w.progress?.(data.progress.done, data.progress.total); return; }
+      waiting.delete(data.id); clearTimeout(w.timer); w.resolve(data);
+    };
+    compiler.onerror = (e) => { e.preventDefault(); for (const w of waiting.values()) { clearTimeout(w.timer); w.resolve({ ok: false, failed: true, diagnostics: 'The compiler stopped: ' + (e.message || 'an error') }); } waiting.clear(); endCompiler(); };
+  }
+  const id = ++asked;
+  return new Promise((resolve) => {
+    // The first compile reads and compiles Clang itself; on a phone that is the slow part.
+    const timer = setTimeout(() => { waiting.delete(id); endCompiler(); resolve({ ok: false, failed: true, diagnostics: 'The compiler took more than two minutes and was stopped.' }); }, 120000);
+    waiting.set(id, { resolve, progress, timer });
+    compiler.postMessage({ id, lang, files, main });
+  });
+}
+const endCompiler = () => { compiler?.terminate(); compiler = null; };
+
+// Run a compiled program (the bytes of its WebAssembly) in a fresh worker, as run() does code.
+export function runWasm(wasm, stdin, log) {
+  return new Promise((resolve) => {
+    let worker;
+    try { worker = new Worker('/js/sandbox-worker.js'); }
+    catch (e) { resolve({ error: { text: 'The sandbox could not start here: ' + (e?.message || e) } }); return; }
+    const end = (answer) => { clearTimeout(timer); worker.terminate(); resolve(answer); };
+    const timer = setTimeout(() => end({ timeout: true }), TIME);
+    worker.onmessage = ({ data }) => {
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'ready') worker.postMessage({ wasm, stdin }, [wasm]);
+      else if (data.type === 'log') log?.(data);
+      else if (data.type === 'done') end(data);
+    };
+    worker.onerror = (e) => { e.preventDefault(); end({ error: { text: e.message || 'The program stopped with an error', line: null } }); };
+  });
+}
+// Clang's messages, a line each; `file:line:col: error: …` lines carry where (`at`, in the file named `main` only).
+export function diagnostics(text, main) {
+  return String(text || '').split('\n').filter((l) => l.trim()).map((l) => {
+    const m = l.match(/^([^:\s][^:]*):(\d+):(\d+): (fatal error|error|warning|note): /);
+    return { text: l, level: m ? (m[4] === 'warning' ? 'warn' : m[4] === 'note' ? 'info' : 'error') : 'info', at: m && m[1] === main ? Number(m[2]) : null };
+  });
+}
+// What is compiled with a file of a folder: the file, every header beside it, and the other sources that have no
+// main of their own. `all` is { name: text } of what is beside it.
+export function withNeighbours(main, text, all = {}) {
+  const files = { [main]: text };
+  for (const [name, body] of Object.entries(all)) {
+    if (name === main) continue;
+    if (/\.(h|hpp|hh|hxx|inc)$/i.test(name) || (/\.(c|cc|cpp|cxx)$/i.test(name) && !/\bmain\s*\(/.test(body))) files[name] = body;
+  }
+  return files;
+}
+
 let open = null;   // the one sandbox showing: { box, editor, close }
 
 // Open the sandbox over the reader. `key` names what is typed on this device (a document's path and the block's
 // place in it); `source` says where the code came from, shown at the top.
-export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sandbox', key, source = '', store }) {
+// `file` is the name a whole file goes by (its compile errors are placed by it); `files`, for a file of a folder, an
+// async function giving { name: text } of the files beside it.
+export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sandbox', key, source = '', store, file = '', files = null }) {
   open?.close();
   const { makeEditor } = await import('/js/codemirror.js');
-  const kind = EDITS[String(lang).toLowerCase()] || 'js', runs = runnable(lang);
+  const kind = EDITS[String(lang).toLowerCase()] || 'js', runs = runnable(lang), native = COMPILED.has(kind);
+  const main = file || (kind === 'cpp' ? 'main.cpp' : 'main.c');
+  if (native) tests = '';   // C and C++ take input instead of cases
   const saved = (key && store?.get('sandbox:' + key)) || null;
   const box = el('div', 'sandbox'), panel = el('div', 'sbPanel');
   box.setAttribute('role', 'dialog');
@@ -86,24 +221,26 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
   testsBox.spellcheck = false;
   testsBox.setAttribute('autocapitalize', 'off');
   testsBox.setAttribute('autocorrect', 'off');
-  testsBox.placeholder = 'One a line: call => expected   e.g.  twoSum([2, 7, 11, 15], 9) => [0, 1]';
-  testsBox.value = saved?.tests ?? tests;
+  testsBox.placeholder = native ? 'What the program reads from stdin (scanf, getchar, std::cin)' : 'One a line: call => expected   e.g.  twoSum([2, 7, 11, 15], 9) => [0, 1]';
+  if (native) testsLabel.textContent = 'Input';
+  testsBox.value = (native ? saved?.stdin : saved?.tests) ?? tests;
   testsBox.rows = Math.min(8, Math.max(2, testsBox.value.split('\n').length));
   const outLabel = el('div', 'sbLabel', 'Output'), out = el('div', 'sbOut');
   out.setAttribute('role', 'log');
   out.setAttribute('aria-live', 'polite');
-  out.append(el('div', 'sbHint', runs ? 'Press Run. console.log lines, the value the code ends with, errors and each test case show here.'
-    : `${lang.toUpperCase()} opens here to read and edit; running it is not in the sandbox yet (JavaScript is).`));
+  out.append(el('div', 'sbHint', native ? 'Press Run. It is compiled here, then run: the compiler\'s errors and warnings, what the program prints, and its exit code show here.'
+    : runs ? 'Press Run. console.log lines, the value the code ends with, errors and each test case show here.'
+    : `${lang.toUpperCase()} opens here to read and edit; running it is not in the sandbox yet (JavaScript, C and C++ are).`));
   panel.append(head, edit);
   if (runs) panel.append(testsLabel, testsBox, outLabel, out);
   else panel.append(out);
   box.append(panel);
   document.body.append(box);
 
-  const keep = () => { if (key && store) store.set('sandbox:' + key, { code: editor.text, tests: testsBox.value, ts: new Date().toISOString() }); };
+  const keep = () => { if (key && store) store.set('sandbox:' + key, { code: editor.text, [native ? 'stdin' : 'tests']: testsBox.value, ts: new Date().toISOString() }); };
   let typing = 0;
   const later = () => { clearTimeout(typing); typing = setTimeout(keep, 400); };
-  const editor = makeEditor(edit, { doc: saved?.code ?? code, lang: kind, run: () => runs && go(!!testsBox.value.trim()), change: later, hint: 'Write code here' });
+  const editor = makeEditor(edit, { doc: saved?.code ?? code, lang: kind, run: () => runs && (native ? goNative() : go(!!testsBox.value.trim())), change: later, hint: 'Write code here' });
   testsBox.oninput = later;
 
   const line = (cls, text, at) => {
@@ -156,7 +293,59 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
     busy = false;
     runBtn.disabled = plainBtn.disabled = false;
   }
-  runBtn.onclick = () => go(!!testsBox.value.trim());
+  // C and C++: compile (the compiler kept first, when asked), then run what it made.
+  const offerCompiler = async () => {
+    const room = await storageNow(), row = el('div', 'sbKeep');
+    row.append(el('p', '', 'C and C++ are compiled on this device, by Clang. It is kept here once downloaded from the hub: about 105 MB, then it works with the hub out of reach.'
+      + (room?.quota ? ` The browser reports ${MB(Math.max(0, room.quota - room.usage))} free for the reader.` : '')));
+    const get = el('button', 'sbGet', 'Download C and C++ to this device');
+    get.type = 'button';
+    const said = el('p', 'sbSaid');
+    get.onclick = async () => {
+      get.disabled = true;
+      said.textContent = 'Asking the hub…';
+      try {
+        const total = await keepCompiler((d, t) => { said.textContent = `Downloading: ${MB(d)} of ${MB(t)}`; });
+        said.textContent = `Kept on this device, and read back whole (${MB(total)}). Compiling…`;
+        goNative();
+      } catch (e) {
+        said.textContent = 'Not kept: ' + (e?.message || e);
+        said.classList.add('err');
+        get.disabled = false;
+      }
+    };
+    row.append(get, said);
+    out.replaceChildren(row);
+  };
+  async function goNative() {
+    if (busy) return;
+    keep();
+    if (!(await compilerKept())) { await offerCompiler(); return; }
+    busy = true;
+    runBtn.disabled = true;
+    out.replaceChildren();
+    const status = line('hint', 'Compiling…');
+    let beside = {};
+    try { beside = files ? await files() : {}; } catch { beside = {}; }
+    const set = withNeighbours(main, editor.text, beside);
+    const c = await compile(kind, set, main, (d, t) => { status.textContent = `Reading the compiler: ${Math.round(100 * d / t)}%`; });
+    status.remove();
+    const more = Object.keys(set).filter((n) => n !== main);
+    if (more.length) line('hint', 'With ' + more.join(', '));
+    for (const d of diagnostics(c.diagnostics, main)) line('log ' + d.level, d.text, d.at);
+    if (c.ok) {
+      line('hint', `Compiled in ${c.ms} ms. Running…`);
+      const started = performance.now();
+      const answer = await runWasm(c.wasm, testsBox.value, (l) => line('log ' + l.level, l.text));
+      if (answer.timeout) line('error', `Stopped after ${TIME / 1000} seconds: the program was still running (an endless loop, or waiting for input that is not there).`);
+      if (answer.error) line('error', answer.error.text);
+      if (answer.exit != null) line(answer.exit === 0 ? 'value' : 'error', `exited with code ${answer.exit}`);
+      out.append(el('div', 'sbTook', `${Math.round(performance.now() - started)} ms`));
+    } else if (!c.diagnostics) line('error', 'The compiler failed and said nothing.');
+    busy = false;
+    runBtn.disabled = false;
+  }
+  runBtn.onclick = () => (native ? goNative() : go(!!testsBox.value.trim()));
   plainBtn.onclick = () => go(false);
   reset.onclick = () => { editor.text = code; testsBox.value = tests; if (key && store) store.set('sandbox:' + key, null); out.replaceChildren(); };
   const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
@@ -165,6 +354,7 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
     keep();
     document.removeEventListener('keydown', onKey, true);
     editor.destroy();
+    endCompiler();
     box.remove();
     open = null;
   }

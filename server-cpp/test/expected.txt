@@ -238,13 +238,27 @@ Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'
 200
 Content-Type: text/javascript; charset=utf-8
 Content-Security-Policy: default-src 'none'; script-src 'self'
-## the code sandbox: its editor, and its runner, which alone may eval
+## the code sandbox: its editor, its runner, which alone may eval, and its compiler for C and C++
 200
 Content-Type: text/javascript; charset=utf-8
 Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'
 200
 Content-Type: text/javascript; charset=utf-8
-Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'
+Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval' 'wasm-unsafe-eval'
+200
+Content-Type: text/javascript; charset=utf-8
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'
+## the compiler for C and C++, by its names only
+200
+Content-Type: text/javascript; charset=utf-8
+200
+Content-Type: application/wasm
+200
+Content-Type: application/x-tar
+404
+Content-Type: application/json; charset=utf-8
+404
+Content-Type: application/json; charset=utf-8
 ## vendor document engine: its manifest
 200
 Content-Type: application/json; charset=utf-8

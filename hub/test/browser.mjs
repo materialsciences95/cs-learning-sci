@@ -47,7 +47,7 @@ function prepare() {
   writeFileSync(join(ws, 'attack.html'), '<html><body><h1>Page</h1><script>parent.__ran = 3</script></body></html>\n');
   writeFileSync(join(ws, 'fonts.pdf'), pdfNeedingData());
   // Code for the sandbox: a lesson with a block of JavaScript and its test cases, and a source file of its own.
-  writeFileSync(join(ws, 'sandbox.md'), '# Sandbox lesson\n\nSquare a number.\n\n```js\nconst sq = (x) => x * x;\nconsole.log(sq(4));\n```\n\n```tests\nsq(3) => 9\nsq(2) => 5\n```\n\nAnd a block in C, which does not run here.\n\n```c\nint main(void) { return 0; }\n```\n');
+  writeFileSync(join(ws, 'sandbox.md'), '# Sandbox lesson\n\nSquare a number.\n\n```js\nconst sq = (x) => x * x;\nconsole.log(sq(4));\n```\n\n```tests\nsq(3) => 9\nsq(2) => 5\n```\n\nA whole program in C, and a fragment of one.\n\n```c\nint main(void) { return 0; }\n```\n\n```c\nint twice(int x) { return 2 * x; }\n```\n');
   mkdirSync(join(ws, 'code'), { recursive: true });
   writeFileSync(join(ws, 'code', 'add.js'), 'const add = (a, b) => a + b;\nadd(2, 3);\n');
   writeFileSync(join(ws, 'shelf', 'find', 'pages.pdf'), pdfWithPages());
@@ -249,9 +249,9 @@ const checks = [
     await until(p, () => document.querySelector('#panes .pane.active article .sbOpen'), null, 15000);
     const shown = await p.evaluate(() => {
       const a = document.querySelector('#panes .pane.active article');
-      return { buttons: a.querySelectorAll('.sbOpen').length, label: a.querySelector('.sbOpen').dataset.label, cases: !!a.querySelector('pre.sbCases'), text: a.textContent };
+      return { buttons: a.querySelectorAll('.sbOpen').length, label: a.querySelector('.sbOpen').dataset.label, labels: [...a.querySelectorAll('.sbOpen')].map((b) => b.dataset.label), cases: !!a.querySelector('pre.sbCases'), text: a.textContent };
     });
-    check(t, shown.buttons === 1 && shown.label === '▶ Try it: 2 test cases', `a block of JavaScript gets a button naming its test cases, a block of C in a lesson none (${shown.buttons}, ${shown.label})`);
+    check(t, shown.buttons === 2 && shown.label === '▶ Try it: 2 test cases' && shown.labels[1] === '▶ Try it', `a block of JavaScript gets a button naming its test cases, a whole C program one, a fragment of C none (${shown.labels.join(' | ')})`);
     check(t, shown.cases && !/Try it/.test(shown.text), 'the cases are marked as such, and the button adds no words to the page (highlights are placed as before)');
     await p.click('#panes .pane.active article .sbOpen');
     await until(p, () => document.querySelector('.sandbox .cm-content'), null, 15000);

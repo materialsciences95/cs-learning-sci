@@ -1,8 +1,8 @@
 // The code sandbox's runner: one worker per run, ended by the page when it is done or out of time (sandbox.js), so an
 // endless loop costs a worker and never the reader. It is told once what to run and answers with what happened:
-//   in:  { code, tests: [{ expr, want, line }] }
+//   in:  { code, tests: [{ expr, want, line }] }, or { wasm, stdin } for a compiled C or C++ program (runProgram)
 //   out: { type: 'log', level, text, line }   one per console call, as they happen
-//        { type: 'done', value, error, tests: [{ ok, got, want, error, logs }] }
+//        { type: 'done', value, error, tests: [{ ok, got, want, error, logs }], exit }   (exit: a program's code)
 // Everything that crosses back is text made here (formatted by show), so the page never treats code's output as markup.
 //
 // The server sends this file with `default-src 'none'; script-src 'unsafe-eval'` (REVIEW.md, the code sandbox): eval
@@ -83,8 +83,87 @@ console.table = console.dir = console.log;
 
 const settle = async (v) => (v && typeof v.then === 'function' ? await v : v);
 
+// A C or C++ program, compiled to WebAssembly by clang-worker.js, run here under a small WASI of its own: what it
+// writes to stdout and stderr comes back line by line as console lines (stderr as errors), stdin is the text given,
+// and the exit code is its value. It sees no files, no clock but the time, and no network: every other call answers
+// "not supported" (ENOSYS). A trap (an assert that failed, a bad pointer caught by WebAssembly's bounds) is its error.
+function runProgram(bytes, input = '') {
+  const module = new WebAssembly.Module(bytes);
+  let memory = null, exitCode = 0;
+  const view = () => new DataView(memory.buffer), mem = () => new Uint8Array(memory.buffer);
+  const enc = new TextEncoder(), dec = [new TextDecoder(), new TextDecoder()], partial = ['', ''];
+  const stdin = enc.encode(input);
+  let readAt = 0;
+  const emit = (fd, text, flush) => {
+    const k = fd === 2 ? 1 : 0, lines = (partial[k] + text).split('\n');
+    partial[k] = flush ? '' : lines.pop();
+    for (const l of lines) console[k ? 'error' : 'log'](l);
+  };
+  class Exit { constructor(code) { this.code = code; } }
+  const args = ['program'], argBytes = args.map((a) => enc.encode(a + '\0'));
+  const wasi = {
+    args_sizes_get: (argc, size) => { view().setUint32(argc, args.length, true); view().setUint32(size, argBytes.reduce((n, b) => n + b.length, 0), true); return 0; },
+    args_get: (argv, buf) => { for (const b of argBytes) { view().setUint32(argv, buf, true); argv += 4; mem().set(b, buf); buf += b.length; } return 0; },
+    environ_sizes_get: (count, size) => { view().setUint32(count, 0, true); view().setUint32(size, 0, true); return 0; },
+    environ_get: () => 0,
+    fd_write: (fd, iovs, n, written) => {
+      if (fd !== 1 && fd !== 2) return 8;   // EBADF
+      let total = 0;
+      for (let i = 0; i < n; i++) {
+        const ptr = view().getUint32(iovs + i * 8, true), len = view().getUint32(iovs + i * 8 + 4, true);
+        emit(fd, dec[fd - 1].decode(mem().subarray(ptr, ptr + len), { stream: true }));
+        total += len;
+      }
+      view().setUint32(written, total, true);
+      return 0;
+    },
+    fd_read: (fd, iovs, n, read) => {
+      if (fd !== 0) return 8;
+      let total = 0;
+      for (let i = 0; i < n && readAt < stdin.length; i++) {
+        const ptr = view().getUint32(iovs + i * 8, true), len = view().getUint32(iovs + i * 8 + 4, true);
+        const part = stdin.subarray(readAt, readAt + len);
+        mem().set(part, ptr); readAt += part.length; total += part.length;
+      }
+      view().setUint32(read, total, true);
+      return 0;
+    },
+    fd_fdstat_get: (fd, stat) => {
+      if (fd > 2) return 8;
+      const v = view();
+      v.setUint8(stat, 2); v.setUint16(stat + 2, 0, true);   // a character device, no flags
+      v.setBigUint64(stat + 8, 0xffffffffn, true); v.setBigUint64(stat + 16, 0xffffffffn, true);
+      return 0;
+    },
+    fd_prestat_get: () => 8, fd_close: () => 0, fd_seek: () => 70,   // ESPIPE
+    clock_time_get: (id, precision, out) => { view().setBigUint64(out, BigInt(Math.round((id === 0 ? Date.now() : performance.now()) * 1e6)), true); return 0; },
+    clock_res_get: (id, out) => { view().setBigUint64(out, 1000n, true); return 0; },
+    random_get: (ptr, len) => { crypto.getRandomValues(mem().subarray(ptr, ptr + len)); return 0; },
+    sched_yield: () => 0,
+    proc_exit: (code) => { throw new Exit(code); },
+  };
+  const imports = {};
+  for (const { module: from, name, kind } of WebAssembly.Module.imports(module)) {
+    if (kind !== 'function') continue;
+    (imports[from] ||= {})[name] = (from === 'wasi_snapshot_preview1' && wasi[name]) || (() => 52);   // ENOSYS
+  }
+  const instance = new WebAssembly.Instance(module, imports);
+  memory = instance.exports.memory;
+  try { instance.exports._start(); }
+  catch (e) { if (e instanceof Exit) exitCode = e.code; else { emit(1, '', true); emit(2, '', true); throw e; } }
+  emit(1, '', true); emit(2, '', true);
+  return exitCode;
+}
+
 self.onmessage = async ({ data }) => {
   self.onmessage = null;   // one run per worker
+  if (data.wasm) {
+    const done = { type: 'done', value: null, error: null, tests: [], exit: null };
+    try { done.exit = runProgram(data.wasm, data.stdin || ''); }
+    catch (e) { done.error = { text: clip(e instanceof WebAssembly.RuntimeError ? `The program stopped: ${e.message}` : `${e?.name || 'Error'}: ${e?.message || e}`), line: null }; }
+    post(done);
+    return;
+  }
   const { code, tests = [] } = data;
   const done = { type: 'done', value: null, error: null, tests: [] };
   try {

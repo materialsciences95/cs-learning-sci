@@ -5194,8 +5194,9 @@ function colourCode(root) {
 
 // The code sandbox (js/sandbox.js): under each block of JavaScript, a button that opens it in an editor, runs it on this
 // device and shows what it printed and returned; a ```tests block straight after it is its cases (shown as they are,
-// marked as cases). A whole source file is one block, so a .js file runs too, and a C, C++ or Python file opens there
-// to edit a copy (on this device only: the file itself, an added folder's above all, is never written). The buttons
+// marked as cases). A block of C or C++ with a main of its own runs too (compiled on the device, once the compiler is
+// kept). A whole source file is one block: a .js, .c or .cpp file runs, compiled with the files beside it, and a
+// Python file opens to edit a copy (on this device only: the file itself, an added folder's above all, is never written). The buttons
 // carry no text of their own (their label is the style sheet's), so a highlight's words and the document's blocks
 // are what they were without them.
 let sandboxLib = null;
@@ -5205,22 +5206,33 @@ async function sandboxButtons(article, path) {
   if (!blocks.length) return;
   const whole = !/\.md$/i.test(path);
   const langOf = (code) => (code.className.match(/language-([\w+#-]+)/) || [])[1] || '';
-  const quick = /^(js|javascript|mjs|cjs)$/i, edits = /^(js|javascript|mjs|cjs|c|cpp|python)$/i;
-  if (!blocks.some((c) => quick.test(langOf(c)) || (whole && edits.test(langOf(c))))) return;
+  const quick = /^(js|javascript|mjs|cjs)$/i, native = /^(c|cpp|c\+\+|cc)$/i, edits = /^(js|javascript|mjs|cjs|c|cpp|python)$/i;
+  // In a lesson, a block of C or C++ is offered only when it is a whole program (it has a main): most are fragments.
+  const offered = (c) => quick.test(langOf(c)) || (native.test(langOf(c)) && (whole || /\bmain\s*\(/.test(c.textContent))) || (whole && edits.test(langOf(c)));
+  if (!blocks.some(offered)) return;
   let sb;
   try { sb = await sandboxMod(); } catch { return; }   // not on this device (an old copy of the reader, kept before the sandbox)
   blocks.forEach((code, i) => {
-    const lang = langOf(code), pre = code.parentElement;
+    const pre = code.parentElement, lang = whole && /\.(h|hh|hpp|hxx|inc)$/i.test(path) ? 'h' : langOf(code);   // a header opens to edit, not to run
     if (lang === 'tests') { pre.classList.add('sbCases'); return; }
-    if (!sb.runnable(lang) && !(whole && sb.editable(lang))) return;
+    if (!offered(code)) return;
     const next = blocks[i + 1], tests = next && langOf(next) === 'tests' && pre.nextElementSibling === next.parentElement ? next.textContent.replace(/\n$/, '') : '';
     const bar = el('div', 'sbBar'), go = el('button', 'sbOpen');
     go.type = 'button';
     go.dataset.label = sb.runnable(lang) ? (tests ? '▶ Try it: ' + sb.parseTests(tests).length + ' test cases' : '▶ Try it') : '✎ Open in sandbox';
     go.setAttribute('aria-label', go.dataset.label.replace(/^\W+/, ''));
     go.title = sb.runnable(lang) ? 'Open this code in the sandbox, to edit and run it here' : 'Open a copy of this file in the sandbox, to edit (running ' + lang + ' is not there yet)';
+    // The files beside a file of a folder, for C and C++: its headers, and the sources it is built with (sandbox.js).
+    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+    const beside = async () => {
+      const near = docs.filter((d) => d.path !== path && d.path.startsWith(dir) && !d.path.slice(dir.length).includes('/') && /\.(c|h|cc|cpp|cxx|hh|hpp|hxx|inc)$/i.test(d.path)).slice(0, 40);
+      const out = {};
+      for (const d of near) { const t = await docText(d.path).catch(() => null); if (t != null) out[d.path.slice(dir.length)] = t; }
+      return out;
+    };
     go.onclick = () => sb.openSandbox({
       code: code.textContent.replace(/\n$/, ''), lang, tests, store, key: path + '#' + i,
+      file: whole ? path.split('/').pop() : '', files: whole && sb.compiled(lang) ? beside : null,
       title: whole ? path.split('/').pop() : (docOf(path)?.title || path.split('/').pop()), source: whole ? path : path + ', block ' + (i + 1),
     }).catch(showProblem);
     bar.append(go);
