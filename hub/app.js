@@ -4038,7 +4038,7 @@ function drawNow() {
     for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + c.items.length)); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
     seekNow.append(el('div', 'sub', 'Collections'), bar);
   }
-  drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(el('div', 'sub', 'Tags'), box); return box; }, drawNow);
+  drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(box); return box; }, drawNow);
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
 }
 // Using the search while its settings are showing (pressing into its box, typing in it) switches back to what is found.
@@ -10037,8 +10037,24 @@ function collInside(pane, body, id, seen, top) {
 document.addEventListener('pointerdown', (e) => { if (!tagAsk.hidden && !tagAsk.contains(e.target) && e.target !== tagBtn) closeTagAsk(); }, true);
 // The groups, at the top of the file list.
 // `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
-function drawGroups(section, redraw = renderTree) {
-  const every = tagsShown();
+function drawGroups(section, redraw = renderTree, subset = null) {
+  const every = subset || tagsShown();
+  if (subset === null) {
+    // Only tags supplied exclusively by Focus Aid clips are tucked away. Shared and user-created tags stay general.
+    const fromClips = (t) => !t.group && t.files.length > 0 && t.files.every((p) =>
+      p.split('/').some((part) => /^focus[ -]aid[ -]clips$/i.test(part)));
+    const clips = every.filter(fromClips), general = every.filter((t) => !fromClips(t));
+    for (const [key, label, list] of [['tags', 'Tags', general], ['clips', 'Focus Aid clips tags', clips]]) {
+      if (!list.length) continue;
+      const host = section(' group'), fold = el('details', 'nav-tags');
+      fold.open = !!state.navTagsOpen?.[key];
+      fold.append(el('summary', '', label + ' (' + list.length + ')'));
+      fold.ontoggle = () => { state.navTagsOpen = { ...state.navTagsOpen, [key]: fold.open }; save(); };
+      host.append(fold);
+      drawGroups(() => { const body = el('div', 'tag-section'); fold.append(body); return body; }, redraw, list);
+    }
+    return;
+  }
   if (!every.length) return;
   // Every group is a small mark, #name and how many are in it, one after another on as many lines as they need.
   // What is in a group is listed only once its mark is pressed, under the marks; pressing it again, or another, puts the list away.

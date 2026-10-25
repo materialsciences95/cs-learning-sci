@@ -1,5 +1,11 @@
 # Hub — to do
 
+## Tag overflow (24 October 2026)
+
+- [x] Automatically separate tags supplied only by Focus Aid clips into their own navigation fold; general and clip tags start collapsed and remember expansion. Bound all tag chip clouds with vertical scrolling.
+- [x] Verified on Windows: isolated server build, 293 contract requests, 129 anchor and 56 engine-file checks; browser checks for file tags and front page; scratch browser check for automatic separation, collapsed defaults and scrolling 101 chips. Symbolic-link and served-folder checks skip on Windows.
+
+
 ## Front page pictures, the boxes as masonry, the Tags box; tag thumbnails (25 October 2026; `REVIEW.md`, 82)
 
 - [x] Tag thumbnails (asked): `targetThumb` before every line under a tag (file list, search, the front page's Tags box, a tag's page; file-given tags too): a picture itself, a video's first frame, a PDF's first page or a book's cover, a folder's picture from inside, else the sign of its kind; fetched in sight, one at a time (`coverSeen`)

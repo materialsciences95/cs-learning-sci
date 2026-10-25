@@ -1,5 +1,8 @@
 # Architecture, security and design review
 
+**24 October 2026, tag navigation overflow.** File-only tags confined to Focus Aid clips are separated automatically; shared and manually managed tags remain general. Both navigation sections start folded and remember expansion. Chip clouds scroll within a bounded height. No server, access or stored tag changes.
+
+
 **25 October 2026, tags from a file's front matter: what is served changed.** `/api/docs` gives a markdown file's front matter tags as `tags` on its entry (`API.md`, "Listing"). They are read from the start of the file in the pass that already read its title (the first 64 KB, a line held to 4 KB), bounded (32 to a file, 60 bytes each, no control characters), and kept with the title in the list's cache, so no new reading or holding grows with the number of files (`make memory` as before). Nothing is written from them: `hub.json` is untouched, and the reader treats them as the file's (nothing to take out, no "rename…" or "delete tag"; a tag only files give has a page of its own). Who may connect, and what a paired device may write, are unchanged. A file that has front matter is drawn without it (the page), so a highlight once made on it shows as lost.
 
 **25 October 2026, a gallery's order: what is served changed.** The page `/cards/<file>` has a labelled "Order" menu in place of three buttons, and takes `?order=` (one of five fixed words, anything else ignored; nothing of it is written into the page but which of its own options is chosen). Its one script, still the server's under a nonce, moves the cards as before and tells the reader the choice by `postMessage({ cardsOrder })`; the reader accepts only the seven known words. Who may connect does not change.

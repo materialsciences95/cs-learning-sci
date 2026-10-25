@@ -1054,13 +1054,17 @@
   #tree .sect.group { border-top: 0; margin-top: 2px; padding-top: 0; }
   /* a tag's mark: #name and how many are under it; in the list they run on, wrapping, and one that is pressed lists what is in it under them */
   .tags { display: flex; flex-wrap: wrap; gap: 4px 5px; }
+  /* Every chip cloud stays bounded, including search, pickers and the front page. */
+  .tags, .chips { max-height: min(12rem, 35vh); overflow-y: auto; min-width: 0; overscroll-behavior-y: contain; }
+  .nav-tags { min-width: 0; }
+  .nav-tags > summary { cursor: pointer; padding: 5px 0; font: 13px/1.5 var(--head); }
   .tags[hidden] { display: none; }
   .tag { flex: none; max-width: 100%; padding: 1px 8px; border: 1px solid var(--rule); border-radius: 11px; background: none; color: var(--accent); font: 12px/1.5 var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tag small { color: var(--muted); font-size: 11px; }
   .tag[aria-expanded="true"], .tag[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
   .tag[aria-expanded="true"] small, .tag[aria-pressed="true"] small { color: inherit; }
   #tree .sect.group .tags { padding: 4px 0 2px; }
-  #tree .sect.group > .kids { padding: 2px 0 0 4px; }
+  #tree .sect.group .tag-section > .kids { padding: 2px 0 0 4px; }
   #pickBar .tags { flex: 1 1 100%; margin-top: 3px; }
   #tree .sect.group .file button { visibility: visible; font-size: 13px; }
   /* a line under a tag (tagLineButtons): kept here or not (○ ●), → open on the right; taken out on the tag's page */
