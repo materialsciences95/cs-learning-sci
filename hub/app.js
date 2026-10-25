@@ -2661,6 +2661,7 @@ function applyLocks() {
   if (!gateOf(frontOf(INBOX))) docMap.set(INBOX + '/', { path: INBOX + '/', title: 'Inbox', gallery: 'inbox', side: false, front: false });
   // Each collection's page (see collectionBody).
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
+  registerTags();
   collMembers = new Map();
   alikeIdx = null;
 }
@@ -7079,12 +7080,13 @@ function folderBody(article, pane, folder, first) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'inbox' ? 'Inbox' : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : lineName(folder)));
   scroller.append(article);
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
   // The folder's own page is whatever the folder is (see folderBody); its music page lists every sound file in it.
   if (kind === 'collection') collectionBody(article, pane, collIdOf(path));
+  else if (kind === 'tag') tagBody(article, pane, tagOfPath(path));
   else if (kind === 'inbox') inboxBody(article, pane, folder);
   else if (path.endsWith('/')) folderBody(article, pane, folder, ['one', 'set', 'folder'].includes(kind) ? null : kind);
   else {
@@ -7097,11 +7099,12 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection') addCollectionCrumbs(article, pane, collIdOf(path)); else addCrumbs(article, pane, folder, path);
-  // A collection's page has what is done to it under it, as a folder's has.
+  if (kind === 'collection' || kind === 'tag') addCollectionCrumbs(article, pane, kind === 'tag' ? null : collIdOf(path)); else addCrumbs(article, pane, folder, path);
+  // A collection's page has what is done to it under it, as a folder's has; so has a tag's.
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); article.append(acts); }
+  if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); article.append(acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
-  if (folder && kind !== 'inbox' && kind !== 'collection') {
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag') {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
@@ -7111,7 +7114,7 @@ function showGallery(pane, path) {
     article.append(acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox' && kind !== 'collection') { addLockTop(article, folder); addKeepTop(article, folder); }
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
@@ -7276,7 +7279,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.sect.group .file[data-target], .latest.favs .tick[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
+const ITEM_TARGETS = '.sect.group .file[data-target], .latest.favs .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -7332,7 +7335,7 @@ function itemActions(it) {
       else if (net.online) put('Keep on this device', () => keepCopy(it.path));
     }
     put('Put in a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
-    put('Tag…', () => startPick([{ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }]));
+    put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
     else put('Put away on this device', () => putAside([it.path]));
@@ -7345,7 +7348,7 @@ function itemActions(it) {
       else if (net.online && !keeping) put(h.here ? 'Keep the rest on this device' : 'Keep all of it on this device', () => keepFolder(it.path));
     }
     put('Put in a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
-    put('Tag…', () => startPick([{ label: lineName(it.path), target: target(it.path) + '/' }]));
+    put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
     if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
     else put('Put away on this device', () => putAside([it.path + '/']));
   } else if (it.kind === 'collection') {
@@ -7354,14 +7357,14 @@ function itemActions(it) {
     put('Open', () => openDoc(collPath(it.id)));
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
-    put('Tag…', () => startPick([{ label: refLabel(c.name), target: 'collection:' + it.id }]));
+    put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
     put('Rename…', () => showGate(`Rename “${c.name}”`, (card) => { const [w, name] = field('Its name'), go = el('button', 'main', 'Rename'); name.value = c.name; go.onclick = () => { renameCollection(it.id, name.value); closeGate(); }; onEnter(name, () => go.click()); card.append(w, go); }, true));
     put('Delete collection (nothing in it is removed)', () => { const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(it.id); if (activeDoc() === collPath(it.id) && up && docOf(up)) openDoc(up); }, true);
   } else if (it.kind === 'note') {
     const n = notes.find((x) => x.id === it.id);
     if (!n) return out;
     put('Go to it', () => showNote(it.id));
-    put('Tag…', () => startPick([{ label: refLabel(n.text || n.quote) || 'note', target: `${target(n.doc)}#note:${n.id}` }]));
+    put('Tag…', () => askTag({ label: refLabel(n.text || n.quote) || 'note', target: `${target(n.doc)}#note:${n.id}` }));
     put('Put in a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => openDoc(collPath(c.id))));
   }
   return out;
@@ -7370,12 +7373,13 @@ function itemActions(it) {
 // out from under it.
 function showItemMenu(it, x, y) {
   const acts = itemActions(it), tag = it.el?.dataset.tag, target = it.el?.dataset.target;
-  if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }]);
+  if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
 }
 // The menu itself, for any list of [label, what it does, (asks again first)].
 function showMenu(acts, x, y) {
   if (!acts.length) return;
+  menuAt = { x, y };
   itemMenu.replaceChildren(...acts.map(([label, go, ask]) => {
     const b = el('button', '', label);
     b.type = 'button';
@@ -8583,7 +8587,7 @@ for (const [kind, text] of [['note', 'annotation / highlight'], ['doc', 'documen
   refMenu.append(b);
 }
 $('composer').append(refMenu);
-const REF_TARGETS = '.sect.group .file[data-target], #found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
+const REF_TARGETS = '.sect.group .file[data-target], .tagList .item[data-target], #found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
 const REF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
 const refWatch = new MutationObserver(() => paintRefs());   // lists are redrawn while the buttons are showing
 // What an item on the page is, as a label and a target to open: a file, a heading, a note or highlight.
@@ -8682,7 +8686,7 @@ let groups = [];
 const pick = { on: false, items: [], into: null };   // `into`: the collection the picked go in, instead of under a tag
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
-const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); };
+const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); };
 // The tags (called groups in this code and in this device's store; "tags" in the reader and on the hub since 24 October
 // 2026, "groups" in hub.json before: the server reads either and writes the new name) are the workspace's, kept on the
 // hub so every device has the same ones; this device keeps a copy, for when the hub is out of reach. A change made then
@@ -8727,6 +8731,8 @@ function groupsChanged() {
   groups = theirs;
   store.set('groups:' + config.root, groups);
   tagIdx = null;
+  registerTags();
+  refreshTagPages();
   paintFav();
   renderLatest();
   renderTree();
@@ -9245,6 +9251,13 @@ function paintHints() {
   pickHints.hidden = !list.length;
   const joins = groups.find((g) => g.tag.toLowerCase() === typed);
   pickSave.textContent = joins ? 'add to it' : 'save';
+  paintCount();
+}
+// What the bar says before the name: how many are picked, and where they go (a collection, a tag there is, a new one).
+function paintCount() {
+  const n = pick.items.length, typed = tagName(pickName.value).toLowerCase(), joins = !pick.into && typed && groups.some((g) => g.tag.toLowerCase() === typed);
+  pickCount.textContent = pick.into ? (n ? `${n} picked · into “${collName(pick.into)}”` : `Press + on what goes into “${collName(pick.into)}”`)
+    : joins ? (n ? `${n} picked · under` : 'Press + on what goes under') : n ? `${n} picked · save as` : 'Press + on what belongs together · save as';
 }
 pickName.addEventListener('input', paintHints);
 // Most recently made or added to, first. (A group from before this was kept has no time: those follow, the last made first.)
@@ -9279,7 +9292,7 @@ function paintPick(b) {
 function paintPicks() {
   paintFav();
   const n = pick.items.length;
-  pickCount.textContent = pick.into ? (n ? `${n} picked · into “${collName(pick.into)}”` : `Press + on what goes into “${collName(pick.into)}”`) : n ? `${n} picked · save as` : 'Press + on what belongs together · save as';
+  paintCount();
   pickName.hidden = pickHints.hidden = pickHash.hidden = !!pick.into;
   if (pick.into) pickSave.textContent = 'add to it';
   pickInto.hidden = !!pick.into;
@@ -9340,6 +9353,15 @@ const favBtn = el('button', '', '#' + FAV);
 favBtn.id = 'favBtn';
 favBtn.type = 'button';
 $('send').before(favBtn);
+// "#…": what #fav is pressed for (the highlight being worked on, or what is open) put under a tag of any name, typed,
+// with the tags there are offered as it is typed (askTag).
+const tagBtn = el('button', '', '#\u2026');
+tagBtn.id = 'tagBtn';
+tagBtn.type = 'button';
+tagBtn.title = 'Put under a tag: type its name';
+tagBtn.setAttribute('aria-label', tagBtn.title);
+favBtn.after(tagBtn);
+tagBtn.onclick = () => { if (!tagAsk.hidden) return closeTagAsk(); askTag(favItem(), tagBtn.getBoundingClientRect()); };
 // What "#fav" is pressed for: the highlight or note being worked on, or else the document that is open.
 function favItem() {
   const n = hlNote(), path = activeDoc(), d = docOf(path);
@@ -9352,6 +9374,10 @@ function paintFav() {
   favBtn.setAttribute('aria-pressed', !pick.on && inIt);
   favBtn.title = pick.on ? 'Put what is picked in #fav' : !item ? 'Open something to put it in #fav' : inIt ? 'In #fav. Press to take it out.' : hlNote() ? 'Put this highlight in #fav' : 'Put what is open in #fav';
   favBtn.setAttribute('aria-label', favBtn.title);
+  tagBtn.hidden = pick.on;
+  tagBtn.disabled = !item;
+  tagBtn.title = !item ? 'Open something to put it under a tag' : hlNote() ? 'Put this highlight under a tag: type its name' : 'Put what is open under a tag: type its name';
+  tagBtn.setAttribute('aria-label', tagBtn.title);
   paintIdle();   // picking keeps the note box open
 }
 favBtn.onclick = () => {
@@ -9392,6 +9418,7 @@ function appendTags(article) {
       find.onclick = () => findTagged(g.tag);
       listing.append(find);
     }
+    if (g) { const page = el('button', 'qlink', `#${g.tag}'s page`), more = el('button', 'qlink', 'add…'); page.onclick = () => openDoc(tagPath(g.tag)); more.onclick = () => startPickInto(g.tag); listing.append(' ', page, ' ', more); }
   };
   for (const g of recentGroups()) {
     const c = el('button', '', '#' + g.tag);
@@ -9405,34 +9432,232 @@ function appendTags(article) {
   if (over) over.after(box); else article.prepend(box);
   draw();
 }
-// The buttons on a line of what is under a tag, wherever a tag's items are listed (the file list, the search, the
-// front page's #fav): for a file, download it and keep it on this device or remove the copy (○ ●, as in the file list);
-// for anything, open it on the right (→) and take it out from under the tag (×) (REVIEW.md 76). The rest (put in a
-// collection, put away…) is under ⋯ or a right click on the line, as on any item.
-function tagLineButtons(item, g, redraw) {
-  const out = [], path = targetKind(item.target) === 'file' ? targetPath(item.target) : '', d = path ? docOf(path) : null;
-  if (d && !d.gallery && !gateOf(path)) {
-    if (!isPending(path)) out.push(dlLink(path));
-    const st = keepMark(path, redraw);
-    if (st) out.push(st);
-  }
+// The buttons on a line of what is under a tag, in the file list, the search and the front page's #fav: for a file,
+// kept on this device or not (○ ●, as in the file list: pressed, it keeps a copy or removes it); for anything, → (open
+// on the right). Nothing there takes it out from under the tag, which is too easily pressed by mistake: that is on the
+// tag's own page, asked twice (tagBody), and last in the item's menu, asked twice too (REVIEW.md 76, 77).
+function tagLineButtons(item, redraw) {
+  const out = [], path = fileTarget(item.target);
+  if (path) { const st = keepMark(path, redraw); if (st) out.push(st); }
   out.push(rightBtn(() => openRef(item.target, true)));
-  const x = el('button', 'untag', '\u00d7');
-  x.type = 'button';
-  x.title = `Take out from under #${g.tag}`;
-  x.setAttribute('aria-label', x.title);
-  x.onclick = (e) => { e.stopPropagation(); untag(g.tag, item.target); redraw(); };
-  out.push(x);
   return out;
 }
-// Take what a target names out from under a tag (the tag goes when nothing is left under it).
-function untag(tag, target) {
+// The path of the file a target names, if it names a whole file there is ('' for anything else, or a file in a locked folder).
+function fileTarget(target) {
+  const path = targetKind(target) === 'file' ? targetPath(target) : '', d = path ? docOf(path) : null;
+  return d && !d.gallery && !gateOf(path) ? path : '';
+}
+// Take what a target names out from under a tag. The tag itself stays, empty, when it is done from the tag's own page
+// (`keep`); anywhere else a tag left with nothing under it goes.
+function untag(tag, target, keep = false) {
   const g = groups.find((x) => x.tag === tag);
   if (!g) return;
   g.items = g.items.filter((x) => x.target !== target);
-  if (!g.items.length) groups = groups.filter((x) => x !== g);
+  if (!g.items.length && !keep) groups = groups.filter((x) => x !== g);
   saveGroups();
 }
+// Put items under a tag, made if there is none of that name. Each once.
+function addToTag(tag, items) {
+  const g = groups.find((x) => x.tag === tag);
+  if (g) { for (const it of items) if (!g.items.some((x) => x.target === it.target)) g.items.push(it); g.ts = Date.now(); }
+  else groups.push({ tag, items: [...items], ts: Date.now() });
+  saveGroups();
+  renderTree();
+}
+// A name typed for a tag, as tags are kept: no # before it, a dash for each run of spaces.
+const tagName = (s) => s.replace(/^#+/, '').trim().replace(/\s+/g, '-').slice(0, 40);
+
+// ---- a tag's own page ----------------------------------------------------------------------------------------------
+// Each tag has a page (25 October 2026; REVIEW.md 77), at a made-up path as a collection's is: what is under it, one
+// line each, latest first, with download, kept here or not, open on the right, and "remove…" (asked twice; the tag
+// stays, even empty); under them "add things…" (picking, straight into this tag), "rename…" and "delete tag".
+const tagPath = (tag) => 'tag:' + encodeURIComponent(tag) + '/';
+const isTagPath = (p) => typeof p === 'string' && p.startsWith('tag:') && p.endsWith('/');
+const tagOfPath = (p) => { try { return decodeURIComponent(p.slice(4, -1)); } catch { return ''; } };
+function registerTags() {
+  for (const k of [...docMap.keys()]) if (isTagPath(k)) docMap.delete(k);
+  for (const g of groups) docMap.set(tagPath(g.tag), { path: tagPath(g.tag), title: '#' + g.tag, gallery: 'tag', side: false, front: false });
+}
+// A tag's page that is open is drawn again when the tags change; one whose tag is gone goes back to the front page.
+function refreshTagPages() {
+  for (let i = 0; i < views.length; i++) {
+    const p = state.panes[i]?.active;
+    if (!isTagPath(p)) continue;
+    if (docOf(p)) showDoc(i, null, true);
+    else if (config.front && docOf(config.front)) openDoc(config.front, { pane: i });
+  }
+}
+function tagBody(article, pane, tag) {
+  const g = groups.find((x) => x.tag === tag);
+  if (!g) { article.append(el('p', 'say', 'This tag is gone.')); return; }
+  const shown = [...g.items].reverse().filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } });
+  article.append(el('p', 'sub', !g.items.length ? 'Nothing under it yet. “add things…” below picks what goes under it; “#” on the note box, or “Tag…” in any item’s menu, puts one thing there.'
+    : `${g.items.length} under it${shown.length < g.items.length ? ` (${g.items.length - shown.length} in locked folders, not named)` : ''}, the latest put here first.`));
+  const list = el('div', 'listing tagList');
+  for (const item of shown) {
+    const row = el('div', 'item'), kind = targetKind(item.target), path = fileTarget(item.target);
+    row.tabIndex = 0;
+    row.setAttribute('role', 'button');
+    Object.assign(row.dataset, { target: item.target, label: item.label || '', tag: g.tag });
+    const name = el('span', 'nm', shownLabel(item));
+    const parent = targetPath(item.target).split('/').slice(0, -1).join(' / ');
+    const where = kind === 'folder' ? (parent ? 'folder in ' + parent : 'folder') : kind === 'file' ? parent || 'top level' : kind === 'heading' ? 'a heading' : kind === 'note' ? 'a note' : kind;
+    row.append(name, el('small', 'where', where));
+    if (!targetThere(item.target)) row.classList.add('gone');
+    if (path && !isPending(path)) row.append(dlLink(path));
+    if (path) { const st = keepMark(path, () => showDoc(pane, null, true)); if (st) row.append(st); }
+    row.append(rightBtn(() => openRef(item.target, true)));
+    const out = el('button', 'qlink untag', 'remove…');
+    out.type = 'button';
+    out.title = `Take this out from under #${g.tag} (nothing is removed from the hub)`;
+    out.onclick = (e) => {
+      e.stopPropagation();
+      if (out.dataset.sure !== '1') { out.dataset.sure = '1'; out.textContent = `remove from #${g.tag}?`; out.classList.add('sure'); return; }
+      untag(g.tag, item.target, true);
+    };
+    row.addEventListener('pointerleave', () => { if (out.dataset.sure === '1') { out.dataset.sure = ''; out.textContent = 'remove…'; out.classList.remove('sure'); } });
+    row.append(out);
+    row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
+    list.append(row);
+  }
+  if (shown.length) article.append(list);
+  const foot = el('div', 'group-foot');
+  const carry = taggedNotes(new Set([g.tag.toLowerCase()])).length;
+  if (carry) {
+    const find = el('button', 'qlink', `${carry} ${carry === 1 ? 'highlight or note carries' : 'highlights and notes carry'} #${g.tag}`);
+    find.onclick = () => findTagged(g.tag);
+    foot.append(find);
+  }
+  const plays = g.items.map((x) => fileTarget(x.target)).filter((p) => p && (isAudio(p) || isVideo(p)));
+  if (plays.length) {
+    const play = el('button', 'qlink', 'add to the queue');
+    play.onclick = () => { queue = [...queue, ...plays.filter((p) => !queue.includes(p))]; saveQueue(); renderPlayers(); };
+    foot.append(play);
+  }
+  if (foot.children.length) article.append(foot);
+}
+// Picking, straight into a tag: what is pressed + on goes under it when "add to it" is pressed.
+function startPickInto(tag) {
+  startPick();
+  pickName.value = tag;
+  paintHints();
+  paintPicks();
+}
+function tagActs(tag, pane) {
+  const g = groups.find((x) => x.tag === tag);
+  if (!g) return [];
+  const add = el('button', '', 'add things…'), rename = el('button', '', 'rename…'), drop = el('button', '', 'delete tag');
+  add.title = `Press + on files, folders, headings, notes or collections anywhere in the reader; they go under #${tag}`;
+  add.onclick = () => startPickInto(tag);
+  rename.onclick = () => showGate(`Rename #${tag}`, (card) => {
+    const [w, name] = field('Its name'), go = el('button', 'main', 'Rename');
+    name.value = tag;
+    go.onclick = () => { renameTag(tag, name.value); closeGate(); };
+    onEnter(name, () => go.click());
+    card.append(w, go);
+  }, true);
+  drop.title = 'Take this tag away. Nothing under it is removed from the hub.';
+  drop.onclick = () => {
+    if (drop.textContent === 'delete tag') return (drop.textContent = 'really delete? (nothing under it is removed)');
+    groups = groups.filter((x) => x.tag !== tag);
+    saveGroups();
+    renderTree();
+  };
+  return [add, rename, drop];
+}
+// A new name for a tag: what is under it keeps it; a name in use already joins the two. Its page, where open, follows.
+// The highlights and notes that carry "#old" in their words keep it (they are the user's own writing).
+function renameTag(tag, typed) {
+  const name = tagName(typed), g = groups.find((x) => x.tag === tag);
+  if (!g || !name || name === tag) return;
+  const into = groups.find((x) => x !== g && x.tag.toLowerCase() === name.toLowerCase());
+  if (into) { for (const it of g.items) if (!into.items.some((x) => x.target === it.target)) into.items.push(it); into.ts = Date.now(); groups = groups.filter((x) => x !== g); }
+  else { g.tag = name; g.ts = Date.now(); }
+  const was = tagPath(tag), now = tagPath(into ? into.tag : name);
+  for (const p of state.panes) { p.tabs = p.tabs.map((t) => (t === was ? now : t)); if (p.active === was) p.active = now; }
+  if (state.groupsOpen?.includes(tag)) state.groupsOpen = [into ? into.tag : name];
+  save();
+  saveGroups();
+  views.forEach((_, i) => renderTabs(i));
+  renderTree();
+}
+
+// ---- # on a document: a tag typed, the ones there are offered as it is typed ------------------------------------
+// The "#" beside #fav on the note box, and "Tag…" in any item's menu: a box to type a tag's name in, under it the
+// tags there are (the most recently used first; once something is typed, those with it in their name, those that
+// begin with it first), and a new one of the name typed. Enter, or a press, puts the item under it; ↑ ↓ choose. What
+// it is under already is said, and is not taken out from here (that is on the tag's page).
+const tagAsk = el('div');
+tagAsk.id = 'tagAsk';
+tagAsk.hidden = true;
+tagAsk.setAttribute('role', 'dialog');
+tagAsk.setAttribute('aria-label', 'Put under a tag');
+document.body.append(tagAsk);
+let menuAt = { x: 80, y: 80 };   // where the item menu was last shown: "Tag…" opens the box there
+function closeTagAsk() { tagAsk.hidden = true; tagAsk.replaceChildren(); }
+function askTag(item, at = null) {
+  if (!item) return;
+  const input = el('input'), list = el('div', 'tagSugs'), said = el('div', 'tagSaid'), head = el('div', 'tagHead');
+  input.placeholder = 'tag name';
+  input.setAttribute('aria-label', 'Tag name');
+  input.autocomplete = 'off';
+  input.maxLength = 40;
+  head.append(el('b', '', '#'), input);
+  let sel = -1, opts = [];
+  const inTag = (g) => g.items.some((x) => x.target === item.target);
+  const draw = () => {
+    const typed = tagName(input.value), low = typed.toLowerCase();
+    const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => g.tag.toLowerCase().includes(low));
+    opts = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8)
+      .map((g) => ({ tag: g.tag, n: g.items.length, in: inTag(g) }));
+    if (typed && !opts.some((o) => o.tag.toLowerCase() === low)) opts.push({ tag: typed, n: 0, made: true });
+    if (typed && sel < 0) sel = 0;
+    sel = Math.min(sel, opts.length - 1);
+    list.replaceChildren(...opts.map((o, i) => {
+      const b = el('button', 'tagSug' + (o.in ? ' in' : ''), '#' + o.tag);
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', i === sel);
+      b.append(el('small', '', o.made ? 'new tag' : o.in ? 'under it already' : String(o.n)));
+      b.onmousedown = (e) => e.preventDefault();   // the box keeps the cursor
+      b.onclick = () => choose(o);
+      return b;
+    }));
+    const now = groups.filter(inTag);
+    said.replaceChildren(...(now.length ? ['Under ', ...now.flatMap((g, i) => { const a = el('button', 'qlink', '#' + g.tag); a.title = `#${g.tag}'s page`; a.onclick = () => { closeTagAsk(); openDoc(tagPath(g.tag)); }; return i ? [' ', a] : [a]; })] : ['Under no tag yet.']));
+  };
+  const choose = (o) => {
+    if (!o) return;
+    if (o.in) { said.textContent = `Under #${o.tag} already.`; return; }
+    addToTag(o.tag, [item]);
+    input.value = '';
+    sel = -1;
+    draw();
+    said.prepend(el('b', '', `Put under #${o.tag}. `));
+    input.focus();
+  };
+  input.oninput = () => { sel = -1; draw(); };
+  input.onkeydown = (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % Math.max(1, opts.length); draw(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (sel >= 0) choose(opts[sel]); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeTagAsk(); }
+  };
+  const x = el('button', 'x', '\u00d7');
+  x.type = 'button';
+  x.title = 'Close';
+  x.setAttribute('aria-label', x.title);
+  x.onclick = closeTagAsk;
+  head.append(x);
+  tagAsk.replaceChildren(el('div', 'tagWhat', 'Tag: ' + (item.label || targetLabel(item.target))), head, list, said);
+  tagAsk.hidden = false;
+  draw();
+  // Beside what opened it: above it when it is low on the screen (the note box), under it otherwise.
+  const r = at || { left: menuAt.x, right: menuAt.x, top: menuAt.y, bottom: menuAt.y }, w = tagAsk.offsetWidth, h = tagAsk.offsetHeight;
+  tagAsk.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+  tagAsk.style.top = (r.top > innerHeight / 2 ? Math.max(8, r.top - h - 6) : Math.min(innerHeight - h - 8, r.bottom + 6)) + 'px';
+  input.focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!tagAsk.hidden && !tagAsk.contains(e.target) && e.target !== tagBtn) closeTagAsk(); }, true);
 // The groups, at the top of the file list.
 // `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
 function drawGroups(section, redraw = renderTree) {
@@ -9464,13 +9689,20 @@ function drawGroups(section, redraw = renderTree) {
       row.dataset.target = item.target;
       row.dataset.label = item.label || '';
       row.dataset.tag = g.tag;
-      row.append(el('span', 'name', shownLabel(item)), ...tagLineButtons(item, g, redraw));
+      row.append(el('span', 'name', shownLabel(item)), ...tagLineButtons(item, redraw));
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       kids.append(row);
     }
     // What can be played goes to the queue in one press.
     const plays = g.items.map((x) => { try { return x.target.includes('#') ? '' : decodeURIComponent(x.target); } catch { return ''; } }).filter((p) => p && (isAudio(p) || isVideo(p)) && docOf(p));
     const foot = el('div', 'group-foot');
+    // Its page (where things are taken out from under it), and picking straight into it.
+    const page = el('button', 'qlink', 'its page'), more = el('button', 'qlink', 'add…');
+    page.title = `#${g.tag}'s page: what is under it, to open, download, keep or take out`;
+    page.onclick = () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(g.tag)); };
+    more.title = `Press + on what goes under #${g.tag}, then “add to it”`;
+    more.onclick = () => startPickInto(g.tag);
+    foot.append(page, more);
     // The highlights and notes that carry the tag are not listed here, among what was put in the group: the find box has them.
     const carry = taggedNotes(new Set([g.tag.toLowerCase()])).length;
     if (carry) {
@@ -10515,7 +10747,7 @@ function renderLatest() {
       row.setAttribute('role', 'button');
       Object.assign(row.dataset, { target: item.target, label: item.label || '', tag: g.tag });
       const acts = el('span', 'acts');
-      acts.append(...tagLineButtons(item, g, renderLatest));
+      acts.append(...tagLineButtons(item, renderLatest));
       row.append(el('div', 'said', shownLabel(item)), acts);
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       return row;
