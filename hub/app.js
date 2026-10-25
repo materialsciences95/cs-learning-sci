@@ -589,6 +589,8 @@ function applyLayout() {
   r.classList.toggle('no-doc', !split);
   r.classList.toggle('no-notes', !state.notesOpen);
   r.classList.toggle('notes-top', state.notesTop);
+  // The list's width (a computer: dragged at its edge, from 250 to 360 px; see sideGrip).
+  document.documentElement.style.setProperty('--side-w', Math.max(250, Math.min(360, state.sideW || 250)) + 'px');
   // One width for the column, whether or not it holds a document.
   const w = Math.max(240, Math.min(state.notesW, innerWidth * 0.6));
   r.style.setProperty('--right-w', Math.round(w) + 'px');
@@ -614,6 +616,9 @@ function dragGrip(grip, onMove) {
 dragGrip($('rightGrip'), (ev) => {
   state.notesW = Math.round(Math.max(240, Math.min(innerWidth - ev.clientX, innerWidth * 0.6)));
 });
+// The list's edge, on a computer: dragged, it is a little wider (not narrower than it was made, nor more than 360 px).
+dragGrip($('sideGrip'), (ev) => { state.sideW = Math.round(Math.max(250, Math.min(360, ev.clientX))); });
+$('sideGrip').ondblclick = () => { state.sideW = 250; applyLayout(); save(); };
 dragGrip($('hGrip'), (ev) => {
   const b = $('right').getBoundingClientRect();
   const f = state.notesTop ? (ev.clientY - b.top) / b.height : (b.bottom - ev.clientY) / b.height;
@@ -2700,7 +2705,7 @@ function applyLocks() {
 // After a lock is opened, closed, set or removed: redraw everything that could show the folder.
 async function locksChanged() {
   applyLocks();
-  if (music.path && !docOf(music.path)) { player.pause(); player.removeAttribute('src'); music.path = null; }
+  if (music.path && !docOf(music.path)) { endFade(); player.pause(); player.removeAttribute('src'); music.path = null; }
   if (bg && !docOf(bg.path)) stopVideo();
   state.panes.forEach((p, i) => {
     p.tabs = p.tabs.filter(docOf);
@@ -4816,7 +4821,8 @@ async function drawDoc(pane, hash, keepScroll) {
   // The main front page has, over its title, where you were, the latest notes and highlights and #fav: side by side,
   // two across, in the page's flow (25 October 2026; REVIEW.md 79; they were a column at the right, which pushed the
   // folders' cards down below them). Outside the article, so they are not themselves highlighted.
-  if (docOf(path)?.front) { const row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest favs')); scroller.classList.add('has-latest'); scroller.append(row); }
+  // Its pictures first (up to five, chosen from those on the hub; drawFrontPics), then the boxes.
+  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
   scroller.append(article);
   v.body.replaceChildren(scroller);
   Object.assign(v, { scroller, article, surface: article });
@@ -4837,7 +4843,7 @@ async function drawDoc(pane, hash, keepScroll) {
   colourCode(article);
   hideAnswers(article);
   labelTables(article);
-  if (docOf(path)?.front) { appendSearches(article); appendTags(article); }
+  if (docOf(path)?.front) appendSearches(article);   // the tags are a box over the title (renderLatest)
   else if (!isFront(path)) addCrumbs(article, pane, path, path, true);   // a front page has its own, after what it lists
   // Under a front page: for the workspace's own, everything in it by kind; for a folder's, what the folder is (see folderBody).
   if (isFront(path)) {
@@ -4904,7 +4910,9 @@ function colourCode(root) {
 // ---- music ---------------------------------------------------------------------------
 // One player for the whole reader, so music carries on while you read. Its
 // playlist is every sound file in the folder, grouped by where it lives.
-const player = new Audio();
+// `player` is the element of the track playing: a crossfade (crossfadeFrom) hands it to a fresh element and lets the
+// one ending fade out on its own, so it is a `let`, and its listeners are put on and taken off together (wirePlayer).
+let player = new Audio();
 player.preload = 'metadata';
 const music = { path: null, url: null };
 const tracks = () => docs.filter((d) => isAudio(d.path));
@@ -5016,6 +5024,7 @@ const PLAY_ICONS = {
   bottom: '<path d="M5 17.5h14V20H5zM12 15L5 6h14z"/>',
   keep: line('M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14'),
   kept: line('M5 12.5l4.5 4.5L19 7.5M5 20.5h14'),
+  fade: line('M3 7c7 0 11 10 18 10M3 17c7 0 11-10 18-10'),   // crossfade: one line going down as the other comes up
   shuffle: line('M3 7h3l9 10h4M3 17h3l3-3.3M12.5 10.3 15 7h4M17 4.5 19.5 7 17 9.5M17 14.5 19.5 17 17 19.5'),
   repeat: line(loop),
   repeat1: line(loop) + '<text x="12" y="14.8" text-anchor="middle" font-size="8" font-weight="700" font-family="Helvetica, Arial, sans-serif">1</text>',
@@ -5085,8 +5094,13 @@ const playable = (path) => net.online || kept.has(path);
 
 async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
-  if (music.url) URL.revokeObjectURL(music.url);
+  // A track playing gives way to this one: with crossfade on, it fades out in an element of its own as this fades in.
+  const fadeFrom = start && view.crossfade && music.path && !player.paused && !player.ended && player.currentTime > 0.2;
+  endFade();   // a fade still under way ends here: its old track stops
+  if (fadeFrom) crossfadeFrom();
+  else if (music.url) URL.revokeObjectURL(music.url);
   music.url = null;
+  fadeAsked = null;
   let src = '';
   if (kept.has(path)) { const copy = await idb.get('docs', keyOf(path)); if (copy?.blob) src = music.url = URL.createObjectURL(copy.blob); }
   if (!src) src = await srcOf(path);
@@ -5094,6 +5108,7 @@ async function playTrack(path, start = true) {
   player.src = src;
   if (start) {
     player.play().catch(() => {});
+    if (fading) fadeIn();
     // The last thing opened in each folder it is in: the folder's quick open.
     for (let f = folderOf(path); f; f = folderOf(f)) (state.last ||= {})[f] = path;
     save();
@@ -5158,9 +5173,108 @@ function ended(media) {
   if (repeat === 'one') { media.currentTime = 0; media.play().catch(() => {}); } else stepTrack(1, true);
 }
 const togglePlay = () => { if (!music.path) { const first = playList()[0]; if (first) playPath(first); } else if (player.paused) player.play().catch(() => {}); else player.pause(); };
-player.addEventListener('ended', () => ended(player));
-player.addEventListener('play', () => { const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); });
-for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'durationchange', 'emptied']) player.addEventListener(ev, tickPlayers);
+const onPlayerEnded = () => ended(player);
+const onPlayerPlay = () => { const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); };
+const onPlayerPause = () => endFade();   // paused (by its button, a video, the system) in a crossfade: the one ending stops too
+const onPlayerTime = () => fadeSoon();
+function wirePlayer(a, on) {
+  const f = on ? 'addEventListener' : 'removeEventListener';
+  a[f]('ended', onPlayerEnded);
+  a[f]('play', onPlayerPlay);
+  a[f]('pause', onPlayerPause);
+  a[f]('timeupdate', onPlayerTime);
+  for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'durationchange', 'emptied']) a[f](ev, tickPlayers);
+}
+wirePlayer(player, true);
+
+// ---- crossfade (25 October 2026, asked) -------------------------------------------------------------------------
+// With "crossfade" on (the player's own row; view.crossfade, view.fadeSecs: 1 to 12 seconds, this device), a track
+// that gives way to another while it plays fades out as the next fades in: on next and previous, on another track
+// chosen, and at the end of a track (the next begins that many seconds before it ends; not with repeat one, nor at the
+// end of the list with repeat off, nor for a track shorter than twice the fade). The one ending plays on in an element
+// of its own, unwired from the player, so nothing is cut short or loaded again; pausing, or another change meanwhile,
+// ends the fade at once. Videos are not faded.
+let fading = null, fadeAsked = null;   // { from, url, start, t0, timer }; the track the end of which began a fade
+const fadeSecs = () => Math.max(1, Math.min(12, Math.round(view.fadeSecs || 4)));
+function crossfadeFrom() {
+  const from = player;
+  wirePlayer(from, false);
+  fading = { from, url: music.url, start: from.volume, t0: 0, timer: 0 };
+  player = new Audio();
+  player.preload = 'auto';
+  player.volume = 0;
+  wirePlayer(player, true);
+}
+function fadeIn() {
+  const f = fading;
+  f.t0 = performance.now();
+  // A timer, not animation frames: music plays on with the reader in the background, where frames stop.
+  f.timer = setInterval(() => {
+    if (fading !== f) return clearInterval(f.timer);
+    const k = Math.min(1, (performance.now() - f.t0) / (fadeSecs() * 1000)), full = view.volume ?? 1;
+    player.volume = full * k;
+    f.from.volume = f.start * (1 - k);
+    if (k >= 1) endFade();
+  }, 50);
+}
+function endFade() {
+  const f = fading;
+  if (!f) return;
+  fading = null;
+  clearInterval(f.timer);
+  f.from.pause();
+  f.from.removeAttribute('src');
+  f.from.load();
+  if (f.url) URL.revokeObjectURL(f.url);
+  player.volume = view.volume ?? 1;
+}
+// Its switch, in the sidebar's small player (asked: there, not in the large one). Pressed when off, it is turned on and
+// a flyout over it holds the slider for the fade's length (1 to 12 s), gone again on a press anywhere else or Escape;
+// pressed when on, it is turned off.
+function fadeBtn() {
+  const b = iconBtn('fade', '', 'pl-fade');
+  const paint = () => { b.setAttribute('aria-pressed', !!view.crossfade); b.title = view.crossfade ? `Crossfade is on (${fadeSecs()} s): each track fades into the next, at its end and on next or previous. Press to turn it off` : 'Crossfade: fade each track into the next, at its end and on next or previous'; b.setAttribute('aria-label', b.title); };
+  paint();
+  b.onclick = (e) => {
+    e.stopPropagation();
+    view.crossfade = !view.crossfade;
+    store.set('view', view);
+    if (view.crossfade) showFadeFly(b); else { endFade(); closeFadeFly(); }
+    paint();
+  };
+  return b;
+}
+const fadeFly = el('div');
+fadeFly.id = 'fadeFly';
+fadeFly.hidden = true;
+fadeFly.setAttribute('role', 'dialog');
+fadeFly.setAttribute('aria-label', 'Length of the crossfade');
+document.body.append(fadeFly);
+function closeFadeFly() { fadeFly.hidden = true; fadeFly.replaceChildren(); }
+function showFadeFly(anchor) {
+  const secs = el('input'), said = el('span', 'said', fadeSecs() + ' s');
+  secs.type = 'range'; secs.min = 1; secs.max = 12; secs.step = 1; secs.value = fadeSecs();
+  secs.setAttribute('aria-label', 'How long the crossfade is, in seconds');
+  secs.oninput = () => { view.fadeSecs = Number(secs.value); said.textContent = secs.value + ' s'; store.set('view', view); };
+  fadeFly.replaceChildren(el('span', 'what', 'Crossfade'), secs, said);
+  fadeFly.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = fadeFly.offsetWidth, h = fadeFly.offsetHeight;
+  fadeFly.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - w - 8)) + 'px';
+  fadeFly.style.top = (r.top > h + 16 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  secs.focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!fadeFly.hidden && !fadeFly.contains(e.target) && !e.target.closest?.('.pl-fade')) closeFadeFly(); }, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !fadeFly.hidden) closeFadeFly(); });
+// Near the end of a track, with crossfade on: the next one begins now.
+function fadeSoon() {
+  if (!view.crossfade || fading || repeat === 'one' || player.paused || !music.path || !isFinite(player.duration)) return;
+  const secs = fadeSecs();
+  if (player.duration - player.currentTime > secs || player.duration < secs * 2 || fadeAsked === music.path) return;
+  const list = playList(), at = list.indexOf(music.path);
+  if (!list.length || (repeat === 'off' && at === list.length - 1)) return;
+  fadeAsked = music.path;
+  stepTrack(1, true);
+}
 if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('previoustrack', () => stepTrack(-1));
   navigator.mediaSession.setActionHandler('nexttrack', () => stepTrack(1));
@@ -5196,7 +5310,7 @@ function transport(withSeek) {
   // On a phone the device's own volume buttons do this job.
   if (!touch.matches) {
     const vol = el('input', 'pl-vol');
-    vol.type = 'range'; vol.min = 0; vol.max = 100; vol.value = Math.round(player.volume * 100);
+    vol.type = 'range'; vol.min = 0; vol.max = 100; vol.value = Math.round((view.volume ?? player.volume) * 100);   // not the player's own in a fade
     vol.title = 'Volume';
     vol.setAttribute('aria-label', 'Volume');
     vol.oninput = () => { player.volume = vol.value / 100; view.volume = player.volume; store.set('view', view); };
@@ -5308,6 +5422,7 @@ function renderPlayers() {
     // With the player already there, the next press opens it in the main pane.
     title.onclick = () => openDoc(music.path, isAudio(state.panes[1]?.active) ? { pane: 0 } : { pane: 0, side: true });
     const row = transport(false);
+    row.append(fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on
     if (canKeep(music.path)) row.append(keepBtn(music.path));   // what is playing, kept on this device
     row.append(el('span', 'pl-time', ''));
     mini.replaceChildren(title, row);
@@ -7321,7 +7436,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.favs .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -9442,9 +9557,11 @@ const favBtn = el('button', '', '#' + FAV);
 favBtn.id = 'favBtn';
 favBtn.type = 'button';
 $('send').before(favBtn);
-// "#…": what #fav is pressed for (the highlight being worked on, or what is open) put under a tag of any name, typed,
-// with the tags there are offered as it is typed (askTag).
-const tagBtn = el('button', '', '#\u2026');
+// "#": what is being worked on (the highlight, or what is open) put under a tag of any name, typed, with the tags there
+// are offered as it is typed, #fav first (askTag). The one button on the note box for tags: the "#fav" beside it was
+// taken away (25 October 2026, asked); its element stays, hidden, for what it says while picking (paintFav).
+favBtn.hidden = true;
+const tagBtn = el('button', '', '#');
 tagBtn.id = 'tagBtn';
 tagBtn.type = 'button';
 tagBtn.title = 'Put under a tag: type its name';
@@ -9485,44 +9602,32 @@ pickStop.onclick = endPick;
 pickName.addEventListener('keydown', (e) => { if (e.key === 'Enter') savePick(); if (e.key === 'Escape') endPick(); });
 // Every group on the main front page, the most recent first, under the latest searches and over the title: closed
 // until pressed, like them. Pressing a group lists what is in it, there.
-function appendTags(article) {
-  const every = tagsShown(true);
-  if (!every.length) return;
-  const box = el('details', 'tags searches'), sum = el('summary', '', 'Tags'), chips = el('div', 'chips'), listing = el('div', 'listing');
-  sum.append(el('small', '', ' · ' + every.length));
-  let open = null;
-  const draw = () => {
-    for (const c of chips.children) c.setAttribute('aria-pressed', c.dataset.tag === open);
-    const g = every.find((x) => x.tag === open);
-    const line = (label, go) => {
-      const row = el('div', 'item');
-      row.tabIndex = 0;
-      row.setAttribute('role', 'button');
-      row.append(el('span', '', label));
-      row.onclick = go;
-      return row;
-    };
-    listing.replaceChildren(...(g ? g.items : []).map((item) => line(shownLabel(item), (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey))),
-      ...(g ? g.files : []).map((p) => line(titleOf(docOf(p)), (e) => openRef(p, e.metaKey || e.ctrlKey || e.altKey))));
-    const carry = g ? taggedNotes(new Set([g.tag.toLowerCase()])).length : 0;
-    if (carry) {
-      const find = el('button', 'qlink', `${carry} ${carry === 1 ? 'highlight or note carries' : 'highlights and notes carry'} #${g.tag}`);
-      find.onclick = () => findTagged(g.tag);
-      listing.append(find);
-    }
-    if (g) { const page = el('button', 'qlink', `#${g.tag}'s page`), more = el('button', 'qlink', 'add…'); page.onclick = () => openDoc(tagPath(g.tag)); more.onclick = () => startPickInto(g.tag); listing.append(' ', page, ' ', more); }
-  };
-  for (const g of every) {
-    const c = el('button', '', '#' + g.tag);
-    c.dataset.tag = g.tag;
-    c.append(el('small', '', ' \u00b7 ' + tagCount(g)));
-    c.onclick = () => { open = open === g.tag ? null : g.tag; draw(); };
-    chips.append(c);
+// A small picture for what a target names, before its name on a line under a tag (the file list, the search, the front
+// page's #fav and Tags, a tag's page; 25 October 2026, asked): a picture itself, a video's first frame, a PDF's first
+// page or a book's cover, a folder's picture from inside; anything else (a document, a note, a collection, a tag) the
+// sign of its kind. Fetched when the line comes into sight, one at a time (coverSeen), as the file list's covers are;
+// nothing of a locked folder.
+function targetThumb(target) {
+  const box = el('span', 'tthumb'), kind = targetKind(target), path = targetPath(target);
+  const sign = (k) => { box.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[k]}</svg>`; };
+  const later = (find) => { box.fill = async () => { const got = await find(); if (!got || !box.isConnected) return; if (typeof got === 'string') { const i = el('img'); i.alt = ''; i.onerror = () => i.remove(); i.src = got; box.replaceChildren(i); } else box.replaceChildren(got); }; coverSeen.observe(box); };
+  if (kind === 'tag') { box.textContent = '#'; box.classList.add('hash'); return box; }
+  if (kind === 'collection') { sign('coll'); return box; }
+  if (kind === 'note') { sign('notes'); return box; }
+  const book = /\.epub$/i.test(path) && !docOf(path) && tally.has(path);
+  if (kind === 'folder' || book) {
+    sign(book ? 'docs' : 'mixed');
+    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? () => coverUrl(path) : () => folderThumb(path));
+    return box;
   }
-  box.append(sum, chips, listing);
-  const over = article.querySelector('details.searches');
-  if (over) over.after(box); else article.prepend(box);
-  draw();
+  const d = docOf(path);
+  if (!d || gateOf(path)) { sign('docs'); return box; }
+  if (isImage(path)) { sign('pics'); later(() => pictureSrc(path)); }
+  else if (isVideo(path) && playable(path)) box.replaceChildren(videoThumb(path));
+  else if (isPdf(path)) { sign('docs'); later(() => coverUrl(path)); }
+  else if (isAudio(path)) sign('audio');
+  else sign(/\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
+  return box;
 }
 // The buttons on a line of what is under a tag, in the file list, the search and the front page's #fav: for a file,
 // kept on this device or not (○ ●, as in the file list: pressed, it keeps a copy or removes it); for anything, → (open
@@ -9596,7 +9701,7 @@ function tagBody(article, pane, tag) {
     const name = el('span', 'nm', shownLabel(item));
     const parent = targetPath(item.target).split('/').slice(0, -1).join(' / ');
     const where = kind === 'folder' ? (parent ? 'folder in ' + parent : 'folder') : kind === 'file' ? parent || 'top level' : kind === 'heading' ? 'a heading' : kind === 'note' ? 'a note' : kind;
-    row.append(name, el('small', 'where', where));
+    row.append(targetThumb(item.target), name, el('small', 'where', where));
     if (!targetThere(item.target)) row.classList.add('gone');
     if (path && !isPending(path)) row.append(dlLink(path));
     if (path) { const st = keepMark(path, () => showDoc(pane, null, true)); if (st) row.append(st); }
@@ -9621,7 +9726,7 @@ function tagBody(article, pane, tag) {
     row.setAttribute('role', 'button');
     Object.assign(row.dataset, { target, label: '' });
     const parent = p.split('/').slice(0, -1).join(' / ');
-    row.append(el('span', 'nm', titleOf(docOf(p))), el('small', 'where', (parent || 'top level') + ' · tagged in the file'));
+    row.append(targetThumb(target), el('span', 'nm', titleOf(docOf(p))), el('small', 'where', (parent || 'top level') + ' · tagged in the file'));
     if (!isPending(p)) row.append(dlLink(p));
     const st = keepMark(p, () => showDoc(pane, null, true));
     if (st) row.append(st);
@@ -9772,7 +9877,7 @@ function askTag(item, at = null) {
     what: 'Tag: ' + (item.label || targetLabel(item.target)), label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
       const typed = tagName(raw), low = typed.toLowerCase();
-      const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => g.tag.toLowerCase().includes(low));
+      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => g.tag.toLowerCase().includes(low));   // #fav first, always offered
       const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8)
         .map((g) => ({ tag: g.tag, text: '#' + g.tag, small: inTag(g) ? 'under it already' : String(g.items.length), in: inTag(g), inSays: `Under #${g.tag} already.` }));
       if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
@@ -9963,7 +10068,7 @@ function drawGroups(section, redraw = renderTree) {
       row.dataset.target = item.target;
       row.dataset.label = item.label || '';
       row.dataset.tag = g.tag;
-      row.append(el('span', 'name', shownLabel(item)), ...tagLineButtons(item, redraw));
+      row.append(targetThumb(item.target), el('span', 'name', shownLabel(item)), ...tagLineButtons(item, redraw));
       row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
       kids.append(row);
     }
@@ -9974,7 +10079,7 @@ function drawGroups(section, redraw = renderTree) {
       row.setAttribute('role', 'button');
       row.title = `${titleOf(docOf(p))}: tagged so in the file itself`;
       row.dataset.target = target;
-      row.append(el('span', 'name', titleOf(docOf(p))), ...tagLineButtons({ target }, redraw));
+      row.append(targetThumb(target), el('span', 'name', titleOf(docOf(p))), ...tagLineButtons({ target }, redraw));
       row.onclick = (e) => openRef(p, e.metaKey || e.ctrlKey || e.altKey);
       kids.append(row);
     }
@@ -10990,7 +11095,71 @@ const clip = (s, n) => { const t = plainMd(s).replace(/\s+/g, ' ').trim(); retur
 // Each of the three is a box that folds (`latestBox`), its name and how many are in it on the line that folds it:
 // where you were and the recent annotations open, #fav folded, until opened or folded here (kept for this device).
 // On a narrow page they leave a strip at the right free, so the page can be scrolled past them there.
-const LATEST_OPEN = { where: true, recent: true, favs: false };
+// ---- the main front page's pictures (25 October 2026, asked) --------------------------------------------------------
+// Up to five pictures from those on the hub (hub.json's "frontPics", the same on every device), over the boxes and the
+// title: laid together in rows, each as wide as its shape asks for the row's height (flex-grow by its proportions,
+// known once it has loaded), so a wide one and a tall one sit side by side whole, and the rows fill the width. A press
+// opens a picture; "pictures…" (or, with none, "+ pictures for the front page") chooses them, in the order chosen.
+function drawFrontPics(box) {
+  const pics = (config.frontPics || []).filter((p) => docOf(p) && isImage(p) && !gateOf(p));
+  box.replaceChildren();
+  box.classList.toggle('none', !pics.length);
+  for (const p of pics) {
+    const fig = el('button', 'fp'), img = el('img');
+    fig.type = 'button';
+    fig.title = showName(p);
+    img.alt = showName(p);
+    img.onload = () => { if (img.naturalHeight) fig.style.setProperty('--ar', (img.naturalWidth / img.naturalHeight).toFixed(3)); };
+    pictureSrc(p).then((u) => { if (u) img.src = u; });
+    fig.append(img);
+    fig.onclick = (e) => openDoc(p, { side: e.metaKey || e.ctrlKey || e.altKey });
+    box.append(fig);
+  }
+  const edit = el('button', 'fpEdit', pics.length ? 'pictures\u2026' : '+ pictures for the front page');
+  edit.type = 'button';
+  edit.title = 'Choose up to five pictures from those on the hub for the front page';
+  edit.onclick = chooseFrontPics;
+  box.append(edit);
+}
+function chooseFrontPics() {
+  const picked = (config.frontPics || []).filter((p) => docOf(p));
+  const all = docs.filter((d) => isImage(d.path) && !gateOf(d.path)).map((d) => d.path);
+  showGate('Pictures for the front page', (card) => {
+    const say = el('p', 'sub'), find = el('input'), grid = el('div', 'fpChoose'), row = el('div', 'row'), saveB = el('button', 'main', 'Save'), clear = el('button', '', 'none');
+    find.type = 'search';
+    find.placeholder = 'Find a picture by its name or folder';
+    find.setAttribute('aria-label', find.placeholder);
+    const cells = new Map();
+    const paint = () => {
+      say.textContent = all.length ? `${picked.length} of 5 chosen, shown in the order chosen. Press one to choose it, again to let it go.` : 'There are no pictures on the hub yet.';
+      for (const [p, b] of cells) { const n = picked.indexOf(p); b.classList.toggle('on', n >= 0); b.querySelector('b').textContent = n >= 0 ? String(n + 1) : ''; b.disabled = n < 0 && picked.length >= 5; }
+    };
+    for (const p of all) {
+      const b = el('button', 'fpPick'), img = el('img');
+      b.type = 'button';
+      b.title = p;
+      img.alt = '';
+      b.append(img, el('b'));
+      b.fill = async () => { const u = await pictureSrc(p); if (u) img.src = u; };
+      coverSeen.observe(b);
+      b.onclick = () => { const n = picked.indexOf(p); if (n >= 0) picked.splice(n, 1); else if (picked.length < 5) picked.push(p); paint(); };
+      cells.set(p, b);
+      grid.append(b);
+    }
+    find.oninput = () => { const q = find.value.trim().toLowerCase(); for (const [p, b] of cells) b.hidden = !!q && !p.toLowerCase().includes(q); };
+    saveB.onclick = async () => {
+      saveB.disabled = true;
+      try { config = ours(await api('/api/config', 'PUT', { frontPics: picked })); store.set(configSlot(), config); closeGate(); for (let i = 0; i < views.length; i++) for (const b of views[i].body.querySelectorAll('.frontPics')) drawFrontPics(b); }
+      catch (e) { say.textContent = e.offline ? 'The pictures are kept on the hub: it is out of reach just now.' : e.message; saveB.disabled = false; }
+    };
+    clear.onclick = () => { picked.length = 0; paint(); };
+    row.append(saveB, clear);
+    card.classList.add('wide');
+    card.append(say, find, grid, row);
+    paint();
+  }, true);
+}
+const LATEST_OPEN = { where: true, recent: true, tags: false };
 function latestBox(box, id, label, count, rows) {
   const open = { ...LATEST_OPEN, ...(state.latestOpen || {}) }[id];
   const fold = el('details'), head = el('summary');
@@ -11025,22 +11194,47 @@ function renderLatest() {
       return row;
     }));
   }
-  // Under it, what is in #fav, the last added first. Pressing one opens it.
-  for (const box of document.querySelectorAll('.latest.favs')) {
-    // What is in a locked folder is not named while the folder is locked; it is still in the group.
-    const items = (favGroup()?.items || []).filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }).reverse();
-    box.hidden = !items.length;   // "#fav" on the note box says how to add to it
-    latestBox(box, 'favs', 'Favourites (#fav)', items.length, items.map((item) => {
-      const row = el('div', 'tick tagged'), g = favGroup();
-      row.tabIndex = 0;
-      row.setAttribute('role', 'button');
-      Object.assign(row.dataset, { target: item.target, label: item.label || '', tag: g.tag });
-      const acts = el('span', 'acts');
-      acts.append(...tagLineButtons(item, renderLatest));
-      row.append(el('div', 'said', shownLabel(item)), acts);
-      row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
-      return row;
-    }));
+  // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first; pressing one lists what is
+  // under it (its picture, its name, keep and →), pressing it again puts the list away. The mark open is kept.
+  for (const box of document.querySelectorAll('.latest.tagbox')) {
+    const every = tagsShown(true);
+    box.hidden = !every.length;
+    if (!every.length) continue;
+    const fav = every.find((x) => x.tag === FAV), marks = [...(fav ? [fav] : []), ...every.filter((x) => x !== fav)];
+    const chips = el('div', 'chips'), listing = el('div', 'listing');
+    const open = marks.find((x) => x.tag === state.frontTag) ? state.frontTag : null;
+    for (const t of marks) {
+      const c = el('button', '', '#' + t.tag);
+      c.type = 'button';
+      c.dataset.tag = t.tag;
+      c.setAttribute('aria-pressed', t.tag === open);
+      c.append(el('small', '', ' ' + tagCount(t)));
+      c.onclick = () => { state.frontTag = t.tag === open ? null : t.tag; save(); renderLatest(); };
+      chips.append(c);
+    }
+    const t = marks.find((x) => x.tag === open);
+    if (t) {
+      const g = t.group || t;
+      const row = (item, label, tag) => {
+        const r = el('div', 'tick tagged'), acts = el('span', 'acts');
+        r.tabIndex = 0;
+        r.setAttribute('role', 'button');
+        Object.assign(r.dataset, { target: item.target, label: item.label || '' }, tag ? { tag } : {});
+        acts.append(...tagLineButtons(item, renderLatest));
+        r.append(targetThumb(item.target), el('div', 'said', label), acts);
+        r.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
+        return r;
+      };
+      const shown = [...g.items].reverse().filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } });
+      listing.append(...shown.map((item) => row(item, shownLabel(item), g.tag)), ...(t.files || []).map((p) => row({ target: encPath(p) }, titleOf(docOf(p)))));
+      const page = el('button', 'qlink', `#${g.tag}'s page`), more = el('button', 'qlink', 'add…');
+      page.onclick = () => openDoc(tagPath(g.tag));
+      more.onclick = () => startPickInto(g.tag);
+      const foot = el('div', 'foot');
+      foot.append(page, ' ', more);
+      listing.append(foot);
+    }
+    latestBox(box, 'tags', 'Tags', marks.length, [chips, listing]);
   }
 }
 

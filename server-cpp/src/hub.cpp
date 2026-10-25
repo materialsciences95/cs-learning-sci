@@ -3072,6 +3072,24 @@ static http::Response answer(http::Request &req) {
       cJSON_AddItemToObject(file.p, "alike", clean.p);
       clean.p = nullptr;
     }
+    // The pictures of the main front page (25 October 2026): up to five, each a picture's path in the workspace as the
+    // reader writes paths (text without control characters, up to 1000 bytes), in the order they are shown. Which file
+    // each names is the reader's to look up; a name that is no longer there is left out when it is drawn.
+    const cJSON *pics = cJSON_GetObjectItemCaseSensitive(body.p, "frontPics");
+    if (cJSON_IsArray(pics)) {
+      cJSON *clean = cJSON_CreateArray();
+      int n = 0;
+      const cJSON *s;
+      cJSON_ArrayForEach(s, pics) {
+        if (n >= 5 || !cJSON_IsString(s) || !s->valuestring) continue;
+        const string t = s->valuestring;
+        if (t.empty() || t.size() > 1000 || std::any_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; })) continue;
+        cJSON_AddItemToArray(clean, cJSON_CreateString(t.c_str()));
+        n++;
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "frontPics");
+      cJSON_AddItemToObject(file.p, "frontPics", clean);
+    }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
     Json cfg(read_config());
