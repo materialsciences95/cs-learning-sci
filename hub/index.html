@@ -1195,8 +1195,22 @@
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     #app { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto minmax(0, 1fr); }
     #mobileBar { display: flex; grid-row: 1; align-items: center; gap: 8px; padding: 6px 8px; background: var(--shade); border-bottom: 1px solid var(--rule); font: 14px var(--head); }
-    #mobileBar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
-    #mobileBar button { padding: 8px 12px; font-size: 14px; background: var(--paper); }
+    /* One bar over the page on a phone (25 October 2026; REVIEW.md 64): back, files, the title (pressed: the contents;
+       a PDF's page under it), find, notes, and ⋯ for the rest (the tabs, up, latest, a PDF's controls, keep on this
+       device…). The tab bar is not shown: a document has one tab at most, and the tabs are in ⋯. Every button 44 px. */
+    #mobileBar { gap: 4px; padding: 4px max(6px, env(safe-area-inset-right)) 4px max(6px, env(safe-area-inset-left)); }
+    #mobileBar button { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 15px; background: var(--paper); }
+    #mobileBar #mBack, #mobileBar #mMore, #mobileBar #mFiles { padding: 0; font-size: 22px; line-height: 1; }
+    #mobileBar #mBack:disabled { color: var(--rule); }
+    #mobileBar #mHead { flex: 1; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-align: center; border: 0; background: none; padding: 0 4px; font: 600 14px var(--head); color: var(--ink); }
+    #mobileBar #mTitle { display: inline-block; vertical-align: middle; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }
+    #mobileBar #mWhere { display: block; font: 400 12px var(--head); color: var(--muted); }
+    #mobileBar #mFind { padding: 0; }
+    #mobileBar #mFind svg { width: 20px; height: 20px; vertical-align: middle; }
+    #mobileBar #mWhere[hidden] { display: none; }
+    #mobileBar #mTools { display: none !important; }   /* a PDF's controls are in ⋯ */
+    .tabs { display: none !important; }
+    #mobileBar .pageAsk { font-size: 13px; }
     /* The button that brings a PDF's own bar out: that bar is put away here, for the room. The page being read is said on the PDF's tab, whose name is cut shorter for it. */
     .tab .tabWhere:not(:empty) { display: inline; color: var(--muted); font-size: 12px; }
     .tab.paged span { max-width: 90px; }
@@ -1427,7 +1441,7 @@
 </head>
 <body>
 <div id="app">
-  <header id="mobileBar"><button id="mFiles" aria-label="Files and outline">☰ Files</button><b><span class="dot"></span><span id="mTitle"></span></b><button id="mTools" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes">Notes</button></header>
+  <header id="mobileBar"><button id="mBack" aria-label="Back" title="Back (hold for the latest opened)">‹</button><button id="mFiles" aria-label="Files and outline">☰</button><button id="mHead" type="button" title="Contents of this document"><span class="dot"></span><span id="mTitle"></span><small id="mWhere" hidden></small></button><button id="mTools" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes">Notes</button><button id="mMore" aria-label="More: this page, its tabs, keep it on this device" title="More: this page, its tabs, keep it on this device">⋯</button></header>
   <button id="sideEdge" aria-label="Show sidebar" title="Sidebar (hover to peek, click to keep open)">›</button>
   <nav id="side" aria-label="Files and outline">
     <div id="sideHead">

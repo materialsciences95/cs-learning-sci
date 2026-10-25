@@ -3896,7 +3896,7 @@ function applySeek() {
   document.body.classList.toggle('seek', on);
   $('navToggle').setAttribute('aria-pressed', on);
   const files = $('mFiles');
-  files.innerHTML = on ? SEEK_ICON + ' Search' : '☰ Files';
+  files.innerHTML = on ? SEEK_ICON : '☰';
   files.setAttribute('aria-label', on ? 'Search' : 'Files and outline');
   bareSeek.hidden = !on;
   findBox.placeholder = on ? 'Find a file, words in files and notes, or #tag' : FIND_SAYS;
@@ -4291,6 +4291,7 @@ function showRecent(pane, from) {
 addEventListener('pointerdown', (e) => { if (!recentEl.hidden && !recentEl.contains(e.target) && !e.target.closest?.('.tabs > .back, .tabs > .recentB')) hideRecent(); }, true);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') hideRecent(); });
 function renderTabs(pane) {
+  if (pane === state.active) queueMicrotask(paintPhoneBar);
   const p = state.panes[pane], bar = views[pane].tabsEl;
   bar.innerHTML = '';
   const back = el('button', 'back keep', '‹');
@@ -6418,6 +6419,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     paintBareWhere();
     const onTab = state.panes[pane]?.active === path && v.tabsEl.querySelector('.tab.active .tabWhere');
     if (onTab) onTab.textContent = v.where.text;
+    if (pane === state.active && state.panes[pane]?.active === path) { const m = $('mWhere'); if (!m.nextElementSibling?.classList.contains('pageAsk')) { m.hidden = false; m.textContent = v.where.text; } }   // the phone's bar, under the title
     if (pane === state.active) for (const a of tocEl.querySelectorAll('a.pg')) a.classList.toggle('here', a.dataset.page === at.dataset.n);   // the outline's pages
     v.bar.style.width = (100 * Number(at.dataset.n) / doc.numPages) + '%';
     if (views[pane] === v && state.panes[pane]?.active === path) keepPlace(path, place());
@@ -7267,15 +7269,19 @@ function itemOf(node) {
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
   if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
   if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
-  const path = e.dataset.path ?? e.title;
+  const it = itemFromPath(e.dataset.path ?? e.title);
+  return it ? { ...it, el: e } : null;
+}
+// What a path in the reader stands for, as itemOf gives it (without the element).
+function itemFromPath(path) {
   if (!path) return null;
-  if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path), el: e };
-  if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6), el: e };
-  if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1), el: e };
+  if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path) };
+  if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6) };
+  if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1) };
   const at = path.search(/\.epub\//i);
-  if (at >= 0) return { kind: 'book', path: path.slice(0, at + 5), page: path, el: e };
-  if (/\.epub$/i.test(path) && tally.has(path)) return { kind: 'book', path, el: e };
-  return docOf(path) ? { kind: 'file', path, el: e } : null;
+  if (at >= 0) return { kind: 'book', path: path.slice(0, at + 5), page: path };
+  if (/\.epub$/i.test(path) && tally.has(path)) return { kind: 'book', path };
+  return docOf(path) ? { kind: 'file', path } : null;
 }
 const itemMenu = el('div');
 itemMenu.id = 'itemMenu';
@@ -7341,8 +7347,9 @@ function itemActions(it) {
   return out;
 }
 // Show the menu for an item, at a point on the screen (kept inside the window).
-function showItemMenu(it, x, y) {
-  const acts = itemActions(it);
+function showItemMenu(it, x, y) { showMenu(itemActions(it), x, y); }
+// The menu itself, for any list of [label, what it does, (asks again first)].
+function showMenu(acts, x, y) {
   if (!acts.length) return;
   itemMenu.replaceChildren(...acts.map(([label, go, ask]) => {
     const b = el('button', '', label);
@@ -7619,6 +7626,51 @@ function carriedMark(n) {
     line.onclick = () => { store.set('carrySeen:' + config.root, [...seen, n.id].slice(-2000)); line.classList.remove('fresh'); line.replaceChildren(`carried from ${givenName(n.from.doc)}`); };
   }
   return line;
+}
+
+// ---- the phone's one bar ----------------------------------------------------------------------------------------
+// On a phone the tab bar is not shown (index.html): the top bar has back, files, the title (pressed: the contents; a
+// PDF's page under it, pressed: go to a page), find, notes, and ⋯ (pageMenu): the tabs, up, the latest opened, a PDF's
+// controls, and what the item menu offers for the document open. (REVIEW.md 64; TODO.md, the phone fixes, a.)
+function paintPhoneBar() {
+  const pane = state.active, b = $('mBack'), to = backTo(pane);
+  b.disabled = !to;
+  b.title = to ? `Back to ${docOf(to.path)?.title || to.path} (hold for the latest opened)` : 'Back';
+  const v = views[pane], path = state.panes[pane]?.active, w = $('mWhere');
+  w.hidden = !(isPdf(path || '') && v?.where?.path === path);
+  if (!w.hidden) w.textContent = v.where.text;
+}
+{
+  const b = $('mBack');
+  let held = 0, listed = false;
+  b.onpointerdown = () => { listed = false; held = setTimeout(() => { listed = true; showRecent(state.active, b); }, 500); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(held);
+  b.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, b); };
+  b.onclick = () => { if (listed) listed = false; else goBack(state.active); };
+  $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
+  $('mHead').onclick = (e) => {
+    if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
+    if (!$('tocBtn').hidden && getComputedStyle($('tocBtn')).display !== 'none') $('tocBtn').click();
+  };
+  $('mMore').onclick = () => { const r = $('mMore').getBoundingClientRect(); showMenu(pageMenu(), r.right - 240, r.bottom + 4); };
+}
+// What ⋯ offers for the page open in the active pane.
+function pageMenu() {
+  const pane = state.active, p = state.panes[pane], path = p?.active, out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
+  if (path && findable(path)) put('Find in this page', () => openFind());
+  if (path && isPdf(path)) {
+    put(state.pdfTools ? 'Put this PDF’s controls away' : 'This PDF’s controls (size, theme, keep)', () => $('mTools').click());
+    if (views[pane]?.pdfNav) put('Go to a page…', () => { const w = $('mWhere'); w.hidden = false; pageBox(w, pane); });
+  }
+  const up = path ? upButton(pane, path, '') : null;
+  if (up && !up.disabled) put(up.title, () => up.click());
+  put('The latest opened…', () => showRecent(pane, $('mMore')));
+  for (const t of (p?.tabs || []).filter((x) => x !== path)) put('Tab: ' + tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); });
+  if (path) put('Close this tab', () => closeTab(pane, path));
+  put('Open another page in a new tab', () => addTab());
+  const it = path ? itemFromPath(path) : null;
+  if (it) for (const a of itemActions(it).filter(([label]) => label !== 'Open beside' && label !== 'Open')) out.push(a);
+  return out;
 }
 // ---- one sort rule over every list -----------------------------------------------------------------------------
 // Each place a list is drawn (a folder's page, a collection's, a kind's: appendBrowse's `key`) keeps its own rule on this
@@ -8227,6 +8279,7 @@ function chrome() {
   setTabTitle();
   const here = docOf(activeDoc());
   $('mTitle').textContent = here ? (here.front ? config.title : here.title) : config.title;
+  paintPhoneBar();
   $('mTools').hidden = !isPdf(activeDoc());
   $('mFind').hidden = !findable(activeDoc());
   $('mTools').setAttribute('aria-pressed', !!state.pdfTools);

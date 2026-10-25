@@ -320,15 +320,15 @@ const checks = [
     await q.evaluate(() => document.getElementById('navToggle').click());
     await q.click('.seekX');
     const tabs = await q.evaluate(() => document.querySelectorAll('.pane.active .tab').length);
-    await q.click('.pane.active .tabs .newTab');
+    await (async () => { await q.tap('#mMore'); await until(q, () => !document.getElementById('itemMenu').hidden); await q.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), 'Open another page in a new tab'); })();   // on a phone the tabs are in ⋯
     await until(q, () => !document.getElementById('seek').hidden);
     await q.fill('#find', 'relations');
     await until(q, () => document.querySelector('#found .hit[data-path$="4-relations.md"]'));
     await q.click('#found .hit[data-path$="4-relations.md"]');
     await until(q, (n) => document.querySelectorAll('.pane.active .tab').length > n, tabs);
-    check(t, true, "on a phone, the tab bar's + opens the search, and what is chosen opens in a tab of its own");
+    check(t, true, "on a phone, ⋯ \u203a \u201cOpen another page in a new tab\u201d opens the search, and what is chosen opens in a tab of its own");
     // Settings: the gear on the search's first line, open at the top of what is under it, in sight without scrolling.
-    await q.click('.pane.active .tabs .newTab');
+    await (async () => { await q.tap('#mMore'); await until(q, () => !document.getElementById('itemMenu').hidden); await q.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), 'Open another page in a new tab'); })();
     await until(q, () => !document.getElementById('seek').hidden);
     await q.tap('#seekGear');
     await until(q, () => !document.getElementById('settings').hidden);
@@ -1008,13 +1008,13 @@ const checks = [
     check(t, true, 'a page in it, brought to the middle and pressed, goes there');
     const q = await page(t, PHONE);
     await open(q, 'shelf/find/pages.pdf');
-    await until(q, () => /page 1 of 12/.test(document.querySelector('.tab.active .tabWhere')?.textContent || ''), null, 20000);
-    await q.tap('.tab.active .tabWhere');
+    await until(q, () => /page 1 of 12/.test(document.getElementById('mWhere')?.textContent || '') && !document.getElementById('mWhere').hidden, null, 20000);
+    await q.tap('#mWhere');   // on a phone the page is under the title in the one bar
     await until(q, () => document.activeElement?.classList.contains('pageBox'));
     await q.keyboard.type('5');
     await q.keyboard.press('Enter');
-    await until(q, () => /page 5 of 12/.test(document.querySelector('.tab.active .tabWhere')?.textContent || ''), null, 5000);
-    check(t, true, 'on a phone, the page on the tab, tapped, takes a page keyed in');
+    await until(q, () => /page 5 of 12/.test(document.getElementById('mWhere')?.textContent || ''), null, 5000);
+    check(t, true, 'on a phone, the page under the title, tapped, takes a page keyed in');
   }],
 
   // The other checks block the service worker; a phone has it. Two of its faults left the engine unable to start on an
@@ -1877,6 +1877,35 @@ const checks = [
     await frame.locator('#orderSel').waitFor();
     for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
     check(t, (await frame.locator('#orderSel').inputValue()) === 'name' && JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'back from last first to a name order: loaded again, by name');
+  }],
+  ['phone bar', async (t) => {
+    // One bar over the page on a phone: no tab bar; every button 44 px or more; back, the title opening the contents,
+    // and ⋯ with the tabs and what can be done with the document.
+    const p = await page(t, PHONE);
+    await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
+    await until(p, () => document.querySelector('.pane.active article h1'));
+    const m = await p.evaluate(() => {
+      const bar = document.getElementById('mobileBar'), tabs = document.querySelector('.pane.active .tabs');
+      const small = [...bar.querySelectorAll('button')].filter((b) => b.offsetParent && b.id !== 'mHead').map((b) => [b.id, Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]).filter(([, w, h]) => w < 44 || h < 44);
+      return { height: Math.round(bar.getBoundingClientRect().height), tabs: tabs ? getComputedStyle(tabs).display : 'none', small };
+    });
+    check(t, m.tabs === 'none' && m.height <= 56 && !m.small.length, `one bar, ${m.height} px tall, no tab bar, no button under 44 px (${JSON.stringify(m)})`);
+    await p.tap('#mHead');
+    await until(p, () => !document.getElementById('dial').hidden);
+    check(t, true, 'the title opens the contents');
+    await p.evaluate(() => document.getElementById('dial').hidden || document.getElementById('tocBtn').click());
+    await open(p, 'discrete-math/lessons/4-relations.md');
+    await until(p, () => !document.getElementById('mBack').disabled);
+    await p.tap('#mMore');
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, lines.includes('Find in this page') && lines.includes('Close this tab') && lines.includes('Open another page in a new tab') && lines.includes('Keep on this device') && lines.includes('Put in a collection…') && lines.some((l) => l.startsWith('Up to')), 'the page menu: ' + lines.join(' · '));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Keep on this device').click());
+    await until(p, () => /kept|copy is on this device/i.test(document.querySelector('.pane.active .tab.active .keepB')?.title || '') || document.querySelector('.pane.active .tab.active .keepB.kept'));
+    check(t, true, 'keep on this device from ⋯ keeps it');
+    await p.tap('#mBack');
+    await until(p, () => new URLSearchParams(location.search).get('doc') === 'discrete-math/sources/1-functions-and-proofs.md');
+    check(t, true, 'back goes back');
   }],
 ];
 
