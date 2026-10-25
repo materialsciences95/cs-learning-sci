@@ -52,6 +52,7 @@ function prepare() {
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
+  writeFileSync(join(ws, 'media', 'quiet2.wav'), silence(20));   // a second track, for the crossfade
   // A folder elsewhere on this computer, to be shown where it is (not copied).
   mkdirSync(join(work, 'elsewhere', 'Songs'), { recursive: true });
   writeFileSync(join(work, 'elsewhere', 'Songs', 'about.md'), '# About these songs\n\nRead where they are.\n');
@@ -704,28 +705,35 @@ const checks = [
     try {
       const p = await page(t);
       await home(p);
-      await until(p, () => document.querySelector('.latest.favs summary') && !document.querySelector('.latest.favs').hidden && document.querySelector('.latest:not(.favs):not(.where) .tick'));
-      const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('favs') ? 'favs' : b.classList.contains('where') ? 'where' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
+      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where) .tick'));
+      const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('tagbox') ? 'tags' : b.classList.contains('where') ? 'where' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
       const first = await boxes();
-      const said = await p.evaluate(() => document.querySelector('.latest:not(.favs):not(.where) .tick .said')?.textContent);
-      check(t, first.favs?.[0] === 'Favourites (#fav)1' && first.favs[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
-        `the front page's boxes each fold under their name and count: #fav folded, the others open (${JSON.stringify(first)})`);
+      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where) .tick .said')?.textContent);
+      check(t, /^Tags\d/.test(first.tags?.[0]) && first.tags[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
+        `the front page's boxes each fold under their name and count: the tags (in #fav's place) folded, the others open (${JSON.stringify(first)})`);
       check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
-      await p.click('.latest.favs summary');
-      await p.click('.latest:not(.favs):not(.where) summary');
+      await p.click('.latest.tagbox summary');
+      await until(p, () => document.querySelector('.latest.tagbox .chips button'));
+      check(t, await p.evaluate(() => document.querySelector('.latest.tagbox .chips button').dataset.tag) === 'fav', '  #fav the first of its marks');
+      await p.click('.latest.tagbox .chips button[data-tag="fav"]');
+      await until(p, () => document.querySelector('.latest.tagbox .tick[data-target="discrete-math/lessons/4-relations.md"] .tthumb'));
+      check(t, true, '  a mark pressed lists what is under it, with its picture');
+      await p.click('.latest:not(.tagbox):not(.where) summary');
       await p.waitForTimeout(200);
       await p.reload();
-      await until(p, () => document.querySelector('.latest.favs summary') && !document.querySelector('.latest.favs').hidden);
+      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden);
       const after = await boxes();
-      check(t, after.favs?.[1] === true && after.recent?.[1] === false, `opened and folded, they stay so after a reload (${JSON.stringify(after)})`);
-      // On a computer: the boxes two across over the title, in the page's flow; the library wider than a text's column.
+      check(t, after.tags?.[1] === true && after.recent?.[1] === false, `opened and folded, they stay so after a reload (${JSON.stringify(after)})`);
+      // On a computer: the boxes in two columns over the title, filled one under another (masonry), in the page's flow;
+      // the library wider than a text's column.
       await p.setViewportSize({ width: 1600, height: 1000 });
       const flow = await p.evaluate(() => {
         const b = [...document.querySelectorAll('.latestRow .latest:not([hidden])')].map((x) => x.getBoundingClientRect()), h1 = document.querySelector('.pane.active article h1').getBoundingClientRect(), row = document.querySelector('.latestRow').getBoundingClientRect();
-        return { across: b.length >= 2 && Math.abs(b[0].top - b[1].top) < 2 && b[1].left > b[0].right, under: h1.top >= row.bottom, wide: Math.round(document.querySelector('.pane.active article').getBoundingClientRect().width) };
+        const cols = new Set(b.map((r) => Math.round(r.left))).size;
+        return { cols, under: h1.top >= row.bottom - 1, fits: b.every((r) => r.bottom <= row.bottom + 1), wide: Math.round(document.querySelector('.pane.active article').getBoundingClientRect().width) };
       });
       await p.setViewportSize({ width: 1300, height: 900 });
-      check(t, flow.across && flow.under && flow.wide > 760, `on a computer the boxes are two across over the title, and the library is wider than a text (${JSON.stringify(flow)})`);
+      check(t, flow.cols === 2 && flow.under && flow.fits && flow.wide > 760, `on a computer the boxes fill two columns over the title, and the library is wider than a text (${JSON.stringify(flow)})`);
       // A folder's card: its name, then its count on a line of its own under it.
       const card = await p.evaluate(() => { const b = document.querySelector('.library .thumb.unit b'), nm = b?.querySelector('.nm'), sm = b?.querySelector('small'); return nm && sm ? { below: sm.getBoundingClientRect().top >= nm.getBoundingClientRect().bottom - 1, count: sm.textContent, name: nm.textContent } : null; });
       check(t, card?.below && /\d/.test(card.count), `a folder's card: its count on a line of its own under the name (${JSON.stringify(card)})`);
@@ -735,6 +743,33 @@ const checks = [
       const room = await ph.evaluate(() => { const box = document.querySelector('.latest:not([hidden])'), sc = box.closest('.scroller'); return Math.round(sc.getBoundingClientRect().right - box.getBoundingClientRect().right); });
       check(t, room >= 56, `on a phone they leave a strip at the right to scroll the page past them (${room} px)`);
     } finally { await api('/api/config', 'PUT', { groups: had }); }
+  }],
+
+  ['front pictures', async (t) => {
+    // Up to five pictures from the hub over the main front page, laid in rows whole, each as wide as its shape asks;
+    // chosen in a dialog of the hub's pictures, in the order pressed; kept on the hub (asked).
+    await api('/api/config', 'PUT', { frontPics: [] });
+    const p = await page(t);
+    await open(p, (await api('/api/config')).front);
+    await until(p, () => document.querySelector('.frontPics.none .fpEdit'));
+    await p.click('.frontPics .fpEdit');
+    await until(p, () => document.querySelectorAll('#gate .fpChoose .fpPick').length >= 4);
+    for (const n of [1, 3, 2]) await p.click(`#gate .fpPick[title="trips/pictures/photo-${n}.png"]`);
+    check(t, (await p.textContent(`#gate .fpPick[title="trips/pictures/photo-3.png"] b`)) === '2', 'chosen in the order pressed, numbered');
+    await p.fill('#gate .fpChoose ~ input, #gate input[type="search"]', 'photo-4');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#gate .fpPick')].filter((b) => !b.hidden).map((b) => b.title).join()) === 'trips/pictures/photo-4.png', '  found by name');
+    await p.click('#gate button.main');
+    let cfg;
+    for (let i = 0; i < 40; i++) { await p.waitForTimeout(100); cfg = await api('/api/config'); if ((cfg.frontPics || []).length === 3) break; }
+    check(t, JSON.stringify(cfg.frontPics) === '["trips/pictures/photo-1.png","trips/pictures/photo-3.png","trips/pictures/photo-2.png"]', `kept on the hub, in that order (${JSON.stringify(cfg.frontPics)})`);
+    await until(p, () => [...document.querySelectorAll('.frontPics .fp img')].filter((i) => i.naturalWidth > 0).length === 3);
+    const laid = await p.evaluate(() => {
+      const f = [...document.querySelectorAll('.frontPics .fp')].map((b) => { const r = b.getBoundingClientRect(), i = b.querySelector('img'); return { w: r.width, h: r.height, ar: i.naturalWidth / i.naturalHeight }; });
+      const h1 = document.querySelector('.pane.active article h1').getBoundingClientRect(), box = document.querySelector('.frontPics').getBoundingClientRect();
+      return { n: f.length, shapes: f.every((x) => Math.abs(x.w / x.h - x.ar) < 0.05), above: box.bottom <= h1.top };
+    });
+    check(t, laid.n === 3 && laid.shapes && laid.above, `over the title, each whole, as wide as its shape asks (${JSON.stringify(laid)})`);
+    await api('/api/config', 'PUT', { frontPics: [] });
   }],
 
   ['outbox', async (t) => {
@@ -1445,6 +1480,112 @@ const checks = [
     await p.selectOption('#fontToggle', 'serif');   // as it was, for the checks after
   }],
 
+  ['tag thumbnails', async (t) => {
+    // Each line under a tag has a small picture: a picture itself, a folder's from inside, a PDF's first page, and the
+    // sign of its kind for a document; in the file list, the front page's #fav and the tag's page (asked).
+    await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Photo', target: 'trips/pictures/photo-1.png' }, { label: 'trips', target: 'trips/' }, { label: 'Fonts', target: 'fonts.pdf' }, { label: 'Attack', target: 'attack.md' }] }] });
+    const p = await page(t);
+    await open(p, 'styled.html');
+    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
+    await p.click('#tree .sect.group .tags .tag');
+    const kinds = () => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((r) => { const b = r.querySelector('.tthumb'); const i = b?.querySelector('img, video'); return [r.dataset.target, !b ? 'none' : i ? (i.tagName === 'IMG' ? (i.naturalWidth > 0 ? 'picture' : 'loading') : 'video') : b.querySelector('svg') ? 'sign' : b.textContent]; }), '#tree .sect.group .kids .file');
+    await until(p, () => [...document.querySelectorAll('#tree .sect.group .kids .file .tthumb img')].filter((i) => i.naturalWidth > 0).length >= 3, null, 15000).catch(() => {});
+    const got = await kinds();
+    const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'sign' };
+    check(t, got.length === 4 && got.every(([k, v]) => want[k] === v), `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document's sign (${JSON.stringify(got)})`);
+    await open(p, 'tag:fav/');
+    await until(p, () => document.querySelectorAll('.pane.active .tagList .item .tthumb').length === 4);
+    const big = await p.evaluate(() => Math.round(document.querySelector('.pane.active .tagList .item .tthumb').getBoundingClientRect().width));
+    check(t, big === 40, `on the tag's page, larger (${big} px)`);
+    await open(p, (await api('/api/config')).front);
+    await until(p, () => document.querySelector('.latest.tagbox summary'));
+    if (!(await p.evaluate(() => document.querySelector('.latest.tagbox details')?.open))) await p.click('.latest.tagbox summary');
+    if (!(await p.evaluate(() => document.querySelector('.latest.tagbox .chips button[data-tag="fav"][aria-pressed="true"]')))) await p.click('.latest.tagbox .chips button[data-tag="fav"]');
+    await until(p, () => document.querySelectorAll('.latest.tagbox .tick .tthumb').length === 4);
+    check(t, true, 'and on the front page\'s #fav');
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
+
+  ['list width and one #', async (t) => {
+    // The list's edge dragged on a computer: wider, to 360 px at most, never narrower than its own 250, kept; on a phone
+    // no edge. The note box has one button for tags, "#", whose box offers #fav first.
+    const p = await page(t);
+    await open(p, 'styled.html');
+    const width = () => p.evaluate(() => Math.round(document.getElementById('side').getBoundingClientRect().width));
+    const w0 = await width();
+    const drag = async (x) => { const g = await p.locator('#sideGrip').boundingBox(); await p.mouse.move(g.x + 3, g.y + 200); await p.mouse.down(); await p.mouse.move(x, g.y + 200, { steps: 5 }); await p.mouse.up(); };
+    await drag(320);
+    const w1 = await width();
+    await drag(700);
+    const w2 = await width();
+    await drag(120);
+    const w3 = await width();
+    await drag(300);
+    await p.reload();
+    await until(p, () => Math.round(document.getElementById('side').getBoundingClientRect().width) === 300, null, 5000).catch(() => {});
+    const w4 = await width();
+    check(t, w0 === 250 && w1 === 320 && w2 === 360 && w3 === 250 && w4 === 300, `the list's edge drags it wider, to 360 at most, never under 250, and the width is kept (${[w0, w1, w2, w3, w4]})`);
+    await p.dblclick('#sideGrip');
+    check(t, (await width()) === 250, '  a double-click puts it back');
+    const m = await page(t, PHONE);
+    await open(m, 'styled.html');
+    check(t, await m.evaluate(() => getComputedStyle(document.getElementById('sideGrip')).display === 'none'), '  a phone has no edge to drag');
+    const buttons = await p.evaluate(() => [...document.querySelectorAll('#composer button')].filter((b) => b.offsetWidth && /^#/.test(b.textContent)).map((b) => b.textContent));
+    check(t, JSON.stringify(buttons) === '["#"]', `the note box has one button for tags, "#" (${buttons})`);
+    await p.click('#tagBtn');
+    await until(p, () => !document.getElementById('tagAsk').hidden && document.querySelector('#tagAsk .tagSug'));
+    check(t, await p.evaluate(() => document.querySelector('#tagAsk .tagSug').firstChild.textContent) === '#fav', '  its box offers #fav first');
+    await p.keyboard.press('Escape');
+  }],
+
+  ['crossfade', async (t) => {
+    // With crossfade on, next (pressed in the middle of a track) fades the one playing out as the next fades in, two
+    // playing at once for the length chosen, then one at full volume; near a track's end the next begins by itself;
+    // off, next is a plain switch. The page's sound elements are not in the page, so each is noted as it is played.
+    const p = await page(t);
+    await p.addInitScript(() => { window.__auds = []; const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { if (this instanceof HTMLAudioElement && !window.__auds.includes(this)) window.__auds.push(this); return play.call(this); }; });
+    await p.reload();
+    const playing = () => p.evaluate(() => window.__auds.filter((a) => !a.paused && a.src).map((a) => ({ src: decodeURIComponent(a.src.split('/').pop()), vol: Math.round(a.volume * 100) / 100, at: Math.round(a.currentTime) })));
+    await open(p, 'media/quiet.wav');
+    // Its switch is in the sidebar's small player (not the large one); turned on, a flyout over it holds the length.
+    await until(p, () => document.querySelector('#mini .pl-fade'));
+    check(t, await p.evaluate(() => !document.querySelector('.pane.active .player .pl-fade')), 'the crossfade switch is in the sidebar\'s player, not the large one');
+    await p.click('#mini .pl-fade');
+    await until(p, () => document.querySelector('#mini .pl-fade[aria-pressed="true"]') && !document.getElementById('fadeFly').hidden);
+    await p.evaluate(() => { const s = document.querySelector('#fadeFly input'); s.value = 3; s.dispatchEvent(new Event('input')); });
+    check(t, /3 s/.test(await p.textContent('#fadeFly .said')), 'turned on, a flyout over it holds the slider for its length (3 s)');
+    await p.mouse.click(700, 300);
+    await until(p, () => document.getElementById('fadeFly').hidden);
+    check(t, true, '  and goes on a press elsewhere');
+    await p.click('.pane.active .player .pl-play');
+    await until(p, () => window.__auds.some((a) => !a.paused && a.currentTime > 1.5), null, 10000);
+    await p.click('.pane.active .player .pl-row button[aria-label="Next track"], .pane.active .player .pl-row button[title="Next track"]');
+    await p.waitForTimeout(1200);
+    const mid = await playing();
+    check(t, mid.length === 2 && mid.some((a) => a.vol > 0 && a.vol < 1) && mid.some((a) => /quiet2/.test(a.src)), `next in the middle of a track: both playing, one fading out as the next fades in (${JSON.stringify(mid)})`);
+    await p.waitForTimeout(2600);
+    const after = await playing();
+    check(t, after.length === 1 && /quiet2/.test(after[0].src) && after[0].vol === 1, `then the next alone, at full volume (${JSON.stringify(after)})`);
+    // Near the end of a track, the next begins by itself.
+    await p.evaluate(() => { const a = window.__auds.find((x) => !x.paused && x.src); a.currentTime = a.duration - 4.5; });
+    await until(p, () => window.__auds.filter((a) => !a.paused && a.src).length === 2, null, 6000);
+    check(t, true, 'near a track\'s end the next begins, fading in over the end of the one before');
+    // Pausing in a fade stops both.
+    await p.click('.pane.active .player .pl-play');
+    await p.waitForTimeout(300);
+    check(t, (await playing()).length === 0, 'paused in a fade: both stop');
+    // Off: next is a plain switch.
+    await p.click('#mini .pl-fade');
+    check(t, await p.evaluate(() => document.querySelector('#mini .pl-fade').getAttribute('aria-pressed') === 'false' && document.getElementById('fadeFly').hidden), 'pressed again it is off, with no flyout');
+    await p.click('.pane.active .player .pl-play');
+    await until(p, () => window.__auds.some((a) => !a.paused && a.currentTime > 0.5), null, 10000);
+    await p.click('.pane.active .player .pl-row button[aria-label="Next track"], .pane.active .player .pl-row button[title="Next track"]');
+    await p.waitForTimeout(700);
+    const plain = await playing();
+    check(t, plain.length === 1 && plain[0].vol === 1, `crossfade off: next is a plain switch (${JSON.stringify(plain)})`);
+    await p.click('.pane.active .player .pl-play');
+  }],
+
   ['panel themes', async (t) => {
     // The nine panel themes after the reader's own, each with its colours; their titles in Ballet in the hover ink, and
     // the reader's own themes' titles as before; a UI typeface fetched only once chosen, and used (REVIEW.md 80).
@@ -1458,7 +1599,7 @@ const checks = [
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
     check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha', `the panel themes come after the reader's own, which are as they were (${values})`);
     const plainBefore = await look();
-    const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, behind: f.content, behindInk: f.color }; });
+    const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, cut: t.overflow + ' ' + t.textOverflow + ' ' + t.position + ' ' + t.pointerEvents, behind: f.content, behindInk: f.color }; });
     const sideBefore = await side();
     // The room things take, and whether the buttons beside the name are pressed through it.
     const room = () => p.evaluate(() => {
@@ -1483,7 +1624,7 @@ const checks = [
     await theme('plain');
     const plainAfter = await look();
     const sideAfter = await side();
-    check(t, !/Ballet/.test(peri.face) && JSON.stringify(plainAfter) === JSON.stringify(plainBefore) && JSON.stringify(sideAfter) === JSON.stringify(sideBefore) && sideBefore.behind === 'none' && !/Ballet/.test(sideBefore.face), `the reader's own themes keep their titles, the name over the list as it was and nothing behind the page (Periwinkle ${peri.face}; Plain ${JSON.stringify(sideAfter)})`);
+    check(t, !/Ballet/.test(peri.face) && JSON.stringify(plainAfter) === JSON.stringify(plainBefore) && JSON.stringify(sideAfter) === JSON.stringify(sideBefore) && sideBefore.behind === 'none' && !/Ballet/.test(sideBefore.face) && sideBefore.cut === 'hidden ellipsis static auto', `the reader's own themes keep their titles, the name over the list as it was and nothing behind the page (Periwinkle ${peri.face}; Plain ${JSON.stringify(sideAfter)})`);
     check(t, fonts.every((f) => f.startsWith('ballet-')), `only Ballet was fetched for the titles (${fonts})`);
     await p.evaluate(() => document.getElementById('settingsBtn').click());
     await p.selectOption('#uiFont', 'jersey-10');
@@ -1862,10 +2003,11 @@ const checks = [
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 1);
     // The front page's #fav: keep and → only.
     await open(p, (await api('/api/config')).front);
-    await until(p, () => document.querySelector('.latest.favs summary'));
-    if (!(await p.evaluate(() => document.querySelector('.latest.favs details')?.open))) await p.click('.latest.favs summary');
-    await until(p, () => document.querySelector('.latest.favs .tick.tagged[data-target="attack.md"] .st'));
-    check(t, await p.evaluate(() => [...document.querySelectorAll('.latest.favs .tick.tagged .acts > *')].map((b) => b.classList[b.classList.length - 1]).join()) === 'st,sideB', 'the front page’s #fav: keep and → only');
+    await until(p, () => document.querySelector('.latest.tagbox summary'));
+    if (!(await p.evaluate(() => document.querySelector('.latest.tagbox details')?.open))) await p.click('.latest.tagbox summary');
+    if (!(await p.evaluate(() => document.querySelector('.latest.tagbox .chips button[data-tag="fav"][aria-pressed="true"]')))) await p.click('.latest.tagbox .chips button[data-tag="fav"]');
+    await until(p, () => document.querySelector('.latest.tagbox .tick.tagged[data-target="attack.md"] .st'));
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.latest.tagbox .tick.tagged .acts > *')].map((b) => b.classList[b.classList.length - 1]).join()) === 'st,sideB', 'the front page’s #fav: keep and → only');
     // Rename, then delete, from its page.
     await open(p, 'tag:fav/');
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent === '#fav');
@@ -1900,7 +2042,7 @@ const checks = [
     await p.keyboard.type('re');
     await until(p, () => document.querySelectorAll('#tagAsk .tagSug').length === 3);
     const typed = await sugs();
-    check(t, first.slice(0, 3).join() === '#reading,#review,#later' && typed.join() === '#reading,#review,#re', `the tags there are, the latest first; narrowed as it is typed, a new one of the name last (${first} → ${typed})`);
+    check(t, first.slice(0, 4).join() === '#fav,#reading,#review,#later' && typed.join() === '#reading,#review,#re', `#fav first, then the tags there are, the latest first; narrowed as it is typed, a new one of the name last (${first} → ${typed})`);
     await p.keyboard.type('a');
     await until(p, () => document.querySelectorAll('#tagAsk .tagSug').length === 2);
     await p.keyboard.press('Enter');

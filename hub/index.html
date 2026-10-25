@@ -42,6 +42,9 @@
     --title-face: var(--head); --title-ink: var(--ink); --title-weight: 700; --title-scale: 1;
     /* on in the panel themes alone (set empty there): what uses it is left as it was everywhere else (see #hubTitle) */
     --panel-on: initial;
+    /* and two that cannot be switched so, since a property switched off is "unset", not what it was: the name's
+       overflow and how it is cut, hidden and with an ellipsis but in the panel themes */
+    --title-overflow: initial; --title-cut: initial;
   }
   /* Themes. Each one only redefines the colour tokens above. */
   #side[data-theme], #work[data-theme], #right[data-theme] { background: var(--paper); color: var(--ink); }   /* a pane with a theme of its own */
@@ -141,7 +144,7 @@
     --accent: #2563eb; --accent2: #fc0fc0; --mark: #f3d3af; --reply: #e3f4e9; --field: #ffffff; --quote: #4a4a4a;
     --press: #fc0fc0; --press-ink: #000000;
     --c-kw: #dc2626; --c-str: #16a34a; --c-com: #888888; --c-num: #a05b0c; --c-fn: #2563eb; --c-type: #a2137e;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-periwinkle"] { /* Periwinkle (panel): hover ink neon orange */
     color-scheme: light;
@@ -149,7 +152,7 @@
     --accent: #6366f1; --accent2: #ff5f1f; --mark: #f3d3af; --reply: #d4e7ed; --field: #f9faff; --quote: #4a4a6a;
     --press: #ff5f1f; --press-ink: #000000;
     --c-kw: #dc2626; --c-str: #059669; --c-com: #7a7a9a; --c-num: #a5611a; --c-fn: #6366f1; --c-type: #ab4b30;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-gold"] { /* Gold: hover ink International Klein Blue */
     color-scheme: light;
@@ -157,7 +160,7 @@
     --accent: #8a6914; --accent2: #002fa7; --mark: #e8d8b1; --reply: #ebeedd; --field: #fffefb; --quote: #5a4a35;
     --press: #002fa7; --press-ink: #fff6e0;
     --c-kw: #c44a30; --c-str: #5a8a30; --c-com: #8a7a60; --c-num: #936c11; --c-fn: #8a6914; --c-type: #182f71;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-mint"] { /* Mint: hover ink quinacridone magenta */
     color-scheme: light;
@@ -165,7 +168,7 @@
     --accent: #0e7490; --accent2: #e4007c; --mark: #edd5b1; --reply: #d7eee6; --field: #fafefc; --quote: #35574c;
     --press: #e4007c; --press-ink: #ffffff;
     --c-kw: #d14343; --c-str: #0f8a5f; --c-com: #6b8a80; --c-num: #946916; --c-fn: #0e7490; --c-type: #95175e;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-rose"] { /* Rose: hover ink neon viridian */
     color-scheme: light;
@@ -173,7 +176,7 @@
     --accent: #b0336a; --accent2: #00d47e; --mark: #ebd1b1; --reply: #e6e8e3; --field: #fffbfc; --quote: #6a3547;
     --press: #00d47e; --press-ink: #000000;
     --c-kw: #c02650; --c-str: #2f8a4f; --c-com: #9a6a7a; --c-num: #9e5815; --c-fn: #b0336a; --c-type: #1e8c5e;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-dark"] { /* Dark (dark): hover ink Opera Pink */
     color-scheme: dark;
@@ -181,7 +184,7 @@
     --accent: #60a5fa; --accent2: #ff36a3; --mark: #fbbf24; --reply: #203b2c; --field: #101012; --quote: #b4b4bc;
     --press: #ff36a3; --press-ink: #000000;
     --c-kw: #f87171; --c-str: #4ade80; --c-com: #80808a; --c-num: #fbbf24; --c-fn: #60a5fa; --c-type: #f77fc2;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-midnight"] { /* Midnight (dark): hover ink cadmium yellow light */
     color-scheme: dark;
@@ -189,7 +192,7 @@
     --accent: #818cf8; --accent2: #fff600; --mark: #fbbf24; --reply: #16363c; --field: #0a0e1b; --quote: #aab2d8;
     --press: #fff600; --press-ink: #0f1428;
     --c-kw: #fb7185; --c-str: #34d399; --c-com: #737ca8; --c-num: #fbbf24; --c-fn: #818cf8; --c-type: #f4f066;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-forest"] { /* Forest (dark): hover ink vermilion */
     color-scheme: dark;
@@ -197,7 +200,7 @@
     --accent: #7dd3c0; --accent2: #ff4433; --mark: #e8c060; --reply: #224130; --field: #0c1410; --quote: #a8c8b0;
     --press: #ff4433; --press-ink: #000000;
     --c-kw: #f58a7a; --c-str: #6ee7a0; --c-com: #739a7e; --c-num: #e8c060; --c-fn: #7dd3c0; --c-type: #f38a7b;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-mocha"] { /* Mocha (dark): hover ink cerulean */
     color-scheme: dark;
@@ -205,7 +208,7 @@
     --accent: #e0a870; --accent2: #00b4ff; --mark: #f2b950; --reply: #3a3d28; --field: #181310; --quote: #cdb8a2;
     --press: #00b4ff; --press-ink: #000000;
     --c-kw: #f08a6e; --c-str: #a3d977; --c-com: #9a8470; --c-num: #f2b950; --c-fn: #e0a870; --c-type: #61c8f0;
-    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ;
+    --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   :root[data-font="sans"] { --body: var(--sans); --head: var(--serif); }
   /* Two typefaces made for reading (served by the hub; see FACES in app.js): Atkinson Hyperlegible, whose letters are
@@ -258,7 +261,10 @@
   #theme, #themeSide, #themeRight { font: 13px var(--head); color: inherit; background: var(--paper); border: 1px solid var(--rule); padding: 1px 4px; margin: 0 4px 8px 0; }
   button { background: none; border: 1px solid var(--rule); padding: 1px 8px; cursor: pointer; font: 13px var(--head); }
 
-  #app { display: grid; grid-template-columns: 250px minmax(0, 1fr) auto; height: 100vh; height: 100dvh; }
+  #app { display: grid; grid-template-columns: var(--side-w, 250px) minmax(0, 1fr) auto; height: 100vh; height: 100dvh; }
+  /* the list's edge, dragged to make it a little wider (applyLayout, --side-w); double-click: back to 250 px */
+  #sideGrip { position: fixed; z-index: 4; top: 0; bottom: 0; left: calc(var(--side-w, 250px) - 4px); width: 7px; cursor: col-resize; }
+  body:is(.side-closed, .seek) #sideGrip { display: none; }
   #mobileBar, #backdrop { display: none; }
 
   /* right column: the second document (when split) stacked with the notes */
@@ -302,7 +308,7 @@
   /* The script takes no room of its own: the name keeps the place the plain one had, and runs on over the buttons
      beside it (its line-height cut by as much as its size grows: the line is as tall as before; overflow visible: not cut short). Presses go through it to
      what is under it: on the name's own place, home; beyond it, the buttons. */
-  #hubHome #hubTitle { font-family: var(--panel-on) "Ballet", var(--head); font-weight: var(--panel-on) 400; color: var(--panel-on) var(--press); font-size: var(--panel-on) 1.8em; line-height: var(--panel-on) calc(1.4 / 1.8); overflow: var(--panel-on) visible; text-overflow: var(--panel-on) clip; pointer-events: var(--panel-on) none; position: var(--panel-on) relative; z-index: var(--panel-on) 2; }   /* over the buttons it runs across, which are pressed through it */
+  #hubHome #hubTitle { font-family: var(--panel-on) "Ballet", var(--head); font-weight: var(--panel-on) 400; color: var(--panel-on) var(--press); font-size: var(--panel-on) 1.8em; line-height: var(--panel-on) calc(1.4 / 1.8); overflow: var(--title-overflow, hidden); text-overflow: var(--title-cut, ellipsis); pointer-events: var(--panel-on) none; position: var(--panel-on) relative; z-index: var(--panel-on) 2; }   /* over the buttons it runs across, which are pressed through it */
   #flourish { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
   #flourish::before { content: var(--panel-on) attr(data-text); position: absolute; right: -.06em; bottom: .25em; font: 400 clamp(120px, 17vw, 240px)/1.1 "Ballet", var(--head); color: color-mix(in srgb, var(--ink) 9%, transparent); white-space: nowrap; }
   @media (max-width: 760px) { #flourish::before { font-size: 120px; bottom: .6em; } }
@@ -946,7 +952,7 @@
     .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList)) { padding-left: 18px; padding-right: 18px; }
     .md:has(:is(.library, .browse, .thumbs, .accList, .tagList)) { max-width: 72em; }
     .md:has(:is(.library, .browse, .thumbs, .accList, .tagList)) > :is(p, ul, ol, blockquote, pre) { max-width: 40em; }
-    .scroller:has(> .md .library) > .latestRow { max-width: 72em; }
+    .scroller:has(> .md .library) > :is(.latestRow, .frontPics) { max-width: 72em; }
   }
   .library h5 { margin: 18px 0 6px; font: 400 11px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .library .thumbs.sets { margin: 0 0 4px; }
@@ -1106,9 +1112,11 @@
   /* the latest notes and highlights: a box cut out of the main front page's right-hand corner; the text runs round it */
   .scroller.has-latest { container-type: inline-size; }
   /* the main front page's boxes (where you were, recent annotations, #fav): two across over the title, in the page's flow */
-  .latestRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; align-items: start; max-width: 40em; margin: 16px auto 0; }
+  /* (masonry, asked: two columns that the boxes fill one under another, so a box opened or folded leaves no hole) */
+  .latestRow { columns: 2 260px; column-gap: 12px; max-width: 40em; margin: 16px auto 0; }
   .latestRow:not(:has(.latest:not([hidden]))) { display: none; }
-  .latest { min-width: 0; max-height: 40vh; overflow-y: auto; margin: 0; padding: 8px 10px; border: 1px solid var(--rule); background: var(--shade); font: 13px/1.35 var(--head); }
+  .latestRow > .latest { break-inside: avoid; margin: 0 0 8px; }
+  .latest { display: block; min-width: 0; max-height: 40vh; overflow-y: auto; margin: 0; padding: 8px 10px; border: 1px solid var(--rule); background: var(--shade); font: 13px/1.35 var(--head); }
   .latest h5 { margin: 0 0 2px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .latest .empty { margin: 6px 0 0; color: var(--muted); }
   /* Each folds (latestBox): its name and how many are in it on the line that folds it. */
@@ -1186,7 +1194,7 @@
   .tick .quote { font-family: var(--body); font-style: italic; color: var(--muted); }
   .tick .meta { margin-top: 2px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* On a narrow page, one under the other, with a strip at the right left free to scroll the page past them. */
-  @container (max-width: 560px) { .latestRow { grid-template-columns: minmax(0, 1fr); margin-right: 56px; } }   /* one under another, a strip at the right to scroll the page past them */
+  @container (max-width: 560px) { .latestRow { columns: 1; margin-right: 56px; } }   /* one under another, a strip at the right to scroll the page past them */
   .note.lost .quote::after { content: ' · not found in this document as it is now'; font-style: normal; color: var(--accent); }
   .note { border-top: 1px solid var(--rule); padding: 10px 0; }
   /* a reply, under the note it answers */
@@ -1299,6 +1307,14 @@
   #favBtn { flex: none; padding: 3px 9px; color: var(--muted); font: 600 12px var(--head); }
   #favBtn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   #favBtn:disabled { opacity: .45; }
+  #mini .pl-fade { color: var(--muted); }
+  #mini .pl-fade[aria-pressed="true"] { color: var(--accent2); }
+  /* the crossfade's length, in a flyout over its switch (showFadeFly) */
+  #fadeFly { position: fixed; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 12px var(--head); }
+  #fadeFly[hidden] { display: none; }
+  #fadeFly input { width: 120px; accent-color: var(--accent); }
+  #fadeFly .what { font-weight: 600; }
+  #fadeFly .said { min-width: 3ch; color: var(--muted); font-variant-numeric: tabular-nums; }
   #tagBtn { flex: none; padding: 3px 9px; color: var(--muted); font: 600 12px var(--head); }
   #tagBtn:disabled { opacity: .45; }
   #tagBtn[hidden] { display: none; }
@@ -1328,6 +1344,38 @@
   .tagList .item .sideB { visibility: visible; }
   .tagList .item .untag { flex: none; color: var(--muted); }
   .tagList .item .untag.sure { color: #b03a2e; font-weight: 600; }
+  /* the small picture before a line under a tag (targetThumb) */
+  .tthumb { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; overflow: hidden; border-radius: 4px; background: var(--shade); color: var(--muted); }
+  .tthumb img, .tthumb video { width: 100%; height: 100%; object-fit: cover; }
+  .tthumb svg { width: 62%; height: 62%; }
+  .tthumb.hash { font: 700 13px var(--head); }
+  .tagList .item .tthumb { width: 40px; height: 40px; border-radius: 6px; }
+  .tick.tagged .tthumb { width: 24px; height: 24px; }
+  /* the front page's Tags box: the marks, then what is under the one pressed */
+  .latest.tagbox .chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 0 2px; }
+  .latest.tagbox .chips button { padding: 1px 8px; font-size: 12px; border-radius: 12px; }
+  .latest.tagbox .chips button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .latest.tagbox .chips small { opacity: .7; }
+  .latest.tagbox .foot { margin-top: 6px; }
+  /* the main front page's pictures (drawFrontPics): rows of pictures whole, each as wide as its shape asks */
+  .frontPics { position: relative; display: flex; flex-wrap: wrap; gap: 6px; max-width: 40em; margin: 16px auto 0; }
+  .frontPics .fp { --ar: 1.5; flex: var(--ar) 1 calc(var(--ar) * 170px); max-width: calc(var(--ar) * 360px); padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--shade); cursor: zoom-in; }
+  .frontPics .fp img { display: block; width: 100%; height: auto; aspect-ratio: var(--ar); object-fit: cover; }
+  .frontPics .fpEdit { position: absolute; right: 6px; top: 6px; padding: 2px 8px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--paper) 80%, transparent); color: var(--muted); font: 12px var(--head); opacity: 0; transition: opacity .15s; }
+  .frontPics:hover .fpEdit, .frontPics .fpEdit:focus-visible { opacity: 1; }
+  @media (hover: none) { .frontPics .fpEdit { opacity: 1; } }
+  .frontPics.none .fpEdit { position: static; opacity: 1; padding: 6px 12px; border: 1px dashed var(--rule); background: none; }
+  /* choosing them */
+  #gate .card.wide { width: min(760px, calc(100vw - 32px)); max-width: none; }
+  .fpChoose { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; max-height: 50vh; overflow-y: auto; margin: 8px 0; }
+  .fpChoose .fpPick { position: relative; aspect-ratio: 1; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: var(--shade); }
+  .fpChoose .fpPick[hidden] { display: none; }
+  .fpChoose .fpPick img { width: 100%; height: 100%; object-fit: cover; }
+  .fpChoose .fpPick.on { border-color: var(--accent); }
+  .fpChoose .fpPick b { position: absolute; top: 4px; left: 4px; min-width: 20px; padding: 0 5px; border-radius: 10px; background: var(--accent); color: var(--paper); font: 700 12px/20px var(--head); }
+  .fpChoose .fpPick b:empty { display: none; }
+  .fpChoose .fpPick:disabled { opacity: .4; }
+  .listing .item.tagged { display: flex; align-items: center; gap: 8px; }
   /* a collection's page: "+ Add…", then what is in it as lines that open out where they are (collInside) */
   .collAddB { display: inline-block; margin: 0 0 12px; padding: 6px 14px; border: 1px solid var(--accent); border-radius: 18px; background: none; color: var(--accent); font: 600 14px var(--head); }
   .collAddB:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -1408,7 +1456,7 @@
     body.m-right #right { transform: none; visibility: visible; }
     #right.no-notes #notes { display: block; flex: 1 1 0; }
     body.m-side #backdrop, body.m-right #backdrop { display: block; position: fixed; inset: 0; z-index: 7; background: rgba(0, 0, 0, .4); }
-    #sideEdge, #sideToggle, #notesToggle, #rightGrip, .tabs > button:not(.keep), .file .sideBtn, .sideB { display: none !important; }
+    #sideEdge, #sideToggle, #notesToggle, #rightGrip, #sideGrip, .tabs > button:not(.keep), .file .sideBtn, .sideB { display: none !important; }
     /* each drawer's own close, at its top (see drawer); the bar's button for a drawer that is out shows pressed */
     .dClose { display: block; flex: none; width: 38px; height: 38px; padding: 0; border: 0; background: none; color: var(--ink); font-size: 26px; line-height: 1; }
     #sideHead .dClose { margin-left: auto; }
@@ -1504,6 +1552,7 @@
      once; and the page reaches the screen's edges, kept clear only of the camera's cut-out and the rounded corners
      (the safe-area insets, there since viewport-fit=cover). ---- */
   @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+    #sideGrip { display: none; }   /* the list has its own width here */
     #mobileBar { padding: 2px max(8px, env(safe-area-inset-right)) 2px max(8px, env(safe-area-inset-left)); }
     #mobileBar button { padding: 4px 10px; }
     #mobileBar #mTools { padding: 4px; }
@@ -1629,6 +1678,7 @@
 <div id="app">
   <header id="mobileBar"><button id="mBack" aria-label="Back" title="Back (hold for the latest opened)">‹</button><button id="mFiles" aria-label="Files and outline">☰</button><button id="mHead" type="button" title="Contents of this document"><span class="dot"></span><span id="mTitle"></span><small id="mWhere" hidden></small></button><button id="mTools" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes">Notes</button><button id="mMore" aria-label="More: this page, its tabs, keep it on this device" title="More: this page, its tabs, keep it on this device">⋯</button></header>
   <button id="sideEdge" aria-label="Show sidebar" title="Sidebar (hover to peek, click to keep open)">›</button>
+  <div id="sideGrip" title="Drag to make the list wider; double-click for its own width"></div>
   <nav id="side" aria-label="Files and outline">
     <div id="sideHead">
       <h1 id="hubHome" role="button" tabindex="0" title="Go to the front page"><span id="hubTitle"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg></h1>
