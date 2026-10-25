@@ -7321,6 +7321,7 @@ function itemActions(it) {
     put('Open', () => openDoc(collPath(it.id)));
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
+    put('Tag…', () => startPick([{ label: refLabel(c.name), target: 'collection:' + it.id }]));
     put('Rename…', () => showGate(`Rename “${c.name}”`, (card) => { const [w, name] = field('Its name'), go = el('button', 'main', 'Rename'); name.value = c.name; go.onclick = () => { renameCollection(it.id, name.value); closeGate(); }; onEnter(name, () => go.click()); card.append(w, go); }, true));
     put('Delete collection (nothing in it is removed)', () => { const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(it.id); if (activeDoc() === collPath(it.id) && up && docOf(up)) openDoc(up); }, true);
   } else if (it.kind === 'note') {
@@ -8365,7 +8366,7 @@ for (const [kind, text] of [['note', 'annotation / highlight'], ['doc', 'documen
   refMenu.append(b);
 }
 $('composer').append(refMenu);
-const REF_TARGETS = '#found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
+const REF_TARGETS = '#found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
 const REF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
 const refWatch = new MutationObserver(() => paintRefs());   // lists are redrawn while the buttons are showing
 // What an item on the page is, as a label and a target to open: a file, a heading, a note or highlight.
@@ -8382,6 +8383,8 @@ function refParts(node) {
     return d ? { label: label(node.textContent) || 'heading', target: encPath(d) + (slug ? '#' + slug : '') } : null;
   }
   if (node.dataset.folder) return { label: label(node.dataset.folder.split('/').pop()) + '/', target: encPath(node.dataset.folder) + '/' };   // a folder: its path, ending in "/"
+  // A collection (its line in the list, or its card): everything in it carries the tag (see tagIndex).
+  if (node.dataset.coll || isCollPath(node.dataset.path)) { const id = node.dataset.coll || collIdOf(node.dataset.path); return collById(id) ? { label: label(collName(id)), target: 'collection:' + id } : null; }
   const path = node.dataset.path, d = docOf(path);
   return { label: label(d && !isMedia(path) ? (d.front ? config.title : d.title) : path.split('/').pop()), target: encPath(path) + (node.dataset.hash ? '#' + node.dataset.hash : '') };
 }
@@ -8524,12 +8527,13 @@ const STARTER_ID = 'starter';   // the starter material (hub.json's "starter") a
 const collById = (id) => collections.find((c) => c.id === id);
 const collName = (id) => collById(id)?.name || 'a collection';
 // The paths a file, folder, book or tag target stands for (collections are followed by membersOf itself).
-function expandTarget(target) {
+function expandTarget(target, seen = new Set()) {
   const kind = targetKind(target), path = targetPath(target);
+  if (kind === 'collection') return [...membersOf(collections, collIdOf(target), (t) => expandTarget(t, seen), seen)];
   const under = (f) => docs.filter((d) => d.path.startsWith(f + '/') && !isFront(d.path) && !d.gallery && !d.front).map((d) => d.path);
   if (kind === 'folder') return under(path);
   if (kind === 'file' || kind === 'heading' || kind === 'note') { const d = docOf(path); return d && !d.gallery ? [path] : tally.has(path) ? under(path) : []; }   // a book is a folder of pages
-  if (kind === 'tag') { const g = groups.find((x) => x.tag.toLowerCase() === target.slice(1).toLowerCase()); return (g?.items || []).flatMap((it) => (targetKind(it.target) === 'collection' ? [] : expandTarget(it.target))); }
+  if (kind === 'tag') { if (seen.has(target)) return []; seen.add(target); const g = groups.find((x) => x.tag.toLowerCase() === target.slice(1).toLowerCase()); return (g?.items || []).flatMap((it) => expandTarget(it.target, seen)); }
   return [];
 }
 let collMembers = new Map();   // id -> the documents in it (membersOf); forgotten when the collections or the list of documents change
@@ -8556,6 +8560,7 @@ function targetLabel(target) {
 }
 function saveCollections() {
   collMembers = new Map();
+  tagIdx = null;
   store.set('collections:' + config.root, collections);
   sendCollections();
   applyLocks();   // a collection's page is registered there
@@ -8598,6 +8603,7 @@ function collectionsChanged() {
   collections = theirs;
   store.set('collections:' + config.root, collections);
   collMembers = new Map();
+  tagIdx = null;
   refreshCollections();
 }
 // Draw again whatever shows the collections: the list, the library on the front page, and any collection's page that is open.
@@ -8948,6 +8954,7 @@ function tagIndex() {
       try { path = decodeURIComponent(cut < 0 ? it.target || '' : it.target.slice(0, cut)); } catch { continue; }
       if (!path) continue;
       if (hash.startsWith('note:')) put(noteIds, hash.slice(5), tag);
+      else if (path.startsWith('collection:')) { for (const p of membersIn(collIdOf(path))) put(docsT, p, tag); }   // a collection: every document in it, through what it refers to
       else if (path.endsWith('/')) dirs.push([path, tag]);
       else if (hash && !hash.includes('=')) { put(heads, path + '#' + hash, tag); put(partly, path, tag); }   // a heading ("item=", "page=": a place in the whole)
       else put(docsT, path, tag);
@@ -9513,6 +9520,7 @@ async function openRef(target, side) {
   let path;
   try { path = decodeURIComponent(cut < 0 ? target : target.slice(0, cut)); } catch { return; }
   if (path.endsWith('/') && cut < 0) return openFolder(path.slice(0, -1), side);
+  if (path.startsWith('collection:')) return collById(collIdOf(path)) ? openDoc(collPath(collIdOf(path)), { side }) : undefined;
   if (!docOf(path)) return;
   await openDoc(path, { side, hash: id ? undefined : hash || undefined });
   if (id) showNote(id);

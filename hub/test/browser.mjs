@@ -1735,6 +1735,40 @@ const checks = [
     check(t, true, '"keep this one" puts the other versions away on this device');
     await api('/api/config', 'PUT', { alike: { same: [], apart: [] } });
   }],
+  ['tags and collections', async (t) => {
+    // A collection under a tag: everything in it carries the tag. A tag in a collection: everything carrying it is a member.
+    const p = await page(t);
+    await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'discrete-math/' }] }, { id: 'c2', name: 'Tagged', ts: 1, items: [{ target: '#maths' }] }], tags: [] });
+    // From the collection's own menu (its tab, which does not depend on how the list is laid out), "Tag…": the pick bar names the tag; saved as #maths.
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
+    await p.click('.pane.active .tab.active', { button: 'right' });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Tag…'));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => !document.getElementById('pickBar').hidden && /1 picked/.test(document.getElementById('pickBar').textContent));
+    await p.fill('#pickBar input', 'maths');
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'save').click());
+    let cfg;
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).tags?.some((g) => g.tag === 'maths'); i++) await p.waitForTimeout(100);
+    check(t, cfg.tags.find((g) => g.tag === 'maths')?.items.some((it) => it.target === 'collection:c1'), 'the collection is under the tag on the hub, as "collection:<id>"');
+    // #maths finds the documents in the collection.
+    await p.fill('#find', '#maths');
+    await until(p, () => document.querySelector('#found .hit[data-path="discrete-math/lessons/4-relations.md"]'));
+    check(t, true, '#maths finds a document inside the collection: the tag follows into it');
+    await p.fill('#find', '');
+    // The tag's list opens the collection.
+    await p.evaluate(() => { const b = [...document.querySelectorAll('#tree .tag')].find((x) => x.textContent.startsWith('#maths')); if (b.getAttribute('aria-expanded') !== 'true') b.click(); });   // open after saving already: left so
+    await until(p, () => document.querySelector('#tree .sect.group .kids .file'));
+    await p.evaluate(() => document.querySelector('#tree .sect.group .kids .file').click());
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
+    check(t, true, 'the collection in the tag’s list opens its page');
+    // The tag as a collection's item: the collection "Tagged" holds #maths, so its members are the documents under the tag, through the collection.
+    await open(p, 'collection:c2/');
+    await until(p, () => document.querySelector('.pane.active .tag'));
+    await until(p, () => document.querySelector('.pane.active .item[data-path="discrete-math/lessons/4-relations.md"]'));
+    check(t, true, 'a tag in a collection: what carries the tag, through the other collection, is listed, and no loop');
+    await api('/api/config', 'PUT', { collections: [], tags: [] });
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------
