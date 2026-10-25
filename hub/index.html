@@ -946,6 +946,13 @@
   #tree .sect.group > .kids { padding: 2px 0 0 4px; }
   #pickBar .tags { flex: 1 1 100%; margin-top: 3px; }
   #tree .sect.group .file button { visibility: visible; font-size: 13px; }
+  /* a line under a tag (tagLineButtons): download, kept here or not (○ ●), → open on the right, × out from under the tag */
+  .sect.group .file { align-items: center; }
+  :is(.sect.group .file, .tick.tagged) .dlB { flex: none; display: inline-flex; width: 20px; height: 20px; padding: 3px; border-radius: 3px; color: var(--accent); }
+  :is(.sect.group .file, .tick.tagged) .dlB svg { width: 100%; height: 100%; }
+  :is(.sect.group .file, .tick.tagged) .dlB:hover { background: var(--shade); }
+  .sect.group .file .untag { color: var(--muted); }
+  .sect.group .file .untag:hover { color: var(--accent); }
   #tree .group-foot { display: flex; gap: 12px; padding-left: 4px; }
   /* a file of saved links: one card, a list of its addresses on pointing at it, the media itself on pressing it */
   .linkcard { position: relative; border: 1px solid var(--rule); background: var(--shade); margin: 6px 0; }
@@ -1002,6 +1009,12 @@
   .latest summary small { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
   .latest.favs { clear: right; margin-top: 8px; max-height: 50vh; }   /* what is in #fav, under the latest notes */
   .tick { border-left: 3px solid var(--rule); padding: 3px 0 3px 8px; margin-top: 8px; cursor: pointer; }
+  .tick.tagged { display: flex; align-items: center; gap: 6px; }   /* a line of #fav on the front page, with its buttons at the end */
+  .tick.tagged .said { flex: 1; min-width: 0; }
+  .tick.tagged .acts { flex: none; display: flex; align-items: center; gap: 2px; }
+  .tick.tagged .acts button { border: 0; padding: 0 3px; background: none; font-size: 13px; color: var(--muted); }
+  .tick.tagged .acts .st.kept { color: #3f8f4f; }
+  .tick.tagged .acts .sideB { color: var(--accent); }
   /* where you were, at the top of the main front page's column */
   .latest.where + .latest { clear: right; margin-top: 8px; }
   .latest[hidden] { display: none; }
@@ -1251,6 +1264,8 @@
     .tabs > button.newTab { display: block; margin-left: auto !important; padding: 0 14px; border-left: 1px solid var(--rule); color: var(--ink); font-size: 22px; line-height: 1; }
     body.m-add #pickNote { display: block; margin: 0 0 8px; padding: 8px 10px; border-left: 3px solid var(--accent2); background: var(--shade); color: var(--ink); font: 14px var(--head); }
     .file .q { visibility: visible; width: 32px; height: 32px; padding: 6px; }
+    :is(.sect.group .file, .tick.tagged) :is(.dlB, .st, .untag) { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; font-size: 15px; }
+    :is(.sect.group .file, .tick.tagged) .dlB { padding: 7px; }
     .track .q, .listing .item .q, .viewbar .q { width: 34px; height: 34px; padding: 6px; }
     .viewbar .keepB, .thumb .keepB { width: 34px; height: 34px; padding: 7px; }
 
