@@ -1,5 +1,16 @@
 # Hub — to do
 
+## Tags kept whole on this device; a tag's chip has the menu; nothing in the nav selected on a phone (25 October 2026)
+
+Asked from the phone, after the long-press fix below: the no-selection held for the file list's own lines but not for the rest of the nav (the tags' chips among them), the chips had no menu, and a whole tag could not be kept on the device in one go.
+
+- [x] On a touch screen, all of `#side` (the nav) and every tag chip (`.tag`, wherever drawn) are added to `NO_SELECT`: no selection, no iOS callout. A box of text in them still takes typing.
+- [x] A tag's chip is an item (`.tag[data-chip]` in `ITEM_TARGETS`; `itemOf` gives `{ kind: 'tag', tag }`): the nav's chips, those under a tag's search, a collection's page and its folded list. Its menu (`itemActions`): open its page, open it beside, keep all of it on this device (or the rest, or remove the copies, asked twice), find what carries it, add things…, delete tag (a tag of hub.json's only). The pick bar's chips are not items (they choose where picks go).
+- [x] Keeping a tag (`tagHere`, `keepTag`, `dropTag`, `tagKeepAct` in `app.js`, beside `keepFolder`): every file the tag stands for (`expandTarget('#tag')`: what was put under it, folders, books and collections followed, and the files tagged so in themselves), counted as a folder's are (`keepableIn`'s rules), kept one after another through `keepAll` and so `keepCopy`: each counts only once read back from this device, a PDF only with what draws it, and "no room" stops the rest and is said with the browser's numbers. Offered under the tag's list in the nav ("keep all of it on this device (n)", "all n on this device" once done, "keeping… x of y" meanwhile), on its menu and on its page.
+- [x] The finger lifted after a long press no longer also presses the item (`pressed`, a click caught once): a chip would have opened or closed its list under the menu.
+- [x] Browser suite: "keep a tag" (the chip's menu; its page from it; both files kept from it, the nav saying so; removal asked twice; kept again from the nav in one press; on a phone the nav and a chip select nothing, and a long press on a chip leaves its list as it was); "tags from files" now expects the keep on a tag's page beside "add things…".
+- [ ] Not checked here: the suite itself (the engine could not be installed where this was done; CI runs it), a real iPhone, a tag kept with the server stopped afterwards (the same `keepCopy` as `npm run test:offline` checks).
+
 ## A long press on a phone opens the reader's menu only, not iOS's selection (25 October 2026)
 
 A long press on a line of the file list, a card, a tab or any other item opened the item menu, and on an iPhone also selected the line's text and showed iOS's own "Copy / Look up" bar over it.
