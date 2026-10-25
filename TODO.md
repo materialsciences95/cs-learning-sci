@@ -8,7 +8,7 @@ Reported from the phone: a folder of chord sheets exported from Chordbook (one H
 - [x] A blank page drawn by scripts says so: a page whose body shows no text and no picture but holds a script (one not of JSON) gets a paragraph at its top saying the hub does not run a page's scripts, and where to list it under `"scripts"` in `hub.json`.
 - [x] Checked on a scratch copy, headless Chromium, Linux: two Chordbook exports in a folder are named "Another Song" and "At Your Best You Are Love The Isley Brothers" (hover: "… (it calls itself “Chordbook”)"); opened, the paragraph shows; with one listed under `"scripts"` it draws whole (the song, its fretboard, its chords). Browser suite 58 of 58.
 - [ ] Running such pages without editing `hub.json` page by page (a folder entry, or a switch in the reader): a change to what may run, waiting on the user's choice.
-- [ ] A page listed under `"scripts"` does not run offline: with the hub out of reach the reader writes the kept copy into the frame as `srcdoc`, which takes the reader's own policy (no inline script), so it stays blank. It wants the worker to keep and hand over the server's answer with its policy, as for a gallery (`keepCards`).
+- [ ] A page listed under `"scripts"` does not run offline: with the hub out of reach the reader writes the kept copy into the frame as `srcdoc`, which takes the reader's own policy (no inline script), so it should stay blank (from the rule; not yet tried). It wants the worker to keep and hand over the server's answer with its policy, as for a gallery (`keepCards`).
 
 ## Tags kept whole on this device; a tag's chip has the menu; nothing in the nav selected on a phone (25 October 2026)
 
