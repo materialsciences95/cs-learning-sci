@@ -2761,9 +2761,9 @@ function showLock(pane, folder) {
 }
 // What can be done with a folder as a whole, under its page (its front page, or the one made for it: a gallery,
 // a music page, a page of cards): bring it up to date, lock it, take it out of the workspace.
-// "put in a collection…" on a folder's page: the folder as a whole, a reference (see collections).
+// "add to a collection…" on a folder's page: the folder as a whole, a reference (see collections).
 function putInColl(folder) {
-  const b = el('button', '', 'put in a collection…');
+  const b = el('button', '', 'add to a collection…');
   b.title = 'Put this folder in one of your collections, or a new one. It stays where it is on the hub';
   b.onclick = () => chooseCollection([encPath(folder) + '/'], (c) => openDoc(collPath(c.id)));
   return b;
@@ -4781,9 +4781,10 @@ async function drawDoc(pane, hash, keepScroll) {
     says.append(page);
     (article.querySelector('h1') || article.firstChild)?.after(says);
   }
-  // The main front page gives up its right-hand corner to the latest notes and
-  // highlights. The box sits outside the article, so it is not itself highlighted.
-  if (docOf(path)?.front) { scroller.classList.add('has-latest'); scroller.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest favs')); }
+  // The main front page has, over its title, where you were, the latest notes and highlights and #fav: side by side,
+  // two across, in the page's flow (25 October 2026; REVIEW.md 79; they were a column at the right, which pushed the
+  // folders' cards down below them). Outside the article, so they are not themselves highlighted.
+  if (docOf(path)?.front) { const row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest favs')); scroller.classList.add('has-latest'); scroller.append(row); }
   scroller.append(article);
   v.body.replaceChildren(scroller);
   Object.assign(v, { scroller, article, surface: article });
@@ -6647,9 +6648,18 @@ function sizeSlider(cls = '') {
 }
 function ensureSlider(article) {
   const first = article.querySelector('.thumbs');
-  if (!first || article.querySelector('.cardSize.auto')) return;
+  if (!first) return;
+  // The bar over a list (gallery, list or table, the sort) stays at the top of the pane as the list scrolls: on a page
+  // with cards it carries the slider too, so the bar never covers the page's own (REVIEW.md 78).
+  for (const bar of article.querySelectorAll('.listBar')) barSlider(bar);
+  if (article.querySelector('.cardSize.auto')) return;
   const box = first.closest('.library');
   if (box) box.prepend(sizeSlider(' auto')); else first.before(sizeSlider(' auto'));
+}
+function barSlider(bar) {
+  if (bar.querySelector('.cardSize')) return;
+  const v = bar.querySelector('.viewAs');
+  if (v) v.after(sizeSlider()); else bar.prepend(sizeSlider());
 }
 // The gallery of a file of links is a page apart; its slider says what it was set to.
 window.addEventListener('message', (e) => {
@@ -7279,7 +7289,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.sect.group .file[data-target], .latest.favs .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.favs .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -7334,7 +7344,7 @@ function itemActions(it) {
       if (kept.has(it.path)) put('Remove from this device', () => dropCopy(it.path), true);
       else if (net.online) put('Keep on this device', () => keepCopy(it.path));
     }
-    put('Put in a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
+    put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
@@ -7347,7 +7357,7 @@ function itemActions(it) {
       if (h.all) put('Remove the copies from this device', () => dropFolder(it.path), true);
       else if (net.online && !keeping) put(h.here ? 'Keep the rest on this device' : 'Keep all of it on this device', () => keepFolder(it.path));
     }
-    put('Put in a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
+    put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
     if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
     else put('Put away on this device', () => putAside([it.path + '/']));
@@ -7365,7 +7375,7 @@ function itemActions(it) {
     if (!n) return out;
     put('Go to it', () => showNote(it.id));
     put('Tag…', () => askTag({ label: refLabel(n.text || n.quote) || 'note', target: `${target(n.doc)}#note:${n.id}` }));
-    put('Put in a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => openDoc(collPath(c.id))));
+    put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => openDoc(collPath(c.id))));
   }
   return out;
 }
@@ -7762,7 +7772,7 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
   const offered = (id) => (id === 'all' ? has.length > 1 : has.includes(id));
   // A folder with one kind of thing in it lists that, with no tile to press for it. One with several opens on what
   // it was left on, else on `first`, else (unless it is large) on everything: what is in a folder is seen on arriving.
-  const lone = !!folder && has.length === 1;
+  const lone = (!!folder || key.startsWith('browse:collection:')) && has.length === 1;   // a collection's page too
   const chosen = () => {
     if (lone) return has[0];
     const c = state.browse && key in state.browse ? state.browse[key] : first ?? (folder && inside.length <= 400 ? 'all' : null);
@@ -7796,7 +7806,7 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
         viewAs.append(b);
       }
       bar.append(viewAs);
-      if (tabled) { fileTable(listing, files, folder, pane, whereOf, key); return; }
+      if (tabled) { fileTable(listing, files, folder, pane, whereOf, key); const art = listing.closest('article'); if (art) ensureSlider(art); return; }
     }
     if (files.length > 1) bar.append(sortSelect(key, draw));
     // Everything is listed together unless "group by folder" is chosen: offered only where what is listed is in more folders than one.
@@ -7810,6 +7820,7 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
       bar.append(mode);
     }
     if (open === 'all' || open === 'media') bar.prepend(...bar.querySelectorAll('.viewAs'), sizeSlider());
+    else { const art = listing.closest('article'); if (art?.querySelector('.thumbs')) barSlider(bar); }   // cards elsewhere on the page: the bar has the slider too
     if (!bar.children.length) bar.remove();
     const section = (title, items, build) => { if (items.length) { if (title) listing.append(el('h5', '', title)); build(items); } };
     const itemRow = (d, where) => {
@@ -8587,7 +8598,7 @@ for (const [kind, text] of [['note', 'annotation / highlight'], ['doc', 'documen
   refMenu.append(b);
 }
 $('composer').append(refMenu);
-const REF_TARGETS = '.sect.group .file[data-target], .tagList .item[data-target], #found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
+const REF_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .tagList .item[data-target], #found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
 const REF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
 const refWatch = new MutationObserver(() => paintRefs());   // lists are redrawn while the buttons are showing
 // What an item on the page is, as a label and a target to open: a file, a heading, a note or highlight.
@@ -8905,10 +8916,10 @@ function collectionChoice(card, { exclude = [], top = null, make = null, chosen 
     card.append(nameWrap, go);
   }
 }
-// "Put in a collection…", for anything that can be referred to: an existing collection in one press, or a new one by name.
+// "Add to a collection…", for anything that can be referred to: an existing collection in one press, or a new one by name.
 function chooseCollection(targets, after = null) {
-  showGate('Put in a collection', (card) => collectionChoice(card, {
-    make: 'Make it and put them in',
+  showGate('Add to a collection', (card) => collectionChoice(card, {
+    make: 'Make it and add them',
     chosen: (id, name) => { closeGate(); const c = id ? collById(id) : makeCollection(name, null, targets); const n = id ? putInCollection(id, targets) : targets.length; after?.(c, n); },
   }), true);
 }
@@ -8958,18 +8969,26 @@ function collectionBody(article, pane, id) {
     else if (kind === 'tag') tags.push(it.target);
     else if (kind === 'collection') refs.push(collById(collIdOf(it.target)));
   }
-  // One row of cards: the collections inside it, then those it refers to, then its folders.
+  // "+ Add…" first, where it is seen at once, on a phone too (askAdd); then the collections inside it, those it refers
+  // to, and its folders and books, as lines that open out where they are (collInside).
+  const addB = el('button', 'collAddB', '+ Add\u2026');
+  addB.type = 'button';
+  addB.title = 'Add a file, a folder, a tag or another collection: type its name';
+  addB.onclick = () => (tagAsk.hidden ? askAdd(id, addB.getBoundingClientRect()) : closeTagAsk());
+  article.append(addB);
   if (kids.length || refs.length || folders.length) {
-    const grid = collectionCards(pane, [...kids, ...refs]);
-    for (const card of [...grid.children].slice(kids.length)) card.title += ' · here as well';
-    if (folders.length) grid.append(...folderCards(pane, folders.map((path) => ({ path, unit: unitOf(path) }))).children);
-    article.append(grid);
+    const acc = el('div', 'accList');
+    collInside(pane, acc, id, new Set([id]), true);
+    article.append(acc);
   }
   if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.title = `Everything carrying ${tag}`; b.onclick = () => findTagged(tag.slice(1)); row.append(b); } article.append(row); }
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
-  const members = membersIn(id);
-  if (members.size) appendBrowse(article, pane, '', 'all', 'browse:' + collPath(id), (d) => members.has(d.path));
-  else if (!kids.length && !folders.length && !tags.length && !refs.length) article.append(el('p', 'sub', 'Nothing in it yet. “add things…” below picks what goes in; “put in a collection…” on any folder’s page puts that folder here.'));
+  // Its own documents (and those carrying a tag that is in it) are listed as a folder's are: the gallery or the table,
+  // the sort. What is in its folders and collections is seen by opening them out above.
+  const own = new Set(c.items.flatMap((it) => { const k = targetKind(it.target); return k === 'file' || k === 'heading' || k === 'note' ? [targetPath(it.target)] : k === 'tag' ? expandTarget(it.target) : []; }));
+  const ownBooks = [...own].filter((p) => !docOf(p) && tally.has(p));
+  if (own.size) appendBrowse(article, pane, '', 'all', 'browse:' + collPath(id), (d) => own.has(d.path) || ownBooks.some((b) => inBook(b, d.path)));
+  else if (!kids.length && !folders.length && !tags.length && !refs.length) article.append(el('p', 'sub', 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
   if (gone.length) {
     const box = el('div', 'listing');
     box.append(el('h5', '', 'Not on the hub now'));
@@ -9262,7 +9281,7 @@ function paintCount() {
 pickName.addEventListener('input', paintHints);
 // Most recently made or added to, first. (A group from before this was kept has no time: those follow, the last made first.)
 const recentGroups = () => groups.map((g, i) => [g, i]).sort(([a, i], [b, j]) => (b.ts || 0) - (a.ts || 0) || j - i).map(([g]) => g);
-const pickHash = el('b', '', '#'), pickInto = el('button', '', 'into a collection…'), pickKeep = el('button', '', 'keep on this device'), pickDrop = el('button', '', 'remove from this device');
+const pickHash = el('b', '', '#'), pickInto = el('button', '', 'add to a collection…'), pickKeep = el('button', '', 'keep on this device'), pickDrop = el('button', '', 'remove from this device');
 pickKeep.type = pickDrop.type = 'button';
 pickKeep.title = 'Keep every file and folder picked on this device';
 pickDrop.title = 'Remove the copies of every file and folder picked from this device (they stay on the hub)';
@@ -9595,67 +9614,228 @@ tagAsk.setAttribute('aria-label', 'Put under a tag');
 document.body.append(tagAsk);
 let menuAt = { x: 80, y: 80 };   // where the item menu was last shown: "Tag…" opens the box there
 function closeTagAsk() { tagAsk.hidden = true; tagAsk.replaceChildren(); }
-function askTag(item, at = null) {
-  if (!item) return;
+// The box itself, for a tag (askTag) or a collection (askAdd): a line of what it is for, a box to type in, the choices
+// offered under it as it is typed (↑ ↓ to choose, Enter or a press to take one; the box stays, for one more), a line
+// saying what was done or what is so already, and anything else at its foot. `cfg`: { what, label, sign, placeholder,
+// offer(typed) → [{ text, small, in, … }], take(o) (returns what to say), said() (the line when nothing was just
+// done), foot }. Beside what opened it: above it when that is low on the screen (the note box), under it otherwise.
+function openAsk(cfg, at = null) {
   const input = el('input'), list = el('div', 'tagSugs'), said = el('div', 'tagSaid'), head = el('div', 'tagHead');
-  input.placeholder = 'tag name';
-  input.setAttribute('aria-label', 'Tag name');
+  input.placeholder = cfg.placeholder;
+  input.setAttribute('aria-label', cfg.label);
   input.autocomplete = 'off';
-  input.maxLength = 40;
-  head.append(el('b', '', '#'), input);
+  input.maxLength = 80;
+  head.append(el('b', '', cfg.sign), input);
   let sel = -1, opts = [];
-  const inTag = (g) => g.items.some((x) => x.target === item.target);
-  const draw = () => {
-    const typed = tagName(input.value), low = typed.toLowerCase();
-    const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => g.tag.toLowerCase().includes(low));
-    opts = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8)
-      .map((g) => ({ tag: g.tag, n: g.items.length, in: inTag(g) }));
-    if (typed && !opts.some((o) => o.tag.toLowerCase() === low)) opts.push({ tag: typed, n: 0, made: true });
-    if (typed && sel < 0) sel = 0;
+  const draw = (just) => {
+    opts = cfg.offer(input.value.trim());
+    if (input.value.trim() && sel < 0 && opts.length) sel = 0;
     sel = Math.min(sel, opts.length - 1);
     list.replaceChildren(...opts.map((o, i) => {
-      const b = el('button', 'tagSug' + (o.in ? ' in' : ''), '#' + o.tag);
+      const b = el('button', 'tagSug' + (o.in ? ' in' : ''), o.text);
       b.type = 'button';
       b.setAttribute('role', 'option');
       b.setAttribute('aria-selected', i === sel);
-      b.append(el('small', '', o.made ? 'new tag' : o.in ? 'under it already' : String(o.n)));
+      if (o.small) b.append(el('small', '', o.small));
       b.onmousedown = (e) => e.preventDefault();   // the box keeps the cursor
-      b.onclick = () => choose(o);
+      b.onclick = () => take(o);
       return b;
     }));
-    const now = groups.filter(inTag);
-    said.replaceChildren(...(now.length ? ['Under ', ...now.flatMap((g, i) => { const a = el('button', 'qlink', '#' + g.tag); a.title = `#${g.tag}'s page`; a.onclick = () => { closeTagAsk(); openDoc(tagPath(g.tag)); }; return i ? [' ', a] : [a]; })] : ['Under no tag yet.']));
+    said.replaceChildren(...(just ? [el('b', '', just + ' ')] : []), ...cfg.said());
   };
-  const choose = (o) => {
+  const take = (o) => {
     if (!o) return;
-    if (o.in) { said.textContent = `Under #${o.tag} already.`; return; }
-    addToTag(o.tag, [item]);
+    if (o.in) { said.textContent = o.inSays || 'There already.'; return; }
+    const just = cfg.take(o);
     input.value = '';
     sel = -1;
-    draw();
-    said.prepend(el('b', '', `Put under #${o.tag}. `));
+    draw(just);
     input.focus();
   };
   input.oninput = () => { sel = -1; draw(); };
   input.onkeydown = (e) => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % Math.max(1, opts.length); draw(); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (sel >= 0) choose(opts[sel]); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (sel >= 0) take(opts[sel]); }
     else if (e.key === 'Escape') { e.preventDefault(); closeTagAsk(); }
   };
-  const x = el('button', 'x', '\u00d7');
+  const x = el('button', 'x', '×');
   x.type = 'button';
   x.title = 'Close';
   x.setAttribute('aria-label', x.title);
   x.onclick = closeTagAsk;
   head.append(x);
-  tagAsk.replaceChildren(el('div', 'tagWhat', 'Tag: ' + (item.label || targetLabel(item.target))), head, list, said);
+  tagAsk.setAttribute('aria-label', cfg.label);
+  tagAsk.replaceChildren(el('div', 'tagWhat', cfg.what), head, list, said, ...(cfg.foot || []));
   tagAsk.hidden = false;
   draw();
-  // Beside what opened it: above it when it is low on the screen (the note box), under it otherwise.
   const r = at || { left: menuAt.x, right: menuAt.x, top: menuAt.y, bottom: menuAt.y }, w = tagAsk.offsetWidth, h = tagAsk.offsetHeight;
   tagAsk.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
   tagAsk.style.top = (r.top > innerHeight / 2 ? Math.max(8, r.top - h - 6) : Math.min(innerHeight - h - 8, r.bottom + 6)) + 'px';
   input.focus();
+}
+function askTag(item, at = null) {
+  if (!item) return;
+  const inTag = (g) => g.items.some((x) => x.target === item.target);
+  openAsk({
+    what: 'Tag: ' + (item.label || targetLabel(item.target)), label: 'Tag name', sign: '#', placeholder: 'tag name',
+    offer: (raw) => {
+      const typed = tagName(raw), low = typed.toLowerCase();
+      const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => g.tag.toLowerCase().includes(low));
+      const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8)
+        .map((g) => ({ tag: g.tag, text: '#' + g.tag, small: inTag(g) ? 'under it already' : String(g.items.length), in: inTag(g), inSays: `Under #${g.tag} already.` }));
+      if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
+      return out;
+    },
+    take: (o) => { addToTag(o.tag, [item]); return `Put under #${o.tag}.`; },
+    said: () => {
+      const now = groups.filter(inTag);
+      return now.length ? ['Under ', ...now.flatMap((g, i) => { const a = el('button', 'qlink', '#' + g.tag); a.title = `#${g.tag}'s page`; a.onclick = () => { closeTagAsk(); openDoc(tagPath(g.tag)); }; return i ? [' ', a] : [a]; })] : ['Under no tag yet.'];
+    },
+  }, at);
+}
+// "+ Add…" on a collection's page: type the name of a file, a folder, a book, a tag or another collection; what has it
+// in its name is offered as it is typed (those beginning with it first; with nothing typed, what was opened lately),
+// and a press or Enter puts it in. "pick from the lists…" at its foot is the other way: + on things anywhere.
+function askAdd(id, at = null) {
+  const c = collById(id);
+  if (!c) return;
+  const inIt = (target) => c.items.some((x) => x.target === target);
+  const pick = el('button', 'qlink', 'or pick from the lists…');
+  pick.title = 'Press + on files, folders, headings, notes or tags anywhere in the reader; they go in here';
+  pick.onclick = () => { closeTagAsk(); startPick([], id); };
+  openAsk({
+    what: `Add to “${c.name}”`, label: 'Find what to add', sign: '+', placeholder: 'a file, folder, tag or collection',
+    offer: (typed) => addables(typed, id).map((o) => ({ ...o, text: o.label, small: inIt(o.target) ? 'in it already' : o.where, in: inIt(o.target), inSays: `“${o.label}” is in it already.` })),
+    take: (o) => { putInCollection(id, [o.target]); return `Added “${o.label}”.`; },
+    said: () => [`${c.items.length} in it.`],
+    foot: [pick],
+  }, at);
+}
+// What may be added to a collection, by a name typed: [{ label, target, where, kind }], ten at most, those whose name
+// begins with it first, then folders, collections, tags and files in that order. Nothing typed: what was opened lately.
+function addables(typed, id) {
+  const low = typed.toLowerCase(), out = [];
+  const docLine = (d) => ({ kind: 'file', label: isBinary(d.path) || isMedia(d.path) ? showName(d.path) : titleOf(d) || showName(d.path), target: encPath(d.path), where: folderOf(d.path).replace(/\//g, ' / ') || 'top level' });
+  if (!low) {
+    for (const p of state.recent || []) { const d = docOf(p); if (d && !d.gallery && !d.front && !isBookPage(p) && !gateOf(p)) out.push(docLine(d)); if (out.length >= 6) break; }
+    return out;
+  }
+  const named = (...names) => names.some((n) => n && n.toLowerCase().includes(low));
+  const begins = (o) => o.label.replace(/^#/, '').toLowerCase().startsWith(low);
+  for (const f of tally.keys()) {
+    if (f.includes('.epub/') || gateOf(frontOf(f)) || !named(givenName(f), lineName(f))) continue;
+    const book = /\.epub$/i.test(f), up = folderOf(f).replace(/\//g, ' / ');
+    out.push({ kind: book ? 'book' : 'folder', label: book ? givenName(f).replace(/\.epub$/i, '') : lineName(f), target: encPath(f) + (book ? '' : '/'), where: (book ? 'book' : 'folder') + (up ? ' in ' + up : '') });
+  }
+  for (const x of collections) if (x.id !== id && named(x.name)) out.push({ kind: 'collection', label: x.name, target: 'collection:' + x.id, where: 'collection' });
+  for (const g of recentGroups()) if (named(g.tag)) out.push({ kind: 'tag', label: '#' + g.tag, target: '#' + g.tag, where: `tag · ${g.items.length}` });
+  let files = 0;
+  for (const d of docs) {
+    if (files >= 200) break;
+    if (d.gallery || d.front || isFront(d.path) || isBookPage(d.path) || gateOf(d.path) || !named(titleOf(d), givenName(d.path))) continue;
+    out.push(docLine(d));
+    files++;
+  }
+  const order = { folder: 0, book: 1, collection: 2, tag: 3, file: 4 };
+  return out.sort((a, b) => (begins(b) - begins(a)) || order[a.kind] - order[b.kind]).slice(0, 10);
+}
+
+// ---- a collection's page: what is in it, opened out where it is --------------------------------------------------
+// (25 October 2026; REVIEW.md 78.) The collections in it, the ones it refers to, and its folders and books are lines
+// that open out in place to what is inside them, at any depth (folders, books, files), without going to each one's
+// gallery; "›" at a line's end opens its page. What is opened stays open while the page is drawn again, for this visit.
+const accOpen = new Set();
+function accLine(key, sign, name, count, go, fill) {
+  const d = el('details', 'acc'), sum = el('summary'), body = el('div', 'accBody');
+  sum.append(sign, el('span', 'nm', name));
+  if (count) sum.append(el('small', '', count));
+  if (go) {
+    const b = el('button', 'accGo', '›');
+    b.type = 'button';
+    b.title = 'Open its page';
+    b.setAttribute('aria-label', b.title);
+    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); go(e); };
+    sum.append(b);
+  }
+  d.append(sum, body);
+  let filled = false;
+  const show = () => { if (!filled) { filled = true; fill(body); } };
+  d.ontoggle = () => { if (d.open) { accOpen.add(key); show(); } else accOpen.delete(key); };
+  if (accOpen.has(key)) { d.open = true; show(); }
+  return [d, sum];
+}
+const svgSign = (paths) => { const s = el('span', 'kind'); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`; return s; };
+const byShown = (a, b) => givenName(a).localeCompare(givenName(b), undefined, { numeric: true, sensitivity: 'base' });
+function accFolder(pane, f) {
+  const t = tally.get(f), locked = !!gateOf(frontOf(f));
+  const n = t ? t.files.filter((p) => !isFront(p)).length + t.books.size + t.kids.size : 0;
+  const [d, sum] = accLine('f:' + f, kindIcon(kindOf(f)), lineName(f), locked ? 'locked' : n ? String(n) : '', (e) => { const page = pageOf(f); if (page) openDoc(page, { pane, side: aside(e) }); }, (body) => {
+    if (locked) return body.append(el('p', 'sub', 'Locked: its page asks for the password.'));
+    accInside(pane, body, f);
+  });
+  sum.dataset.folder = f;
+  return d;
+}
+function accInside(pane, body, f) {
+  const t = tally.get(f);
+  if (t) {
+    for (const k of [...t.kids].sort(byShown)) if (!/\.epub$/i.test(k) && (asideShown.on || !putAway(k + '/'))) body.append(accFolder(pane, k));
+    for (const b of [...t.books].sort(byShown)) body.append(accBook(pane, b));
+    for (const p of [...t.files].sort(byShown)) { const d = docOf(p); if (d && !isFront(p) && inView(d) && !gateOf(p)) body.append(accFile(pane, p)); }
+  }
+  if (!body.children.length) body.append(el('p', 'sub', 'Nothing in it.'));
+}
+// A keep mark that puts itself back, changed, once pressed (the page is not drawn again for it).
+function liveKeep(p) {
+  const st = keepMark(p, () => { const now = liveKeep(p); if (now) st.replaceWith(now); else st.remove(); });
+  return st;
+}
+function accFile(pane, p) {
+  const d = docOf(p), row = el('div', 'accFile');
+  row.dataset.path = p;
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  row.title = p;
+  row.append(el('span', 'nm', isBinary(p) || isMedia(p) ? showName(p) : titleOf(d) || showName(p)));
+  const st = liveKeep(p);
+  if (st) row.append(st);
+  row.append(rightBtn(() => openDoc(p, { side: true })));
+  row.onclick = (e) => pressFile(p, e);
+  row.onkeydown = (e) => { if (e.key === 'Enter' && e.target === row) pressFile(p, e); };
+  return row;
+}
+function accBook(pane, b) {
+  const row = el('div', 'accFile'), open = (e) => { const pages = docs.filter((d) => inBook(b, d.path)), at = bookTarget({ book: b, pages }); if (at) openDoc(at, { pane, side: aside(e) }); };
+  row.dataset.path = b;
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  row.append(el('span', 'nm', givenName(b).replace(/\.epub$/i, '')), el('small', '', 'book'), rightBtn(() => open({ altKey: true })));
+  row.onclick = open;
+  row.onkeydown = (e) => { if (e.key === 'Enter' && e.target === row) open(e); };
+  return row;
+}
+function accColl(pane, c, seen) {
+  const kids = collectionTree(collections).kids.get(c.id) || [], n = c.items.length + kids.length;
+  const [d, sum] = accLine('c:' + c.id, svgSign(KIND_ICONS.coll), c.name, n ? String(n) : '', (e) => openDoc(collPath(c.id), { pane, side: aside(e) }), (body) => collInside(pane, body, c.id, new Set([...seen, c.id]), false));
+  sum.dataset.coll = c.id;
+  return d;
+}
+// What a collection holds, as lines that open out. `top`: on its own page, where its documents are listed below, as a
+// folder's are, rather than as lines here.
+function collInside(pane, body, id, seen, top) {
+  const c = collById(id);
+  if (!c) return;
+  for (const k of collectionTree(collections).kids.get(id) || []) if (!seen.has(k.id)) body.append(accColl(pane, k, seen));
+  for (const it of c.items) {
+    const kind = targetKind(it.target), path = targetPath(it.target);
+    if (!targetThere(it.target)) continue;
+    if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && !seen.has(x.id)) { const line = accColl(pane, x, seen); line.querySelector('summary').title = 'In here as well'; body.append(line); } }
+    else if (kind === 'folder' && (asideShown.on || !putAway(path + '/'))) body.append(accFolder(pane, path));
+    else if (kind === 'file' && !docOf(path) && tally.has(path)) body.append(accBook(pane, path));
+    else if (!top && kind === 'file' && docOf(path) && !docOf(path).gallery && (asideShown.on || !putAway(path))) body.append(accFile(pane, path));
+    else if (!top && kind === 'tag') { const b = el('button', 'tag', it.target); b.onclick = () => openDoc(tagPath(it.target.slice(1))); body.append(b); }
+  }
+  if (!top && !body.children.length) body.append(el('p', 'sub', 'Nothing in it.'));
 }
 document.addEventListener('pointerdown', (e) => { if (!tagAsk.hidden && !tagAsk.contains(e.target) && e.target !== tagBtn) closeTagAsk(); }, true);
 // The groups, at the top of the file list.
