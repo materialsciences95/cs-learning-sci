@@ -46,6 +46,10 @@ function prepare() {
   writeFileSync(join(ws, 'attack.md'), '# Attack\n\n<img src="x" onerror="window.__ran = 1">\n\n<script>window.__ran = 2</script>\n\nPlain text after.\n');
   writeFileSync(join(ws, 'attack.html'), '<html><body><h1>Page</h1><script>parent.__ran = 3</script></body></html>\n');
   writeFileSync(join(ws, 'fonts.pdf'), pdfNeedingData());
+  // Code for the sandbox: a lesson with a block of JavaScript and its test cases, and a source file of its own.
+  writeFileSync(join(ws, 'sandbox.md'), '# Sandbox lesson\n\nSquare a number.\n\n```js\nconst sq = (x) => x * x;\nconsole.log(sq(4));\n```\n\n```tests\nsq(3) => 9\nsq(2) => 5\n```\n\nAnd a block in C, which does not run here.\n\n```c\nint main(void) { return 0; }\n```\n');
+  mkdirSync(join(ws, 'code'), { recursive: true });
+  writeFileSync(join(ws, 'code', 'add.js'), 'const add = (a, b) => a + b;\nadd(2, 3);\n');
   writeFileSync(join(ws, 'shelf', 'find', 'pages.pdf'), pdfWithPages());
   // A web page with a look of its own, whose highlighted paragraph will be copied in above it.
   writeFileSync(join(ws, 'styled.html'), STYLED(''));
@@ -238,6 +242,30 @@ const checks = [
     await p.locator('#settingsBtn').click();
     await p.clock.fastForward(31000);
     check(t, requests === before + 1, 'closed settings do not poll storage');
+  }],
+  ['code sandbox', async (t) => {
+    const p = await page(t);
+    await open(p, 'sandbox.md');
+    await until(p, () => document.querySelector('#panes .pane.active article .sbOpen'), null, 15000);
+    const shown = await p.evaluate(() => {
+      const a = document.querySelector('#panes .pane.active article');
+      return { buttons: a.querySelectorAll('.sbOpen').length, label: a.querySelector('.sbOpen').dataset.label, cases: !!a.querySelector('pre.sbCases'), text: a.textContent };
+    });
+    check(t, shown.buttons === 1 && shown.label === '▶ Try it: 2 test cases', `a block of JavaScript gets a button naming its test cases, a block of C in a lesson none (${shown.buttons}, ${shown.label})`);
+    check(t, shown.cases && !/Try it/.test(shown.text), 'the cases are marked as such, and the button adds no words to the page (highlights are placed as before)');
+    await p.click('#panes .pane.active article .sbOpen');
+    await until(p, () => document.querySelector('.sandbox .cm-content'), null, 15000);
+    await p.click('.sbHead .sbRun');
+    await until(p, () => document.querySelector('.sbOut .sbLine.sum'));
+    check(t, (await p.textContent('.sbOut .sbLine.sum')) === '1 of 2 test cases passed', 'the sandbox opens from the page and runs the cases');
+    await p.keyboard.press('Escape');
+    await open(p, 'code/add.js');
+    await until(p, () => document.querySelector('#panes .pane.active article .sbOpen'), null, 15000);
+    await p.click('#panes .pane.active article .sbOpen');
+    await until(p, () => document.querySelector('.sandbox .sbHead .sbRun'), null, 15000);
+    await p.click('.sbHead .sbRun');
+    await until(p, () => document.querySelector('.sbOut .sbLine.value'));
+    check(t, (await p.textContent('.sbOut .sbLine.value')) === '← 5', 'a .js file opens in the sandbox whole, and runs');
   }],
   ['starts', async (t) => {
     const p = await page(t);

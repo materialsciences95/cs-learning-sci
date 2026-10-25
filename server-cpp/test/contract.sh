@@ -186,6 +186,7 @@ run() { # run <port> <root> <log>: the request script
   req "vendor marked"         status-only "$B/vendor/marked.js"
   req "vendor highlight"      status-only "$B/vendor/highlight.js"
   echo "## vendor pdf, and its worker"; for f in pdf.mjs pdf.worker.mjs; do curl -s -o /dev/null -D - "$B/vendor/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
+  echo "## the code sandbox: its editor, and its runner, which alone may eval"; for f in codemirror.js sandbox-worker.js; do curl -s -o /dev/null -D - "$B/js/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
   # The engine's version is read from its manifest, so the answers below are the same whichever version is installed.
   echo "## vendor document engine: its manifest"; curl -s -o /dev/null -D - "$B/vendor/marginalia/manifest.json" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
   V=$(curl -s "$B/vendor/marginalia/manifest.json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1)

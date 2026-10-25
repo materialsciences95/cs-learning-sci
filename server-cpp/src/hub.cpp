@@ -2452,7 +2452,12 @@ static http::Response answer(http::Request &req) {
     // The reader's own modules: hub/js/<name>.js, by plain names only.
     if (starts_with(p, "/js/") && p.size() > 7 && p.compare(p.size() - 3, 3, ".js") == 0 &&
         std::all_of(p.begin() + 4, p.end() - 3, [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-'; })) {
-      return asset_response(WWW + p, "text/javascript");
+      http::Response r = asset_response(WWW + p, "text/javascript");
+      // The code sandbox's runner (js/sandbox.js) runs what is typed into it with eval, and under this policy may do
+      // nothing else: fetch, import and connect to nothing. It takes the storage it would share with the reader out of
+      // its own reach before running anything. See REVIEW.md, 86.
+      if (p == "/js/sandbox-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'\r\n";
+      return r;
     }
     for (const auto &a : ASSETS) {
       if (p != a.first) continue;

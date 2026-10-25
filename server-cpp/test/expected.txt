@@ -216,6 +216,13 @@ Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'
 200
 Content-Type: text/javascript; charset=utf-8
 Content-Security-Policy: default-src 'none'; script-src 'self'
+## the code sandbox: its editor, and its runner, which alone may eval
+200
+Content-Type: text/javascript; charset=utf-8
+Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'
+200
+Content-Type: text/javascript; charset=utf-8
+Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'
 ## vendor document engine: its manifest
 200
 Content-Type: application/json; charset=utf-8

@@ -1729,6 +1729,48 @@
     }
     :root[data-edges="soft"] .md table.wide tr { border-color: var(--faint); border-radius: 12px; overflow: hidden; }
   }
+  /* The code sandbox (js/sandbox.js). Under a block of code, its button (labelled from data-label, so the page's text is
+     unchanged); a ```tests block marked as the cases; and the sandbox itself, over the reader: the whole screen on a
+     phone, a panel in the middle on a wider one. */
+  .md .sbBar { margin: -.6em 0 1em; display: flex; justify-content: flex-end; }
+  .md .sbOpen { font: 13px var(--sans); padding: 4px 10px; border: 1px solid var(--rule); border-top: none; border-radius: 0 0 6px 6px; background: var(--shade); color: var(--accent); cursor: pointer; }
+  .md .sbOpen::before { content: attr(data-label); }
+  .md .sbOpen:hover, .md .sbOpen:focus-visible { background: var(--press); color: var(--press-ink); }
+  .md pre.sbCases { border-left: 3px solid var(--accent); }
+  .md pre.sbCases::before { content: "test cases"; display: block; font: 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  .sandbox { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--ink) 35%, transparent); display: flex; align-items: center; justify-content: center; }
+  .sbPanel { background: var(--paper); color: var(--ink); width: min(900px, 94vw); height: min(860px, 92vh); display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  @media (max-width: 760px) {
+    .sandbox { align-items: stretch; }
+    .sbPanel { width: 100%; height: 100%; height: 100dvh; border-radius: 0; border: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  }
+  .sbHead { display: flex; align-items: center; gap: 6px; flex: none; }
+  .sbTitle { flex: 1 1 auto; min-width: 0; font: 600 15px var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sbTitle small { display: block; font: 12px var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .sbHead button { font: 14px var(--sans); min-height: 36px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--field); color: var(--ink); cursor: pointer; }
+  .sbHead .sbRun { background: var(--accent); color: var(--paper); border-color: var(--accent); font-weight: 600; }
+  .sbHead button:disabled { opacity: .5; cursor: default; }
+  .sbHead .sbClose { font-size: 20px; line-height: 1; padding: 4px 10px; }
+  .sbEdit { flex: 1 1 50%; min-height: 120px; overflow: hidden; display: flex; }
+  .sbEdit .cm-editor { flex: 1; height: 100%; }
+  .sbLabel { flex: none; font: 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
+  .sbTests { flex: none; resize: vertical; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--field); color: var(--ink); }
+  .sbOut { flex: 1 1 35%; min-height: 80px; overflow: auto; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; padding: 6px 8px; background: var(--shade); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .sbLine { padding: 1px 0; border-bottom: 1px solid color-mix(in srgb, var(--rule) 50%, transparent); }
+  .sbLine.warn { color: var(--c-num); }
+  .sbLine.error, .sbGot.err { color: var(--accent); }
+  .sbLine.value { color: var(--c-fn); }
+  .sbLine.hint, .sbHint, .sbTook { color: var(--muted); font-family: var(--sans); }
+  .sbTook { font-size: 11px; text-align: right; margin-top: 4px; }
+  .sbLine.sum { font: 600 13px var(--sans); padding: 2px 0 6px; }
+  .sbLine.sum.pass { color: var(--c-str); }
+  .sbLine.sum.fail { color: var(--accent); }
+  .sbAt { font: 11px var(--sans); margin-right: 6px; padding: 0 5px; border: 1px solid var(--rule); border-radius: 4px; background: var(--field); color: var(--muted); cursor: pointer; }
+  .sbCase { padding: 4px 0 4px 8px; margin: 4px 0; border-left: 3px solid var(--c-str); }
+  .sbCase.fail { border-left-color: var(--accent); }
+  .sbCase .sbCall { font-weight: 600; }
+  .sbCase .sbWant { color: var(--c-str); }
+  .sbCase.fail .sbGot { color: var(--accent); }
 </style>
 </head>
 <body>

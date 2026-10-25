@@ -17,7 +17,7 @@ All JSON bodies are UTF-8. Errors are `{ "error": "message" }` with a 4xx or 5xx
 |---|---|
 | `GET /` | `index.html` |
 | `GET /app.js`, `/local.js`, `/vault.js` | the page's own scripts |
-| `GET /js/<name>.js` | a module of the page's (`hub/js/`): `<name>` is lowercase letters, digits and hyphens only; 404 for anything else, or a name that is not there. |
+| `GET /js/<name>.js` | a module of the page's (`hub/js/`): `<name>` is lowercase letters, digits and hyphens only; 404 for anything else, or a name that is not there. Among them (25 October 2026) the code sandbox's: `codemirror.js` (its editor, a bundle made by `npm run editor`), `sandbox.js`, and `sandbox-worker.js`, the worker that runs what is typed, sent alone with `default-src 'none'; script-src 'unsafe-eval'` (it may eval, and fetch, import or connect to nothing; `REVIEW.md` 86). Nothing of the sandbox is sent to or kept on the server. |
 | `GET /sw.js`, `/manifest.webmanifest`, `/icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png` | the service worker, manifest and icons: they let the page be installed and opened without the server |
 | `GET /vendor/marked.js`, `/vendor/highlight.js`, `/vendor/purify.js` | the three libraries the page loads |
 | `GET /vendor/pdf.mjs`, `/vendor/pdf.worker.mjs` | PDF.js (its legacy build, `hub/node_modules/pdfjs-dist/legacy/build/`), loaded only when the reader draws a PDF itself. The worker's file is sent with `default-src 'none'; script-src 'self'` |
