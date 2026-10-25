@@ -160,7 +160,9 @@ async function page(t, opts = COMPUTER) {
   const ctx = await browser.newContext({ serviceWorkers: 'block', ...opts });
   t.contexts.push(ctx);
   const p = await ctx.newPage();
-  p.on('pageerror', (e) => t.errors.push(e.message));
+  // Playwright's own blocking of service workers throws in a frame sandboxed without allow-same-origin (a gallery of
+  // saved links): its error, not the page's (seen 25 October 2026, gone with service workers allowed).
+  p.on('pageerror', (e) => { if (!/Service worker is disabled because the context is sandboxed/.test(e.message)) t.errors.push(e.message); });
   return p;
 }
 const open = async (p, path, hash = '') => { await p.goto(base + '/?doc=' + encodeURIComponent(path) + hash); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
@@ -1768,6 +1770,77 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .item[data-path="discrete-math/lessons/4-relations.md"]'));
     check(t, true, 'a tag in a collection: what carries the tag, through the other collection, is listed, and no loop');
     await api('/api/config', 'PUT', { collections: [], tags: [] });
+  }],
+  ['carry notes', async (t) => {
+    // Notes on one version of a document, carried to another: the same words placed exactly, edited words placed where
+    // they come closest with the old words kept, a deleted paragraph's note on its heading, a reply following its note,
+    // the originals unchanged.
+    const v1 = '# Caches\n\nA cache keeps the most recent entries and drops the oldest ones when it is full.\n\n## Lookup\n\nThe hash map finds an entry in constant time on average.\n\nLinked lists keep the order of use, newest at the front.\n';
+    const v2 = '# Caches\n\nA cache holds the most recent entries and drops the oldest ones when it is full.\n\n## Lookup\n\nLinked lists keep the order of use, newest at the front.\n';
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('versions/cache-notes.md'), { method: 'POST', body: v1 });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('versions/cache-notes v2.md'), { method: 'POST', body: v2 });
+    const post = (b) => api('/api/notes', 'POST', { doc: 'versions/cache-notes.md', ...b });
+    const same = await post({ quote: 'order of use', text: 'same words', heading: 'lookup', headingText: 'Lookup', type: 'important' });
+    const edited = await post({ quote: 'cache keeps the most recent entries', text: 'edited words', heading: 'caches', headingText: 'Caches' });
+    const gone = await post({ quote: 'finds an entry in constant time', text: 'paragraph gone', heading: 'lookup', headingText: 'Lookup' });
+    await post({ text: 'a reply', replyTo: same.id });
+    const before = JSON.stringify((await api('/api/notes')).filter((n) => n.doc === 'versions/cache-notes.md'));
+    const p = await page(t);
+    await open(p, 'versions/cache-notes v2.md');
+    await until(p, () => document.querySelector('#notes .carryOffer'));
+    check(t, await p.evaluate(() => /4 notes on another version \(cache-notes\.md\)/.test(document.querySelector('#notes .carryOffer').textContent)), 'the notes panel offers the four notes of the other version');
+    await p.evaluate(() => [...document.querySelectorAll('#notes .carryOffer button')].find((b) => b.textContent === 'show them here').click());
+    await until(p, () => document.querySelectorAll('#notes .carryPreview .note.preview').length === 4);
+    const says = await p.evaluate(() => [...document.querySelectorAll('#notes .carryPreview .meta')].map((m) => m.textContent).join(' | '));
+    check(t, /at the same words/.test(says) && /where the words come closest|by nearby words/.test(says) && /on its heading/.test(says) && /with the note it answers/.test(says) && !/not found/.test(says), 'shown here first, each with where it would go: ' + says);
+    await p.evaluate(() => [...document.querySelectorAll('#notes .carryOffer button')].find((b) => b.textContent === 'carry them here').click());
+    await until(p, () => /Carried from cache-notes\.md/.test(document.querySelector('#notes .carryBox')?.textContent || ''));
+    const all = await api('/api/notes'), copies = all.filter((n) => n.doc === 'versions/cache-notes v2.md' && n.from);
+    const of = (id) => copies.find((n) => n.from.id === id);
+    check(t, copies.length === 4, 'four copies on the other version');
+    check(t, of(same.id)?.placed === 'exact' && of(same.id).quote === 'order of use' && of(same.id).type === 'important' && of(same.id).ts === same.ts && of(same.id).text === 'same words', 'the same words: exact, with its type, time and text');
+    check(t, ['fuzzy', 'nearby'].includes(of(edited.id)?.placed) && of(edited.id).quote === 'cache holds the most recent entries' && of(edited.id).quoteFrom === 'cache keeps the most recent entries', `edited words: placed where they come closest (${of(edited.id)?.placed}), the old words kept`);
+    check(t, of(gone.id)?.placed === 'heading' && of(gone.id).heading === 'lookup', 'a paragraph gone: on its heading');
+    check(t, copies.some((n) => n.text === 'a reply' && n.replyTo === of(same.id).id), 'the reply follows its note');
+    check(t, JSON.stringify(all.filter((n) => n.doc === 'versions/cache-notes.md')) === before, 'the originals are byte for byte as they were');
+    await until(p, () => document.querySelector('#notes .carriedFrom.fresh'));
+    check(t, await p.evaluate(() => !document.querySelector('#notes .carryOffer') && [...document.querySelectorAll('#notes .carriedFrom')].length === 4), 'no more offer; each copy says where it came from, how it was placed where not exactly');
+    await until(p, () => document.querySelector('.pane.active mark[data-note]'));
+    check(t, true, 'the copies are highlighted on the page');
+  }],
+  ['gallery order', async (t) => {
+    // A file of saved links shown as a gallery: one labelled "Order" menu (as in the file either way round, by name either
+    // way, by kind either way, shuffled), remembered by the reader for the next gallery.
+    const saved = JSON.stringify([{ title: 'Bravo', thumbnailUrl: 'https://img.example/b.jpg' }, { title: 'alpha', thumbnailUrl: 'https://img.example/a.jpg' }, { title: 'Charlie', thumbnailUrl: 'https://img.example/c.jpg' }]);
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('saved/order.json'), { method: 'POST', body: saved });
+    const p = await page(t);
+    await open(p, 'saved/order.json');
+    await until(p, () => [...document.querySelectorAll('.pane.active button')].some((b) => b.textContent.startsWith('Show the pictures and media')));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active button')].find((b) => b.textContent.startsWith('Show the pictures and media')).click());
+    const frame = p.frameLocator('iframe.cards');
+    await frame.locator('#orderSel').waitFor();
+    const names = () => frame.locator('#grid .card a[title]').evaluateAll((as) => as.map((a) => a.title));
+    check(t, (await frame.locator('label.order').textContent()).startsWith('Order') && (await frame.locator('#orderSel').inputValue()) === 'file' && (await frame.locator('#orderSel option').count()) === 7, 'a labelled Order menu, as in the file to begin with, seven choices');
+    check(t, JSON.stringify(await names()) === '["Bravo","alpha","Charlie"]', 'as in the file');
+    await frame.locator('#orderSel').selectOption('name');
+    await until(p, () => true);
+    for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
+    check(t, JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'Name, A to Z (case aside)');
+    await frame.locator('#orderSel').selectOption('name-desc');
+    for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["Charlie","Bravo","alpha"]'; i++) await p.waitForTimeout(100);
+    check(t, JSON.stringify(await names()) === '["Charlie","Bravo","alpha"]', 'Name, Z to A');
+    await until(p, () => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('layout:'))) || '{}').cardsOrder === 'name-desc');
+    check(t, true, 'the reader remembers it');
+    await frame.locator('#orderSel').selectOption('file-rev');
+    await until(p, () => /[?&]rev=1/.test(document.querySelector('iframe.cards')?.src || ''));
+    await frame.locator('#orderSel').waitFor();
+    for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["Charlie","alpha","Bravo"]'; i++) await p.waitForTimeout(100);
+    check(t, JSON.stringify(await names()) === '["Charlie","alpha","Bravo"]' && (await frame.locator('#orderSel').inputValue()) === 'file-rev', 'as in the file, last first: the gallery loaded again, turned round');
+    await frame.locator('#orderSel').selectOption('name');
+    await until(p, () => /[?&]rev=0/.test(document.querySelector('iframe.cards')?.src || '') && /order=name/.test(document.querySelector('iframe.cards')?.src || ''));
+    await frame.locator('#orderSel').waitFor();
+    for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
+    check(t, (await frame.locator('#orderSel').inputValue()) === 'name' && JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'back from last first to a name order: loaded again, by name');
   }],
 ];
 

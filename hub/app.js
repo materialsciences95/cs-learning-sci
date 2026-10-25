@@ -3,6 +3,7 @@
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
+import { planCarry } from './js/carry.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -21,6 +22,7 @@ const { clear, clearFound, domMap, highlight, locate, pageRange, pageText, point
 const { Flyout, threadOn, endRect } = await import(MG + 'flyout.js');
 // And its keys for writing markdown in the note box (links, lists, indents), on the reader's own textarea.
 const { markdownKeys } = await import(MG + 'markdown.js');
+const { mapOf, blocksOf, place, anchorAt, squeeze, markdownBlocks, htmlBlocks, textBlocks } = await import(MG + 'anchor.js');   // for notes carried between versions (carry.js)
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: MG + 'flyout.css' }));
 
 const $ = (id) => document.getElementById(id);
@@ -6591,7 +6593,7 @@ function cardsFrame(path, within = document.body, at = '') {
     if (rgb) look.push(name + '=' + rgb.slice(0, 3).map((x) => Math.round(Number(x)).toString(16).padStart(2, '0')).join(''));
   }
   probe.remove();
-  frame.src = '/cards/' + path.split('/').map(encodeURIComponent).join('/') + '?' + look.join('&') + '&size=' + cardSize() + (state.cardsReversed ? '&rev=1' : '') + (/^item=\d+$/.test(at || '') ? '&' + at : '');
+  frame.src = '/cards/' + path.split('/').map(encodeURIComponent).join('/') + '?' + look.join('&') + '&size=' + cardSize() + (state.cardsReversed ? '&rev=1' : state.cardsOrder && state.cardsOrder !== 'file' ? '&order=' + encodeURIComponent(state.cardsOrder) : '') + (/^item=\d+$/.test(at || '') ? '&' + at : '');
   return frame;
 }
 // How wide a card is in a gallery: set by the slider there, kept for this device.
@@ -6626,14 +6628,18 @@ function ensureSlider(article) {
 window.addEventListener('message', (e) => {
   const from = [...document.querySelectorAll('iframe.cards')].find((f) => f.contentWindow === e.source);
   if (!from) return;
-  // "reverse" in the gallery: remembered here, and the gallery is loaded again in that order.
-  if (typeof e.data?.cardsReversed === 'boolean') {
-    state.cardsReversed = e.data.cardsReversed;
+  // The gallery's "Order": remembered here (for every gallery, on this device). The file's order last first is the
+  // server's, so choosing it, or leaving it, loads the gallery again; the other orders the gallery makes itself.
+  const ORDERS = ['file', 'file-rev', 'name', 'name-desc', 'kind', 'kind-desc', 'shuffle'];
+  if (ORDERS.includes(e.data?.cardsOrder)) {
+    const was = !!state.cardsReversed;
+    state.cardsOrder = e.data.cardsOrder;
+    state.cardsReversed = e.data.cardsOrder === 'file-rev';
     save();
     const u = new URL(from.src);
     u.searchParams.set('rev', state.cardsReversed ? '1' : '0');
-    u.searchParams.delete('item');   // turned round, it opens at its top
-    from.src = u.href;
+    if (state.cardsReversed) u.searchParams.delete('order'); else u.searchParams.set('order', state.cardsOrder);
+    if (state.cardsReversed !== was) { u.searchParams.delete('item'); from.src = u.href; }   // turned round, it opens at its top
   }
   if (typeof e.data?.cardSize === 'number') setCardSize(e.data.cardSize);
 });
@@ -7363,7 +7369,9 @@ document.addEventListener('pointerover', (e) => {
   // Over one of the item's own buttons or links (keep, download, +), the ⋯ steps aside so that the press reaches them.
   if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target)) { dotsFor = null; itemDots.hidden = true; } return; }
   const it = itemOf(e.target);
-  if (!it || it.el === dotsFor) return;
+  // Off every item (or the item redrawn away), the ⋯ goes: left where it was, it would lie over whatever is there now.
+  if (!it) { if (e.target !== itemDots && dotsFor) { dotsFor = null; itemDots.hidden = true; } return; }
+  if (it.el === dotsFor) return;
   dotsFor = it.el;
   const r = it.el.getBoundingClientRect();
   itemDots.hidden = false;
@@ -7500,6 +7508,116 @@ function appendAlike(article, pane) {
     list.append(row);
   }
   article.append(box);
+}
+
+// ---- notes carried between versions of a document -------------------------------------------------------------
+// (js/carry.js says where a note goes in another version; POST /api/notes/carry makes the copies, each with every
+// field of its original, `from`, `placed` and, where the words differed, `quoteFrom`.) The notes panel of a document
+// that has versions (an alike set) offers, for each other version with notes not carried here yet: "show them here"
+// (read-only, each with where it would go) and "carry them here". The originals are never changed; "delete the
+// originals" is offered after, asked twice. Notes on a PDF's page, a book's page or a moment of a recording are not
+// carried: they wait for the engine's re-anchoring on another copy.
+const carryState = { open: '', plans: null, report: new Map() };   // which version's notes are shown; the last report per document
+// Notes of `from` that may be carried to `to`, those already carried there left out; the note before its replies.
+function carryable(from, to) {
+  const done = new Set(notes.filter((n) => n.doc === to && n.from).map((n) => n.from.id));
+  const list = notes.filter((n) => n.doc === from && !done.has(n.id) && !n.mg && !timed(n));
+  const out = [], put = new Set();
+  for (let left = list, guard = 0; left.length && guard < 60; guard++) {
+    const next = left.filter((n) => !n.replyTo || put.has(n.replyTo) || !list.some((x) => x.id === n.replyTo));
+    for (const n of next.sort((a, b) => (a.ts < b.ts ? -1 : 1))) { out.push(n); put.add(n.id); }
+    left = left.filter((n) => !put.has(n.id));
+  }
+  return out;
+}
+// The other versions of the open document with notes to carry: [{ path, name, notes }].
+function carryOffers(doc) {
+  const d = docOf(doc);
+  if (!d || d.gallery || d.front || isBookPage(doc) || isPdf(doc) || isMedia(doc)) return [];
+  const set = alikeOf(d);
+  if (!set) return [];
+  return set.items.map((it) => it.doc).filter((o) => !o.book && o.path !== doc && !isPdf(o.path))
+    .map((o) => ({ path: o.path, name: givenName(o.path), notes: carryable(o.path, doc) })).filter((o) => o.notes.length);
+}
+// Where each note would go in `to` (the plans, in the notes' order).
+async function planCarries(list, to) {
+  const r = await call('/api/doc?path=' + encodeURIComponent(to), { quiet: true });
+  if (!r.ok) throw new Error('the document could not be read');
+  const src = await r.text(), texts = /\.md$/i.test(to) ? markdownBlocks(src) : isHtml(to) ? htmlBlocks(src) : textBlocks(src);
+  const v = views.find((x, i) => state.panes[i]?.active === to);
+  const heads = (v?.heads || []).map((h) => ({ slug: h.dataset.slug, text: h.textContent.trim() }));
+  const mod = { mapOf, blocksOf, place, anchorAt, squeeze };
+  // A reply with no words of its own goes with the note it answers (the server points it at that note's copy).
+  return list.map((n) => ({ note: n, plan: n.replyTo && !n.quote ? { placed: 'exact', quote: '', heading: n.heading || '', headingText: n.headingText || '', reply: true } : planCarry(n, texts, mod, heads) }));
+}
+const PLACED_SAYS = { exact: 'at the same words', nearby: 'by nearby words, a little changed', fuzzy: 'where the words come closest', heading: 'on its heading (its words are not here)', lost: 'not found in this version' };
+async function carryHere(from, to, line) {
+  line.replaceChildren(el('span', 'sub', 'Carrying…'));
+  try {
+    const plans = await planCarries(carryable(from, to), to);
+    const body = { to, notes: plans.map(({ note, plan }) => ({ id: note.id, quote: plan.quote, anchor: plan.anchor, heading: plan.heading, headingText: plan.headingText, placed: plan.placed, quoteFrom: plan.quoteFrom })) };
+    const made = await api('/api/notes/carry', 'POST', body);
+    const count = {};
+    for (const n of made) count[n.placed] = (count[n.placed] || 0) + 1;
+    carryState.report.set(to, { from, made: made.map((n) => n.id), originals: plans.map((p) => p.note.id), says: Object.entries(count).map(([k, n]) => `${n} ${k === 'exact' ? 'at the same words' : k === 'nearby' ? 'by nearby words' : k === 'fuzzy' ? 'where the words came closest' : k === 'heading' ? 'on their heading' : 'not found'}`).join(', ') });
+    carryState.open = '';
+    await loadNotes();
+  } catch (e) { line.replaceChildren(el('span', 'say', e.offline ? 'Notes can be carried only while the hub is in reach.' : e.message)); }
+}
+// The line at the top of the notes panel: the offers, and the last carry's report with "delete the originals".
+function carryLines(doc) {
+  const box = el('div', 'carryBox'), rep = carryState.report.get(doc);
+  if (rep) {
+    const line = el('div', 'sub'), del = el('button', 'qlink', 'delete the originals…'), ok = el('button', 'qlink', 'OK');
+    line.append(`Carried from ${givenName(rep.from)}: ${rep.says}. The originals are as they were. `, ok, ' ', del);
+    ok.onclick = () => { carryState.report.delete(doc); renderNotes(false); };
+    del.title = `Delete the notes carried from ${givenName(rep.from)} there (not here)`;
+    del.onclick = async () => {
+      if (del.textContent === 'delete the originals…') { del.textContent = `delete ${rep.originals.length} on ${givenName(rep.from)}?`; return; }
+      for (const id of rep.originals) await noteOp({ kind: 'del', id });
+      carryState.report.delete(doc);
+      loadNotes();
+    };
+    box.append(line);
+  }
+  for (const o of carryOffers(doc)) {
+    const line = el('div', 'sub carryOffer'), show = el('button', 'qlink', carryState.open === o.path ? 'hide them' : 'show them here'), go = el('button', 'qlink', 'carry them here');
+    line.append(`${o.notes.length} ${o.notes.length === 1 ? 'note' : 'notes'} on another version (${o.name}) · `, show, ' · ', go);
+    show.onclick = () => { carryState.open = carryState.open === o.path ? '' : o.path; renderNotes(false); };
+    go.title = 'Copy them onto this version, with their times, types, replies and answers; the originals are left as they are';
+    go.onclick = () => carryHere(o.path, doc, line);
+    box.append(line);
+    if (carryState.open === o.path) {
+      const list = el('div', 'carryPreview');
+      list.append(el('span', 'sub', 'Working out where each would go…'));
+      planCarries(o.notes, doc).then((plans) => {
+        list.replaceChildren(...plans.map(({ note, plan }) => {
+          const row = el('div', 'note carried preview');
+          if (note.quote) row.append(el('div', 'quote', note.quote.length > 160 ? note.quote.slice(0, 160) + '…' : note.quote));
+          if (note.text) row.append(noteText(note.text));
+          row.append(el('div', 'meta', `${new Date(note.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} · would go ${plan.reply ? 'with the note it answers' : PLACED_SAYS[plan.placed]}${plan.quoteFrom && plan.quote ? `: “${plan.quote}”` : ''}`));
+          return row;
+        }));
+      }).catch((e) => list.replaceChildren(el('span', 'say', e.message)));
+      box.append(list);
+    }
+  }
+  return box.children.length ? box : null;
+}
+// On a copy: where it came from, and, until pressed once, how it was placed when that was not at the same words.
+const carrySeen = () => new Set(store.get('carrySeen:' + config.root) || []);
+function carriedMark(n) {
+  if (!n.from) return null;
+  const seen = carrySeen(), line = el('div', 'carriedFrom');
+  line.append(`carried from ${givenName(n.from.doc)}`);
+  if (n.placed && n.placed !== 'exact' && !seen.has(n.id)) {
+    line.classList.add('fresh');
+    line.append(` · ${PLACED_SAYS[n.placed] || n.placed}`);
+    if (n.quoteFrom && n.quoteFrom !== n.quote) line.append(el('span', 'was', ` · the words were “${n.quoteFrom.length > 120 ? n.quoteFrom.slice(0, 120) + '…' : n.quoteFrom}”`));
+    line.title = 'Press to say it has been seen';
+    line.onclick = () => { store.set('carrySeen:' + config.root, [...seen, n.id].slice(-2000)); line.classList.remove('fresh'); line.replaceChildren(`carried from ${givenName(n.from.doc)}`); };
+  }
+  return line;
 }
 // ---- one sort rule over every list -----------------------------------------------------------------------------
 // Each place a list is drawn (a folder's page, a collection's, a kind's: appendBrowse's `key`) keeps its own rule on this
@@ -10092,6 +10210,8 @@ function renderNotes(rehighlight = true) {
     out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(mine, f); };
     head.append(out);   // on the heading's line, at its end, however wide the panel is
   }
+  const carry = carryLines(doc);
+  if (carry) notesEl.append(carry);
   if (!mine.length) notesEl.append(el('p', 'empty', 'Select text to highlight it, or write a note below.'));
   // Replies are shown under the note they answer, in its thread, oldest first; a reply to a reply goes in the same
   // thread. A reply whose note was removed stands on its own, and says so.
@@ -10141,6 +10261,8 @@ function renderNotes(rehighlight = true) {
       if (n.id === activeHl) div.classList.add('on');
       if (lost.has(n.id)) div.classList.add('lost');
       if (n.text) div.append(noteText(n.text));
+      const fromMark = carriedMark(n);
+      if (fromMark) div.append(fromMark);
 
       const meta = el('div', 'meta');
       // On a passage with more than one note, each says its time as well as its day, so their order can be read.
