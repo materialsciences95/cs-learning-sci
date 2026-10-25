@@ -63,6 +63,10 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(caches.open(CACHE).then(async (cache) => (await cache.match(url.pathname)) || fetch(url.pathname).then((r) => { if (r.ok) cache.put(url.pathname, r.clone()); return r; })));
     return;
   }
+  // A file of saved links's gallery (/cards/<file>): the hub draws it, and its pictures and media come from the sites
+  // they are on. Kept here once the reader has kept the file (it asks with ?keep=1), so it opens with the hub out of
+  // reach while the device still has the internet. See cards().
+  if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/cards/')) { e.respondWith(cards(url)); return; }
   if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
@@ -122,4 +126,26 @@ async function keepEngines(cache, versions) {
     if (!path.startsWith(ENGINE) || path === MANIFEST) continue;
     if (!versions.includes(path.slice(ENGINE.length).split('/')[0])) await cache.delete(request);
   }
+}
+
+// The gallery of a file of links, from the hub when it answers, else the copy kept here (under its path alone: the
+// look asked for, colours and card size, is the copy's own then). A copy is kept when the reader asks (keep=1) and
+// brought up to date whenever the gallery is opened with one kept. Its frame lets this worker answer for it (the
+// reader's frame allows same-origin), so the page's own policy is what keeps it apart from the reader: an answer is
+// kept, and handed over, only with the hub's `sandbox` and no `allow-same-origin` in it.
+const CARDS_WAIT = 4000;
+const sandboxed = (r) => { const csp = r?.headers.get('content-security-policy') || ''; return /(^|;)\s*sandbox\b/.test(csp) && !/allow-same-origin/.test(csp); };
+async function cards(url) {
+  const cache = await caches.open(CACHE), key = url.pathname, held = await cache.match(key), keep = url.searchParams.get('keep') === '1';
+  const ctl = new AbortController(), timer = held ? setTimeout(() => ctl.abort(), CARDS_WAIT) : 0;
+  try {
+    // (A navigation's own request cannot be given a signal: the same address, asked for afresh.)
+    const r = await fetch(url.href, { signal: ctl.signal, credentials: 'same-origin' });
+    if (!sandboxed(r)) return r.ok ? new Response('This gallery came without its policy, and is not shown.', { status: 502 }) : r;
+    if (r.ok && (keep || held)) await cache.put(key, r.clone()).catch(() => {});
+    return r;
+  } catch (e) {
+    if (held && sandboxed(held)) return held;
+    throw e;
+  } finally { clearTimeout(timer); }
 }

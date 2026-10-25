@@ -1626,6 +1626,8 @@ async function showKept(order = 'folder') {
       if (it.root !== config.root) continue;
       it.bad = '';
       for (const key of it.keys) { const why = await unreadable(key); if (why) { it.bad = why; break; } }
+      // A file of links opens as its gallery, kept beside it (keepCards).
+      if (!it.bad && !hub.url && docOf(it.unit)?.links && !(await cardsKept(it.unit))) it.bad = 'its gallery is not on this device, so it shows nothing without the hub';
     }
     checking = false;
     checked = true;
@@ -1649,6 +1651,7 @@ async function showKept(order = 'folder') {
         mine = true;
         const path = key.slice(key.indexOf('|') + 1);
         kept.delete(path);
+        if (docOf(path)?.links && !hub.url) await dropCards(path);
         if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
       }
       items.delete(it.id);
@@ -2204,6 +2207,10 @@ async function keepCopy(path, quiet) {
       const viewer = await keepViewer();
       if (viewer !== true) { await idb.del('docs', key); throw viewer; }
     }
+    if (docOf(path)?.links && !hub.url) {   // a file of links: its gallery too (another hub's is drawn by that hub, from its own address)
+      const gallery = await keepCards(path);
+      if (gallery !== true) { await idb.del('docs', key); throw gallery; }
+    }
     kept.add(path);
     askDurable();
     stored = true;
@@ -2609,6 +2616,7 @@ function keepBtn(path) {
 }
 async function dropCopy(path) {
   await idb.del('docs', keyOf(path));
+  if (docOf(path)?.links && !hub.url) await dropCards(path);
   kept.delete(path);
   if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
   renderTree();
@@ -6980,8 +6988,12 @@ function stepKey(e) {
 // `at` ("item=12", from find): the item of the file the page is to open at.
 function cardsFrame(path, within = document.body, at = '') {
   const frame = el('iframe', 'cards');
-  // Its one script is the server's own; without allow-same-origin the page stays a stranger to the reader.
-  frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+  // Its one script is the server's own. The page stays a stranger to the reader by its own policy: the hub sends it
+  // with `sandbox` and without allow-same-origin (csp_cards in hub.cpp), so its origin is opaque whatever the frame
+  // allows. The frame allows same-origin only so that the service worker may answer for it (a browser does not let a
+  // worker answer for a frame whose own sandbox makes it a stranger), which is how a kept gallery opens with the hub out
+  // of reach; sw.js hands over no gallery whose policy lacks that sandbox.
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
   frame.referrerPolicy = 'no-referrer';
   frame.allow = 'fullscreen; picture-in-picture';
   frame.title = 'Media from ' + path.split('/').pop();
@@ -6994,9 +7006,27 @@ function cardsFrame(path, within = document.body, at = '') {
     if (rgb) look.push(name + '=' + rgb.slice(0, 3).map((x) => Math.round(Number(x)).toString(16).padStart(2, '0')).join(''));
   }
   probe.remove();
-  frame.src = '/cards/' + path.split('/').map(encodeURIComponent).join('/') + '?' + look.join('&') + '&size=' + cardSize() + (state.cardsReversed ? '&rev=1' : state.cardsOrder && state.cardsOrder !== 'file' ? '&order=' + encodeURIComponent(state.cardsOrder) : '') + (/^item=\d+$/.test(at || '') ? '&' + at : '');
+  frame.src = cardsPath(path) + '?' + look.join('&') + '&size=' + cardSize() + (state.cardsReversed ? '&rev=1' : state.cardsOrder && state.cardsOrder !== 'file' ? '&order=' + encodeURIComponent(state.cardsOrder) : '') + (/^item=\d+$/.test(at || '') ? '&' + at : '');
   return frame;
 }
+const cardsPath = (path) => '/cards/' + path.split('/').map(encodeURIComponent).join('/');
+// A file of links's gallery, kept by the service worker (sw.js, cards()) beside the file's own copy, so that it opens
+// with the hub out of reach: its pictures and media come from the sites they are on, which a phone with the internet
+// still reaches. True once it is in the worker's store; otherwise the error that says why. With no service worker
+// here the reader does not open without the hub at all, so there is nothing to keep (true).
+async function keepCards(path) {
+  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  if (!reg || !('caches' in self)) return true;
+  if (!navigator.serviceWorker.controller) return new DOMException('the reader is not installed on this device yet: reload it once with the server in reach, then keep this file again', 'InvalidStateError');
+  try {
+    const r = await fetch(cardsPath(path) + '?keep=1&size=' + cardSize(), { signal: AbortSignal.timeout(30000) });
+    if (!r.ok) return Object.assign(new Error(`its gallery could not be had from the server (${r.status})`), { status: r.status });
+    await r.text();
+  } catch { return unreachable({}); }
+  return (await cardsKept(path)) ? true : new DOMException('its gallery could not be kept on this device', 'QuotaExceededError');
+}
+const cardsKept = async (path) => { try { return !!(await (await caches.open(SHELL_CACHE)).match(cardsPath(path))); } catch { return false; } };
+const dropCards = async (path) => { try { await (await caches.open(SHELL_CACHE)).delete(cardsPath(path)); } catch { /* nothing kept */ } };
 // How wide a card is in a gallery: set by the slider there, kept for this device.
 const cardSize = () => Math.min(420, Math.max(70, Number(state.cardSize) || 150));
 let cardSaved = 0;
@@ -7059,7 +7089,7 @@ const shapeCard = (m) => { const w = m.naturalWidth || m.videoWidth, h = m.natur
 // text. The pictures and media are fetched only when asked for, since that
 // tells the sites they are on that this device is looking; the choice is
 // remembered for the file.
-function showLinks(pane, path, at) {
+async function showLinks(pane, path, at) {
   const v = views[pane], box = el('div', 'viewer lb'), bar = el('div', 'viewbar');
   // The file itself, to keep elsewhere: a download in a browser; in the installed app, shown over the reader with the share sheet (see openOut).
   const saveFile = el('a', '', 'save the file'), name = path.split('/').pop();   // not "save": that is the reader's own, which keeps its state
@@ -7071,7 +7101,13 @@ function showLinks(pane, path, at) {
   box.append(bar);
   v.bar.style.width = '0%';
   v.body.replaceChildren(box);
-  if (hub.url || !net.online) { box.append(el('p', 'empty', 'The media in this file is shown by the server it is on, when that is in reach.')); return; }
+  // Out of reach of the hub, the gallery kept with the file (keepCards) is shown, its media from the sites they are on.
+  if (hub.url || (!net.online && !(kept.has(path) && (await cardsKept(path))))) {
+    box.append(el('p', 'empty', hub.url ? 'The media in this file is shown by the server it is on, when that is in reach.'
+      : kept.has(path) ? 'Its gallery is not on this device yet: with the hub in reach, open this file once, or remove its copy and keep it again.'
+      : 'The hub is not reachable, and this file is not kept on this device. Keep it while the hub is in reach, and its gallery opens without the hub (its pictures and media come from their sites, over the internet).'));
+    return;
+  }
   const show = () => { box.replaceChildren(bar, cardsFrame(path, v.root, at)); };
   if ((state.linksShown || []).includes(path)) return show();
   const ask = el('div', 'linksAsk'), go = el('button', 'main', 'Show the pictures and media'), list = el('div', 'fly');
@@ -11737,6 +11773,8 @@ $('moved').onclick = () => { location.href = '/'; };
   kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
   if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();
   // PDFs kept before what draws them was kept with them (it was kept only once a PDF had been opened): kept now, behind the start.
+  // Files of links kept before their galleries were kept with them: kept now, behind the start.
+  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && docOf(p)?.links && !(await cardsKept(p))) await keepCards(p); }, 5000);
   if (net.online && [...kept].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
