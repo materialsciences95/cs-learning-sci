@@ -324,15 +324,15 @@ const checks = [
     await q.evaluate(() => document.getElementById('navToggle').click());
     await q.click('.seekX');
     const tabs = await q.evaluate(() => document.querySelectorAll('.pane.active .tab').length);
-    await q.click('.pane.active .tabs .newTab');
+    await (async () => { await q.tap('#mMore'); await until(q, () => !document.getElementById('itemMenu').hidden); await q.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), 'Open another page in a new tab'); })();   // on a phone the tabs are in ⋯
     await until(q, () => !document.getElementById('seek').hidden);
     await q.fill('#find', 'relations');
     await until(q, () => document.querySelector('#found .hit[data-path$="4-relations.md"]'));
     await q.click('#found .hit[data-path$="4-relations.md"]');
     await until(q, (n) => document.querySelectorAll('.pane.active .tab').length > n, tabs);
-    check(t, true, "on a phone, the tab bar's + opens the search, and what is chosen opens in a tab of its own");
+    check(t, true, "on a phone, ⋯ \u203a \u201cOpen another page in a new tab\u201d opens the search, and what is chosen opens in a tab of its own");
     // Settings: the gear on the search's first line, open at the top of what is under it, in sight without scrolling.
-    await q.click('.pane.active .tabs .newTab');
+    await (async () => { await q.tap('#mMore'); await until(q, () => !document.getElementById('itemMenu').hidden); await q.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), 'Open another page in a new tab'); })();
     await until(q, () => !document.getElementById('seek').hidden);
     await q.tap('#seekGear');
     await until(q, () => !document.getElementById('settings').hidden);
@@ -1012,13 +1012,13 @@ const checks = [
     check(t, true, 'a page in it, brought to the middle and pressed, goes there');
     const q = await page(t, PHONE);
     await open(q, 'shelf/find/pages.pdf');
-    await until(q, () => /page 1 of 12/.test(document.querySelector('.tab.active .tabWhere')?.textContent || ''), null, 20000);
-    await q.tap('.tab.active .tabWhere');
+    await until(q, () => /page 1 of 12/.test(document.getElementById('mWhere')?.textContent || '') && !document.getElementById('mWhere').hidden, null, 20000);
+    await q.tap('#mWhere');   // on a phone the page is under the title in the one bar
     await until(q, () => document.activeElement?.classList.contains('pageBox'));
     await q.keyboard.type('5');
     await q.keyboard.press('Enter');
-    await until(q, () => /page 5 of 12/.test(document.querySelector('.tab.active .tabWhere')?.textContent || ''), null, 5000);
-    check(t, true, 'on a phone, the page on the tab, tapped, takes a page keyed in');
+    await until(q, () => /page 5 of 12/.test(document.getElementById('mWhere')?.textContent || ''), null, 5000);
+    check(t, true, 'on a phone, the page under the title, tapped, takes a page keyed in');
   }],
 
   // The other checks block the service worker; a phone has it. Two of its faults left the engine unable to start on an
@@ -1689,6 +1689,153 @@ const checks = [
     check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['picking from a tag', async (t) => {
+    // What is under a tag in the file list can be picked into a new one: the line's "open on right" is a small arrow at
+    // its end, and while picking the "+" takes its place (REVIEW.md 75).
+    await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Attack', target: 'attack.md', ts: 1 }, { label: 'Fonts', target: 'fonts.pdf', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
+    await p.click('#tree .sect.group .tags .tag');
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 2);
+    const row = await p.evaluate(() => { const r = document.querySelector('#tree .sect.group .kids .file'), b = r.querySelector('.sideB'); return { arrow: b?.textContent, label: b?.getAttribute('aria-label'), name: r.querySelector('.name').getBoundingClientRect().width, all: r.getBoundingClientRect().width, side: b.getBoundingClientRect().width }; });
+    check(t, row.arrow === '\u2192' && /right|other pane/.test(row.label) && row.side <= 24, `open on right is a small arrow on a line under a tag (${JSON.stringify(row)})`);
+    await p.click('#groupBtn');
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file .pickBtn').length === 2);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .kids .file .sideB')].every((b) => !b.offsetWidth)), 'while picking, the arrow gives its place to the +');
+    await p.evaluate(() => { for (const b of document.querySelectorAll('#tree .sect.group .kids .file .pickBtn')) b.click(); });
+    await until(p, () => /2 picked/.test(document.getElementById('pickBar').textContent));
+    await p.fill('#pickBar input', 'reading');
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'save').click());
+    let tag;
+    for (let i = 0; i < 40 && !tag; i++) { await p.waitForTimeout(100); tag = ((await api('/api/config')).tags || []).find((g) => g.tag === 'reading'); }
+    check(t, tag && ['attack.md', 'fonts.pdf'].every((x) => tag.items.some((it) => it.target === x)), `what is under #fav is picked into a new tag (${JSON.stringify(tag?.items)})`);
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
+  ['a tag\'s lines', async (t) => {
+    // A line under a tag in the file list and the front page's #fav: kept here or not, and open on the right; nothing
+    // there takes it out from under the tag. Its page (from the list's "its page"): download, keep, →, and "remove…"
+    // asked twice. "add…" picks straight into the tag. The item menu's "Take out of #tag" asks twice (REVIEW.md 76, 77).
+    await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Attack', target: 'attack.md' }, { label: 'Fonts', target: 'fonts.pdf' }, { label: 'trips', target: 'trips/' }] }] });
+    const p = await page(t), fav = async () => (await api('/api/config')).tags.find((g) => g.tag === 'fav');
+    const waitFav = async (ok) => { let g; for (let i = 0; i < 40; i++) { g = await fav(); if (ok(g)) break; await p.waitForTimeout(100); } return g; };
+    await open(p, 'styled.html');
+    await until(p, () => document.querySelector('#tree .sect.group .tags .tag'));
+    await p.click('#tree .sect.group .tags .tag');
+    await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 3);
+    const has = await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, [...r.querySelectorAll('a, button')].map((b) => b.classList[b.classList.length - 1])]));
+    check(t, JSON.stringify(has) === JSON.stringify([['attack.md', ['st', 'sideB']], ['fonts.pdf', ['st', 'sideB']], ['trips/', ['sideB']]]), `in the file list, a file under a tag has keep and →, a folder →; nothing to take it out (${JSON.stringify(has)})`);
+    const line = '#tree .sect.group .kids .file[data-target="attack.md"]';
+    await p.click(`${line} .st`);
+    await until(p, (l) => document.querySelector(l + ' .st.kept'), line, 15000);
+    await p.click(`${line} .st`);
+    await until(p, (l) => document.querySelector(l + ' .st') && !document.querySelector(l + ' .st.kept'), line);
+    check(t, true, 'kept on this device from the line, and the copy removed');
+    await p.click(line, { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).textContent) === 'Take out of #fav', 'its menu ends with taking it out of the tag');
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    await p.waitForTimeout(400);
+    check(t, (await fav()).items.length === 3 && await p.evaluate(() => /sure\?/.test([...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent || '')), '  one press only asks');
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    check(t, (await waitFav((g) => g.items.length === 2)).items.every((it) => it.target !== 'attack.md'), '  the second takes it out, on the hub');
+    // Its page.
+    await until(p, () => [...document.querySelectorAll('#tree .group-foot .qlink')].some((b) => b.textContent === 'its page'));
+    await p.evaluate(() => [...document.querySelectorAll('#tree .group-foot .qlink')].find((b) => b.textContent === 'its page').click());
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === '#fav' && document.querySelectorAll('.pane.active .tagList .item').length === 2);
+    const row = '.pane.active .tagList .item[data-target="fonts.pdf"]';
+    const parts = await p.evaluate((r) => [...document.querySelector(r).querySelectorAll('a, button')].map((b) => b.classList[b.classList.length - 1]), row);
+    check(t, JSON.stringify(parts) === '["dlB","st","sideB","sure"]'.replace('"sure"', '"untag"'), `a tag has its own page: each line with download, keep, → and remove… (${parts})`);
+    const href = await p.getAttribute(`${row} .dlB`, 'href');
+    check(t, (await p.getAttribute(`${row} .dlB`, 'download')) === 'fonts.pdf' && (await fetch(new URL(href, base))).ok, `  its download is the file itself (${href})`);
+    await p.click(`${row} .untag`);
+    await p.waitForTimeout(400);
+    check(t, (await fav()).items.length === 2 && /remove from #fav\?/.test(await p.textContent(`${row} .untag`)), '  remove… asks first');
+    await p.click(`${row} .untag`);
+    check(t, (await waitFav((g) => g.items.length === 1)).items[0].target === 'trips/', '  and then takes it out, on the hub');
+    await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 1);
+    await p.click('.pane.active .tagList .item .untag');
+    await p.click('.pane.active .tagList .item .untag');
+    const empty = await waitFav((g) => g && !g.items.length);
+    check(t, empty && !empty.items.length && await p.evaluate(() => document.querySelector('.pane.active article h1')?.textContent === '#fav'), 'taken out to the last, the tag and its page stay');
+    // "add things…" on its page: picking straight into the tag.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((b) => b.textContent === 'add things…').click());
+    await until(p, () => !document.getElementById('pickBar').hidden && /Press \+ on what goes under/.test(document.getElementById('pickBar').textContent) && document.querySelector('#pickBar input').value === 'fav');
+    await until(p, () => document.querySelector('#tree .file[data-path="attack.md"] .pickBtn'));
+    await p.click('#tree .file[data-path="attack.md"] .pickBtn');
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'add to it').click());
+    check(t, (await waitFav((g) => g.items.length === 1)).items[0]?.target === 'attack.md', '“add things…” on the page: + on a file and “add to it” puts it under the tag');
+    await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 1);
+    // The front page's #fav: keep and → only.
+    await open(p, (await api('/api/config')).front);
+    await until(p, () => document.querySelector('.latest.favs summary'));
+    if (!(await p.evaluate(() => document.querySelector('.latest.favs details')?.open))) await p.click('.latest.favs summary');
+    await until(p, () => document.querySelector('.latest.favs .tick.tagged[data-target="attack.md"] .st'));
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.latest.favs .tick.tagged .acts > *')].map((b) => b.classList[b.classList.length - 1]).join()) === 'st,sideB', 'the front page’s #fav: keep and → only');
+    // Rename, then delete, from its page.
+    await open(p, 'tag:fav/');
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === '#fav');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((b) => b.textContent === 'rename…').click());
+    await until(p, () => !document.getElementById('gate').hidden);
+    await p.fill('#gate input', 'kept close');
+    await p.click('#gate button.main');
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === '#kept-close');
+    const named = await waitFav(() => true).then(async () => (await api('/api/config')).tags);
+    check(t, named.length === 1 && named[0].tag === 'kept-close' && named[0].items[0].target === 'attack.md', `renamed, what is under it kept and its page followed (${JSON.stringify(named)})`);
+    const del = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((b) => /delete tag|really delete/.test(b.textContent)).click());
+    await del();
+    await p.waitForTimeout(300);
+    check(t, (await api('/api/config')).tags.length === 1, '  delete tag asks first');
+    await del();
+    let gone;
+    for (let i = 0; i < 40 && !gone; i++) { await p.waitForTimeout(100); gone = !(await api('/api/config')).tags.length; }
+    check(t, gone && await p.evaluate(() => !location.search.includes('tag%3A') && document.querySelector('.pane.active article h1')?.textContent !== '#kept-close'), '  and then it is gone, and its page with it');
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
+  ['tag a document', async (t) => {
+    // "#…" beside #fav: type, the tags there are offered as it is typed, Enter puts what is open under the one chosen
+    // (or a new one); what it is under already is said (REVIEW.md 77).
+    await api('/api/config', 'PUT', { tags: [{ tag: 'reading', ts: 5, items: [] }, { tag: 'review', ts: 4, items: [{ label: 'Fonts', target: 'fonts.pdf' }] }, { tag: 'later', ts: 3, items: [] }] });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await until(p, () => document.querySelector('#tagBtn') && !document.querySelector('#tagBtn').disabled);
+    await p.click('#tagBtn');
+    await until(p, () => !document.getElementById('tagAsk').hidden && document.activeElement === document.querySelector('#tagAsk input'));
+    const sugs = () => p.evaluate(() => [...document.querySelectorAll('#tagAsk .tagSug')].map((b) => b.firstChild.textContent));
+    const first = await sugs();
+    await p.keyboard.type('re');
+    await until(p, () => document.querySelectorAll('#tagAsk .tagSug').length === 3);
+    const typed = await sugs();
+    check(t, first.slice(0, 3).join() === '#reading,#review,#later' && typed.join() === '#reading,#review,#re', `the tags there are, the latest first; narrowed as it is typed, a new one of the name last (${first} → ${typed})`);
+    await p.keyboard.type('a');
+    await until(p, () => document.querySelectorAll('#tagAsk .tagSug').length === 2);
+    await p.keyboard.press('Enter');
+    let tags;
+    for (let i = 0; i < 40; i++) { await p.waitForTimeout(100); tags = (await api('/api/config')).tags; if (tags.find((g) => g.tag === 'reading').items.length) break; }
+    check(t, tags.find((g) => g.tag === 'reading').items.some((it) => it.target === 'attack.md'), 'Enter puts the document under the one offered');
+    await p.keyboard.type('brand new');
+    await until(p, () => /new tag/.test(document.querySelector('#tagAsk .tagSug[aria-selected="true"]')?.textContent || ''));
+    await p.keyboard.press('Enter');
+    for (let i = 0; i < 40; i++) { await p.waitForTimeout(100); tags = (await api('/api/config')).tags; if (tags.some((g) => g.tag === 'brand-new')) break; }
+    check(t, tags.find((g) => g.tag === 'brand-new')?.items[0]?.target === 'attack.md', 'a name not used yet makes the tag, with the document under it');
+    const said = await p.textContent('#tagAsk .tagSaid');
+    check(t, /#reading/.test(said) && /#brand-new/.test(said), `the box says what it is under now (${said})`);
+    await p.keyboard.type('read');
+    await until(p, () => /under it already/.test(document.querySelector('#tagAsk .tagSug')?.textContent || ''));
+    check(t, true, '  and a tag it is under already is marked so');
+    await p.keyboard.press('Escape');
+    await until(p, () => document.getElementById('tagAsk').hidden);
+    // On a phone, from the page's ⋯: Tag… opens the same box.
+    const m = await page(t, PHONE);
+    await open(m, 'styled.html');
+    await m.click('#mMore');
+    await until(m, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Tag…'));
+    await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Tag…').click());
+    await until(m, () => !document.getElementById('tagAsk').hidden);
+    const box = await m.evaluate(() => { const r = document.getElementById('tagAsk').getBoundingClientRect(); return [r.left, r.right, innerWidth]; });
+    check(t, box[0] >= 0 && box[1] <= box[2], `on a phone, Tag… in ⋯ opens the box, inside the screen (${box})`);
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
   ['put away', async (t) => {
     // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.
     const p = await page(t);
@@ -1781,15 +1928,15 @@ const checks = [
     // A collection under a tag: everything in it carries the tag. A tag in a collection: everything carrying it is a member.
     const p = await page(t);
     await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'discrete-math/' }] }, { id: 'c2', name: 'Tagged', ts: 1, items: [{ target: '#maths' }] }], tags: [] });
-    // From the collection's own menu (its tab, which does not depend on how the list is laid out), "Tag…": the pick bar names the tag; saved as #maths.
+    // From the collection's own menu (its tab, which does not depend on how the list is laid out), "Tag…": the box to type a tag's name; #maths made.
     await open(p, 'collection:c1/');
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
     await p.click('.pane.active .tab.active', { button: 'right' });
     await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Tag…'));
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Tag…').click());
-    await until(p, () => !document.getElementById('pickBar').hidden && /1 picked/.test(document.getElementById('pickBar').textContent));
-    await p.fill('#pickBar input', 'maths');
-    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'save').click());
+    await until(p, () => !document.getElementById('tagAsk').hidden);
+    await p.fill('#tagAsk input', 'maths');
+    await p.keyboard.press('Enter');
     let cfg;
     for (let i = 0; i < 40 && !(cfg = await api('/api/config')).tags?.some((g) => g.tag === 'maths'); i++) await p.waitForTimeout(100);
     check(t, cfg.tags.find((g) => g.tag === 'maths')?.items.some((it) => it.target === 'collection:c1'), 'the collection is under the tag on the hub, as "collection:<id>"');
@@ -1831,11 +1978,21 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#tree .tag')].find((b) => b.textContent.startsWith('#linear-algebra')).click());
     await until(p, () => document.querySelector('#tree .sect.group .kids .file'));
     const kids = await p.evaluate(() => { const k = document.querySelector('#tree .sect.group .kids'); return { rows: k.querySelectorAll('.file.from-file').length, outs: [...k.querySelectorAll('.file button')].filter((b) => b.textContent === '\u00d7').length, foot: k.querySelector('.group-foot').textContent }; });
-    check(t, kids.rows === 1 && kids.outs === 0 && /tagged so in the files themselves/.test(kids.foot) && !/delete tag/.test(kids.foot), `a tag only files give lists them with no \u00d7 and no "delete tag": ${JSON.stringify(kids)}`);
+    check(t, kids.rows === 1 && kids.outs === 0 && /tagged so in the files themselves/.test(kids.foot) && !/delete tag/.test(kids.foot), `a tag only files give lists them with nothing to take out and no "delete tag": ${JSON.stringify(kids)}`);
     await p.evaluate(() => [...document.querySelectorAll('#tree .tag')].find((b) => b.textContent.startsWith('#eigen')).click());
     await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 3);
-    const eigen = await p.evaluate(() => { const k = document.querySelector('#tree .sect.group .kids'); return { files: k.querySelectorAll('.file.from-file').length, outs: [...k.querySelectorAll('.file button')].filter((b) => b.textContent === '\u00d7').length, drop: /delete tag/.test(k.querySelector('.group-foot').textContent) }; });
-    check(t, eigen.files === 2 && eigen.outs === 1 && eigen.drop, `a hub tag of the same name: its item (with \u00d7) and the two files, and "delete tag" for what was put under it: ${JSON.stringify(eigen)}`);
+    const eigen = await p.evaluate(() => { const k = document.querySelector('#tree .sect.group .kids'); return { files: k.querySelectorAll('.file.from-file').length, own: k.querySelectorAll('.file[data-tag]').length, fileTagged: k.querySelectorAll('.file.from-file[data-tag]').length, drop: /delete tag/.test(k.querySelector('.group-foot').textContent) }; });
+    check(t, eigen.files === 2 && eigen.own === 1 && !eigen.fileTagged && eigen.drop, `a hub tag of the same name: its item and the two files (not marked to be taken out), and "delete tag" for what was put under it: ${JSON.stringify(eigen)}`);
+    // The tags' own pages: one only files give lists them with nothing to take out and only "add things…"; one of the hub's lists its item, then the files.
+    await open(p, 'tag:linear-algebra/');
+    await until(p, () => document.querySelector('.pane.active .tagList .item.from-file'));
+    const only = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
+    check(t, only.files === 1 && !only.removes && JSON.stringify(only.acts) === '["add things…"]', `#linear-algebra's page: the clip, no "remove…", only "add things…": ${JSON.stringify(only)}`);
+    await open(p, 'tag:eigen/');
+    await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 3);
+    const both = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
+    check(t, both.files === 2 && both.removes === 1 && both.acts.includes('delete tag'), `#eigen's page: its item with "remove…", then the two clips without: ${JSON.stringify(both)}`);
+    await open(p, clipA);
     await p.fill('#find', '#eigen');
     await until(p, (paths) => paths.every((x) => document.querySelector(`#found .hit[data-path="${x}"]`)), [clipA, clipB, 'trips/notes.md']);
     check(t, true, '#eigen finds both clips and what was put under the hub\u2019s tag');
@@ -1919,6 +2076,63 @@ const checks = [
     await frame.locator('#orderSel').waitFor();
     for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
     check(t, (await frame.locator('#orderSel').inputValue()) === 'name' && JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'back from last first to a name order: loaded again, by name');
+  }],
+  ['phone bar', async (t) => {
+    // One bar over the page on a phone: no tab bar; every button 44 px or more; back, the title opening the contents,
+    // and ⋯ with the tabs and what can be done with the document.
+    const p = await page(t, PHONE);
+    await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
+    await until(p, () => document.querySelector('.pane.active article h1'));
+    const m = await p.evaluate(() => {
+      const bar = document.getElementById('mobileBar'), tabs = document.querySelector('.pane.active .tabs');
+      const small = [...bar.querySelectorAll('button')].filter((b) => b.offsetParent && b.id !== 'mHead').map((b) => [b.id, Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]).filter(([, w, h]) => w < 44 || h < 44);
+      return { height: Math.round(bar.getBoundingClientRect().height), tabs: tabs ? getComputedStyle(tabs).display : 'none', small };
+    });
+    check(t, m.tabs === 'none' && m.height <= 56 && !m.small.length, `one bar, ${m.height} px tall, no tab bar, no button under 44 px (${JSON.stringify(m)})`);
+    await p.tap('#mHead');
+    await until(p, () => !document.getElementById('dial').hidden);
+    check(t, true, 'the title opens the contents');
+    await p.evaluate(() => document.getElementById('dial').hidden || document.getElementById('tocBtn').click());
+    await open(p, 'discrete-math/lessons/4-relations.md');
+    await until(p, () => !document.getElementById('mBack').disabled);
+    await p.tap('#mMore');
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, lines.includes('Find in this page') && lines.includes('Close this tab') && lines.includes('Open another page in a new tab') && lines.includes('Keep on this device') && lines.includes('Put in a collection…') && lines.some((l) => l.startsWith('Up to')), 'the page menu: ' + lines.join(' · '));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Keep on this device').click());
+    await until(p, () => /kept|copy is on this device/i.test(document.querySelector('.pane.active .tab.active .keepB')?.title || '') || document.querySelector('.pane.active .tab.active .keepB.kept'));
+    check(t, true, 'keep on this device from ⋯ keeps it');
+    await p.tap('#mBack');
+    await until(p, () => new URLSearchParams(location.search).get('doc') === 'discrete-math/sources/1-functions-and-proofs.md');
+    check(t, true, 'back goes back');
+  }],
+  ['annotating on a phone', async (t) => {
+    // The note box on a touch screen names no keys; the words a note is written on stay above the note box while it is
+    // open; the count of notes beside a paragraph stays inside the screen.
+    const p = await page(t, PHONE);
+    await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
+    await until(p, () => document.querySelectorAll('.pane.active article p').length > 10);
+    // Words in a paragraph scrolled to the foot of the screen, under where the note box will open.
+    const picked = await p.evaluate(() => {
+      const sc = document.querySelector('.pane.active .scroller'), paras = [...document.querySelectorAll('.pane.active article p')].filter((e) => e.firstChild?.nodeType === 3 && e.firstChild.data.trim().split(/\s+/).length > 6);
+      const para = paras[6], t0 = para.firstChild, words = t0.data.match(/^\s*\S+\s+\S+\s+\S+/)[0];
+      sc.scrollTop += para.getBoundingClientRect().top - (innerHeight - 70);
+      const r = document.createRange(); r.setStart(t0, words.search(/\S/)); r.setEnd(t0, words.length);
+      getSelection().removeAllRanges(); getSelection().addRange(r); document.dispatchEvent(new Event('selectionchange'));
+      return r.toString().replace(/\s+/g, ' ').trim();
+    });
+    await until(p, (w) => (document.getElementById('context')?.textContent || '').includes(w), picked);
+    check(t, await p.evaluate(() => !/Ctrl|⌘|Enter/.test(document.getElementById('input').placeholder) && /these words/.test(document.getElementById('input').placeholder)), 'the note box names no keys on a touch screen: ' + await p.evaluate(() => document.getElementById('input').placeholder));
+    await p.evaluate(() => document.getElementById('input').focus());
+    await p.waitForTimeout(500);
+    const at = await p.evaluate((w) => { const para = [...document.querySelectorAll('.pane.active article p')].find((e) => e.textContent.replace(/\s+/g, ' ').trim().startsWith(w)), r = para?.getBoundingClientRect(), top = document.getElementById('composer').getBoundingClientRect().top; return { words: r ? Math.round(r.top + 24) : null, box: Math.round(top) }; }, picked);
+    check(t, at.words != null && at.words < at.box && at.words > 60, `the words written on stay in sight above the note box (${JSON.stringify(at)})`);
+    // A note saved: its count beside the paragraph is inside the screen.
+    await p.fill('#input', 'a note on a phone');
+    await p.evaluate(() => document.getElementById('send')?.click() ?? document.getElementById('composer').requestSubmit());
+    await until(p, () => document.querySelector('.pane.active .md [data-notes]'));
+    const edge = await p.evaluate(() => { const e = document.querySelector('.pane.active .md [data-notes]'), cs = getComputedStyle(e, '::after'); return Math.round(e.getBoundingClientRect().right - parseFloat(cs.right)); });
+    check(t, edge <= await p.evaluate(() => innerWidth) - 2, `the count beside the paragraph ends inside the screen (${edge} px)`);
   }],
 ];
 

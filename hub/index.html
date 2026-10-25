@@ -252,7 +252,10 @@
   .hit:hover b { color: var(--accent); }
   .hit { position: relative; }
   .hit .pickBtn, .hit .refBtn { position: absolute; top: 4px; right: 0; }   /* tagging what was found, or referring to it in a note */
-  .hit .sideB { position: absolute; top: 4px; right: 0; visibility: hidden; padding: 1px 8px; border: 1px solid var(--rule); background: var(--paper); color: var(--accent); font: 11.5px var(--head); }   /* "open on right" (rightBtn) */
+  .hit .sideB { position: absolute; top: 4px; right: 0; visibility: hidden; }
+  .sideB { flex: none; min-width: 20px; padding: 0 4px; border: 0; border-radius: 3px; background: var(--paper); color: var(--accent); font: 14px/1.2 var(--head); }   /* "open on right" (rightBtn): a small arrow */
+  .sideB:hover { background: var(--shade); }
+  body:is(.picking, .reffing) :is(.sideB, .file .sideBtn) { display: none; }   /* picking for a tag, or referring: the "+" or the link button is in its place */
   .hit:hover .sideB, .hit:focus-within .sideB { visibility: visible; }
   .hit:has(.pickBtn, .refBtn) .sideB { display: none; }   /* tagging or referring: their button is in that place */
   @media (hover: none) { .hit .sideB { visibility: visible; } }   /* a tablet: nothing to point with, so it is always there */
@@ -721,7 +724,7 @@
      the text. Pressing it opens the notes at them. */
   .md [data-notes] { position: relative; }
   .md [data-notes]::after { content: attr(data-notes); position: absolute; top: .15em; right: -2.4em; min-width: 1.5em; padding: 0 .35em; border-radius: .75em; background: color-mix(in srgb, var(--accent) 14%, var(--paper)); color: var(--accent); font: 600 12px/1.6 var(--head); font-style: normal; text-align: center; cursor: pointer; }
-  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .md [data-notes]::after { right: -1.3em; min-width: 1.3em; padding: 0 .25em; font-size: 11px; } }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .md [data-notes]::after { right: -1.05em; min-width: 1.3em; padding: 0 .2em; font-size: 11px; } }   /* inside the page's 16 px gutter (REVIEW.md 65) */
   .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
   .md td, .md th { border: 1px solid var(--rule); padding: 6px 10px; vertical-align: top; }
   .md img { max-width: 100%; }
@@ -943,6 +946,8 @@
   #tree .sect.group > .kids { padding: 2px 0 0 4px; }
   #pickBar .tags { flex: 1 1 100%; margin-top: 3px; }
   #tree .sect.group .file button { visibility: visible; font-size: 13px; }
+  /* a line under a tag (tagLineButtons): kept here or not (○ ●), → open on the right; taken out on the tag's page */
+  .sect.group .file { align-items: center; }
   #tree .group-foot { display: flex; gap: 12px; padding-left: 4px; }
   .group-foot .from-files { color: var(--muted); font-size: 12px; align-self: center; }   /* a tag only files give themselves: nothing to delete */
   /* a file of saved links: one card, a list of its addresses on pointing at it, the media itself on pressing it */
@@ -1000,6 +1005,12 @@
   .latest summary small { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
   .latest.favs { clear: right; margin-top: 8px; max-height: 50vh; }   /* what is in #fav, under the latest notes */
   .tick { border-left: 3px solid var(--rule); padding: 3px 0 3px 8px; margin-top: 8px; cursor: pointer; }
+  .tick.tagged { display: flex; align-items: center; gap: 6px; }   /* a line of #fav on the front page, with its buttons at the end */
+  .tick.tagged .said { flex: 1; min-width: 0; }
+  .tick.tagged .acts { flex: none; display: flex; align-items: center; gap: 2px; }
+  .tick.tagged .acts button { border: 0; padding: 0 3px; background: none; font-size: 13px; color: var(--muted); }
+  .tick.tagged .acts .st.kept { color: #3f8f4f; }
+  .tick.tagged .acts .sideB { color: var(--accent); }
   /* where you were, at the top of the main front page's column */
   .latest.where + .latest { clear: right; margin-top: 8px; }
   .latest[hidden] { display: none; }
@@ -1176,6 +1187,35 @@
   #favBtn { flex: none; padding: 3px 9px; color: var(--muted); font: 600 12px var(--head); }
   #favBtn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   #favBtn:disabled { opacity: .45; }
+  #tagBtn { flex: none; padding: 3px 9px; color: var(--muted); font: 600 12px var(--head); }
+  #tagBtn:disabled { opacity: .45; }
+  #tagBtn[hidden] { display: none; }
+  /* the box "#…" opens (askTag): a tag's name typed, the tags there are offered under it */
+  #tagAsk { position: fixed; z-index: 40; width: min(320px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); font: 14px var(--head); }
+  #tagAsk[hidden] { display: none; }
+  #tagAsk .tagWhat { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 6px; }
+  #tagAsk .tagHead { display: flex; align-items: center; gap: 4px; }
+  #tagAsk .tagHead b { color: var(--accent); }
+  #tagAsk .tagHead input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; }
+  #tagAsk .tagHead .x { border: 0; background: none; font-size: 18px; color: var(--muted); padding: 0 4px; }
+  #tagAsk .tagSugs { display: flex; flex-direction: column; margin: 6px 0; max-height: 260px; overflow-y: auto; }
+  #tagAsk .tagSug { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; text-align: left; font: inherit; color: var(--ink); }
+  #tagAsk .tagSug small { color: var(--muted); }
+  #tagAsk .tagSug[aria-selected="true"], #tagAsk .tagSug:hover { background: var(--shade); }
+  #tagAsk .tagSug.in { color: var(--muted); }
+  #tagAsk .tagSaid { font-size: 12px; color: var(--muted); }
+  /* a tag's own page (tagBody): one line for each thing under it */
+  .tagList .item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--rule); cursor: pointer; }
+  .tagList .item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tagList .item .where { flex: none; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .tagList .item.gone .nm { color: var(--muted); text-decoration: line-through; }
+  .tagList .item .st { border: 0; background: none; color: var(--muted); }
+  .tagList .item .st.kept { color: #3f8f4f; }
+  .tagList .item .dlB { flex: none; display: inline-flex; width: 26px; height: 26px; padding: 4px; border-radius: 6px; color: var(--accent); }
+  .tagList .item .dlB svg { width: 100%; height: 100%; }
+  .tagList .item .sideB { visibility: visible; }
+  .tagList .item .untag { flex: none; color: var(--muted); }
+  .tagList .item .untag.sure { color: #b03a2e; font-weight: 600; }
   @media (max-width: 760px), (pointer: coarse) { #send { display: block; } }
   #context b { color: var(--ink); font-weight: 600; }
   #context button { border: 0; padding: 0 4px; color: var(--accent); }
@@ -1186,6 +1226,7 @@
   #composer.idle :is(#grip, #context, #send) { display: none; }
   #composer.idle #input { order: 1; flex: 1; min-width: 0; height: 36px !important; padding-top: 7px; padding-bottom: 7px; border-radius: 18px; }
   #composer.idle #favBtn { order: 2; }
+  #composer.idle #tagBtn { order: 3; }
   #input { display: block; width: 100%; height: 56px; resize: none; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 14px; background: var(--field); font: 16px/1.4 var(--body); }
 
   /* A PDF page's text for a screen reader: there for it, out of sight, and not in the way of selecting on the page. */
@@ -1196,8 +1237,22 @@
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     #app { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto minmax(0, 1fr); }
     #mobileBar { display: flex; grid-row: 1; align-items: center; gap: 8px; padding: 6px 8px; background: var(--shade); border-bottom: 1px solid var(--rule); font: 14px var(--head); }
-    #mobileBar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
-    #mobileBar button { padding: 8px 12px; font-size: 14px; background: var(--paper); }
+    /* One bar over the page on a phone (25 October 2026; REVIEW.md 64): back, files, the title (pressed: the contents;
+       a PDF's page under it), find, notes, and ⋯ for the rest (the tabs, up, latest, a PDF's controls, keep on this
+       device…). The tab bar is not shown: a document has one tab at most, and the tabs are in ⋯. Every button 44 px. */
+    #mobileBar { gap: 4px; padding: 4px max(6px, env(safe-area-inset-right)) 4px max(6px, env(safe-area-inset-left)); }
+    #mobileBar button { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 15px; background: var(--paper); }
+    #mobileBar #mBack, #mobileBar #mMore, #mobileBar #mFiles { padding: 0; font-size: 22px; line-height: 1; }
+    #mobileBar #mBack:disabled { color: var(--rule); }
+    #mobileBar #mHead { flex: 1; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-align: center; border: 0; background: none; padding: 0 4px; font: 600 14px var(--head); color: var(--ink); }
+    #mobileBar #mTitle { display: inline-block; vertical-align: middle; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }
+    #mobileBar #mWhere { display: block; font: 400 12px var(--head); color: var(--muted); }
+    #mobileBar #mFind { padding: 0; }
+    #mobileBar #mFind svg { width: 20px; height: 20px; vertical-align: middle; }
+    #mobileBar #mWhere[hidden] { display: none; }
+    #mobileBar #mTools { display: none !important; }   /* a PDF's controls are in ⋯ */
+    .tabs { display: none !important; }
+    #mobileBar .pageAsk { font-size: 13px; }
     /* The button that brings a PDF's own bar out: that bar is put away here, for the room. The page being read is said on the PDF's tab, whose name is cut shorter for it. */
     .tab .tabWhere:not(:empty) { display: inline; color: var(--muted); font-size: 12px; }
     .tab.paged span { max-width: 90px; }
@@ -1235,6 +1290,12 @@
     .tabs > button.newTab { display: block; margin-left: auto !important; padding: 0 14px; border-left: 1px solid var(--rule); color: var(--ink); font-size: 22px; line-height: 1; }
     body.m-add #pickNote { display: block; margin: 0 0 8px; padding: 8px 10px; border-left: 3px solid var(--accent2); background: var(--shade); color: var(--ink); font: 14px var(--head); }
     .file .q { visibility: visible; width: 32px; height: 32px; padding: 6px; }
+    :is(.sect.group .file, .tick.tagged) .st { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; font-size: 15px; }
+    .tagList .item { padding: 4px 0; }
+    .tagList .item :is(.st, .dlB) { min-width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; }
+    .tagList .item .dlB { padding: 8px; }
+    .tagList .item .untag { min-height: 36px; }
+    .tagList .item .where { display: none; }
     .track .q, .listing .item .q, .viewbar .q { width: 34px; height: 34px; padding: 6px; }
     .viewbar .keepB, .thumb .keepB { width: 34px; height: 34px; padding: 7px; }
 
@@ -1428,7 +1489,7 @@
 </head>
 <body>
 <div id="app">
-  <header id="mobileBar"><button id="mFiles" aria-label="Files and outline">☰ Files</button><b><span class="dot"></span><span id="mTitle"></span></b><button id="mTools" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes">Notes</button></header>
+  <header id="mobileBar"><button id="mBack" aria-label="Back" title="Back (hold for the latest opened)">‹</button><button id="mFiles" aria-label="Files and outline">☰</button><button id="mHead" type="button" title="Contents of this document"><span class="dot"></span><span id="mTitle"></span><small id="mWhere" hidden></small></button><button id="mTools" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes">Notes</button><button id="mMore" aria-label="More: this page, its tabs, keep it on this device" title="More: this page, its tabs, keep it on this device">⋯</button></header>
   <button id="sideEdge" aria-label="Show sidebar" title="Sidebar (hover to peek, click to keep open)">›</button>
   <nav id="side" aria-label="Files and outline">
     <div id="sideHead">
