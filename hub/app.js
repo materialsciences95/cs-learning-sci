@@ -1616,7 +1616,21 @@ function addHub() {
 const showSpace = () => showKept('size');
 async function showKept(order = 'folder') {
   const items = new Map();   // root + '|' + book or path -> { id, root, url, from, here, label, unit, folder, keys, size, book }
-  let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder';
+  let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder', checking = false, checked = false;
+  // Each copy of this workspace's read back whole, a piece at a time (so a large one is never held whole): one the
+  // browser cannot read is marked with its reason. Another workspace's are not opened from here, so not checked.
+  const checkCopies = async () => {
+    checking = true;
+    redraw();
+    for (const it of items.values()) {
+      if (it.root !== config.root) continue;
+      it.bad = '';
+      for (const key of it.keys) { const why = await unreadable(key); if (why) { it.bad = why; break; } }
+    }
+    checking = false;
+    checked = true;
+    if (!gate.hidden && gate.querySelector('h2')?.textContent === 'On this device') redraw();
+  };
   const size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
   const twice = (b, ask, act) => { b.onclick = async (e) => {
     e.stopPropagation();
@@ -1659,6 +1673,7 @@ async function showKept(order = 'folder') {
     out.title = 'Remove this copy from the device. It stays on the server.';
     twice(out, 'remove from device?', () => drop([it]));
     r.append(name, el('small', '', showFolder ? it.folder || 'at the top' : it.book ? 'book' : ''), el('small', 'size', measuring && !it.size ? '…' : size(it.size)), out);
+    if (it.bad) { r.classList.add('bad'); r.insertBefore(el('small', 'say', 'cannot be read: ' + it.bad), out); }
     const open = go(it);
     if (open) { r.classList.add('go'); r.tabIndex = 0; r.setAttribute('role', 'button'); r.onclick = open; }
     return r;
@@ -1676,13 +1691,25 @@ async function showKept(order = 'folder') {
     }
     if (!items.size && !measuring) { card.append(el('p', '', 'Nothing is kept on this device yet. Documents are kept as you open them; press ○ beside a file or a folder, or “keep all”, for the rest.')); return; }
     const head = el('p', '', measuring ? 'Measuring… ' : `Copies kept here: ${size(total)} in all. Removing one frees its room here; it stays on the server. `);
-    for (const [k, text] of [['folder', 'by folder'], ['size', 'largest first']]) {
+    for (const [k, text] of [['folder', 'by folder'], ['tag', 'by tag'], ['size', 'largest first']]) {
       const b = el('button', 'link', text);
       b.setAttribute('aria-pressed', by === k);
       b.onclick = () => { by = k; redraw(); };
       head.append(b, ' ');
     }
+    // Whether each copy of this workspace's can be read back whole, now: what the browser says of one that cannot.
+    const check = el('button', 'link', checking ? 'checking…' : checked ? 'check again' : 'check that each opens');
+    check.title = 'Read every copy of this workspace back from this device, to find any the browser can no longer read';
+    check.disabled = checking || measuring;
+    check.onclick = () => checkCopies();
+    head.append(check);
     card.append(head);
+    if (checked && !checking) {
+      const bad = [...items.values()].filter((it) => it.bad);
+      const p = el('p', bad.length ? 'say' : 'sub', bad.length ? `${bad.length} cop${bad.length === 1 ? 'y' : 'ies'} here cannot be read back from this device (marked below). Remove ${bad.length === 1 ? 'it' : 'them'} and keep ${bad.length === 1 ? 'it' : 'them'} again with the server in reach. ` : 'Every copy of this workspace was read back whole.');
+      if (bad.length) { const out = el('button', '', 'remove those'); twice(out, 'remove them from this device?', () => drop(bad)); p.append(out); }
+      card.append(p);
+    }
     const groups = new Map();
     for (const it of items.values()) { if (!groups.has(it.from)) groups.set(it.from, []); groups.get(it.from).push(it); }
     const sum = (list) => list.reduce((n, it) => n + it.size, 0);
@@ -1694,16 +1721,24 @@ async function showKept(order = 'folder') {
       card.append(h);
       if (!list[0].here && list[0].url === hub.url) card.append(el('p', 'sub', 'Another workspace of this hub: switch to it in the workspace menu to open these.'));
       if (by === 'size') { for (const it of [...list].sort((x, y) => y.size - x.size)) card.append(row(it, true)); continue; }
-      // By folder: each a line that opens out, the largest first, with what it holds and the room it takes.
-      const folders = new Map();
-      for (const it of list) { if (!folders.has(it.folder)) folders.set(it.folder, []); folders.get(it.folder).push(it); }
-      for (const [folder, inside] of [...folders].sort((x, y) => sum(y[1]) - sum(x[1]))) {
-        const det = el('details', 'keptFolder'), s = el('summary'), out = el('button', '', 'remove folder');
-        out.title = 'Remove the copies of everything in this folder from the device. It stays on the server.';
+      // By folder, or by tag: each a line that opens out, the largest first, with what it holds and the room it takes.
+      // By tag, a copy is under each tag it carries (its own, its book's, its folders'), and under "No tag" if none; the
+      // tags are this workspace's, so another's copies are by folder. Its removal removes every copy listed under it.
+      const byTag = by === 'tag' && list[0].here, sets = new Map();
+      const put = (k, it) => (sets.get(k) || sets.set(k, []).get(k)).push(it);
+      for (const it of list) {
+        if (!byTag) { put(it.folder, it); continue; }
+        const tags = [...docTags(it.unit)];
+        if (!tags.length) put('', it);
+        for (const t of tags) put('#' + t, it);
+      }
+      for (const [name, inside] of [...sets].sort((x, y) => (byTag ? (x[0] ? 0 : 1) - (y[0] ? 0 : 1) : 0) || sum(y[1]) - sum(x[1]))) {
+        const det = el('details', 'keptFolder'), s = el('summary'), out = el('button', '', byTag ? 'remove these' : 'remove folder');
+        out.title = byTag ? 'Remove the copies of everything under this tag from the device. They stay on the server.' : 'Remove the copies of everything in this folder from the device. It stays on the server.';
         twice(out, 'remove all of it?', () => drop(inside));
-        s.append(el('span', '', folder || 'At the top'), el('small', '', ` ${inside.length} · ${size(sum(inside))} `), out);
-        det.append(s, ...inside.sort((x, y) => y.size - x.size).map((it) => row(it, false)));
-        det.open = folders.size <= 3;
+        s.append(el('span', '', name || (byTag ? 'No tag' : 'At the top')), el('small', '', ` ${inside.length} · ${size(sum(inside))} `), out);
+        det.append(s, ...inside.sort((x, y) => y.size - x.size).map((it) => row(it, byTag)));
+        det.open = sets.size <= 3;
         card.append(det);
       }
     }
@@ -2487,14 +2522,43 @@ async function srcOf(path) {
   }
   return remoteBlobs.get(path);
 }
+// Why a record of the kept copies cannot be read back whole, in the browser's words; '' when it can. Read in pieces of
+// 4 MB, so a large file is never held whole for this.
+async function unreadable(key) {
+  let rec;
+  try { rec = await idb.get('docs', key); } catch (e) { return `${e?.name || 'Error'}: ${e?.message || e}`; }
+  if (!rec) return 'it is not in this browser\'s storage any more';
+  if (!rec.blob) return typeof rec.text === 'string' ? '' : 'its record is empty';
+  try { for (let at = 0; at < rec.blob.size; at += 4 << 20) await rec.blob.slice(at, at + (4 << 20)).arrayBuffer(); return ''; }
+  catch (e) { return `${e?.name || 'Error'}: ${e?.message || e}`; }
+}
+// A kept file, to be shown or played. On WebKit (Safari, and every browser on an iPhone) the file is read into memory
+// and handed over as a Blob of its own, not as the one IndexedDB gives back: WebKit's Blobs from IndexedDB are backed
+// by its files on disk, and an address made for one (URL.createObjectURL), or one saved again, may fail to load
+// ("WebKitBlobResource error 1"; WebKit bugs 235687 and 292142) while reading its bytes works. Null when there is no
+// copy, or it cannot be read (then said, with the browser's reason, on the line over the file list).
+const WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Firefox/.test(navigator.userAgent);
+async function keptBlob(path) {
+  let copy;
+  try { copy = await idb.get('docs', keyOf(path)); } catch (e) { return copyUnread(path, e); }
+  if (!copy?.blob) return null;
+  if (!WEBKIT) return copy.blob;
+  try { return new Blob([await copy.blob.arrayBuffer()], { type: copy.blob.type }); } catch (e) { return copyUnread(path, e); }
+}
+function copyUnread(path, e) {
+  net.said = `The copy of “${path.split('/').pop()}” on this device cannot be read (${e?.name || 'Error'}: ${e?.message || e}). Remove it under “On this device”, and keep it again with the server in reach.`;
+  renderNet();
+  setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+  return null;
+}
 // Where a picture or video is read from: the copy on this device if there is one, else the server.
 const blobUrls = new Map();
 async function mediaSrc(path) {
   if (!kept.has(path)) return srcOf(path);
   if (!blobUrls.has(path)) {
-    const copy = await idb.get('docs', keyOf(path));
-    if (!copy?.blob) return srcOf(path);
-    blobUrls.set(path, URL.createObjectURL(copy.blob));
+    const blob = await keptBlob(path);
+    if (!blob) return srcOf(path);
+    blobUrls.set(path, URL.createObjectURL(blob));
   }
   return blobUrls.get(path);
 }
@@ -5234,7 +5298,7 @@ async function playTrack(path, start = true) {
   music.url = null;
   fadeAsked = null;
   let src = '';
-  if (kept.has(path)) { const copy = await idb.get('docs', keyOf(path)); if (copy?.blob) src = music.url = URL.createObjectURL(copy.blob); }
+  if (kept.has(path)) { const blob = await keptBlob(path); if (blob) src = music.url = URL.createObjectURL(blob); }
   if (!src) src = await srcOf(path);
   music.path = path;
   player.src = src;
@@ -6001,7 +6065,7 @@ const marginalia = () => (mgLib ||= Promise.all(['index', 'selection', 'themes',
   return Object.assign({}, ...parts);
 }).catch((e) => { mgLib = null; throw e; }));
 // A PDF's file, for the engine, which reads it in place: the copy kept on this device, or the whole file from the server.
-const pdfBlob = async (path) => (kept.has(path) ? (await idb.get('docs', keyOf(path)))?.blob : null) || call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
+const pdfBlob = async (path) => (kept.has(path) ? await keptBlob(path) : null) || call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
 // The file's SHA-256 is what the engine knows it by. Working it out reads the whole file, so it is remembered.
 const mgPrints = () => store.get('mgPrints:' + config.root) || {};
 // A book (an .epub) is opened in the engine while one of its pages is open. From this hub the engine reads it from the

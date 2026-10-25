@@ -16,7 +16,8 @@ const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..
 const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 'ws');
 const port = Number(process.env.HUB_TEST_PORT || 4431), base = `http://localhost:${port}`;
 const results = [];
-const check = (ok, what) => { results.push((ok ? 'ok    ' : 'FAIL  ') + what); };
+const check = (ok, what) => { results.push((ok ? 'ok    ' : 'FAIL  ') + label + what); };
+let label = '';   // which run of the checks (see run)
 
 // A PDF of three pages, each saying its number.
 function pdf() {
@@ -76,9 +77,15 @@ for (const t of [process.env.HUB_TEST_BROWSER && { executablePath: process.env.H
 }
 if (!browser) throw new Error('no browser found');
 const errors = [];
-try {
+// An iPhone's browser as it names itself: the reader then reads a kept file into memory before showing it, as it does on
+// WebKit (keptBlob in app.js). Chromium still does the work; what is tried is the reader's way through.
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1';
+async function run(name, userAgent, roomToo) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
   await startHub();
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow' });
+  await fetch(base + '/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: [{ tag: 'reading', ts: 1, items: [{ target: 'kept/paper.pdf' }] }] }) });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
   const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
@@ -104,6 +111,51 @@ try {
   const saidKept = await p.evaluate(() => document.getElementById('settings').textContent.match(/\d+ of \d+ [a-z ]+ copied/g));
   results.push('      ' + JSON.stringify(saidKept));
 
+  // The copies listed on this device, by tag, and each read back.
+  await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /everything on this device/.test(b.textContent)).click());
+  await until(() => /Copies kept here/.test(document.getElementById('gate').innerText), null, 20000);
+  await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'by tag').click());
+  await until(() => [...document.querySelectorAll('#gate details.keptFolder summary span')].some((x) => x.textContent === '#reading'), null, 10000)
+    .then(() => p.evaluate(() => [...document.querySelectorAll('#gate details.keptFolder')].map((d) => d.querySelector('summary span').textContent + ':' + d.querySelectorAll('.dev').length)))
+    .then((tags) => check(tags[0].startsWith('#reading:1') && tags.some((t) => t.startsWith('No tag:')), `"by tag" lists the copies under their tags, then "No tag" (${tags.join(', ')})`), () => check(false, '"by tag" lists the copies under their tags'));
+  await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'check that each opens').click());
+  await until(() => /read back whole|cannot be read back/.test(document.getElementById('gate').innerText), null, 30000)
+    .then(() => p.evaluate(() => document.getElementById('gate').innerText.match(/Every copy[^\n]*|\d+ cop[^\n]*/)?.[0]))
+    .then((said) => check(/Every copy of this workspace was read back whole/.test(said), `"check that each opens" reads every copy back (${said})`), () => check(false, '"check that each opens" reads every copy back'));
+  // A copy the browser can no longer read (as WebKit's "WebKitBlobResource error 1"): found by the check, with its reason.
+  await p.evaluate(() => { const read = Blob.prototype.arrayBuffer; window.__read = read; Blob.prototype.arrayBuffer = function () { return this.size > 0 && this.size < 200 ? Promise.reject(new DOMException('WebKitBlobResource error 1.', 'NotReadableError')) : read.call(this); }; });
+  await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'check again').click());
+  await until(() => /cannot be read back/.test(document.getElementById('gate').innerText), null, 30000)
+    .then(() => p.evaluate(() => ({ line: document.getElementById('gate').innerText.match(/\d+ cop[^\n]*/)?.[0], row: document.querySelector('#gate .dev.bad')?.innerText.replace(/\s+/g, ' ') })))
+    .then((x) => check(/^1 copy here cannot be read back/.test(x.line) && /photo\.png.*cannot be read: NotReadableError: WebKitBlobResource error 1/.test(x.row) && /remove those/.test(x.line), `a copy that cannot be read is marked, with the browser's reason, and can be removed (${JSON.stringify(x)})`), () => check(false, 'a copy that cannot be read is marked'));
+  await p.evaluate(() => { Blob.prototype.arrayBuffer = window.__read; });
+  await p.evaluate(() => document.querySelector('#gate .x')?.click());
+
+  const listed = await (await fetch(base + '/api/docs')).json();
+  const bookPage = (listed.docs || listed).map((d) => d.path).find((x) => /^cs-learning\.epub\/.*\.x?html$/i.test(x));
+  await stopHub();
+  check(true, 'the server is stopped (its process ended, nothing answers on its port)');
+
+  // From here, nothing can come from the server.
+  await p.goto(base + '/?doc=' + encodeURIComponent('README.md'));
+  await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000).then(() => check(true, 'the reader starts with the server off'), () => check(false, 'the reader starts with the server off'));
+  const opens = async (path, test, what) => {
+    try {
+      await p.goto(base + '/?doc=' + encodeURIComponent(path));
+      await until(test, null, 20000);
+      check(true, what);
+    } catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
+  };
+  await opens('README.md', () => document.querySelector('#panes article h1, #panes article h2'), 'a kept markdown document opens');
+  await opens('kept/paper.pdf', () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), 'a kept PDF opens, its text drawn');
+  await opens('kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'a kept picture shows');
+  // The player is not in the page: its length shown says it read the file.
+  await opens('kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'a kept sound file is loaded into the player');
+  await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
+  await ctx.close();
+}
+async function outOfRoom() {
+  await startHub();
   // A browser out of room: nothing is said to be kept, and the settings say why, with what the browser reports.
   for (const [how, what, init] of [
     ['it reports less room left than the file needs', 'pictures and videos', () => { navigator.storage.estimate = async () => ({ usage: 1e9, quota: 1e9 + 10 }); }],
@@ -128,27 +180,13 @@ try {
     await c.close();
   }
 
-  const listed = await (await fetch(base + '/api/docs')).json();
-  const bookPage = (listed.docs || listed).map((d) => d.path).find((x) => /^cs-learning\.epub\/.*\.x?html$/i.test(x));
   await stopHub();
-  check(true, 'the server is stopped (its process ended, nothing answers on its port)');
-
-  // From here, nothing can come from the server.
-  await p.goto(base + '/?doc=' + encodeURIComponent('README.md'));
-  await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000).then(() => check(true, 'the reader starts with the server off'), () => check(false, 'the reader starts with the server off'));
-  const opens = async (path, test, what) => {
-    try {
-      await p.goto(base + '/?doc=' + encodeURIComponent(path));
-      await until(test, null, 20000);
-      check(true, what);
-    } catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
-  };
-  await opens('README.md', () => document.querySelector('#panes article h1, #panes article h2'), 'a kept markdown document opens');
-  await opens('kept/paper.pdf', () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), 'a kept PDF opens, its text drawn');
-  await opens('kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'a kept picture shows');
-  // The player is not in the page: its length shown says it read the file.
-  await opens('kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'a kept sound file is loaded into the player');
-  await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
+}
+try {
+  await run('', null);
+  await run('[as an iPhone] ', IPHONE);
+  label = '';
+  await outOfRoom();
 } catch (e) {
   results.push('FAIL  ' + e.message.split('\n')[0]);
 } finally {
