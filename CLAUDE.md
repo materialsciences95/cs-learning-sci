@@ -56,6 +56,10 @@ The hub is installed on the user's phone (an iPhone) as a home-screen web app an
 - Test such a change with the server's process stopped, not only with the browser's offline switch: `cd hub && npm run test:offline` (`hub/README.md`).
 - Open a pull request for review rather than pushing to `main`.
 
+## Several threads at once
+
+When several threads (Claude sessions) are working on this repository at the same time, do not open a pull request, or run CI, for each one as it finishes. Wait until all of them are done, then make one joint pull request with all their work and let CI run once on it. A thread that finishes first pushes its branch and waits (saying so), rather than opening its own.
+
 ## Notes
 
 Each entry in `notes/notes.json`:

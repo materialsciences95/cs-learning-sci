@@ -1616,7 +1616,21 @@ function addHub() {
 const showSpace = () => showKept('size');
 async function showKept(order = 'folder') {
   const items = new Map();   // root + '|' + book or path -> { id, root, url, from, here, label, unit, folder, keys, size, book }
-  let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder';
+  let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder', checking = false, checked = false;
+  // Each copy of this workspace's read back whole, a piece at a time (so a large one is never held whole): one the
+  // browser cannot read is marked with its reason. Another workspace's are not opened from here, so not checked.
+  const checkCopies = async () => {
+    checking = true;
+    redraw();
+    for (const it of items.values()) {
+      if (it.root !== config.root) continue;
+      it.bad = '';
+      for (const key of it.keys) { const why = await unreadable(key); if (why) { it.bad = why; break; } }
+    }
+    checking = false;
+    checked = true;
+    if (!gate.hidden && gate.querySelector('h2')?.textContent === 'On this device') redraw();
+  };
   const size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
   const twice = (b, ask, act) => { b.onclick = async (e) => {
     e.stopPropagation();
@@ -1659,6 +1673,7 @@ async function showKept(order = 'folder') {
     out.title = 'Remove this copy from the device. It stays on the server.';
     twice(out, 'remove from device?', () => drop([it]));
     r.append(name, el('small', '', showFolder ? it.folder || 'at the top' : it.book ? 'book' : ''), el('small', 'size', measuring && !it.size ? '…' : size(it.size)), out);
+    if (it.bad) { r.classList.add('bad'); r.insertBefore(el('small', 'say', 'cannot be read: ' + it.bad), out); }
     const open = go(it);
     if (open) { r.classList.add('go'); r.tabIndex = 0; r.setAttribute('role', 'button'); r.onclick = open; }
     return r;
@@ -1676,13 +1691,25 @@ async function showKept(order = 'folder') {
     }
     if (!items.size && !measuring) { card.append(el('p', '', 'Nothing is kept on this device yet. Documents are kept as you open them; press ○ beside a file or a folder, or “keep all”, for the rest.')); return; }
     const head = el('p', '', measuring ? 'Measuring… ' : `Copies kept here: ${size(total)} in all. Removing one frees its room here; it stays on the server. `);
-    for (const [k, text] of [['folder', 'by folder'], ['size', 'largest first']]) {
+    for (const [k, text] of [['folder', 'by folder'], ['tag', 'by tag'], ['size', 'largest first']]) {
       const b = el('button', 'link', text);
       b.setAttribute('aria-pressed', by === k);
       b.onclick = () => { by = k; redraw(); };
       head.append(b, ' ');
     }
+    // Whether each copy of this workspace's can be read back whole, now: what the browser says of one that cannot.
+    const check = el('button', 'link', checking ? 'checking…' : checked ? 'check again' : 'check that each opens');
+    check.title = 'Read every copy of this workspace back from this device, to find any the browser can no longer read';
+    check.disabled = checking || measuring;
+    check.onclick = () => checkCopies();
+    head.append(check);
     card.append(head);
+    if (checked && !checking) {
+      const bad = [...items.values()].filter((it) => it.bad);
+      const p = el('p', bad.length ? 'say' : 'sub', bad.length ? `${bad.length} cop${bad.length === 1 ? 'y' : 'ies'} here cannot be read back from this device (marked below). Remove ${bad.length === 1 ? 'it' : 'them'} and keep ${bad.length === 1 ? 'it' : 'them'} again with the server in reach. ` : 'Every copy of this workspace was read back whole.');
+      if (bad.length) { const out = el('button', '', 'remove those'); twice(out, 'remove them from this device?', () => drop(bad)); p.append(out); }
+      card.append(p);
+    }
     const groups = new Map();
     for (const it of items.values()) { if (!groups.has(it.from)) groups.set(it.from, []); groups.get(it.from).push(it); }
     const sum = (list) => list.reduce((n, it) => n + it.size, 0);
@@ -1694,16 +1721,24 @@ async function showKept(order = 'folder') {
       card.append(h);
       if (!list[0].here && list[0].url === hub.url) card.append(el('p', 'sub', 'Another workspace of this hub: switch to it in the workspace menu to open these.'));
       if (by === 'size') { for (const it of [...list].sort((x, y) => y.size - x.size)) card.append(row(it, true)); continue; }
-      // By folder: each a line that opens out, the largest first, with what it holds and the room it takes.
-      const folders = new Map();
-      for (const it of list) { if (!folders.has(it.folder)) folders.set(it.folder, []); folders.get(it.folder).push(it); }
-      for (const [folder, inside] of [...folders].sort((x, y) => sum(y[1]) - sum(x[1]))) {
-        const det = el('details', 'keptFolder'), s = el('summary'), out = el('button', '', 'remove folder');
-        out.title = 'Remove the copies of everything in this folder from the device. It stays on the server.';
+      // By folder, or by tag: each a line that opens out, the largest first, with what it holds and the room it takes.
+      // By tag, a copy is under each tag it carries (its own, its book's, its folders'), and under "No tag" if none; the
+      // tags are this workspace's, so another's copies are by folder. Its removal removes every copy listed under it.
+      const byTag = by === 'tag' && list[0].here, sets = new Map();
+      const put = (k, it) => (sets.get(k) || sets.set(k, []).get(k)).push(it);
+      for (const it of list) {
+        if (!byTag) { put(it.folder, it); continue; }
+        const tags = [...docTags(it.unit)];
+        if (!tags.length) put('', it);
+        for (const t of tags) put('#' + t, it);
+      }
+      for (const [name, inside] of [...sets].sort((x, y) => (byTag ? (x[0] ? 0 : 1) - (y[0] ? 0 : 1) : 0) || sum(y[1]) - sum(x[1]))) {
+        const det = el('details', 'keptFolder'), s = el('summary'), out = el('button', '', byTag ? 'remove these' : 'remove folder');
+        out.title = byTag ? 'Remove the copies of everything under this tag from the device. They stay on the server.' : 'Remove the copies of everything in this folder from the device. It stays on the server.';
         twice(out, 'remove all of it?', () => drop(inside));
-        s.append(el('span', '', folder || 'At the top'), el('small', '', ` ${inside.length} · ${size(sum(inside))} `), out);
-        det.append(s, ...inside.sort((x, y) => y.size - x.size).map((it) => row(it, false)));
-        det.open = folders.size <= 3;
+        s.append(el('span', '', name || (byTag ? 'No tag' : 'At the top')), el('small', '', ` ${inside.length} · ${size(sum(inside))} `), out);
+        det.append(s, ...inside.sort((x, y) => y.size - x.size).map((it) => row(it, byTag)));
+        det.open = sets.size <= 3;
         card.append(det);
       }
     }
@@ -2393,6 +2428,36 @@ async function dropFolder(folder) {
   renderNet();
   paintFolderKeeps();
 }
+// The same for a tag: every file it stands for (what was put under it, folders, books and collections followed, and the
+// files tagged so in themselves: expandTarget), as a folder's are counted (keepableIn). Kept the same way, one file after
+// another, each counted only once read back from this device (keepCopy); the bar says how far it has got.
+function tagHere(tag) {
+  const paths = new Set(expandTarget('#' + tag));
+  const items = docs.filter((d) => paths.has(d.path) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
+  const missing = items.filter((d) => !kept.has(d.path));
+  return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, busy: keeping?.label === '#' + tag };
+}
+async function keepTag(tag) {
+  const { missing } = tagHere(tag);
+  if (missing.length) await keepAll('#' + tag, missing);
+  renderTree();
+}
+async function dropTag(tag) {
+  const items = tagHere(tag).items, books = new Set(items.map((d) => d.path.slice(0, d.path.search(/\.epub\//i) + 6)).filter((b) => b.length > 6));
+  for (const d of items) if (kept.has(d.path)) await dropCopy(d.path);
+  for (const p of [...kept]) if ([...books].some((b) => p.startsWith(b))) await dropCopy(p);   // a book's pictures and styles go with its pages
+  renderTree();
+  renderNet();
+  paintFolderKeeps();
+}
+// What the keep line of a tag offers, as a folder's does: [label, what it does, (asks again first)], or null.
+function tagKeepAct(tag) {
+  const h = tagHere(tag);
+  if (!h.items.length || h.busy) return null;
+  if (h.all) return ['Remove the copies from this device', () => dropTag(tag), true];
+  if (!net.online || keeping) return null;
+  return [h.here ? `Keep the rest on this device (${h.missing.length})` : `Keep all of it on this device (${h.items.length})`, () => keepTag(tag)];
+}
 // Removing copies takes a second press, a few seconds at most after the first: `ask` says what the first one says.
 function secondPress(b, ask, act) {
   if (!b.classList.contains('ask')) {
@@ -2487,14 +2552,43 @@ async function srcOf(path) {
   }
   return remoteBlobs.get(path);
 }
+// Why a record of the kept copies cannot be read back whole, in the browser's words; '' when it can. Read in pieces of
+// 4 MB, so a large file is never held whole for this.
+async function unreadable(key) {
+  let rec;
+  try { rec = await idb.get('docs', key); } catch (e) { return `${e?.name || 'Error'}: ${e?.message || e}`; }
+  if (!rec) return 'it is not in this browser\'s storage any more';
+  if (!rec.blob) return typeof rec.text === 'string' ? '' : 'its record is empty';
+  try { for (let at = 0; at < rec.blob.size; at += 4 << 20) await rec.blob.slice(at, at + (4 << 20)).arrayBuffer(); return ''; }
+  catch (e) { return `${e?.name || 'Error'}: ${e?.message || e}`; }
+}
+// A kept file, to be shown or played. On WebKit (Safari, and every browser on an iPhone) the file is read into memory
+// and handed over as a Blob of its own, not as the one IndexedDB gives back: WebKit's Blobs from IndexedDB are backed
+// by its files on disk, and an address made for one (URL.createObjectURL), or one saved again, may fail to load
+// ("WebKitBlobResource error 1"; WebKit bugs 235687 and 292142) while reading its bytes works. Null when there is no
+// copy, or it cannot be read (then said, with the browser's reason, on the line over the file list).
+const WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Firefox/.test(navigator.userAgent);
+async function keptBlob(path) {
+  let copy;
+  try { copy = await idb.get('docs', keyOf(path)); } catch (e) { return copyUnread(path, e); }
+  if (!copy?.blob) return null;
+  if (!WEBKIT) return copy.blob;
+  try { return new Blob([await copy.blob.arrayBuffer()], { type: copy.blob.type }); } catch (e) { return copyUnread(path, e); }
+}
+function copyUnread(path, e) {
+  net.said = `The copy of “${path.split('/').pop()}” on this device cannot be read (${e?.name || 'Error'}: ${e?.message || e}). Remove it under “On this device”, and keep it again with the server in reach.`;
+  renderNet();
+  setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+  return null;
+}
 // Where a picture or video is read from: the copy on this device if there is one, else the server.
 const blobUrls = new Map();
 async function mediaSrc(path) {
   if (!kept.has(path)) return srcOf(path);
   if (!blobUrls.has(path)) {
-    const copy = await idb.get('docs', keyOf(path));
-    if (!copy?.blob) return srcOf(path);
-    blobUrls.set(path, URL.createObjectURL(copy.blob));
+    const blob = await keptBlob(path);
+    if (!blob) return srcOf(path);
+    blobUrls.set(path, URL.createObjectURL(blob));
   }
   return blobUrls.get(path);
 }
@@ -3276,7 +3370,7 @@ function drawFound() {
     foundEl.append(el('div', 'sub', !every.length ? 'No tags yet. Press # beside Files to make one, or #fav over the note box.'
       : findTag.name ? `No tag is called #${findTag.name}. ${near.length ? 'Tags with that in their name:' : 'The tags there are:'}` : 'Find what carries a tag: what was put under it, and everything on that.'));
     const chips = el('div', 'tags');
-    for (const g of list.slice(0, 12)) { const b = el('button', 'tag', '#' + g.tag); b.onclick = () => findTagged(g.tag); chips.append(b); }
+    for (const g of list.slice(0, 12)) { const b = el('button', 'tag', '#' + g.tag); b.dataset.chip = g.tag; b.onclick = () => findTagged(g.tag); chips.append(b); }
     if (every.length) foundEl.append(chips);
     return;
   }
@@ -5234,7 +5328,7 @@ async function playTrack(path, start = true) {
   music.url = null;
   fadeAsked = null;
   let src = '';
-  if (kept.has(path)) { const copy = await idb.get('docs', keyOf(path)); if (copy?.blob) src = music.url = URL.createObjectURL(copy.blob); }
+  if (kept.has(path)) { const blob = await keptBlob(path); if (blob) src = music.url = URL.createObjectURL(blob); }
   if (!src) src = await srcOf(path);
   music.path = path;
   player.src = src;
@@ -6001,7 +6095,7 @@ const marginalia = () => (mgLib ||= Promise.all(['index', 'selection', 'themes',
   return Object.assign({}, ...parts);
 }).catch((e) => { mgLib = null; throw e; }));
 // A PDF's file, for the engine, which reads it in place: the copy kept on this device, or the whole file from the server.
-const pdfBlob = async (path) => (kept.has(path) ? (await idb.get('docs', keyOf(path)))?.blob : null) || call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
+const pdfBlob = async (path) => (kept.has(path) ? await keptBlob(path) : null) || call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
 // The file's SHA-256 is what the engine knows it by. Working it out reads the whole file, so it is remembered.
 const mgPrints = () => store.get('mgPrints:' + config.root) || {};
 // A book (an .epub) is opened in the engine while one of its pages is open. From this hub the engine reads it from the
@@ -7568,11 +7662,12 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
   if (!e) return null;
+  if (e.dataset.chip) return { kind: 'tag', tag: e.dataset.chip, el: e };   // a tag's chip
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
   if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
   if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
@@ -7649,6 +7744,15 @@ function itemActions(it) {
     put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
     put('Rename…', () => showGate(`Rename “${c.name}”`, (card) => { const [w, name] = field('Its name'), go = el('button', 'main', 'Rename'); name.value = c.name; go.onclick = () => { renameCollection(it.id, name.value); closeGate(); }; onEnter(name, () => go.click()); card.append(w, go); }, true));
     put('Delete collection (nothing in it is removed)', () => { const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(it.id); if (activeDoc() === collPath(it.id) && up && docOf(up)) openDoc(up); }, true);
+  } else if (it.kind === 'tag') {
+    const g = groups.find((x) => x.tag === it.tag);
+    put('Open its page', () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); });
+    put('Open its page beside', () => openDoc(tagPath(it.tag), { side: true }));
+    const keep = tagKeepAct(it.tag);
+    if (keep) out.push(keep);
+    put('Find what carries it', () => findTagged(it.tag));
+    put('Add things…', () => startPickInto(it.tag));
+    if (g) put('Delete tag (nothing under it is removed)', () => { groups = groups.filter((x) => x !== g); saveGroups(); renderTree(); }, true);
   } else if (it.kind === 'note') {
     const n = notes.find((x) => x.id === it.id);
     if (!n) return out;
@@ -7711,19 +7815,22 @@ document.addEventListener('pointerout', (e) => {
 itemDots.onclick = (e) => { e.stopPropagation(); const it = dotsFor && itemOf(dotsFor); if (it) { const r = itemDots.getBoundingClientRect(); showItemMenu(it, r.left, r.bottom + 4); } };
 // On a touch screen the long press is the menu's, not the browser's: the items of the lists (not a note, whose text is
 // there to be copied) are not selected by it, and iOS shows no callout over them (a link's preview, "Copy", "Look up").
-const NO_SELECT = ITEM_TARGETS.split(', ').filter((s) => !s.startsWith('#notes')).join(', ');
+const NO_SELECT = [...ITEM_TARGETS.split(', ').filter((s) => !s.startsWith('#notes')), '#side', '.tag'].join(', ');   // all of the nav, and a tag's chip wherever it is
 document.head.append(el('style', '', `@media (pointer: coarse) { :is(${NO_SELECT}), :is(${NO_SELECT}) * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } :is(${NO_SELECT}) :is(input, textarea, [contenteditable]) { -webkit-user-select: text; user-select: text; } }`));   // a box of text in one still takes typing
-let pressTimer = 0, pressAt = null;
+let pressTimer = 0, pressAt = null, pressed = null;
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse') return;
   const it = itemOf(e.target);
   clearTimeout(pressTimer);
+  pressed = null;
   if (!it) return;
   pressAt = { x: e.clientX, y: e.clientY };
-  pressTimer = setTimeout(() => { pressTimer = 0; const sel = getSelection(); if (sel.anchorNode && it.el.contains(sel.anchorNode)) sel.removeAllRanges(); showItemMenu(it, e.clientX, e.clientY); }, 500);   // a selection the browser made anyway goes
+  pressTimer = setTimeout(() => { pressTimer = 0; const sel = getSelection(); if (sel.anchorNode && it.el.contains(sel.anchorNode)) sel.removeAllRanges(); pressed = it.el; showItemMenu(it, e.clientX, e.clientY); }, 500);   // a selection the browser made anyway goes
 }, { passive: true });
 document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 8) { clearTimeout(pressTimer); pressTimer = 0; } }, { passive: true });
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });
+// The finger lifted after a long press is not also a press on the item (a tag's chip would open or close its list).
+document.addEventListener('click', (e) => { if (pressed && pressed.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } pressed = null; }, { capture: true });
 document.addEventListener('pointerdown', (e) => { if (!itemMenu.hidden && !itemMenu.contains(e.target)) closeItemMenu(); }, { capture: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !itemMenu.hidden) { closeItemMenu(); e.stopPropagation(); } }, { capture: true });   // before the reader's own Escape, which may stop there
 for (const ev of ['wheel', 'touchmove']) addEventListener(ev, closeItemMenu, { capture: true, passive: true });   // the user scrolling, not a page drawn again and scrolled back to where it was
@@ -9275,7 +9382,7 @@ function collectionBody(article, pane, id) {
     collInside(pane, acc, id, new Set([id]), true);
     article.append(acc);
   }
-  if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.title = `Everything carrying ${tag}`; b.onclick = () => findTagged(tag.slice(1)); row.append(b); } article.append(row); }
+  if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.dataset.chip = tag.slice(1); b.title = `Everything carrying ${tag}`; b.onclick = () => findTagged(tag.slice(1)); row.append(b); } article.append(row); }
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   // Its own documents (and those carrying a tag that is in it) are listed as a folder's are: the gallery or the table,
   // the sort. What is in its folders and collections is seen by opening them out above.
@@ -9379,6 +9486,7 @@ function drawCollections(section, draw, root, counts) {
           k.append(doc ? fileRow(doc, undefined, counts) : goneRow(c, it));
         } else if (kind === 'tag') {
           const b = el('button', 'tag', it.target);
+          b.dataset.chip = it.target.slice(1);
           b.title = `Everything carrying ${it.target}`;
           b.onclick = () => findTagged(it.target.slice(1));
           k.append(b);
@@ -9904,9 +10012,13 @@ function tagActs(tag, pane) {
   const add = el('button', '', 'add things…'), rename = el('button', '', 'rename…'), drop = el('button', '', 'delete tag');
   add.title = `Press + on files, folders, headings, notes or collections anywhere in the reader; they go under #${tag}`;
   add.onclick = () => startPickInto(tag);
+  // Everything under it kept on this device (or the copies removed), as on its chip's menu and its list in the nav.
+  const act = tagKeepAct(tag), keep = act && el('button', '', act[0].toLowerCase());
+  if (keep) keep.onclick = () => { if (act[2] && keep.dataset.sure !== '1') { keep.dataset.sure = '1'; keep.textContent = 'really remove the copies?'; return; } act[1](); };
+  const keeps = keep ? [keep] : [];
   // A tag only files give (fileTagged): things can be put under it as well, which makes it one of hub.json's; it is
   // not renamed or deleted here, since the files would still say it.
-  if (!g) return tagsShown().some((x) => x.tag === tag) ? [add] : [];
+  if (!g) return tagsShown().some((x) => x.tag === tag) ? [add, ...keeps] : [];
   rename.onclick = () => showGate(`Rename #${tag}`, (card) => {
     const [w, name] = field('Its name'), go = el('button', 'main', 'Rename');
     name.value = tag;
@@ -9921,7 +10033,7 @@ function tagActs(tag, pane) {
     saveGroups();
     renderTree();
   };
-  return [add, rename, drop];
+  return [add, ...keeps, rename, drop];
 }
 // A new name for a tag: what is under it keeps it; a name in use already joins the two. Its page, where open, follows.
 // The highlights and notes that carry "#old" in their words keep it (they are the user's own writing).
@@ -10172,7 +10284,7 @@ function collInside(pane, body, id, seen, top) {
     else if (kind === 'folder' && (asideShown.on || !putAway(path + '/'))) body.append(accFolder(pane, path));
     else if (kind === 'file' && !docOf(path) && tally.has(path)) body.append(accBook(pane, path));
     else if (!top && kind === 'file' && docOf(path) && !docOf(path).gallery && (asideShown.on || !putAway(path))) body.append(accFile(pane, path));
-    else if (!top && kind === 'tag') { const b = el('button', 'tag', it.target); b.onclick = () => openDoc(tagPath(it.target.slice(1))); body.append(b); }
+    else if (!top && kind === 'tag') { const b = el('button', 'tag', it.target); b.dataset.chip = it.target.slice(1); b.onclick = () => openDoc(tagPath(it.target.slice(1))); body.append(b); }
   }
   if (!top && !body.children.length) body.append(el('p', 'sub', 'Nothing in it.'));
 }
@@ -10206,6 +10318,7 @@ function drawGroups(section, redraw = renderTree, subset = null) {
   for (const t of every) {
     const g = t.group || t, n = tagCount(t), on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
     mark.append(el('small', '', ' ' + n));
+    mark.dataset.chip = g.tag;   // its menu: its page, keep all of it on this device, … (itemOf)
     mark.setAttribute('aria-expanded', on);
     mark.title = on ? 'Put the list of what is under this tag away' : `List the ${n} under this tag`;
     mark.onclick = () => { state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
@@ -10251,6 +10364,18 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     more.title = `Press + on what goes under #${g.tag}, then “add to it”`;
     more.onclick = () => startPickInto(g.tag);
     foot.append(page, more);
+    // Everything under it kept on this device in one press (or the copies removed), as a folder's line offers.
+    const keepIt = tagKeepAct(g.tag), h = tagHere(g.tag);
+    if (h.busy) foot.append(el('small', 'from-files', `keeping… ${keeping.done} of ${keeping.total}`));
+    else {
+      if (h.all) foot.append(el('small', 'from-files', `all ${h.items.length} on this device`));
+      if (keepIt) {
+        const k = el('button', 'qlink keepTag', h.all ? 'remove the copies' : keepIt[0].toLowerCase());
+        k.title = h.all ? `Remove from this device the copies of what is under #${g.tag} (it stays on the hub)` : `Copies of the ${h.missing.length} file${h.missing.length === 1 ? '' : 's'} under #${g.tag} not here yet, to read with the hub out of reach; each counts as kept once read back from this device`;
+        k.onclick = () => { if (keepIt[2] && k.dataset.sure !== '1') { k.dataset.sure = '1'; k.textContent = 'really remove the copies?'; return; } keepIt[1](); };
+        foot.append(k);
+      }
+    }
     // The highlights and notes that carry the tag are not listed here, among what was put in the group: the find box has them.
     const carry = taggedNotes(new Set([g.tag.toLowerCase()])).length;
     if (carry) {

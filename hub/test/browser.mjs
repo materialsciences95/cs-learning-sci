@@ -2010,6 +2010,56 @@ const checks = [
     check(t, await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'); return getComputedStyle(e).userSelect === 'none' && getComputedStyle(e.querySelector('*') || e).userSelect === 'none'; }), '  and the press selects none of its text (no iOS selection or callout over it)');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['keep a tag', async (t) => {
+    // A tag's chip has the item menu too (right click; a long press on a phone): its page, and everything under it kept
+    // on this device in one press, or the copies removed (asked twice). Its list in the nav offers the same keep. On a
+    // phone nothing in the nav is selected by a press, and the finger lifted after the long press does not also press
+    // the chip (which would open or close its list).
+    await api('/api/config', 'PUT', { tags: [{ tag: 'trip', ts: 1, items: [{ label: 'Attack', target: 'attack.md' }, { label: 'Fonts', target: 'fonts.pdf' }] }] });
+    const p = await page(t);
+    await open(p, 'styled.html');
+    const chip = '#tree .sect.group .tag[data-chip="trip"]';
+    const menuOn = async (q, sel, how) => {
+      await until(q, (c) => document.querySelector(c), sel);
+      await q.evaluate(([c, h]) => { const e = document.querySelector(c), r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + 4 }; e.dispatchEvent(h === 'touch' ? new PointerEvent('pointerdown', { ...at, pointerType: 'touch' }) : new MouseEvent('contextmenu', at)); }, [sel, how]);
+      await until(q, () => !document.getElementById('itemMenu').hidden);
+      return q.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    };
+    const press = (q, label) => q.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith(l)).click(), label);
+    let menu = await menuOn(p, chip);
+    check(t, menu[0] === 'Open its page' && menu.includes('Keep all of it on this device (2)'), `a tag's chip has its menu: its page, keep all of it (${menu.join(' | ')})`);
+    await press(p, 'Open its page');
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === '#trip');
+    check(t, true, '  its page opens from it');
+    menu = await menuOn(p, chip);
+    await press(p, 'Keep all of it on this device');
+    await pressTag(p, 'trip');
+    await until(p, () => /all 2 on this device/.test(document.querySelector('#tree .sect.group .group-foot')?.textContent || ''), null, 30000);
+    check(t, true, '  both files under it kept on this device, the nav says so under its list');
+    menu = await menuOn(p, chip);
+    check(t, menu.includes('Remove the copies from this device'), `  then its menu offers to remove the copies (${menu.join(' | ')})`);
+    await press(p, 'Remove the copies from this device');
+    await p.waitForTimeout(300);
+    check(t, /sure\?/.test(await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Remove'))?.textContent || '')), '  one press only asks');
+    await press(p, 'Remove the copies from this device');
+    await until(p, () => /keep all of it on this device \(2\)/.test(document.querySelector('#tree .sect.group .group-foot')?.textContent || ''), null, 15000);
+    check(t, true, '  the second removes them, and the list in the nav offers to keep them again');
+    await p.evaluate(() => [...document.querySelectorAll('#tree .group-foot .qlink')].find((b) => /^keep all/.test(b.textContent)).click());
+    await until(p, () => /all 2 on this device/.test(document.querySelector('#tree .sect.group .group-foot')?.textContent || ''), null, 30000);
+    check(t, true, '  kept again from the nav, in one press');
+    // A phone.
+    const m = await page(t, PHONE);
+    await open(m, 'styled.html');
+    const sel = await m.evaluate(() => [document.getElementById('side'), document.querySelector('#tree summary, #tree .file'), document.querySelector('.tag[data-chip]')].map((e) => e && getComputedStyle(e).userSelect));
+    check(t, sel.every((x) => x === 'none'), `on a phone the nav and the tags' chips select no text (${sel})`);
+    await m.evaluate(() => { for (const d of document.querySelectorAll('#tree details.nav-tags')) d.open = true; });
+    const was = await m.evaluate((c) => document.querySelector(c)?.getAttribute('aria-expanded'), chip);
+    menu = await menuOn(m, chip, 'touch');
+    await m.evaluate((c) => document.querySelector(c).click(), chip);   // the finger lifted
+    await m.waitForTimeout(200);
+    check(t, menu[0] === 'Open its page' && await m.evaluate((c) => document.querySelector(c)?.getAttribute('aria-expanded'), chip) === was, `  a long press on a chip opens its menu, and lifting the finger leaves its list as it was (${was})`);
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
   ['picking from a tag', async (t) => {
     // What is under a tag in the file list can be picked into a new one: the line's "open on right" is a small arrow at
     // its end, and while picking the "+" takes its place (REVIEW.md 75).
@@ -2307,7 +2357,7 @@ const checks = [
     await open(p, 'tag:linear-algebra/');
     await until(p, () => document.querySelector('.pane.active .tagList .item.from-file'));
     const only = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
-    check(t, only.files === 1 && !only.removes && JSON.stringify(only.acts) === '["add things…"]', `#linear-algebra's page: the clip, no "remove…", only "add things…": ${JSON.stringify(only)}`);
+    check(t, only.files === 1 && !only.removes && only.acts[0] === 'add things…' && only.acts.slice(1).every((a) => /^keep /.test(a)), `#linear-algebra's page: the clip, no "remove…", only "add things…" (and keeping it on this device): ${JSON.stringify(only)}`);
     await open(p, 'tag:eigen/');
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 3);
     const both = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
