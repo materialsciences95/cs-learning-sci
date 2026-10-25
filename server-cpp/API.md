@@ -32,7 +32,11 @@ All JSON bodies are UTF-8. Errors are `{ "error": "message" }` with a 4xx or 5xx
 
 ## Pages that may run their own scripts
 
-`hub.json` may hold `"scripts": ["folder/page.html"]`: HTML pages, by exact path, that are small programs of the user's own. `GET /raw/<such a page>` is answered with a policy that allows its inline scripts, files picked or dropped into it, and pictures, media and connections over `https:`, inside a sandbox without `allow-same-origin`. Every other file under `/raw/` keeps the policy with no scripts. `GET /api/config` passes the list through, and the reader frames such a page to match; `PUT /api/config` does not write it.
+`hub.json` may hold `"scripts": ["folder/page.html"]`: HTML pages, by exact path, that are small programs of the user's own. `GET /raw/<such a page>` is answered with a policy that allows its inline scripts, files picked or dropped into it, and pictures, media and connections over `https:`, inside a sandbox without `allow-same-origin`. `GET /api/config` passes the list through, and the reader frames such a page to match; `PUT /api/config` does not write it.
+
+A page that holds, inline, a script the hub trusts may run that script and nothing else: the player of a song exported from Chordbook (built in: `TRUSTED_SCRIPTS` in `hub.cpp`), and any named under `"trustedScripts"` in `hub.json`, each `"sha256-<base64 of 32 bytes>"` as a content policy writes it (anything else in the list is ignored; `PUT /api/config` does not write it). A script's hash is the SHA-256 of what is between `<script …>` and `</script>` (tags in any case), its line ends read as LF; pages over 8 MB are not looked through. `GET /raw/<such a page>` is answered with `sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; script-src '<each trusted hash the page holds>'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`. Every other file under `/raw/` keeps the policy with no scripts. A query (`?app=1`, `&keep=1`: what the reader adds so its service worker keeps such a page) changes nothing in the answer.
+
+The reader tells such pages (either kind) by the policy: it asks for the first byte of an HTML file (`Range: bytes=0-0`) and reads the sandbox in `Content-Security-Policy`; one without `allow-same-origin` is framed to run, apart from the reader.
 
 ## Files of saved links
 
