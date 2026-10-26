@@ -1,5 +1,17 @@
 # Hub — to do
 
+## The hub handed from one computer to the other, the phone's reader unchanged (26 October 2026; `REVIEW.md`, 88)
+
+Asked: "a hub started on one computer is the same as one started on another", so the phone's installed reader picks up where it left off on the computer used more often, and back again ("an interchangeable move, both"). Assessed first in the thread: the phone keeps the reader, its pairing cookie, its kept copies and the sandbox's code under its address (`https://learner-servr.local:4321`), so a computer that answers at that name with the same authority and paired devices and serves the same `data/` *is* the same hub to it. What has to travel: the state folder (authority and key, certificate, `devices.json`, `hubs.json`), `data/`, the workspaces folder; not `served.json` (each computer's own folders). Options put to the user: a hand-off file, Syncthing over `data/`, sync between hubs built in, a one-time move by hand. Chosen: the hand-off file, one hub running at a time.
+
+- [x] `hub/handoff.mjs`, `npm run handoff:out` / `handoff:in -- <file>` / `handoff:status` (`:win` twins). `out` (hub stopped, checked by its port) writes `hub-handoff-<time>.tar` (plain ustar, pax headers for long or non-ASCII names; files read and written a megabyte at a time, nothing held whole) with `state/`, `data/`, `workspaces/` and, last, `handoff/manifest.json` (every file's size and SHA-256, the hand-off's number, computer and time); reads it back whole against the manifest before this computer counts as handed off. Left out: links (served folders), `.hub-cache`, `.removed/` (undo stays where the removal was made), `served.json`, `handoff.json`
+- [x] `in` reads the file twice: every name checked (inside the three places, no `..`, on Windows no name Windows cannot hold) and every file against the manifest, then written beside where it goes (`data.handoff-incoming`, …); only when all is written is anything here replaced, and what was here is moved aside (`data.before-handoff-<time>/`, `hub/workspaces.before-handoff-<time>/`, `<state>/.before-handoff-<time>/`), never deleted. This computer's own `served.json` is kept and its links made again in the new `data/` (a junction on Windows)
+- [x] The guard: `handoff.json` in the state folder (`{ generation, holds, at, computer }`). A computer that handed the hub on will not start it (`start.mjs`, unless `--anyway`) nor hand on its older copy (unless `--force`); a hand-off no newer than the last one given or taken here is refused (unless `--force`)
+- [x] Checked on Linux with scratch places (`HUB_ROOT`, `HUB_STATE`, `HUB_WORKSPACES`, `PORT`): out, in, and back again; the system `tar` lists the file; a 150-character folder and a non-ASCII name carried; a served folder's link left out and the receiving side's own made again; refused: a running hub, a stale hand-off, a second hand-off from a computer that handed on, a cut file, a changed byte (named as the file it is in); the start guard. **Not checked:** with the real server (this session could not install the engine from its private repository, so `hubd` was not built here), on macOS, on Windows (junctions, `%APPDATA%\hub`, names Windows cannot hold), with the phone
+- [ ] On Windows: the network name is still untried there (`WINDOWS.md`), and without it the phone cannot find the hub at `learner-servr.local`; try `npm run start:network:win` before the first hand-off to Windows
+- [ ] The phone's reader must be the one installed from `https://learner-servr.local:4321` (one installed from an IP address is a different site to the phone: install once from the name)
+- [ ] A test of its own in the suites (`hub/test/handoff.mjs`), with `hubd` answering from the data taken in
+
 ## The code sandbox, step 3: TypeScript, HTML and CSS (26 October 2026; `REVIEW.md`, 86)
 
 Asked: "Typescript too? Css and HTML? Python and rust/tauri?", then "Swift?", then "Ok ts, html, css". Answered in the thread, for a phone offline: TypeScript and HTML/CSS small and done here; Python by Pyodide as an opt-in download like the compiler (about 10–12 MB, not measured), not started; Rust, Swift and Java have no compiler that runs in a browser at a size a phone holds, so only on the hub's computer, which would let paired devices run code there: one decision for the three, not taken; Tauri is a desktop framework, nothing of it runs in a phone's browser (its front end is HTML/CSS/JS, which the preview can draw).
@@ -560,7 +572,7 @@ Every step of "The document engine" (below) is done: the engine's release 0.2.0 
 - [ ] Check from the iPhone that the name is found on the home Wi-Fi (only this Mac has resolved it so far)
 - [ ] Windows: build (`make` in MSYS2 UCRT64, now linking `dnsapi`) and try the announcement; `WINDOWS.md`
 - [ ] Linux / Raspberry Pi: name the machine `learner-servr`, or write an avahi half for `sys::announce`
-- [ ] The same state folder on two computers (one authority, one list of paired devices), so the name is the hub whichever computer runs it: `issuer-key.pem` would then be on both; a line in `CERTIFICATES.md` and `REVIEW.md` when done
+- [x] The same state folder on two computers (one authority, one list of paired devices), so the name is the hub whichever computer runs it: carried by the hand-off (26 October 2026, top of this file); `issuer-key.pem` is then on both; `CERTIFICATES.md`, `REVIEW.md` 88
 
 ## The reader on a phone, tags, keeping, adding folders (19 October 2026, branch `tags-and-folder-keep`)
 
@@ -879,7 +891,7 @@ Still to do:
 - [x] Send and receive files in pieces instead of reading them whole
 - [x] HTTP Range requests, so video can be played and a large PDF fetched a piece at a time. [ ] Cache headers: everything is still sent whole each time (review, 33)
 - [x] Keep connections open between requests
-- [x] One address for every other device, `learner-servr.local`, announced by the server itself (19 October; see the top of this file). [ ] One hub on two computers (Windows and the Mac, one running at a time), so a phone keeps the one installed reader: the same state folder on both, and the same `data/` (it is not in git), synced by something outside the hub or served from one place
+- [x] One address for every other device, `learner-servr.local`, announced by the server itself (19 October; see the top of this file). [x] One hub on two computers (one running at a time), so a phone keeps the one installed reader: `npm run handoff:out` / `handoff:in` (26 October 2026, top of this file)
 - [ ] One notes file per document, so a save rewrites a small file
 - [ ] Run the page against `hubd` in a browser for a full session (only the API has been compared so far)
 - [x] `hub/server.js` deleted. The last commit that has it is `d8d878f`, if it is ever needed for comparison
