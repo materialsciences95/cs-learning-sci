@@ -1,7 +1,7 @@
 // Starts the hub: the server (../server-cpp/hubd) on the live workspace, ../data.
 // Written in Node so the same commands work on macOS, Linux and Windows.
 //
-//   node start.mjs [folder] [--network] [--insecure] [--https-local] [--pair-local] [--scratch] [hubd options]
+//   node start.mjs [folder] [--network] [--insecure] [--https-local] [--pair-local] [--scratch] [--anyway] [hubd options]
 //   node start.mjs cert | new-authority | build | test | test-own
 //   node start.mjs add-folder <path> [--name <name>] | remove-folder <name> | folders
 //     a folder of this computer shown in the workspace where it is, not copied in (read-only; see server-cpp/API.md)
@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handedOff } from './handoff.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), top = resolve(here, '..');
 const server = join(top, 'server-cpp'), exe = join(server, process.platform === 'win32' ? 'hubd.exe' : 'hubd');
@@ -80,7 +81,7 @@ if (what === 'cert' || what === 'new-authority') { build(); process.exit(run(exe
 
 // Options of this script; anything else is handed to the server as it is.
 const flags = new Set(), rest = [];
-for (const a of args) (['--network', '--insecure', '--https-local', '--pair-local', '--scratch'].includes(a) ? flags.add(a) : rest.push(a));
+for (const a of args) (['--network', '--insecure', '--https-local', '--pair-local', '--scratch', '--anyway'].includes(a) ? flags.add(a) : rest.push(a));
 let folder = env.HUB_ROOT || join(top, 'data');
 if (!serve && rest.length && !rest[0].startsWith('-')) folder = resolve(rest.shift());
 if (flags.has('--scratch')) {
@@ -106,6 +107,12 @@ if (serve) {
   }
   const at = serve === '--add-folder' && !target.startsWith('~') ? resolve(env.INIT_CWD || process.cwd(), target) : target;
   process.exit(run(exe, [folder, '--www', here, ...rest, serve, ...(at ? [at] : [])]));
+}
+// A computer that handed the hub on to another (handoff.mjs) does not start it on its older data/ by mistake: the phone
+// would then write notes into a copy that the next hand-off taken in here moves aside. --anyway starts it all the same.
+if (!flags.has('--scratch') && !flags.has('--anyway') && folder === resolve(env.HUB_ROOT || join(top, 'data'))) {
+  const why = handedOff(env.HUB_STATE || undefined);
+  if (why) { console.error(why); process.exit(1); }
 }
 build();
 
