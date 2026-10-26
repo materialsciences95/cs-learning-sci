@@ -25,6 +25,8 @@
 #include <string_view>
 #include <vector>
 
+#include <mbedtls/base64.h>
+
 #include "../vendor/cJSON.h"
 #include "marginalia-anchor.hpp"  // the engine's text anchors, from its installed package (Makefile: ENGINE)
 #include "engine.hpp"
@@ -1904,6 +1906,14 @@ static const char *CSP_RAW =
 // leaves out allow-same-origin, so the page has an origin of its own, with no
 // cookie of the reader's, no storage, and no way to ask this server for
 // anything (a request from it is one from another site, and is refused).
+// A page holding a script the hub trusts (trusted_in): those scripts alone, named by their hashes, as a stranger, with
+// no connection to anywhere; pictures, sound and fonts it carries in itself.
+static string csp_player(const Strings &hashes) {
+  string scripts;
+  for (const string &h : hashes) scripts += " '" + h + "'";
+  return "Content-Security-Policy: sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; script-src" + scripts + "; "
+         "style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'\r\n";
+}
 static const char *CSP_APP =
     "Content-Security-Policy: sandbox allow-scripts allow-downloads allow-popups allow-modals allow-forms; default-src 'none'; "
     "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; connect-src https:; "
@@ -2122,6 +2132,111 @@ static string file_sha256(const string &abs, unsigned long long size, long long 
   if (prints.size() >= 64 && !prints.count(abs)) prints.erase(prints.begin());
   prints[abs] = {size, mtime, hex};
   return hex;
+}
+
+// ---- pages whose own player script is trusted -------------------------------------------------
+// An HTML file's own scripts never run (CSP_RAW), except in a page that holds, inline, a script the hub knows by its
+// SHA-256: the player that draws a song exported from Chordbook (the user's own app, which writes the song as JSON in
+// the page and the player beside it), and any named under "trustedScripts" in hub.json ("sha256-<base64>", as a
+// content policy writes it: a new version of the player has a new one). Such a page is sent with CSP_PLAYER: only the
+// trusted scripts it holds may run (the policy names them by hash, so nothing else in the file can, whatever it is), and
+// as a stranger (a sandbox without allow-same-origin), with no connection to anywhere. So a file made to look like an
+// export gains nothing: the only code that can run in it is the player.
+static const char *TRUSTED_SCRIPTS[] = {
+    "sha256-QX+Ezk7OGR7nQdlkj8uLj8cGbx1iBrtSxkVTOhLMXxw=",   // Chordbook's song player, as exported on 25 October 2026
+};
+static const unsigned long long PLAYER_SCAN = 8ull << 20;   // a page larger than this is not looked through
+static bool hash_source_ok(const string &h) {
+  if (h.size() != 51 || h.compare(0, 7, "sha256-") != 0 || h.back() != '=') return false;
+  return std::all_of(h.begin() + 7, h.end() - 1, [](unsigned char c) { return std::isalnum(c) || c == '+' || c == '/'; });
+}
+static Strings trusted_scripts() {
+  Strings out(std::begin(TRUSTED_SCRIPTS), std::end(TRUSTED_SCRIPTS));
+  Json cfg(read_config());
+  for (const string &h : list_of(cfg.p, "trustedScripts")) if (hash_source_ok(h)) out.push_back(h);
+  return out;
+}
+// The hashes, as a content policy writes them, of the inline scripts in the file at `abs`: each the SHA-256 of what is
+// between <script …> and </script>, its line ends read as a browser reads them (CR LF and CR as LF). Read a piece at a
+// time; kept, like file_sha256, while the file's size and time stay the same (for the 64 pages asked about last).
+struct PagePrints { unsigned long long size; long long mtime; Strings hashes; };
+static std::mutex page_prints_lock;
+static std::map<string, PagePrints> page_prints;
+static Strings script_hashes(const string &abs, unsigned long long size, long long mtime) {
+  {
+    std::lock_guard<std::mutex> g(page_prints_lock);
+    auto it = page_prints.find(abs);
+    if (it != page_prints.end() && it->second.size == size && it->second.mtime == mtime) return it->second.hashes;
+  }
+  Strings hashes;
+  if (size > PLAYER_SCAN) return hashes;
+  FILE *f = std::fopen(abs.c_str(), "rb");
+  if (!f) return hashes;
+  static const char OPEN[] = "<script", CLOSE[] = "</script";
+  enum { OUT, TAG, BODY } at = OUT;
+  size_t matched = 0;            // how much of OPEN (outside) or CLOSE (in a script) the last bytes were
+  bool after_cr = false, open_seen = false;
+  std::vector<unsigned char> buf(32u << 10), held;   // held: bytes of a script not yet hashed
+  string partial;                                      // in a script, the bytes that may be the start of its end
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  auto finish = [&]() {
+    unsigned char out[32], b64[64];
+    size_t n = 0;
+    mbedtls_sha256_finish(&ctx, out);
+    if (mbedtls_base64_encode(b64, sizeof b64, &n, out, sizeof out) == 0) hashes.push_back("sha256-" + string(reinterpret_cast<char *>(b64), n));
+  };
+  size_t n;
+  while ((n = std::fread(buf.data(), 1, buf.size(), f)) > 0) {
+    for (size_t i = 0; i < n; i++) {
+      const unsigned char c = buf[i], lc = static_cast<unsigned char>(std::tolower(c));
+      if (at == OUT) {
+        if (open_seen) {   // "<script" then a space, "/" or ">": a script's tag; anything else ("<scripts") is not
+          open_seen = false;
+          if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
+          if (std::isspace(c) || c == '/') { at = TAG; continue; }
+        }
+        if (lc == static_cast<unsigned char>(OPEN[matched])) { if (++matched == sizeof OPEN - 1) { matched = 0; open_seen = true; } }
+        else matched = lc == '<' ? 1 : 0;
+      } else if (at == TAG) {
+        if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
+      } else {
+        if (lc == static_cast<unsigned char>(CLOSE[matched])) {
+          partial += static_cast<char>(c);
+          if (++matched == sizeof CLOSE - 1) {
+            mbedtls_sha256_update(&ctx, held.data(), held.size());
+            held.clear();
+            partial.clear();
+            finish();
+            at = OUT;
+            matched = 0;
+          }
+          continue;
+        }
+        // Not the end after all: what was taken for its start is the script's.
+        if (!partial.empty()) { held.insert(held.end(), partial.begin(), partial.end()); partial.clear(); after_cr = false; }
+        matched = 0;
+        if (lc == '<') { matched = 1; partial = "<"; continue; }
+        if (c == '\r') { held.push_back('\n'); after_cr = true; }
+        else if (c == '\n' && after_cr) after_cr = false;
+        else { held.push_back(c); after_cr = false; }
+        if (held.size() >= 16384) { mbedtls_sha256_update(&ctx, held.data(), held.size()); held.clear(); }
+      }
+    }
+  }
+  std::fclose(f);
+  mbedtls_sha256_free(&ctx);
+  std::lock_guard<std::mutex> g(page_prints_lock);
+  if (page_prints.size() >= 64 && !page_prints.count(abs)) page_prints.erase(page_prints.begin());
+  page_prints[abs] = {size, mtime, hashes};
+  return hashes;
+}
+// The trusted scripts the page at `abs` holds, if any.
+static Strings trusted_in(const string &abs, unsigned long long size, long long mtime) {
+  const Strings mine = script_hashes(abs, size, mtime), known = trusted_scripts();
+  Strings out;
+  for (const string &h : mine) if (std::find(known.begin(), known.end(), h) != known.end() && std::find(out.begin(), out.end(), h) == out.end()) out.push_back(h);
+  return out;
 }
 
 // A file that is there but cannot be read as what it should be. Writing would
@@ -2447,12 +2562,40 @@ static http::Response answer(http::Request &req) {
       r.extra += "Content-Security-Policy: default-src 'none'; connect-src 'self'\r\n";
       return r;
     }
+    // The code sandbox's preview of a page with its scripts on (hub/js/sandbox.js, openWeb): it is handed the page by the
+    // reader and writes it in place of itself. Its scripts and the page's run, as a stranger (no allow-same-origin),
+    // loading nothing from anywhere but what is written into it (data: and blob: pictures, inline styles).
+    if (p == "/sandbox-preview.html") {
+      http::Response r = asset_response(WWW + p, "text/html");
+      r.extra += "Content-Security-Policy: sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                 "img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'\r\n";
+      return r;
+    }
     if (p == "/manifest.webmanifest") return asset_response(WWW + p, "application/manifest+json");
     if (p == "/icon-192.png" || p == "/icon-512.png" || p == "/apple-touch-icon.png") return asset_response(WWW + p, "image/png");
     // The reader's own modules: hub/js/<name>.js, by plain names only.
     if (starts_with(p, "/js/") && p.size() > 7 && p.compare(p.size() - 3, 3, ".js") == 0 &&
         std::all_of(p.begin() + 4, p.end() - 3, [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-'; })) {
-      return asset_response(WWW + p, "text/javascript");
+      http::Response r = asset_response(WWW + p, "text/javascript");
+      // The code sandbox's runner (js/sandbox.js) runs what is typed into it with eval, and under this policy may do
+      // nothing else: fetch, import and connect to nothing. It takes the storage it would share with the reader out of
+      // its own reach before running anything. See REVIEW.md, 86.
+      // A C or C++ program compiled on the device is WebAssembly, which it runs too: 'wasm-unsafe-eval'.
+      if (p == "/js/sandbox-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval' 'wasm-unsafe-eval'\r\n";
+      // Its compiler (js/clang-worker.js) loads Clang from this server (below) and compiles its WebAssembly; nothing else.
+      if (p == "/js/clang-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'\r\n";
+      return r;
+    }
+    // The code sandbox's compiler for C and C++: Clang and LLD built for WebAssembly (node_modules/@yowasp/clang/gen),
+    // by these names only. The page fetches them only when asked to keep them on the device (105 MB, the largest file
+    // 75 MB: sent from disk in pieces, as any large file is, never held whole).
+    if (starts_with(p, "/vendor/clang/")) {
+      static const std::pair<const char *, const char *> CLANG[] = {
+          {"bundle.js", "text/javascript"}, {"llvm.core.wasm", "application/wasm"}, {"llvm.core2.wasm", "application/wasm"},
+          {"llvm.core3.wasm", "application/wasm"}, {"llvm.core4.wasm", "application/wasm"}, {"llvm-resources.tar", "application/x-tar"}};
+      for (const auto &f : CLANG)
+        if (p.compare(14, string::npos, f.first) == 0) return asset_response(WWW + "/node_modules/@yowasp/clang/gen/" + f.first, f.second);
+      return http::error(404, "no such file");
     }
     for (const auto &a : ASSETS) {
       if (p != a.first) continue;
@@ -2699,7 +2842,11 @@ static http::Response answer(http::Request &req) {
       const Strings apps = list_of(cfg.p, "scripts");
       app = std::find(apps.begin(), apps.end(), join(parts)) != apps.end();
     }
-    if (r.type != "application/pdf") r.extra += app ? CSP_APP : CSP_RAW;
+    // A page holding a script the hub trusts (the Chordbook player) may run that script and nothing else.
+    Strings players;
+    struct stat st;
+    if (!app && is_html(parts.back()) && ::stat(abs.c_str(), &st) == 0) players = trusted_in(abs, size, static_cast<long long>(st.st_mtime));
+    if (r.type != "application/pdf") r.extra += app ? CSP_APP : !players.empty() ? csp_player(players) : CSP_RAW;
     // "Range: bytes=a-b", "bytes=a-" or "bytes=-n" (the last n): send that part
     // only. This is what lets a browser play and seek video, and read a large
     // PDF a piece at a time.

@@ -63,11 +63,15 @@ PYEOF
   printf '# Refs\n' > "$1/references.md"
   printf 'secret\n' > "$1/.hidden.md"
   printf '<html><body><script>document.title = "ran"</script></body></html>\n' > "$1/b/app.html"
+  # A page holding a script trusted by its hash (trustedScripts below: what is between its tags, CR LF read as LF), and
+  # another that is not: only the first may run, and only that script (csp_player).
+  printf '<html><body><SCRIPT type="module">\nplay()</Script><script>other()</script></body></html>\n' > "$1/b/song.html"
+  printf '<html><body><script>\nplay();</script></body></html>\n' > "$1/b/notsong.html"
   printf '{"items":[{"src":"https:\\/\\/img.example\\/a%%20b.JPG?x=1\\u0026y=2","page":"https://site.example/post/1"},{"src":"https://img.example/a%%20b.JPG?x=1&y=2"}]}\nSee https://v.example/clip.mp4, and (https://pbs.example/media/abc?format=png). Not http://plain.example/x.jpg\n<b>"https://x.example/a"b</b>\n' > "$1/b/saved.json"
   printf 'No addresses in this one.\n' > "$1/b/plain.txt"
   printf '[{"mediaUrl":"https://i.example/thumb.jpg?x=1","postUrl":"https://site.example/search","linkUrl":"https://site.example/watch?v=1&t=2","title":"A <Saved> Video","isVideo":false,"directUrls":["https://cdn.example/videoplayback?itag=401&mime=video%%2Fmp4","https://cdn.example/videoplayback?itag=251&mime=audio%%2Fwebm"]},{"nested":{"mediaUrl":"https://i.example/pic.png","ytDlpUrls":[]}},{"directUrls":["https://c.example/loop.webm"]},{"mediaUrl":"https://t.example/small.webm","isVideo":true,"title":"Clip as thumbnail","linkUrl":"https://site.example/item","directUrls":["https://d.example/full.mp4"]},{"mediaUrl":"https://t.example/only.webm","isVideo":true},{"thumbnailUrl":"https://t.example/new.jpg","sourcePage":"https://site.example/found","mediaPage":"https://site.example/leads","title":"New names","directMedia":["https://d.example/new.mp4"]},{"ThumbnailURL":"https://t.example/case.jpg","directMedia":"https://d.example/one.mp4"},{"postUrl":"https://site.example/untitled"}]\n' > "$1/b/items.json"
   printf '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<TITLE>Bookmarks</TITLE>\n<DL><p>\n<DT><A HREF="https://v.example/a.mp4" ADD_DATE="1">A clip &amp; more</A>\n<DT><A HREF="https://site.example/page">A page</A>\n<DT><A HREF="http://plain.example/">Not kept</A>\n</DL>\n' > "$1/b/marks.html"
-  printf '{\n  "title": "From hub.json",\n  "side": ["references.md"],\n  "ignore": ["CLAUDE.md"],\n  "scripts": ["b/app.html", "page.html"],\n  "groups": [{"tag": "old", "ts": 1, "items": [{"label": "Old", "target": "a/1-doc.md"}]}]\n}\n' > "$1/hub.json"
+  printf '{\n  "title": "From hub.json",\n  "side": ["references.md"],\n  "ignore": ["CLAUDE.md"],\n  "scripts": ["b/app.html", "page.html"],\n  "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"],\n  "groups": [{"tag": "old", "ts": 1, "items": [{"label": "Old", "target": "a/1-doc.md"}]}]\n}\n' > "$1/hub.json"
   echo '[]' > "$1/notes/notes.json"
   printf '0123456789abcdefghij' > "$1/b/clip.mp4"
   printf 'not really a png' > "$1/b/pic.png"
@@ -161,6 +165,8 @@ run() { # run <port> <root> <log>: the request script
   hreq "page headers"           "$B/"
   hreq "html file headers"      "$B/raw/b/page.html"
   hreq "page allowed its scripts" "$B/raw/b/app.html"
+  hreq "page with a trusted player" "$B/raw/b/song.html"
+  hreq "page with no trusted script" "$B/raw/b/notsong.html"
   hreq "svg file headers"       "$B/raw/b/drawing.svg"
   hreq "api headers"            "$B/api/doc?path=a/1-doc.md"
   head -c 1100000 /dev/zero | tr '\0' 'a' > "$WORK/big"
@@ -186,6 +192,9 @@ run() { # run <port> <root> <log>: the request script
   req "vendor marked"         status-only "$B/vendor/marked.js"
   req "vendor highlight"      status-only "$B/vendor/highlight.js"
   echo "## vendor pdf, and its worker"; for f in pdf.mjs pdf.worker.mjs; do curl -s -o /dev/null -D - "$B/vendor/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
+  echo "## the code sandbox: its editor, its runner, which alone may eval, and its compiler for C and C++"; for f in codemirror.js sandbox-worker.js clang-worker.js; do curl -s -o /dev/null -D - "$B/js/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
+  echo "## the code sandbox's preview of a page"; curl -s -o /dev/null -D - "$B/sandbox-preview.html" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy|x-frame-options)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
+  echo "## the compiler for C and C++, by its names only"; for f in bundle.js llvm.core4.wasm llvm-resources.tar nope.wasm api.d.ts; do curl -s -o /dev/null --path-as-is -D - "$B/vendor/clang/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
   # The engine's version is read from its manifest, so the answers below are the same whichever version is installed.
   echo "## vendor document engine: its manifest"; curl -s -o /dev/null -D - "$B/vendor/marginalia/manifest.json" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
   V=$(curl -s "$B/vendor/marginalia/manifest.json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1)

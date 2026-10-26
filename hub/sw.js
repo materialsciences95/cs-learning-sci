@@ -9,7 +9,10 @@
 // start is instant, with the server near, far or absent, and a change to the
 // page shows one load later than it used to.
 const CACHE = 'hub-shell-v1';
-const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
+// The code sandbox (its editor, 615 KB, TypeScript's stripper, 200 KB, its runner, the worker that drives its compiler
+// and the preview a page with scripts is drawn in) is part of the page, so it
+// runs with the hub out of reach. The compiler itself (105 MB) is kept only when asked: see /vendor/clang/ below.
+const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/sandbox.js', '/js/sandbox-worker.js', '/js/clang-worker.js', '/js/codemirror.js', '/js/typescript.js', '/sandbox-preview.html', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 // The document engine is kept by version: its manifest (/vendor/marginalia/manifest.json) names the version installed,
 // and its files are fetched from /vendor/marginalia/<version>/, so one version's worker is never paired with another's
@@ -43,7 +46,7 @@ self.addEventListener('install', (e) => e.waitUntil((async () => {
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
-  for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+  for (const k of await caches.keys()) if (k !== CACHE && !k.startsWith('hub-clang-')) await caches.delete(k);   // the compiler for C and C++ is the reader's to keep and let go (js/sandbox.js)
   // What a reader from before versioned engine paths kept: the engine's files by name alone, and its own engine worker.
   // (Versions are let go only when a newer one comes: see keepEngines.)
   const cache = await caches.open(CACHE);
@@ -67,6 +70,23 @@ self.addEventListener('fetch', (e) => {
   // they are on. Kept here once the reader has kept the file (it asks with ?keep=1), so it opens with the hub out of
   // reach while the device still has the internet. See cards().
   if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/cards/')) { e.respondWith(cards(url)); return; }
+  // The code sandbox's compiler for C and C++ (/vendor/clang/): from the copy the reader kept, when it kept one
+  // (js/sandbox.js, keepCompiler, in a cache named by the compiler's version), else from the hub. Never kept here
+  // on its own: it is 105 MB, and kept only when asked.
+  if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/vendor/clang/')) {
+    e.respondWith((async () => {
+      for (const name of await caches.keys()) {
+        if (!name.startsWith('hub-clang-')) continue;
+        const held = await (await caches.open(name)).match(url.pathname);
+        if (held) return held;
+      }
+      return fetch(e.request);
+    })());
+    return;
+  }
+  // A page that runs its own scripts apart from the reader (/raw/<page>?app=1: runsItself in app.js), likewise kept once
+  // the reader has kept the file, so it opens and runs with the hub out of reach. See page().
+  if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/raw/') && url.searchParams.get('app') === '1') { e.respondWith(page(url)); return; }
   if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
@@ -143,6 +163,29 @@ async function cards(url) {
     const r = await fetch(url.href, { signal: ctl.signal, credentials: 'same-origin' });
     if (!sandboxed(r)) return r.ok ? new Response('This gallery came without its policy, and is not shown.', { status: 502 }) : r;
     if (r.ok && (keep || held)) await cache.put(key, r.clone()).catch(() => {});
+    return r;
+  } catch (e) {
+    if (held && sandboxed(held)) return held;
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+// A page that runs its own scripts (the player of a song exported from Chordbook, or one named under "scripts" in
+// hub.json), as the gallery above: from the hub when it answers, else the copy kept here under its path and ?app=1. Its
+// frame lets this worker answer for it, so it is the page's policy that keeps it a stranger to the reader: a copy is
+// kept and handed over only with the hub's `sandbox` and no `allow-same-origin` in it. An answer of the hub's that has
+// another policy (the page no longer runs) is passed on as it is, and any copy let go; one with none is not shown.
+async function page(url) {
+  const cache = await caches.open(CACHE), key = url.pathname + '?app=1', held = await cache.match(key), keep = url.searchParams.get('keep') === '1';
+  const ctl = new AbortController(), timer = held ? setTimeout(() => ctl.abort(), CARDS_WAIT) : 0;
+  try {
+    const r = await fetch(url.pathname, { signal: ctl.signal, credentials: 'same-origin' });
+    if (!r.ok) return r;
+    if (!sandboxed(r)) {
+      if (held) await cache.delete(key).catch(() => {});
+      return /(^|;)\s*sandbox\b/.test(r.headers.get('content-security-policy') || '') ? r : new Response('This page came without its policy, and is not shown.', { status: 502 });
+    }
+    if (keep || held) await cache.put(key, r.clone()).catch(() => {});
     return r;
   } catch (e) {
     if (held && sandboxed(held)) return held;

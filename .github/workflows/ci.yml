@@ -53,6 +53,10 @@ jobs:
 
       - name: The engine's text anchors, as installed
         run: node hub/test/anchors.mjs
+      - name: The code sandbox's editor and TypeScript are the ones their entries build
+        run: cd hub && node editor/build.mjs && git diff --exit-code js/codemirror.js js/typescript.js
+      - name: The code sandbox, without the server
+        run: node hub/test/sandbox.mjs
       - name: Build the server
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" hubd
       - name: Server tests (unit checks, recorded answers, links, folders served where they are)

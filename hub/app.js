@@ -1628,6 +1628,7 @@ async function showKept(order = 'folder') {
       for (const key of it.keys) { const why = await unreadable(key); if (why) { it.bad = why; break; } }
       // A file of links opens as its gallery, kept beside it (keepCards).
       if (!it.bad && !hub.url && docOf(it.unit)?.links && !(await cardsKept(it.unit))) it.bad = 'its gallery is not on this device, so it shows nothing without the hub';
+      if (!it.bad && !hub.url && ownPolicy.get(it.unit)?.app && !(await pageKept(it.unit))) it.bad = 'what lets this page run is not on this device, so it shows nothing without the hub';
     }
     checking = false;
     checked = true;
@@ -1652,6 +1653,7 @@ async function showKept(order = 'folder') {
         const path = key.slice(key.indexOf('|') + 1);
         kept.delete(path);
         if (docOf(path)?.links && !hub.url) await dropCards(path);
+        if (isHtml(path) && !hub.url) await dropPage(path);
         if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
       }
       items.delete(it.id);
@@ -2207,6 +2209,10 @@ async function keepCopy(path, quiet) {
       const viewer = await keepViewer();
       if (viewer !== true) { await idb.del('docs', key); throw viewer; }
     }
+    if (isHtml(path) && !hub.url && notePolicy(path, r.headers.get('Content-Security-Policy'))) {   // a page that runs: the server's answer too, with its policy
+      const page = await keepPage(path);
+      if (page !== true) { await idb.del('docs', key); throw page; }
+    }
     if (docOf(path)?.links && !hub.url) {   // a file of links: its gallery too (another hub's is drawn by that hub, from its own address)
       const gallery = await keepCards(path);
       if (gallery !== true) { await idb.del('docs', key); throw gallery; }
@@ -2617,6 +2623,7 @@ function keepBtn(path) {
 async function dropCopy(path) {
   await idb.del('docs', keyOf(path));
   if (docOf(path)?.links && !hub.url) await dropCards(path);
+  if (isHtml(path) && !hub.url) await dropPage(path);
   kept.delete(path);
   if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
   renderTree();
@@ -2879,6 +2886,7 @@ function applyLocks() {
     if (gateOf(frontOf(f)) === f && !docs.some((d) => d.path === frontOf(f)) && allDocs.some((d) => d.path.startsWith(f + '/')))
       docs.push({ path: frontOf(f), group: f, title: f.split('/').pop(), side: false, front: false });
   }
+  nameAlike(docs);
   docMap = new Map(docs.map((d) => [d.path, d]));
   countKinds();
   // A folder with pictures or videos of its own has a gallery: a page that is
@@ -3919,6 +3927,20 @@ const FRONT_NAMES = { cover: 'Cover', titlePage: 'Title page', copyright: 'Copyr
 let fronts = null;
 const bookFronts = () => (fronts?.root === config.root ? fronts.books : (fronts = { root: config.root, books: store.get('bookFronts:' + config.root) || {} }).books);
 const frontRole = (path) => (isBookPage(path) ? bookFronts()[bookOf(path)]?.roles?.[path] : undefined);
+// An HTML page's title is its <title>, which an app's exports all share ("Chordbook" on every song exported from it):
+// one that two pages or more have says nothing of either, so each of those is named by its file instead ("At Your
+// Best You Are Love The Isley Brothers" for At-Your-Best-You-Are-Love-The-Isley-Brothers.html), and the title it
+// gives itself is kept as `ownTitle` (shown on hovering its line). Pages of a book are named by the book (pageTitle).
+const fileTitle = (path) => { const n = path.split('/').pop().replace(/\.x?html?$/i, ''); return /\s/.test(n) ? n : n.replace(/[-_]+/g, ' ').trim() || n; };
+function nameAlike(list) {
+  const seen = new Map();
+  for (const d of list) if (isHtml(d.path) && !isBookPage(d.path) && d.title) seen.set(d.ownTitle ?? d.title, (seen.get(d.ownTitle ?? d.title) || 0) + 1);
+  for (const d of list) {
+    if (!isHtml(d.path) || isBookPage(d.path) || !d.title) continue;
+    const own = d.ownTitle ?? d.title;
+    if (seen.get(own) > 1) { d.ownTitle = own; d.title = fileTitle(d.path); }
+  }
+}
 const pageTitle = (d) => { const named = FRONT_NAMES[frontRole(d.path)]; return named && (!d.title || d.title === d.path.split('/').pop().replace(/\.x?html?$/i, '')) ? named : d.title; };
 async function learnBookFronts() {
   const known = bookFronts();
@@ -4105,7 +4127,7 @@ function fileRow(d, label, counts) {
   row.tabIndex = 0;
   row.setAttribute('role', 'button');
   row.dataset.path = d.path;
-  row.title = d.title;
+  row.title = d.ownTitle ? `${d.title} (it calls itself “${d.ownTitle}”)` : d.title;
   if (state.panes.some((p) => p.tabs.includes(d.path))) row.classList.add('open');
   if (d.path === activeDoc()) row.classList.add('active');
   row.append(el('span', 'name', label || showName(d.path)));
@@ -4833,15 +4855,25 @@ async function drawDoc(pane, hash, keepScroll) {
     // given no share in the reader's origin, so it cannot read the reader's
     // data or ask the server for anything, and the reader cannot reach into it
     // either (no outline, no highlights there).
-    const app = !hub.url && (config.scripts || []).includes(path);
-    frame.setAttribute('sandbox', app ? 'allow-scripts allow-downloads allow-popups allow-modals allow-forms' : frameSandbox());   // see framesHear
+    // So may a page holding a script the hub trusts, and only that script: the player of a song exported from
+    // Chordbook (trusted_in in hub.cpp). Which pages run is the server's to say, by its policy on them (runsItself).
+    const app = await runsItself(path);
+    if (views[pane] !== v || state.panes[pane].active !== path) return;   // changed while asking
+    // Such a page is shown from the server, or with it out of reach from the service worker's copy (keepPage). A worker
+    // may answer for a frame only if the frame's own sandbox lets it keep this origin, so where one is at work it does,
+    // and what keeps the page a stranger is the server's policy on it (a sandbox without allow-same-origin; sw.js
+    // hands over no copy without that), as for a gallery (cardsFrame).
+    frame.setAttribute('sandbox', app ? 'allow-scripts allow-downloads allow-popups allow-modals allow-forms' + (navigator.serviceWorker?.controller ? ' allow-same-origin' : '') : frameSandbox());   // see framesHear
     if (app) frame.allow = 'clipboard-write; picture-in-picture; fullscreen';
     frame.referrerPolicy = 'no-referrer';
     let bounced = false;
     // A page of a book: drawn from the engine where it can be (see bookChapter), else as the server sends it.
     const chapter = isBookPage(path) && net.online && !isPending(path) && !hub.url ? await bookChapter(path) : null;
     if (views[pane] !== v || state.panes[pane].active !== path) { for (const u of chapter?.urls || []) URL.revokeObjectURL(u); return; }   // changed while loading
-    if (chapter) {
+    if (app) {
+      frame.src = pageUrl(path) + (kept.has(path) ? '&keep=1' : '');
+      if (net.online && keepsItself(path)) call(rawUrl(path)).then((r) => (r.ok ? r.text() : null)).then((t) => t != null && rememberDoc(path, t)).catch(() => {});
+    } else if (chapter) {
       v.urls = chapter.urls;
       frame.chapter = chapter;
       frame.srcdoc = scriptless('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
@@ -4857,6 +4889,12 @@ async function drawDoc(pane, hash, keepScroll) {
     }
     frame.onload = () => {
       if (app) { v.heads = []; v.surface = null; if (pane === state.active) { renderOutline(); renderContext(); } return; }
+      // A page the server sends as a stranger (one that runs: runsItself) has no document the reader can reach, though
+      // the frame allows it: asked, once that is so, and drawn again to run.
+      if (!frame.contentDocument && !frame.hasAttribute('srcdoc')) {
+        askPolicy(path).then((runs) => { if (runs && views[pane] === v && state.panes[pane].active === path) showDoc(pane, hash, keepScroll); });
+        return;
+      }
       try {
         const d = frame.contentDocument, used = new Set();
         // The first frame tells whether listeners in a frame without scripts are heard (see framesHear). Where they are
@@ -4901,6 +4939,18 @@ async function drawDoc(pane, hash, keepScroll) {
           if (t.scrollWidth > wide) Object.assign(t.style, { display: 'block', maxWidth: '100%', overflowX: 'auto' });
         }
         if (!isBookPage(path)) fitFrame(frame, d);
+        // A page drawn by its own scripts (an app's export: its body an empty <div id="root"> and a script) shows nothing
+        // here, where they do not run: it says so, rather than being a blank pane.
+        if (!isBookPage(path) && d.querySelector('script:not([type="application/json"]):not([type="application/ld+json"])') && !d.body.innerText.trim() && !d.body.querySelector('img, svg, video, canvas')) {
+          const say = d.createElement('p');
+          say.textContent = 'This page is drawn by its own scripts, and the hub does not run the scripts of a page it is given, so there is nothing to show here. It runs a page’s own only when the page is listed under "scripts" in hub.json, or holds a script the hub trusts, such as the player of a song exported from Chordbook (one of another version is added under "trustedScripts"; server-cpp/API.md, "Pages that may run their own scripts").';
+          say.setAttribute('style', 'margin: 2em auto; max-width: 34em; padding: 1em 1.2em; border: 1px solid #8884; border-radius: 6px; font: 15px/1.5 system-ui, sans-serif; user-select: none; -webkit-user-select: none;');
+          d.body.prepend(say);
+          // What to add, if this is a script to trust: each one's hash, as hub.json and a content policy write it.
+          if (crypto.subtle) Promise.all([...d.querySelectorAll('script:not([src]):not([type="application/json"]):not([type="application/ld+json"])')].map(async (sc) =>
+            'sha256-' + btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sc.textContent)))))))
+            .then((hs) => { if (hs.length && say.isConnected) say.append(d.createElement('br'), d.createTextNode('Its scripts: ' + hs.join(' ') + '.')); }).catch(() => {});
+        }
         const where = (r) => { const f = frame.getBoundingClientRect(); return { left: r.left + f.left, top: r.top + f.top, bottom: r.bottom + f.top, width: r.width, height: r.height }; };
         // A page drawn again meanwhile (its file changed) is in a new frame: this one's document then has no selection.
         const offerFlyout = (below) => {
@@ -5075,6 +5125,7 @@ async function drawDoc(pane, hash, keepScroll) {
     if (m.tagName === 'VIDEO') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; }
   }
   colourCode(article);
+  sandboxButtons(article, path);
   hideAnswers(article);
   labelTables(article);
   if (docOf(path)?.front) appendSearches(article);   // the tags are a box over the title (renderLatest)
@@ -5139,6 +5190,73 @@ function colourCode(root) {
     if (!lang || !hljs.getLanguage(lang)) continue;
     code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value;
   }
+}
+
+// The code sandbox (js/sandbox.js): under each block of JavaScript, a button that opens it in an editor, runs it on this
+// device and shows what it printed and returned; a ```tests block straight after it is its cases (shown as they are,
+// marked as cases). A block of C or C++ with a main of its own runs too (compiled on the device, once the compiler is
+// kept). A whole source file is one block: a .js, .c or .cpp file runs, compiled with the files beside it, and a
+// Python file opens to edit a copy (on this device only: the file itself, an added folder's above all, is never written).
+// TypeScript runs as JavaScript does (its types stripped). A block of HTML opens as a page with a live preview, with the
+// ```css and ```js blocks straight after it as its CSS and script (they get no button of their own); a block of CSS
+// alone opens on a sample page; a .html or .css file of a codebase, with the stylesheets and scripts it names beside it. The buttons
+// carry no text of their own (their label is the style sheet's), so a highlight's words and the document's blocks
+// are what they were without them.
+let sandboxLib = null;
+const sandboxMod = () => (sandboxLib ||= import('./js/sandbox.js').catch((e) => { sandboxLib = null; throw e; }));
+async function sandboxButtons(article, path) {
+  const blocks = [...article.querySelectorAll('pre > code')];
+  if (!blocks.length) return;
+  const whole = !/\.md$/i.test(path);
+  const langOf = (code) => (code.className.match(/language-([\w+#-]+)/) || [])[1] || '';
+  const quick = /^(js|javascript|mjs|cjs|ts|typescript|html|css)$/i, native = /^(c|cpp|c\+\+|cc)$/i, edits = /^(js|javascript|mjs|cjs|c|cpp|python|xml)$/i;
+  // In a lesson, a block of C or C++ is offered only when it is a whole program (it has a main): most are fragments.
+  const offered = (c) => quick.test(langOf(c)) || (native.test(langOf(c)) && (whole || /\bmain\s*\(/.test(c.textContent))) || (whole && edits.test(langOf(c)));
+  // The blocks that go with a block of HTML: a ```css and a ```js straight after it (each at most once), in either order.
+  const taken = new Set(), partsOf = (i) => {
+    const parts = {};
+    for (let j = i + 1; j < blocks.length && j <= i + 2; j++) {
+      const l = langOf(blocks[j]).toLowerCase(), k = l === 'css' ? 'css' : /^(js|javascript)$/.test(l) ? 'js' : null;
+      if (!k || parts[k] != null || blocks[j - 1].parentElement.nextElementSibling !== blocks[j].parentElement) break;
+      parts[k] = blocks[j].textContent.replace(/\n$/, '');
+      taken.add(j);
+    }
+    return parts;
+  };
+  if (!blocks.some(offered)) return;
+  let sb;
+  try { sb = await sandboxMod(); } catch { return; }   // not on this device (an old copy of the reader, kept before the sandbox)
+  blocks.forEach((code, i) => {
+    const pre = code.parentElement;
+    // A header opens to edit, not to run; a page of a codebase is shown as its code under hljs's name for HTML, "xml".
+    const lang = whole && /\.(h|hh|hpp|hxx|inc)$/i.test(path) ? 'h' : whole && /\.html?$/i.test(path) ? 'html' : langOf(code);
+    if (lang === 'tests') { pre.classList.add('sbCases'); return; }
+    if (taken.has(i) || !offered(code)) return;
+    const parts = !whole && lang.toLowerCase() === 'html' ? partsOf(i) : null;
+    const next = blocks[i + 1], tests = next && langOf(next) === 'tests' && pre.nextElementSibling === next.parentElement ? next.textContent.replace(/\n$/, '') : '';
+    const bar = el('div', 'sbBar'), go = el('button', 'sbOpen');
+    go.type = 'button';
+    go.dataset.label = sb.web(lang) ? '▶ Try it: live preview' : sb.runnable(lang) ? (tests ? '▶ Try it: ' + sb.parseTests(tests).length + ' test cases' : '▶ Try it') : '✎ Open in sandbox';
+    go.setAttribute('aria-label', go.dataset.label.replace(/^\W+/, ''));
+    go.title = sb.runnable(lang) ? 'Open this code in the sandbox, to edit and run it here' : 'Open a copy of this file in the sandbox, to edit (running ' + lang + ' is not there yet)';
+    // The files beside a file of a folder, for C and C++: its headers, and the sources it is built with (sandbox.js).
+    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+    // For a page (.html, .css), the stylesheets and scripts beside it, which it may name.
+    const kinds = sb.web(lang) ? /\.(css|js|mjs)$/i : /\.(c|h|cc|cpp|cxx|hh|hpp|hxx|inc)$/i;
+    const beside = async () => {
+      const near = docs.filter((d) => d.path !== path && d.path.startsWith(dir) && !d.path.slice(dir.length).includes('/') && kinds.test(d.path)).slice(0, 40);
+      const out = {};
+      for (const d of near) { const t = await docText(d.path).catch(() => null); if (t != null) out[d.path.slice(dir.length)] = t; }
+      return out;
+    };
+    go.onclick = () => sb.openSandbox({
+      code: code.textContent.replace(/\n$/, ''), lang, tests, store, key: path + '#' + i,
+      file: whole ? path.split('/').pop() : '', files: whole && (sb.compiled(lang) || sb.web(lang)) ? beside : null, parts,
+      title: whole ? path.split('/').pop() : (docOf(path)?.title || path.split('/').pop()), source: whole ? path : path + ', block ' + (i + 1),
+    }).catch(showProblem);
+    bar.append(go);
+    pre.after(bar);
+  });
 }
 
 // ---- music ---------------------------------------------------------------------------
@@ -7027,6 +7145,47 @@ async function keepCards(path) {
 }
 const cardsKept = async (path) => { try { return !!(await (await caches.open(SHELL_CACHE)).match(cardsPath(path))); } catch { return false; } };
 const dropCards = async (path) => { try { await (await caches.open(SHELL_CACHE)).delete(cardsPath(path)); } catch { /* nothing kept */ } };
+// A page that runs its own scripts apart from the reader: one named under "scripts" in hub.json, or one holding a script
+// the hub trusts (the Chordbook player; trusted_in in hub.cpp). The server says which by its policy on the page: a
+// sandbox without allow-same-origin (CSP_APP, csp_player), read here from the first byte of the file, once for each
+// version of it. With the server out of reach: a page whose copy the service worker keeps (keepPage).
+const stranger = (csp) => /(^|;)\s*sandbox\b/.test(csp || '') && !/allow-same-origin/.test(csp || '');
+// Not asked before a page is opened (that would hold every page up by a request): a page opened as a document whose
+// frame then turns out to have no document the reader can reach is asked then (askPolicy, in drawDoc's frame.onload),
+// and drawn again; the answer is kept for that version of the file, and given by keeping it (keepCopy).
+const ownPolicy = new Map();   // path -> { changed, app }
+async function runsItself(path) {
+  if (hub.url || !isHtml(path) || isBookPage(path) || isPending(path)) return false;
+  const had = ownPolicy.get(path);
+  if (had && had.changed === docOf(path)?.changed) return had.app;
+  return !net.online && pageKept(path);
+}
+const notePolicy = (path, csp) => { const app = stranger(csp); ownPolicy.set(path, { changed: docOf(path)?.changed, app }); return app; };
+async function askPolicy(path) {
+  if (hub.url || !isHtml(path) || isBookPage(path) || !net.online) return false;
+  try {
+    const r = await call(rawUrl(path), { headers: { Range: 'bytes=0-0' } });
+    r.body?.cancel().catch(() => {});
+    return r.ok && notePolicy(path, r.headers.get('Content-Security-Policy'));
+  } catch { return false; }
+}
+// Such a page, kept by the service worker (sw.js, page()) beside the file's own copy, with the server's policy, so that
+// it opens and runs with the hub out of reach: a copy written into the frame by the reader would take the reader's own
+// policy, which runs no script but its own. True once it is in the worker's store; otherwise the error that says why.
+const pageUrl = (path) => rawUrl(path) + '?app=1';
+async function keepPage(path) {
+  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  if (!reg || !('caches' in self)) return true;
+  if (!navigator.serviceWorker.controller) return new DOMException('the reader is not installed on this device yet: reload it once with the server in reach, then keep this file again', 'InvalidStateError');
+  try {
+    const r = await fetch(pageUrl(path) + '&keep=1', { signal: AbortSignal.timeout(30000) });
+    if (!r.ok) return Object.assign(new Error(`it could not be had from the server (${r.status})`), { status: r.status });
+    await r.text();
+  } catch { return unreachable({}); }
+  return (await pageKept(path)) ? true : new DOMException('the page, with what lets it run, could not be kept on this device', 'QuotaExceededError');
+}
+const pageKept = async (path) => { try { return !!(await (await caches.open(SHELL_CACHE)).match(pageUrl(path))); } catch { return false; } };
+const dropPage = async (path) => { try { await (await caches.open(SHELL_CACHE)).delete(pageUrl(path)); } catch { /* nothing kept */ } };
 // How wide a card is in a gallery: set by the slider there, kept for this device.
 const cardSize = () => Math.min(420, Math.max(70, Number(state.cardSize) || 150));
 let cardSaved = 0;
@@ -7866,7 +8025,10 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 8) { clearTimeout(pressTimer); pressTimer = 0; } }, { passive: true });
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });
 // The finger lifted after a long press is not also a press on the item (a tag's chip would open or close its list).
-document.addEventListener('click', (e) => { if (pressed && pressed.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } pressed = null; }, { capture: true });
+// The list may be drawn again while the finger is down (a list arriving, a copy kept): the item lifted from is then a new
+// element standing for the same thing, and its click is caught too.
+const sameItem = (a, b) => !!a && !!b && !a.isConnected && a.tagName === b.tagName && a.className === b.className && JSON.stringify({ ...a.dataset }) === JSON.stringify({ ...b.dataset });
+document.addEventListener('click', (e) => { if (pressed && (pressed.contains(e.target) || sameItem(pressed, e.target.closest?.(ITEM_TARGETS)))) { e.preventDefault(); e.stopPropagation(); } pressed = null; }, { capture: true });
 document.addEventListener('pointerdown', (e) => { if (!itemMenu.hidden && !itemMenu.contains(e.target)) closeItemMenu(); }, { capture: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !itemMenu.hidden) { closeItemMenu(); e.stopPropagation(); } }, { capture: true });   // before the reader's own Escape, which may stop there
 for (const ev of ['wheel', 'touchmove']) addEventListener(ev, closeItemMenu, { capture: true, passive: true });   // the user scrolling, not a page drawn again and scrolled back to where it was
@@ -11775,6 +11937,8 @@ $('moved').onclick = () => { location.href = '/'; };
   // PDFs kept before what draws them was kept with them (it was kept only once a PDF had been opened): kept now, behind the start.
   // Files of links kept before their galleries were kept with them: kept now, behind the start.
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && docOf(p)?.links && !(await cardsKept(p))) await keepCards(p); }, 5000);
+  // Pages that run (runsItself) kept before their answer was kept too: caught up the same way.
+  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
   if (net.online && [...kept].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
