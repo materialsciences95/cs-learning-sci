@@ -15,7 +15,7 @@ const WORKER_CSP = "default-src 'none'; script-src 'unsafe-eval' 'wasm-unsafe-ev
 const CLANG_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
 const CLANG_TYPES = { 'bundle.js': 'text/javascript', 'llvm.core.wasm': 'application/wasm', 'llvm.core2.wasm': 'application/wasm', 'llvm.core3.wasm': 'application/wasm', 'llvm.core4.wasm': 'application/wasm', 'llvm-resources.tar': 'application/x-tar' };
 const DATA_CSP = "default-src 'none'; sandbox; frame-ancestors 'none'";
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>sandbox test</title><link rel="stylesheet" href="/test.css"></head>
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><title>sandbox test</title><link rel="stylesheet" href="/test.css"></head>
 <body data-theme><script type="module" src="/test-page.js"></script></body></html>`;
 // The page's test module: the sandbox's parts, put where the test can reach them.
 const PAGE_JS = `import * as sb from '/js/sandbox.js';
@@ -263,6 +263,38 @@ const near = { 'dyn_array.c': await readFile(proj + 'dyn_array.c', 'utf8'), 'dyn
 said = await runC({ code: await readFile(proj + 'test.c', 'utf8'), lang: 'c', file: 'test.c', files: near });
 check('a file is compiled with its headers and the sources beside it with no main (sample/c-lessons-project)', /With dyn_array\.c, dyn_array\.h/.test(said) && !/other\.c/.test(said) && /All tests passed\./.test(said) && /exited with code 0/.test(said), said.slice(-400));
 await page.click('.sbHead .sbClose');
+
+// ---- on a phone: a finger's buttons, the keys a phone's keyboard hides, the code beside its output on its side --------
+for (const [w, h, side] of [[390, 844, false], [844, 390, true]]) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(String(e)));
+  await p.goto(base + '/');
+  await p.waitForFunction(() => window.ready === true);
+  await p.evaluate(async () => { window.cur = await window.sb.openSandbox({ code: 'const x = 1', tests: 'x => 1', title: 'Phone', key: 'phone', store: window.store }); });
+  await p.waitForSelector('.sandbox .cm-editor');
+  const look = await p.evaluate(() => {
+    const r = (q) => document.querySelector(q).getBoundingClientRect();
+    const panel = r('.sbPanel'), edit = r('.sbEdit'), out = r('.sbOut');
+    return { full: Math.round(panel.width) === innerWidth && Math.round(panel.height) === innerHeight,
+      small: [...document.querySelectorAll('.sbHead button')].filter((b) => b.getBoundingClientRect().height < 44).map((b) => b.textContent),
+      oneLine: [...document.querySelectorAll('.sbHead button')].every((b) => b.getBoundingClientRect().height < 50),
+      focused: !!document.querySelector('.sbPanel .cm-focused'), keys: document.querySelector('.sbKeys').getBoundingClientRect().height,
+      beside: out.left >= edit.right - 1, under: out.top >= edit.bottom - 1 };
+  });
+  const how = side ? 'on its side' : 'upright';
+  check(`a phone ${how}: the sandbox fills the screen, its buttons 44 px on one line, nothing focused (no keyboard) at first`, look.full && !look.small.length && look.oneLine && !look.focused && look.keys === 0, JSON.stringify(look));
+  check(`a phone ${how}: the output ${side ? 'beside' : 'under'} the code`, side ? look.beside : look.under, JSON.stringify(look));
+  if (!side) {
+    await p.tap('.sbPanel .cm-content');
+    await p.waitForFunction(() => document.querySelector('.sbKeys').getBoundingClientRect().height > 0);
+    await p.evaluate(() => { const v = window.cur.editor.view; v.dispatch({ selection: { anchor: v.state.doc.length } }); });
+    for (const k of [';', '←', '(', ')']) await p.tap(`.sbKeys button:text-is("${k}")`);
+    const typed = await p.evaluate(() => ({ text: window.cur.editor.text, focused: !!document.querySelector('.sbPanel .cm-focused') }));
+    check('the row of keys shows while code is typed, and types into the code, the editor keeping the focus', typed.text === 'const x = 1();' && typed.focused, JSON.stringify(typed));
+  }
+  await ctx.close();
+}
 check('the page threw nothing', errors.length === 0, errors.join(' | '));
 
 await browser.close();

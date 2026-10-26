@@ -11,3 +11,9 @@ server-cpp/esp32/wifi.txt
 # The extension as the browser loads it: made by extension/build.mjs
 extension/build/
 extension/build-test/
+# A hand-off (hub/handoff.mjs): the file itself (it holds the authority's key), and what a hand-off taken in moved aside
+hub-handoff-*.tar
+data.before-handoff-*/
+data.handoff-incoming/
+hub/workspaces.before-handoff-*/
+hub/workspaces.handoff-incoming/

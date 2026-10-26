@@ -197,6 +197,49 @@ export function withNeighbours(main, text, all = {}) {
 
 let open = null;   // the one sandbox showing: { box, editor, close }
 
+// On a touch screen. The sandbox is kept inside what is in sight above the keyboard: on an iPhone the keyboard does
+// not make the page shorter, it covers its foot (the output, the Run of a lesson's cases), and the page is scrolled
+// under it to the caret. And while code is typed, a row of the keys a phone's keyboard keeps a layer or two away
+// (Tab, brackets, the arrows to move the caret by one) is over it. Nothing is focused as the sandbox opens, so the
+// keyboard does not cover half of it at once. `view` gives the editor in use. Returns what undoes it.
+const touch = () => matchMedia('(pointer: coarse)').matches;
+const KEYS = [['⇥', '  ', 'Tab (two spaces)'], ['←', -1, 'Caret left'], ['→', 1, 'Caret right'], '{', '}', '(', ')', '[', ']', ';', '=', '"', "'", '<', '>', '/', '+', '-', '*', '!', '&', '|', ':', ',', '.'];
+function forPhone(box, panel, view) {
+  const keys = el('div', 'sbKeys');
+  keys.setAttribute('role', 'toolbar');
+  keys.setAttribute('aria-label', 'Keys for code');
+  for (const k of KEYS) {
+    const [label, put, title] = Array.isArray(k) ? k : [k, k, 'Type ' + k];
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.tabIndex = -1;
+    b.title = title;
+    b.addEventListener('pointerdown', (e) => e.preventDefault());   // the editor keeps the focus, and the keyboard stays up
+    b.onclick = () => {
+      const v = view();
+      if (!v) return;
+      if (typeof put === 'number') v.dispatch({ selection: { anchor: Math.max(0, Math.min(v.state.doc.length, v.state.selection.main.head + put)) }, scrollIntoView: true });
+      else v.dispatch(v.state.replaceSelection(put), { scrollIntoView: true });
+      v.focus();
+    };
+    keys.append(b);
+  }
+  panel.append(keys);
+  const typing = () => requestAnimationFrame(() => box.classList.toggle('sbTyping', !!document.activeElement?.closest?.('.sbPanel .cm-editor')));
+  panel.addEventListener('focusin', typing);
+  panel.addEventListener('focusout', typing);
+  const vv = window.visualViewport;
+  const fit = () => {
+    const up = innerHeight - vv.height > 120;   // the keyboard (a pinch's zoom is refused by the page's viewport)
+    box.classList.toggle('sbKb', up);
+    box.style.top = up ? vv.offsetTop + 'px' : '';
+    box.style.height = up ? vv.height + 'px' : '';
+  };
+  vv?.addEventListener('resize', fit);
+  vv?.addEventListener('scroll', fit);
+  return () => { vv?.removeEventListener('resize', fit); vv?.removeEventListener('scroll', fit); };
+}
+
 // Open the sandbox over the reader. `key` names what is typed on this device (a document's path and the block's
 // place in it); `source` says where the code came from, shown at the top.
 // `file` is the name a whole file goes by (its compile errors are placed by it); `files`, for a file of a folder, an
@@ -227,7 +270,7 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
   if (runs) { head.append(runBtn); if (tests) head.append(plainBtn); }
   head.append(reset, shut);
   const edit = el('div', 'sbEdit');
-  const testsLabel = el('div', 'sbLabel', 'Test cases'), testsBox = el('textarea', 'sbTests');
+  const testsLabel = el('div', 'sbLabel sbInLabel', 'Test cases'), testsBox = el('textarea', 'sbTests');
   testsBox.spellcheck = false;
   testsBox.setAttribute('autocapitalize', 'off');
   testsBox.setAttribute('autocorrect', 'off');
@@ -235,7 +278,7 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
   if (native) testsLabel.textContent = 'Input';
   testsBox.value = (native ? saved?.stdin : saved?.tests) ?? tests;
   testsBox.rows = Math.min(8, Math.max(2, testsBox.value.split('\n').length));
-  const outLabel = el('div', 'sbLabel', 'Output'), out = el('div', 'sbOut');
+  const outLabel = el('div', 'sbLabel sbOutLabel', 'Output'), out = el('div', 'sbOut');
   out.setAttribute('role', 'log');
   out.setAttribute('aria-live', 'polite');
   out.append(el('div', 'sbHint', native ? 'Press Run. It is compiled here, then run: the compiler\'s errors and warnings, what the program prints, and its exit code show here.'
@@ -252,6 +295,7 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
   const later = () => { clearTimeout(typing); typing = setTimeout(keep, 400); };
   const editor = makeEditor(edit, { doc: saved?.code ?? code, lang: kind, run: () => runs && (native ? goNative() : go(!!testsBox.value.trim())), change: later, hint: 'Write code here' });
   testsBox.oninput = later;
+  const unfit = forPhone(box, panel, () => editor.view);
 
   const line = (cls, text, at) => {
     const row = el('div', 'sbLine ' + cls, text);
@@ -368,6 +412,7 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
   function close() {
     keep();
     document.removeEventListener('keydown', onKey, true);
+    unfit();
     editor.destroy();
     endCompiler();
     box.remove();
@@ -376,7 +421,7 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
   shut.onclick = close;
   box.addEventListener('click', (e) => { if (e.target === box) close(); });
   open = { box, editor, close };
-  editor.focus();
+  if (!touch()) editor.focus();
   return open;
 }
 
@@ -468,7 +513,7 @@ async function openWeb({ code, lang, title, key, source, store, files, parts }) 
     t.onclick = () => {
       for (const p of Object.keys(editors)) { editors[p].pane.hidden = p !== part; }
       for (const b of tabs.children) b.setAttribute('aria-selected', String(b === t));
-      editors[part].focus();
+      if (!touch()) editors[part].focus();
     };
     tabs.append(t);
   }
@@ -506,6 +551,7 @@ async function openWeb({ code, lang, title, key, source, store, files, parts }) 
     frame = next;
     frameBox.append(next);
   }
+  const unfit = forPhone(box, panel, () => Object.values(editors).find((e) => !e.pane.hidden)?.view);
   toggle.onchange = () => { keep(); draw(); };
   reset.onclick = () => { for (const p of Object.keys(editors)) editors[p].text = start[p]; if (key && store) store.set('sandbox:' + key, null); draw(); };
   const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
@@ -514,6 +560,7 @@ async function openWeb({ code, lang, title, key, source, store, files, parts }) 
     keep();
     clearTimeout(drawing);
     removeEventListener('message', onMessage);
+    unfit();
     document.removeEventListener('keydown', onKey, true);
     for (const e of Object.values(editors)) e.destroy();
     box.remove();
@@ -523,6 +570,6 @@ async function openWeb({ code, lang, title, key, source, store, files, parts }) 
   box.addEventListener('click', (e) => { if (e.target === box) close(); });
   draw();
   open = { box, editor: editors[kind], editors, close, frame: () => frame };
-  editors[kind].focus();
+  if (!touch()) editors[kind].focus();
   return open;
 }

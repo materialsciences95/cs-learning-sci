@@ -1,5 +1,26 @@
 # Hub — to do
 
+## The phone, again: the code sandbox, the long menu, tags' chips (26 October 2026)
+
+Asked: "continue any UI changes, especially phone". Looked at in headless Chromium as a phone (390×844 upright and 844×390 on its side, touch, the reader's viewport), the sandbox first, as it runs without the server (`test/sandbox.mjs`'s stand-in).
+
+- [x] **The code sandbox on a touch screen** (`forPhone` in `hub/js/sandbox.js`; the sandbox's rules at the end of `index.html`'s style). On its side it fills the screen as upright does (it was the computer's window, 92% high, its preview cut off at the foot), the code on the left and the cases and output (or the page's preview and console) on the right. Its buttons are 44 px and never broken over two lines ("Run tests" was); the tabs 40 px, "run its scripts" 44. Nothing is focused as it opens on a touch screen (the keyboard came up at once over half of it); a computer still gets the caret in the code. While code is typed, a row of the keys a phone's keyboard keeps a layer away (Tab as two spaces, ← →, brackets, `;` `=` quotes and the operators) is at its foot, scrolling sideways; a key keeps the focus in the editor (its `pointerdown` is refused), so the keyboard stays up. With the keyboard up (the visual viewport over 120 px shorter than the window) the sandbox is fitted to what is in sight above it (`top`/`height` from `visualViewport`, `.sbKb`): on an iPhone the keyboard does not make the page shorter, so the output and the keys were under it; the labels and the file's path go, the output and preview take less, the code the rest. Checks in `test:sandbox` (67, 5 new): both ways round, full screen, buttons 44 px on one line, nothing focused; the output under the code upright and beside it on its side; the keys show on a tap into the code and type `;`, ←, `(`, `)` into it with the editor still focused.
+- [x] **The item menu** (a long press, ⋯): at most the screen's height less 16 px, scrolling inside itself (`overscroll-behavior: contain`); ⋯ over a document has a dozen lines of 44 px, more than a phone on its side has.
+- [x] **On a touch screen**: a tag's chips 36 px in the list's tags and 32 px in the front page's Tags box (were 26 and 18); the settings' × 44 px.
+- [ ] Not checked: a real iPhone (the keyboard's fit is by `visualViewport`, which headless Chromium does not shrink: the `.sbKb` look was checked by setting it by hand, not by a keyboard), Android. The rest of the reader at phone size waits on a server built here.
+
+## The hub handed from one computer to the other, the phone's reader unchanged (26 October 2026; `REVIEW.md`, 88)
+
+Asked: "a hub started on one computer is the same as one started on another", so the phone's installed reader picks up where it left off on the computer used more often, and back again ("an interchangeable move, both"). Assessed first in the thread: the phone keeps the reader, its pairing cookie, its kept copies and the sandbox's code under its address (`https://learner-servr.local:4321`), so a computer that answers at that name with the same authority and paired devices and serves the same `data/` *is* the same hub to it. What has to travel: the state folder (authority and key, certificate, `devices.json`, `hubs.json`), `data/`, the workspaces folder; not `served.json` (each computer's own folders). Options put to the user: a hand-off file, Syncthing over `data/`, sync between hubs built in, a one-time move by hand. Chosen: the hand-off file, one hub running at a time.
+
+- [x] `hub/handoff.mjs`, `npm run handoff:out` / `handoff:in -- <file>` / `handoff:status` (`:win` twins). `out` (hub stopped, checked by its port) writes `hub-handoff-<time>.tar` (plain ustar, pax headers for long or non-ASCII names; files read and written a megabyte at a time, nothing held whole) with `state/`, `data/`, `workspaces/` and, last, `handoff/manifest.json` (every file's size and SHA-256, the hand-off's number, computer and time); reads it back whole against the manifest before this computer counts as handed off. Left out: links (served folders), `.hub-cache`, `.removed/` (undo stays where the removal was made), `served.json`, `handoff.json`
+- [x] `in` reads the file twice: every name checked (inside the three places, no `..`, on Windows no name Windows cannot hold) and every file against the manifest, then written beside where it goes (`data.handoff-incoming`, …); only when all is written is anything here replaced, and what was here is moved aside (`data.before-handoff-<time>/`, `hub/workspaces.before-handoff-<time>/`, `<state>/.before-handoff-<time>/`), never deleted. This computer's own `served.json` is kept and its links made again in the new `data/` (a junction on Windows)
+- [x] The guard: `handoff.json` in the state folder (`{ generation, holds, at, computer }`). A computer that handed the hub on will not start it (`start.mjs`, unless `--anyway`) nor hand on its older copy (unless `--force`); a hand-off no newer than the last one given or taken here is refused (unless `--force`)
+- [x] Checked on Linux with scratch places (`HUB_ROOT`, `HUB_STATE`, `HUB_WORKSPACES`, `PORT`): out, in, and back again; the system `tar` lists the file; a 150-character folder and a non-ASCII name carried; a served folder's link left out and the receiving side's own made again; refused: a running hub, a stale hand-off, a second hand-off from a computer that handed on, a cut file, a changed byte (named as the file it is in); the start guard. **Not checked:** with the real server (this session could not install the engine from its private repository, so `hubd` was not built here), on macOS, on Windows (junctions, `%APPDATA%\hub`, names Windows cannot hold), with the phone
+- [ ] On Windows: the network name is still untried there (`WINDOWS.md`), and without it the phone cannot find the hub at `learner-servr.local`; try `npm run start:network:win` before the first hand-off to Windows
+- [ ] The phone's reader must be the one installed from `https://learner-servr.local:4321` (one installed from an IP address is a different site to the phone: install once from the name)
+- [ ] A test of its own in the suites (`hub/test/handoff.mjs`), with `hubd` answering from the data taken in
+
 ## The code sandbox, step 3: TypeScript, HTML and CSS (26 October 2026; `REVIEW.md`, 86)
 
 Asked: "Typescript too? Css and HTML? Python and rust/tauri?", then "Swift?", then "Ok ts, html, css". Answered in the thread, for a phone offline: TypeScript and HTML/CSS small and done here; Python by Pyodide as an opt-in download like the compiler (about 10–12 MB, not measured), not started; Rust, Swift and Java have no compiler that runs in a browser at a size a phone holds, so only on the hub's computer, which would let paired devices run code there: one decision for the three, not taken; Tauri is a desktop framework, nothing of it runs in a phone's browser (its front end is HTML/CSS/JS, which the preview can draw).
@@ -110,7 +131,6 @@ A long press on a line of the file list, a card, a tab or any other item opened 
 
 - [x] Automatically separate tags supplied only by Focus Aid clips into their own navigation fold; general and clip tags start collapsed and remember expansion. Bound all tag chip clouds with vertical scrolling.
 - [x] Verified on Windows: isolated server build, 293 contract requests, 129 anchor and 56 engine-file checks; browser checks for file tags and front page; scratch browser check for automatic separation, collapsed defaults and scrolling 101 chips. Symbolic-link and served-folder checks skip on Windows.
-
 
 ## Front page pictures, the boxes as masonry, the Tags box; tag thumbnails (25 October 2026; `REVIEW.md`, 82)
 
@@ -458,13 +478,11 @@ Looked at in headless Chromium at 390×844 (a phone upright), 844×390 (on its s
 - [x] Checked: the browser suite (the notes check now also: Enter makes a new line; a note with nothing selected is not saved and stays in the box; on words selected it is a highlight in the colour in use. Notes are now written on selected words in outbox, full storage and workspaces, with Ctrl+Enter). With the released 0.3.1 (lockfile on `v0.3.1`, `9a54d2e`): the browser suite 21 of 21 (outbox, full storage and workspaces each select words in a paragraph of their own: a highlight the check before made is redrawn meanwhile, and took a selection made on the same words in one full run), `test/anchors.mjs` 130, `make test`; and the reader on a 390 px touch screen, words selected mid-line and at the line's end: the flyout beside them, right then left, never over them, one swatch and "note", in the reader's colours. [ ] On an iPhone itself: the flyout clear of Copy and Look Up; Enter on its keyboard
 - Terminal questions written into `notes.json` by Claude (CLAUDE.md, "Questions asked in the terminal") have no words and stay as they are: the rule is the reader's, for what is written in it
 
-
 ## The flyout is the engine's too (22 October 2026)
 
 - [x] The panel over a selection or a highlight (swatches, "note", what is written on the passage, remove or delete) is the engine's `marginalia-engine/flyout` since its 0.3.0 (made there from this reader's `showFlyout`). The reader keeps only what each button does (`actions`: `pickType`, `highlightSelection` then the note box, `editNote`, the delete) and its look: `#flyout` sets the engine's `--mg-flyout-*` variables from the reader's theme (`index.html`); the engine's `flyout.css` has the rest, and its larger sizes for a finger come from `(pointer: coarse)` where the reader used its phone layout. `showFlyout`/`hideFlyout` stay as the reader's names for it; `annotationsOf` and `firstWords` are gone (the engine's `threadOn` picks what is written on a passage). `hub/package.json` asks for `^0.3.0`; `sw.js` keeps `flyout.js` and `flyout.css` with the page (it cannot start without them); the swatches' class is `mg-fl-sw`, left out of the reader's pressed and hover button styles like `.sw`
 - [x] Checked: the browser suite, 21 of 21 (its flyout steps on the engine's class names; `moments` now waits for the note to reach the file, not only the page: it failed once when the machine was loaded); `test/anchors.mjs` (130, now also: no flyout of the reader's own); `make test` (engine files 53: the flyout's two files served from the manifest, nothing else); screenshots of the flyout over a highlight with a note and a reply, before and after, on a desktop and a phone: the same to the pixel's eye, same size and contents
 - [ ] Next on the same line, in the engine: the note box (writing, editing, replying to a note on a highlight; the engine's `TODO.md`, ninth pass)
-
 
 ## No engine code left here: the server's C++ anchors come from the engine too (22 October 2026)
 
@@ -472,7 +490,6 @@ Looked at in headless Chromium at 390×844 (a phone upright), 844×390 (on its s
 - [x] Checked with 0.2.1 built locally: `make test` (units: the installed header against the installed cases, 129; 275 requests; links; served), and a build with 0.2.0 installed stops with the message. Then with the release itself: see the next line
 - [x] Lockfile on the `v0.2.1` tag (package commit `38c0a3f`, made by the engine's release workflow from the merge `756e9d4`); with it, from a clean build: `make test` (units 129 + 51, 275 requests, links, served) and `test/anchors.mjs` (127). CI on the pull request
 - Not checked: Windows and macOS builds (the include path is the only change for them: standard `-I`, no system-specific code)
-
 
 ## The document engine installed from its repository; the hub keeps no copy of it (21 October 2026)
 
@@ -560,7 +577,7 @@ Every step of "The document engine" (below) is done: the engine's release 0.2.0 
 - [ ] Check from the iPhone that the name is found on the home Wi-Fi (only this Mac has resolved it so far)
 - [ ] Windows: build (`make` in MSYS2 UCRT64, now linking `dnsapi`) and try the announcement; `WINDOWS.md`
 - [ ] Linux / Raspberry Pi: name the machine `learner-servr`, or write an avahi half for `sys::announce`
-- [ ] The same state folder on two computers (one authority, one list of paired devices), so the name is the hub whichever computer runs it: `issuer-key.pem` would then be on both; a line in `CERTIFICATES.md` and `REVIEW.md` when done
+- [x] The same state folder on two computers (one authority, one list of paired devices), so the name is the hub whichever computer runs it: carried by the hand-off (26 October 2026, top of this file); `issuer-key.pem` is then on both; `CERTIFICATES.md`, `REVIEW.md` 88
 
 ## The reader on a phone, tags, keeping, adding folders (19 October 2026, branch `tags-and-folder-keep`)
 
@@ -758,7 +775,6 @@ When every step above is done the engine is fully extracted: the hub keeps no co
 - [x] A saved HTML page cannot load anything from the internet (the content policy on `/raw/`; not an option, always on)
 - [ ] Confirm on a real phone that an external link opens the default browser (could not be observed in the test browser)
 
-
 ## Next phase: highlight and annotate, Hypothesis-style
 
 **Formats**
@@ -879,7 +895,7 @@ Still to do:
 - [x] Send and receive files in pieces instead of reading them whole
 - [x] HTTP Range requests, so video can be played and a large PDF fetched a piece at a time. [ ] Cache headers: everything is still sent whole each time (review, 33)
 - [x] Keep connections open between requests
-- [x] One address for every other device, `learner-servr.local`, announced by the server itself (19 October; see the top of this file). [ ] One hub on two computers (Windows and the Mac, one running at a time), so a phone keeps the one installed reader: the same state folder on both, and the same `data/` (it is not in git), synced by something outside the hub or served from one place
+- [x] One address for every other device, `learner-servr.local`, announced by the server itself (19 October; see the top of this file). [x] One hub on two computers (one running at a time), so a phone keeps the one installed reader: `npm run handoff:out` / `handoff:in` (26 October 2026, top of this file)
 - [ ] One notes file per document, so a save rewrites a small file
 - [ ] Run the page against `hubd` in a browser for a full session (only the API has been compared so far)
 - [x] `hub/server.js` deleted. The last commit that has it is `d8d878f`, if it is ever needed for comparison
