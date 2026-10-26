@@ -193,6 +193,7 @@ run() { # run <port> <root> <log>: the request script
   req "vendor highlight"      status-only "$B/vendor/highlight.js"
   echo "## vendor pdf, and its worker"; for f in pdf.mjs pdf.worker.mjs; do curl -s -o /dev/null -D - "$B/vendor/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
   echo "## the code sandbox: its editor, its runner, which alone may eval, and its compiler for C and C++"; for f in codemirror.js sandbox-worker.js clang-worker.js; do curl -s -o /dev/null -D - "$B/js/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
+  echo "## the code sandbox's preview of a page"; curl -s -o /dev/null -D - "$B/sandbox-preview.html" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy|x-frame-options)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
   echo "## the compiler for C and C++, by its names only"; for f in bundle.js llvm.core4.wasm llvm-resources.tar nope.wasm api.d.ts; do curl -s -o /dev/null --path-as-is -D - "$B/vendor/clang/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
   # The engine's version is read from its manifest, so the answers below are the same whichever version is installed.
   echo "## vendor document engine: its manifest"; curl -s -o /dev/null -D - "$B/vendor/marginalia/manifest.json" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'

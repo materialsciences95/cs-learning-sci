@@ -9,7 +9,8 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const HUB = fileURLToPath(new URL('..', import.meta.url));
-const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; object-src 'none'";
+const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; frame-ancestors 'none'; object-src 'none'";
+const PREVIEW_CSP = "sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 const WORKER_CSP = "default-src 'none'; script-src 'unsafe-eval' 'wasm-unsafe-eval'";
 const CLANG_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
 const CLANG_TYPES = { 'bundle.js': 'text/javascript', 'llvm.core.wasm': 'application/wasm', 'llvm.core2.wasm': 'application/wasm', 'llvm.core3.wasm': 'application/wasm', 'llvm.core4.wasm': 'application/wasm', 'llvm-resources.tar': 'application/x-tar' };
@@ -47,6 +48,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': CLANG_TYPES[clang[1]], 'content-length': body.length, 'content-security-policy': DATA_CSP });
       return res.end(body);
     }
+    if (path === '/sandbox-preview.html') { res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': PREVIEW_CSP }); return res.end(await readFile(HUB + 'sandbox-preview.html')); }
     if (path === '/secret') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('the hub answered'); }
   } catch {}
   res.writeHead(404); res.end();
@@ -155,6 +157,65 @@ await page.evaluate(() => window.sb.openSandbox({ code: 'print("hi")', lang: 'py
 await page.waitForSelector('.sandbox .cm-content');
 check('Python opens to edit, with no Run', await page.$('.sbHead .sbRun') === null && (await page.textContent('.sbOut')).includes('not in the sandbox yet'));
 await page.click('.sbHead .sbClose');
+
+// ---- TypeScript ---------------------------------------------------------------------------------------------------
+const tsRun = async (code, tests = '') => {
+  await page.evaluate(([code, tests]) => window.sb.openSandbox({ code, tests, lang: 'ts', title: 't.ts', store: window.store }), [code, tests]);
+  await page.waitForSelector('.sandbox .cm-content');
+  await page.click('.sbHead .sbRun');
+  await page.waitForSelector('.sbOut .sbTook, .sbOut .sbLine.error');
+  const lines = await page.$$eval('.sbOut .sbLine, .sbOut .sbCase', (ls) => ls.map((l) => l.textContent));
+  await page.click('.sbHead .sbClose');
+  return lines;
+};
+check('TypeScript runs, and is a language of its own', await page.evaluate(() => [window.sb.runnable('ts'), window.sb.runnable('typescript'), window.sb.web('ts')].join()) === 'true,true,false');
+let tl = await tsRun('interface Point { x: number; y: number }\nenum Dir { Up, Down }\nconst len = (p: Point): number => Math.hypot(p.x, p.y);\nconsole.log(Dir[Dir.Down]);\nlen({ x: 3, y: 4 } as Point)');
+check('its types are stripped and it runs: an enum, an interface, a cast', tl.includes('line 4Down') && tl.some((l) => /← 5$/.test(l)), JSON.stringify(tl));
+tl = await tsRun('type T = { a: number };\n\nfunction f(t: T): number {\n  throw new Error("from line 4");\n}\nf({ a: 1 });');
+check('an error keeps its line in what was typed', tl.some((l) => l.startsWith('line 4') && /from line 4/.test(l)), JSON.stringify(tl));
+tl = await tsRun('const x: number = ;');
+check('a syntax error is said as TypeScript\'s', tl.some((l) => /^(line 1)?TypeScript: /.test(l)), JSON.stringify(tl));
+tl = await tsRun('const add = (a: number, b: number): number => a + b;', 'add(2, 3) => 5\nadd(-1, 1) => 0');
+check('test cases run on TypeScript too', tl.some((l) => l === '2 of 2 test cases passed'), JSON.stringify(tl));
+
+// ---- HTML and CSS: a page and its preview ------------------------------------------------------------------------
+check('HTML and CSS open as a page', await page.evaluate(() => [window.sb.web('html'), window.sb.web('css'), window.sb.runnable('html')].join()) === 'true,true,true');
+const built = await page.evaluate(() => window.sb.buildPage({ html: '<html><head><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="https://cdn.example/x.css"></head><body><p>x</p><script src="./app.js"></script></body></html>', css: 'p { margin: 0 }', js: 'go()' }, { 'style.css': 'body { color: red }', 'app.js': 'const go = () => 1;' }, true));
+check('a page\'s own stylesheet and script beside it are drawn in place; a site\'s is left as it is', built.includes('body { color: red }') && built.includes('const go = () => 1;') && built.includes('https://cdn.example/x.css') && built.indexOf('const go') < built.indexOf('go()'), built);
+check('with scripts off, no script is in the page at all', !/<script/i.test(await page.evaluate(() => window.sb.buildPage({ html: '<p onclick="x">a</p><script>alert(1)</script>', js: 'alert(2)' }, null, false))));
+await page.evaluate(() => window.sb.openSandbox({ code: '<h1 id="t">Hello</h1>', lang: 'html', parts: { css: 'h1 { color: rgb(0, 128, 0); }', js: 'console.log("ran", origin); document.body.append("added by script");' }, title: 'page', key: 'web#0', store: window.store }));
+await page.waitForSelector('.sandbox .sbFrame');
+const tabNames = await page.$$eval('.sbTab', (t) => t.map((x) => x.textContent + (x.getAttribute('aria-selected') === 'true' ? '*' : '')));
+check('its HTML, CSS and script are tabs, the HTML first', tabNames.join() === 'HTML*,CSS,JS', tabNames.join());
+const frameIn = async () => { for (let i = 0; i < 40; i++) { const f = page.frames().find((x) => x !== page.mainFrame()); if (f) { try { await f.waitForSelector('#t', { timeout: 500 }); return f; } catch {} } await page.waitForTimeout(100); } return null; };
+let f = await frameIn();
+const look = f && await f.$eval('#t', (h) => getComputedStyle(h).color).catch((e) => 'unread: ' + e.message);
+check('the preview draws the HTML with its CSS', look === 'rgb(0, 128, 0)', String(look));
+check('scripts off: the page\'s script did not run, and nothing was said', !(await f.textContent('body')).includes('added by script') && await page.$eval('.sbLogs', (l) => l.hidden));
+// An edit is drawn again after a moment.
+await page.click('.sbTab:nth-child(2)');
+await page.click('.sbPart:not([hidden]) .cm-content');
+await page.keyboard.press('Control+End');
+await page.keyboard.type('\nh1 { font-size: 50px; }');
+await page.waitForTimeout(900);
+f = await frameIn();
+check('an edit to the CSS is drawn again as it is typed', (await f.$eval('#t', (h) => getComputedStyle(h).fontSize)) === '50px');
+// Scripts on: the hub's preview page, a stranger to the reader; its console comes back.
+await page.check('.sbScripts input');
+await page.waitForSelector('.sbLogs .sbLine', { timeout: 10000 }).catch(() => {});
+const logLines = await page.$$eval('.sbLogs .sbLine', (ls) => ls.map((l) => l.textContent));
+check('scripts on: the page\'s script runs, its console shown, its origin a stranger\'s', logLines.includes('ran null'), JSON.stringify(logLines));
+f = await frameIn();
+check('and what it did is in the preview', f && (await f.textContent('body')).includes('added by script'));
+await page.keyboard.press('Escape');
+check('what was typed and the switch are kept on this device', await page.evaluate(() => { const k = window.store.get('sandbox:web#0'); return !!k && k.scripts === true && /font-size: 50px/.test(k.css); }));
+await page.evaluate(() => window.sb.openSandbox({ code: 'p { color: rgb(200, 0, 0); }', lang: 'css', title: 'style.css', store: window.store }));
+f = await frameIn().catch(() => null);
+await page.waitForSelector('.sandbox .sbFrame');
+for (let i = 0; i < 30 && !(f = page.frames().find((x) => x !== page.mainFrame())); i++) await page.waitForTimeout(100);
+const pColour = f && await f.waitForSelector('p').then(() => f.$eval('p', (p) => getComputedStyle(p).color)).catch((e) => 'unread: ' + e.message);
+check('a block of CSS alone opens on a sample page, drawn with it', pColour === 'rgb(200, 0, 0)', String(pColour));
+await page.keyboard.press('Escape');
 
 // ---- C and C++: the compiler kept when asked, then compiled and run on the device ----------------------------------
 const pkg = JSON.parse(await readFile(HUB + 'node_modules/@yowasp/clang/package.json', 'utf8'));

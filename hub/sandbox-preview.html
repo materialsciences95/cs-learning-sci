@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Preview</title>
+<!-- The code sandbox's preview of a page with its scripts on (js/sandbox.js, openWeb). The hub sends this file with
+     `sandbox allow-scripts allow-modals` and no allow-same-origin, so whatever it draws is a stranger to the reader:
+     no cookie, no storage of the reader's, nothing it may ask the hub for. It takes the page from the reader once, by a
+     message from its parent, and writes it in place of itself. -->
+<script>
+addEventListener('message', function once(e) {
+  if (e.source !== parent || !e.data || typeof e.data.html !== 'string') return;
+  removeEventListener('message', once);
+  document.open();
+  document.write(e.data.html);
+  document.close();
+});
+</script>

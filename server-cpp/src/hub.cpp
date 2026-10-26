@@ -2562,6 +2562,15 @@ static http::Response answer(http::Request &req) {
       r.extra += "Content-Security-Policy: default-src 'none'; connect-src 'self'\r\n";
       return r;
     }
+    // The code sandbox's preview of a page with its scripts on (hub/js/sandbox.js, openWeb): it is handed the page by the
+    // reader and writes it in place of itself. Its scripts and the page's run, as a stranger (no allow-same-origin),
+    // loading nothing from anywhere but what is written into it (data: and blob: pictures, inline styles).
+    if (p == "/sandbox-preview.html") {
+      http::Response r = asset_response(WWW + p, "text/html");
+      r.extra += "Content-Security-Policy: sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                 "img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'\r\n";
+      return r;
+    }
     if (p == "/manifest.webmanifest") return asset_response(WWW + p, "application/manifest+json");
     if (p == "/icon-192.png" || p == "/icon-512.png" || p == "/apple-touch-icon.png") return asset_response(WWW + p, "image/png");
     // The reader's own modules: hub/js/<name>.js, by plain names only.

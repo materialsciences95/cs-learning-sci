@@ -10,8 +10,10 @@ import { tags as t } from '@lezer/highlight';
 import { javascript } from '@codemirror/lang-javascript';
 import { cpp } from '@codemirror/lang-cpp';
 import { python } from '@codemirror/lang-python';
+import { html } from '@codemirror/lang-html';
+import { css } from '@codemirror/lang-css';
 
-const LANGS = { js: () => javascript(), c: () => cpp(), cpp: () => cpp(), python: () => python() };
+const LANGS = { js: () => javascript(), ts: () => javascript({ typescript: true }), c: () => cpp(), cpp: () => cpp(), python: () => python(), html: () => html(), css: () => css() };
 
 const colours = HighlightStyle.define([
   { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword, t.modifier], color: 'var(--c-kw)' },
@@ -21,6 +23,9 @@ const colours = HighlightStyle.define([
   { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: 'var(--c-fn)' },
   { tag: [t.typeName, t.className, t.standard(t.typeName), t.namespace], color: 'var(--c-type)' },
   { tag: t.processingInstruction, color: 'var(--c-kw)' },
+  { tag: [t.tagName, t.angleBracket], color: 'var(--c-kw)' },
+  { tag: [t.attributeName, t.propertyName], color: 'var(--c-fn)' },
+  { tag: t.attributeValue, color: 'var(--c-str)' },
   { tag: t.invalid, color: 'var(--accent)' },
 ]);
 
@@ -59,6 +64,8 @@ export function makeEditor(parent, { doc = '', lang = 'js', run, change, hint = 
   });
   return {
     view,
+    // Another language, for the same editor (the HTML, CSS and JS of a page share one).
+    setLang: (l) => view.dispatch({ effects: language.reconfigure((LANGS[l] || LANGS.js)()) }),
     get text() { return view.state.doc.toString(); },
     set text(s) { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: s } }); },
     focus: () => view.focus(),

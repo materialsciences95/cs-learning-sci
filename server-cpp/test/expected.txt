@@ -248,6 +248,10 @@ Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval' 'wasm-unsa
 200
 Content-Type: text/javascript; charset=utf-8
 Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'
+## the code sandbox's preview of a page
+200
+Content-Type: text/html; charset=utf-8
+Content-Security-Policy: sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 ## the compiler for C and C++, by its names only
 200
 Content-Type: text/javascript; charset=utf-8

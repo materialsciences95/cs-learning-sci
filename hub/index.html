@@ -1770,6 +1770,23 @@
   .sbCase.fail { border-left-color: var(--accent); }
   .sbCase .sbCall { font-weight: 600; }
   .sbCase .sbWant { color: var(--c-str); }
+  /* a page in the sandbox: its HTML, CSS and script in tabs over one editor's place, the preview under it */
+  .sbTabs { display: flex; gap: 4px; flex: none; }
+  .sbTab { font: 600 12px var(--sans); letter-spacing: .06em; padding: 5px 12px; min-height: 32px; border: 1px solid var(--rule); border-radius: 6px 6px 0 0; background: var(--shade); color: var(--muted); cursor: pointer; }
+  .sbTab[aria-selected="true"] { background: var(--field); color: var(--ink); border-bottom-color: var(--field); }
+  .sbWeb .sbEdit { flex: 1 1 40%; }
+  .sbPart { flex: 1; display: flex; min-width: 0; }
+  .sbPart[hidden] { display: none; }
+  .sbPart .cm-editor { flex: 1; height: 100%; }
+  .sbPreviewHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+  .sbScripts { font: 13px var(--sans); color: var(--muted); display: flex; align-items: center; gap: 4px; cursor: pointer; }
+  .sbPreview { flex: 1 1 45%; min-height: 120px; display: flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: #fff; }
+  .sbFrame { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
+  .sbWeb .sbLogs { flex: 0 1 20%; min-height: 40px; }
+  .sbKeep p { margin: 0 0 8px; font-family: var(--sans); white-space: normal; }
+  .sbKeep .sbGet { font: 600 14px var(--sans); min-height: 40px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: var(--paper); cursor: pointer; }
+  .sbKeep .sbGet:disabled { opacity: .6; }
+  .sbSaid.err { color: var(--accent); }
   .sbCase.fail .sbGot { color: var(--accent); }
 </style>
 </head>

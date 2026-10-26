@@ -12,10 +12,18 @@
 // runs in the same kind of worker (sandbox-worker.js, runProgram), its stdin the "Input" box. A file of a folder is
 // compiled with the files beside it (`files`): every header, and the other .c/.cpp files that have no main of their
 // own, so `#include "dyn_array.h"` and the functions behind it are there. Python opens to edit, without running.
+//
+// TypeScript (```ts, a .ts file) runs as JavaScript once its types are stripped (js/typescript.js, Sucrase: not checked,
+// and every line kept where it was, so errors point at the line typed). HTML and CSS (```html, with a ```css and a
+// ```js block straight after it if any; a .html or .css file) open as a page's HTML, CSS and JS, drawn in a preview as
+// they are typed (openWeb). Its scripts are off until switched on: then the page is drawn by the hub's
+// /sandbox-preview.html, which may run them and is a stranger to the reader (an opaque origin).
 
-const RUNS = new Set(['js', 'javascript', 'mjs', 'cjs', 'c', 'cpp', 'c++', 'cc', 'cxx']);
+const RUNS = new Set(['js', 'javascript', 'mjs', 'cjs', 'ts', 'typescript', 'mts', 'cts', 'c', 'cpp', 'c++', 'cc', 'cxx', 'html', 'htm', 'css']);
 const COMPILED = new Set(['c', 'cpp']);
-const EDITS = { js: 'js', javascript: 'js', mjs: 'js', cjs: 'js', c: 'c', h: 'c', cpp: 'cpp', 'c++': 'cpp', cc: 'cpp', hpp: 'cpp', python: 'python', py: 'python' };
+const WEB = new Set(['html', 'css']);
+const EDITS = { js: 'js', javascript: 'js', mjs: 'js', cjs: 'js', ts: 'ts', typescript: 'ts', mts: 'ts', cts: 'ts', c: 'c', h: 'c', cpp: 'cpp', 'c++': 'cpp', cc: 'cpp', hpp: 'cpp', python: 'python', py: 'python', html: 'html', htm: 'html', css: 'css' };
+export const web = (lang) => WEB.has(EDITS[String(lang || '').toLowerCase()]);
 export const runnable = (lang) => RUNS.has(String(lang || '').toLowerCase());
 export const compiled = (lang) => COMPILED.has(EDITS[String(lang || '').toLowerCase()]);
 export const editable = (lang) => !!EDITS[String(lang || '').toLowerCase()];
@@ -193,9 +201,11 @@ let open = null;   // the one sandbox showing: { box, editor, close }
 // place in it); `source` says where the code came from, shown at the top.
 // `file` is the name a whole file goes by (its compile errors are placed by it); `files`, for a file of a folder, an
 // async function giving { name: text } of the files beside it.
-export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sandbox', key, source = '', store, file = '', files = null }) {
+export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sandbox', key, source = '', store, file = '', files = null, parts = null }) {
   open?.close();
+  if (web(lang)) return openWeb({ code, lang, title, key, source, store, files, parts });
   const { makeEditor } = await import('/js/codemirror.js');
+  const ts = EDITS[String(lang).toLowerCase()] === 'ts';
   const kind = EDITS[String(lang).toLowerCase()] || 'js', runs = runnable(lang), native = COMPILED.has(kind);
   const main = file || (kind === 'cpp' ? 'main.cpp' : 'main.c');
   if (native) tests = '';   // C and C++ take input instead of cases
@@ -265,7 +275,12 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
     const cases = withTests ? parseTests(testsBox.value) : [];
     out.replaceChildren();
     const started = performance.now();
-    const answer = await run(editor.text, cases, (l) => line('log ' + l.level, l.text, l.line));
+    let source = editor.text;
+    if (ts) {
+      try { source = (await import('/js/typescript.js')).stripTypes(source); }
+      catch (e) { const at = e?.loc?.line ?? (String(e?.message).match(/\((\d+):\d+\)/) || [])[1]; line('error', 'TypeScript: ' + String(e?.message || e).replace(/\s*\(\d+:\d+\)$/, ''), at ? Number(at) : null); busy = false; runBtn.disabled = plainBtn.disabled = false; return; }
+    }
+    const answer = await run(source, cases, (l) => line('log ' + l.level, l.text, l.line));
     const took = Math.round(performance.now() - started);
     if (answer.timeout) line('error', `Stopped after ${TIME / 1000} seconds: the code was still running (an endless loop, or a wait that never ends).`);
     if (answer.error) line('error', answer.error.text, answer.error.line);
@@ -362,5 +377,152 @@ export async function openSandbox({ code, lang = 'js', tests = '', title = 'Sand
   box.addEventListener('click', (e) => { if (e.target === box) close(); });
   open = { box, editor, close };
   editor.focus();
+  return open;
+}
+
+// ---- HTML and CSS: a page and its preview ----
+// What a page is made of in the sandbox: its HTML, its CSS and its script, each in an editor of its own (tabs), drawn
+// together in a preview as they are typed. A file's own <link rel="stylesheet" href="x.css"> and <script src="x.js">
+// that name a file beside it (`files`) are drawn with that file's text in their place; nothing is fetched by the page.
+const SAMPLE = '<h1>A heading</h1>\n<p>A paragraph, with <a href="#">a link</a> and <em>emphasis</em>.</p>\n<ul>\n  <li>One</li>\n  <li>Two</li>\n</ul>\n<button>A button</button>\n';
+// The console of a page with its scripts on, sent to the reader: put first in the page, before anything of its own.
+const CATCH = '<script>(function () { var post = function (level, args) { try { parent.postMessage({ sbLog: { level: level, text: Array.prototype.map.call(args, function (a) { try { return typeof a === "string" ? a : JSON.stringify(a); } catch (e) { return String(a); } }).join(" ") } }, "*"); } catch (e) {} };'
+  + ' ["log", "info", "warn", "error"].forEach(function (l) { var was = console[l]; console[l] = function () { post(l, arguments); was.apply(console, arguments); }; });'
+  + ' addEventListener("error", function (e) { post("error", [e.message + (e.lineno ? " (line " + e.lineno + ")" : "")]); }); })();</script>';
+const near = (files, name) => {
+  if (!files || /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(name)) return null;   // a site, the server's root or a place in the page: left alone
+  const clean = name.split(/[?#]/)[0].replace(/^\.\//, '');
+  return Object.prototype.hasOwnProperty.call(files, clean) ? files[clean] : null;
+};
+// The page drawn: `scripts` false leaves every script out (the frame forbids them anyway).
+export function buildPage({ html = '', css = '', js = '' }, files = null, scripts = false) {
+  let page = html.replace(/<link\b[^>]*\brel\s*=\s*["']?stylesheet["']?[^>]*>/gi, (tag) => {
+    const href = (tag.match(/\bhref\s*=\s*["']([^"']+)["']/i) || [])[1], text = href && near(files, href);
+    return text != null ? `<style>\n${text}\n</style>` : tag;
+  });
+  page = page.replace(/<script\b([^>]*)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi, (tag, a, src) => {
+    const text = near(files, src);
+    return text != null ? `<script${a.replace(/\btype\s*=\s*["']module["']/i, '')}>\n${text}\n</script>` : tag;
+  });
+  if (!scripts) page = page.replace(/<script\b[\s\S]*?<\/script>/gi, '');
+  const style = css.trim() ? `<style>\n${css}\n</style>` : '';
+  const script = scripts && js.trim() ? `<script>\n${js}\n</script>` : '';
+  const head = (scripts ? CATCH : '') + style;
+  if (/<head[^>]*>/i.test(page)) page = page.replace(/<head[^>]*>/i, (m) => m + head);
+  else if (/<html[^>]*>/i.test(page)) page = page.replace(/<html[^>]*>/i, (m) => m + '<head>' + head + '</head>');
+  else page = `<!doctype html><html><head><meta charset="utf-8">${head}</head><body>\n${page}\n</body></html>`;
+  return /<\/body>/i.test(page) ? page.replace(/<\/body>(?![\s\S]*<\/body>)/i, script + '</body>') : page + script;
+}
+
+async function openWeb({ code, lang, title, key, source, store, files, parts }) {
+  const { makeEditor } = await import('/js/codemirror.js');
+  const kind = EDITS[String(lang).toLowerCase()];
+  // What it starts from: the block or file opened, and the blocks that came with it (`parts`: { css, js }).
+  const start = { html: kind === 'html' ? code : SAMPLE, css: kind === 'css' ? code : parts?.css || '', js: parts?.js || '' };
+  const saved = (key && store?.get('sandbox:' + key)) || null;
+  let beside = {};
+  try { beside = files ? await files() : {}; } catch { beside = {}; }
+  const box = el('div', 'sandbox'), panel = el('div', 'sbPanel sbWeb');
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', 'Code sandbox: ' + title);
+  const head = el('div', 'sbHead'), name = el('div', 'sbTitle', title);
+  if (source) name.append(el('small', '', source));
+  const reset = el('button', 'sbReset', 'Reset'), shut = el('button', 'sbClose', '×');
+  for (const b of [reset, shut]) b.type = 'button';
+  reset.title = 'Put back the page as it is in the document (what you typed is let go)';
+  shut.title = 'Close the sandbox (Escape)';
+  shut.setAttribute('aria-label', 'Close the sandbox');
+  head.append(name, reset, shut);
+  const tabs = el('div', 'sbTabs');
+  tabs.setAttribute('role', 'tablist');
+  const edit = el('div', 'sbEdit');
+  const bar = el('label', 'sbScripts'), toggle = el('input');
+  toggle.type = 'checkbox';
+  toggle.checked = !!saved?.scripts;
+  bar.append(toggle, document.createTextNode(' run its scripts'));
+  bar.title = 'Off, the page is drawn without any script. On, its scripts run, apart from the reader; on a phone, a script that never ends can still freeze the reader until it is closed.';
+  const previewLabel = el('div', 'sbLabel', 'Preview'), frameBox = el('div', 'sbPreview'), logs = el('div', 'sbOut sbLogs');
+  logs.setAttribute('role', 'log');
+  logs.hidden = true;
+  const row = el('div', 'sbPreviewHead');
+  row.append(previewLabel, bar);
+  panel.append(head, tabs, edit, row, frameBox, logs);
+  box.append(panel);
+  document.body.append(box);
+
+  const editors = {};
+  const keep = () => { if (key && store) store.set('sandbox:' + key, { html: editors.html.text, css: editors.css.text, js: editors.js.text, scripts: toggle.checked, ts: new Date().toISOString() }); };
+  let typing = 0, drawing = 0;
+  const later = () => { clearTimeout(typing); typing = setTimeout(keep, 400); clearTimeout(drawing); drawing = setTimeout(draw, 350); };
+  for (const part of ['html', 'css', 'js']) {
+    const pane = el('div', 'sbPart');
+    pane.hidden = part !== kind;
+    edit.append(pane);
+    editors[part] = makeEditor(pane, { doc: saved?.[part] ?? start[part], lang: part, change: later, hint: part === 'js' ? 'A script for the page (it runs when its scripts are on)' : 'Write ' + part.toUpperCase() + ' here' });
+    editors[part].pane = pane;
+    const t = el('button', 'sbTab', part.toUpperCase());
+    t.type = 'button';
+    t.setAttribute('role', 'tab');
+    t.setAttribute('aria-selected', String(part === kind));
+    t.onclick = () => {
+      for (const p of Object.keys(editors)) { editors[p].pane.hidden = p !== part; }
+      for (const b of tabs.children) b.setAttribute('aria-selected', String(b === t));
+      editors[part].focus();
+    };
+    tabs.append(t);
+  }
+
+  // The preview. Scripts off: the page as the frame's own document, in a frame that may run nothing. Scripts on: the
+  // hub's /sandbox-preview.html, sent with a policy that makes it a stranger to the reader and lets its inline scripts
+  // run; it is handed the page once loaded. A fresh frame each time, so nothing of the last draw is left running.
+  let frame = null;
+  const onMessage = (e) => {
+    if (!frame || e.source !== frame.contentWindow || !e.data || typeof e.data !== 'object' || !e.data.sbLog) return;
+    const { level, text } = e.data.sbLog;
+    logs.hidden = false;
+    if (logs.childElementCount > 500) return;
+    logs.append(el('div', 'sbLine log ' + (['log', 'info', 'warn', 'error'].includes(level) ? level : 'log'), String(text).slice(0, 4000)));
+    logs.scrollTop = logs.scrollHeight;
+  };
+  addEventListener('message', onMessage);
+  function draw() {
+    const page = buildPage({ html: editors.html.text, css: editors.css.text, js: editors.js.text }, beside, toggle.checked);
+    const next = el('iframe', 'sbFrame');
+    next.title = 'Preview of the page';
+    logs.replaceChildren();
+    logs.hidden = true;
+    if (toggle.checked) {
+      // allow-same-origin on the frame lets the service worker hand it over with the hub out of reach; the page's own
+      // policy (`sandbox allow-scripts allow-modals`, server-cpp/src/hub.cpp) is what keeps it a stranger.
+      next.setAttribute('sandbox', 'allow-scripts allow-modals allow-same-origin');
+      next.addEventListener('load', () => next.contentWindow?.postMessage({ html: page }, '*'), { once: true });
+      next.src = '/sandbox-preview.html';
+    } else {
+      next.setAttribute('sandbox', '');
+      next.srcdoc = page;
+    }
+    frame?.remove();
+    frame = next;
+    frameBox.append(next);
+  }
+  toggle.onchange = () => { keep(); draw(); };
+  reset.onclick = () => { for (const p of Object.keys(editors)) editors[p].text = start[p]; if (key && store) store.set('sandbox:' + key, null); draw(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+  function close() {
+    keep();
+    clearTimeout(drawing);
+    removeEventListener('message', onMessage);
+    document.removeEventListener('keydown', onKey, true);
+    for (const e of Object.values(editors)) e.destroy();
+    box.remove();
+    open = null;
+  }
+  shut.onclick = close;
+  box.addEventListener('click', (e) => { if (e.target === box) close(); });
+  draw();
+  open = { box, editor: editors[kind], editors, close, frame: () => frame };
+  editors[kind].focus();
   return open;
 }

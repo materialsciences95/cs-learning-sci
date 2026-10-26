@@ -5196,7 +5196,10 @@ function colourCode(root) {
 // device and shows what it printed and returned; a ```tests block straight after it is its cases (shown as they are,
 // marked as cases). A block of C or C++ with a main of its own runs too (compiled on the device, once the compiler is
 // kept). A whole source file is one block: a .js, .c or .cpp file runs, compiled with the files beside it, and a
-// Python file opens to edit a copy (on this device only: the file itself, an added folder's above all, is never written). The buttons
+// Python file opens to edit a copy (on this device only: the file itself, an added folder's above all, is never written).
+// TypeScript runs as JavaScript does (its types stripped). A block of HTML opens as a page with a live preview, with the
+// ```css and ```js blocks straight after it as its CSS and script (they get no button of their own); a block of CSS
+// alone opens on a sample page; a .html or .css file of a codebase, with the stylesheets and scripts it names beside it. The buttons
 // carry no text of their own (their label is the style sheet's), so a highlight's words and the document's blocks
 // are what they were without them.
 let sandboxLib = null;
@@ -5206,33 +5209,49 @@ async function sandboxButtons(article, path) {
   if (!blocks.length) return;
   const whole = !/\.md$/i.test(path);
   const langOf = (code) => (code.className.match(/language-([\w+#-]+)/) || [])[1] || '';
-  const quick = /^(js|javascript|mjs|cjs)$/i, native = /^(c|cpp|c\+\+|cc)$/i, edits = /^(js|javascript|mjs|cjs|c|cpp|python)$/i;
+  const quick = /^(js|javascript|mjs|cjs|ts|typescript|html|css)$/i, native = /^(c|cpp|c\+\+|cc)$/i, edits = /^(js|javascript|mjs|cjs|c|cpp|python|xml)$/i;
   // In a lesson, a block of C or C++ is offered only when it is a whole program (it has a main): most are fragments.
   const offered = (c) => quick.test(langOf(c)) || (native.test(langOf(c)) && (whole || /\bmain\s*\(/.test(c.textContent))) || (whole && edits.test(langOf(c)));
+  // The blocks that go with a block of HTML: a ```css and a ```js straight after it (each at most once), in either order.
+  const taken = new Set(), partsOf = (i) => {
+    const parts = {};
+    for (let j = i + 1; j < blocks.length && j <= i + 2; j++) {
+      const l = langOf(blocks[j]).toLowerCase(), k = l === 'css' ? 'css' : /^(js|javascript)$/.test(l) ? 'js' : null;
+      if (!k || parts[k] != null || blocks[j - 1].parentElement.nextElementSibling !== blocks[j].parentElement) break;
+      parts[k] = blocks[j].textContent.replace(/\n$/, '');
+      taken.add(j);
+    }
+    return parts;
+  };
   if (!blocks.some(offered)) return;
   let sb;
   try { sb = await sandboxMod(); } catch { return; }   // not on this device (an old copy of the reader, kept before the sandbox)
   blocks.forEach((code, i) => {
-    const pre = code.parentElement, lang = whole && /\.(h|hh|hpp|hxx|inc)$/i.test(path) ? 'h' : langOf(code);   // a header opens to edit, not to run
+    const pre = code.parentElement;
+    // A header opens to edit, not to run; a page of a codebase is shown as its code under hljs's name for HTML, "xml".
+    const lang = whole && /\.(h|hh|hpp|hxx|inc)$/i.test(path) ? 'h' : whole && /\.html?$/i.test(path) ? 'html' : langOf(code);
     if (lang === 'tests') { pre.classList.add('sbCases'); return; }
-    if (!offered(code)) return;
+    if (taken.has(i) || !offered(code)) return;
+    const parts = !whole && lang.toLowerCase() === 'html' ? partsOf(i) : null;
     const next = blocks[i + 1], tests = next && langOf(next) === 'tests' && pre.nextElementSibling === next.parentElement ? next.textContent.replace(/\n$/, '') : '';
     const bar = el('div', 'sbBar'), go = el('button', 'sbOpen');
     go.type = 'button';
-    go.dataset.label = sb.runnable(lang) ? (tests ? '▶ Try it: ' + sb.parseTests(tests).length + ' test cases' : '▶ Try it') : '✎ Open in sandbox';
+    go.dataset.label = sb.web(lang) ? '▶ Try it: live preview' : sb.runnable(lang) ? (tests ? '▶ Try it: ' + sb.parseTests(tests).length + ' test cases' : '▶ Try it') : '✎ Open in sandbox';
     go.setAttribute('aria-label', go.dataset.label.replace(/^\W+/, ''));
     go.title = sb.runnable(lang) ? 'Open this code in the sandbox, to edit and run it here' : 'Open a copy of this file in the sandbox, to edit (running ' + lang + ' is not there yet)';
     // The files beside a file of a folder, for C and C++: its headers, and the sources it is built with (sandbox.js).
     const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+    // For a page (.html, .css), the stylesheets and scripts beside it, which it may name.
+    const kinds = sb.web(lang) ? /\.(css|js|mjs)$/i : /\.(c|h|cc|cpp|cxx|hh|hpp|hxx|inc)$/i;
     const beside = async () => {
-      const near = docs.filter((d) => d.path !== path && d.path.startsWith(dir) && !d.path.slice(dir.length).includes('/') && /\.(c|h|cc|cpp|cxx|hh|hpp|hxx|inc)$/i.test(d.path)).slice(0, 40);
+      const near = docs.filter((d) => d.path !== path && d.path.startsWith(dir) && !d.path.slice(dir.length).includes('/') && kinds.test(d.path)).slice(0, 40);
       const out = {};
       for (const d of near) { const t = await docText(d.path).catch(() => null); if (t != null) out[d.path.slice(dir.length)] = t; }
       return out;
     };
     go.onclick = () => sb.openSandbox({
       code: code.textContent.replace(/\n$/, ''), lang, tests, store, key: path + '#' + i,
-      file: whole ? path.split('/').pop() : '', files: whole && sb.compiled(lang) ? beside : null,
+      file: whole ? path.split('/').pop() : '', files: whole && (sb.compiled(lang) || sb.web(lang)) ? beside : null, parts,
       title: whole ? path.split('/').pop() : (docOf(path)?.title || path.split('/').pop()), source: whole ? path : path + ', block ' + (i + 1),
     }).catch(showProblem);
     bar.append(go);
