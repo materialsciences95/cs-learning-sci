@@ -14,6 +14,7 @@
   - Every `/raw` and `/api/doc` read parsed the catalogue (up to 32 MB, and it keeps the whole listing snapshot after all files are back). Now it is parsed only when the asked file, or the book it is in, is not on disk.
   - The reader no longer shows "file recovery paused" for another workspace's catalogue (nothing is wrong).
   - Checked on Linux: `make test`, the small profile (only the quota differs), `make memory`, `test:content` (45 checks), the browser suite, `test:offline`. **Not checked:** Windows or macOS (the Windows half of `install_new_file` is unchanged), a real FAT disk, the PDF case (by reading the code, not a test).
+  - The browser suite's "a selection outlasts a redraw" read `notes.json` as soon as the note was drawn, before the server had written it, and failed once in CI on this branch; it now waits for the note on disk, as the checks before it do.
   - Left as the PR made it, for the user to decide: `start.mjs` now stops when `make` fails even if an older `hubd` exists (before, the older one was started). That keeps a new reader from meeting an old server, but on a computer where the build breaks, the hub does not start at all until it is fixed.
 - [ ] Runtime check on Windows and macOS, real installed iPhone PWA and LAN name discovery. Catalogue creation reads source files for hashes and needs the hub stopped; originals remain necessary until their content is recovered. A cached rendered EPUB page is not its original archive.
 
