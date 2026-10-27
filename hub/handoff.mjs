@@ -7,13 +7,15 @@
 //   node handoff.mjs out [folder]        write the hand-off file (into folder, else the folder it was typed in);
 //                                         this computer then counts as handed off: start.mjs will not start the hub on
 //                                         it until a newer hand-off is taken in (or --anyway)
-//   node handoff.mjs in <file> [--force]  take one in: data/, the workspaces and the state folder as they were there.
+//   node handoff.mjs in <file> [--force]  take in identity, metadata and catalogues; clients fill the missing files.
 //                                         What was here is moved aside first, never deleted. An older hand-off than the
 //                                         last one this computer gave or took is refused unless --force
 //   node handoff.mjs status               which hand-off this computer has, and whether it holds the hub
 //
+// New exports carry only notes, settings, catalogues and stable workspace IDs (not document payloads).
+// Readers and the desktop contributor fill missing exact versions after import. Legacy full exports still import.
 // What travels: the state folder (the authority, its key, the hub's certificate, the paired devices, the other hubs),
-// data/ and the workspaces folder. What does not: served.json and the links it made (folders of *this* computer, served
+// notes, settings and content catalogues for data/ and each workspace. What does not: served.json and the links it made (folders of *this* computer, served
 // where they are: each computer keeps its own and they are made again here after a hand-off is taken in), .hub-cache
 // (remade at start), .removed/ (what was removed and kept for seven days stays on the computer it was removed on).
 // The hub must not be running on this computer while either is done (checked by its port).
@@ -27,9 +29,10 @@
 // Settings (environment variables), as start.mjs: HUB_ROOT (data/), HUB_STATE (the state folder), PORT; and
 // HUB_WORKSPACES (the workspaces folder, hub/workspaces/), for tests.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, lstatSync, statSync, realpathSync, symlinkSync, utimesSync, chmodSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, lstatSync, statSync, realpathSync, symlinkSync, utimesSync, chmodSync, rmSync, mkdtempSync, linkSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { connect } from 'node:net';
+import { spawnSync } from 'node:child_process';
 import { hostname, homedir } from 'node:os';
 import { dirname, join, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,7 +60,7 @@ export function handedOff(state = places().state) {
     '  then here:  npm run handoff:in -- <that file>      (or start anyway with  npm start -- --anyway)';
 }
 
-const SKIP_DATA = new Set(['.hub-cache', '.removed']), SKIP_STATE = new Set(['served.json', MARK]);
+const SKIP_DATA = new Set(['.hub-cache', '.removed', '.hub-content-parts']), SKIP_STATE = new Set(['served.json', MARK]);
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-').replace(/-\d{3}Z$/, 'Z');
 const say = (s) => console.log(s);
 const fail = (s) => { console.error(s); process.exit(1); };
@@ -200,6 +203,13 @@ function placeOf(name) {
   return { place: parts[0], rest: parts.slice(1) };
 }
 
+async function hashFile(file) {
+  const fh = await open(file, 'r'), hash = createHash('sha256'), buf = Buffer.alloc(1 << 20);
+  try { for (;;) { const { bytesRead } = await fh.read(buf); if (!bytesRead) break; hash.update(buf.subarray(0, bytesRead)); } }
+  finally { await fh.close(); }
+  return hash.digest('hex');
+}
+
 async function out(folder) {
   const p = places();
   if (await running()) fail('The hub is running on this computer: stop it first (Ctrl-C where it runs), so nothing changes while it is copied.');
@@ -207,24 +217,62 @@ async function out(folder) {
   const m = mark(p.state);
   if (!m.holds && !process.argv.includes('--force')) fail(handedOff(p.state).split('\n')[0] + '\n  Handing it on again would hand on that older copy. If that is really what you want: npm run handoff:out -- --force');
   const generation = m.generation + 1, at = new Date().toISOString(), computer = hostname();
-  const entries = [
-    ...walk(p.state, 'state', SKIP_STATE).filter(([n]) => !n.startsWith('state/.before-handoff-')),
-    ...walk(p.data, 'data', SKIP_DATA),
-    ...walk(p.workspaces, 'workspaces').filter(([n]) => !SKIP_DATA.has(n.split('/')[2])),   // each workspace as data/
-  ];
-  const file = join(resolve(folder || env.INIT_CWD || process.cwd()), `hub-handoff-${stamp()}.tar`);
-  say(`Writing ${file}\n  ${entries.length} files and folders from ${p.data}, ${p.workspaces} and ${p.state}`);
-  const w = await writeArchive(file, entries);
-  const info = { generation, at, computer, files: w.manifest.length, bytes: w.manifest.reduce((s, f) => s + f.size, 0) };
-  await w.end({ ...info, manifest: w.manifest });
-  // Read back before this computer counts as handed off: a file that cannot be read whole hands nothing on.
-  const back = await check(file);
-  if (back.why) { rmSync(file, { force: true }); fail(`The hand-off file did not read back (${back.why}); nothing was changed here.`); }
-  setMark(p.state, { generation, holds: false, at, computer, to: `hand-off ${generation}, ${basename(file)}` });
-  say(`Done: ${info.files} files, ${(info.bytes / 1e6).toFixed(1)} MB, read back and checked.\n` +
-    `  It holds the hub's private key: carry it by AirDrop, a cable or a USB stick, and delete it once taken in.\n` +
-    `  On the other computer, with its hub stopped:  npm run handoff:in -- <path to ${basename(file)}>\n` +
-    `  This computer will not start the hub again until a newer hand-off is taken in here (npm start -- --anyway to override).`);
+  // Keep server identity, notes and settings portable; documents stay at their sources.
+  const exe = env.HUBD || join(top, 'server-cpp', process.platform === 'win32' ? 'hubd.exe' : 'hubd');
+  if (!env.HUBD) {
+    const built = spawnSync(process.execPath, [join(here, 'start.mjs'), 'build'], { stdio: 'inherit' });
+    if (built.status !== 0) fail('The server could not be built; nothing was handed off.');
+  }
+  const scratch = join(top, 'server-cpp', 'build');
+  mkdirSync(scratch, { recursive: true });
+  const staging = mkdtempSync(join(scratch, 'handoff-catalogue-'));
+  const roots = [[p.data, 'data']];
+  if (existsSync(p.workspaces)) for (const e of readdirSync(p.workspaces, { withFileTypes: true })) {
+    if (e.isDirectory() && !e.name.startsWith('.')) roots.push([join(p.workspaces, e.name), 'workspaces/' + e.name]);
+  }
+  mkdirSync(p.state, { recursive: true });
+  const entries = [['state/', p.state], ['workspaces/', staging],
+    ...walk(p.state, 'state', SKIP_STATE).filter(([n]) => !n.startsWith('state/.before-handoff-'))];
+  const metadata = (name, prefix, sources) => {
+    if (name.endsWith('/')) return false;
+    const rel = name.slice(prefix.length + 1);
+    if (sources.includes(rel.split('/')[0])) return false;
+    return rel.startsWith('notes/') || ['hub.json', '.names.json'].includes(rel) || basename(rel) === 'FRONTPAGE.md';
+  };
+  try {
+    for (const [root, prefix] of roots) {
+      say(`Cataloguing ${root} (reading hashes; document bytes stay here)…`);
+      const result = spawnSync(exe, [root, '--www', here, '--state', p.state,
+        '--workspaces', join(staging, 'unused-workspaces'), '--content-catalogue'], { encoding: 'utf8', maxBuffer: 34 * 1024 * 1024 });
+      if (result.status !== 0 || result.error) throw new Error(result.stderr || result.error?.message || 'catalogue failed');
+      const catalogue = JSON.parse(result.stdout);
+      const generated = join(staging, String(roots.findIndex(([r]) => r === root)));
+      mkdirSync(generated);
+      writeFileSync(join(generated, '.hub-content.json'), JSON.stringify(catalogue));
+      writeFileSync(join(generated, '.hub-workspace.json'), JSON.stringify({ root: catalogue.root, sourceFolders: catalogue.sourceFolders || [] }));
+      entries.push([prefix + '/', root], ...walk(root, prefix, SKIP_DATA).filter(([n]) => metadata(n, prefix, catalogue.sourceFolders || [])),
+        [prefix + '/.hub-content.json', join(generated, '.hub-content.json')],
+        [prefix + '/.hub-workspace.json', join(generated, '.hub-workspace.json')]);
+    }
+    if (existsSync(join(p.workspaces, '.current'))) entries.push(['workspaces/.current', join(p.workspaces, '.current')]);
+    const file = join(resolve(folder || env.INIT_CWD || process.cwd()), `hub-handoff-${stamp()}.tar`);
+    say(`Writing ${file} (identity, notes, settings and catalogues; no document payloads)`);
+    const w = await writeArchive(file, entries);
+    const info = { generation, at, computer, contentMode: 'clients', files: w.manifest.length, bytes: w.manifest.reduce((s, f) => s + f.size, 0) };
+    await w.end({ ...info, manifest: w.manifest });
+    const back = await check(file);
+    if (back.why) { rmSync(file, { force: true }); throw new Error(`hand-off did not read back: ${back.why}`); }
+    for (const [root] of roots) {
+      const identity = join(root, '.hub-workspace.json');
+      if (!existsSync(identity)) writeFileSync(identity, JSON.stringify({ root: root.replaceAll('\\', '/') }), { flag: 'wx' });
+    }
+    setMark(p.state, { generation, holds: false, at, computer, to: `hand-off ${generation}, ${basename(file)}` });
+    say(`Done: ${(info.bytes / 1e6).toFixed(1)} MB, read back and checked. Documents remain on this computer.\n` +
+      `  On the other computer, with its hub stopped: npm run handoff:in -- <path to ${basename(file)}>\n` +
+      `  Paired readers offer their kept copies automatically. Here, use npm run contribute -- --pair --hub https://learner-servr.local:4321 --folder "${p.data}"\n` +
+      `  This file holds the hub's private key: carry it by cable, AirDrop or USB, and delete it after import.\n` +
+      `  This computer will not start the hub until a newer hand-off is taken in (use the contributor instead).`);
+  } finally { rmSync(staging, { recursive: true, force: true }); }
 }
 
 // Reads the whole archive: every name usable here, every file's bytes matching the manifest. { meta } or { why }.
@@ -238,8 +286,22 @@ async function check(file) {
       if (p.why) return { why: `${e.name} ${p.why}` };
       if (e.type === '5') continue;
       if (e.type !== '0') return { why: `${e.name} is not a plain file` };
-      const hash = createHash('sha256'); let n = 0;
-      await e.read((b) => { hash.update(b); n += b.length; });
+      const isCatalogue = e.name.endsWith('/.hub-content.json');
+      if (isCatalogue && e.size > 32 * 1024 * 1024) return { why: `${e.name} exceeds the catalogue limit` };
+      const hash = createHash('sha256'), chunks = []; let n = 0;
+      await e.read((b) => { hash.update(b); n += b.length; if (isCatalogue) chunks.push(Buffer.from(b)); });
+      if (isCatalogue) {
+        const catalogue = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (catalogue.version !== 1 || typeof catalogue.root !== 'string' || !catalogue.root || !Array.isArray(catalogue.files) || !Array.isArray(catalogue.docs)) return { why: `${e.name} is not a supported content catalogue` };
+        const prefix = e.name.slice(0, -'/.hub-content.json'.length), paths = new Set();
+        for (const f of catalogue.files) {
+          if (typeof f.path !== 'string' || !Number.isSafeInteger(f.size) || f.size < 0 || !/^[a-f0-9]{64}$/.test(f.sha256)) return { why: `${e.name} has an invalid file entry` };
+          const checked = placeOf(prefix + '/' + f.path);
+          if (checked.why) return { why: `${f.path} ${checked.why}` };
+          if (paths.has(f.path)) return { why: `${e.name} repeats ${f.path}` };
+          paths.add(f.path);
+        }
+      }
       seen.set(e.name, { size: n, sha256: hash.digest('hex') });
     }
   } catch (err) { return { why: err.message }; }
@@ -285,10 +347,10 @@ async function take(file) {
   }
 
   // Now the swap: what was here moved aside (never deleted), what came put in its place.
-  const aside = [];
+  const aside = [], previous = {};
   for (const place of ['data', 'workspaces']) {
     const has = existsSync(incoming[place]), was = existsSync(p[place]);
-    if (was) { const to = `${p[place]}.before-handoff-${t}`; renameSync(p[place], to); aside.push(to); }
+    if (was) { const to = `${p[place]}.before-handoff-${t}`; renameSync(p[place], to); aside.push(to); previous[place] = to; }
     if (has) renameSync(incoming[place], p[place]);
   }
   mkdirSync(p.state, { recursive: true });
@@ -318,8 +380,39 @@ async function take(file) {
     }
   } catch {}
 
+  // Reuse identical ordinary files already on this disk without retransferring
+  // them. Hard links leave the preserved source in place; later API edits replace
+  // files atomically. Never follow an unregistered link in a previous workspace.
+  let reused = 0;
+  if (meta.contentMode === 'clients') {
+    const roots = [[p.data, previous.data]];
+    if (previous.workspaces && existsSync(p.workspaces)) for (const e of readdirSync(p.workspaces, { withFileTypes: true })) {
+      if (e.isDirectory()) roots.push([join(p.workspaces, e.name), join(previous.workspaces, e.name)]);
+    }
+    for (const [root, old] of roots) {
+      if (!old || !existsSync(old)) continue;
+      let catalogue;
+      try { catalogue = JSON.parse(readFileSync(join(root, '.hub-content.json'), 'utf8')); } catch { continue; }
+      for (const f of catalogue.files || []) {
+        const parts = f.path.split('/');
+        if (parts.some((x) => !x || x === '.' || x === '..' || x.includes('\\'))) continue;
+        const from = join(old, ...parts), to = join(root, ...parts);
+        if (existsSync(to)) continue;
+        try {
+          const real = realpathSync(from), base = realpathSync(old);
+          if (!real.startsWith(base + (process.platform === 'win32' ? '\\' : '/'))) continue;
+          if (statSync(real).size !== f.size || await hashFile(real) !== f.sha256) continue;
+          mkdirSync(dirname(to), { recursive: true });
+          linkSync(real, to); reused++;
+        } catch { /* a source that is absent or cannot be linked can contribute later */ }
+      }
+    }
+  }
+
   say(`Taken in: hand-off ${meta.generation} from ${meta.computer} (${meta.at}), ${meta.files} files.\n` +
-    (aside.length ? `  What was here is kept, not deleted:\n${aside.map((a) => `    ${a}`).join('\n')}\n  Delete those once the hub here looks right.\n` : '') +
+    (reused ? `  ${reused} matching local files reused without copying bytes.\n` : '') +
+    (meta.contentMode === 'clients' ? '  Missing documents will be filled by connected clients; keep source computers and their data available.\n' : '') +
+    (aside.length ? `  What was here is kept, not deleted:\n${aside.map((a) => `    ${a}`).join('\n')}\n  Keep preserved data while any originals may still be needed; inspect it before removing anything.\n` : '') +
     (relinked.length ? `  This computer's own served folders linked again: ${relinked.join(', ')}\n` : '') +
     (missing.length ? `  Not linked again: ${missing.join('; ')}\n` : '') +
     `  Start the hub as before (npm run start:network, or start:network:win). The phone needs nothing: same address, same pairing.\n` +

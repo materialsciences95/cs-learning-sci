@@ -60,7 +60,11 @@
     "handoff:status:win": "node handoff.mjs status --win",
     "serve-copies:win": "node serve-copies.mjs --win",
     "extension:build:win": "node ../extension/build.mjs --win",
-    "test:extension:win": "node ../extension/test/unit.mjs && node ../extension/test/extension.mjs --win"
+    "test:extension:win": "node ../extension/test/unit.mjs && node ../extension/test/extension.mjs --win",
+    "contribute": "node contribute.mjs",
+    "contribute:win": "node contribute.mjs",
+    "test:content": "node test/content.mjs",
+    "test:content:win": "node test/content.mjs"
   },
   "keywords": [],
   "author": "",

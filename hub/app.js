@@ -4,6 +4,7 @@ import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
+import { fillMissing } from './js/content-sync.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -1307,6 +1308,36 @@ notesX.onclick = () => { setNotesOpen(false); save(); };
 // open when the server is out of reach. Notes and highlights made meanwhile, and
 // files added from this device, wait in an outbox and are sent when it answers.
 const net = { online: true, said: '' };
+let contentReady = false, fillingContent = false, contentStatus = '';
+const rejectedContent = new Map();
+async function recoverContent() {
+  if (!contentReady || fillingContent || !net.online || document.hidden) return;
+  fillingContent = true;
+  try {
+    const result = await fillMissing({ call,
+      root: hub.url ? config.root.slice(hub.url.length + 1) : config.root,
+      read: async (entry) => {
+        if (!kept.has(entry.path) || rejectedContent.get(entry.path) === entry.sha256) return null;
+        const copy = await idb.get('docs', keyOf(entry.path));
+        if (!copy) return null;
+        const blob = copy.blob || (typeof copy.text === 'string' ? new Blob([copy.text]) : null);
+        if (!blob || blob.size !== entry.size) return null;
+        // Hash small copies before offering them. Large copies stream in chunks;
+        // their saved checksum, when present, avoids sending a known old version.
+        // The server always verifies the complete checksum, including old caches.
+        let hash = copy.sha256;
+        if (blob.size <= 16 * 1024 * 1024) hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
+        return !hash || hash === entry.sha256 ? blob : null;
+      },
+      refused: (entry) => rejectedContent.set(entry.path, entry.sha256),
+      progress: ({ sent }) => { contentStatus = `Filled ${sent} missing files from this device…`; renderNet(); },
+    });
+    contentStatus = result.missing ? `${result.missing} files waiting for their source devices` + (result.conflicts ? `; ${result.conflicts} have a different local version, left alone` : '') : '';
+    if (result.sent) await loadDocs();
+  } catch (e) { contentStatus = e.offline ? 'File recovery will resume when the hub is reachable.' : `File recovery paused: ${e.message}`; }
+  finally { fillingContent = false; renderNet(); }
+}
+setInterval(() => recoverContent(), 15000);
 let roomSaid = '';   // why the last copy could not be kept, for want of room: see noteRefusal
 let outbox = [], pendingFiles = [], kept = new Set(), flushing = false;
 const keyOf = (path) => config.root + '|' + path;
@@ -1329,6 +1360,7 @@ function setOnline(on) {
 }
 // Back in reach: send what was waiting, then take the server's view of things.
 async function cameBack() {
+  recoverContent();
   await flush();
   if (!net.online) return;
   // Started without the server: now it can say which device this is.
@@ -2021,6 +2053,7 @@ function renderNet() {
   box.textContent = '';
   box.append(el('span', 'dot'), el('b', '', net.online ? 'Connected to the server' : 'Server not reachable'), savedEl);
   if (!net.online) box.append(el('div', 'sub', 'Working from the copies on this device. New notes and files are held here and sent when it is back.'));
+  if (contentStatus) box.append(el('div', 'sub', contentStatus));
   if (outbox.length) box.append(el('div', 'sub', `${outbox.length} change${outbox.length > 1 ? 's' : ''} waiting to be sent`));
   if (stuck) box.append(el('div', 'say', stuck));
   if (refused.length) {
@@ -2203,7 +2236,11 @@ async function keepCopy(path, quiet) {
     const length = Number(r.headers.get('Content-Length')) || 0, room = await roomLeft();
     if (length && room != null && length > room) { r.body?.cancel().catch(() => {}); throw new DOMException(`${length} bytes, with ${Math.max(0, room)} left`, 'QuotaExceededError'); }
     const body = isBinary(path) ? { blob: await bodyOf(r, path, true) } : { text: await bodyOf(r, path, false) };
-    if (!(await idb.put('docs', { key, root: config.root, path, ...body, ts: Date.now() }))) throw idb.refused || new DOMException('The copy was not stored.', 'UnknownError');
+    let sha256;
+    if (body.blob?.size > 16 * 1024 * 1024) {
+      try { sha256 = (await api('/api/sha256?path=' + encodeURIComponent(path))).sha256; } catch { /* old hub or virtual book page */ }
+    }
+    if (!(await idb.put('docs', { key, root: config.root, path, ...body, sha256, ts: Date.now() }))) throw idb.refused || new DOMException('The copy was not stored.', 'UnknownError');
     if (!(await idb.readable('docs', key, body.blob ? { size: body.blob.size } : { length: body.text.length }))) { await idb.del('docs', key); throw new DOMException('The copy could not be read back from this device.', 'NotReadableError'); }
     if (isPdf(path)) {
       const viewer = await keepViewer();
@@ -2217,6 +2254,7 @@ async function keepCopy(path, quiet) {
       const gallery = await keepCards(path);
       if (gallery !== true) { await idb.del('docs', key); throw gallery; }
     }
+    rejectedContent.delete(path);
     kept.add(path);
     askDurable();
     stored = true;
@@ -7905,6 +7943,12 @@ function itemActions(it) {
   if (it.kind === 'file' || it.kind === 'book') {
     const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
     put('Open beside', () => openDoc(open, { side: true }));
+    if (net.online && (docOf(open)?.unavailable || docOf(it.path)?.unavailable)) {
+      put('Stop recovering this file', async () => {
+        await api('/api/content?path=' + encodeURIComponent(it.path), 'DELETE');
+        await loadDocs(); recoverContent();
+      }, true);
+    }
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
       if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
@@ -11971,6 +12015,8 @@ $('moved').onclick = () => { location.href = '/'; };
   else { if (want && hash) goTo(state.active, hash); chrome(); }
   focusTree();   // the list starts short, at where you are
   renderNet();
+  contentReady = true;
+  recoverContent();
   flush(); // anything left waiting from last time
   if (awayFor > AWAY) setTimeout(() => showWhereWas(wasAt), 1200);
 })().catch(showProblem);

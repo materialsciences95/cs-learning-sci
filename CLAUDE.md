@@ -49,6 +49,10 @@ The ESP32 board was retired on 19 October 2026: its firmware, its profiles and t
 
 Other devices reach the hub at one name, `https://learner-servr.local:4321`, whatever the computer's IP address: the server announces it on the home network (`sys::announce` in `platform.hpp`), and an authority made now vouches for that name and nothing else (`secure.hpp`; `CERTIFICATES.md`). This computer itself uses `http://localhost:4321`, which needs no certificate.
 
+## Moving the hub and supplying files
+
+New handoffs (`hub/handoff.mjs`) carry identity, notes/settings/front pages and file catalogues, not document payloads. `.hub-workspace.json` preserves the original client storage namespace (`root`) across machine paths and operating systems; use the actual server ROOT for disk access. `.hub-content.json` tracks exact missing file versions. Do not erase it or interpret missing files as deletions. Readers offer kept copies automatically; `npm run contribute -- --folder <old-data> --hub https://learner-servr.local:4321 --pair` (`contribute:win`) offers desktop originals and locally registered links without starting a second public hub. Portable source folders remain read-only. Retain original/preserved data until recovery is complete. See `hub/README.md` and `server-cpp/API.md`. `npm run test:content` exercises an isolated server and browser (build `hubd-own` first); macOS/Windows runtime and real iPhone validation remain outstanding.
+
 ## The reader on a phone, offline
 
 The hub is installed on the user's phone (an iPhone) as a home-screen web app and used there heavily; reading what was downloaded with the hub out of reach is a core requirement, not an extra.

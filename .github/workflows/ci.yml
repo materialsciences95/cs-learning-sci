@@ -70,6 +70,10 @@ jobs:
           test "$(grep -cE '^[<>] ' small.txt)" -le 2 && ! grep -E '^[<>] ' small.txt | grep -qv '"quota"'
       - name: Memory on 20,000 files, both profiles
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" memory
+      - name: Lightweight handoff and client file recovery
+        env:
+          HUBD: ${{ github.workspace }}/server-cpp/hubd
+        run: node hub/test/content.mjs
       - name: The reader in a browser
         run: node hub/test/browser.mjs
       - if: failure()

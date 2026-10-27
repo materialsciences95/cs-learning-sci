@@ -270,6 +270,16 @@ inline bool move(const std::string &from, const std::string &to) {
   return ::rename(from.c_str(), to.c_str()) == 0;
 #endif
 }
+// Install a completed regular file without a check/rename overwrite race.
+inline bool install_new_file(const std::string &from, const std::string &to) {
+#ifdef _WIN32
+  return MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
+#else
+  if (::link(from.c_str(), to.c_str()) != 0) return false;
+  ::unlink(from.c_str());
+  return true;
+#endif
+}
 // Readable and writable by the owner only (0600, 0700). Windows keeps files
 // under the user's profile private to that user already.
 inline void owner_only(const std::string &path, int mode) {

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -48,9 +49,10 @@ static string open_root;               // the workspace that is open: HOME_DIR, 
 static string root_now() { std::lock_guard<std::mutex> g(root_lock); return open_root; }
 // What a page calls the workspace it shows (`workspace` in /api/config, sent back as X-Hub-Workspace): a hash of its
 // folder, so the folder's name, in whatever letters, never has to travel in a header.
+static string logical_root(const string &root);
 static string workspace_id(const string &root) {
   unsigned long long h = 1469598103934665603ULL;
-  for (char ch : root) h = (h ^ static_cast<unsigned char>(ch)) * 1099511628211ULL;
+  for (char ch : logical_root(root)) h = (h ^ static_cast<unsigned char>(ch)) * 1099511628211ULL;
   char out[17];
   std::snprintf(out, sizeof out, "%016llx", h);
   return out;
@@ -144,6 +146,30 @@ static bool read_file(const string &p, string &out) {
   bool ok = !std::ferror(f);
   std::fclose(f);
   return ok;
+}
+// Preserve the client's storage namespace when the hub moves between computers.
+static string logical_root(const string &root) {
+  string text;
+  if (read_file(root + "/.hub-workspace.json", text)) {
+    cJSON *identity = cJSON_Parse(text.c_str());
+    const cJSON *value = cJSON_GetObjectItemCaseSensitive(identity, "root");
+    const string saved = cJSON_IsString(value) ? value->valuestring : "";
+    cJSON_Delete(identity);
+    if (!saved.empty() && saved.size() < 4096) return saved;
+  }
+  return root;
+}
+static Strings portable_sources(const string &root) {
+  string text;
+  Strings names;
+  if (!read_file(root + "/.hub-workspace.json", text)) return names;
+  cJSON *identity = cJSON_Parse(text.c_str());
+  const cJSON *v;
+  cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(identity, "sourceFolders")) {
+    if (cJSON_IsString(v) && v->valuestring[0] && string(v->valuestring).find_first_of("/\\") == string::npos) names.push_back(v->valuestring);
+  }
+  cJSON_Delete(identity);
+  return names;
 }
 // The first `max` bytes of a file: enough to tell what kind of file it is without reading a large one whole.
 static bool read_start(const string &p, string &out, size_t max) {
@@ -602,11 +628,14 @@ static cJSON *read_config() {
   } else {
     cJSON_AddNullToObject(cfg, "front");
   }
-  cJSON_AddStringToObject(cfg, "root", ROOT.c_str());
+  cJSON_AddStringToObject(cfg, "root", logical_root(ROOT).c_str());
   cJSON_AddStringToObject(cfg, "workspace", workspace_id(ROOT).c_str());
   // The folders at its top that are served where they are: read-only, for the reader to offer no uploads, update or removal on.
   cJSON *served = cJSON_AddArrayToObject(cfg, "served");
-  for (const Served &f : served_list()) if (f.root == ROOT) cJSON_AddItemToArray(served, cJSON_CreateString(f.name.c_str()));
+  std::set<string> source_names;
+  for (const string &name : portable_sources(ROOT)) source_names.insert(name);
+  for (const Served &f : served_list()) if (f.root == ROOT) source_names.insert(f.name);
+  for (const string &name : source_names) cJSON_AddItemToArray(served, cJSON_CreateString(name.c_str()));
   if (!public_origin.empty()) cJSON_AddStringToObject(cfg, "address", public_origin.c_str());   // where other devices open it
   return cfg;
 }
@@ -1842,6 +1871,8 @@ static bool listing_ok = false;
 
 static cJSON *read_names(const string &base);
 
+static void pending_docs(Sink &out, bool &first);
+
 static void make_list(Sink &out, OldTitles *old = nullptr, Sink *titles = nullptr) {
   Json cfg(read_config());
   Listing ls{list_of(cfg.p, "ignore"), list_of(cfg.p, "side"), &out, profile.sort_budget};
@@ -1852,6 +1883,7 @@ static void make_list(Sink &out, OldTitles *old = nullptr, Sink *titles = nullpt
   if (old) old->next();
   out.put("[");
   walk(ROOT, "", ls);
+  pending_docs(out, ls.first);
   out.put("]");
   out.flush();
 }
@@ -2173,7 +2205,8 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   FILE *f = std::fopen(abs.c_str(), "rb");
   if (!f) return hashes;
   static const char OPEN[] = "<script", CLOSE[] = "</script";
-  enum { OUT, TAG, BODY } at = OUT;
+  enum class ScriptState { Outside, Tag, Body };
+  ScriptState at = ScriptState::Outside;
   size_t matched = 0;            // how much of OPEN (outside) or CLOSE (in a script) the last bytes were
   bool after_cr = false, open_seen = false;
   std::vector<unsigned char> buf(32u << 10), held;   // held: bytes of a script not yet hashed
@@ -2190,16 +2223,16 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   while ((n = std::fread(buf.data(), 1, buf.size(), f)) > 0) {
     for (size_t i = 0; i < n; i++) {
       const unsigned char c = buf[i], lc = static_cast<unsigned char>(std::tolower(c));
-      if (at == OUT) {
+      if (at == ScriptState::Outside) {
         if (open_seen) {   // "<script" then a space, "/" or ">": a script's tag; anything else ("<scripts") is not
           open_seen = false;
-          if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
-          if (std::isspace(c) || c == '/') { at = TAG; continue; }
+          if (c == '>') { at = ScriptState::Body; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
+          if (std::isspace(c) || c == '/') { at = ScriptState::Tag; continue; }
         }
         if (lc == static_cast<unsigned char>(OPEN[matched])) { if (++matched == sizeof OPEN - 1) { matched = 0; open_seen = true; } }
         else matched = lc == '<' ? 1 : 0;
-      } else if (at == TAG) {
-        if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
+      } else if (at == ScriptState::Tag) {
+        if (c == '>') { at = ScriptState::Body; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
       } else {
         if (lc == static_cast<unsigned char>(CLOSE[matched])) {
           partial += static_cast<char>(c);
@@ -2208,7 +2241,7 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
             held.clear();
             partial.clear();
             finish();
-            at = OUT;
+            at = ScriptState::Outside;
             matched = 0;
           }
           continue;
@@ -2518,6 +2551,8 @@ static http::Response served_response() {
   return json_response(out.p);
 }
 
+#include "content.hpp"
+
 static http::Response answer(http::Request &req) {
   const string &p = req.path, &m = req.method;
 
@@ -2740,6 +2775,29 @@ static http::Response answer(http::Request &req) {
     http::Response r = http::error(412, "another workspace has been opened on this hub");
     r.extra += "X-Hub-Workspace: " + workspace_id(ROOT) + "\r\n";
     return r;
+  }
+
+  // Serialise mutations and recovery decisions, so a contributor cannot overwrite
+  // a file concurrently installed by an ordinary upload or front-page edit.
+  std::unique_lock<std::mutex> mutation(mutation_lock, std::defer_lock);
+  if (m == "POST" || m == "PUT" || m == "DELETE" || p == "/api/content") mutation.lock();
+  if (p == "/api/content") return content_response(req);
+  if ((m == "POST" || m == "PUT" || m == "DELETE") &&
+      (p == "/api/upload" || p == "/api/front" || p == "/api/folder" || p == "/api/file")) {
+    string target;
+    const auto path = req.query.find("path");
+    if (path != req.query.end()) target = path->second;
+    // /api/front names its folder in JSON and retains the existing within()
+    // restriction for actual links. Its portable-source check is below.
+    for (const string &name : portable_sources(ROOT)) if (target == name || starts_with(target, name + "/")) {
+      req.discard_body(profile.max_upload);
+      return http::error(400, "source folders are read-only");
+    }
+  }
+  if (m == "GET" && (starts_with(p, "/raw/") || p == "/api/doc")) {
+    const auto path = req.query.find("path");
+    const string asked = starts_with(p, "/raw/") ? p.substr(5) : path == req.query.end() ? "" : path->second;
+    if (content_waiting(asked)) return http::error(503, "this file is waiting for a source device to reconnect");
   }
 
   if (p == "/api/session" && m == "GET") return session_json(device, req.local && !cross);
@@ -3289,6 +3347,7 @@ static http::Response answer(http::Request &req) {
     std::lock_guard<std::mutex> rl(removed_lock);
     let_go_old(ROOT);
     // Moved into .removed/, so it can be put back. Where it cannot be moved (another disk), it is deleted, as before.
+    if (!cancel_content(key)) return http::error(500, "could not cancel pending content");
     const string undo = new_id(), into = ROOT + "/" + REMOVED + "/" + undo;
     make_dirs(into);
     const bool kept = sys::move(ROOT + "/" + key, into + "/" + parts.back());
@@ -3334,6 +3393,7 @@ static http::Response answer(http::Request &req) {
     std::lock_guard<std::mutex> g(store_lock);
     std::lock_guard<std::mutex> rl(removed_lock);
     let_go_old(ROOT);
+    if (!cancel_content(key)) return http::error(500, "could not cancel pending content");
     const string undo = new_id(), into = ROOT + "/" + REMOVED + "/" + undo;
     make_dirs(into);
     const bool kept = sys::move(ROOT + "/" + key, into + "/" + parts.back());
@@ -3560,6 +3620,7 @@ static http::Response answer(http::Request &req) {
     // With "folder", it is that folder's own front page; without, the workspace's.
     string dir = ROOT, folder = str_of(body.p, "folder");
     if (!folder.empty()) {
+      for (const string &name : portable_sources(ROOT)) if (folder == name || starts_with(folder, name + "/")) return http::error(400, "source folders are read-only");
       Strings parts;
       if (!clean_parts(folder, parts, true) || !is_dir(ROOT + "/" + join(parts)) || !within(ROOT + "/" + join(parts))) return http::error(400, "no such folder");
       dir = ROOT + "/" + join(parts);
@@ -3808,6 +3869,7 @@ static http::Response answer(http::Request &req) {
     make_dirs(dirname_of(abs));
     if (int bad = req.save_body(tmp, profile.max_upload, profile.piece)) return bad == 507 ? http::error(507, "storage is full") : bad == 500 ? refuse(500, "could not save") : body_error(bad);
     if (!sys::replace(tmp, abs)) { ::unlink(tmp.c_str()); return http::error(500, "could not save"); }
+    if (base == ROOT && !cancel_content(join(parts))) return http::error(500, "could not retire pending content");
     changed(abs, static_cast<long long>(req.content_length) - static_cast<long long>(old_size));   // what it adds; less than nothing if it shrank
     if (join(parts) != asked) { std::lock_guard<std::mutex> g(store_lock); remember_name(base, join(parts), asked); }
     touch_tree();
@@ -3936,7 +3998,7 @@ int main(int argc, char **argv) {
     else if (a == "--make-cert") make_cert = true;
     else if (a == "--new-authority") make_cert = new_authority = true;
     else if ((a == "--add-folder" || a == "--remove-folder") && i + 1 < argc) { command = a; command_arg = argv[++i]; }
-    else if (a == "--folders") command = a;
+    else if (a == "--folders" || a == "--content-catalogue") command = a;
     else if (a == "--name" && i + 1 < argc) serve_name = argv[++i];
     else if (a == "--help" || a == "-h") {
       std::printf("usage: hubd [folder] [--port 4321] [--host 127.0.0.1] [--www <folder>/hub] [--profile desktop|small]\n"
@@ -3964,6 +4026,7 @@ int main(int argc, char **argv) {
   sys::owner_only(STATE, 0700);
   if (!command.empty()) {   // a change to the folders served where they are: nothing is started
     if (int bad = settle_folders(folder, www, workspaces)) return bad;
+    if (command == "--content-catalogue") return export_content();
     return folder_command(command, command_arg, serve_name);
   }
   if (!sys::net_start()) { std::fprintf(stderr, "the network could not be started\n"); return 1; }   // before the machine's names are asked for

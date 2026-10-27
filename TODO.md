@@ -1,5 +1,14 @@
 # Hub — to do
 
+## Lightweight handoff; clients supply their files (27 October 2026)
+
+- [x] Handoff carries identity, notes/settings, front pages, stable workspace identity and file catalogues; document payloads stay at their source. Existing full-data archives remain importable.
+- [x] Missing documents stay listed and explicitly wait for a source. Paired clients can supply only catalogued exact versions, with resumable 4 MB chunks, quotas, full SHA-256 validation, conflict preservation and cancellation that stale clients cannot undo.
+- [x] Readers offer kept copies automatically after reload/reconnection and while visible. Desktop contributor (`contribute`, `contribute:win`) accepts a data-folder path and resolves locally approved symlinks/junctions; originals remain unchanged. Externally sourced folders keep their read-only status.
+- [x] A return handoff restores this computer’s registered links and reuses identical ordinary local files without copying their bytes. No recreated deleted/cancelled files from the old data folder.
+- [x] `test:content` / `test:content:win`, registered in CI: real isolated hub, handoff/import/return, authentication, browser reload recovery, desktop contribution, rejected bad bytes and paths, cancellation/deletion, restart/resume, retained notes and stable workspace identity, local conflict preservation, read-only source folders and no repeated transfer of available files.
+- [ ] Runtime check on Windows and macOS, real installed iPhone PWA and LAN name discovery. Catalogue creation reads source files for hashes and needs the hub stopped; originals remain necessary until their content is recovered. A cached rendered EPUB page is not its original archive.
+
 ## The phone, again: the code sandbox, the long menu, tags' chips (26 October 2026)
 
 Asked: "continue any UI changes, especially phone". Looked at in headless Chromium as a phone (390×844 upright and 844×390 on its side, touch, the reader's viewport), the sandbox first, as it runs without the server (`test/sandbox.mjs`'s stand-in).
@@ -19,7 +28,7 @@ Asked: "a hub started on one computer is the same as one started on another", so
 - [x] Checked on Linux with scratch places (`HUB_ROOT`, `HUB_STATE`, `HUB_WORKSPACES`, `PORT`): out, in, and back again; the system `tar` lists the file; a 150-character folder and a non-ASCII name carried; a served folder's link left out and the receiving side's own made again; refused: a running hub, a stale hand-off, a second hand-off from a computer that handed on, a cut file, a changed byte (named as the file it is in); the start guard. **Not checked:** with the real server (this session could not install the engine from its private repository, so `hubd` was not built here), on macOS, on Windows (junctions, `%APPDATA%\hub`, names Windows cannot hold), with the phone
 - [ ] On Windows: the network name is still untried there (`WINDOWS.md`), and without it the phone cannot find the hub at `learner-servr.local`; try `npm run start:network:win` before the first hand-off to Windows
 - [ ] The phone's reader must be the one installed from `https://learner-servr.local:4321` (one installed from an IP address is a different site to the phone: install once from the name)
-- [ ] A test of its own in the suites (`hub/test/handoff.mjs`), with `hubd` answering from the data taken in
+- [x] A test of its own with a real isolated hub: `hub/test/content.mjs` (27 October 2026), including return handoff and client file recovery
 
 ## The code sandbox, step 3: TypeScript, HTML and CSS (26 October 2026; `REVIEW.md`, 86)
 
