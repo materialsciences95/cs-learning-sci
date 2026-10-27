@@ -465,7 +465,10 @@ const checks = [
     const text = 'Written after a redraw ' + Date.now();
     await write(p, text);
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
-    check(t, notesOnDisk().find((n) => n.text === text)?.quote === on, 'and the note is saved on them');
+    // The note is drawn before the server has written it: wait for it on disk.
+    let saved = null;
+    for (let i = 0; i < 40 && !saved; i++) { saved = notesOnDisk().find((n) => n.text === text); if (!saved) await p.waitForTimeout(150); }
+    check(t, saved?.quote === on, 'and the note is saved on them');
     const again = await selectWords(p, 5);
     // A loose file at the top (a starter file's line is inside the starter collection now, closed).
     await p.evaluate(() => document.querySelector('#tree .file[data-path="styled.html"]').click());

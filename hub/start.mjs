@@ -64,8 +64,10 @@ function install() {
 function build() {
   install();
   const made = run('make', ['-s', '-C', server, 'hubd']);
-  if (made !== 0 && !existsSync(exe)) {
-    console.error('\nThe server could not be built. It needs a C++ compiler, make and mbedTLS 3.\n  macOS:            brew install mbedtls\n  Windows:          see WINDOWS.md\n  Raspberry Pi OS:  see WINDOWS.md, "Raspberry Pi and other Linux"\n');
+  if (made !== 0) {
+    console.error('\nThe server could not be built; see the errors above. Startup stopped.\n' +
+      (existsSync(exe) ? 'An older server executable exists, but was not started.\n' : '') +
+      'The build needs a C++ compiler, make and mbedTLS 3.\n  macOS:            brew install mbedtls\n  Windows:          see WINDOWS.md\n  Raspberry Pi OS:  see WINDOWS.md, "Raspberry Pi and other Linux"\n');
     process.exit(1);
   }
 }

@@ -12,7 +12,7 @@ const CACHE = 'hub-shell-v1';
 // The code sandbox (its editor, 615 KB, TypeScript's stripper, 200 KB, its runner, the worker that drives its compiler
 // and the preview a page with scripts is drawn in) is part of the page, so it
 // runs with the hub out of reach. The compiler itself (105 MB) is kept only when asked: see /vendor/clang/ below.
-const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/sandbox.js', '/js/sandbox-worker.js', '/js/clang-worker.js', '/js/codemirror.js', '/js/typescript.js', '/sandbox-preview.html', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
+const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/content-sync.js', '/js/sandbox.js', '/js/sandbox-worker.js', '/js/clang-worker.js', '/js/codemirror.js', '/js/typescript.js', '/sandbox-preview.html', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 // The document engine is kept by version: its manifest (/vendor/marginalia/manifest.json) names the version installed,
 // and its files are fetched from /vendor/marginalia/<version>/, so one version's worker is never paired with another's

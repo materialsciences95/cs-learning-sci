@@ -1,5 +1,23 @@
 # Hub — to do
 
+## Lightweight handoff; clients supply their files (27 October 2026)
+
+- [x] Handoff carries identity, notes/settings, front pages, stable workspace identity and file catalogues; document payloads stay at their source. Existing full-data archives remain importable.
+- [x] Missing documents stay listed and explicitly wait for a source. Paired clients can supply only catalogued exact versions, with resumable 4 MB chunks, quotas, full SHA-256 validation, conflict preservation and cancellation that stale clients cannot undo.
+- [x] Readers offer kept copies automatically after reload/reconnection and while visible. Desktop contributor (`contribute`, `contribute:win`) accepts a data-folder path and resolves locally approved symlinks/junctions; originals remain unchanged. Externally sourced folders keep their read-only status.
+- [x] A return handoff restores this computer’s registered links and reuses identical ordinary local files without copying their bytes. No recreated deleted/cancelled files from the old data folder.
+- [x] `test:content` / `test:content:win`, registered in CI: real isolated hub, handoff/import/return, authentication, browser reload recovery, desktop contribution, rejected bad bytes and paths, cancellation/deletion, restart/resume, retained notes and stable workspace identity, local conflict preservation, read-only source folders and no repeated transfer of available files.
+- [x] Follow-up, same day (asked: "continue"; and "err on the side of allowing continued functionality… usual already existing experience shouldn't be interrupted by this or by migrations"). Looked over the PR; fixed:
+  - Every POST/PUT/DELETE took one lock (`mutation_lock`) for its whole length, request body included. Measured: a note saved during a 100 MB upload from another device waited 8.7 s, the whole upload. Now `content_lock` (`content.hpp`) is held only around the catalogue and the file it changes: all of `/api/content` (chunks are at most 4 MB), the end of an upload (after its body is read: replace + retire), and the folder/file delete (taken before `store_lock`). The same note now takes 2 ms. An upload not asked to replace, that finds a recovered copy arrived while it was sent, is `skipped` as one that found any file is. Test: an upload stalled half-way while a note is saved (fails on the PR's version).
+  - A document waiting for its source, opened while the hub answers, said "Not found: this file is no longer in the folder", even when the phone had kept a copy. Now a kept copy opens as before (text and PDF; pictures, sound and video already preferred it), and with none the page says plainly that the file came with the hub but its contents have not arrived, nothing was deleted, and how it gets filled. Tests for both (the first fails on the PR's version).
+  - On a disk without hard links (exFAT or FAT: a Pi's USB drive) the final install (`sys::install_new_file`, `link()`) failed, so nothing could be recovered there. It falls back to a rename refused when anything is there. Checked by running hubd with `link()` failing with EPERM (an `LD_PRELOAD` stand-in): the PR's version fails, this one passes all checks.
+  - Every `/raw` and `/api/doc` read parsed the catalogue (up to 32 MB, and it keeps the whole listing snapshot after all files are back). Now it is parsed only when the asked file, or the book it is in, is not on disk.
+  - The reader no longer shows "file recovery paused" for another workspace's catalogue (nothing is wrong).
+  - Checked on Linux: `make test`, the small profile (only the quota differs), `make memory`, `test:content` (45 checks), the browser suite, `test:offline`. **Not checked:** Windows or macOS (the Windows half of `install_new_file` is unchanged), a real FAT disk, the PDF case (by reading the code, not a test).
+  - The browser suite's "a selection outlasts a redraw" read `notes.json` as soon as the note was drawn, before the server had written it, and failed once in CI on this branch; it now waits for the note on disk, as the checks before it do.
+  - Left as the PR made it, for the user to decide: `start.mjs` now stops when `make` fails even if an older `hubd` exists (before, the older one was started). That keeps a new reader from meeting an old server, but on a computer where the build breaks, the hub does not start at all until it is fixed.
+- [ ] Runtime check on Windows and macOS, real installed iPhone PWA and LAN name discovery. Catalogue creation reads source files for hashes and needs the hub stopped; originals remain necessary until their content is recovered. A cached rendered EPUB page is not its original archive.
+
 ## The phone, again: the code sandbox, the long menu, tags' chips (26 October 2026)
 
 Asked: "continue any UI changes, especially phone". Looked at in headless Chromium as a phone (390×844 upright and 844×390 on its side, touch, the reader's viewport), the sandbox first, as it runs without the server (`test/sandbox.mjs`'s stand-in).
@@ -19,7 +37,7 @@ Asked: "a hub started on one computer is the same as one started on another", so
 - [x] Checked on Linux with scratch places (`HUB_ROOT`, `HUB_STATE`, `HUB_WORKSPACES`, `PORT`): out, in, and back again; the system `tar` lists the file; a 150-character folder and a non-ASCII name carried; a served folder's link left out and the receiving side's own made again; refused: a running hub, a stale hand-off, a second hand-off from a computer that handed on, a cut file, a changed byte (named as the file it is in); the start guard. **Not checked:** with the real server (this session could not install the engine from its private repository, so `hubd` was not built here), on macOS, on Windows (junctions, `%APPDATA%\hub`, names Windows cannot hold), with the phone
 - [ ] On Windows: the network name is still untried there (`WINDOWS.md`), and without it the phone cannot find the hub at `learner-servr.local`; try `npm run start:network:win` before the first hand-off to Windows
 - [ ] The phone's reader must be the one installed from `https://learner-servr.local:4321` (one installed from an IP address is a different site to the phone: install once from the name)
-- [ ] A test of its own in the suites (`hub/test/handoff.mjs`), with `hubd` answering from the data taken in
+- [x] A test of its own with a real isolated hub: `hub/test/content.mjs` (27 October 2026), including return handoff and client file recovery
 
 ## The code sandbox, step 3: TypeScript, HTML and CSS (26 October 2026; `REVIEW.md`, 86)
 

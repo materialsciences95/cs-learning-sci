@@ -1,5 +1,9 @@
 # The hub's certificate authority
 
+## Client file recovery — 27 October 2026
+
+New handoffs carry identity, notes/settings and a file catalogue rather than all document payloads. The certificate authority, server certificate and paired-device list still move exactly as before; file copies in a browser cannot replace that identity transfer. A desktop contributor reads its existing public `ca.pem` to validate the active hub over HTTPS and pairs as a client; its cookie stays in `<state>/contributors/` with owner-only permissions. It does not start a second public hub or send certificate private keys. Keep the source computer’s state folder while contributing. No new authority, trust installation or certificate rotation is required for a normal handoff. Name discovery and firewall access must work independently. See `hub/README.md`, “Move the hub without carrying the document library”.
+
 ## Moving the hub to another computer — 26 October 2026
 
 `npm run handoff:out` (`hub/handoff.mjs`; `TODO.md`, top) puts the whole state folder in the hand-off file, the authority's and the issuer's private keys among them, so the computer that takes it in answers as `learner-servr.local` with the same certificate: the phone and every paired device carry on, nothing to install or pair again. The cost: the key is then on both computers, and in the file between them. Carry the file by AirDrop, a cable or a USB stick, not through iCloud, OneDrive or other cloud storage, and delete it once taken in (the script says so each time). What it replaced on the receiving computer is kept in `<state>/.before-handoff-<time>/` (owner-only, like the folder): delete that too once the hub there works. A computer that is given away or no longer used: delete its state folder. Nothing in any device's trust changes.

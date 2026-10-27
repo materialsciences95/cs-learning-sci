@@ -37,7 +37,7 @@ endif
 hubd$(EXE) build/hubd-own$(EXE): build/hub.o build/cJSON.o $(EXTRA)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-build/hub.o: src/hub.cpp src/http.hpp src/fs.hpp src/secure.hpp src/platform.hpp $(ENGINE)/marginalia-anchor.hpp src/engine.hpp src/zip.hpp src/epub.hpp src/links.hpp vendor/cJSON.h | build
+build/hub.o: src/hub.cpp src/content.hpp src/http.hpp src/fs.hpp src/secure.hpp src/platform.hpp $(ENGINE)/marginalia-anchor.hpp src/engine.hpp src/zip.hpp src/epub.hpp src/links.hpp vendor/cJSON.h | build
 	$(CXX) $(CXXFLAGS) -c -o $@ src/hub.cpp
 
 build/cJSON.o: vendor/cJSON.c vendor/cJSON.h | build
