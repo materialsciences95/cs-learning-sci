@@ -19,7 +19,8 @@ export async function fillMissing({ call, root, read, progress = () => {}, refus
   if (response.status === 404) return { missing: 0, sent: 0, conflicts: 0 }; // older hub
   if (!response.ok) throw new Error('could not read missing content');
   const catalogue = await response.json();
-  if (catalogue.root !== root || !Array.isArray(catalogue.files)) throw new Error('content belongs to a different workspace');
+  // Another workspace's catalogue: nothing for this one, and nothing the reader need say.
+  if (catalogue.root !== root || !Array.isArray(catalogue.files)) throw Object.assign(new Error('content belongs to a different workspace'), { elsewhere: true });
   let sent = 0, conflicts = 0;
   for (const entry of catalogue.files) {
     if (entry.conflict) { conflicts++; continue; }

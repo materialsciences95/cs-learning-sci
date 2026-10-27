@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
+import { request } from 'node:http';
 import { contribute, sourceFile } from '../contribute.mjs';
 import { fillMissing, sendContent } from '../js/content-sync.js';
 import { chromium } from 'playwright-core';
@@ -40,6 +41,7 @@ try {
   make(join(source,'phone-large.mp3'),largePhone);
   make(join(source,'phone.md'),'# From the phone\n\nKept before the move.\n');make(join(source,'book.md'),book);make(join(source,'large.mp3'),big);make(join(source,'same.md'),'# Already local\n');
   make(join(source,'cancel.md'),'# Cancel me\n');make(join(source,'conflict.md'),'# Expected\n');make(join(source,'empty.txt'),'');
+  make(join(source,'older.md'),'# Older\n\nNew words, written after the phone kept its copy.\n');make(join(source,'waiting.md'),'# Waiting\n\nOnly on the computer.\n');
   make(join(source,'site','style.css'),'body {color: teal}');
   const external=join(work,'originals');make(join(external,'linked.md'),'# Linked original\n');
   const secret=join(work,'secret');make(join(secret,'private.md'),'must not travel');
@@ -69,6 +71,16 @@ try {
   const docs=await (await call('/api/docs')).json();
   check(docs.some(d=>d.path==='book.md'&&d.unavailable),'missing documents stay listed as unavailable');
   check((await call('/api/doc?path=book.md')).status===503,'missing documents report waiting for a source, not deletion');
+  {
+    // An upload stalled half-way (a phone on poor Wi-Fi) holds no lock another device's note waits on.
+    const stalled=request(origin+'/api/upload?path=stalled.bin',{method:'POST',headers:{Cookie:cookie,'Content-Length':2*1024*1024}});
+    const uploaded=new Promise((ok,no)=>{stalled.on('response',r=>{r.resume();r.on('end',()=>ok(r.statusCode));});stalled.on('error',no);});
+    stalled.write(Buffer.alloc(1024*1024,7));await new Promise(r=>setTimeout(r,200));
+    const note=await Promise.race([call('/api/notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({doc:'book.md',heading:'',quote:'',text:'during an upload'})}).then(r=>r.status),new Promise(r=>setTimeout(()=>r('blocked'),5000))]);
+    stalled.end(Buffer.alloc(1024*1024,7));
+    check(note===200 && await uploaded===200,'a note is saved while another device\'s upload is still being sent');
+    await call('/api/file?path=stalled.bin',{method:'DELETE'});
+  }
   const pending=await (await call('/api/content')).json();
   check(!pending.files.some(f=>f.path.startsWith('Unregistered/')),'handoff catalogue excludes unregistered link contents');
   check(pending.files.some(f=>f.path==='Originals/linked.md'),'handoff catalogue includes approved external originals');
@@ -98,11 +110,16 @@ try {
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(origin);
     await page.waitForFunction(()=>document.getElementById('hubTitle')?.textContent==='Portable library');
-    await page.evaluate(async root=>{const {idb}=await import('/local.js');await idb.put('docs',{key:root+'|phone.md',root,path:'phone.md',text:'# From the phone\n\nKept before the move.\n',ts:Date.now()});await idb.put('docs',{key:root+'|phone-large.mp3',root,path:'phone-large.mp3',blob:new Blob([new Uint8Array(17*1024*1024+3).fill(23)]),ts:Date.now()});},config.root);
+    await page.evaluate(async root=>{const {idb}=await import('/local.js');await idb.put('docs',{key:root+'|phone.md',root,path:'phone.md',text:'# From the phone\n\nKept before the move.\n',ts:Date.now()});await idb.put('docs',{key:root+'|older.md',root,path:'older.md',text:'# Older\n\nOld words.\n',ts:Date.now()});await idb.put('docs',{key:root+'|phone-large.mp3',root,path:'phone-large.mp3',blob:new Blob([new Uint8Array(17*1024*1024+3).fill(23)]),ts:Date.now()});},config.root);
     await page.reload();
     for(let i=0;i<200 && (!existsSync(join(target,'phone.md'))||!existsSync(join(target,'phone-large.mp3')));i++) await new Promise(r=>setTimeout(r,100));
     check(readFileSync(join(target,'phone.md'),'utf8').includes('Kept before the move'),'the installed reader automatically contributes a kept copy after reload');
     check(readFileSync(join(target,'phone-large.mp3')).equals(largePhone),'old large browser copies recover in chunks without a saved checksum or whole-file hash in browser memory');
+    // What was readable before the move still is: a kept copy, though another version than the hub waits for.
+    await page.goto(origin+'/?doc=older.md');
+    check(await page.waitForFunction(()=>document.body.innerText.includes('Old words'),null,{timeout:10000}).then(()=>true,()=>false) && !existsSync(join(target,'older.md')),'a kept copy of a file still waiting for its source opens as before, and is not offered as its contents');
+    await page.goto(origin+'/?doc=waiting.md');
+    check(await page.waitForFunction(()=>document.body.innerText.includes('Not here yet') && !document.body.innerText.includes('no longer in the folder'),null,{timeout:10000}).then(()=>true,()=>false),'a file with no copy here says it has not arrived yet, not that it was deleted');
     check(errors.length===0,'reader recovery completes without JavaScript errors');
     await context.close();
   } finally {await browserProcess.close();}

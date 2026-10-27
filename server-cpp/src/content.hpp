@@ -2,7 +2,8 @@
 // version may fill a missing path. No client may invent a path or replace a file.
 #pragma once
 static const char *CONTENT = ".hub-content.json";
-static std::mutex mutation_lock;
+// Held around reading and rewriting the catalogue and installing a recovered file; taken before store_lock.
+static std::mutex content_lock;
 static cJSON *content_catalogue() {
   const string path = ROOT + "/" + CONTENT;
   if (!is_file(path)) return cJSON_CreateObject();
@@ -81,6 +82,10 @@ static void pending_docs(Sink &out, bool &first) {
   }
 }
 static bool content_waiting(const string &path) {
+  // Asked on every read: a file that is here (or the book a page is in) waits for nothing, and the catalogue,
+  // up to 32 MB, is not parsed for it.
+  for (string at = path; !at.empty(); at = dirname_of(at)) if (is_file(ROOT + "/" + at)) return false;
+  if (!is_file(ROOT + "/" + CONTENT)) return false;
   Json catalogue(content_catalogue());
   const cJSON *f;
   cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(catalogue.p, "files")) {
@@ -148,6 +153,7 @@ static http::Response content_response(http::Request &req) {
   // Drain bounded rejected chunks before replying, so HTTP clients receive the
   // offset/conflict response instead of a connection reset while still sending.
   struct Drain { http::Request &req; ~Drain() { if (req.body_left <= (4u << 20)) req.discard_body(4u << 20); } } drain{req};
+  std::lock_guard<std::mutex> cl(content_lock);
   Json catalogue(content_catalogue());
   if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(catalogue.p, "damaged"))) return http::error(500, "the content catalogue is damaged; restore its metadata from the handoff");
   cJSON *files = cJSON_GetObjectItemCaseSensitive(catalogue.p, "files");

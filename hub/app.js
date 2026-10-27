@@ -1334,7 +1334,7 @@ async function recoverContent() {
     });
     contentStatus = result.missing ? `${result.missing} files waiting for their source devices` + (result.conflicts ? `; ${result.conflicts} have a different local version, left alone` : '') : '';
     if (result.sent) await loadDocs();
-  } catch (e) { contentStatus = e.offline ? 'File recovery will resume when the hub is reachable.' : `File recovery paused: ${e.message}`; }
+  } catch (e) { contentStatus = e.elsewhere ? '' : e.offline ? 'File recovery will resume when the hub is reachable.' : `File recovery paused: ${e.message}`; }
   finally { fillingContent = false; renderNet(); }
 }
 setInterval(() => recoverContent(), 15000);
@@ -2166,6 +2166,10 @@ async function docText(path) {
   try {
     // With a copy to fall back on, the server gets a shorter time to answer.
     const r = await call('/api/doc?path=' + encodeURIComponent(path), copy ? { wait: 2500 } : {});
+    // 503: the hub was moved here without this file's contents (a lightweight hand-off), and it waits for a device that
+    // has them. Not a deletion: the copy kept here is read as before, and offered to the hub behind it (recoverContent).
+    if (r.status === 503 && copy?.text != null) return copy.text;
+    if (r.status === 503) return WAITING;
     if (!r.ok) return '# Not found\n\nThis file is no longer in the folder.\n';
     const text = await r.text();
     if (keepsItself(path)) rememberDoc(path, text);
@@ -2174,6 +2178,9 @@ async function docText(path) {
     return copy ? copy.text : null;
   }
 }
+const WAITING = '# Not here yet\n\nThis file came with the hub when it moved to this computer, but its contents have not arrived yet. ' +
+  'They are filled in by themselves when a device that has them connects: a phone or browser that kept a copy, or the computer the hub came from (`npm run contribute` there). ' +
+  'Nothing was deleted, and your notes on it are kept.\n';
 // Opening a document does not copy it to this device: that is asked for, with its keep mark. Two things are still
 // written here when read from the server: a copy that is already kept (so it is the latest), and a front page (the
 // way around the reader when the server is out of reach).
@@ -4758,7 +4765,7 @@ async function fetchDoc(path) {
   if (docOf(path)?.made) return `# ${config.title}\n`;   // the front page made for a workspace that has none
   let text = await docText(path);
   if (text == null) return '# Not on this device\n\nThe server is not reachable, and no copy of this document was kept here.\n';
-  if (path.endsWith('.md')) return text;
+  if (path.endsWith('.md') || text === WAITING) return text;
   const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((t) => t.length + 1)));
   const name = path.split('/').pop();
   return `# ${name}\n\n${fence}${LANG[name] || LANG[name.split('.').pop()] || ''}\n${text}\n${fence}\n`;   // by its whole name first: Makefile, CMakeLists.txt
@@ -7057,7 +7064,8 @@ function showPdf(pane, path) {
   v.body.replaceChildren(box);
   // This server's own address can be given to a frame or to PDF.js. Otherwise (no server in reach, or another hub's
   // file) the reader draws the pages itself, from the copy kept on this device, or from the other hub while it answers.
-  const here = net.online && !hub.url, copy = !here && (kept.has(path) || (!!hub.url && net.online));
+  // A kept PDF the hub is still waiting for (moved without its contents: docText) is drawn from the copy here.
+  const here = net.online && !hub.url && !(docOf(path)?.unavailable && kept.has(path)), copy = !here && (kept.has(path) || (!!hub.url && net.online));
   if (here || copy) {
     const own = copy || (state.pdfOwn ?? true), mine = el('button', '', 'reader');
     mine.title = 'Draw the pages in the reader itself, where their words can be highlighted and written about. Off: the browser\'s own PDF viewer, in which nothing can be highlighted.';

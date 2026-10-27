@@ -2777,10 +2777,9 @@ static http::Response answer(http::Request &req) {
     return r;
   }
 
-  // Serialise mutations and recovery decisions, so a contributor cannot overwrite
-  // a file concurrently installed by an ordinary upload or front-page edit.
-  std::unique_lock<std::mutex> mutation(mutation_lock, std::defer_lock);
-  if (m == "POST" || m == "PUT" || m == "DELETE" || p == "/api/content") mutation.lock();
+  // Recovery decisions and the writes that retire them take content_lock (content.hpp) only around the
+  // catalogue and the file they change, never while a body is read: one device's long upload must not
+  // hold up another's notes.
   if (p == "/api/content") return content_response(req);
   if ((m == "POST" || m == "PUT" || m == "DELETE") &&
       (p == "/api/upload" || p == "/api/front" || p == "/api/folder" || p == "/api/file")) {
@@ -3343,6 +3342,7 @@ static http::Response answer(http::Request &req) {
     string key = join(parts);
     // Not the page's own folder, nor a folder that holds it.
     if (in_page_folder(ROOT + "/" + key) || starts_with(WWW + "/", ROOT + "/" + key + "/")) return http::error(400, "no such folder");
+    std::lock_guard<std::mutex> cl(content_lock);   // before store_lock, as everywhere
     std::lock_guard<std::mutex> g(store_lock);
     std::lock_guard<std::mutex> rl(removed_lock);
     let_go_old(ROOT);
@@ -3390,6 +3390,7 @@ static http::Response answer(http::Request &req) {
     const string key = join(parts);
     if (in_page_folder(ROOT + "/" + key) || lower(parts.back()) == "hub.json" || lower(parts.back()) == "frontpage.md") return http::error(400, "no such file");
     for (size_t i = 1; i < parts.size(); i++) if (sys::is_link(ROOT + "/" + join(Strings(parts.begin(), parts.begin() + static_cast<long>(i))))) return http::error(400, "no such file");   // inside a folder served where it is: never written through
+    std::lock_guard<std::mutex> cl(content_lock);   // before store_lock, as everywhere
     std::lock_guard<std::mutex> g(store_lock);
     std::lock_guard<std::mutex> rl(removed_lock);
     let_go_old(ROOT);
@@ -3868,6 +3869,13 @@ static http::Response answer(http::Request &req) {
     if (!room_in(base, req.content_length)) return http::error(507, "storage is full");
     make_dirs(dirname_of(abs));
     if (int bad = req.save_body(tmp, profile.max_upload, profile.piece)) return bad == 507 ? http::error(507, "storage is full") : bad == 500 ? refuse(500, "could not save") : body_error(bad);
+    std::lock_guard<std::mutex> cl(content_lock);
+    // A recovered copy may have arrived while this was being sent: one not asked to replace still leaves it.
+    if (!replace && fs::info(abs, exists_dir, exists_size)) {
+      ::unlink(tmp.c_str());
+      cJSON_AddBoolToObject(out.p, "skipped", true);
+      return json_response(out.p);
+    }
     if (!sys::replace(tmp, abs)) { ::unlink(tmp.c_str()); return http::error(500, "could not save"); }
     if (base == ROOT && !cancel_content(join(parts))) return http::error(500, "could not retire pending content");
     changed(abs, static_cast<long long>(req.content_length) - static_cast<long long>(old_size));   // what it adds; less than nothing if it shrank
