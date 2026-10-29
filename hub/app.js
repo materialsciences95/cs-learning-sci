@@ -2014,6 +2014,9 @@ function paintSaved() {
 }
 function renderNet() {
   paintSaved();
+  // The phone's top bar says it in words too, for a screen reader and on pointing at it: a colour alone says nothing to some.
+  const dot = document.querySelector('#mobileBar .dot');
+  if (dot) { dot.setAttribute('role', 'img'); dot.title = net.online ? 'Connected to the server' : 'Not connected: working from this device'; dot.setAttribute('aria-label', dot.title); }
   const box = $('net');
   if (!box) return;
   box.textContent = '';

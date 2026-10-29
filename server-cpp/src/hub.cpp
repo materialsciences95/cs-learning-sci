@@ -260,6 +260,9 @@ static bool clean_parts(const string &rel, Strings &parts, bool strict) {
     if (part.empty() || part == ".") continue;
     if (part == ".." || part.find('\\') != string::npos || part.find('\0') != string::npos) return false;
     if (strict && (part[0] == '.' || lower(part) == "node_modules")) return false;
+    // A name with a control character in it (a line break, a tab, an escape) is not written: it breaks every list and
+    // tool it reaches (and cannot be made on Windows at all), and nothing a person names a file needs one.
+    if (strict && std::any_of(part.begin(), part.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) return false;
 #ifdef _WIN32
     if (sys::odd_on_windows(part)) return false;
 #endif
@@ -3641,6 +3644,9 @@ static http::Response answer(http::Request &req) {
     // A refusal after this point reads the body first: answered while the file
     // is still being sent, the browser sees a broken connection and no answer.
     auto refuse = [&](int status, const char *why) { req.discard_body(profile.max_upload); return http::error(status, why); };
+    // The workspace's own notes and settings are written only by their own requests, which keep an earlier copy and
+    // never write over a damaged file: an upload would replace them whole, every note gone at once. As DELETE /api/file.
+    if (lower(parts[0]) == "notes" || (parts.size() == 1 && lower(parts[0]) == "hub.json")) return refuse(400, "the hub's own notes and settings are not uploaded over");
     string tmp = abs + "." + secure::random_hex(4) + ".tmp";
     if (sys::path_too_long(tmp)) return refuse(400, "the name is too long for this system");
     Json out(cJSON_CreateObject());

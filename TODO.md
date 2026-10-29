@@ -1,5 +1,23 @@
 # Hub — to do
 
+## An evaluation of main, and a way to repeat it (29 October 2026; `EVALUATION.md`; `REVIEW.md` 86 to 101)
+
+- [x] `EVALUATION.md`: who the hub is for and what that asks; the states to look in; ten lenses (jobs, hierarchy, visual design and themes, accessibility, neurodivergent access, the phone offline, security, memory and performance, data safety, docs), each with how to measure and the bar, phone and computer apart; ways to find blind spots; severity and a scorecard
+- [x] `hub/test/evaluate.mjs` (`npm run evaluate`, `:win`): screenshots, axe-core when installed, targets, type sizes, keyboard, every theme's contrast, start-up and memory, page weight, hostile notes; a report under `server-cpp/build/evaluation/`
+- [x] `server-cpp/test/pentest.py`: routes without pairing, other sites, paths out, writes over the hub's own files, odd names, parser edge cases and smuggling, an EPUB zip bomb, slow clients
+- [x] Fixed: an upload could replace the notes or the settings whole (86); names with control characters (87); requests whose lengths or hosts disagree (100); the offline dot's contrast, and its meaning in words on a phone (92, in part). In the contract test (298 requests, recorded; the small profile differs only in its quota) and `pentest.py`
+- [x] Checked after the fixes: browser suite 58 of 58, offline check, contract, small profile, memory ceilings, `pentest.py` (only 88 and 99 left, as written down)
+- [ ] 88: connections per address capped, so one device on the network cannot hold them all (server; both profiles; Windows)
+- [ ] 89: pinch zoom on the page as a whole (or a setting for it)
+- [ ] 90, 91: lines that are a link with their buttons beside them; skip links; labels on the theme menus; the book frame's title; the timeline's role
+- [ ] 92, 97: status, code-comment and field-edge colours as theme tokens; Sun Sound reworked or labelled; the new themes (quiet paper, dim, high contrast, greyscale, tints)
+- [ ] 93: a type scale of six, nothing under 12 px (13 on a phone); targets padded to 24 px (44 on touch)
+- [ ] 94, 95, 96: the front page's title first; the note box folded where nothing can be annotated; the settings a screen of their own on a phone; one search button on a phone; the contents button and the held folder line off what they cover
+- [ ] 98: gzip copies of the page's files; highlight.js only when there is code
+- [ ] 99: a limit per note's text
+- [ ] 101: the "keep a tag" check waits on the menu, not on time
+- [ ] Not covered by this pass: a real iPhone and VoiceOver, Windows and macOS, a real trackpad, another hub, a locked folder, 20,000 files in the browser
+
 ## Tags kept whole on this device; a tag's chip has the menu; nothing in the nav selected on a phone (25 October 2026)
 
 Asked from the phone, after the long-press fix below: the no-selection held for the file list's own lines but not for the rest of the nav (the tags' chips among them), the chips had no menu, and a whole tag could not be kept on the device in one go.

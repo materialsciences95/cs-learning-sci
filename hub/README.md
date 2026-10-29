@@ -17,6 +17,7 @@ npm run build        npm test             # build the server; run its checks
 npm run test:browser                      # the reader in a browser: 51 checks on a hub of its own (needs the server built, and Chrome, Edge or Chromium)
 npm run test:offline                      # kept on a phone, then opened with the server STOPPED: every kind of file; and a browser out of room says so (needs the server built and a Chromium)
 npm run test:anchors                      # the document engine's text anchors, as installed, against its cases; and that the reader keeps no copy
+npm run evaluate                          # the evaluation's measurements (EVALUATION.md): screenshots, axe (if installed), targets, contrast of every theme, start-up, hostile notes; a report under server-cpp/build/evaluation/
 npm run test:collections                  # the collections' helpers (hub/js/collections.js) on their own, in Node
 npm run test:carry                        # where a note goes in another version of its document (hub/js/carry.js), on the engine's anchors
 npm run engine                            # the document engine: installed, locked, and the releases its repository has

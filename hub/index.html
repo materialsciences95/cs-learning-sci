@@ -590,7 +590,8 @@
   /* connection and device-copy status */
   #net { margin: 0 10px 10px 0; padding: 6px 8px; border: 1px solid var(--rule); font-size: 12.5px; line-height: 1.45; }
   #net b { font-weight: 600; }
-  #net .dot, #mobileBar .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #3f8f4f; margin-right: 6px; }
+  /* the ring: the yellow on a light paper is about 2 to 1, under the 3 to 1 a mark that says something needs; its edge gives that on every theme */
+  #net .dot, #mobileBar .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #3f8f4f; margin-right: 6px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
   /* out of reach of the server: yellow, not red, as working from this device is nothing wrong */
   body.offline #net .dot, body.offline #mobileBar .dot { background: #e2a400; }
   body.offline #net { border-color: #e2a400; }
