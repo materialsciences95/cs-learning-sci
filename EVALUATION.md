@@ -61,7 +61,7 @@ The jobs, in the order they matter: read; select and highlight; write a note on 
 ### 4. Accessibility (WCAG 2.2 AA, and the cognitive guidance, COGA)
 
 - axe on every page of the walk; then by hand what axe cannot see: keyboard-only through every job (Tab count to the note box; Escape closes what opened; focus returns where it was); screen reader names (VoiceOver on the iPhone, at least the top bar, a document, a note, the flyout); zoom to 200% and pinch on a phone; 320 px wide; reduced motion; targets.
-- Bar: no critical or serious axe finding; pinch zoom allowed (WCAG 1.4.4; a page may refuse it for a picture it zooms itself, not for the reader as a whole); targets at least 24×24 px, 44×44 on touch; a skip to the text and to the note box; no meaning by colour alone; every animation off under reduced motion.
+- Bar: no critical or serious axe finding, but for the viewport's refusal of pinch zoom, which the user decided to keep (`REVIEW.md` 89: the controls are not pinched, text is enlarged by A+ and is 12 px or more, 13 on a phone; do not report it again unless that changes); targets at least 24×24 px, 44×44 on touch; a skip to the text and to the note box; no meaning by colour alone; every animation off under reduced motion.
 
 ### 5. Neurodivergent access
 
@@ -143,8 +143,8 @@ On `main` at `6aa968c`, scratch hubs only. The floor: browser suite 57 of 58 (on
 | 1. jobs and flows | mostly | meets | two search buttons in the phone's top bar in search mode (95) |
 | 2. hierarchy and layout | falls short | mostly | the front page's title below two boxes; the contents button over the title; the next-folder line over a file's name (95, 96) |
 | 3. visual design and themes | mostly | mostly | Sun Sound fails all but its body text; links in four themes; code comments in fifteen (92) |
-| 4. accessibility | falls short | mostly | pinch zoom refused; controls nested in controls; 52 Tab presses to the note box; targets under 24 px (89 to 91, 93) |
-| 5. neurodivergent access | mostly | mostly | strong base (focus, roomy, typefaces, quiet themes, undo); two ways around to learn, status boxes before the content, no low-stimulus or dim theme (94, 97) |
+| 4. accessibility | falls short | mostly | pinch zoom refused; controls nested in controls; 52 Tab presses to the note box; targets under 24 px (89 to 91, 93). *Since, the same day:* skip buttons (Tab, Tab, Enter), no target under 24 px, no text under 12, pinch kept refused by decision; left: 90, the names of 91, 44 px on touch |
+| 5. neurodivergent access | mostly | mostly | strong base (focus, roomy, typefaces, quiet themes, undo); two ways around to learn, status boxes before the content, no low-stimulus or dim theme (94, 97). *Since:* the six reading-comfort themes (97) |
 | 6. phone offline | meets | n/a | the offline check passes; not tried on the iPhone itself |
 | 7. security | mostly | mostly | an upload could replace the notes (86, fixed); a device on the network can hold every connection (88) |
 | 8. memory and performance | meets | meets | 7 to 8 MB heap; 1.3 to 1.6 s to text at 4× CPU; 1.14 MB first load, uncompressed (98) |

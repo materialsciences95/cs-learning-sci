@@ -130,7 +130,14 @@ async function walk(browser, theme) {
           if (f.id && !f.ring) unseen++;
           if (f.id === 'input') break;
         }
-        say(`| ${dev} | ${nav} | keyboard | Tab presses to the note box: ${tabs + 1}; focus without a visible ring: ${unseen} | | | | | | | |`);
+        // And by the skip buttons, the first two Tab stops: Tab, Tab, Enter.
+        await p.goto(base + '/?doc=' + encodeURIComponent('c-lessons-project/README.md'));
+        await p.waitForTimeout(1000);
+        await p.keyboard.press('Tab'); await p.keyboard.press('Tab');
+        const skip = await p.evaluate(() => document.activeElement?.id);
+        await p.keyboard.press('Enter');
+        const there = await p.evaluate(() => document.activeElement?.id === 'input');
+        say(`| ${dev} | ${nav} | keyboard | Tab presses to the note box: ${tabs + 1}; by the skip buttons (Tab, Tab, Enter): ${there ? 'yes' : `no (focus on ${skip || 'nothing'})`}; focus without a visible ring: ${unseen} | | | | | | | |`);
       }
       if (errors.length) say(`| ${dev} | ${nav} | errors | ${errors.join('; ').slice(0, 200)} | | | | | | | |`);
       await ctx.close();
@@ -140,7 +147,7 @@ async function walk(browser, theme) {
 
 async function contrast(browser) {
   say('\n### Contrast, every theme (WCAG ratios; ! under the bar in brackets)\n');
-  say('| theme | ink (7) | muted (4.5) | muted on shade (4.5) | accent (4.5) | rule (3, fields) | green (3) | yellow (3) | red (4.5) | code comment (4.5) |');
+  say('| theme | ink (7) | muted (4.5) | muted on shade (4.5) | accent (4.5) | field edge (3) | green (3) | yellow dot (3: its fill, or the dark ring round it) | red (4.5) | code comment (4.5) |');
   say('|---|---|---|---|---|---|---|---|---|---|');
   const p = await (await browser.newContext({ serviceWorkers: 'block', ...COMPUTER })).newPage();
   await p.goto(base + '/?doc=' + encodeURIComponent('c-lessons-project/README.md'));
@@ -151,13 +158,14 @@ async function contrast(browser) {
     const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
     const ratio = (a, b) => { const x = lum(a), y = lum(b); return Math.round(((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) * 10) / 10; };
     // The status colours: the theme's own if it has them (--ok, --warn, --bad), else the fixed values in use.
+    // The offline dot has a ring of black at .55 round it (index.html, #net .dot): a pale yellow is told from the paper by that ring.
     const tok = (name, fixed) => { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v ? rgb(v) : fixed; };
     return [...document.querySelectorAll('#theme option')].map((o) => {
       document.documentElement.dataset.theme = o.value;
       const v = (n) => rgb(`var(--${n})`), paper = v('paper');
       const c = document.querySelector('.hljs-comment'), pre = c?.closest('pre');
-      return { t: o.value, dark: lum(paper) < 0.2, ink: ratio(v('ink'), paper), muted: ratio(v('muted'), paper), mutedShade: ratio(v('muted'), v('shade')), accent: ratio(v('accent'), paper), rule: ratio(v('rule'), paper),
-        green: ratio(tok('--ok', [63, 143, 79]), paper), yellow: ratio(tok('--warn', [226, 164, 0]), paper), red: ratio(tok('--bad', [192, 57, 43]), paper),
+      return { t: o.value, dark: lum(paper) < 0.2, ink: ratio(v('ink'), paper), muted: ratio(v('muted'), paper), mutedShade: ratio(v('muted'), v('shade')), accent: ratio(v('accent'), paper), rule: ratio(v('field-edge'), paper),
+        green: ratio(tok('--ok', [63, 143, 79]), paper), yellow: Math.max(ratio(tok('--warn', [226, 164, 0]), paper), ratio(paper.map((x) => x * 0.45), paper)), red: ratio(tok('--bad', [192, 57, 43]), paper),
         code: c ? ratio(rgb(getComputedStyle(c).color), rgb(getComputedStyle(pre).backgroundColor)) : null };
     });
   });

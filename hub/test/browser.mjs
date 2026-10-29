@@ -1522,6 +1522,63 @@ const checks = [
     check(t, (await q.evaluate(() => document.querySelector('.viewer.lb .lbFiles').getAttribute('aria-label'))) === 'Search' && await shown(q, '#seek'), 'with the search, a phone\'s lightbox has the search where the list was, and it opens');
   }],
 
+  ['reading comfort', async (t) => {
+    // The themes for reading comfort (29 October 2026; REVIEW.md 97): in the menu, and each meets EVALUATION.md's bars.
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const themes = await p.evaluate(() => [...document.querySelectorAll('#theme optgroup[label="For reading comfort"] option')].map((o) => o.value));
+    check(t, themes.join() === 'quiet,cream,rosetint,dim,contrast,greyscale', `the six themes for reading comfort are in the menu (${themes})`);
+    const ratios = await p.evaluate((list) => {
+      const probe = document.createElement('span'); document.body.append(probe);
+      const rgb = (css) => { probe.style.color = ''; probe.style.color = css; return getComputedStyle(probe).color.match(/[\d.]+/g).map(Number).slice(0, 3); };
+      const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const ratio = (a, b) => { const x = lum(rgb(a)), y = lum(rgb(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const out = {};
+      for (const th of [...list, 'plain', 'eva']) {
+        document.documentElement.dataset.theme = th;
+        const v = (n) => `var(--${n})`, cs = getComputedStyle(document.documentElement);
+        out[th] = { ink: ratio(v('ink'), v('paper')), muted: Math.min(ratio(v('muted'), v('paper')), ratio(v('muted'), v('shade'))), accent: ratio(v('accent'), v('paper')),
+          comment: ratio(v('c-com'), v('shade')), edge: ratio(v('field-edge'), v('paper')), ok: ratio(v('ok'), v('paper')), bad: ratio(v('bad'), v('paper')),
+          tokens: ['--ok', '--warn', '--wait', '--bad'].map((n) => cs.getPropertyValue(n).trim()).join(' ') };
+      }
+      probe.remove();
+      return out;
+    }, themes);
+    const short = Object.entries(ratios).filter(([th]) => themes.includes(th)).flatMap(([th, r]) => [['ink', 7], ['muted', 4.5], ['accent', 4.5], ['comment', 4.5], ['edge', 3], ['ok', 3], ['bad', 4.5]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`));
+    check(t, !short.length, `each meets the bars: text 7, secondary text, links, code comments and wrong 4.5, field edges and marks 3${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
+    check(t, ratios.plain.tokens === '#3f8f4f #e2a400 #b9770e #c0392b' && ratios.eva.tokens === ratios.plain.tokens, `the themes from before keep the colours they had (${ratios.plain.tokens})`);
+    // Sizes (REVIEW.md 93): no text under 12 px, no control under 24 px (links in running text, a document's or a note's, apart: WCAG 2.5.8's inline exception).
+    const sizes = (q) => q.evaluate(() => {
+      const vis = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && !e.closest('[hidden], [aria-hidden="true"], svg'); };
+      let small = 9999;
+      for (const n of document.querySelectorAll('body *')) if (vis(n) && [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim())) small = Math.min(small, parseFloat(getComputedStyle(n).fontSize));
+      const tiny = [...document.querySelectorAll('button, a[href], input, select, textarea, [role="button"], summary')].filter((e) => vis(e) && !(e.tagName === 'A' && e.closest('.md p, .md li, .note .text')))
+        .filter((e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height) < 23.5; }).map((e) => (e.title || e.textContent || e.tagName).trim().slice(0, 24));
+      return { small, tiny };
+    });
+    let s = await sizes(p);
+    check(t, s.small >= 12 && !s.tiny.length, `on a computer: text 12 px or more (smallest ${s.small}), no control under 24 px${s.tiny.length ? ' (' + s.tiny.join(' | ') + ')' : ''}`);
+    const m = await page(t, PHONE);
+    await open(m, 'c-lessons-project/README.md');
+    await until(m, () => document.querySelector('.pane .md h1'));
+    s = await sizes(m);
+    const floor = await m.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--fs-xs').trim());
+    check(t, s.small >= 12 && floor === '13px' && !s.tiny.length, `on a phone: the smallest text's size is 13 px (${floor}), none under 12 (smallest ${s.small}), no control under 24 px${s.tiny.length ? ' (' + s.tiny.join(' | ') + ')' : ''}`);
+    // Keyboard (REVIEW.md 91): from the top, Tab and Enter to the text; Tab, Tab and Enter to the note box (it was 52 Tabs).
+    const k = await page(t);
+    await open(k, 'c-lessons-project/README.md');
+    await until(k, () => document.querySelector('.pane .md h1'));
+    await k.keyboard.press('Tab');
+    const first = await k.evaluate(() => document.activeElement?.id);
+    await k.keyboard.press('Enter');
+    const text = await k.evaluate(() => !!document.activeElement?.closest('.pane'));
+    await k.reload();
+    await until(k, () => document.querySelector('.pane .md h1'));
+    await k.keyboard.press('Tab'); await k.keyboard.press('Tab'); await k.keyboard.press('Enter');
+    check(t, first === 'skipText' && text && await k.evaluate(() => document.activeElement?.id === 'input'), `the first Tab is "Skip to the text" (${first}), which goes to the text; the second, "Skip to the note box", goes there`);
+  }],
+
   ['one more note on a highlight', async (t) => {
     // A highlight with a note; that note opened from the flyout to be edited; then "+ new annotation": the box is
     // emptied, and what is written is a second note on the same highlight, beside the first in the notes panel.
@@ -1682,7 +1739,7 @@ const checks = [
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
     const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
-    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha', `the panel themes come after the reader's own, which are as they were (${values})`);
+    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,contrast,greyscale', `the panel themes come after the reader's own, which are as they were, and the reading-comfort ones last (${values})`);
     const plainBefore = await look();
     const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, cut: t.overflow + ' ' + t.textOverflow + ' ' + t.position + ' ' + t.pointerEvents, behind: f.content, behindInk: f.color }; });
     const sideBefore = await side();

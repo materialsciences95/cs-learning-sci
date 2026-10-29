@@ -522,6 +522,24 @@ function paintBare() {
   if (on) paintBareWhere();
 }
 $('bare').onclick = () => setBare(!bareOn());
+// The skip buttons, first in the order Tab goes in: to what the pane in use shows (a document's text, a book's or a page's
+// frame, a viewer), or to the note box. A part that cannot take focus is given it for the moment (tabindex -1).
+$('skipText').onclick = () => {
+  const v = views[state.active], to = v?.scroller || v?.frame || v?.body;
+  if (!to) return;
+  if (!to.matches('iframe, [tabindex]')) to.tabIndex = -1;
+  to.focus({ preventScroll: true });
+};
+$('skipNote').onclick = () => input.focus();
+// With nothing focused and nothing pressed yet, Tab starts at them: the browser's own starting point can be left in the file
+// list by its first drawing (it was 52 presses from there to the note box). After a press, Tab goes on from it, as usual.
+let pressedYet = false;
+document.addEventListener('pointerdown', () => { pressedYet = true; }, { once: true, capture: true });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.shiftKey || pressedYet || document.activeElement !== document.body) return;
+  e.preventDefault();
+  $('skipText').focus();
+});
 matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').addEventListener('change', () => paintBare());
 const bareEdge = el('button');
 bareEdge.id = 'bareEdge';

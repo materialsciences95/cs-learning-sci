@@ -1,5 +1,19 @@
 # Hub — to do
 
+## Reading-comfort themes, a type and target floor, skip buttons (29 October 2026; `REVIEW.md` 89, 91, 92, 93, 97)
+
+What the user chose from the evaluation below: the five theme suggestions (made six: the tint is two, cream and rose), the text and target floors, and the Tab presses; pinch zoom stays refused (89); Sun Sound and every theme from before stay exactly as they were (92).
+
+- [x] Six themes under "For reading comfort" in the theme menu and the panes' menus: Quiet paper, Cream, Rose tint, Dim, High contrast, Greyscale (`hub/index.html`, after the panel themes). Each sets every token, its own state colours, code-comment colour and field edge. High contrast and Greyscale underline links and link-like buttons; High contrast doubles the focus ring; Greyscale's offline dot is hollow (ringed) rather than yellow
+- [x] The state colours and the field edge are tokens (`--ok`, `--warn`, `--warn-edge`, `--wait`, `--bad`, `--field-edge`) whose defaults are the values written before, so the old themes draw as they did (the check compares Plain and Eva with the old values); the field edge differs only on the new themes
+- [x] Text: one smallest size, `--fs-xs` (12 px; 13 on a phone), for the 34 sizes that were under 12 px; `small` stops at it
+- [x] Targets: every control's box at least 24 × 24 px (`:where()` rules, so anything more specific still wins); links in running text (a document's, a note's) are exempt, as WCAG 2.5.8 allows
+- [x] Two skip buttons, the first Tab stops, hidden until focused: Tab, Enter to the text; Tab, Tab, Enter to the note box (was 52 Tabs with the list, 15 with the search). Tab with nothing focused and nothing yet pressed starts at them (`app.js`, after `$('bare')`)
+- [x] `npm run evaluate`: the keyboard row says whether the skip buttons reach the note box; the contrast table reads `--field-edge`, and counts the offline dot's dark ring for the yellow (a pale yellow is told from the paper by its ring)
+- [x] Checked: browser suite 59 of 59 (new: "reading comfort": the six themes listed, each meeting the bars, the old themes' colours unchanged, no text under 12 px and no control under 24 px on a computer and a phone, the skip buttons; "panel themes" updated for the new group), offline check, `npm run evaluate` (every page walked, both ways around, both devices, in each new theme: 0 controls under 24 px, smallest text 12 px). Server unchanged. Not checked: an iPhone itself, VoiceOver, Windows
+- [ ] The phone's 44 px is still asked of only some controls (93)
+- [ ] The rest of 91: labels on the theme menus, the book frame's title, the timeline's role
+
 ## An evaluation of main, and a way to repeat it (29 October 2026; `EVALUATION.md`; `REVIEW.md` 86 to 101)
 
 - [x] `EVALUATION.md`: who the hub is for and what that asks; the states to look in; ten lenses (jobs, hierarchy, visual design and themes, accessibility, neurodivergent access, the phone offline, security, memory and performance, data safety, docs), each with how to measure and the bar, phone and computer apart; ways to find blind spots; severity and a scorecard
@@ -8,10 +22,10 @@
 - [x] Fixed: an upload could replace the notes or the settings whole (86); names with control characters (87); requests whose lengths or hosts disagree (100); the offline dot's contrast, and its meaning in words on a phone (92, in part). In the contract test (298 requests, recorded; the small profile differs only in its quota) and `pentest.py`
 - [x] Checked after the fixes: browser suite 58 of 58, offline check, contract, small profile, memory ceilings, `pentest.py` (only 88 and 99 left, as written down)
 - [ ] 88: connections per address capped, so one device on the network cannot hold them all (server; both profiles; Windows)
-- [ ] 89: pinch zoom on the page as a whole (or a setting for it)
-- [ ] 90, 91: lines that are a link with their buttons beside them; skip links; labels on the theme menus; the book frame's title; the timeline's role
-- [ ] 92, 97: status, code-comment and field-edge colours as theme tokens; Sun Sound reworked or labelled; the new themes (quiet paper, dim, high contrast, greyscale, tints)
-- [ ] 93: a type scale of six, nothing under 12 px (13 on a phone); targets padded to 24 px (44 on touch)
+- [x] 89: pinch zoom: decided by the user, it stays refused (text is enlarged by A+ and the floors of 93)
+- [ ] 90, 91: lines that are a link with their buttons beside them; ~~skip links~~ (done, above); labels on the theme menus; the book frame's title; the timeline's role
+- [x] 92, 97: the state and field-edge colours as tokens, and the six new themes (above); the old themes, Sun Sound included, kept as they were, by the user's choice
+- [x] 93: nothing under 12 px (13 on a phone), targets at least 24 px (above); 44 on touch still open
 - [ ] 94, 95, 96: the front page's title first; the note box folded where nothing can be annotated; the settings a screen of their own on a phone; one search button on a phone; the contents button and the held folder line off what they cover
 - [ ] 98: gzip copies of the page's files; highlight.js only when there is code
 - [ ] 99: a limit per note's text
