@@ -1299,7 +1299,9 @@ const checks = [
     await until(p, () => /At .*0:10–0:15/.test(document.getElementById('context').textContent));
     await write(p, 'All of this stretch');
     await until(p, () => document.querySelectorAll('.player .tl-band').length === 1);
-    const stretch = onDisk().find((n) => n.text === 'All of this stretch');
+    // The band too is drawn before the server has written the note: wait for the file (seen failing on CI, 30 October 2026).
+    let stretch = onDisk().find((n) => n.text === 'All of this stretch');
+    for (let i = 0; i < 40 && !stretch; i++) { await p.waitForTimeout(100); stretch = onDisk().find((n) => n.text === 'All of this stretch'); }
     check(t, stretch && Math.abs(stretch.media.t - 10) < 0.3 && Math.abs(stretch.media.end - 15) < 0.3, `dragging along it writes a note on that stretch (${JSON.stringify(stretch?.media)})`);
     await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"] .at`).click(), stretch.id);
     await until(p, () => document.querySelector('.player .tl-now')?.textContent.includes('All of this stretch'));

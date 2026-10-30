@@ -17,6 +17,7 @@ Asked from the phone: "Is there some storage cap on the app? It so easily says S
 - [x] On a phone (one pane): "Open beside" and "Open its page beside" in the ⋯ menu and "beside" in the versions strip no longer offered; the tab bar's button was already hidden there by CSS
 - [x] Browser check "to the other side" (`hub/test/browser.mjs`): open on right, back to the other side, a second tab going across alone, and the phone's menu
 - [x] Asked later the same day (`REVIEW.md` 106): "to other side" on a pane's last tab closes that pane, the tab joining the other side (it swapped the sides); tabs have no ×, "Close this tab" is the first line of a tab's ⋯ menu (and a middle click); a note just saved is the one scrolled into sight in the notes (it was the list's last, the oldest). Browser checks "to the other side" and "a new note in sight"; the suite (63) and `npm run test:offline` pass
+- [x] The browser check "moments" failed once on CI ("dragging along it writes a note on that stretch", the note not yet in the file): the band is drawn before the server has written the note, as the pin is; it now waits for the file, as it does for the pin. Passed 3 of 3 here after
 - [x] Checked on Linux (headless Chromium 153): the whole browser suite (62 checks) passes, and `npm run test:offline` (the server's process stopped) passes, as Chromium and as an iPhone by its user agent. No server code changed, so `make test` was not run again
 - [ ] Not tried on Windows, or on a real iPhone or iPad (Safari)
 
