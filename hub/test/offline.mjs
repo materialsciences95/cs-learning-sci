@@ -8,7 +8,8 @@
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,6 +56,17 @@ writeFileSync(join(ws, 'kept', 'quiet.wav'), silence(3));
 writeFileSync(join(ws, 'kept', 'photo.png'), Buffer.from(PNG, 'base64'));
 // A file of saved links (what a browser extension or Focus Aid saves): its gallery is the hub's page, its media on the web.
 writeFileSync(join(ws, 'kept', 'saved.json'), JSON.stringify([{ title: 'A saved clip', thumbnailUrl: 'https://media.example/a.jpg', directMedia: 'https://media.example/a.mp4' }, { title: 'A saved picture', thumbnailUrl: 'https://media.example/b.png' }]));
+
+// A page drawn by its own script, as a song exported from Chordbook is (its player trusted by the hub, by its hash): here
+// a small player trusted under "trustedScripts" in hub.json; and one whose script is not trusted, which must not run.
+const PLAYER = "document.getElementById('root').textContent = 'Drawn by its player, at ' + origin;";
+writeFileSync(join(ws, 'kept', 'song.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Songbook</title></head><body><div id="root"></div><script type="module">${PLAYER}</script></body></html>`);
+writeFileSync(join(ws, 'kept', 'other.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Songbook</title></head><body><div id="root"></div><script>document.getElementById('root').textContent = 'ran';</script></body></html>`);
+{
+  const cfg = JSON.parse(readFileSync(join(ws, 'hub.json'), 'utf8'));
+  cfg.trustedScripts = ['sha256-' + createHash('sha256').update(PLAYER).digest('base64')];
+  writeFileSync(join(ws, 'hub.json'), JSON.stringify(cfg, null, 2));
+}
 
 let server;
 async function startHub() {
@@ -133,6 +145,17 @@ async function run(name, userAgent, roomToo) {
   await p.evaluate(() => { Blob.prototype.arrayBuffer = window.__read; });
   await p.evaluate(() => document.querySelector('#gate .x')?.click());
 
+  // The page with a trusted player, with the server in reach: drawn, a stranger to the reader; the other, not run, and
+  // both named by their files (their <title> is the same).
+  const pageFrame = async (want) => { for (let i = 0; i < 40; i++) { const f = p.frames().find((x) => x.url().includes('/raw/kept/')); const t = f && await f.evaluate(() => document.body?.innerText || '').catch(() => ''); if (t && want.test(t)) return { t, origin: await f.evaluate(() => origin).catch(() => '?') }; await p.waitForTimeout(250); } return null; };
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/song.html'));
+  let song = await pageFrame(/Drawn by its player/);
+  check(!!song && /at null$/.test(song.t.trim()) && song.origin === 'null', `a page holding a trusted script runs it, as a stranger (${song?.t.trim()})`);
+  check((await p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join('|'))).includes('song'), 'and is named by its file, its <title> being another page\'s too');
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/other.html'));
+  const other = await pageFrame(/drawn by its own scripts|ran/);
+  check(!!other && !/^ran/.test(other.t) && /Its scripts: sha256-/.test(other.t), `one whose script is not trusted does not run it, and says so with its script's hash (${other?.t.slice(0, 60)}…)`);
+
   const listed = await (await fetch(base + '/api/docs')).json();
   const bookPage = (listed.docs || listed).map((d) => d.path).find((x) => /^cs-learning\.epub\/.*\.x?html$/i.test(x));
   await stopHub();
@@ -160,6 +183,9 @@ async function run(name, userAgent, roomToo) {
   const galleryFrame = async () => { for (let i = 0; i < 40; i++) { const f = p.frames().find((x) => x.url().includes('/cards/')); const t = f && await f.evaluate(() => document.body?.innerText || '').catch(() => ''); if (t && /A saved clip/.test(t)) return { t, origin: await f.evaluate(() => origin) }; await p.waitForTimeout(250); } return null; };
   const g = await galleryFrame();
   check(!!g && /A saved picture/.test(g.t) && g.origin === 'null', `and its gallery opens from this device, its cards named, the page still a stranger to the reader (origin ${g?.origin})`);
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/song.html'));
+  song = await pageFrame(/Drawn by its player/);
+  check(!!song && song.origin === 'null', `a kept page with a trusted player runs with the server off, still a stranger (${song?.t.trim()})`);
   await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
   await ctx.close();
 }
@@ -186,6 +212,35 @@ async function outOfRoom() {
     const line = await q.evaluate((w) => [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' ' + w + ' copied'))?.textContent || '', what);
     const brief = await q.evaluate(() => document.getElementById('netBrief').textContent);
     check(/no room left to keep “(photo\.png|quiet\.wav)”/.test(said) && /^0 of 1/.test(line) && /No room left/.test(brief), `when ${how}: nothing counted as kept, the settings say there is no room, the line over the list too (${JSON.stringify({ said: said.split('\n').find((l) => /no room/.test(l)), line, brief })})`);
+    await c.close();
+  }
+
+  // The small store (localStorage, about 5 MB for the whole site) full while the device has room: nothing is lost, the
+  // larger store takes it, and the device is not said to be full. A refusal not for room is not called "full" either;
+  // and with both stores out of room, it still is.
+  const smallFull = () => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/^(theme|font|view|hlType|annotator)/.test(k)) return set.call(this, k, v); throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); }; };
+  const largeFull = () => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, ...rest) { if (typeof v?.key === 'string' && v.key.startsWith('plain|')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.call(this, v, ...rest); }; };
+  for (const [how, init, expect] of [
+    ['the small store is full and the larger has room', `(${smallFull})()`, 'kept'],
+    ['the small store refuses for another reason (SecurityError)', `Storage.prototype.setItem = function () { throw new DOMException('The operation is insecure.', 'SecurityError'); }`, 'other'],
+    ['both stores are out of room', `(${smallFull})(); (${largeFull})()`, 'full'],
+  ]) {
+    const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+    await c.addInitScript(init);
+    const q = await c.newPage();
+    q.on('pageerror', (e) => errors.push(e.message));
+    await q.goto(base + '/');
+    await q.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    const write = () => q.evaluate(async () => { const { store, local } = await import('/local.js'); store.set('layout:probe', { n: 1 }); store.set('notes:probe', [{ id: 'x' }]); await local.whenSaved(); await new Promise((r) => setTimeout(r, 50)); });
+    await write();
+    const brief = await q.evaluate(() => document.getElementById('netBrief').textContent);
+    if (expect === 'kept') {
+      await q.reload();
+      await q.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+      const back = await q.evaluate(async () => { const { store } = await import('/local.js'); return JSON.stringify([store.get('layout:probe'), store.get('notes:probe')]); });
+      check(!/full|could not be saved/i.test(brief) && back === '[{"n":1},[{"id":"x"}]]', `when ${how}: nothing is said to be full, and the values are read back after a reload (${JSON.stringify({ brief, back })})`);
+    } else if (expect === 'other') check(!/full/i.test(brief) && /could not be saved/.test(brief), `when ${how}: it is not called full, and is said (${JSON.stringify(brief)})`);
+    else check(/Storage on this device is full/.test(brief), `when ${how}: the device is said to be full (${JSON.stringify(brief)})`);
     await c.close();
   }
 

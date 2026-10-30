@@ -67,6 +67,9 @@ self.addEventListener('fetch', (e) => {
   // they are on. Kept here once the reader has kept the file (it asks with ?keep=1), so it opens with the hub out of
   // reach while the device still has the internet. See cards().
   if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/cards/')) { e.respondWith(cards(url)); return; }
+  // A page that runs its own scripts apart from the reader (/raw/<page>?app=1: runsItself in app.js), likewise kept once
+  // the reader has kept the file, so it opens and runs with the hub out of reach. See page().
+  if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/raw/') && url.searchParams.get('app') === '1') { e.respondWith(page(url)); return; }
   if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
@@ -143,6 +146,29 @@ async function cards(url) {
     const r = await fetch(url.href, { signal: ctl.signal, credentials: 'same-origin' });
     if (!sandboxed(r)) return r.ok ? new Response('This gallery came without its policy, and is not shown.', { status: 502 }) : r;
     if (r.ok && (keep || held)) await cache.put(key, r.clone()).catch(() => {});
+    return r;
+  } catch (e) {
+    if (held && sandboxed(held)) return held;
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+// A page that runs its own scripts (the player of a song exported from Chordbook, or one named under "scripts" in
+// hub.json), as the gallery above: from the hub when it answers, else the copy kept here under its path and ?app=1. Its
+// frame lets this worker answer for it, so it is the page's policy that keeps it a stranger to the reader: a copy is
+// kept and handed over only with the hub's `sandbox` and no `allow-same-origin` in it. An answer of the hub's that has
+// another policy (the page no longer runs) is passed on as it is, and any copy let go; one with none is not shown.
+async function page(url) {
+  const cache = await caches.open(CACHE), key = url.pathname + '?app=1', held = await cache.match(key), keep = url.searchParams.get('keep') === '1';
+  const ctl = new AbortController(), timer = held ? setTimeout(() => ctl.abort(), CARDS_WAIT) : 0;
+  try {
+    const r = await fetch(url.pathname, { signal: ctl.signal, credentials: 'same-origin' });
+    if (!r.ok) return r;
+    if (!sandboxed(r)) {
+      if (held) await cache.delete(key).catch(() => {});
+      return /(^|;)\s*sandbox\b/.test(r.headers.get('content-security-policy') || '') ? r : new Response('This page came without its policy, and is not shown.', { status: 502 });
+    }
+    if (keep || held) await cache.put(key, r.clone()).catch(() => {});
     return r;
   } catch (e) {
     if (held && sandboxed(held)) return held;

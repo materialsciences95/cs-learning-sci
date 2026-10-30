@@ -452,13 +452,18 @@ inline int read_head(const std::shared_ptr<Conn> &conn, Request &req) {
       std::string name = h.substr(0, colon), value = h.substr(colon + 1);
       for (char &c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
       size_t s = value.find_first_not_of(" \t");
-      req.headers[name] = s == std::string::npos ? "" : value.substr(s);
+      std::string v = s == std::string::npos ? "" : value.substr(s);
+      // Two lengths or two hosts that do not agree: the request would be read one way here and another way by anything
+      // in front of the hub (request smuggling). Refused, as RFC 9112 asks; the same value twice is let be.
+      if ((name == "content-length" || name == "host") && req.headers.count(name) && req.headers[name] != v) return 400;
+      req.headers[name] = v;
     }
     pos = eol + 2;
   }
 
   // Body, by Content-Length only (no chunked uploads).
   auto cl = req.headers.find("content-length");
+  if (cl != req.headers.end() && req.headers.count("transfer-encoding")) return 400;   // both: which one ends the body is the smuggler's choice
   if (cl != req.headers.end()) {
     char *end = nullptr;
     errno = 0;
