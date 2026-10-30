@@ -1579,6 +1579,40 @@ const checks = [
     check(t, first === 'skipText' && text && await k.evaluate(() => document.activeElement?.id === 'input'), `the first Tab is "Skip to the text" (${first}), which goes to the text; the second, "Skip to the note box", goes there`);
   }],
 
+  ['redraws', async (t) => {
+    // What is drawn again, and what is left (REVIEW.md 103): a drag over a paragraph does not draw the notes again at
+    // each step; a note from another device on another document leaves the page's highlights and this document's notes
+    // as they are; one on this document without words draws the notes, not the highlights.
+    const doc = 'c-lessons-project/README.md', p = await page(t);
+    await open(p, doc);
+    await until(p, () => document.querySelectorAll('.pane.active .md p').length > 2);
+    const words = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md p')].map((x) => x.textContent.match(/[A-Za-z]{7,}/g) || []).flat().filter((w, i, all) => all.indexOf(w) === i && all.filter((x) => x === w).length === 1).slice(0, 2));
+    for (const q of words) await api('/api/notes', 'POST', { doc, quote: q, text: 'on ' + q, status: 'open' });
+    await until(p, () => document.querySelectorAll('.pane.active mark[data-note]').length >= 2, null, 10000);
+    await p.waitForTimeout(3500);   // the last of those changes taken up too (at most every 3 s: applyChanges)
+    const tag = () => p.evaluate(() => { for (const m of document.querySelectorAll('.pane.active mark[data-note], #notes .note')) m.__kept = 1; });
+    const kept = () => p.evaluate(() => ({ marks: [...document.querySelectorAll('.pane.active mark[data-note]')].every((m) => m.__kept), notes: [...document.querySelectorAll('#notes .note')].every((n) => n.__kept), count: document.querySelectorAll('#notes .note').length }));
+    await tag();
+    await api('/api/notes', 'POST', { doc: 'attack.md', text: 'from elsewhere', status: 'open' });
+    await p.waitForTimeout(4000);   // changes on disk are taken up at most every 3 s (applyChanges)
+    let k = await kept();
+    check(t, k.marks && k.notes, `a note from another device on another document: this page's highlights and notes left as they were (${JSON.stringify(k)})`);
+    const n0 = k.count;
+    await api('/api/notes', 'POST', { doc, text: 'a note on no words', status: 'open' });
+    await until(p, (n) => document.querySelectorAll('#notes .note').length > n, n0, 10000);
+    k = await kept();
+    check(t, k.marks && !k.notes, `one on this document, on no words: its notes drawn again, its highlights not (${JSON.stringify(k)})`);
+    // A drag over a paragraph: the notes drawn at most twice (the first words, and the end), not at each step.
+    await p.evaluate(() => { window.__drawn = 0; new MutationObserver((l) => { for (const r of l) if (r.removedNodes.length > 3) window.__drawn++; }).observe(document.getElementById('notes'), { childList: true }); });
+    const r = await p.evaluate(() => { const x = [...document.querySelectorAll('.pane.active .md p')].find((e) => e.textContent.length > 80 && e.getBoundingClientRect().top > 60); x.scrollIntoView({ block: 'center' }); const b = x.getBoundingClientRect(); return { x: b.left + 2, y: b.top + 8, w: b.width - 10 }; });
+    await p.mouse.move(r.x, r.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 20; i++) await p.mouse.move(r.x + (r.w * i) / 20, r.y);
+    await p.mouse.up();
+    await p.waitForTimeout(400);
+    const drawn = await p.evaluate(() => window.__drawn), said = await p.evaluate(() => getSelection().toString().length);
+    check(t, said > 20 && drawn <= 2, `a drag over a paragraph (${said} characters selected): the notes drawn ${drawn} times, not at each step`);
+  }],
   ['kept list stays put', async (t) => {
     // "On this device": removing a copy, or a folder of them, draws the list again. The folders opened stay open and
     // the closed stay closed, nothing moves (the order is the one they had once measured, not again by size), the place

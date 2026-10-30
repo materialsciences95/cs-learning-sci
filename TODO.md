@@ -1,5 +1,15 @@
 # Hub — to do
 
+## Less drawn again: selecting, notes from elsewhere, saving a note (30 October 2026; `REVIEW.md` 103)
+
+- [x] Measured what each everyday action draws again (a scratch workspace of 1,546 files and 150 notes; a MutationObserver per part of the page, long tasks, CPU profile, DOM counters): the worst were the notes panel at every step of a drag selecting words, every highlight put into the page again at each redraw of the notes, the reader's own writes coming back and drawn again, and the books' starts redrawing the notes after the start
+- [x] Fixed in `app.js`: `takeSelection` draws the notes only when the first words are selected or a highlight let go; `highlightAll` records what it drew from (`marksSig`, `hlSig`) and `renderNotes` puts the highlights in again only when that changed; `loadNotes({ quiet })` (change events, the minute's poll, after saving) draws nothing when the notes are as shown (`notesShown`: the server's `stamps` and key order aside), and leaves the notes panel when its document's notes are as they were (`panelShown`, with the versions it offers to carry); `noteTextHtml` keeps each note's cleaned markdown (600 at most); `chrome({ notes: false })` from `learnBookFronts`; `renderPrivacy` only with the settings open
+- [x] Before → after on the same state: a drag 836 ms of long tasks → none; a note from elsewhere 386 → 71 ms; saving a note 1,047 → 346 ms; nothing drawn while idle after the start. No growth of DOM nodes, listeners or heap over repeats, before or after
+- [x] Checked: browser check "redraws" (fails on the code before, all three parts); suite 61 of 61; `npm run test:offline`
+- [ ] The file list built whole on each change: about 75 ms with 1,500 files' folders open; update its lines in place (`REVIEW.md` 103, a)
+- [ ] The notes panel built whole when it changes: update the notes that changed in place
+- [ ] Not measured on an iPhone itself (WebKit's own costs), nor with the hub out of reach
+
 ## Removing from "On this device" leaves the list as it was (30 October 2026)
 
 - [x] Each removal drew the list again from nothing (`showGate`): the folders went back to their default (closed, with more than three), were sorted again by their new sizes (so one shrunk moved), and the focus went to the first button, scrolling to the top. Now (`showKept` in `app.js`): what was opened or closed is remembered per folder or tag (`opened`; a folder's default is recorded when first drawn, so fewer folders after a removal opens none of the rest); the order is frozen once measured (`rank`, by size then, appended to for anything new); the scroll is put back; the keyboard goes to the next copy's remove button in that folder, or the next folder's line when the folder went; the folder last removed from is marked (`.lately`, an accent bar)
@@ -653,6 +663,8 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 - [ ] Controls in the reader for network access and for retiring the authority (`CERTIFICATES.md`, "About a switch")
 
 ## The document engine (started 8 October 2026, branch `marginalia-engine`)
+
+- [ ] (30 October 2026, `REVIEW.md` 103 b) Adding one highlight puts them all into the page again (`highlight` from `marginalia-engine/html`, whose `domMap` walks the whole page: about 160 ms at 150 highlights). An "add one mark" (and "remove one") in the engine, on the map it built last, would make saving a note on new words cheap. To be made in the engine's repository first, and written up there (`klyle-11/annotation-engine`, its `TODO.md`), then taken up here.
 
 The engine is installed in `hub/` from its private repository at a release tag (`hub/package.json`), version 0.2.0, and only its npm package (WebAssembly) is used: the C library and the Python wheel are for Linux on x86-64, and the hub also has to run on Windows, macOS and a Raspberry Pi. Until 21 October 2026 its packages and guides were kept here in `marginalia-engine-integration/`.
 

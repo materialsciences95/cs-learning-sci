@@ -2173,7 +2173,7 @@ function renderNet() {
   $('netBrief').textContent = brief;
   $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
   if ($('seekGear')) $('seekGear').title = 'Settings: text, connection, this device, hubs' + (brief ? ' (' + brief + ')' : '');
-  renderPrivacy();
+  if (!$('settings').hidden) renderPrivacy();   // in the settings: drawn when they are opened (setSettingsOpen), not at each change while shut
 }
 
 // The text of a document: one added here and not yet sent, else from the
@@ -4030,7 +4030,7 @@ async function learnBookFronts() {
     learned = true;
     store.set('bookFronts:' + config.root, known);
   }
-  if (learned) { renderTree(); views.forEach((v, i) => renderTabs(i)); chrome(); }
+  if (learned) { renderTree(); views.forEach((v, i) => renderTabs(i)); chrome({ notes: false }); }   // names and starts of books: not the notes
 }
 const bookStarts = () => store.get('bookStarts:' + config.root) || {};   // book -> the page found to be its contents ('' for none)
 function bookStart(pages) {
@@ -8868,7 +8868,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dial.hi
 
 // Everything outside the panes that depends on which document has focus.
 let focused = null;   // the pane and document chrome() last drew for
-function chrome() {
+// `notes: false`: what changed is not the notes' (the books' starts learned after the start): the notes panel is left as
+// it is unless the document in focus is another.
+function chrome({ notes: withNotes = true } = {}) {
   views.forEach((v, i) => v.root.classList.toggle('active', i === state.active));
   lightboxSync();
   paintCoverBtn();
@@ -8886,8 +8888,8 @@ function chrome() {
   // What the note box is on (words selected, a highlight, a moment, the note answered) and the flyout over it are let
   // go when the reader moves to another document or pane, not when this is only drawn again: the books looked
   // through quietly after the start (learnBookFronts), a lock changed elsewhere, a tab of the other pane closed.
-  const now = state.active + '\n' + activeDoc();
-  if (now !== focused) {
+  const now = state.active + '\n' + activeDoc(), moved = now !== focused;
+  if (moved) {
     focused = now;
     if (pageFind && (pageFind.pane !== state.active || pageFind.key !== findKeyOf(activeDoc()))) endFind();   // the find bar is the page's, or the book's
     pendingQuote = '';
@@ -8899,7 +8901,7 @@ function chrome() {
   }
   renderOutline();
   renderContext();
-  renderNotes(false);
+  if (withNotes || moved) renderNotes(false);
   setTabTitle();
   const here = docOf(activeDoc());
   $('mTitle').textContent = here ? (here.front ? config.title : here.title) : config.title;
@@ -8917,13 +8919,17 @@ function takeSelection(raw, pane, node, offset = 0) {
   const text = raw.replace(/\s+/g, ' ').trim();
   if (text.length < 3) return;
   if (pane !== state.active) { state.active = pane; chrome(); }
+  // The notes are drawn again only when what they show changes: their "attach selection" buttons come with the first
+  // words selected, and a highlight that was on is let go. Not at every step of a drag, where selectionchange comes
+  // again and again (it was the whole panel, notes' markdown and all, 30 times over one paragraph).
+  const notesChange = !pendingQuote || !!activeHl;
   pendingQuote = text;
   pendingAt = node && views[pane].surface ? { article: views[pane].surface, node, offset } : null;
   activeHl = null;
   // The heading the selection sits under (not merely the one scrolled to).
   pendingHead = node ? views[pane].heads.filter((h) => h.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).pop() || null : null;
   renderContext();
-  renderNotes(false);
+  if (notesChange) renderNotes(false);
 }
 document.addEventListener('selectionchange', () => {
   const sel = window.getSelection();
@@ -9105,10 +9111,26 @@ function replyToNote(id) {
   markActive();
   input.focus();
 }
-async function loadNotes() {
+// `quiet`: fetched because something may have changed (a change on disk, which this reader's own writes come back as; the
+// minute's poll; a note just saved, already drawn by noteOp): drawn again only if the notes are not what is shown. What
+// is compared leaves out the server's stamps (when each part was changed) and the order of a note's keys, which the
+// server writes in its own order: a note just sent comes back so, and is the same note.
+const notesShown = (list) => JSON.stringify(list.map((n) => Object.keys(n).filter((k) => k !== 'stamps').sort().map((k) => [k, n[k]])));
+// What the notes panel shows of them: the notes of the document it is for, and those of its other versions it offers to
+// carry here (carryLines). A change elsewhere leaves the panel as it is; the counts in the list and the front page's
+// latest are drawn again.
+const panelShown = () => { const d = notesDoc(), offers = d ? carryOffers(d).map((o) => o.path) : []; return JSON.stringify(offers) + notesShown(notes.filter((n) => n.doc === d || offers.includes(n.doc))); };
+async function loadNotes({ quiet = false } = {}) {
   // While changes are still waiting to be sent, this device's copy is the newer one.
   if (!outbox.some((op) => op.kind !== 'file')) {
-    try { notes = await api('/api/notes'); seeStamps(notes); saveLocal(); }
+    try {
+      const got = await api('/api/notes'), shown = quiet && notesShown(notes), panel = quiet && panelShown();
+      notes = got;
+      seeStamps(notes);
+      saveLocal();
+      if (quiet && notesShown(got) === shown) return;
+      if (quiet && panelShown() === panel) { renderLatest(); renderTree(); return; }
+    }
     catch (e) { notes = store.get('notes:' + config.root) || notes; if (e.refused) { net.said = 'Notes shown are this device\'s copy: ' + e.message + '.'; renderNet(); } }
   }
   renderNotes();
@@ -9137,7 +9159,8 @@ $('composer').onsubmit = async (e) => {
   else await createNote(text);
   letGo(was);
   renderContext();
-  await loadNotes();
+  renderNotes();   // the words let go: no "attach selection" left on the notes (the page's highlights as noteOp left them)
+  await loadNotes({ quiet: true });   // the server's copy, drawn only if it differs
   if (!state.notesOpen) setNotesOpen(true);
   notesEl.lastElementChild?.scrollIntoView({ block: 'nearest' });
 };
@@ -10645,9 +10668,21 @@ function noteLists(text) {
     return '    '.repeat(depth) + line.slice(m[1].length);
   }).join('\n');
 }
+// What a note's text turns into (markdown, then DOMPurify) is kept per text: the notes are drawn again often, each note's
+// text rarely changes, and the two are most of the cost of drawing a note. At most NOTE_HTML_MAX texts, the oldest let go.
+const noteHtml = new Map(), NOTE_HTML_MAX = 600;
+function noteTextHtml(text) {
+  let html = noteHtml.get(text);
+  if (html == null) {
+    html = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+    if (noteHtml.size >= NOTE_HTML_MAX) noteHtml.delete(noteHtml.keys().next().value);
+  } else noteHtml.delete(text);
+  noteHtml.set(text, html);
+  return html;
+}
 function noteText(text, opts = {}) {
   const box = el('div', 'text'), made = document.createElement('template');
-  made.innerHTML = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+  made.innerHTML = noteTextHtml(text);
   // Pictures are put in place while still in the template, where nothing is fetched.
   for (const img of made.content.querySelectorAll('img')) img.replaceWith(notePicture(img.getAttribute('src') || '', img.getAttribute('alt') || '', opts));
   for (const h of made.content.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
@@ -11545,7 +11580,7 @@ function renderNotes(rehighlight = true) {
     }
   }
   notesEl.append(renderTypes());
-  if (rehighlight) views.forEach((v, i) => (v.surface ? highlightAll(v.surface, state.panes[i].active) : v.pdfMarks?.place()));
+  if (rehighlight) views.forEach((v, i) => (v.surface ? (hlSig.get(v.surface) === marksSig(state.panes[i].active) ? markActive() : highlightAll(v.surface, state.panes[i].active)) : v.pdfMarks?.place()));
   paintRails();
   renderLatest();
 }
@@ -11748,7 +11783,13 @@ function headingIn(article, slug) {
 }
 // Where a note's words are in a page's map (domMap): { start, length }, or null if they are not there.
 const placeIn = (map, n, article) => locate(map, { quote: n.quote, anchor: n.anchor, after: headingIn(article, n.heading) });
+// What the highlights on a page are drawn from (where, their colour, whether written on or answered, for the margin's
+// counts): when it is as it was when they were last drawn there, a redraw of the notes leaves the page alone. Putting
+// them in again walks the whole page (the engine's domMap): about 110 ms for 150 highlights, each time a note changed.
+const hlSig = new WeakMap();   // a page's article -> marksSig when its highlights were drawn
+const marksSig = (path) => JSON.stringify(notes.filter((n) => n.doc === path && (n.quote || n.replyTo)).map((n) => [n.id, n.quote, n.anchor, n.mg?.anchor, n.type && typeOf(n.type).color, n.heading, !!n.text, n.replyTo]));
 function highlightAll(article, path) {
+  hlSig.set(article, marksSig(path));
   clear(article);   // first, so a book's page is measured as it is without marks (bookSpot)
   const mine = notes.filter((n) => n.doc === path && n.quote);
   // On a page of a book the engine's word on where a highlight is comes first, where it has one (see placeBookMarks):
@@ -11820,7 +11861,7 @@ function listen() {
   events?.close();
   if (hub.url) {
     clearInterval(asking);
-    asking = setInterval(() => { if (net.online && !document.hidden && !gateOpen()) { loadDocs(); loadNotes(); } }, 60000);
+    asking = setInterval(() => { if (net.online && !document.hidden && !gateOpen()) { loadDocs(); loadNotes({ quiet: true }); } }, 60000);
     return;
   }
   events = new EventSource('/api/events');
@@ -11851,7 +11892,7 @@ async function applyChanges() {
   changesApplied = Date.now();
   const files = [...changedFiles];
   changedFiles.clear();
-  if (files.some((f) => f.endsWith('notes.json'))) loadNotes();
+  if (files.some((f) => f.endsWith('notes.json'))) loadNotes({ quiet: true });
   const others = files.filter((f) => !f.endsWith('notes.json'));
   if (!others.length) return;
   // The settings but the tags and the collections, which are redrawn by their own (groupsChanged, collectionsChanged).
