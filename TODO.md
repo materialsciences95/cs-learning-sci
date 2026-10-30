@@ -1,6 +1,6 @@
 # Hub — to do
 
-## "Storage on this device is full" with the phone nowhere near full (30 October 2026; `REVIEW.md`, 104)
+## "Storage on this device is full" with the phone nowhere near full (30 October 2026; `REVIEW.md`, 105)
 
 Asked from the phone: "Is there some storage cap on the app? It so easily says Storage on this device is full even if it isn't."
 
@@ -10,6 +10,15 @@ Asked from the phone: "Is there some storage cap on the app? It so easily says S
 - [x] `persist()`: asked once a copy is kept, or at the start when installed (unchanged, `askDurable`); "On this device" says whether it was granted
 - [x] Checked: `npm run test:offline` (headless Chromium, server built against mbedTLS 3.6.2) all passed, with three new checks: the small store full and the larger with room (nothing said full; a layout value and the notes read back after a reload), the small store refusing with `SecurityError` (not called full, said as not saved), both stores out of room (still "Storage on this device is full"). On the code before, the first two fail (the first also lost the layout value on reload). The whole browser suite: 58 of 58, after "full storage, in the search" was changed: it filled localStorage alone and expected "full" (the very false alarm), so it now also makes IndexedDB refuse the values spilled to it, and the brief is said as before
 - [ ] Not checked: a real iPhone (Safari's localStorage is about 5 MB a site there too; the larger store is up to about 60% of the disk since iOS 17, `REVIEW.md` 83), Android, Firefox, Windows (no server change)
+## The tab bar's "open on right" and "to other side" (30 October 2026; `REVIEW.md` 104)
+
+- [x] Found why both did nothing: `openDoc` goes to a tab already showing the document before it looks at `side`, and the button's document is always the one on its own pane
+- [x] `moveAcross` (`app.js`): the tab moves to the other pane (made on the right if needed), after the tabs there; the last tab of a pane swaps the two sides; the only tab of the only pane leaves the front page behind. The arrow on a line for what is being read does the same
+- [x] On a phone (one pane): "Open beside" and "Open its page beside" in the ⋯ menu and "beside" in the versions strip no longer offered; the tab bar's button was already hidden there by CSS
+- [x] Browser check "to the other side" (`hub/test/browser.mjs`): open on right, back to the other side, a second tab going across alone, and the phone's menu
+- [x] Checked on Linux (headless Chromium 153): the whole browser suite (62 checks) passes, and `npm run test:offline` (the server's process stopped) passes, as Chromium and as an iPhone by its user agent. No server code changed, so `make test` was not run again
+- [ ] Not tried on Windows, or on a real iPhone or iPad (Safari)
+
 ## A guide to re-renders, React-centred (30 October 2026; `sample/docs/10-react-rendering/`)
 
 - [x] `01-rerenders-and-the-layers-under-them.md` and its `.pdf` (22 pages, A4): what a render is at each layer (React, JavaScript, V8, the browser engine, the OS); why components render; the usual causes; prevention in order of preference (structure, then memoisation and the React Compiler); measuring and testing (Profiler, DevTools, `PerformanceObserver`, render counts in unit tests, Playwright with the DevTools Protocol); memory from fibers down to decoded images; correctness, stability, security, persistence, TypeScript and event-loop quirks; this hub's fixes (`REVIEW.md` 103) as the case study; checklists; five exercises with answers

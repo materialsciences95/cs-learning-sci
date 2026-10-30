@@ -4511,6 +4511,12 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   if (!docOf(path)) return;
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
+  // Asked for the other side while it is open on this one (the tab bar's "open on right" / "to other side", or the
+  // arrow on a line for what is being read): it is moved across, not only gone to where it already is.
+  if (side && !back) {
+    const at = state.panes[pane]?.tabs.findIndex((t) => t === path || (isBookPage(path) && inBook(bookOf(path), t))) ?? -1;
+    if (at >= 0) return moveAcross(pane, at, path, hash);
+  }
   // A document is open in one tab at most. What is open already is gone to, however it is asked for (a press, the +
   // for a tab of its own, "side"), and never opened again in place of another tab: in whichever pane has it (on a
   // computer; a phone shows one pane). A book is one document: a page of a book that has a tab is turned to in that tab.
@@ -4555,6 +4561,38 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   if (rebuilt && hash) goTo(pane, hash);
   if (keep && phone.matches) views[pane].tabsEl.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });   // the tab just added, where it can be seen
   chrome();
+}
+
+// A tab taken from its pane to the other one (made, on the right, if there is only one), after the tabs there. The
+// last tab of a pane changes places with what is on the other side; the only tab of the only pane leaves the front
+// page (or what was opened before it) on the left. Where it was being read goes with it (placesOf, by its path).
+async function moveAcross(from, at, path, hash) {
+  const src = state.panes[from], old = src.tabs[at];
+  remember(from);
+  leave(from);
+  if (src.tabs.length === 1 && state.panes.length > 1) {
+    state.panes.reverse();
+    [trail[0], trail[1]] = [trail[1] || [], trail[0] || []];
+    scrollMem.clear();
+    const to = state.panes[1 - from];
+    to.tabs[0] = to.active = path;
+    state.active = 1 - from;
+    await buildPanes();
+    if (hash) goTo(state.active, hash);
+    chrome();
+    return;
+  }
+  src.tabs.splice(at, 1);
+  if (!src.tabs.length) {
+    const fill = [config.front, ...(state.recent || [])].find((x) => x && x !== path && x !== old && docOf(x) && !isBookPage(x) && !state.panes.some((q) => q.tabs.includes(x)));
+    if (!fill) { src.tabs.splice(at, 0, old); return; }
+    src.tabs.push(fill);
+  }
+  scrollMem.delete(from + ':' + old);
+  if (src.active === old) src.active = src.tabs[Math.min(at, src.tabs.length - 1)];
+  const split = state.panes.length > 1;
+  await openDoc(path, { pane: from, side: true, keep: true, hash });
+  if (split) { renderTabs(from); await showDoc(from); chrome(); }   // made on the right, both were drawn anew (buildPanes)
 }
 
 async function closeTab(pane, path) {
@@ -4742,8 +4780,8 @@ function renderTabs(pane) {
     bar.append(tab);
   }
   if (p.active) {
-    const split = el('button', '', state.panes.length > 1 ? 'to other side' : 'open on right');
-    split.title = 'Open this document in the other pane';
+    const split = el('button', 'split', state.panes.length > 1 ? 'to other side' : 'open on right');
+    split.title = state.panes.length > 1 ? 'Move this document to the other pane' : 'Move this document to a pane on the right';
     split.onclick = () => openDoc(p.active, { pane, side: true });
     bar.append(split);
   }
@@ -7906,7 +7944,7 @@ function itemActions(it) {
   if (it.kind === 'file' || it.kind === 'book') {
     const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
     newTab('Open in a new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);   // a book is one tab, whatever its page
-    put('Open beside', () => openDoc(open, { side: true }));
+    if (!phone.matches) put('Open beside', () => openDoc(open, { side: true }));   // a phone shows one pane: there it would only open it
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
       if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
@@ -7946,7 +7984,7 @@ function itemActions(it) {
     const g = groups.find((x) => x.tag === it.tag);
     put('Open its page', () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); });
     newTab('Open its page in a new tab', tagPath(it.tag));
-    put('Open its page beside', () => openDoc(tagPath(it.tag), { side: true }));
+    if (!phone.matches) put('Open its page beside', () => openDoc(tagPath(it.tag), { side: true }));
     const keep = tagKeepAct(it.tag);
     if (keep) out.push(keep);
     put('Find what carries it', () => findTagged(it.tag));
@@ -8092,6 +8130,7 @@ function versionsStrip(set, pane) {
     const open = el('button', 'qlink', 'open'), beside = el('button', 'qlink', 'beside'), keep = el('button', 'qlink', 'keep this one'), apart = el('button', 'qlink', 'not the same');
     open.onclick = () => openDoc(to, { pane });
     beside.onclick = () => openDoc(to, { side: true });
+    beside.hidden = phone.matches;   // a phone shows one pane
     keep.title = 'Put the other versions away on this device; they stay on the hub, and “put away…” in the settings brings them back';
     keep.onclick = () => putAside(members.filter((x) => x !== d).map((x) => x.book || x.path));
     apart.title = 'Not a version of the others: taken out of this set, for every device';
