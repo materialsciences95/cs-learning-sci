@@ -1,5 +1,14 @@
 # Hub — to do
 
+## The tab bar's "open on right" and "to other side" (30 October 2026; `REVIEW.md` 104)
+
+- [x] Found why both did nothing: `openDoc` goes to a tab already showing the document before it looks at `side`, and the button's document is always the one on its own pane
+- [x] `moveAcross` (`app.js`): the tab moves to the other pane (made on the right if needed), after the tabs there; the last tab of a pane swaps the two sides; the only tab of the only pane leaves the front page behind. The arrow on a line for what is being read does the same
+- [x] On a phone (one pane): "Open beside" and "Open its page beside" in the ⋯ menu and "beside" in the versions strip no longer offered; the tab bar's button was already hidden there by CSS
+- [x] Browser check "to the other side" (`hub/test/browser.mjs`): open on right, back to the other side, a second tab going across alone, and the phone's menu
+- [x] Checked on Linux (headless Chromium 153): the whole browser suite (62 checks) passes, and `npm run test:offline` (the server's process stopped) passes, as Chromium and as an iPhone by its user agent. No server code changed, so `make test` was not run again
+- [ ] Not tried on Windows, or on a real iPhone or iPad (Safari)
+
 ## A guide to re-renders, React-centred (30 October 2026; `sample/docs/10-react-rendering/`)
 
 - [x] `01-rerenders-and-the-layers-under-them.md` and its `.pdf` (22 pages, A4): what a render is at each layer (React, JavaScript, V8, the browser engine, the OS); why components render; the usual causes; prevention in order of preference (structure, then memoisation and the React Compiler); measuring and testing (Profiler, DevTools, `PerformanceObserver`, render counts in unit tests, Playwright with the DevTools Protocol); memory from fibers down to decoded images; correctness, stability, security, persistence, TypeScript and event-loop quirks; this hub's fixes (`REVIEW.md` 103) as the case study; checklists; five exercises with answers

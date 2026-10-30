@@ -373,6 +373,45 @@ const checks = [
     check(t, panels.length >= 5 && panels.every((x) => x.endsWith('in front')), `on a phone, each panel the search's settings open comes in front of it (${panels.join('; ')})`);
   }],
 
+  ['to the other side', async (t) => {
+    // The tab bar's "open on right" moves what is being read into a pane on the right (the front page left on the left);
+    // "to other side" then moves it back, the two sides changing places when it was the only tab of its pane. Before
+    // 30 October 2026 both only went to where it already was: nothing happened.
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('#panes .pane .tab.active'));
+    const sides = () => p.evaluate(() => [...document.querySelectorAll('.pane')].map((e) => ({ tabs: [...e.querySelectorAll('.tab[title]')].map((b) => b.title), active: e.querySelector('.tab.active')?.title || null })));
+    const split = (i, label) => p.evaluate(([i, label]) => { const b = [...document.querySelectorAll('.pane')][i].querySelector('.tabs > button.split'); return b && b.textContent === label && (b.click(), true); }, [i, label]);
+    const was = await sides();
+    check(t, await split(0, 'open on right'), `one pane: its tab bar says "open on right" (${JSON.stringify(was)})`);
+    await until(p, () => document.querySelectorAll('.pane').length === 2 && document.querySelectorAll('.pane')[1].querySelector('.tab.active article, .tab.active'));
+    let s = await sides();
+    check(t, s.length === 2 && s[1].active === 'c-lessons-project/README.md' && !s[0].tabs.includes('c-lessons-project/README.md') && s[0].active, `"open on right" moves it to a pane on the right, something left on the left (${JSON.stringify(s)})`);
+    check(t, await split(1, 'to other side'), 'two panes: the tab bar says "to other side"');
+    await until(p, () => document.querySelectorAll('.pane')[0]?.querySelector('.tab.active')?.title === 'c-lessons-project/README.md');
+    s = await sides();
+    check(t, s.length === 2 && s[0].active === 'c-lessons-project/README.md' && !s[1].tabs.includes('c-lessons-project/README.md'), `"to other side" moves it back to the left, the sides changing places (${JSON.stringify(s)})`);
+    // With more than one tab on its side, only that tab goes across, after the tabs there.
+    await p.click('#tree .file[data-path="c-lessons-project/dyn_array.c"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open in a new tab').click());
+    await until(p, () => document.querySelectorAll('.pane')[0].querySelector('.tab.active')?.title === 'c-lessons-project/dyn_array.c');
+    const before = await sides();
+    check(t, await split(0, 'to other side'), `  with two tabs on the left (${JSON.stringify(before)})`);
+    await until(p, () => document.querySelectorAll('.pane')[1]?.querySelector('.tab.active')?.title === 'c-lessons-project/dyn_array.c');
+    s = await sides();
+    check(t, s[0].tabs.join() === 'c-lessons-project/README.md' && s[0].active === 'c-lessons-project/README.md' && s[1].tabs.join() === [...before[1].tabs, 'c-lessons-project/dyn_array.c'].join(), `only that tab goes across, after the tabs there, the other staying (${JSON.stringify(s)})`);
+    // A phone shows one pane: nothing there offers to open beside, which would only open it.
+    const m = await page(t, PHONE);
+    await open(m, 'c-lessons-project/README.md');
+    await until(m, () => document.querySelector('.pane.active .tab.active'));
+    check(t, await m.evaluate(() => !document.querySelector('.tabs > button.split')?.getClientRects().length), 'on a phone the tab bar has no "open on right"');
+    await m.evaluate(() => { const e = document.querySelector('#tree .file[data-path="c-lessons-project/dyn_array.c"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 10 })); });
+    await until(m, () => !document.getElementById('itemMenu').hidden);
+    const menu = await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, menu.includes('Open in a new tab') && !menu.some((l) => /beside/.test(l)), `  and a file's menu offers a new tab, not "Open beside" (${menu.join(' · ')})`);
+  }],
+
   ['notes', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
