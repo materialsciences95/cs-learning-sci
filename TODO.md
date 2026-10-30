@@ -67,7 +67,7 @@ What the user chose from the evaluation below: the five theme suggestions (made 
 - [ ] 94, 95, 96: the front page's title first; the note box folded where nothing can be annotated; the settings a screen of their own on a phone; one search button on a phone; the contents button and the held folder line off what they cover
 - [ ] 98: gzip copies of the page's files; highlight.js only when there is code
 - [ ] 99: a limit per note's text
-- [ ] 101: the "keep a tag" check waits on the menu, not on time
+- [x] 101: "keep a tag": a long press's click caught on the same item drawn again (`dae5b90` ported, 30 October 2026)
 - [ ] Not covered by this pass: a real iPhone and VoiceOver, Windows and macOS, a real trackpad, another hub, a locked folder, 20,000 files in the browser
 
 ## Uploaded HTML pages that are apps: Chordbook songs drawn, named by their files, offline too (25 October 2026; `REVIEW.md`, 102: 87 on the branch it came from, renumbered when brought here)
