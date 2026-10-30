@@ -189,6 +189,35 @@ async function outOfRoom() {
     await c.close();
   }
 
+  // The small store (localStorage, about 5 MB for the whole site) full while the device has room: nothing is lost, the
+  // larger store takes it, and the device is not said to be full. A refusal not for room is not called "full" either;
+  // and with both stores out of room, it still is.
+  const smallFull = () => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/^(theme|font|view|hlType|annotator)/.test(k)) return set.call(this, k, v); throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); }; };
+  const largeFull = () => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, ...rest) { if (typeof v?.key === 'string' && v.key.startsWith('plain|')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.call(this, v, ...rest); }; };
+  for (const [how, init, expect] of [
+    ['the small store is full and the larger has room', `(${smallFull})()`, 'kept'],
+    ['the small store refuses for another reason (SecurityError)', `Storage.prototype.setItem = function () { throw new DOMException('The operation is insecure.', 'SecurityError'); }`, 'other'],
+    ['both stores are out of room', `(${smallFull})(); (${largeFull})()`, 'full'],
+  ]) {
+    const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+    await c.addInitScript(init);
+    const q = await c.newPage();
+    q.on('pageerror', (e) => errors.push(e.message));
+    await q.goto(base + '/');
+    await q.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    const write = () => q.evaluate(async () => { const { store, local } = await import('/local.js'); store.set('layout:probe', { n: 1 }); store.set('notes:probe', [{ id: 'x' }]); await local.whenSaved(); await new Promise((r) => setTimeout(r, 50)); });
+    await write();
+    const brief = await q.evaluate(() => document.getElementById('netBrief').textContent);
+    if (expect === 'kept') {
+      await q.reload();
+      await q.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+      const back = await q.evaluate(async () => { const { store } = await import('/local.js'); return JSON.stringify([store.get('layout:probe'), store.get('notes:probe')]); });
+      check(!/full|could not be saved/i.test(brief) && back === '[{"n":1},[{"id":"x"}]]', `when ${how}: nothing is said to be full, and the values are read back after a reload (${JSON.stringify({ brief, back })})`);
+    } else if (expect === 'other') check(!/full/i.test(brief) && /could not be saved/.test(brief), `when ${how}: it is not called full, and is said (${JSON.stringify(brief)})`);
+    else check(/Storage on this device is full/.test(brief), `when ${how}: the device is said to be full (${JSON.stringify(brief)})`);
+    await c.close();
+  }
+
   await stopHub();
 }
 try {

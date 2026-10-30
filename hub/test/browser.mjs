@@ -872,7 +872,7 @@ const checks = [
   ['full storage', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
-    await p.evaluate(() => { const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
+    await p.evaluate(() => { window.__roomGone = true; const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
     await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
     const text = 'Written with the small store full ' + Date.now();
     await selectWords(p, 2);
@@ -889,9 +889,12 @@ const checks = [
   ['full storage, in the search', async (t) => {
     const p = await page(t);
     await p.addInitScript(() => { try { if (!localStorage.getItem('view')) localStorage.setItem('view', JSON.stringify({ nav: 'search' })); } catch {} });
+    // Both stores out of room: the small one filled below, the larger one refusing the values that would go to it
+    // instead (with only the small one full, nothing is lost, and nothing is said: REVIEW.md 86).
+    await p.addInitScript(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, ...rest) { if (window.__roomGone && typeof v?.key === 'string' && v.key.startsWith('plain|')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.call(this, v, ...rest); }; });
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.body.classList.contains('seek'));
-    await p.evaluate(() => { const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
+    await p.evaluate(() => { window.__roomGone = true; const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
     await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
     await selectWords(p, 6);
     await write(p, 'Written in the search with the store full ' + Date.now());

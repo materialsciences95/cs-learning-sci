@@ -2110,10 +2110,11 @@ function renderNet() {
     box.append(full);
   }
   if (local.full) box.append(el('div', 'say', 'This browser\'s storage for the reader is full. Notes waiting to be sent, and the layout, may not survive closing it: connect to the server so they can be sent, or remove some kept copies.'));
+  else if (local.unsaved) box.append(el('div', 'say', `Something the reader keeps on this device could not be saved, though not for want of room: ${local.unsaved.message || explain(local.unsaved)}${local.unsaved.name ? ' (' + local.unsaved.name + ')' : ''}. Notes waiting to be sent may not survive closing it: connect to the server so they can be sent.`));
   // With the settings folded away, anything that needs attention still shows, in one line. Being out of reach of the
   // server is not among them: the reader is used without it as much as with it, and a line saying so hung over the
   // page (with search to get around) in the way. The dot in the top bar says it (yellow), and the settings say more.
-  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : '');
+  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : local.unsaved ? 'Something could not be saved on this device' : '');
   $('netBrief').hidden = !brief;
   $('netBrief').textContent = brief;
   $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
@@ -2253,6 +2254,16 @@ function noteRefusal(err, path) {
   setTimeout(() => { net.said = ''; renderNet(); }, 12000);
   return false;
 }
+// The service worker's store did not take a file: it does not say why (sw.js hands the file over all the same). It is
+// said to be for want of room only when the browser reports little left (under 1% of what it allows, or 5 MB);
+// otherwise as a failure of its own, so a phone with room to spare is never told it is full.
+async function notKept(what) {
+  let e = null;
+  try { e = await navigator.storage?.estimate?.(); } catch {}
+  const quota = e?.quota || 0, room = quota ? quota - (e.usage || 0) : null;
+  if (room != null && room < Math.max(5 << 20, quota / 100)) return new DOMException(what, 'QuotaExceededError');
+  return new DOMException(what + (room != null ? `, though the browser reports ${mb(room)} free for the reader: keep it again` : ': keep it again'), 'UnknownError');
+}
 // What draws a PDF (PDF.js and the document engine, as the engine's manifest lists its files, all but its OCR), kept by
 // the service worker so that a PDF kept here opens with the server off. The service worker keeps each of these the
 // first time it is fetched; they are fetched here, through it, when a PDF is kept, so it no longer depends on a PDF
@@ -2282,7 +2293,7 @@ const keepViewer = () => (viewerKept ||= (async () => {
     if (!r.ok) return Object.assign(new Error(`what draws a PDF could not be had from the server (${p}: ${r.status})`), { status: r.status });
     await r.arrayBuffer();
     // The worker keeps a file before handing it over, and hands it over all the same when the browser refuses to keep it.
-    if (!(await cache.match(p))) return new DOMException(`what draws a PDF could not be kept on this device (${p})`, 'QuotaExceededError');
+    if (!(await cache.match(p))) return await notKept(`what draws a PDF could not be kept on this device (${p})`);
   }
   return true;
 })().then((ok) => { if (ok !== true) viewerKept = null; return ok; }, (e) => { viewerKept = null; return e; }));
@@ -7023,7 +7034,7 @@ async function keepCards(path) {
     if (!r.ok) return Object.assign(new Error(`its gallery could not be had from the server (${r.status})`), { status: r.status });
     await r.text();
   } catch { return unreachable({}); }
-  return (await cardsKept(path)) ? true : new DOMException('its gallery could not be kept on this device', 'QuotaExceededError');
+  return (await cardsKept(path)) ? true : await notKept('its gallery could not be kept on this device');
 }
 const cardsKept = async (path) => { try { return !!(await (await caches.open(SHELL_CACHE)).match(cardsPath(path))); } catch { return false; } };
 const dropCards = async (path) => { try { await (await caches.open(SHELL_CACHE)).delete(cardsPath(path)); } catch { /* nothing kept */ } };
@@ -11737,6 +11748,9 @@ $('moved').onclick = () => { location.href = '/'; };
   // Private copies first: if they are encrypted, ask for the passphrase.
   if (local.start() === 'locked') await askUnlock();
   else await local.load();
+  // A value that could not be kept, or is kept after all (the larger store took it): said, or unsaid, at once.
+  let netDue = false;
+  local.onUnsaved(() => { if (!netDue) { netDue = true; queueMicrotask(() => { netDue = false; try { renderNet(); } catch {} }); } });
   // Which hub to look at: this one, or the other one this device was pointed at last.
   hubs = store.get('hub:list') || [];
   hub = hubs.find((h) => h.url === store.get('hub:at')) || HOME;
