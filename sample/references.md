@@ -22,3 +22,17 @@ Everything cited while working through this folder: books, sites, videos, course
 - [Wikipedia: DNS rebinding](https://en.wikipedia.org/wiki/DNS_rebinding) — cited in docs/09-network-security/03
 
 All ten opened on 3 October 2026.
+
+## docs/10-react-rendering (30 October 2026)
+
+Cited by name in `docs/10-react-rendering/01-rerenders-and-the-layers-under-them.md`. **Not opened:** the session that wrote it could not reach these sites (react.dev, v8.dev, web.dev, developer.chrome.com, developer.mozilla.org, owasp.org, tanstack.com were outside its allowed network), so no addresses are written here from memory. Add each link once it has been opened and checked.
+
+- react.dev: "Render and Commit"; "Preserving and Resetting State"; "You Might Not Need an Effect"; reference pages for `memo`, `useMemo`, `useCallback`, `useSyncExternalStore`, `useTransition`, `useDeferredValue`, `<Profiler>`, `<StrictMode>`; "React Compiler" and the blog post announcing React Compiler 1.0
+- legacy.reactjs.org: "Reconciliation"; Andrew Clark, "React Fiber Architecture" (GitHub)
+- v8.dev blog: "Trash talk: the Orinoco garbage collector"; "Pointer compression in V8"; "Fast properties in V8"; "Elements kinds in V8"; "High-performance garbage collection for C++"
+- web.dev: "Interaction to Next Paint (INP)"
+- Chrome for Developers: "Fix memory problems"; Chrome DevTools Protocol, `Memory` domain
+- MDN: `MutationObserver`; `PerformanceLongTaskTiming`; `WeakRef`; "Storage quotas and eviction criteria"
+- OWASP Cheat Sheet Series: "Cross Site Scripting Prevention"
+- TanStack Query docs: "Render Optimizations"
+- Meteor blog: "An interesting kind of JavaScript memory leak"

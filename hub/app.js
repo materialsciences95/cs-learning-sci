@@ -522,6 +522,24 @@ function paintBare() {
   if (on) paintBareWhere();
 }
 $('bare').onclick = () => setBare(!bareOn());
+// The skip buttons, first in the order Tab goes in: to what the pane in use shows (a document's text, a book's or a page's
+// frame, a viewer), or to the note box. A part that cannot take focus is given it for the moment (tabindex -1).
+$('skipText').onclick = () => {
+  const v = views[state.active], to = v?.scroller || v?.frame || v?.body;
+  if (!to) return;
+  if (!to.matches('iframe, [tabindex]')) to.tabIndex = -1;
+  to.focus({ preventScroll: true });
+};
+$('skipNote').onclick = () => input.focus();
+// With nothing focused and nothing pressed yet, Tab starts at them: the browser's own starting point can be left in the file
+// list by its first drawing (it was 52 presses from there to the note box). After a press, Tab goes on from it, as usual.
+let pressedYet = false;
+document.addEventListener('pointerdown', () => { pressedYet = true; }, { once: true, capture: true });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.shiftKey || pressedYet || document.activeElement !== document.body) return;
+  e.preventDefault();
+  $('skipText').focus();
+});
 matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').addEventListener('change', () => paintBare());
 const bareEdge = el('button');
 bareEdge.id = 'bareEdge';
@@ -1617,6 +1635,13 @@ const showSpace = () => showKept('size');
 async function showKept(order = 'folder') {
   const items = new Map();   // root + '|' + book or path -> { id, root, url, from, here, label, unit, folder, keys, size, book }
   let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder', checking = false, checked = false;
+  // What a removal leaves as it was: each folder or tag left open or closed by the user (`opened`), the order the lines had
+  // once measured (`rank`: largest first then, not again after each removal, so nothing moves under the pointer), the
+  // place scrolled to, and the keyboard's place (`after`: the next copy's remove button in that folder, else its line).
+  // The folder last removed from is marked (`lately`), so it is easy to find again.
+  const opened = new Map(), rank = new Map();
+  let after = null, lately = '';
+  const ranked = (keys) => { if (!measuring) for (const k of keys) if (!rank.has(k)) rank.set(k, rank.size); return (a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity); };
   // Each copy of this workspace's read back whole, a piece at a time (so a large one is never held whole): one the
   // browser cannot read is marked with its reason. Another workspace's are not opened from here, so not checked.
   const checkCopies = async () => {
@@ -1628,6 +1653,7 @@ async function showKept(order = 'folder') {
       for (const key of it.keys) { const why = await unreadable(key); if (why) { it.bad = why; break; } }
       // A file of links opens as its gallery, kept beside it (keepCards).
       if (!it.bad && !hub.url && docOf(it.unit)?.links && !(await cardsKept(it.unit))) it.bad = 'its gallery is not on this device, so it shows nothing without the hub';
+      if (!it.bad && !hub.url && ownPolicy.get(it.unit)?.app && !(await pageKept(it.unit))) it.bad = 'what lets this page run is not on this device, so it shows nothing without the hub';
     }
     checking = false;
     checked = true;
@@ -1639,6 +1665,11 @@ async function showKept(order = 'folder') {
     e.preventDefault();
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = ask; b.classList.add('sure'); return; }
     b.disabled = true;
+    // Where the keyboard goes once it is gone: the copy after it in its folder (or the one before), else the folder's line,
+    // else (the folder gone) the next folder's. Largest first, the copies are in no folder: the one after it in the list.
+    const det = b.closest('details.keptFolder'), box = det || b.closest('.card'), rows = box ? [...box.querySelectorAll(':scope > .dev')] : [];
+    lately = det?.dataset.key || '';
+    after = { key: lately, at: rows.indexOf(b.closest('.dev')), next: det?.nextElementSibling?.dataset?.key || '' };
     await act();
   }; };
   // As dropCopy does, for every key of what is removed at once; the lists are drawn again once.
@@ -1652,6 +1683,7 @@ async function showKept(order = 'folder') {
         const path = key.slice(key.indexOf('|') + 1);
         kept.delete(path);
         if (docOf(path)?.links && !hub.url) await dropCards(path);
+        if (isHtml(path) && !hub.url) await dropPage(path);
         if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
       }
       items.delete(it.id);
@@ -1716,7 +1748,8 @@ async function showKept(order = 'folder') {
     const groups = new Map();
     for (const it of items.values()) { if (!groups.has(it.from)) groups.set(it.from, []); groups.get(it.from).push(it); }
     const sum = (list) => list.reduce((n, it) => n + it.size, 0);
-    for (const [from, list] of [...groups].sort((x, y) => (y[1][0].here ? 1 : 0) - (x[1][0].here ? 1 : 0) || sum(y[1]) - sum(x[1]))) {
+    const fromSorted = [...groups].sort((x, y) => (y[1][0].here ? 1 : 0) - (x[1][0].here ? 1 : 0) || sum(y[1]) - sum(x[1])), fromOrder = ranked(fromSorted.map(([f]) => 'from|' + f));
+    for (const [from, list] of fromSorted.sort((x, y) => fromOrder('from|' + x[0], 'from|' + y[0]))) {
       const h = el('h5', '', `${from} · ${size(sum(list))} `), all = el('button', 'link', 'remove all');
       all.title = 'Remove every copy kept from here. They stay on the server.';
       twice(all, 'remove all from this device?', () => drop(list));
@@ -1735,18 +1768,37 @@ async function showKept(order = 'folder') {
         if (!tags.length) put('', it);
         for (const t of tags) put('#' + t, it);
       }
-      for (const [name, inside] of [...sets].sort((x, y) => (byTag ? (x[0] ? 0 : 1) - (y[0] ? 0 : 1) : 0) || sum(y[1]) - sum(x[1]))) {
-        const det = el('details', 'keptFolder'), s = el('summary'), out = el('button', '', byTag ? 'remove these' : 'remove folder');
+      const keyOf = (name) => `${from}|${byTag ? 'tag' : 'folder'}|${name}`;
+      const setSorted = [...sets].sort((x, y) => (byTag ? (x[0] ? 0 : 1) - (y[0] ? 0 : 1) : 0) || sum(y[1]) - sum(x[1])), setOrder = ranked(setSorted.map(([n]) => keyOf(n)));
+      for (const [name, inside] of setSorted.sort((x, y) => setOrder(keyOf(x[0]), keyOf(y[0])))) {
+        const key = keyOf(name);
+        const det = el('details', 'keptFolder' + (key === lately ? ' lately' : '')), s = el('summary'), out = el('button', '', byTag ? 'remove these' : 'remove folder');
+        det.dataset.key = key;
         out.title = byTag ? 'Remove the copies of everything under this tag from the device. They stay on the server.' : 'Remove the copies of everything in this folder from the device. It stays on the server.';
         twice(out, 'remove all of it?', () => drop(inside));
         s.append(el('span', '', name || (byTag ? 'No tag' : 'At the top')), el('small', '', ` ${inside.length} · ${size(sum(inside))} `), out);
         det.append(s, ...inside.sort((x, y) => y.size - x.size).map((it) => row(it, byTag)));
-        det.open = sets.size <= 3;
+        if (!opened.has(key)) opened.set(key, sets.size <= 3);   // as first drawn: fewer folders after a removal opens no others
+        det.open = opened.get(key);
+        det.ontoggle = () => opened.set(key, det.open);
         card.append(det);
       }
     }
   };
-  const redraw = () => showGate('On this device', fill, true);
+  const redraw = () => {
+    const y = gate.hidden ? null : gate.scrollTop, there = after;
+    after = null;
+    showGate('On this device', fill, true);
+    if (y == null) return;
+    // showGate focuses its first button, scrolling to the top: back to where it was, and after a removal the keyboard too.
+    if (there) {
+      const find = (k) => (k ? [...gate.querySelectorAll('details.keptFolder')].find((d) => d.dataset.key === k) : null);
+      const det = find(there.key), box = there.key ? det : gate.querySelector('.card'), rows = box ? [...box.querySelectorAll(':scope > .dev')] : [];
+      const to = rows.length && there.at >= 0 ? rows[Math.min(there.at, rows.length - 1)].querySelector('button') : (det || find(there.next))?.querySelector('summary');
+      to?.focus({ preventScroll: true });
+    }
+    gate.scrollTop = y;
+  };
   redraw();
   if (navigator.storage?.estimate) used = await navigator.storage.estimate().catch(() => null);
   if (navigator.storage?.persisted && durable == null) durable = await navigator.storage.persisted().catch(() => null);
@@ -2014,6 +2066,9 @@ function paintSaved() {
 }
 function renderNet() {
   paintSaved();
+  // The phone's top bar says it in words too, for a screen reader and on pointing at it: a colour alone says nothing to some.
+  const dot = document.querySelector('#mobileBar .dot');
+  if (dot) { dot.setAttribute('role', 'img'); dot.title = net.online ? 'Connected to the server' : 'Not connected: working from this device'; dot.setAttribute('aria-label', dot.title); }
   const box = $('net');
   if (!box) return;
   box.textContent = '';
@@ -2119,7 +2174,7 @@ function renderNet() {
   $('netBrief').textContent = brief;
   $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
   if ($('seekGear')) $('seekGear').title = 'Settings: text, connection, this device, hubs' + (brief ? ' (' + brief + ')' : '');
-  renderPrivacy();
+  if (!$('settings').hidden) renderPrivacy();   // in the settings: drawn when they are opened (setSettingsOpen), not at each change while shut
 }
 
 // The text of a document: one added here and not yet sent, else from the
@@ -2207,6 +2262,10 @@ async function keepCopy(path, quiet) {
     if (isPdf(path)) {
       const viewer = await keepViewer();
       if (viewer !== true) { await idb.del('docs', key); throw viewer; }
+    }
+    if (isHtml(path) && !hub.url && notePolicy(path, r.headers.get('Content-Security-Policy'))) {   // a page that runs: the server's answer too, with its policy
+      const page = await keepPage(path);
+      if (page !== true) { await idb.del('docs', key); throw page; }
     }
     if (docOf(path)?.links && !hub.url) {   // a file of links: its gallery too (another hub's is drawn by that hub, from its own address)
       const gallery = await keepCards(path);
@@ -2628,6 +2687,7 @@ function keepBtn(path) {
 async function dropCopy(path) {
   await idb.del('docs', keyOf(path));
   if (docOf(path)?.links && !hub.url) await dropCards(path);
+  if (isHtml(path) && !hub.url) await dropPage(path);
   kept.delete(path);
   if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
   renderTree();
@@ -2890,6 +2950,7 @@ function applyLocks() {
     if (gateOf(frontOf(f)) === f && !docs.some((d) => d.path === frontOf(f)) && allDocs.some((d) => d.path.startsWith(f + '/')))
       docs.push({ path: frontOf(f), group: f, title: f.split('/').pop(), side: false, front: false });
   }
+  nameAlike(docs);
   docMap = new Map(docs.map((d) => [d.path, d]));
   countKinds();
   // A folder with pictures or videos of its own has a gallery: a page that is
@@ -3589,15 +3650,16 @@ function renderTree() {
     for (const part of d.path.split('/').slice(0, -1)) { node = node.dirs[part] ??= { dirs: {}, files: [] }; if (/\.epub$/i.test(part)) break; }
     node.files.push(d);
   }
-  // The first line is the workspace's front page, under the workspace's name. At its end: make a group, add files, upload a folder.
+  // The first line is the workspace's front page, under the workspace's name. Under it, a row of the list's own buttons:
+  // make a tag, add files, upload a folder (at the line's end they lay under the ⋯ that comes over a line pointed at).
   const front = docs.find((d) => d.front), frontRow = front ? fileRow(front, config.title || 'Front page', counts) : null, head = front && matchesFind(front) ? frontRow : el('div', 'file bare');
   head.classList.add('head');
   // Its keep mark is not on the line, where the room goes to the name: it is on the home button over the list, between the title and the house.
   const st = frontRow?.querySelector('.st');
   $('hubHome').querySelector('.st')?.remove();
   if (st) $('hubHome').querySelector('svg').before(st);
-  if (tools && !seekOn()) head.append(tools);   // with search to get around, they are in the search (see applySeek)
   treeEl.append(head);
+  if (tools && !seekOn()) { const row = el('div', 'treeToolsRow'); row.append(tools); treeEl.append(row); }   // with search to get around, they are in the search (see applySeek)
   const draw = (node, parent, prefix) => {
     // A folder's own front page comes first, under that name.
     const fp = prefix ? node.files.find((f) => isFront(f.path)) : null;
@@ -3930,6 +3992,20 @@ const FRONT_NAMES = { cover: 'Cover', titlePage: 'Title page', copyright: 'Copyr
 let fronts = null;
 const bookFronts = () => (fronts?.root === config.root ? fronts.books : (fronts = { root: config.root, books: store.get('bookFronts:' + config.root) || {} }).books);
 const frontRole = (path) => (isBookPage(path) ? bookFronts()[bookOf(path)]?.roles?.[path] : undefined);
+// An HTML page's title is its <title>, which an app's exports all share ("Chordbook" on every song exported from it):
+// one that two pages or more have says nothing of either, so each of those is named by its file instead ("At Your
+// Best You Are Love The Isley Brothers" for At-Your-Best-You-Are-Love-The-Isley-Brothers.html), and the title it
+// gives itself is kept as `ownTitle` (shown on hovering its line). Pages of a book are named by the book (pageTitle).
+const fileTitle = (path) => { const n = path.split('/').pop().replace(/\.x?html?$/i, ''); return /\s/.test(n) ? n : n.replace(/[-_]+/g, ' ').trim() || n; };
+function nameAlike(list) {
+  const seen = new Map();
+  for (const d of list) if (isHtml(d.path) && !isBookPage(d.path) && d.title) seen.set(d.ownTitle ?? d.title, (seen.get(d.ownTitle ?? d.title) || 0) + 1);
+  for (const d of list) {
+    if (!isHtml(d.path) || isBookPage(d.path) || !d.title) continue;
+    const own = d.ownTitle ?? d.title;
+    if (seen.get(own) > 1) { d.ownTitle = own; d.title = fileTitle(d.path); }
+  }
+}
 const pageTitle = (d) => { const named = FRONT_NAMES[frontRole(d.path)]; return named && (!d.title || d.title === d.path.split('/').pop().replace(/\.x?html?$/i, '')) ? named : d.title; };
 async function learnBookFronts() {
   const known = bookFronts();
@@ -3965,7 +4041,7 @@ async function learnBookFronts() {
     learned = true;
     store.set('bookFronts:' + config.root, known);
   }
-  if (learned) { renderTree(); views.forEach((v, i) => renderTabs(i)); chrome(); }
+  if (learned) { renderTree(); views.forEach((v, i) => renderTabs(i)); chrome({ notes: false }); }   // names and starts of books: not the notes
 }
 const bookStarts = () => store.get('bookStarts:' + config.root) || {};   // book -> the page found to be its contents ('' for none)
 function bookStart(pages) {
@@ -4116,7 +4192,7 @@ function fileRow(d, label, counts) {
   row.tabIndex = 0;
   row.setAttribute('role', 'button');
   row.dataset.path = d.path;
-  row.title = d.title;
+  row.title = d.ownTitle ? `${d.title} (it calls itself “${d.ownTitle}”)` : d.title;
   if (state.panes.some((p) => p.tabs.includes(d.path))) row.classList.add('open');
   if (d.path === activeDoc()) row.classList.add('active');
   row.append(el('span', 'name', label || showName(d.path)));
@@ -4844,15 +4920,25 @@ async function drawDoc(pane, hash, keepScroll) {
     // given no share in the reader's origin, so it cannot read the reader's
     // data or ask the server for anything, and the reader cannot reach into it
     // either (no outline, no highlights there).
-    const app = !hub.url && (config.scripts || []).includes(path);
-    frame.setAttribute('sandbox', app ? 'allow-scripts allow-downloads allow-popups allow-modals allow-forms' : frameSandbox());   // see framesHear
+    // So may a page holding a script the hub trusts, and only that script: the player of a song exported from
+    // Chordbook (trusted_in in hub.cpp). Which pages run is the server's to say, by its policy on them (runsItself).
+    const app = await runsItself(path);
+    if (views[pane] !== v || state.panes[pane].active !== path) return;   // changed while asking
+    // Such a page is shown from the server, or with it out of reach from the service worker's copy (keepPage). A worker
+    // may answer for a frame only if the frame's own sandbox lets it keep this origin, so where one is at work it does,
+    // and what keeps the page a stranger is the server's policy on it (a sandbox without allow-same-origin; sw.js
+    // hands over no copy without that), as for a gallery (cardsFrame).
+    frame.setAttribute('sandbox', app ? 'allow-scripts allow-downloads allow-popups allow-modals allow-forms' + (navigator.serviceWorker?.controller ? ' allow-same-origin' : '') : frameSandbox());   // see framesHear
     if (app) frame.allow = 'clipboard-write; picture-in-picture; fullscreen';
     frame.referrerPolicy = 'no-referrer';
     let bounced = false;
     // A page of a book: drawn from the engine where it can be (see bookChapter), else as the server sends it.
     const chapter = isBookPage(path) && net.online && !isPending(path) && !hub.url ? await bookChapter(path) : null;
     if (views[pane] !== v || state.panes[pane].active !== path) { for (const u of chapter?.urls || []) URL.revokeObjectURL(u); return; }   // changed while loading
-    if (chapter) {
+    if (app) {
+      frame.src = pageUrl(path) + (kept.has(path) ? '&keep=1' : '');
+      if (net.online && keepsItself(path)) call(rawUrl(path)).then((r) => (r.ok ? r.text() : null)).then((t) => t != null && rememberDoc(path, t)).catch(() => {});
+    } else if (chapter) {
       v.urls = chapter.urls;
       frame.chapter = chapter;
       frame.srcdoc = scriptless('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
@@ -4868,6 +4954,12 @@ async function drawDoc(pane, hash, keepScroll) {
     }
     frame.onload = () => {
       if (app) { v.heads = []; v.surface = null; if (pane === state.active) { renderOutline(); renderContext(); } return; }
+      // A page the server sends as a stranger (one that runs: runsItself) has no document the reader can reach, though
+      // the frame allows it: asked, once that is so, and drawn again to run.
+      if (!frame.contentDocument && !frame.hasAttribute('srcdoc')) {
+        askPolicy(path).then((runs) => { if (runs && views[pane] === v && state.panes[pane].active === path) showDoc(pane, hash, keepScroll); });
+        return;
+      }
       try {
         const d = frame.contentDocument, used = new Set();
         // The first frame tells whether listeners in a frame without scripts are heard (see framesHear). Where they are
@@ -4912,6 +5004,18 @@ async function drawDoc(pane, hash, keepScroll) {
           if (t.scrollWidth > wide) Object.assign(t.style, { display: 'block', maxWidth: '100%', overflowX: 'auto' });
         }
         if (!isBookPage(path)) fitFrame(frame, d);
+        // A page drawn by its own scripts (an app's export: its body an empty <div id="root"> and a script) shows nothing
+        // here, where they do not run: it says so, rather than being a blank pane.
+        if (!isBookPage(path) && d.querySelector('script:not([type="application/json"]):not([type="application/ld+json"])') && !d.body.innerText.trim() && !d.body.querySelector('img, svg, video, canvas')) {
+          const say = d.createElement('p');
+          say.textContent = 'This page is drawn by its own scripts, and the hub does not run the scripts of a page it is given, so there is nothing to show here. It runs a page’s own only when the page is listed under "scripts" in hub.json, or holds a script the hub trusts, such as the player of a song exported from Chordbook (one of another version is added under "trustedScripts"; server-cpp/API.md, "Pages that may run their own scripts").';
+          say.setAttribute('style', 'margin: 2em auto; max-width: 34em; padding: 1em 1.2em; border: 1px solid #8884; border-radius: 6px; font: 15px/1.5 system-ui, sans-serif; user-select: none; -webkit-user-select: none;');
+          d.body.prepend(say);
+          // What to add, if this is a script to trust: each one's hash, as hub.json and a content policy write it.
+          if (crypto.subtle) Promise.all([...d.querySelectorAll('script:not([src]):not([type="application/json"]):not([type="application/ld+json"])')].map(async (sc) =>
+            'sha256-' + btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sc.textContent)))))))
+            .then((hs) => { if (hs.length && say.isConnected) say.append(d.createElement('br'), d.createTextNode('Its scripts: ' + hs.join(' ') + '.')); }).catch(() => {});
+        }
         const where = (r) => { const f = frame.getBoundingClientRect(); return { left: r.left + f.left, top: r.top + f.top, bottom: r.bottom + f.top, width: r.width, height: r.height }; };
         // A page drawn again meanwhile (its file changed) is in a new frame: this one's document then has no selection.
         const offerFlyout = (below) => {
@@ -7038,6 +7142,47 @@ async function keepCards(path) {
 }
 const cardsKept = async (path) => { try { return !!(await (await caches.open(SHELL_CACHE)).match(cardsPath(path))); } catch { return false; } };
 const dropCards = async (path) => { try { await (await caches.open(SHELL_CACHE)).delete(cardsPath(path)); } catch { /* nothing kept */ } };
+// A page that runs its own scripts apart from the reader: one named under "scripts" in hub.json, or one holding a script
+// the hub trusts (the Chordbook player; trusted_in in hub.cpp). The server says which by its policy on the page: a
+// sandbox without allow-same-origin (CSP_APP, csp_player), read here from the first byte of the file, once for each
+// version of it. With the server out of reach: a page whose copy the service worker keeps (keepPage).
+const stranger = (csp) => /(^|;)\s*sandbox\b/.test(csp || '') && !/allow-same-origin/.test(csp || '');
+// Not asked before a page is opened (that would hold every page up by a request): a page opened as a document whose
+// frame then turns out to have no document the reader can reach is asked then (askPolicy, in drawDoc's frame.onload),
+// and drawn again; the answer is kept for that version of the file, and given by keeping it (keepCopy).
+const ownPolicy = new Map();   // path -> { changed, app }
+async function runsItself(path) {
+  if (hub.url || !isHtml(path) || isBookPage(path) || isPending(path)) return false;
+  const had = ownPolicy.get(path);
+  if (had && had.changed === docOf(path)?.changed) return had.app;
+  return !net.online && pageKept(path);
+}
+const notePolicy = (path, csp) => { const app = stranger(csp); ownPolicy.set(path, { changed: docOf(path)?.changed, app }); return app; };
+async function askPolicy(path) {
+  if (hub.url || !isHtml(path) || isBookPage(path) || !net.online) return false;
+  try {
+    const r = await call(rawUrl(path), { headers: { Range: 'bytes=0-0' } });
+    r.body?.cancel().catch(() => {});
+    return r.ok && notePolicy(path, r.headers.get('Content-Security-Policy'));
+  } catch { return false; }
+}
+// Such a page, kept by the service worker (sw.js, page()) beside the file's own copy, with the server's policy, so that
+// it opens and runs with the hub out of reach: a copy written into the frame by the reader would take the reader's own
+// policy, which runs no script but its own. True once it is in the worker's store; otherwise the error that says why.
+const pageUrl = (path) => rawUrl(path) + '?app=1';
+async function keepPage(path) {
+  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  if (!reg || !('caches' in self)) return true;
+  if (!navigator.serviceWorker.controller) return new DOMException('the reader is not installed on this device yet: reload it once with the server in reach, then keep this file again', 'InvalidStateError');
+  try {
+    const r = await fetch(pageUrl(path) + '&keep=1', { signal: AbortSignal.timeout(30000) });
+    if (!r.ok) return Object.assign(new Error(`it could not be had from the server (${r.status})`), { status: r.status });
+    await r.text();
+  } catch { return unreachable({}); }
+  return (await pageKept(path)) ? true : new DOMException('the page, with what lets it run, could not be kept on this device', 'QuotaExceededError');
+}
+const pageKept = async (path) => { try { return !!(await (await caches.open(SHELL_CACHE)).match(pageUrl(path))); } catch { return false; } };
+const dropPage = async (path) => { try { await (await caches.open(SHELL_CACHE)).delete(pageUrl(path)); } catch { /* nothing kept */ } };
 // How wide a card is in a gallery: set by the slider there, kept for this device.
 const cardSize = () => Math.min(420, Math.max(70, Number(state.cardSize) || 150));
 let cardSaved = 0;
@@ -7754,8 +7899,13 @@ function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); }
 function itemActions(it) {
   const out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
   const target = (p) => encPath(p);
+  // "in a new tab": a tab of its own in the middle pane, after the ones there, what is open left open (as after the tab
+  // bar's +); each such press another tab. Not offered for what has a tab already, which openDoc would only go to.
+  const tabbed = (has) => state.panes.some((x) => x.tabs.some(has));
+  const newTab = (label, path, has = (t) => t === path) => { if (!tabbed(has)) put(label, () => openDoc(path, { pane: phone.matches ? state.active : 0, keep: true })); };   // a phone shows one pane: that one
   if (it.kind === 'file' || it.kind === 'book') {
     const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
+    newTab('Open in a new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);   // a book is one tab, whatever its page
     put('Open beside', () => openDoc(open, { side: true }));
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
@@ -7772,7 +7922,7 @@ function itemActions(it) {
     else put('Put away on this device', () => putAside([it.path]));
   } else if (it.kind === 'folder') {
     const page = pageOf(it.path);
-    if (page) put('Open its page', () => openDoc(page));
+    if (page) { put('Open its page', () => openDoc(page)); newTab('Open its page in a new tab', page); }
     const h = folderHere(it.path);
     if (h.items.length) {
       if (h.all) put('Remove the copies from this device', () => dropFolder(it.path), true);
@@ -7786,6 +7936,7 @@ function itemActions(it) {
     const c = collById(it.id);
     if (!c) return out;
     put('Open', () => openDoc(collPath(it.id)));
+    newTab('Open in a new tab', collPath(it.id));
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
     put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
@@ -7794,6 +7945,7 @@ function itemActions(it) {
   } else if (it.kind === 'tag') {
     const g = groups.find((x) => x.tag === it.tag);
     put('Open its page', () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); });
+    newTab('Open its page in a new tab', tagPath(it.tag));
     put('Open its page beside', () => openDoc(tagPath(it.tag), { side: true }));
     const keep = tagKeepAct(it.tag);
     if (keep) out.push(keep);
@@ -7877,7 +8029,10 @@ document.addEventListener('pointerdown', (e) => {
 document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 8) { clearTimeout(pressTimer); pressTimer = 0; } }, { passive: true });
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });
 // The finger lifted after a long press is not also a press on the item (a tag's chip would open or close its list).
-document.addEventListener('click', (e) => { if (pressed && pressed.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } pressed = null; }, { capture: true });
+// The list may be drawn again while the finger is down (a list arriving, a copy kept): the item lifted from is then a new
+// element standing for the same thing, and its click is caught too.
+const sameItem = (a, b) => !!a && !!b && !a.isConnected && a.tagName === b.tagName && a.className === b.className && JSON.stringify({ ...a.dataset }) === JSON.stringify({ ...b.dataset });
+document.addEventListener('click', (e) => { if (pressed && (pressed.contains(e.target) || sameItem(pressed, e.target.closest?.(ITEM_TARGETS)))) { e.preventDefault(); e.stopPropagation(); } pressed = null; }, { capture: true });
 document.addEventListener('pointerdown', (e) => { if (!itemMenu.hidden && !itemMenu.contains(e.target)) closeItemMenu(); }, { capture: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !itemMenu.hidden) { closeItemMenu(); e.stopPropagation(); } }, { capture: true });   // before the reader's own Escape, which may stop there
 for (const ev of ['wheel', 'touchmove']) addEventListener(ev, closeItemMenu, { capture: true, passive: true });   // the user scrolling, not a page drawn again and scrolled back to where it was
@@ -8727,7 +8882,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dial.hi
 
 // Everything outside the panes that depends on which document has focus.
 let focused = null;   // the pane and document chrome() last drew for
-function chrome() {
+// `notes: false`: what changed is not the notes' (the books' starts learned after the start): the notes panel is left as
+// it is unless the document in focus is another.
+function chrome({ notes: withNotes = true } = {}) {
   views.forEach((v, i) => v.root.classList.toggle('active', i === state.active));
   lightboxSync();
   paintCoverBtn();
@@ -8745,8 +8902,8 @@ function chrome() {
   // What the note box is on (words selected, a highlight, a moment, the note answered) and the flyout over it are let
   // go when the reader moves to another document or pane, not when this is only drawn again: the books looked
   // through quietly after the start (learnBookFronts), a lock changed elsewhere, a tab of the other pane closed.
-  const now = state.active + '\n' + activeDoc();
-  if (now !== focused) {
+  const now = state.active + '\n' + activeDoc(), moved = now !== focused;
+  if (moved) {
     focused = now;
     if (pageFind && (pageFind.pane !== state.active || pageFind.key !== findKeyOf(activeDoc()))) endFind();   // the find bar is the page's, or the book's
     pendingQuote = '';
@@ -8758,7 +8915,7 @@ function chrome() {
   }
   renderOutline();
   renderContext();
-  renderNotes(false);
+  if (withNotes || moved) renderNotes(false);
   setTabTitle();
   const here = docOf(activeDoc());
   $('mTitle').textContent = here ? (here.front ? config.title : here.title) : config.title;
@@ -8776,13 +8933,17 @@ function takeSelection(raw, pane, node, offset = 0) {
   const text = raw.replace(/\s+/g, ' ').trim();
   if (text.length < 3) return;
   if (pane !== state.active) { state.active = pane; chrome(); }
+  // The notes are drawn again only when what they show changes: their "attach selection" buttons come with the first
+  // words selected, and a highlight that was on is let go. Not at every step of a drag, where selectionchange comes
+  // again and again (it was the whole panel, notes' markdown and all, 30 times over one paragraph).
+  const notesChange = !pendingQuote || !!activeHl;
   pendingQuote = text;
   pendingAt = node && views[pane].surface ? { article: views[pane].surface, node, offset } : null;
   activeHl = null;
   // The heading the selection sits under (not merely the one scrolled to).
   pendingHead = node ? views[pane].heads.filter((h) => h.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).pop() || null : null;
   renderContext();
-  renderNotes(false);
+  if (notesChange) renderNotes(false);
 }
 document.addEventListener('selectionchange', () => {
   const sel = window.getSelection();
@@ -8964,10 +9125,26 @@ function replyToNote(id) {
   markActive();
   input.focus();
 }
-async function loadNotes() {
+// `quiet`: fetched because something may have changed (a change on disk, which this reader's own writes come back as; the
+// minute's poll; a note just saved, already drawn by noteOp): drawn again only if the notes are not what is shown. What
+// is compared leaves out the server's stamps (when each part was changed) and the order of a note's keys, which the
+// server writes in its own order: a note just sent comes back so, and is the same note.
+const notesShown = (list) => JSON.stringify(list.map((n) => Object.keys(n).filter((k) => k !== 'stamps').sort().map((k) => [k, n[k]])));
+// What the notes panel shows of them: the notes of the document it is for, and those of its other versions it offers to
+// carry here (carryLines). A change elsewhere leaves the panel as it is; the counts in the list and the front page's
+// latest are drawn again.
+const panelShown = () => { const d = notesDoc(), offers = d ? carryOffers(d).map((o) => o.path) : []; return JSON.stringify(offers) + notesShown(notes.filter((n) => n.doc === d || offers.includes(n.doc))); };
+async function loadNotes({ quiet = false } = {}) {
   // While changes are still waiting to be sent, this device's copy is the newer one.
   if (!outbox.some((op) => op.kind !== 'file')) {
-    try { notes = await api('/api/notes'); seeStamps(notes); saveLocal(); }
+    try {
+      const got = await api('/api/notes'), shown = quiet && notesShown(notes), panel = quiet && panelShown();
+      notes = got;
+      seeStamps(notes);
+      saveLocal();
+      if (quiet && notesShown(got) === shown) return;
+      if (quiet && panelShown() === panel) { renderLatest(); renderTree(); return; }
+    }
     catch (e) { notes = store.get('notes:' + config.root) || notes; if (e.refused) { net.said = 'Notes shown are this device\'s copy: ' + e.message + '.'; renderNet(); } }
   }
   renderNotes();
@@ -8996,7 +9173,8 @@ $('composer').onsubmit = async (e) => {
   else await createNote(text);
   letGo(was);
   renderContext();
-  await loadNotes();
+  renderNotes();   // the words let go: no "attach selection" left on the notes (the page's highlights as noteOp left them)
+  await loadNotes({ quiet: true });   // the server's copy, drawn only if it differs
   if (!state.notesOpen) setNotesOpen(true);
   notesEl.lastElementChild?.scrollIntoView({ block: 'nearest' });
 };
@@ -10504,9 +10682,21 @@ function noteLists(text) {
     return '    '.repeat(depth) + line.slice(m[1].length);
   }).join('\n');
 }
+// What a note's text turns into (markdown, then DOMPurify) is kept per text: the notes are drawn again often, each note's
+// text rarely changes, and the two are most of the cost of drawing a note. At most NOTE_HTML_MAX texts, the oldest let go.
+const noteHtml = new Map(), NOTE_HTML_MAX = 600;
+function noteTextHtml(text) {
+  let html = noteHtml.get(text);
+  if (html == null) {
+    html = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+    if (noteHtml.size >= NOTE_HTML_MAX) noteHtml.delete(noteHtml.keys().next().value);
+  } else noteHtml.delete(text);
+  noteHtml.set(text, html);
+  return html;
+}
 function noteText(text, opts = {}) {
   const box = el('div', 'text'), made = document.createElement('template');
-  made.innerHTML = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+  made.innerHTML = noteTextHtml(text);
   // Pictures are put in place while still in the template, where nothing is fetched.
   for (const img of made.content.querySelectorAll('img')) img.replaceWith(notePicture(img.getAttribute('src') || '', img.getAttribute('alt') || '', opts));
   for (const h of made.content.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
@@ -11404,7 +11594,7 @@ function renderNotes(rehighlight = true) {
     }
   }
   notesEl.append(renderTypes());
-  if (rehighlight) views.forEach((v, i) => (v.surface ? highlightAll(v.surface, state.panes[i].active) : v.pdfMarks?.place()));
+  if (rehighlight) views.forEach((v, i) => (v.surface ? (hlSig.get(v.surface) === marksSig(state.panes[i].active) ? markActive() : highlightAll(v.surface, state.panes[i].active)) : v.pdfMarks?.place()));
   paintRails();
   renderLatest();
 }
@@ -11607,7 +11797,13 @@ function headingIn(article, slug) {
 }
 // Where a note's words are in a page's map (domMap): { start, length }, or null if they are not there.
 const placeIn = (map, n, article) => locate(map, { quote: n.quote, anchor: n.anchor, after: headingIn(article, n.heading) });
+// What the highlights on a page are drawn from (where, their colour, whether written on or answered, for the margin's
+// counts): when it is as it was when they were last drawn there, a redraw of the notes leaves the page alone. Putting
+// them in again walks the whole page (the engine's domMap): about 110 ms for 150 highlights, each time a note changed.
+const hlSig = new WeakMap();   // a page's article -> marksSig when its highlights were drawn
+const marksSig = (path) => JSON.stringify(notes.filter((n) => n.doc === path && (n.quote || n.replyTo)).map((n) => [n.id, n.quote, n.anchor, n.mg?.anchor, n.type && typeOf(n.type).color, n.heading, !!n.text, n.replyTo]));
 function highlightAll(article, path) {
+  hlSig.set(article, marksSig(path));
   clear(article);   // first, so a book's page is measured as it is without marks (bookSpot)
   const mine = notes.filter((n) => n.doc === path && n.quote);
   // On a page of a book the engine's word on where a highlight is comes first, where it has one (see placeBookMarks):
@@ -11679,7 +11875,7 @@ function listen() {
   events?.close();
   if (hub.url) {
     clearInterval(asking);
-    asking = setInterval(() => { if (net.online && !document.hidden && !gateOpen()) { loadDocs(); loadNotes(); } }, 60000);
+    asking = setInterval(() => { if (net.online && !document.hidden && !gateOpen()) { loadDocs(); loadNotes({ quiet: true }); } }, 60000);
     return;
   }
   events = new EventSource('/api/events');
@@ -11710,7 +11906,7 @@ async function applyChanges() {
   changesApplied = Date.now();
   const files = [...changedFiles];
   changedFiles.clear();
-  if (files.some((f) => f.endsWith('notes.json'))) loadNotes();
+  if (files.some((f) => f.endsWith('notes.json'))) loadNotes({ quiet: true });
   const others = files.filter((f) => !f.endsWith('notes.json'));
   if (!others.length) return;
   // The settings but the tags and the collections, which are redrawn by their own (groupsChanged, collectionsChanged).
@@ -11789,6 +11985,8 @@ $('moved').onclick = () => { location.href = '/'; };
   // PDFs kept before what draws them was kept with them (it was kept only once a PDF had been opened): kept now, behind the start.
   // Files of links kept before their galleries were kept with them: kept now, behind the start.
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && docOf(p)?.links && !(await cardsKept(p))) await keepCards(p); }, 5000);
+  // Pages that run (runsItself) kept before their answer was kept too: caught up the same way.
+  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
   if (net.online && [...kept].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);

@@ -8,7 +8,8 @@
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,6 +56,17 @@ writeFileSync(join(ws, 'kept', 'quiet.wav'), silence(3));
 writeFileSync(join(ws, 'kept', 'photo.png'), Buffer.from(PNG, 'base64'));
 // A file of saved links (what a browser extension or Focus Aid saves): its gallery is the hub's page, its media on the web.
 writeFileSync(join(ws, 'kept', 'saved.json'), JSON.stringify([{ title: 'A saved clip', thumbnailUrl: 'https://media.example/a.jpg', directMedia: 'https://media.example/a.mp4' }, { title: 'A saved picture', thumbnailUrl: 'https://media.example/b.png' }]));
+
+// A page drawn by its own script, as a song exported from Chordbook is (its player trusted by the hub, by its hash): here
+// a small player trusted under "trustedScripts" in hub.json; and one whose script is not trusted, which must not run.
+const PLAYER = "document.getElementById('root').textContent = 'Drawn by its player, at ' + origin;";
+writeFileSync(join(ws, 'kept', 'song.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Songbook</title></head><body><div id="root"></div><script type="module">${PLAYER}</script></body></html>`);
+writeFileSync(join(ws, 'kept', 'other.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Songbook</title></head><body><div id="root"></div><script>document.getElementById('root').textContent = 'ran';</script></body></html>`);
+{
+  const cfg = JSON.parse(readFileSync(join(ws, 'hub.json'), 'utf8'));
+  cfg.trustedScripts = ['sha256-' + createHash('sha256').update(PLAYER).digest('base64')];
+  writeFileSync(join(ws, 'hub.json'), JSON.stringify(cfg, null, 2));
+}
 
 let server;
 async function startHub() {
@@ -133,6 +145,17 @@ async function run(name, userAgent, roomToo) {
   await p.evaluate(() => { Blob.prototype.arrayBuffer = window.__read; });
   await p.evaluate(() => document.querySelector('#gate .x')?.click());
 
+  // The page with a trusted player, with the server in reach: drawn, a stranger to the reader; the other, not run, and
+  // both named by their files (their <title> is the same).
+  const pageFrame = async (want) => { for (let i = 0; i < 40; i++) { const f = p.frames().find((x) => x.url().includes('/raw/kept/')); const t = f && await f.evaluate(() => document.body?.innerText || '').catch(() => ''); if (t && want.test(t)) return { t, origin: await f.evaluate(() => origin).catch(() => '?') }; await p.waitForTimeout(250); } return null; };
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/song.html'));
+  let song = await pageFrame(/Drawn by its player/);
+  check(!!song && /at null$/.test(song.t.trim()) && song.origin === 'null', `a page holding a trusted script runs it, as a stranger (${song?.t.trim()})`);
+  check((await p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join('|'))).includes('song'), 'and is named by its file, its <title> being another page\'s too');
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/other.html'));
+  const other = await pageFrame(/drawn by its own scripts|ran/);
+  check(!!other && !/^ran/.test(other.t) && /Its scripts: sha256-/.test(other.t), `one whose script is not trusted does not run it, and says so with its script's hash (${other?.t.slice(0, 60)}…)`);
+
   const listed = await (await fetch(base + '/api/docs')).json();
   const bookPage = (listed.docs || listed).map((d) => d.path).find((x) => /^cs-learning\.epub\/.*\.x?html$/i.test(x));
   await stopHub();
@@ -160,6 +183,9 @@ async function run(name, userAgent, roomToo) {
   const galleryFrame = async () => { for (let i = 0; i < 40; i++) { const f = p.frames().find((x) => x.url().includes('/cards/')); const t = f && await f.evaluate(() => document.body?.innerText || '').catch(() => ''); if (t && /A saved clip/.test(t)) return { t, origin: await f.evaluate(() => origin) }; await p.waitForTimeout(250); } return null; };
   const g = await galleryFrame();
   check(!!g && /A saved picture/.test(g.t) && g.origin === 'null', `and its gallery opens from this device, its cards named, the page still a stranger to the reader (origin ${g?.origin})`);
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/song.html'));
+  song = await pageFrame(/Drawn by its player/);
+  check(!!song && song.origin === 'null', `a kept page with a trusted player runs with the server off, still a stranger (${song?.t.trim()})`);
   await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
   await ctx.close();
 }

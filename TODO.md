@@ -1,6 +1,6 @@
 # Hub — to do
 
-## "Storage on this device is full" with the phone nowhere near full (30 October 2026; `REVIEW.md`, 86)
+## "Storage on this device is full" with the phone nowhere near full (30 October 2026; `REVIEW.md`, 104)
 
 Asked from the phone: "Is there some storage cap on the app? It so easily says Storage on this device is full even if it isn't."
 
@@ -10,6 +10,88 @@ Asked from the phone: "Is there some storage cap on the app? It so easily says S
 - [x] `persist()`: asked once a copy is kept, or at the start when installed (unchanged, `askDurable`); "On this device" says whether it was granted
 - [x] Checked: `npm run test:offline` (headless Chromium, server built against mbedTLS 3.6.2) all passed, with three new checks: the small store full and the larger with room (nothing said full; a layout value and the notes read back after a reload), the small store refusing with `SecurityError` (not called full, said as not saved), both stores out of room (still "Storage on this device is full"). On the code before, the first two fail (the first also lost the layout value on reload). The whole browser suite: 58 of 58, after "full storage, in the search" was changed: it filled localStorage alone and expected "full" (the very false alarm), so it now also makes IndexedDB refuse the values spilled to it, and the brief is said as before
 - [ ] Not checked: a real iPhone (Safari's localStorage is about 5 MB a site there too; the larger store is up to about 60% of the disk since iOS 17, `REVIEW.md` 83), Android, Firefox, Windows (no server change)
+## A guide to re-renders, React-centred (30 October 2026; `sample/docs/10-react-rendering/`)
+
+- [x] `01-rerenders-and-the-layers-under-them.md` and its `.pdf` (22 pages, A4): what a render is at each layer (React, JavaScript, V8, the browser engine, the OS); why components render; the usual causes; prevention in order of preference (structure, then memoisation and the React Compiler); measuring and testing (Profiler, DevTools, `PerformanceObserver`, render counts in unit tests, Playwright with the DevTools Protocol); memory from fibers down to decoded images; correctness, stability, security, persistence, TypeScript and event-loop quirks; this hub's fixes (`REVIEW.md` 103) as the case study; checklists; five exercises with answers
+- [x] The PDF is made from the markdown by Chromium (marked, highlight.js from `hub/node_modules`); to make it again after an edit, the script used is not kept in the repository (a page of Playwright: `page.setContent`, `page.pdf`)
+- [ ] Its sources are cited by name, not by address: the session could not reach the sites. Open each, check it says what the guide says, and add the links (to the guide and to `sample/references.md`)
+- [ ] Copy into `data/docs/` on the user's computer (a new file in `sample/` does not reach a `data/` made before it)
+
+## Less drawn again: selecting, notes from elsewhere, saving a note (30 October 2026; `REVIEW.md` 103)
+
+- [x] Measured what each everyday action draws again (a scratch workspace of 1,546 files and 150 notes; a MutationObserver per part of the page, long tasks, CPU profile, DOM counters): the worst were the notes panel at every step of a drag selecting words, every highlight put into the page again at each redraw of the notes, the reader's own writes coming back and drawn again, and the books' starts redrawing the notes after the start
+- [x] Fixed in `app.js`: `takeSelection` draws the notes only when the first words are selected or a highlight let go; `highlightAll` records what it drew from (`marksSig`, `hlSig`) and `renderNotes` puts the highlights in again only when that changed; `loadNotes({ quiet })` (change events, the minute's poll, after saving) draws nothing when the notes are as shown (`notesShown`: the server's `stamps` and key order aside), and leaves the notes panel when its document's notes are as they were (`panelShown`, with the versions it offers to carry); `noteTextHtml` keeps each note's cleaned markdown (600 at most); `chrome({ notes: false })` from `learnBookFronts`; `renderPrivacy` only with the settings open
+- [x] Before → after on the same state: a drag 836 ms of long tasks → none; a note from elsewhere 386 → 71 ms; saving a note 1,047 → 346 ms; nothing drawn while idle after the start. No growth of DOM nodes, listeners or heap over repeats, before or after
+- [x] Checked: browser check "redraws" (fails on the code before, all three parts); suite 61 of 61; `npm run test:offline`
+- [ ] The file list built whole on each change: about 75 ms with 1,500 files' folders open; update its lines in place (`REVIEW.md` 103, a)
+- [ ] The notes panel built whole when it changes: update the notes that changed in place
+- [ ] Not measured on an iPhone itself (WebKit's own costs), nor with the hub out of reach
+
+## Removing from "On this device" leaves the list as it was (30 October 2026)
+
+- [x] Each removal drew the list again from nothing (`showGate`): the folders went back to their default (closed, with more than three), were sorted again by their new sizes (so one shrunk moved), and the focus went to the first button, scrolling to the top. Now (`showKept` in `app.js`): what was opened or closed is remembered per folder or tag (`opened`; a folder's default is recorded when first drawn, so fewer folders after a removal opens none of the rest); the order is frozen once measured (`rank`, by size then, appended to for anything new); the scroll is put back; the keyboard goes to the next copy's remove button in that folder, or the next folder's line when the folder went; the folder last removed from is marked (`.lately`, an accent bar)
+- [x] Checked: browser check "kept list stays put" (fails on the code before: the folders closed, scrolled to 0, focus on the first button); the whole suite (60); `npm run test:offline` (which uses "by tag" and "check that each opens" in that list)
+- [ ] Not tried on an iPhone itself; the order is frozen for as long as the list is open, and sorted by size again when it is opened next
+
+## The list's buttons on a row of their own (30 October 2026)
+
+- [x] The #, + and upload-folder buttons were at the end of the file list's first line (the workspace's name), which is an item: pointing at it brought the ⋯ over the upload button. They are now a row of their own under that line (`.treeToolsRow`, `renderTree` in `app.js`), lined up with the names; with search to get around they are in the search's foot as before. Looked at in Chromium on a computer (1200 px, the ⋯ shown over the line, clear of them) and a phone (390 px, the Files drawer); the browser suite. Not on an iPhone itself
+
+## Chordbook songs brought over from the later line of work (30 October 2026)
+
+- [x] The four commits of the Chordbook work (`b2daf7d`, `f3157b1`, `b2549f7`, `1993aa9`, from PR 21's line, which this branch's `main` was rewound before) picked onto this branch with `-x`, nothing else from that line (not the code sandbox, the handoff, the device pairing). Its finding is `REVIEW.md` 102 here (87 there, which this branch had used). Checked: the server built, `make test` (300 requests, the 298 here and its two), the small profile, `make memory`, the browser suite, `npm run test:offline`
+- [ ] When the later line is merged here, `REVIEW.md` 87 there is 102 here: keep 102
+
+## "Open in a new tab" in the ⋯ menu (30 October 2026)
+
+- [x] The item menu (⋯, the context menu, a long press) has "Open in a new tab" on a file or a book, and "Open its page in a new tab" on a folder and a tag ("Open in a new tab" on a collection): a tab of its own in the middle pane (on a phone, the pane it shows), after the tabs there, nothing replaced and nothing opened on the right; pressed again on another thing, another tab (`itemActions` in `app.js`; `openDoc` with `keep`). Left out for what has a tab already, which `openDoc` would only go to (a document is in one tab at most)
+- [x] Checked: the browser check "item menu" (on a computer two files from the file list's menu, each a new tab after the one open, one pane; the tab's own menu without it; on a phone, a long press on a folder's card adds its page as a tab); the whole suite
+- [ ] Not tried on an iPhone itself
+
+## Reading-comfort themes, a type and target floor, skip buttons (29 October 2026; `REVIEW.md` 89, 91, 92, 93, 97)
+
+What the user chose from the evaluation below: the five theme suggestions (made six: the tint is two, cream and rose), the text and target floors, and the Tab presses; pinch zoom stays refused (89); Sun Sound and every theme from before stay exactly as they were (92).
+
+- [x] Six themes under "For reading comfort" in the theme menu and the panes' menus: Quiet paper, Cream, Rose tint, Dim, High contrast, Greyscale (`hub/index.html`, after the panel themes). Each sets every token, its own state colours, code-comment colour and field edge. High contrast and Greyscale underline links and link-like buttons; High contrast doubles the focus ring; Greyscale's offline dot is hollow (ringed) rather than yellow
+- [x] The state colours and the field edge are tokens (`--ok`, `--warn`, `--warn-edge`, `--wait`, `--bad`, `--field-edge`) whose defaults are the values written before, so the old themes draw as they did (the check compares Plain and Eva with the old values); the field edge differs only on the new themes
+- [x] Text: one smallest size, `--fs-xs` (12 px; 13 on a phone), for the 34 sizes that were under 12 px; `small` stops at it
+- [x] Targets: every control's box at least 24 × 24 px (`:where()` rules, so anything more specific still wins); links in running text (a document's, a note's) are exempt, as WCAG 2.5.8 allows
+- [x] Two skip buttons, the first Tab stops, hidden until focused: Tab, Enter to the text; Tab, Tab, Enter to the note box (was 52 Tabs with the list, 15 with the search). Tab with nothing focused and nothing yet pressed starts at them (`app.js`, after `$('bare')`)
+- [x] `npm run evaluate`: the keyboard row says whether the skip buttons reach the note box; the contrast table reads `--field-edge`, and counts the offline dot's dark ring for the yellow (a pale yellow is told from the paper by its ring)
+- [x] Checked: browser suite 59 of 59 (new: "reading comfort": the six themes listed, each meeting the bars, the old themes' colours unchanged, no text under 12 px and no control under 24 px on a computer and a phone, the skip buttons; "panel themes" updated for the new group), offline check, `npm run evaluate` (every page walked, both ways around, both devices, in each new theme: 0 controls under 24 px, smallest text 12 px). Server unchanged. Not checked: an iPhone itself, VoiceOver, Windows
+- [ ] The phone's 44 px is still asked of only some controls (93)
+- [ ] The rest of 91: labels on the theme menus, the book frame's title, the timeline's role
+
+## An evaluation of main, and a way to repeat it (29 October 2026; `EVALUATION.md`; `REVIEW.md` 86 to 101)
+
+- [x] `EVALUATION.md`: who the hub is for and what that asks; the states to look in; ten lenses (jobs, hierarchy, visual design and themes, accessibility, neurodivergent access, the phone offline, security, memory and performance, data safety, docs), each with how to measure and the bar, phone and computer apart; ways to find blind spots; severity and a scorecard
+- [x] `hub/test/evaluate.mjs` (`npm run evaluate`, `:win`): screenshots, axe-core when installed, targets, type sizes, keyboard, every theme's contrast, start-up and memory, page weight, hostile notes; a report under `server-cpp/build/evaluation/`
+- [x] `server-cpp/test/pentest.py`: routes without pairing, other sites, paths out, writes over the hub's own files, odd names, parser edge cases and smuggling, an EPUB zip bomb, slow clients
+- [x] Fixed: an upload could replace the notes or the settings whole (86); names with control characters (87); requests whose lengths or hosts disagree (100); the offline dot's contrast, and its meaning in words on a phone (92, in part). In the contract test (298 requests, recorded; the small profile differs only in its quota) and `pentest.py`
+- [x] Checked after the fixes: browser suite 58 of 58, offline check, contract, small profile, memory ceilings, `pentest.py` (only 88 and 99 left, as written down)
+- [ ] 88: connections per address capped, so one device on the network cannot hold them all (server; both profiles; Windows)
+- [x] 89: pinch zoom: decided by the user, it stays refused (text is enlarged by A+ and the floors of 93)
+- [ ] 90, 91: lines that are a link with their buttons beside them; ~~skip links~~ (done, above); labels on the theme menus; the book frame's title; the timeline's role
+- [x] 92, 97: the state and field-edge colours as tokens, and the six new themes (above); the old themes, Sun Sound included, kept as they were, by the user's choice
+- [x] 93: nothing under 12 px (13 on a phone), targets at least 24 px (above); 44 on touch still open
+- [ ] 94, 95, 96: the front page's title first; the note box folded where nothing can be annotated; the settings a screen of their own on a phone; one search button on a phone; the contents button and the held folder line off what they cover
+- [ ] 98: gzip copies of the page's files; highlight.js only when there is code
+- [ ] 99: a limit per note's text
+- [x] 101: "keep a tag": a long press's click caught on the same item drawn again (`dae5b90` ported, 30 October 2026)
+- [ ] Not covered by this pass: a real iPhone and VoiceOver, Windows and macOS, a real trackpad, another hub, a locked folder, 20,000 files in the browser
+
+## Uploaded HTML pages that are apps: Chordbook songs drawn, named by their files, offline too (25 October 2026; `REVIEW.md`, 102: 87 on the branch it came from, renumbered when brought here)
+
+Reported from the phone: a folder of chord sheets exported from Chordbook (the user's own app; one HTML file each) all showed as "Chordbook", and opening one showed an empty page. Each export is a small app: its `<body>` is `<div id="root">`, the song as JSON in `<script type="application/json">`, and one bundled player script (inline, `type="module"`, the same in every song) that draws it. The hub ran no page's own scripts (`/raw/`: `CSP_RAW`), so nothing was drawn; and the server names an HTML file by its `<title>` (`html_title`), which every export shares. Asked for: "a bespoke allow script for just these song htmls".
+
+- [x] Names: `nameAlike` (`app.js`, beside `pageTitle`), run as the list is taken in: a `<title>` that two HTML pages or more share (pages of a book aside) names neither, so each is named by its file instead (`fileTitle`: the name without `.html`, `-` and `_` read as spaces when it has none), and the title it gives itself is kept as `ownTitle`, shown on hovering its line. The server's `title` is unchanged.
+- [x] The server trusts the Chordbook player by its hash and runs nothing else: `script_hashes` / `trusted_in` / `csp_player` in `hub.cpp` (`TRUSTED_SCRIPTS` built in; more under `"trustedScripts"` in `hub.json`); `server-cpp/API.md`, "Pages that may run their own scripts"
+- [x] The reader learns a page runs when its frame has no document it can reach (`askPolicy`: its first byte, once per version; also from keeping it), and frames a stranger's page to run (`pageUrl`: `/raw/<page>?app=1`); kept, the server's answer is kept by the service worker too (`keepPage`, `sw.js` `page()`), so it runs with the hub off; removing the copy removes it; kept ones from before are caught up behind the start; "check that each opens" names one missing
+- [x] A page with scripts that are not trusted and nothing else to show says so, with each script's hash (what to add to `trustedScripts` when Chordbook's player changes)
+- [x] Checked: contract tests (295, two new: a trusted page and a near miss), small profile (only the quota differs), `make memory`, `npm run test:offline` (a trusted page drawn as a stranger with the hub in reach and with it stopped; an untrusted one not run and saying so; named by its file; as Chromium and as an iPhone), the browser suite, and the user's own export drawn whole in headless Chromium with nothing in `hub.json`
+- [ ] Not checked: Windows and macOS builds (the new code is portable C++ and mbedTLS's `base64.h`; `::stat` as already used), a real iPhone (WebKit and a module script's hash; the worker answering for the frame, as for a gallery)
+- [ ] A new version of Chordbook's player has a new hash: until it is added (`trustedScripts`, or `TRUSTED_SCRIPTS` here), its songs show the paragraph with the hash to add. If Chordbook could write its player's hash into the export, or the hub could take the song's JSON and draw it with a player kept here, a new version would need nothing
+- [x] A page under `"scripts"` (exact paths) takes the same way, so it should run offline now too (not tried on its own); before, with the hub out of reach its copy was written into the frame as `srcdoc`, which takes the reader's own policy and ran nothing
 
 ## Tags kept whole on this device; a tag's chip has the menu; nothing in the nav selected on a phone (25 October 2026)
 
@@ -598,6 +680,8 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 - [ ] Controls in the reader for network access and for retiring the authority (`CERTIFICATES.md`, "About a switch")
 
 ## The document engine (started 8 October 2026, branch `marginalia-engine`)
+
+- [ ] (30 October 2026, `REVIEW.md` 103 b) Adding one highlight puts them all into the page again (`highlight` from `marginalia-engine/html`, whose `domMap` walks the whole page: about 160 ms at 150 highlights). An "add one mark" (and "remove one") in the engine, on the map it built last, would make saving a note on new words cheap. To be made in the engine's repository first, and written up there (`klyle-11/annotation-engine`, its `TODO.md`), then taken up here.
 
 The engine is installed in `hub/` from its private repository at a release tag (`hub/package.json`), version 0.2.0, and only its npm package (WebAssembly) is used: the C library and the Python wheel are for Linux on x86-64, and the hub also has to run on Windows, macOS and a Raspberry Pi. Until 21 October 2026 its packages and guides were kept here in `marginalia-engine-integration/`.
 

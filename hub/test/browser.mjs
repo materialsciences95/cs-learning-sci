@@ -890,7 +890,7 @@ const checks = [
     const p = await page(t);
     await p.addInitScript(() => { try { if (!localStorage.getItem('view')) localStorage.setItem('view', JSON.stringify({ nav: 'search' })); } catch {} });
     // Both stores out of room: the small one filled below, the larger one refusing the values that would go to it
-    // instead (with only the small one full, nothing is lost, and nothing is said: REVIEW.md 86).
+    // instead (with only the small one full, nothing is lost, and nothing is said: REVIEW.md 104).
     await p.addInitScript(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, ...rest) { if (window.__roomGone && typeof v?.key === 'string' && v.key.startsWith('plain|')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.call(this, v, ...rest); }; });
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.body.classList.contains('seek'));
@@ -1525,6 +1525,137 @@ const checks = [
     check(t, (await q.evaluate(() => document.querySelector('.viewer.lb .lbFiles').getAttribute('aria-label'))) === 'Search' && await shown(q, '#seek'), 'with the search, a phone\'s lightbox has the search where the list was, and it opens');
   }],
 
+  ['reading comfort', async (t) => {
+    // The themes for reading comfort (29 October 2026; REVIEW.md 97): in the menu, and each meets EVALUATION.md's bars.
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const themes = await p.evaluate(() => [...document.querySelectorAll('#theme optgroup[label="For reading comfort"] option')].map((o) => o.value));
+    check(t, themes.join() === 'quiet,cream,rosetint,dim,contrast,greyscale', `the six themes for reading comfort are in the menu (${themes})`);
+    const ratios = await p.evaluate((list) => {
+      const probe = document.createElement('span'); document.body.append(probe);
+      const rgb = (css) => { probe.style.color = ''; probe.style.color = css; return getComputedStyle(probe).color.match(/[\d.]+/g).map(Number).slice(0, 3); };
+      const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const ratio = (a, b) => { const x = lum(rgb(a)), y = lum(rgb(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const out = {};
+      for (const th of [...list, 'plain', 'eva']) {
+        document.documentElement.dataset.theme = th;
+        const v = (n) => `var(--${n})`, cs = getComputedStyle(document.documentElement);
+        out[th] = { ink: ratio(v('ink'), v('paper')), muted: Math.min(ratio(v('muted'), v('paper')), ratio(v('muted'), v('shade'))), accent: ratio(v('accent'), v('paper')),
+          comment: ratio(v('c-com'), v('shade')), edge: ratio(v('field-edge'), v('paper')), ok: ratio(v('ok'), v('paper')), bad: ratio(v('bad'), v('paper')),
+          tokens: ['--ok', '--warn', '--wait', '--bad'].map((n) => cs.getPropertyValue(n).trim()).join(' ') };
+      }
+      probe.remove();
+      return out;
+    }, themes);
+    const short = Object.entries(ratios).filter(([th]) => themes.includes(th)).flatMap(([th, r]) => [['ink', 7], ['muted', 4.5], ['accent', 4.5], ['comment', 4.5], ['edge', 3], ['ok', 3], ['bad', 4.5]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`));
+    check(t, !short.length, `each meets the bars: text 7, secondary text, links, code comments and wrong 4.5, field edges and marks 3${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
+    check(t, ratios.plain.tokens === '#3f8f4f #e2a400 #b9770e #c0392b' && ratios.eva.tokens === ratios.plain.tokens, `the themes from before keep the colours they had (${ratios.plain.tokens})`);
+    // Sizes (REVIEW.md 93): no text under 12 px, no control under 24 px (links in running text, a document's or a note's, apart: WCAG 2.5.8's inline exception).
+    const sizes = (q) => q.evaluate(() => {
+      const vis = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && !e.closest('[hidden], [aria-hidden="true"], svg'); };
+      let small = 9999;
+      for (const n of document.querySelectorAll('body *')) if (vis(n) && [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim())) small = Math.min(small, parseFloat(getComputedStyle(n).fontSize));
+      const tiny = [...document.querySelectorAll('button, a[href], input, select, textarea, [role="button"], summary')].filter((e) => vis(e) && !(e.tagName === 'A' && e.closest('.md p, .md li, .note .text')))
+        .filter((e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height) < 23.5; }).map((e) => (e.title || e.textContent || e.tagName).trim().slice(0, 24));
+      return { small, tiny };
+    });
+    let s = await sizes(p);
+    check(t, s.small >= 12 && !s.tiny.length, `on a computer: text 12 px or more (smallest ${s.small}), no control under 24 px${s.tiny.length ? ' (' + s.tiny.join(' | ') + ')' : ''}`);
+    const m = await page(t, PHONE);
+    await open(m, 'c-lessons-project/README.md');
+    await until(m, () => document.querySelector('.pane .md h1'));
+    s = await sizes(m);
+    const floor = await m.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--fs-xs').trim());
+    check(t, s.small >= 12 && floor === '13px' && !s.tiny.length, `on a phone: the smallest text's size is 13 px (${floor}), none under 12 (smallest ${s.small}), no control under 24 px${s.tiny.length ? ' (' + s.tiny.join(' | ') + ')' : ''}`);
+    // Keyboard (REVIEW.md 91): from the top, Tab and Enter to the text; Tab, Tab and Enter to the note box (it was 52 Tabs).
+    const k = await page(t);
+    await open(k, 'c-lessons-project/README.md');
+    await until(k, () => document.querySelector('.pane .md h1'));
+    await k.keyboard.press('Tab');
+    const first = await k.evaluate(() => document.activeElement?.id);
+    await k.keyboard.press('Enter');
+    const text = await k.evaluate(() => !!document.activeElement?.closest('.pane'));
+    await k.reload();
+    await until(k, () => document.querySelector('.pane .md h1'));
+    await k.keyboard.press('Tab'); await k.keyboard.press('Tab'); await k.keyboard.press('Enter');
+    check(t, first === 'skipText' && text && await k.evaluate(() => document.activeElement?.id === 'input'), `the first Tab is "Skip to the text" (${first}), which goes to the text; the second, "Skip to the note box", goes there`);
+  }],
+
+  ['redraws', async (t) => {
+    // What is drawn again, and what is left (REVIEW.md 103): a drag over a paragraph does not draw the notes again at
+    // each step; a note from another device on another document leaves the page's highlights and this document's notes
+    // as they are; one on this document without words draws the notes, not the highlights.
+    const doc = 'c-lessons-project/README.md', p = await page(t);
+    await open(p, doc);
+    await until(p, () => document.querySelectorAll('.pane.active .md p').length > 2);
+    const words = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md p')].map((x) => x.textContent.match(/[A-Za-z]{7,}/g) || []).flat().filter((w, i, all) => all.indexOf(w) === i && all.filter((x) => x === w).length === 1).slice(0, 2));
+    for (const q of words) await api('/api/notes', 'POST', { doc, quote: q, text: 'on ' + q, status: 'open' });
+    await until(p, () => document.querySelectorAll('.pane.active mark[data-note]').length >= 2, null, 10000);
+    await p.waitForTimeout(3500);   // the last of those changes taken up too (at most every 3 s: applyChanges)
+    const tag = () => p.evaluate(() => { for (const m of document.querySelectorAll('.pane.active mark[data-note], #notes .note')) m.__kept = 1; });
+    const kept = () => p.evaluate(() => ({ marks: [...document.querySelectorAll('.pane.active mark[data-note]')].every((m) => m.__kept), notes: [...document.querySelectorAll('#notes .note')].every((n) => n.__kept), count: document.querySelectorAll('#notes .note').length }));
+    await tag();
+    await api('/api/notes', 'POST', { doc: 'attack.md', text: 'from elsewhere', status: 'open' });
+    await p.waitForTimeout(4000);   // changes on disk are taken up at most every 3 s (applyChanges)
+    let k = await kept();
+    check(t, k.marks && k.notes, `a note from another device on another document: this page's highlights and notes left as they were (${JSON.stringify(k)})`);
+    const n0 = k.count;
+    await api('/api/notes', 'POST', { doc, text: 'a note on no words', status: 'open' });
+    await until(p, (n) => document.querySelectorAll('#notes .note').length > n, n0, 10000);
+    k = await kept();
+    check(t, k.marks && !k.notes, `one on this document, on no words: its notes drawn again, its highlights not (${JSON.stringify(k)})`);
+    // A drag over a paragraph: the notes drawn at most twice (the first words, and the end), not at each step.
+    await p.evaluate(() => { window.__drawn = 0; new MutationObserver((l) => { for (const r of l) if (r.removedNodes.length > 3) window.__drawn++; }).observe(document.getElementById('notes'), { childList: true }); });
+    const r = await p.evaluate(() => { const x = [...document.querySelectorAll('.pane.active .md p')].find((e) => e.textContent.length > 80 && e.getBoundingClientRect().top > 60); x.scrollIntoView({ block: 'center' }); const b = x.getBoundingClientRect(); return { x: b.left + 2, y: b.top + 8, w: b.width - 10 }; });
+    await p.mouse.move(r.x, r.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 20; i++) await p.mouse.move(r.x + (r.w * i) / 20, r.y);
+    await p.mouse.up();
+    await p.waitForTimeout(400);
+    const drawn = await p.evaluate(() => window.__drawn), said = await p.evaluate(() => getSelection().toString().length);
+    check(t, said > 20 && drawn <= 2, `a drag over a paragraph (${said} characters selected): the notes drawn ${drawn} times, not at each step`);
+  }],
+  ['kept list stays put', async (t) => {
+    // "On this device": removing a copy, or a folder of them, draws the list again. The folders opened stay open and
+    // the closed stay closed, nothing moves (the order is the one they had once measured, not again by size), the place
+    // scrolled to stays, the keyboard is on the next copy's remove button in that folder (or on the next folder's line,
+    // the folder gone), and the folder removed from is marked.
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await p.click('#settingsBtn');
+    const b = p.locator('#settings button', { hasText: 'keep all documents' });
+    if (await b.count()) await b.first().evaluate((x) => x.click());
+    await until(p, () => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000);
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((x) => /everything on this device/.test(x.textContent)).click());
+    await until(p, () => /Copies kept here: \d/.test(document.getElementById('gate').innerText), null, 30000);
+    const look = () => p.evaluate(() => {
+      const dets = [...document.querySelectorAll('#gate details.keptFolder')];
+      const f = document.activeElement, det = f?.closest('details.keptFolder');
+      return { names: dets.map((d) => d.dataset.key), open: dets.filter((d) => d.open).map((d) => d.dataset.key), lately: dets.filter((d) => d.classList.contains('lately')).map((d) => d.dataset.key),
+        y: document.getElementById('gate').scrollTop, focus: f ? (f.tagName === 'SUMMARY' ? 'line of ' : f.closest('.dev') ? 'remove in ' : f.tagName + ' in ') + (det?.dataset.key || '') : '' };
+    });
+    const first = await look();
+    // Two folders with more than one copy opened (the list has more than three, so all start closed), then scrolled.
+    const two = await p.evaluate(() => { const ds = [...document.querySelectorAll('#gate details.keptFolder')].filter((d) => d.querySelectorAll(':scope > .dev').length > 2).slice(-2); for (const d of ds) d.open = true; return ds.map((d) => d.dataset.key); });
+    await p.waitForTimeout(100);
+    await p.evaluate((k) => [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k).scrollIntoView({ block: 'start' }), two[0]);   // not to the very end, where a shorter list cannot stay
+    const before = await look();
+    // A copy in the first of them removed: pressed, then pressed again ("remove from device?").
+    await p.evaluate((k) => { const d = [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k); const btn = d.querySelectorAll(':scope > .dev button')[1]; btn.click(); btn.click(); }, two[0]);
+    await until(p, (n) => document.querySelectorAll('#gate .dev').length === n - 1, await p.evaluate(() => document.querySelectorAll('#gate .dev').length));
+    const one = await look();
+    check(t, first.open.length === 0 && two.length === 2, `the list starts with its folders closed (${first.names.length} folders)`);
+    check(t, one.open.join() === before.open.join() && one.names.join() === before.names.join(), `a copy removed: the same folders open, in the same order (${one.open.join(', ')})`);
+    check(t, Math.abs(one.y - before.y) < 4 && one.y > 0, `  scrolled where it was (${before.y} → ${one.y})`);
+    check(t, one.focus === 'remove in ' + two[0] && one.lately.join() === two[0], `  the keyboard on the next copy's remove, the folder marked (${one.focus})`);
+    // The whole of the first of them removed: the next folder's line has the keyboard; the other stays open.
+    await p.evaluate((k) => { const d = [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k); const btn = d.querySelector('summary button'); btn.click(); btn.click(); }, two[0]);
+    await until(p, (k) => ![...document.querySelectorAll('#gate details.keptFolder')].some((x) => x.dataset.key === k), two[0]);
+    const gone = await look();
+    check(t, gone.open.join() === before.open.filter((k) => k !== two[0]).join() && gone.names.join() === before.names.filter((k) => k !== two[0]).join() && gone.focus === 'line of ' + before.names[before.names.indexOf(two[0]) + 1], `a folder removed: the rest as they were, the keyboard on the next folder's line (${gone.focus})`);
+    await p.evaluate(() => document.querySelector('#gate .x')?.click());
+  }],
   ['one more note on a highlight', async (t) => {
     // A highlight with a note; that note opened from the flyout to be edited; then "+ new annotation": the box is
     // emptied, and what is written is a second note on the same highlight, beside the first in the notes panel.
@@ -1685,7 +1816,7 @@ const checks = [
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
     const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
-    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha', `the panel themes come after the reader's own, which are as they were (${values})`);
+    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,contrast,greyscale', `the panel themes come after the reader's own, which are as they were, and the reading-comfort ones last (${values})`);
     const plainBefore = await look();
     const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, cut: t.overflow + ' ' + t.textOverflow + ' ' + t.position + ' ' + t.pointerEvents, behind: f.content, behindInk: f.color }; });
     const sideBefore = await side();
@@ -1992,8 +2123,20 @@ const checks = [
     await p.click('.pane.active .tab.active', { button: 'right' });
     await until(p, () => !document.getElementById('itemMenu').hidden);
     check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Open')), 'a tab has the menu of what it shows');
+    check(t, await p.evaluate(() => ![...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Open in a new tab')), '  without "Open in a new tab": it has its tab');
     await p.mouse.click(3, 3);
     await until(p, () => document.getElementById('itemMenu').hidden);
+    // "Open in a new tab": a tab of its own in the middle, after what is open there, which stays; again, another tab.
+    const tabsOf = (q) => q.evaluate(() => [...document.querySelectorAll('.pane')].map((e) => [...e.querySelectorAll('.tab[title]')].map((b) => b.title)));
+    const was = (await tabsOf(p))[0];
+    for (const path of ['attack.md', 'fonts.pdf']) {
+      await p.click(`#tree .file[data-path="${path}"]`, { button: 'right' });
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open in a new tab').click());
+      await until(p, (x) => document.querySelector('.pane.active .tab.active')?.title === x, path);
+    }
+    const now = await tabsOf(p);
+    check(t, now.length === 1 && now[0].join() === [...was, 'attack.md', 'fonts.pdf'].join(), `"Open in a new tab", twice: each a tab of its own after what was open, in the middle, none on the right (${JSON.stringify(now)})`);
     // Several picked: keep them all on this device from the bar.
     await p.evaluate(() => document.getElementById('groupBtn').click());
     await until(p, () => document.querySelectorAll('#tree .file .pickBtn').length >= 2);
@@ -2011,6 +2154,11 @@ const checks = [
     await until(m, () => !document.getElementById('itemMenu').hidden);
     check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
     check(t, await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'); return getComputedStyle(e).userSelect === 'none' && getComputedStyle(e.querySelector('*') || e).userSelect === 'none'; }), '  and the press selects none of its text (no iOS selection or callout over it)');
+    const mWas = (await tabsOf(m))[0];
+    await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open its page in a new tab').click());
+    await until(m, (n) => document.querySelectorAll('.pane .tab[title]').length > n, mWas.length);
+    const mNow = await tabsOf(m);
+    check(t, mNow.length === 1 && mNow[0].length === mWas.length + 1 && mNow[0].slice(0, -1).join() === mWas.join(), `on a phone, "Open its page in a new tab" adds a tab after the open one (${JSON.stringify(mNow)})`);
     await api('/api/config', 'PUT', { collections: [] });
   }],
   ['keep a tag', async (t) => {
