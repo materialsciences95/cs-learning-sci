@@ -1,5 +1,12 @@
 # Hub — to do
 
+## A guide to re-renders, React-centred (30 October 2026; `sample/docs/10-react-rendering/`)
+
+- [x] `01-rerenders-and-the-layers-under-them.md` and its `.pdf` (22 pages, A4): what a render is at each layer (React, JavaScript, V8, the browser engine, the OS); why components render; the usual causes; prevention in order of preference (structure, then memoisation and the React Compiler); measuring and testing (Profiler, DevTools, `PerformanceObserver`, render counts in unit tests, Playwright with the DevTools Protocol); memory from fibers down to decoded images; correctness, stability, security, persistence, TypeScript and event-loop quirks; this hub's fixes (`REVIEW.md` 103) as the case study; checklists; five exercises with answers
+- [x] The PDF is made from the markdown by Chromium (marked, highlight.js from `hub/node_modules`); to make it again after an edit, the script used is not kept in the repository (a page of Playwright: `page.setContent`, `page.pdf`)
+- [ ] Its sources are cited by name, not by address: the session could not reach the sites. Open each, check it says what the guide says, and add the links (to the guide and to `sample/references.md`)
+- [ ] Copy into `data/docs/` on the user's computer (a new file in `sample/` does not reach a `data/` made before it)
+
 ## Less drawn again: selecting, notes from elsewhere, saving a note (30 October 2026; `REVIEW.md` 103)
 
 - [x] Measured what each everyday action draws again (a scratch workspace of 1,546 files and 150 notes; a MutationObserver per part of the page, long tasks, CPU profile, DOM counters): the worst were the notes panel at every step of a drag selecting words, every highlight put into the page again at each redraw of the notes, the reader's own writes coming back and drawn again, and the books' starts redrawing the notes after the start
