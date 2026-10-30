@@ -3607,15 +3607,16 @@ function renderTree() {
     for (const part of d.path.split('/').slice(0, -1)) { node = node.dirs[part] ??= { dirs: {}, files: [] }; if (/\.epub$/i.test(part)) break; }
     node.files.push(d);
   }
-  // The first line is the workspace's front page, under the workspace's name. At its end: make a group, add files, upload a folder.
+  // The first line is the workspace's front page, under the workspace's name. Under it, a row of the list's own buttons:
+  // make a tag, add files, upload a folder (at the line's end they lay under the ⋯ that comes over a line pointed at).
   const front = docs.find((d) => d.front), frontRow = front ? fileRow(front, config.title || 'Front page', counts) : null, head = front && matchesFind(front) ? frontRow : el('div', 'file bare');
   head.classList.add('head');
   // Its keep mark is not on the line, where the room goes to the name: it is on the home button over the list, between the title and the house.
   const st = frontRow?.querySelector('.st');
   $('hubHome').querySelector('.st')?.remove();
   if (st) $('hubHome').querySelector('svg').before(st);
-  if (tools && !seekOn()) head.append(tools);   // with search to get around, they are in the search (see applySeek)
   treeEl.append(head);
+  if (tools && !seekOn()) { const row = el('div', 'treeToolsRow'); row.append(tools); treeEl.append(row); }   // with search to get around, they are in the search (see applySeek)
   const draw = (node, parent, prefix) => {
     // A folder's own front page comes first, under that name.
     const fp = prefix ? node.files.find((f) => isFront(f.path)) : null;

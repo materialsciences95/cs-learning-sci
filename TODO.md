@@ -1,5 +1,14 @@
 # Hub — to do
 
+## The list's buttons on a row of their own (30 October 2026)
+
+- [x] The #, + and upload-folder buttons were at the end of the file list's first line (the workspace's name), which is an item: pointing at it brought the ⋯ over the upload button. They are now a row of their own under that line (`.treeToolsRow`, `renderTree` in `app.js`), lined up with the names; with search to get around they are in the search's foot as before. Looked at in Chromium on a computer (1200 px, the ⋯ shown over the line, clear of them) and a phone (390 px, the Files drawer); the browser suite. Not on an iPhone itself
+
+## Chordbook songs brought over from the later line of work (30 October 2026)
+
+- [x] The four commits of the Chordbook work (`b2daf7d`, `f3157b1`, `b2549f7`, `1993aa9`, from PR 21's line, which this branch's `main` was rewound before) picked onto this branch with `-x`, nothing else from that line (not the code sandbox, the handoff, the device pairing). Its finding is `REVIEW.md` 102 here (87 there, which this branch had used). Checked: the server built, `make test` (300 requests, the 298 here and its two), the small profile, `make memory`, the browser suite, `npm run test:offline`
+- [ ] When the later line is merged here, `REVIEW.md` 87 there is 102 here: keep 102
+
 ## "Open in a new tab" in the ⋯ menu (30 October 2026)
 
 - [x] The item menu (⋯, the context menu, a long press) has "Open in a new tab" on a file or a book, and "Open its page in a new tab" on a folder and a tag ("Open in a new tab" on a collection): a tab of its own in the middle pane (on a phone, the pane it shows), after the tabs there, nothing replaced and nothing opened on the right; pressed again on another thing, another tab (`itemActions` in `app.js`; `openDoc` with `keep`). Left out for what has a tab already, which `openDoc` would only go to (a document is in one tab at most)

@@ -400,6 +400,9 @@
   #treeTools { flex: none; align-self: center; display: flex; align-items: center; gap: 2px; margin-left: auto; }
   #treeTools .ic { visibility: visible; width: 22px; height: 22px; padding: 3px; color: var(--muted); }
   #treeTools .ic:hover { color: var(--accent); }
+  /* their row under the list's first line, lined up with the names (not at the line's end, where the ⋯ comes) */
+  .treeToolsRow { display: flex; padding: 0 0 4px 6px; }
+  .treeToolsRow #treeTools { margin-left: 0; gap: 6px; }
   .file.bare { cursor: default; }
   #sideTools button { margin: 0 4px 8px 0; }
   .label { font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 8px 0 4px; border-top: 1px solid var(--rule); }
