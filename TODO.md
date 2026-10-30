@@ -1,5 +1,11 @@
 # Hub — to do
 
+## Removing from "On this device" leaves the list as it was (30 October 2026)
+
+- [x] Each removal drew the list again from nothing (`showGate`): the folders went back to their default (closed, with more than three), were sorted again by their new sizes (so one shrunk moved), and the focus went to the first button, scrolling to the top. Now (`showKept` in `app.js`): what was opened or closed is remembered per folder or tag (`opened`; a folder's default is recorded when first drawn, so fewer folders after a removal opens none of the rest); the order is frozen once measured (`rank`, by size then, appended to for anything new); the scroll is put back; the keyboard goes to the next copy's remove button in that folder, or the next folder's line when the folder went; the folder last removed from is marked (`.lately`, an accent bar)
+- [x] Checked: browser check "kept list stays put" (fails on the code before: the folders closed, scrolled to 0, focus on the first button); the whole suite (60); `npm run test:offline` (which uses "by tag" and "check that each opens" in that list)
+- [ ] Not tried on an iPhone itself; the order is frozen for as long as the list is open, and sorted by size again when it is opened next
+
 ## The list's buttons on a row of their own (30 October 2026)
 
 - [x] The #, + and upload-folder buttons were at the end of the file list's first line (the workspace's name), which is an item: pointing at it brought the ⋯ over the upload button. They are now a row of their own under that line (`.treeToolsRow`, `renderTree` in `app.js`), lined up with the names; with search to get around they are in the search's foot as before. Looked at in Chromium on a computer (1200 px, the ⋯ shown over the line, clear of them) and a phone (390 px, the Files drawer); the browser suite. Not on an iPhone itself

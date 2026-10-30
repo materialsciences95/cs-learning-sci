@@ -1579,6 +1579,46 @@ const checks = [
     check(t, first === 'skipText' && text && await k.evaluate(() => document.activeElement?.id === 'input'), `the first Tab is "Skip to the text" (${first}), which goes to the text; the second, "Skip to the note box", goes there`);
   }],
 
+  ['kept list stays put', async (t) => {
+    // "On this device": removing a copy, or a folder of them, draws the list again. The folders opened stay open and
+    // the closed stay closed, nothing moves (the order is the one they had once measured, not again by size), the place
+    // scrolled to stays, the keyboard is on the next copy's remove button in that folder (or on the next folder's line,
+    // the folder gone), and the folder removed from is marked.
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await p.click('#settingsBtn');
+    const b = p.locator('#settings button', { hasText: 'keep all documents' });
+    if (await b.count()) await b.first().evaluate((x) => x.click());
+    await until(p, () => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000);
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((x) => /everything on this device/.test(x.textContent)).click());
+    await until(p, () => /Copies kept here: \d/.test(document.getElementById('gate').innerText), null, 30000);
+    const look = () => p.evaluate(() => {
+      const dets = [...document.querySelectorAll('#gate details.keptFolder')];
+      const f = document.activeElement, det = f?.closest('details.keptFolder');
+      return { names: dets.map((d) => d.dataset.key), open: dets.filter((d) => d.open).map((d) => d.dataset.key), lately: dets.filter((d) => d.classList.contains('lately')).map((d) => d.dataset.key),
+        y: document.getElementById('gate').scrollTop, focus: f ? (f.tagName === 'SUMMARY' ? 'line of ' : f.closest('.dev') ? 'remove in ' : f.tagName + ' in ') + (det?.dataset.key || '') : '' };
+    });
+    const first = await look();
+    // Two folders with more than one copy opened (the list has more than three, so all start closed), then scrolled.
+    const two = await p.evaluate(() => { const ds = [...document.querySelectorAll('#gate details.keptFolder')].filter((d) => d.querySelectorAll(':scope > .dev').length > 2).slice(-2); for (const d of ds) d.open = true; return ds.map((d) => d.dataset.key); });
+    await p.waitForTimeout(100);
+    await p.evaluate((k) => [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k).scrollIntoView({ block: 'start' }), two[0]);   // not to the very end, where a shorter list cannot stay
+    const before = await look();
+    // A copy in the first of them removed: pressed, then pressed again ("remove from device?").
+    await p.evaluate((k) => { const d = [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k); const btn = d.querySelectorAll(':scope > .dev button')[1]; btn.click(); btn.click(); }, two[0]);
+    await until(p, (n) => document.querySelectorAll('#gate .dev').length === n - 1, await p.evaluate(() => document.querySelectorAll('#gate .dev').length));
+    const one = await look();
+    check(t, first.open.length === 0 && two.length === 2, `the list starts with its folders closed (${first.names.length} folders)`);
+    check(t, one.open.join() === before.open.join() && one.names.join() === before.names.join(), `a copy removed: the same folders open, in the same order (${one.open.join(', ')})`);
+    check(t, Math.abs(one.y - before.y) < 4 && one.y > 0, `  scrolled where it was (${before.y} → ${one.y})`);
+    check(t, one.focus === 'remove in ' + two[0] && one.lately.join() === two[0], `  the keyboard on the next copy's remove, the folder marked (${one.focus})`);
+    // The whole of the first of them removed: the next folder's line has the keyboard; the other stays open.
+    await p.evaluate((k) => { const d = [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k); const btn = d.querySelector('summary button'); btn.click(); btn.click(); }, two[0]);
+    await until(p, (k) => ![...document.querySelectorAll('#gate details.keptFolder')].some((x) => x.dataset.key === k), two[0]);
+    const gone = await look();
+    check(t, gone.open.join() === before.open.filter((k) => k !== two[0]).join() && gone.names.join() === before.names.filter((k) => k !== two[0]).join() && gone.focus === 'line of ' + before.names[before.names.indexOf(two[0]) + 1], `a folder removed: the rest as they were, the keyboard on the next folder's line (${gone.focus})`);
+    await p.evaluate(() => document.querySelector('#gate .x')?.click());
+  }],
   ['one more note on a highlight', async (t) => {
     // A highlight with a note; that note opened from the flyout to be edited; then "+ new annotation": the box is
     // emptied, and what is written is a second note on the same highlight, beside the first in the notes panel.

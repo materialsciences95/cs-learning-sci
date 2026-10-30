@@ -1047,6 +1047,8 @@
   #gate details.keptFolder > summary span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   #gate details.keptFolder > summary button { flex: none; }
   #gate details.keptFolder > .dev { padding-left: 14px; }
+  /* the folder last removed from (showKept): a bar down its side, to find it again at a glance */
+  #gate details.keptFolder.lately { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
   #gate h5 button.link { font-weight: 400; text-transform: none; letter-spacing: 0; }
   /* "choose with the other chooser", after the folder picker came back with nothing (see offerOtherChooser) */
   .otherChooser { position: fixed; z-index: 40; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 8px 12px; border: 1px solid var(--rule); background: var(--paper); box-shadow: 0 6px 20px rgba(0, 0, 0, .15); font: 13px var(--head); }

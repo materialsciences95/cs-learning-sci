@@ -1635,6 +1635,13 @@ const showSpace = () => showKept('size');
 async function showKept(order = 'folder') {
   const items = new Map();   // root + '|' + book or path -> { id, root, url, from, here, label, unit, folder, keys, size, book }
   let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder', checking = false, checked = false;
+  // What a removal leaves as it was: each folder or tag left open or closed by the user (`opened`), the order the lines had
+  // once measured (`rank`: largest first then, not again after each removal, so nothing moves under the pointer), the
+  // place scrolled to, and the keyboard's place (`after`: the next copy's remove button in that folder, else its line).
+  // The folder last removed from is marked (`lately`), so it is easy to find again.
+  const opened = new Map(), rank = new Map();
+  let after = null, lately = '';
+  const ranked = (keys) => { if (!measuring) for (const k of keys) if (!rank.has(k)) rank.set(k, rank.size); return (a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity); };
   // Each copy of this workspace's read back whole, a piece at a time (so a large one is never held whole): one the
   // browser cannot read is marked with its reason. Another workspace's are not opened from here, so not checked.
   const checkCopies = async () => {
@@ -1658,6 +1665,11 @@ async function showKept(order = 'folder') {
     e.preventDefault();
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = ask; b.classList.add('sure'); return; }
     b.disabled = true;
+    // Where the keyboard goes once it is gone: the copy after it in its folder (or the one before), else the folder's line,
+    // else (the folder gone) the next folder's. Largest first, the copies are in no folder: the one after it in the list.
+    const det = b.closest('details.keptFolder'), box = det || b.closest('.card'), rows = box ? [...box.querySelectorAll(':scope > .dev')] : [];
+    lately = det?.dataset.key || '';
+    after = { key: lately, at: rows.indexOf(b.closest('.dev')), next: det?.nextElementSibling?.dataset?.key || '' };
     await act();
   }; };
   // As dropCopy does, for every key of what is removed at once; the lists are drawn again once.
@@ -1736,7 +1748,8 @@ async function showKept(order = 'folder') {
     const groups = new Map();
     for (const it of items.values()) { if (!groups.has(it.from)) groups.set(it.from, []); groups.get(it.from).push(it); }
     const sum = (list) => list.reduce((n, it) => n + it.size, 0);
-    for (const [from, list] of [...groups].sort((x, y) => (y[1][0].here ? 1 : 0) - (x[1][0].here ? 1 : 0) || sum(y[1]) - sum(x[1]))) {
+    const fromSorted = [...groups].sort((x, y) => (y[1][0].here ? 1 : 0) - (x[1][0].here ? 1 : 0) || sum(y[1]) - sum(x[1])), fromOrder = ranked(fromSorted.map(([f]) => 'from|' + f));
+    for (const [from, list] of fromSorted.sort((x, y) => fromOrder('from|' + x[0], 'from|' + y[0]))) {
       const h = el('h5', '', `${from} · ${size(sum(list))} `), all = el('button', 'link', 'remove all');
       all.title = 'Remove every copy kept from here. They stay on the server.';
       twice(all, 'remove all from this device?', () => drop(list));
@@ -1755,18 +1768,37 @@ async function showKept(order = 'folder') {
         if (!tags.length) put('', it);
         for (const t of tags) put('#' + t, it);
       }
-      for (const [name, inside] of [...sets].sort((x, y) => (byTag ? (x[0] ? 0 : 1) - (y[0] ? 0 : 1) : 0) || sum(y[1]) - sum(x[1]))) {
-        const det = el('details', 'keptFolder'), s = el('summary'), out = el('button', '', byTag ? 'remove these' : 'remove folder');
+      const keyOf = (name) => `${from}|${byTag ? 'tag' : 'folder'}|${name}`;
+      const setSorted = [...sets].sort((x, y) => (byTag ? (x[0] ? 0 : 1) - (y[0] ? 0 : 1) : 0) || sum(y[1]) - sum(x[1])), setOrder = ranked(setSorted.map(([n]) => keyOf(n)));
+      for (const [name, inside] of setSorted.sort((x, y) => setOrder(keyOf(x[0]), keyOf(y[0])))) {
+        const key = keyOf(name);
+        const det = el('details', 'keptFolder' + (key === lately ? ' lately' : '')), s = el('summary'), out = el('button', '', byTag ? 'remove these' : 'remove folder');
+        det.dataset.key = key;
         out.title = byTag ? 'Remove the copies of everything under this tag from the device. They stay on the server.' : 'Remove the copies of everything in this folder from the device. It stays on the server.';
         twice(out, 'remove all of it?', () => drop(inside));
         s.append(el('span', '', name || (byTag ? 'No tag' : 'At the top')), el('small', '', ` ${inside.length} · ${size(sum(inside))} `), out);
         det.append(s, ...inside.sort((x, y) => y.size - x.size).map((it) => row(it, byTag)));
-        det.open = sets.size <= 3;
+        if (!opened.has(key)) opened.set(key, sets.size <= 3);   // as first drawn: fewer folders after a removal opens no others
+        det.open = opened.get(key);
+        det.ontoggle = () => opened.set(key, det.open);
         card.append(det);
       }
     }
   };
-  const redraw = () => showGate('On this device', fill, true);
+  const redraw = () => {
+    const y = gate.hidden ? null : gate.scrollTop, there = after;
+    after = null;
+    showGate('On this device', fill, true);
+    if (y == null) return;
+    // showGate focuses its first button, scrolling to the top: back to where it was, and after a removal the keyboard too.
+    if (there) {
+      const find = (k) => (k ? [...gate.querySelectorAll('details.keptFolder')].find((d) => d.dataset.key === k) : null);
+      const det = find(there.key), box = there.key ? det : gate.querySelector('.card'), rows = box ? [...box.querySelectorAll(':scope > .dev')] : [];
+      const to = rows.length && there.at >= 0 ? rows[Math.min(there.at, rows.length - 1)].querySelector('button') : (det || find(there.next))?.querySelector('summary');
+      to?.focus({ preventScroll: true });
+    }
+    gate.scrollTop = y;
+  };
   redraw();
   if (navigator.storage?.estimate) used = await navigator.storage.estimate().catch(() => null);
   if (navigator.storage?.persisted && durable == null) durable = await navigator.storage.persisted().catch(() => null);
