@@ -2046,8 +2046,20 @@ const checks = [
     await p.click('.pane.active .tab.active', { button: 'right' });
     await until(p, () => !document.getElementById('itemMenu').hidden);
     check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Open')), 'a tab has the menu of what it shows');
+    check(t, await p.evaluate(() => ![...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Open in a new tab')), '  without "Open in a new tab": it has its tab');
     await p.mouse.click(3, 3);
     await until(p, () => document.getElementById('itemMenu').hidden);
+    // "Open in a new tab": a tab of its own in the middle, after what is open there, which stays; again, another tab.
+    const tabsOf = (q) => q.evaluate(() => [...document.querySelectorAll('.pane')].map((e) => [...e.querySelectorAll('.tab[title]')].map((b) => b.title)));
+    const was = (await tabsOf(p))[0];
+    for (const path of ['attack.md', 'fonts.pdf']) {
+      await p.click(`#tree .file[data-path="${path}"]`, { button: 'right' });
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open in a new tab').click());
+      await until(p, (x) => document.querySelector('.pane.active .tab.active')?.title === x, path);
+    }
+    const now = await tabsOf(p);
+    check(t, now.length === 1 && now[0].join() === [...was, 'attack.md', 'fonts.pdf'].join(), `"Open in a new tab", twice: each a tab of its own after what was open, in the middle, none on the right (${JSON.stringify(now)})`);
     // Several picked: keep them all on this device from the bar.
     await p.evaluate(() => document.getElementById('groupBtn').click());
     await until(p, () => document.querySelectorAll('#tree .file .pickBtn').length >= 2);
@@ -2065,6 +2077,11 @@ const checks = [
     await until(m, () => !document.getElementById('itemMenu').hidden);
     check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
     check(t, await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'); return getComputedStyle(e).userSelect === 'none' && getComputedStyle(e.querySelector('*') || e).userSelect === 'none'; }), '  and the press selects none of its text (no iOS selection or callout over it)');
+    const mWas = (await tabsOf(m))[0];
+    await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open its page in a new tab').click());
+    await until(m, (n) => document.querySelectorAll('.pane .tab[title]').length > n, mWas.length);
+    const mNow = await tabsOf(m);
+    check(t, mNow.length === 1 && mNow[0].length === mWas.length + 1 && mNow[0].slice(0, -1).join() === mWas.join(), `on a phone, "Open its page in a new tab" adds a tab after the open one (${JSON.stringify(mNow)})`);
     await api('/api/config', 'PUT', { collections: [] });
   }],
   ['keep a tag', async (t) => {

@@ -1,5 +1,11 @@
 # Hub — to do
 
+## "Open in a new tab" in the ⋯ menu (30 October 2026)
+
+- [x] The item menu (⋯, the context menu, a long press) has "Open in a new tab" on a file or a book, and "Open its page in a new tab" on a folder and a tag ("Open in a new tab" on a collection): a tab of its own in the middle pane (on a phone, the pane it shows), after the tabs there, nothing replaced and nothing opened on the right; pressed again on another thing, another tab (`itemActions` in `app.js`; `openDoc` with `keep`). Left out for what has a tab already, which `openDoc` would only go to (a document is in one tab at most)
+- [x] Checked: the browser check "item menu" (on a computer two files from the file list's menu, each a new tab after the one open, one pane; the tab's own menu without it; on a phone, a long press on a folder's card adds its page as a tab); the whole suite
+- [ ] Not tried on an iPhone itself
+
 ## Reading-comfort themes, a type and target floor, skip buttons (29 October 2026; `REVIEW.md` 89, 91, 92, 93, 97)
 
 What the user chose from the evaluation below: the five theme suggestions (made six: the tint is two, cream and rose), the text and target floors, and the Tab presses; pinch zoom stays refused (89); Sun Sound and every theme from before stay exactly as they were (92).

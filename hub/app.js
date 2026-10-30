@@ -7764,8 +7764,13 @@ function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); }
 function itemActions(it) {
   const out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
   const target = (p) => encPath(p);
+  // "in a new tab": a tab of its own in the middle pane, after the ones there, what is open left open (as after the tab
+  // bar's +); each such press another tab. Not offered for what has a tab already, which openDoc would only go to.
+  const tabbed = (has) => state.panes.some((x) => x.tabs.some(has));
+  const newTab = (label, path, has = (t) => t === path) => { if (!tabbed(has)) put(label, () => openDoc(path, { pane: phone.matches ? state.active : 0, keep: true })); };   // a phone shows one pane: that one
   if (it.kind === 'file' || it.kind === 'book') {
     const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
+    newTab('Open in a new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);   // a book is one tab, whatever its page
     put('Open beside', () => openDoc(open, { side: true }));
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
@@ -7782,7 +7787,7 @@ function itemActions(it) {
     else put('Put away on this device', () => putAside([it.path]));
   } else if (it.kind === 'folder') {
     const page = pageOf(it.path);
-    if (page) put('Open its page', () => openDoc(page));
+    if (page) { put('Open its page', () => openDoc(page)); newTab('Open its page in a new tab', page); }
     const h = folderHere(it.path);
     if (h.items.length) {
       if (h.all) put('Remove the copies from this device', () => dropFolder(it.path), true);
@@ -7796,6 +7801,7 @@ function itemActions(it) {
     const c = collById(it.id);
     if (!c) return out;
     put('Open', () => openDoc(collPath(it.id)));
+    newTab('Open in a new tab', collPath(it.id));
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
     put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
@@ -7804,6 +7810,7 @@ function itemActions(it) {
   } else if (it.kind === 'tag') {
     const g = groups.find((x) => x.tag === it.tag);
     put('Open its page', () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); });
+    newTab('Open its page in a new tab', tagPath(it.tag));
     put('Open its page beside', () => openDoc(tagPath(it.tag), { side: true }));
     const keep = tagKeepAct(it.tag);
     if (keep) out.push(keep);
