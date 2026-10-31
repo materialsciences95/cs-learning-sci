@@ -459,7 +459,8 @@ const checks = [
     const on = await selectWords(p);
     await write(p, text);
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
-    const made = notesOnDisk().find((n) => n.text === text);
+    let made = notesOnDisk().find((n) => n.text === text);
+    for (let i = 0; i < 40 && !made; i++) { await p.waitForTimeout(100); made = notesOnDisk().find((n) => n.text === text); }
     check(t, made?.quote === on && !!made?.type, `on words selected, it is a highlight in the colour in use, and the note on it (${made?.type})`);
     const parent = notesOnDisk().find((n) => n.text === text);
     check(t, !!parent?.stamps?.text, 'a note reaches the server, stamped');
@@ -505,7 +506,10 @@ const checks = [
     const text = 'Written after a redraw ' + Date.now();
     await write(p, text);
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
-    check(t, notesOnDisk().find((n) => n.text === text)?.quote === on, 'and the note is saved on them');
+    // The note is drawn before the server has written it: wait for the file, as in "moments" (seen failing on CI, 31 October 2026).
+    let saved = notesOnDisk().find((n) => n.text === text);
+    for (let i = 0; i < 40 && !saved; i++) { await p.waitForTimeout(100); saved = notesOnDisk().find((n) => n.text === text); }
+    check(t, saved?.quote === on, `and the note is saved on them${saved ? (saved.quote === on ? '' : ` (on ${JSON.stringify(saved.quote)})`) : ' (not on the server after 4 s)'}`);
     const again = await selectWords(p, 5);
     // A loose file at the top (a starter file's line is inside the starter collection now, closed).
     await p.evaluate(() => document.querySelector('#tree .file[data-path="styled.html"]').click());
