@@ -375,8 +375,8 @@ const checks = [
 
   ['to the other side', async (t) => {
     // The tab bar's "open on right" moves what is being read into a pane on the right (the front page left on the left);
-    // "to other side" then moves it back, the two sides changing places when it was the only tab of its pane. Before
-    // 30 October 2026 both only went to where it already was: nothing happened.
+    // "to other side" from the right, its only tab, closes the right pane and puts it after the tabs on the left
+    // (30 October 2026; the sides swapped before). Before 30 October 2026 both only went to where it already was.
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('#panes .pane .tab.active'));
@@ -384,23 +384,31 @@ const checks = [
     const split = (i, label) => p.evaluate(([i, label]) => { const b = [...document.querySelectorAll('.pane')][i].querySelector('.tabs > button.split'); return b && b.textContent === label && (b.click(), true); }, [i, label]);
     const was = await sides();
     check(t, await split(0, 'open on right'), `one pane: its tab bar says "open on right" (${JSON.stringify(was)})`);
-    await until(p, () => document.querySelectorAll('.pane').length === 2 && document.querySelectorAll('.pane')[1].querySelector('.tab.active article, .tab.active'));
+    await until(p, () => document.querySelectorAll('.pane').length === 2 && document.querySelectorAll('.pane')[1].querySelector('.tab.active'));
     let s = await sides();
     check(t, s.length === 2 && s[1].active === 'c-lessons-project/README.md' && !s[0].tabs.includes('c-lessons-project/README.md') && s[0].active, `"open on right" moves it to a pane on the right, something left on the left (${JSON.stringify(s)})`);
     check(t, await split(1, 'to other side'), 'two panes: the tab bar says "to other side"');
-    await until(p, () => document.querySelectorAll('.pane')[0]?.querySelector('.tab.active')?.title === 'c-lessons-project/README.md');
+    await until(p, () => document.querySelectorAll('.pane').length === 1 && document.querySelector('.pane .tab.active')?.title === 'c-lessons-project/README.md');
     s = await sides();
-    check(t, s.length === 2 && s[0].active === 'c-lessons-project/README.md' && !s[1].tabs.includes('c-lessons-project/README.md'), `"to other side" moves it back to the left, the sides changing places (${JSON.stringify(s)})`);
-    // With more than one tab on its side, only that tab goes across, after the tabs there.
+    check(t, s.length === 1 && s[0].tabs.join() === ['FRONTPAGE.md', 'c-lessons-project/README.md'].join(), `"to other side" from the right closes the right pane, the tab after those on the left (${JSON.stringify(s)})`);
+    // With more than one tab on its side, only that tab goes across.
     await p.click('#tree .file[data-path="c-lessons-project/dyn_array.c"]', { button: 'right' });
     await until(p, () => !document.getElementById('itemMenu').hidden);
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open in a new tab').click());
     await until(p, () => document.querySelectorAll('.pane')[0].querySelector('.tab.active')?.title === 'c-lessons-project/dyn_array.c');
     const before = await sides();
-    check(t, await split(0, 'to other side'), `  with two tabs on the left (${JSON.stringify(before)})`);
+    check(t, await split(0, 'open on right'), `  with three tabs on the left (${JSON.stringify(before)})`);
     await until(p, () => document.querySelectorAll('.pane')[1]?.querySelector('.tab.active')?.title === 'c-lessons-project/dyn_array.c');
     s = await sides();
-    check(t, s[0].tabs.join() === 'c-lessons-project/README.md' && s[0].active === 'c-lessons-project/README.md' && s[1].tabs.join() === [...before[1].tabs, 'c-lessons-project/dyn_array.c'].join(), `only that tab goes across, after the tabs there, the other staying (${JSON.stringify(s)})`);
+    check(t, s[0].tabs.join() === before[0].tabs.filter((x) => x !== 'c-lessons-project/dyn_array.c').join() && s[1].tabs.join() === 'c-lessons-project/dyn_array.c', `only that tab goes across, the others staying (${JSON.stringify(s)})`);
+    // A tab has no × (the ⋯ over a tab pointed at lay over it): "Close this tab" is the first line of its menu.
+    check(t, await p.evaluate(() => ![...document.querySelectorAll('.tab[title] button')].some((b) => b.textContent === '×')), 'a tab has no ×');
+    await p.click('.pane .tab[title="c-lessons-project/dyn_array.c"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    check(t, await p.evaluate(() => document.querySelector('#itemMenu button')?.textContent === 'Close this tab'), '  "Close this tab" is the first line of its menu');
+    await p.evaluate(() => document.querySelector('#itemMenu button').click());
+    await until(p, () => document.querySelectorAll('.pane').length === 1);
+    check(t, !(await sides()).some((x) => x.tabs.includes('c-lessons-project/dyn_array.c')), '  and closes it (its pane with it, it being the only one there)');
     // A phone shows one pane: nothing there offers to open beside, which would only open it.
     const m = await page(t, PHONE);
     await open(m, 'c-lessons-project/README.md');
@@ -410,6 +418,27 @@ const checks = [
     await until(m, () => !document.getElementById('itemMenu').hidden);
     const menu = await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
     check(t, menu.includes('Open in a new tab') && !menu.some((l) => /beside/.test(l)), `  and a file's menu offers a new tab, not "Open beside" (${menu.join(' · ')})`);
+  }],
+
+  ['a new note in sight', async (t) => {
+    // The notes are listed newest first: a note just saved is brought into sight where it is, near the top, not the
+    // list's last element, the oldest (as it was before 30 October 2026).
+    const kept = notesOnDisk(), doc = 'c-lessons-project/README.md';
+    const old = Array.from({ length: 30 }, (_, i) => ({ id: 'old' + i, doc, heading: '', headingText: '', quote: '', type: '', text: 'An older note, number ' + i + '\n\nwith a second line to take room.', ts: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(), status: 'open' }));
+    writeFileSync(join(ws, 'notes', 'notes.json'), JSON.stringify([...kept, ...old], null, 2) + '\n');
+    const p = await page(t);
+    await open(p, doc);
+    await until(p, () => document.querySelectorAll('#notes .note').length >= 30, null, 10000);
+    const box = () => p.evaluate((sel) => { const n = document.querySelector(sel); let s = n?.parentElement; while (s && !(s.scrollHeight > s.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement; if (!n || !s) return null; const a = n.getBoundingClientRect(), b = s.getBoundingClientRect(); return { inSight: a.bottom > b.top && a.top < b.bottom, top: Math.round(s.scrollTop) }; }, '#notes .note');
+    check(t, (await box()) !== null, 'the notes list scrolls (30 older notes)');
+    const text = 'The newest note ' + Date.now();
+    await selectWords(p);
+    await write(p, text);
+    await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
+    await p.waitForTimeout(300);
+    const at = await p.evaluate((s) => { const n = [...document.querySelectorAll('#notes .note')].find((x) => x.textContent.includes(s)); let c = n.parentElement; while (c && !(c.scrollHeight > c.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(c).overflowY))) c = c.parentElement; const a = n.getBoundingClientRect(), b = c.getBoundingClientRect(); return { first: n === document.querySelector('#notes .note'), inSight: a.bottom > b.top && a.top < b.bottom, last: document.querySelector('#notes .note:last-of-type')?.textContent.slice(0, 30) }; }, text);
+    check(t, at.first && at.inSight, `the note just saved is first in the list and in sight, not scrolled past to the oldest (${JSON.stringify(at)})`);
+    writeFileSync(join(ws, 'notes', 'notes.json'), JSON.stringify(kept, null, 2) + '\n');
   }],
 
   ['notes', async (t) => {
@@ -1270,7 +1299,9 @@ const checks = [
     await until(p, () => /At .*0:10–0:15/.test(document.getElementById('context').textContent));
     await write(p, 'All of this stretch');
     await until(p, () => document.querySelectorAll('.player .tl-band').length === 1);
-    const stretch = onDisk().find((n) => n.text === 'All of this stretch');
+    // The band too is drawn before the server has written the note: wait for the file (seen failing on CI, 30 October 2026).
+    let stretch = onDisk().find((n) => n.text === 'All of this stretch');
+    for (let i = 0; i < 40 && !stretch; i++) { await p.waitForTimeout(100); stretch = onDisk().find((n) => n.text === 'All of this stretch'); }
     check(t, stretch && Math.abs(stretch.media.t - 10) < 0.3 && Math.abs(stretch.media.end - 15) < 0.3, `dragging along it writes a note on that stretch (${JSON.stringify(stretch?.media)})`);
     await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"] .at`).click(), stretch.id);
     await until(p, () => document.querySelector('.player .tl-now')?.textContent.includes('All of this stretch'));
