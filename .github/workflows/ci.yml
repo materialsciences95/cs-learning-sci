@@ -7,6 +7,8 @@ name: ci
 # The engine is installed from its private repository (hub/package.json: github:klyle-11/annotation-engine#semver:…),
 # so the job needs to read it: a repository secret ENGINE_READ_TOKEN, a fine-grained token with "Contents: read" on
 # klyle-11/annotation-engine alone (Settings → Secrets and variables → Actions). Without it the install fails, and says so.
+# Devbox (hub/package.json: github:klyle-11/devbox#semver:…, the console) is public: the same rewrite reaches it, and a
+# fine-grained token can read any public repository, so the token needs nothing more for it.
 
 on:
   push:

@@ -1751,22 +1751,29 @@ static http::Response file_response(const string &abs, const char *type) {
   r.length = size;
   return r;
 }
-// The document engine's manifest (engine.hpp), read again only when the file changes (npm installed another version).
-static std::mutex engine_lock;
-static string engine_path;
-static long long engine_stamp = -2;
-static std::shared_ptr<const engine::Manifest> engine_now = std::make_shared<engine::Manifest>();
-static std::shared_ptr<const engine::Manifest> engine_manifest(const string &abs) {
+// A package's manifest (engine.hpp) as last read, read again when it changes on disk (an `npm install` of another version). One for
+// the document engine, one for Devbox.
+struct ManifestCache {
+  explicit ManifestCache(const char *package) : name(package) {}
+  const char *name;
+  std::mutex lock;
+  string path;
+  long long stamp = -2;
+  std::shared_ptr<const engine::Manifest> now = std::make_shared<engine::Manifest>();
+};
+static ManifestCache engine_cache("marginalia-engine"), devbox_cache("devbox");
+static std::shared_ptr<const engine::Manifest> manifest_of(ManifestCache &c, const string &abs) {
   const long long stamp = stamp_of(abs);
-  std::lock_guard<std::mutex> g(engine_lock);
-  if (stamp != engine_stamp || abs != engine_path) {
+  std::lock_guard<std::mutex> g(c.lock);
+  if (stamp != c.stamp || abs != c.path) {
     string text;
-    engine_now = std::make_shared<engine::Manifest>(stamp >= 0 && read_file(abs, text) ? engine::parse(text) : engine::Manifest{});
-    engine_stamp = stamp;
-    engine_path = abs;
+    c.now = std::make_shared<engine::Manifest>(stamp >= 0 && read_file(abs, text) ? engine::parse(text, c.name) : engine::Manifest{});
+    c.stamp = stamp;
+    c.path = abs;
   }
-  return engine_now;
+  return c.now;
 }
+static std::shared_ptr<const engine::Manifest> engine_manifest(const string &abs) { return manifest_of(engine_cache, abs); }
 
 static http::Response asset_response(const string &abs, const char *type) {
   long long stamp = stamp_of(abs);
@@ -2640,6 +2647,20 @@ static http::Response answer(http::Request &req) {
       // and may do nothing else; the one that recolours pages only runs.
       if (name == "worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'\r\n";
       else if (name == "recolor-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self'\r\n";
+      return r;
+    }
+    // Devbox (klyle-11/devbox): the console in the Code section, for small programs typed and run on the device. Served
+    // as the engine is, by its manifest and under a path that names the version, from node_modules or from a copy beside
+    // the page (its dist/ folder as vendor/devbox/). Its runner is the one file that runs what is typed: it is sent with
+    // eval and nothing else, so nothing can be fetched, imported or connected to from it (REVIEW.md 106).
+    if (starts_with(p, "/vendor/devbox/")) {
+      const string dir = is_file(WWW + "/vendor/devbox/manifest.json") ? WWW + "/vendor/devbox" : WWW + "/node_modules/devbox/dist";
+      if (p == "/vendor/devbox/manifest.json") return asset_response(dir + "/manifest.json", "application/json");
+      const std::shared_ptr<const engine::Manifest> manifest = manifest_of(devbox_cache, dir + "/manifest.json");
+      const string name = engine::file_for(*manifest, p.substr(15));
+      if (name.empty() || name.find('/') != string::npos) return http::error(404, "no such file");
+      http::Response r = asset_response(dir + "/" + name, engine::type_of(name));
+      if (name == "runner.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'\r\n";
       return r;
     }
   }

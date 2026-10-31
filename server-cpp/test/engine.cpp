@@ -1,6 +1,7 @@
 // Which of the document engine's files the server serves (src/engine.hpp): only what its manifest lists, under the
 // version it names, never its OCR part, and never a path the manifest could smuggle in.
-//   build/engine-files [path/to/manifest.json]   (also checks the installed package's manifest, if there is one)
+//   build/engine-files [path/to/manifest.json [path/to/devbox/manifest.json]]   (also checks the installed packages'
+//   manifests, the engine's and Devbox's (klyle-11/devbox, served the same way at /vendor/devbox/), where they are)
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -48,6 +49,24 @@ int main(int argc, char **argv) {
     for (const char *f : {"index.js", "worker.js", "html.js", "anchor.js", "selection.js", "themes.js", "recolor-worker.js", "ui.css", "wasm/marginalia_wasm_bg.wasm"})
       check(std::string("installed: ") + f, engine::file_for(got, got.version + "/" + f) == f);
     for (const std::string &f : got.files) check("installed, not OCR: " + f, f.rfind("wasm-ocr/", 0) != 0 && f != "ocr-worker.js");
+  }
+
+  // Devbox's manifest, read the same way under its own name: its files, its runner, and nothing of another package.
+  const engine::Manifest d = engine::parse(R"({"name": "devbox", "version": "0.1.0", "files": ["console.js", "runner.js", "devbox.css", "typescript.js", "../x.js", "a/b/c.js", "notes.md"], "runners": ["runner.js"]})", "devbox");
+  check("devbox: version read", d.version == "0.1.0");
+  check("devbox: its console and runner", engine::file_for(d, "0.1.0/console.js") == "console.js" && engine::file_for(d, "0.1.0/runner.js") == "runner.js");
+  check("devbox: only what is listed, plainly named", d.files.size() == 4 && engine::file_for(d, "0.1.0/package.json").empty() && engine::file_for(d, "0.1.0/../x.js").empty());
+  check("devbox: another version", engine::file_for(d, "0.0.9/console.js").empty());
+  check("devbox: the engine's manifest is not Devbox's", engine::parse(R"({"name": "marginalia-engine", "version": "0.7.1", "files": ["index.js"]})", "devbox").version.empty());
+  check("devbox: Devbox's is not the engine's", engine::parse(R"({"name": "devbox", "version": "0.1.0", "files": ["console.js"]})").version.empty());
+  std::ifstream din(argc > 2 ? argv[2] : "../hub/node_modules/devbox/dist/manifest.json", std::ios::binary);
+  if (din) {
+    std::stringstream text;
+    text << din.rdbuf();
+    const engine::Manifest got = engine::parse(text.str(), "devbox");
+    check("devbox: installed manifest read", !got.version.empty());
+    for (const char *f : {"console.js", "inspect.js", "transform.js", "runner.js", "typescript.js", "devbox.css"})
+      check(std::string("devbox installed: ") + f, engine::file_for(got, got.version + "/" + f) == f);
   }
   if (failed) std::printf("%d of %d engine file checks FAILED\n", failed, checks);
   else std::printf("engine files: %d checks ok%s\n", checks, in ? "" : " (no installed package to check as well)");

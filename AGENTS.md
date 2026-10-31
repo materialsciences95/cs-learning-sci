@@ -13,6 +13,7 @@ A self-directed CS learning environment. The user works in small steps, irregula
   - `references.md` — log of everything cited, with links.
   - `discrete-math/sources/` — do not edit.
 - Run with `cd hub && npm start` (or `./start.sh`), then http://localhost:4321. Both run `server-cpp/hubd`; there is no Node server any more.
+- Devbox, the console (31 October 2026): a page of its own, first in the Code section (`showConsole` in `hub/app.js`), for small programs typed and run on the device; its own package, `klyle-11/devbox`, installed and served as the document engine is (`/vendor/devbox/<version>/`, its runner with eval and nothing else: `REVIEW.md` 106). Change it there, release it, then `npm run devbox:update` in `hub/`. Nothing is ever run on another computer.
 - `REVIEW.md` — findings and their state; `TODO.md` — the plan; `CERTIFICATES.md` — the hub's certificate authority; `server-cpp/API.md` — the contract between page and server. Keep these in step with the code when it changes.
 
 ## Working on the hub's code

@@ -21,6 +21,11 @@ const AT_START = ['anchor.js', 'html.js', 'flyout.js', 'flyout.css', 'markdown.j
 // What a PDF is drawn with: kept as well, so a PDF kept on the device opens without the server. The reader installs
 // without them if they cannot be had (a server from before it had them); they are then kept the first time one is drawn.
 const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs'];
+// Devbox (the console, in the Code section: showConsole in app.js), kept by version as the engine is. All of its files
+// (about 280 KB) are kept at install when the hub has it, so the console opens and runs with the hub out of reach; a
+// hub without it installs without them. A newer version's are kept as they are first asked for, and the older let go.
+const DEVBOX_MANIFEST = '/vendor/devbox/manifest.json';
+const DEVBOX = '/vendor/devbox/';
 const versionOf = async (response) => { try { return response ? (await response.json()).version || null : null; } catch { return null; } };
 const WAIT = 8000;   // how long the check behind a served file may take
 
@@ -40,6 +45,11 @@ self.addEventListener('install', (e) => e.waitUntil((async () => {
     const response = await refresh(cache, ENGINE + version + '/' + name, null);
     if (!response.ok) throw new Error(`Shell file unavailable: ${ENGINE + version}/${name}`);
   }
+  try {
+    const listed = await refresh(cache, DEVBOX_MANIFEST, null);
+    const m = listed.ok ? await listed.clone().json() : null;
+    if (m?.version) for (const name of m.files || []) await refresh(cache, DEVBOX + m.version + '/' + name, null).catch(() => {});
+  } catch { /* no Devbox on this hub: the console says so when opened */ }
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
@@ -70,7 +80,7 @@ self.addEventListener('fetch', (e) => {
   // A page that runs its own scripts apart from the reader (/raw/<page>?app=1: runsItself in app.js), likewise kept once
   // the reader has kept the file, so it opens and runs with the hub out of reach. See page().
   if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/raw/') && url.searchParams.get('app') === '1') { e.respondWith(page(url)); return; }
-  if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE))) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE) || url.pathname.startsWith(DEVBOX))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
     // Nothing kept yet: wait for the server. Each request gets a copy of its own: two asking at once (the engine's
@@ -108,6 +118,7 @@ async function refreshOne(cache, key, held) {
     // A device with no room left to keep it is still given the file.
     if (!(await cache.put(key, r.clone()).then(() => true, () => false))) return r;
     if (key === MANIFEST && held) await keepEngines(cache, [await versionOf(held.clone()), await versionOf(r.clone())]);
+    if (key === DEVBOX_MANIFEST && held) await keepEngines(cache, [await versionOf(held.clone()), await versionOf(r.clone())], DEVBOX, DEVBOX_MANIFEST);
     const was = held && held.headers.get('etag'), now = r.headers.get('etag');
     // A tag changes with a file's time even when its bytes do not: compare the
     // bytes before claiming a page update.
@@ -123,11 +134,12 @@ async function refreshOne(cache, key, held) {
 
 // A newer engine was installed on the server: the files of every version but it and the one before are let go. The one
 // before stays, for a page that is open with it still (it is told "page-updated", and changes over when reloaded).
-async function keepEngines(cache, versions) {
+// Devbox's versions are let go the same way (its own folder and manifest).
+async function keepEngines(cache, versions, folder = ENGINE, manifest = MANIFEST) {
   for (const request of await cache.keys()) {
     const path = new URL(request.url).pathname;
-    if (!path.startsWith(ENGINE) || path === MANIFEST) continue;
-    if (!versions.includes(path.slice(ENGINE.length).split('/')[0])) await cache.delete(request);
+    if (!path.startsWith(folder) || path === manifest) continue;
+    if (!versions.includes(path.slice(folder.length).split('/')[0])) await cache.delete(request);
   }
 }
 
