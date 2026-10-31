@@ -2875,6 +2875,7 @@ const locks = () => config.locks || {};
 const gateOf = (path) => Object.keys(locks()).filter((f) => path.startsWith(f + '/') && !unlocked.has(f)).sort((a, b) => a.length - b.length)[0] || null;
 const frontOf = (folder) => folder + '/FRONTPAGE.md';
 const INBOX = 'inbox';   // the folder added files go to
+const CONSOLE = 'devbox:console';   // the console's page (no file: see showConsole), listed first in the Code section
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
 // A folder's front page is its gallery and music page too: the tile it opens on.
@@ -3001,6 +3002,8 @@ function applyLocks() {
   for (const d of docMap.values()) if (d.gallery && d.path.endsWith('/')) d.title = lineName(d.path.slice(0, -1));
   // The inbox (where "add files" puts things) always has its page, with or without anything in it yet: everything in it, the latest first (see inboxBody).
   if (!gateOf(frontOf(INBOX))) docMap.set(INBOX + '/', { path: INBOX + '/', title: 'Inbox', gallery: 'inbox', side: false, front: false });
+  // The console likewise: a page that is no file, always there (see showConsole).
+  docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
   // Each collection's page (see collectionBody).
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
   fileTagIdx = tagIdx = null;   // the tags files give themselves are the list's (see fileTagged), so before the tags' pages
@@ -3772,6 +3775,7 @@ function renderTree() {
     det.append(sum);
     section(' cat').append(det);
   }
+  if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
   drawCollections(section, draw, root, counts);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
   if (!uploadsShown() && !finding) {
@@ -3822,14 +3826,17 @@ function renderTree() {
   const added = Object.entries(root.dirs).filter(([name]) => !(starterLine && starter.has(name)) && !pins.includes(name) && !(inboxed && name === INBOX)).sort(([a], [b]) => (b === 'inbox') - (a === 'inbox') || (newest[b] || 0) - (newest[a] || 0));
   for (const [cat, label] of CATS) {
     const mine = added.filter(([name]) => catOf(name) === cat);
-    if (!mine.length) continue;
+    if (!mine.length && (cat !== 'code' || finding)) continue;   // Code is there with no codebase in it: the console is in it
     const det = el('details'), sum = el('summary', '', label), kids = el('div', 'kids');
     sum.dataset.name = label;
     sum.prepend(kindIcon(cat));
-    sum.append(el('small', '', ' \u00b7 ' + mine.length));
+    if (mine.length) sum.append(el('small', '', ' \u00b7 ' + mine.length));
     holdOpen(det, ':cat:' + cat);
     det.append(sum, kids);
-    fillOnOpen(det, () => { for (const [name, sub] of mine) { const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [name]: sub }, files: [] }, s, ''); } });
+    fillOnOpen(det, () => {
+      if (cat === 'code' && !finding) kids.append(consoleLine());
+      for (const [name, sub] of mine) { const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [name]: sub }, files: [] }, s, ''); }
+    });
     section(' cat').append(det);
   }
   if (loose.length) draw({ dirs: {}, files: loose }, section('', starter.size && starterLine ? 'Other files' : ''), '');
@@ -3928,6 +3935,23 @@ function trimTree() {
 // folder's page: its front page, or else its gallery or music page.
 // Whether `p` is what a one-line folder opens, or anything inside the folder: such a line is the only sign in the list of all that is in it.
 const inLine = (sum, p) => !!p && (p === sum.dataset.path || p.startsWith(sum.dataset.folder + '/'));
+// The console's line (see showConsole): first in the Code section, or after the inbox when the kinds are not listed.
+function consoleLine() {
+  const det = el('details', 'leaf'), sum = el('summary', '', 'Console');
+  sum.prepend(kindIcon('code'));
+  sum.append(el('small', '', ' \u00b7 JS, TS'));
+  sum.title = 'Small programs, run on this device as in a browser’s console';
+  sum.dataset.folder = CONSOLE;
+  sum.dataset.path = CONSOLE;
+  sum.setAttribute('role', 'button');
+  if (state.panes.some((p) => p.tabs.includes(CONSOLE))) sum.classList.add('open');
+  if (activeDoc() === CONSOLE) sum.classList.add('active');
+  sum.onclick = (e) => { e.preventDefault(); openDoc(CONSOLE, { side: e.metaKey || e.ctrlKey || e.altKey }); };
+  sum.ondblclick = () => openDoc(CONSOLE, { keep: true });
+  sum.append(plusBtn(() => CONSOLE));
+  det.append(sum);
+  return det;
+}
 function leafRow(folder, path, media, label, says) {
   const det = el('details', 'leaf'), sum = el('summary', '', label || folder.split('/').pop()), sign = kindIcon(kindOf(folder));
   sum.prepend(sign);
@@ -4938,6 +4962,7 @@ async function drawDoc(pane, hash, keepScroll) {
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
   if (gateOf(path)) { showLock(pane, gateOf(path)); return; }
 
+  if (path === CONSOLE) { showConsole(pane); return; }
   if (docOf(path)?.gallery) { showGallery(pane, path); return; }
   if (isAudio(path)) { showPlayer(pane, path); return; }
   if (docOf(path)?.links) { showLinks(pane, path, hash); return; }
@@ -7691,6 +7716,57 @@ function folderBody(article, pane, folder, first) {
   } else appendBrowse(article, pane, folder, u ? u.kind : first);
   addCover(article, folder);
 }
+// ---- the console (Devbox: klyle-11/devbox) ------------------------------------------------------------------------
+// (31 October 2026; REVIEW.md 106.) A page of its own, first in the Code section, that is no file: small programs typed
+// and run on this device as in a browser's console, JavaScript and TypeScript to begin with, each language a session
+// that keeps what its entries define, values drawn as trees, the session's variables beside it. Nothing of a codebase
+// is run: its files import from each other and are for reading and annotating; a function is copied in to try it.
+// Devbox is installed as the engine is (hub/package.json) and served from /vendor/devbox/<version>/ (its manifest names
+// the version; sw.js keeps its files, so it opens with the hub out of reach); its runner is sent with eval and nothing
+// else. One console for the reader, made the first time its page is shown and kept while the reader is open: its
+// sessions live in it, so the page drawn again (a tab come back to, the list redrawn) finds them as they were.
+let devbox = null;   // the promise of { host, box }
+function loadDevbox() {
+  devbox ||= (async () => {
+    const r = await fetch('/vendor/devbox/manifest.json');
+    if (!r.ok) throw new Error(r.status === 404 ? 'Devbox is not installed: run npm install in hub/ on the computer running the hub, then start the hub again' : `the server answered ${r.status}`);
+    const base = `/vendor/devbox/${(await r.json()).version}/`;
+    await new Promise((ok, fail) => {
+      const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: base + 'devbox.css' });
+      link.onload = ok;
+      link.onerror = () => fail(new Error('its style sheet could not be had'));
+      document.head.append(link);
+    });
+    const { mountConsole } = await import(base + 'console.js');
+    const host = el('div', 'devboxHost');
+    const box = mountConsole(host, {
+      store: { get: (k) => store.get(k), set: (k, v) => store.set(k, v) },   // each language's history, on this device
+      highlight: (code, lang) => {
+        const name = lang === 'ts' ? 'typescript' : 'javascript';
+        if (!window.hljs?.getLanguage(name)) return null;
+        const c = el('code', 'hljs');
+        c.innerHTML = hljs.highlight(code, { language: name, ignoreIllegals: true }).value;   // as colourCode does: highlight.js's own escaping
+        return c;
+      },
+    });
+    return { host, box };
+  })();
+  devbox.catch(() => { devbox = null; });   // asked again next time
+  return devbox;
+}
+async function showConsole(pane) {
+  const v = views[pane];
+  v.body.replaceChildren(el('p', 'empty', 'Opening the console…'));
+  try {
+    const { host } = await loadDevbox();
+    if (state.panes[pane]?.active !== CONSOLE) return;   // gone elsewhere meanwhile
+    v.body.replaceChildren(host);
+    if (!matchMedia('(pointer: coarse)').matches) host.querySelector('.db-area')?.focus({ preventScroll: true });
+  } catch (e) {
+    v.body.replaceChildren(problemBox(e, 'The console could not be opened'));
+  }
+}
+
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
@@ -9847,6 +9923,7 @@ const collectionHolding = (top) => collections.find((c) => c.items.some((it) => 
 // collection the folder is in (and those that one is in), else Unfiled.
 function sectionKeysFor(top) {
   if (!top) return [];
+  if (top === CONSOLE) return uploadsShown() ? [':cat:code'] : [];   // first in Code, or a line of its own
   if (!uploadsShown()) { const c = collectionHolding(top); return c ? [':colls', ...collectionChain(collections, c.id).map((x) => ':coll:' + x.id)] : [':unfiled']; }
   const starter = (config.starter || []).map((x) => x.replace(/\/$/, '')).includes(top);
   if (starter && !collById(STARTER_ID)) return [':starter'];

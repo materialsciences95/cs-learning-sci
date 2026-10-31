@@ -44,13 +44,16 @@ inline bool plain_file(const std::string &f) {
   return ends(".js") || ends(".css") || ends(".wasm");
 }
 
-inline Manifest parse(const std::string &text) {
+// The manifest of the package named `want`: the document engine's, or Devbox's (served the same way: /vendor/devbox/,
+// its manifest { "name": "devbox", "version", "files", "runners" }; see hub.cpp). A manifest naming another package
+// serves nothing.
+inline Manifest parse(const std::string &text, const char *want = "marginalia-engine") {
   Manifest m;
   cJSON *root = cJSON_Parse(text.c_str());
   if (!root) return m;
   const cJSON *name = cJSON_GetObjectItemCaseSensitive(root, "name"), *version = cJSON_GetObjectItemCaseSensitive(root, "version");
   const cJSON *files = cJSON_GetObjectItemCaseSensitive(root, "files"), *ocr = cJSON_GetObjectItemCaseSensitive(root, "ocr");
-  if (cJSON_IsString(name) && std::string(name->valuestring) == "marginalia-engine" && cJSON_IsString(version) && plain_version(version->valuestring) &&
+  if (cJSON_IsString(name) && std::string(name->valuestring) == want && cJSON_IsString(version) && plain_version(version->valuestring) &&
       cJSON_IsArray(files)) {
     std::set<std::string> skip;
     const cJSON *f = nullptr;

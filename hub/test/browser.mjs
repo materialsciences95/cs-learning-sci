@@ -459,7 +459,8 @@ const checks = [
     const on = await selectWords(p);
     await write(p, text);
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
-    const made = notesOnDisk().find((n) => n.text === text);
+    let made = notesOnDisk().find((n) => n.text === text);
+    for (let i = 0; i < 40 && !made; i++) { await p.waitForTimeout(100); made = notesOnDisk().find((n) => n.text === text); }
     check(t, made?.quote === on && !!made?.type, `on words selected, it is a highlight in the colour in use, and the note on it (${made?.type})`);
     const parent = notesOnDisk().find((n) => n.text === text);
     check(t, !!parent?.stamps?.text, 'a note reaches the server, stamped');
@@ -505,7 +506,10 @@ const checks = [
     const text = 'Written after a redraw ' + Date.now();
     await write(p, text);
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
-    check(t, notesOnDisk().find((n) => n.text === text)?.quote === on, 'and the note is saved on them');
+    // The note is drawn before the server has written it: wait for the file, as in "moments" (seen failing on CI, 31 October 2026).
+    let saved = notesOnDisk().find((n) => n.text === text);
+    for (let i = 0; i < 40 && !saved; i++) { await p.waitForTimeout(100); saved = notesOnDisk().find((n) => n.text === text); }
+    check(t, saved?.quote === on, `and the note is saved on them${saved ? (saved.quote === on ? '' : ` (on ${JSON.stringify(saved.quote)})`) : ' (not on the server after 4 s)'}`);
     const again = await selectWords(p, 5);
     // A loose file at the top (a starter file's line is inside the starter collection now, closed).
     await p.evaluate(() => document.querySelector('#tree .file[data-path="styled.html"]').click());
@@ -2724,6 +2728,35 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .md [data-notes]'));
     const edge = await p.evaluate(() => { const e = document.querySelector('.pane.active .md [data-notes]'), cs = getComputedStyle(e, '::after'); return Math.round(e.getBoundingClientRect().right - parseFloat(cs.right)); });
     check(t, edge <= await p.evaluate(() => innerWidth) - 2, `the count beside the paragraph ends inside the screen (${edge} px)`);
+  }],
+  // The console (Devbox, klyle-11/devbox; showConsole in app.js): a line of the Code section (or of its own, with the
+  // kinds not listed), its page a tab, an entry run on this device with what an earlier one defined, listed beside it,
+  // and nothing of the reader's storage in the runner's reach; the runner sent with eval and nothing else.
+  ['console', async (t) => {
+    const p = await page(t);
+    await p.goto(base + '/');
+    await until(p, () => document.querySelector('#tree summary'));
+    // (Opened until it stays open: the list may be drawn again as the reader starts, with the section closed.)
+    await until(p, () => {
+      const shown = (s) => [...document.querySelectorAll(s)].find((x) => x.offsetParent);
+      if (shown('#tree summary[data-path="devbox:console"]')) return true;
+      const code = shown('#tree summary[data-name="Code"]');
+      if (code && !code.parentElement.open) code.click();
+      return false;
+    }).then(() => check(t, true, 'the list has the console, in the Code section'), () => check(t, false, 'the list has the console, in the Code section'));
+    await p.evaluate(() => [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].find((x) => x.offsetParent)?.click());
+    await until(p, () => document.querySelector('.devboxHost .db-area'), null, 15000);
+    check(t, /Console/.test(await p.evaluate(() => document.querySelector('.pane.active .tab.active')?.textContent || '')), 'it opens in a tab of its own');
+    const enter = async (code) => { await p.fill('.devboxHost .db-area', code); await p.press('.devboxHost .db-area', 'Enter'); };
+    await enter('const sq = (v) => v * v');
+    await enter('[sq(7), typeof indexedDB, typeof caches, typeof fetch]');
+    await until(p, () => /49/.test([...document.querySelectorAll('.devboxHost .db-result')].pop()?.textContent || ''), null, 15000);
+    const got = await p.evaluate(() => [...document.querySelectorAll('.devboxHost .db-result')].pop().textContent);
+    check(t, got.includes("[49, 'undefined', 'undefined', 'undefined']"), `an entry runs with what the one before defined, and nothing of the reader's storage or the network is in reach (${got})`);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.devboxHost .db-var .db-name')].some((n) => n.textContent === 'sq')), 'what was defined is listed beside it');
+    const version = (await api('/vendor/devbox/manifest.json')).version;
+    const runner = await fetch(`${base}/vendor/devbox/${version}/runner.js`);
+    check(t, runner.headers.get('content-security-policy') === "default-src 'none'; script-src 'unsafe-eval'", 'its runner is sent with eval and nothing else: ' + runner.headers.get('content-security-policy'));
   }],
 ];
 

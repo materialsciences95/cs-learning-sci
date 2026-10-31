@@ -640,6 +640,11 @@
   .bookwrap .turnHint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); max-width: 80%; padding: 4px 12px; border: 1px solid var(--rule); border-radius: 14px; background: color-mix(in srgb, var(--paper) 92%, transparent); color: var(--muted); font: 12px var(--head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bookwrap .turnHint[hidden] { display: none; }
   .empty { color: var(--muted); font: 14px var(--head); padding: 24px 32px; }
+  /* The console (Devbox: showConsole in app.js): the pane's whole height, in the theme's colours and its code's. */
+  .devboxHost { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .devboxHost .devbox { flex: 1; --db-bg: var(--paper); --db-fg: var(--ink); --db-panel: var(--shade); --db-line: var(--rule); --db-muted: var(--muted);
+    --db-accent: var(--accent); --db-string: var(--c-str); --db-number: var(--c-num); --db-keyword: var(--c-kw); --db-key: var(--c-type); --db-fn: var(--c-fn);
+    --db-error: var(--bad, #c4302b); --db-warn: var(--wait, #a66a00); --db-info: var(--accent); --db-mono: Menlo, Consolas, monospace; }
 
   /* contents dial: shown when the sidebar is not. A bare icon over the page;
      it opens a small scrolling list where the centred heading is the big one. */
@@ -1531,6 +1536,7 @@
     #bareBar #bareTools:not([hidden]) { display: block; }
     #work { grid-row: 2; padding-left: 0 !important; }
     #tocBtn { display: block; right: 6px; }
+    body:has(.devboxHost) #tocBtn { display: none; }   /* the console has no contents, and its first line is where the button would be */
     .pageCover { display: none; }   /* on a phone: #coverBtn, beside the contents button */
     #coverBtn:not([hidden]) { display: block; }
     #dial { right: 6px; }

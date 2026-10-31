@@ -187,6 +187,12 @@ async function run(name, userAgent, roomToo) {
   song = await pageFrame(/Drawn by its player/);
   check(!!song && song.origin === 'null', `a kept page with a trusted player runs with the server off, still a stranger (${song?.t.trim()})`);
   await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
+  // The console (Devbox): its files kept by the service worker as it installed, so it opens and runs with the server off.
+  await opens('devbox:console', () => document.querySelector('.devboxHost .db-area'), 'the console opens');
+  await p.fill('.devboxHost .db-area', '[1, 2, 3].map((x) => x * x)').catch(() => {});
+  await p.press('.devboxHost .db-area', 'Enter').catch(() => {});
+  await until(() => /\[1, 4, 9\]/.test([...document.querySelectorAll('.devboxHost .db-result')].pop()?.textContent || ''), null, 15000)
+    .then(() => check(true, 'and runs what is typed, on this device'), () => check(false, 'and runs what is typed, on this device'));
   await ctx.close();
 }
 async function outOfRoom() {

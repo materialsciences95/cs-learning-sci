@@ -196,6 +196,10 @@ run() { # run <port> <root> <log>: the request script
   echo "## vendor document engine: its manifest"; curl -s -o /dev/null -D - "$B/vendor/marginalia/manifest.json" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
   V=$(curl -s "$B/vendor/marginalia/manifest.json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1)
   echo "## vendor document engine, at its version: modules, its workers, its WebAssembly, and what is not served"; for f in "$V/index.js" "$V/worker.js" "$V/recolor-worker.js" "$V/ui.css" "$V/wasm/marginalia_wasm_bg.wasm" "$V/html.js" "$V/anchor.js" "$V/direct.js" "$V/wasm-ocr/marginalia_wasm.js" "$V/../package.json" "$V/Index.js" "$V/.js" "$V/ocr-worker.js" "$V/node.js" "$V/manifest.json" "$V/anchor-vectors.json" "0.0.0/index.js" index.js "$V"; do curl -s -o /dev/null --path-as-is -D - "$B/vendor/marginalia/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
+  # Devbox (the console in the Code section), served the same way: its version from its manifest, its runner under a policy of its own.
+  echo "## vendor devbox: its manifest"; curl -s -o /dev/null -D - "$B/vendor/devbox/manifest.json" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
+  DV=$(curl -s "$B/vendor/devbox/manifest.json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1)
+  echo "## vendor devbox, at its version: the console, its runner (eval and nothing else), its style, TypeScript, and what is not served"; for f in "$DV/console.js" "$DV/runner.js" "$DV/devbox.css" "$DV/typescript.js" "$DV/../package.json" "$DV/manifest.json" "$DV/build.mjs" "0.0.0/console.js" console.js "$DV"; do curl -s -o /dev/null --path-as-is -D - "$B/vendor/devbox/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
   req "sha256 of a file"      body "$B/api/sha256?path=a/1-doc.md"
   req "sha256 again, kept"    body "$B/api/sha256?path=a/1-doc.md"
   req "sha256 of media"       body "$B/api/sha256?path=b/clip.mp4"
