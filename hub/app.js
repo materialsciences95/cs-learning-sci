@@ -4588,21 +4588,23 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
 }
 
 // A tab taken from its pane to the other one (made, on the right, if there is only one), after the tabs there. The
-// last tab of a pane changes places with what is on the other side; the only tab of the only pane leaves the front
-// page (or what was opened before it) on the left. Where it was being read goes with it (placesOf, by its path).
+// last tab of a pane joins the other side and its pane closes (30 October 2026; it swapped the two sides before); the
+// only tab of the only pane leaves the front page (or what was opened before it) on the left. Where it was being read
+// goes with it (placesOf, by its path).
 async function moveAcross(from, at, path, hash) {
   const src = state.panes[from], old = src.tabs[at];
   remember(from);
   leave(from);
   if (src.tabs.length === 1 && state.panes.length > 1) {
-    state.panes.reverse();
-    [trail[0], trail[1]] = [trail[1] || [], trail[0] || []];
-    scrollMem.clear();
     const to = state.panes[1 - from];
-    to.tabs[0] = to.active = path;
-    state.active = 1 - from;
+    to.tabs.push(path);
+    to.active = path;
+    state.panes.splice(from, 1);
+    trail.splice(from, 1);
+    state.active = 0;
+    scrollMem.clear();
     await buildPanes();
-    if (hash) goTo(state.active, hash);
+    if (hash) goTo(0, hash);
     chrome();
     return;
   }
@@ -4788,10 +4790,9 @@ function renderTabs(pane) {
     }
     // What is being read can be kept on this device from its tab (a file, not a folder's page or one that is locked or still waiting to be sent).
     if (path === p.active && d && !d.gallery && !gateOf(path) && !isPending(path) && canKeep(path)) tab.append(tabKeepBtn(path));
-    const x = el('button', '', '×');
-    x.title = 'Close';
-    x.onclick = (e) => { e.stopPropagation(); closeTab(pane, path); };
-    tab.append(x);
+    // No × on the tab (the ⋯ that comes over a tab pointed at lay over it): "Close this tab" is the first line of the
+    // tab's menu (the ⋯, the context menu, a long press; showItemMenu), and a middle click closes it too.
+    tab.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(pane, path); } };
     tab.onclick = async () => {
       if (p.active === path) return;
       remember(pane);
@@ -8079,6 +8080,8 @@ function itemActions(it) {
 // out from under it.
 function showItemMenu(it, x, y) {
   const acts = itemActions(it), tag = it.el?.dataset.tag, target = it.el?.dataset.target;
+  const tabPane = it.el?.matches('.tab[title]') ? views.findIndex((v) => v.tabsEl.contains(it.el)) : -1;
+  if (tabPane >= 0) acts.unshift(['Close this tab', () => closeTab(tabPane, it.el.title)]);   // a tab's own ×, which the ⋯ covered
   if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
 }
@@ -9281,17 +9284,20 @@ $('composer').onsubmit = async (e) => {
   input.value = '';
   replyTo = null;
   editingNote = null;
-  if (mine) await noteOp({ kind: 'set', id: mine.id, fields: { text } });
-  else if (to) await noteOp({ kind: 'add', note: makeNote({ doc: to.doc, text, replyTo: to.id, heading: to.heading, headingText: to.headingText }) });
-  else if (hl && !hl.text) await noteOp({ kind: 'set', id: hl.id, fields: { text } });
-  else if (hl) await noteOp({ kind: 'add', note: makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}), ...(hl.mg ? { mg: hl.mg } : {}), ...(timed(hl) ? { media: hl.media } : {}) }) });
-  else await createNote(text);
+  let id;   // the note just saved, brought into sight below
+  if (mine) { id = mine.id; await noteOp({ kind: 'set', id, fields: { text } }); }
+  else if (to) { const n = makeNote({ doc: to.doc, text, replyTo: to.id, heading: to.heading, headingText: to.headingText }); id = n.id; await noteOp({ kind: 'add', note: n }); }
+  else if (hl && !hl.text) { id = hl.id; await noteOp({ kind: 'set', id, fields: { text } }); }
+  else if (hl) { const n = makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}), ...(hl.mg ? { mg: hl.mg } : {}), ...(timed(hl) ? { media: hl.media } : {}) }); id = n.id; await noteOp({ kind: 'add', note: n }); }
+  else id = (await createNote(text))?.id;
   letGo(was);
   renderContext();
   renderNotes();   // the words let go: no "attach selection" left on the notes (the page's highlights as noteOp left them)
   await loadNotes({ quiet: true });   // the server's copy, drawn only if it differs
   if (!state.notesOpen) setNotesOpen(true);
-  notesEl.lastElementChild?.scrollIntoView({ block: 'nearest' });
+  // The note itself, wherever it is in the list (newest passage first, so a new one near the top; before 30 October
+  // 2026 the list's last element was scrolled to: the oldest).
+  (id && notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`))?.scrollIntoView({ block: 'nearest' });
 };
 // Enter is a new line, on a phone and a computer alike; Ctrl+Enter (⌘+Enter on a Mac) or "Save note" saves.
 input.addEventListener('keydown', (e) => {
