@@ -2827,8 +2827,13 @@ const checks = [
       if (code && !code.parentElement.open) code.click();
       return false;
     }).then(() => check(t, true, 'the list has the console, in the Code section'), () => check(t, false, 'the list has the console, in the Code section'));
-    await p.evaluate(() => [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].find((x) => x.offsetParent)?.click());
-    await until(p, () => document.querySelector('.devboxHost .db-area'), null, 15000);
+    // Pressed until it opens: a press on a line the list then draws again (the reader is still starting) is lost.
+    await until(p, () => {
+      if (document.querySelector('.devboxHost .db-area')) return true;
+      const now = Date.now();
+      if (now - (window.__consolePressed || 0) > 1500) { window.__consolePressed = now; [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].find((x) => x.offsetParent)?.click(); }
+      return false;
+    }, null, 15000);
     check(t, /Console/.test(await p.evaluate(() => document.querySelector('.pane.active .tab.active')?.textContent || '')), 'it opens in a tab of its own');
     const enter = async (code) => { await p.fill('.devboxHost .db-area', code); await p.press('.devboxHost .db-area', 'Enter'); };
     await enter('const sq = (v) => v * v');

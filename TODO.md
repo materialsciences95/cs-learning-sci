@@ -12,6 +12,7 @@ Asked: "Can High contrast be made to a toggle in the settings? making any theme 
 - [ ] Sun Sound keeps its moving paper, so its text is measured against the colour of the moment and reaches about 8:1, not 18 (black on hot pink can go no further)
 - [ ] Not run here: the full browser suite and `npm run test:offline` against the real server (mbedTLS 3 could not be built in this session); the new check and the toggle with the server's process stopped (the service worker's copy) were run on a stand-in server serving the same page. CI runs the suite. Not tried on Windows, Safari or a real iPhone
 - [ ] `npm run evaluate`'s contrast table does not yet have a row per theme with the switch on
+- [x] Joint PR with the ⋯ change (#28 into #29). On it, one of two CI runs of the same commit timed out in "console": the press on the console's line was made while the list was being drawn again and was lost. The check now presses until the console opens (at most every 1.5 s; pressing it again is harmless, `loadDevbox` keeps one console)
 
 ## The ⋯ in a place of its own on a line (1 November 2026; `REVIEW.md` 107)
 
