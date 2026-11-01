@@ -13,6 +13,12 @@ Asked: "Can High contrast be made to a toggle in the settings? making any theme 
 - [ ] Not run here: the full browser suite and `npm run test:offline` against the real server (mbedTLS 3 could not be built in this session); the new check and the toggle with the server's process stopped (the service worker's copy) were run on a stand-in server serving the same page. CI runs the suite. Not tried on Windows, Safari or a real iPhone
 - [ ] `npm run evaluate`'s contrast table does not yet have a row per theme with the switch on
 
+## The ⋯ in a place of its own on a line (1 November 2026; `REVIEW.md` 107)
+
+- [x] On a tab and a line of a list the ⋯ goes into the line after its keep mark, arrow and +, in a 24 px place kept empty for it; over cards, table rows, notes and tag chips it still floats over the corner
+- [x] Browser check "the ⋯ in its own place"; the suite (65) and `npm run test:offline` pass (Linux, headless Chromium)
+- [ ] Not tried on Windows or in Safari on a Mac; the rows of a table (`table.files tr`) and the search's hits still have it floating
+
 ## Devbox: a console of its own in the Code section (31 October 2026; `REVIEW.md` 106)
 
 Asked: "How can devbox be implemented in the code part of this ... its own page in codebase section in nav ... it was misunderstood to run whole code pages ... the codebases being viewed are real parts of a codebase, with imports and exports to other files ... what I want from a code console is to run small programs, similar to a browser dev console, but simulated in multiple languages if possible, testing methods and their inputs and outputs", then "devbox powering the display of output, data in variables etc, api connections etc". Decided in the thread: Devbox is its own package (`klyle-11/devbox`, installed and served as the engine is); web APIs called directly from the device for now, through the hub perhaps later; **no code run on another computer** (so no Java by JShell on the hub's computer; Java only if a compiler that runs in a browser turns up); the old line's "▶ Try it" / "Open in sandbox" buttons (PR 21's line, `codex/main-handoff`, never on this `main`) are **not** brought over: a codebase's files are for reading and annotating.
