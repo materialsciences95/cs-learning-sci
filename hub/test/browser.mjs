@@ -2833,7 +2833,12 @@ const checks = [
       const now = Date.now();
       if (now - (window.__consolePressed || 0) > 1500) { window.__consolePressed = now; [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].find((x) => x.offsetParent)?.click(); }
       return false;
-    }, null, 15000);
+    }, null, 15000).catch(async (e) => {
+      // What the page shows instead (seen on CI 1 November 2026, two runs in four, not reproduced elsewhere): said, then failed.
+      const seen = await p.evaluate(async () => ({ tab: document.querySelector('.pane.active .tab.active')?.textContent, body: document.querySelector('.pane.active')?.innerText.slice(0, 300),
+        manifest: await fetch('/vendor/devbox/manifest.json').then((r) => r.status + ' ' + r.statusText, (x) => String(x)), sheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href) })).catch((x) => String(x));
+      throw new Error(e.message + ' — the page: ' + JSON.stringify(seen));
+    });
     check(t, /Console/.test(await p.evaluate(() => document.querySelector('.pane.active .tab.active')?.textContent || '')), 'it opens in a tab of its own');
     const enter = async (code) => { await p.fill('.devboxHost .db-area', code); await p.press('.devboxHost .db-area', 'Enter'); };
     await enter('const sq = (v) => v * v');
