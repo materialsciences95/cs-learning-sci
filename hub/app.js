@@ -214,7 +214,7 @@ const resolve = (base, rel) => decodeURIComponent(new URL(rel, 'http://x/' + bas
 // was cleared or forgets when it is closed, the reader opened at another address, a new device) starts from what
 // the server has. So the look outlasts a browser that forgets it. `fresh` notes, before anything is written,
 // which of them this device has not chosen; what it has chosen is never overruled by the server.
-const fresh = { theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null,
+const fresh = { theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null, contrast: store.get('contrast') == null,
   panes: store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null };
 let lookReady = false, lookTimer = 0;   // nothing is sent while the reader is starting: nothing has been chosen yet
 function pushLook() {
@@ -223,7 +223,7 @@ function pushLook() {
   lookTimer = setTimeout(() => {
     if (!net.online || hub.url) return;
     const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeOne: oneTheme,
-      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft };
+      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast };
     api('/api/config', 'PUT', { look }).catch(() => {});
   }, 1200);
 }
@@ -231,10 +231,11 @@ function pushLook() {
 function adoptLook() {
   const look = hub.url ? null : config.look;
   if (look) {
-    if (fresh.theme && [...$('theme').options].some((o) => o.value === look.theme)) setTheme(look.theme);
+    if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
+    if (fresh.theme && (look.theme === HC_FROM || [...$('theme').options].some((o) => o.value === look.theme))) setTheme(look.theme);
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
     if (fresh.panes) {
-      for (const [id] of paneThemes) if (typeof look[id] === 'string' && [...$(id).options].some((o) => o.value === look[id])) { $(id).value = look[id]; store.set(id, look[id]); }
+      for (const [id] of paneThemes) if (look[id] === HC_FROM) { $(id).value = 'plain'; store.set(id, 'plain'); setContrast(true); } else if (typeof look[id] === 'string' && [...$(id).options].some((o) => o.value === look[id])) { $(id).value = look[id]; store.set(id, look[id]); }
       if (typeof look.themeOne === 'boolean') { oneTheme = look.themeOne; store.set('themeOne', oneTheme); }
       applyPaneThemes();
     }
@@ -359,10 +360,91 @@ function frameHere(v, node) {
 }
 const dressBooks = () => { views.forEach(dressBook); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
 
+// High contrast (1 November 2026): a switch in the settings that works over any theme, as "soft edges" does, rather
+// than a theme of its own. It keeps the theme's hues and pushes them apart: the paper half-way to white (a light
+// theme) or black (a dark one), and each colour drawn on it darkened or lightened, a step at a time, until it meets
+// a bar against every opaque ground it is drawn on (paper, shade, field, reply): text 18:1, quoted text and titles
+// 12:1, secondary text, links, code and the states 7:1, a field's edge 4.5:1, rules and the yellow dot 3:1, and a
+// pressed button's text 7:1 on it. Then what does not hang on colour: links underlined, the focus ring doubled, field
+// edges in ink (index.html, `[data-contrast="high"]`). It is worked out from what the theme gives, on the element that
+// carries it (the reader, and a pane with a theme of its own), and written there as inline values; so it follows a
+// theme added later with no more work. A paper that is animated (Sun Sound) is left to move; the colours on it are
+// measured against it as it is when the switch is turned on. The "High contrast" theme of 29 October 2026 is now
+// Plain with this switch on (`HC_FROM`).
+const HC_TOKENS = { ink: 18, quote: 12, 'title-ink': 12, muted: 7, accent: 7, press: 7, 'c-kw': 7, 'c-str': 7, 'c-com': 7, 'c-num': 7, 'c-fn': 7, 'c-type': 7,
+  ok: 7, wait: 7, bad: 7, accent2: 4.5, 'field-edge': 4.5, rule: 3, warn: 3 };
+const HC_GROUNDS = ['paper', 'shade', 'field', 'reply'];
+const HC_SET = ['paper', ...Object.keys(HC_TOKENS), 'press-ink'];
+const HC_FROM = 'contrast';   // the theme this switch replaced: whoever had it gets Plain and the switch
+let contrast = store.get('contrast') === true;
+const hcLum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+const hcRatio = (a, b) => { const x = hcLum(a), y = hcLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const hcMix = (a, b, t) => a.map((x, i) => i < 3 ? x + (b[i] - x) * t : 1);
+const hcCss = ([r, g, b]) => '#' + [r, g, b].map((x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, '0')).join('');
+// A colour as the browser computes it: rgb(), rgba() or color(srgb …) (what color-mix() gives), to [r, g, b, alpha].
+function hcRgb(s) {
+  const n = (s.match(/-?[\d.]+(e-?\d+)?/g) || []).map(Number);
+  if (/^color\(srgb/.test(s)) return [n[0] * 255, n[1] * 255, n[2] * 255, n.length > 3 ? n[3] : 1];
+  return n.length >= 3 ? [n[0], n[1], n[2], n.length > 3 ? n[3] : 1] : null;
+}
+// From a theme's colours (name to [r, g, b, alpha]), the high-contrast ones (name to #rrggbb). Pure: the browser check
+// runs it on every theme.
+function hcTokens(c, { animated = false } = {}) {
+  const out = {}, got = {}, paper = c.paper, light = hcLum(paper) > 0.18, ext = light ? [0, 0, 0, 1] : [255, 255, 255, 1], far = light ? [255, 255, 255, 1] : [0, 0, 0, 1];
+  const ground = { ...c };
+  if (!animated && paper[3] === 1) { ground.paper = hcMix(paper, far, 0.5); out.paper = hcCss(ground.paper); }
+  const grounds = HC_GROUNDS.map((k) => ground[k]).filter((g) => g && g[3] === 1);
+  const meets = (x, bar, on = grounds) => on.every((g) => hcRatio(x, g) >= bar);
+  for (const [k, bar] of Object.entries(HC_TOKENS)) {
+    if (!c[k] || c[k][3] < 1) continue;   // a see-through colour (Sun Sound's rule) is left as the theme has it
+    let x = c[k];
+    for (let t = 0.1; !meets(x, bar) && t <= 1.0001; t += 0.1) x = hcMix(c[k], ext, t);
+    got[k] = x;
+    out[k] = hcCss(x);
+  }
+  // A pressed button: its ground is --press (pushed above), its text --press-ink, at 7:1 on it.
+  if (c['press-ink'] && got.press) {
+    const press = got.press, away = hcLum(press) > 0.18 ? [0, 0, 0, 1] : [255, 255, 255, 1];
+    let x = c['press-ink'];
+    for (let t = 0.1; hcRatio(x, press) < 7 && t <= 1.0001; t += 0.1) x = hcMix(c['press-ink'], away, t);
+    out['press-ink'] = hcCss(x);
+  }
+  return out;
+}
+// Read what the theme gives on `e` (with what this wrote there taken off first), and write the high-contrast values on it.
+function hcDress(e) {
+  for (const k of HC_SET) e.style.removeProperty('--' + k);
+  if (!contrast) return;
+  const probe = el('span');
+  (e === document.documentElement ? document.body : e).append(probe);
+  const c = {};
+  for (const k of new Set([...HC_GROUNDS, ...HC_SET])) { probe.style.color = ''; probe.style.color = `var(--${k})`; const v = hcRgb(getComputedStyle(probe).color); if (v) c[k] = v; }
+  probe.remove();
+  if (!c.paper) return;
+  const out = hcTokens(c, { animated: getComputedStyle(e).animationName !== 'none' });
+  for (const [k, v] of Object.entries(out)) e.style.setProperty('--' + k, v);
+}
+// The reader, then each pane with a theme of its own (a pane without one takes the reader's, already done).
+function applyContrast() {
+  document.documentElement.dataset.contrast = contrast ? 'high' : 'normal';
+  $('contrastToggle').setAttribute('aria-pressed', contrast);
+  hcDress(document.documentElement);
+  for (const id of ['side', 'work', 'right']) { const e = $(id); if (e) hcDress(e); }
+}
+function setContrast(on, keep = true) {
+  contrast = on;
+  if (keep) { store.set('contrast', on); pushLook(); }
+  applyContrast();
+  dressBooks();
+}
+$('contrastToggle').onclick = () => setContrast(!contrast);
+
 function setTheme(t, keep = true) {
+  if (t === HC_FROM) { t = 'plain'; keep = true; if (!contrast) setContrast(true); }   // the old High contrast theme: Plain with the switch on
   document.documentElement.dataset.theme = t;
   $('theme').value = t;
   if (keep) { store.set('theme', t); pushLook(); }
+  applyContrast();
   dressBooks();
 }
 $('theme').onchange = () => setTheme($('theme').value);
@@ -380,13 +462,14 @@ function applyPaneThemes() {
     sel.disabled = oneTheme;
     if (t) $(target).dataset.theme = t; else delete $(target).dataset.theme;
   }
+  applyContrast();
   dressBooks();
   pushLook();
 }
 for (const [id, , name] of paneThemes) {
   const sel = $(id);
   sel.append(new Option(name + ': same', ''), ...[...$('theme').options].map((o) => new Option(name + ': ' + o.text, o.value)));
-  sel.value = store.get(id) || '';
+  sel.value = store.get(id) === HC_FROM ? (store.set(id, 'plain'), setContrast(true), 'plain') : store.get(id) || '';   // the old High contrast theme, as for the reader's
   if (sel.selectedIndex < 0) sel.value = '';
   sel.onchange = () => { store.set(id, sel.value); applyPaneThemes(); };
 }
@@ -8110,23 +8193,38 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   showItemMenu(it, e.clientX, e.clientY);
 });
+// On a line of a list or a tab the ⋯ takes a place of its own at the line's end, after its keep mark, arrow and the
+// rest (1 November 2026: lying over the line's end, it covered them): the line keeps that room empty until it is
+// pointed at (a spacer, DOT_ROWS below), so nothing moves when it comes. Over a card, a table's row or a note it
+// still comes over the corner, where they have nothing to press.
+const DOT_ROWS = '.tab[title], #tree .file[data-path], .sect.group .file[data-target], .accList .accFile[data-path], .accList details.acc > summary[data-folder], .accList details.acc > summary[data-coll]';
+document.head.append(el('style', '', `@media (pointer: fine) { :is(${DOT_ROWS})::after { content: ''; flex: none; width: 24px; height: 1px; } :is(${DOT_ROWS}):has(> #itemDots:not([hidden]))::after { display: none; } }`));
+function hideDots() { dotsFor = null; itemDots.hidden = true; if (itemDots.parentNode !== document.body) document.body.append(itemDots); }
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType !== 'mouse') return;
-  // Over one of the item's own buttons or links (keep, download, +), the ⋯ steps aside so that the press reaches them.
-  if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target)) { dotsFor = null; itemDots.hidden = true; } return; }
+  // Over one of the item's own buttons or links (keep, download, +): where the ⋯ has its own place on the line it stays
+  // beside them; where it would lie over them, it steps aside so that the press reaches them.
+  if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target) && !(itemDots.parentNode === dotsFor && dotsFor.contains(e.target))) hideDots(); return; }
   const it = itemOf(e.target);
   // Off every item (or the item redrawn away), the ⋯ goes: left where it was, it would lie over whatever is there now.
-  if (!it) { if (e.target !== itemDots && dotsFor) { dotsFor = null; itemDots.hidden = true; } return; }
+  if (!it) { if (e.target !== itemDots && dotsFor) hideDots(); return; }
   if (it.el === dotsFor) return;
   dotsFor = it.el;
-  const r = it.el.getBoundingClientRect();
   itemDots.hidden = false;
+  if (it.el.matches(DOT_ROWS)) {
+    itemDots.classList.add('inRow');
+    it.el.append(itemDots);
+    return;
+  }
+  itemDots.classList.remove('inRow');
+  if (itemDots.parentNode !== document.body) document.body.append(itemDots);
+  const r = it.el.getBoundingClientRect();
   itemDots.style.left = Math.max(0, r.right - 26) + 'px';
   itemDots.style.top = (r.top + Math.min(r.height, 28) / 2 - 11) + 'px';
 });
 document.addEventListener('pointerout', (e) => {
   if (!dotsFor || e.relatedTarget === itemDots || dotsFor.contains(e.relatedTarget) || (e.relatedTarget && itemDots.contains(e.relatedTarget))) return;
-  if (e.target === dotsFor || dotsFor.contains(e.target)) { dotsFor = null; itemDots.hidden = true; }
+  if (e.target === dotsFor || dotsFor.contains(e.target)) hideDots();
 });
 itemDots.onclick = (e) => { e.stopPropagation(); const it = dotsFor && itemOf(dotsFor); if (it) { const r = itemDots.getBoundingClientRect(); showItemMenu(it, r.left, r.bottom + 4); } };
 // On a touch screen the long press is the menu's, not the browser's: the items of the lists (not a note, whose text is
