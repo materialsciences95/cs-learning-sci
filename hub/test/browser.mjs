@@ -1605,7 +1605,7 @@ const checks = [
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane .md h1'));
     const themes = await p.evaluate(() => [...document.querySelectorAll('#theme optgroup[label="For reading comfort"] option')].map((o) => o.value));
-    check(t, themes.join() === 'quiet,cream,rosetint,dim,contrast,greyscale', `the six themes for reading comfort are in the menu (${themes})`);
+    check(t, themes.join() === 'quiet,cream,rosetint,dim,greyscale', `the five themes for reading comfort are in the menu, High contrast now a switch over any of them (${themes})`);
     const ratios = await p.evaluate((list) => {
       const probe = document.createElement('span'); document.body.append(probe);
       const rgb = (css) => { probe.style.color = ''; probe.style.color = css; return getComputedStyle(probe).color.match(/[\d.]+/g).map(Number).slice(0, 3); };
@@ -1654,6 +1654,61 @@ const checks = [
     await until(k, () => document.querySelector('.pane .md h1'));
     await k.keyboard.press('Tab'); await k.keyboard.press('Tab'); await k.keyboard.press('Enter');
     check(t, first === 'skipText' && text && await k.evaluate(() => document.activeElement?.id === 'input'), `the first Tab is "Skip to the text" (${first}), which goes to the text; the second, "Skip to the note box", goes there`);
+  }],
+
+  ['high contrast over any theme', async (t) => {
+    // High contrast is a switch in the settings over whichever theme is chosen (1 November 2026), no longer a theme of
+    // its own: on, every theme's colours meet its bars (applyContrast in app.js); off, the theme's own come back; a pane
+    // with a theme of its own is done too; it is kept over a reload; whoever had the old theme gets Plain with it on.
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const menus = await p.evaluate(() => ({ pressed: document.getElementById('contrastToggle')?.getAttribute('aria-pressed'), old: ['theme', 'themeSide', 'themeMiddle', 'themeRight'].filter((id) => [...document.getElementById(id).options].some((o) => o.value === 'contrast')) }));
+    check(t, menus.pressed === 'false' && !menus.old.length, `"high contrast" is a switch in the settings, off at first, and no theme menu has the old theme (${JSON.stringify(menus)})`);
+    const before = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ink').trim());
+    await p.evaluate(() => document.getElementById('contrastToggle').click());
+    const measure = (scope) => p.evaluate((scope) => {
+      const host = scope ? document.getElementById(scope) : document.body, probe = document.createElement('span'); host.append(probe);
+      const rgba = (css) => { probe.style.color = ''; probe.style.color = css; const s = getComputedStyle(probe).color, n = s.match(/[\d.]+/g).map(Number); return /^color\(srgb/.test(s) ? [n[0] * 255, n[1] * 255, n[2] * 255, n[3] ?? 1] : [n[0], n[1], n[2], n[3] ?? 1]; };
+      const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const ratio = (a, b) => { const x = lum(rgba(`var(--${a})`)), y = lum(rgba(`var(--${b})`)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const shade = rgba('var(--shade)')[3] === 1;
+      const r = { ink: ratio('ink', 'paper'), muted: Math.min(ratio('muted', 'paper'), shade ? ratio('muted', 'shade') : 99), accent: ratio('accent', 'paper'), comment: Math.min(ratio('c-com', 'paper'), shade ? ratio('c-com', 'shade') : 99),
+        bad: ratio('bad', 'paper'), edge: ratio('field-edge', 'paper'), pressed: ratio('press-ink', 'press') };
+      probe.remove();
+      return r;
+    }, scope);
+    const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
+    const bars = (th, r) => [['ink', th === 'sun-sound' ? 7 : 18], ['muted', 7], ['accent', 7], ['comment', 7], ['bad', 7], ['edge', 4.5], ['pressed', 7]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`);
+    const short = [];
+    for (const th of await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value))) { await theme(th); short.push(...bars(th, await measure())); }
+    check(t, !short.length, `on, every theme meets the bars: text 18 (Sun Sound, whose moving paper is kept, 7), secondary text, links, code comments, wrong and a pressed button's text 7, field edges 4.5${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
+    await theme('plain');
+    const aids = await p.evaluate(() => { const a = document.querySelector('.pane .md a'); return { on: document.documentElement.dataset.contrast, link: a ? getComputedStyle(a).textDecorationLine : 'underline' }; });
+    check(t, aids.on === 'high' && aids.link === 'underline', `and links are underlined (${JSON.stringify(aids)})`);
+    // A pane with a theme of its own: its colours are pushed apart too.
+    await p.evaluate(() => { document.getElementById('themeOne').click(); const s = document.getElementById('themeRight'); s.value = 'dim'; s.dispatchEvent(new Event('change')); });
+    const right = await measure('right');
+    check(t, !bars('dim (right pane)', right).length, `a pane with a theme of its own (Dim on the right) meets them too (ink ${right.ink.toFixed(1)}, muted ${right.muted.toFixed(1)})`);
+    await p.evaluate(() => { const s = document.getElementById('themeRight'); s.value = ''; s.dispatchEvent(new Event('change')); document.getElementById('themeOne').click(); });
+    await p.reload();
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const kept = await p.evaluate(() => ({ on: document.documentElement.dataset.contrast, pressed: document.getElementById('contrastToggle').getAttribute('aria-pressed'), theme: document.documentElement.dataset.theme }));
+    check(t, kept.on === 'high' && kept.pressed === 'true' && kept.theme === 'plain', `kept over a reload, with the theme (${JSON.stringify(kept)})`);
+    await p.evaluate(() => document.getElementById('contrastToggle').click());
+    const after = await p.evaluate(() => ({ ink: getComputedStyle(document.documentElement).getPropertyValue('--ink').trim(), on: document.documentElement.dataset.contrast }));
+    check(t, after.on === 'normal' && after.ink === before, `off, the theme's own colours come back (${after.ink}, was ${before})`);
+    // Whoever had the old "High contrast" theme: Plain with the switch on, and kept so.
+    const o = await page(t);
+    await o.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('theme', JSON.stringify('contrast')); } });
+    await open(o, 'c-lessons-project/README.md');
+    await until(o, () => document.querySelector('.pane .md h1'));
+    const moved = await o.evaluate(() => ({ theme: document.documentElement.dataset.theme, on: document.documentElement.dataset.contrast, kept: [localStorage.getItem('theme'), localStorage.getItem('contrast')] }));
+    check(t, moved.theme === 'plain' && moved.on === 'high' && moved.kept.join() === '"plain",true', `the old High contrast theme becomes Plain with the switch on (${JSON.stringify(moved)})`);
+    await o.evaluate(() => document.getElementById('contrastToggle').click());   // and the hub's look left without it, for the checks after this one
+    await o.waitForTimeout(1600);
+    const look = (await api('/api/config')).look || {};
+    if (look.contrast) await api('/api/config', 'PUT', { look: { ...look, contrast: false } });
   }],
 
   ['redraws', async (t) => {
@@ -1890,7 +1945,7 @@ const checks = [
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
     const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
-    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,contrast,greyscale', `the panel themes come after the reader's own, which are as they were, and the reading-comfort ones last (${values})`);
+    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,greyscale', `the panel themes come after the reader's own, which are as they were, and the reading-comfort ones last (${values})`);
     const plainBefore = await look();
     const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, cut: t.overflow + ' ' + t.textOverflow + ' ' + t.position + ' ' + t.pointerEvents, behind: f.content, behindInk: f.color }; });
     const sideBefore = await side();

@@ -1,5 +1,18 @@
 # Hub — to do
 
+## High contrast as a switch over any theme (1 November 2026; `REVIEW.md` 108)
+
+Asked: "Can High contrast be made to a toggle in the settings? making any theme into a high contrast theme?"
+
+- [x] "high contrast" in the settings, beside the theme menu, like "soft edges": on, whichever theme is chosen keeps its hues and has them pushed apart (`applyContrast`, `hcTokens` in `hub/app.js`): its paper half-way to white (a light theme) or black (a dark one), and each colour on it darkened or lightened a step at a time until it meets a bar against every opaque ground (paper, shade, field, reply): text 18:1, quoted text and titles 12:1, secondary text, links, code, the states and a pressed button's text 7:1, field edges 4.5:1, rules and the yellow dot 3:1. Worked out from the theme's own tokens and written as inline values on the reader and on any pane with a theme of its own, so a theme added later needs nothing more. Off, the inline values go and the theme is as it was
+- [x] What does not hang on colour is CSS on `[data-contrast="high"]` (`hub/index.html`): links and link-like buttons underlined, the focus ring doubled (ink, a band of paper, ink), field edges in their token
+- [x] Kept in `contrast` (this device) and sent with the look (`look.contrast`: twelve values now, the server's limit); a device that has not chosen takes the hub's
+- [x] The "High contrast" theme is gone from the menus; anyone on it (the reader's theme, a pane's, or the hub's look) gets Plain with the switch on (`HC_FROM`)
+- [x] Browser check "high contrast over any theme" (every theme meets the bars with it on; links underlined; a pane's own theme done too; kept over a reload; off gives the theme's colours back; the old theme moved to Plain + the switch); "reading comfort" and "panel themes" now list five themes for reading comfort
+- [ ] Sun Sound keeps its moving paper, so its text is measured against the colour of the moment and reaches about 8:1, not 18 (black on hot pink can go no further)
+- [ ] Not run here: the full browser suite and `npm run test:offline` against the real server (mbedTLS 3 could not be built in this session); the new check and the toggle with the server's process stopped (the service worker's copy) were run on a stand-in server serving the same page. CI runs the suite. Not tried on Windows, Safari or a real iPhone
+- [ ] `npm run evaluate`'s contrast table does not yet have a row per theme with the switch on
+
 ## Devbox: a console of its own in the Code section (31 October 2026; `REVIEW.md` 106)
 
 Asked: "How can devbox be implemented in the code part of this ... its own page in codebase section in nav ... it was misunderstood to run whole code pages ... the codebases being viewed are real parts of a codebase, with imports and exports to other files ... what I want from a code console is to run small programs, similar to a browser dev console, but simulated in multiple languages if possible, testing methods and their inputs and outputs", then "devbox powering the display of output, data in variables etc, api connections etc". Decided in the thread: Devbox is its own package (`klyle-11/devbox`, installed and served as the engine is); web APIs called directly from the device for now, through the hub perhaps later; **no code run on another computer** (so no Java by JShell on the hub's computer; Java only if a compiler that runs in a browser turns up); the old line's "▶ Try it" / "Open in sandbox" buttons (PR 21's line, `codex/main-handoff`, never on this `main`) are **not** brought over: a codebase's files are for reading and annotating.
@@ -85,7 +98,7 @@ Asked from the phone: "Is there some storage cap on the app? It so easily says S
 
 What the user chose from the evaluation below: the five theme suggestions (made six: the tint is two, cream and rose), the text and target floors, and the Tab presses; pinch zoom stays refused (89); Sun Sound and every theme from before stay exactly as they were (92).
 
-- [x] Six themes under "For reading comfort" in the theme menu and the panes' menus: Quiet paper, Cream, Rose tint, Dim, High contrast, Greyscale (`hub/index.html`, after the panel themes). Each sets every token, its own state colours, code-comment colour and field edge. High contrast and Greyscale underline links and link-like buttons; High contrast doubles the focus ring; Greyscale's offline dot is hollow (ringed) rather than yellow
+- [x] Six themes under "For reading comfort" in the theme menu and the panes' menus: Quiet paper, Cream, Rose tint, Dim, High contrast, Greyscale (`hub/index.html`, after the panel themes; High contrast became a switch over any theme on 1 November 2026, above). Each sets every token, its own state colours, code-comment colour and field edge. High contrast and Greyscale underline links and link-like buttons; High contrast doubles the focus ring; Greyscale's offline dot is hollow (ringed) rather than yellow
 - [x] The state colours and the field edge are tokens (`--ok`, `--warn`, `--warn-edge`, `--wait`, `--bad`, `--field-edge`) whose defaults are the values written before, so the old themes draw as they did (the check compares Plain and Eva with the old values); the field edge differs only on the new themes
 - [x] Text: one smallest size, `--fs-xs` (12 px; 13 on a phone), for the 34 sizes that were under 12 px; `small` stops at it
 - [x] Targets: every control's box at least 24 × 24 px (`:where()` rules, so anything more specific still wins); links in running text (a document's, a note's) are exempt, as WCAG 2.5.8 allows
