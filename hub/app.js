@@ -8110,23 +8110,38 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   showItemMenu(it, e.clientX, e.clientY);
 });
+// On a line of a list or a tab the ⋯ takes a place of its own at the line's end, after its keep mark, arrow and the
+// rest (1 November 2026: lying over the line's end, it covered them): the line keeps that room empty until it is
+// pointed at (a spacer, DOT_ROWS below), so nothing moves when it comes. Over a card, a table's row or a note it
+// still comes over the corner, where they have nothing to press.
+const DOT_ROWS = '.tab[title], #tree .file[data-path], .sect.group .file[data-target], .accList .accFile[data-path], .accList details.acc > summary[data-folder], .accList details.acc > summary[data-coll]';
+document.head.append(el('style', '', `@media (pointer: fine) { :is(${DOT_ROWS})::after { content: ''; flex: none; width: 24px; height: 1px; } :is(${DOT_ROWS}):has(> #itemDots:not([hidden]))::after { display: none; } }`));
+function hideDots() { dotsFor = null; itemDots.hidden = true; if (itemDots.parentNode !== document.body) document.body.append(itemDots); }
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType !== 'mouse') return;
-  // Over one of the item's own buttons or links (keep, download, +), the ⋯ steps aside so that the press reaches them.
-  if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target)) { dotsFor = null; itemDots.hidden = true; } return; }
+  // Over one of the item's own buttons or links (keep, download, +): where the ⋯ has its own place on the line it stays
+  // beside them; where it would lie over them, it steps aside so that the press reaches them.
+  if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target) && !(itemDots.parentNode === dotsFor && dotsFor.contains(e.target))) hideDots(); return; }
   const it = itemOf(e.target);
   // Off every item (or the item redrawn away), the ⋯ goes: left where it was, it would lie over whatever is there now.
-  if (!it) { if (e.target !== itemDots && dotsFor) { dotsFor = null; itemDots.hidden = true; } return; }
+  if (!it) { if (e.target !== itemDots && dotsFor) hideDots(); return; }
   if (it.el === dotsFor) return;
   dotsFor = it.el;
-  const r = it.el.getBoundingClientRect();
   itemDots.hidden = false;
+  if (it.el.matches(DOT_ROWS)) {
+    itemDots.classList.add('inRow');
+    it.el.append(itemDots);
+    return;
+  }
+  itemDots.classList.remove('inRow');
+  if (itemDots.parentNode !== document.body) document.body.append(itemDots);
+  const r = it.el.getBoundingClientRect();
   itemDots.style.left = Math.max(0, r.right - 26) + 'px';
   itemDots.style.top = (r.top + Math.min(r.height, 28) / 2 - 11) + 'px';
 });
 document.addEventListener('pointerout', (e) => {
   if (!dotsFor || e.relatedTarget === itemDots || dotsFor.contains(e.relatedTarget) || (e.relatedTarget && itemDots.contains(e.relatedTarget))) return;
-  if (e.target === dotsFor || dotsFor.contains(e.target)) { dotsFor = null; itemDots.hidden = true; }
+  if (e.target === dotsFor || dotsFor.contains(e.target)) hideDots();
 });
 itemDots.onclick = (e) => { e.stopPropagation(); const it = dotsFor && itemOf(dotsFor); if (it) { const r = itemDots.getBoundingClientRect(); showItemMenu(it, r.left, r.bottom + 4); } };
 // On a touch screen the long press is the menu's, not the browser's: the items of the lists (not a note, whose text is

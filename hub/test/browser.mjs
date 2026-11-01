@@ -441,6 +441,34 @@ const checks = [
     writeFileSync(join(ws, 'notes', 'notes.json'), JSON.stringify(kept, null, 2) + '\n');
   }],
 
+  ['the ⋯ in its own place', async (t) => {
+    // On a tab and a line of the file list the ⋯ takes a place of its own at the end, kept empty until it is pointed at:
+    // it covers none of the line's buttons (the keep mark, the arrow, the +), the line does not change width when it
+    // comes, and it stays while the pointer is on those buttons (1 November 2026: it lay over the keep mark before).
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane .tab.active .keepB') && document.querySelector('#tree .file[data-path] .sideBtn'));
+    for (const sel of ['.pane .tab.active', '#tree .file[data-path]:not(.active)']) {
+      const e = p.locator(sel).first(), before = await e.boundingBox();
+      await p.mouse.move(before.x + 8, before.y + before.height / 2);
+      await until(p, () => !document.getElementById('itemDots').hidden);
+      const after = await e.boundingBox();
+      const got = await p.evaluate((sel) => {
+        const row = document.querySelector(sel), d = document.getElementById('itemDots'), dr = d.getBoundingClientRect();
+        const hit = (x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.left < dr.right && r.right > dr.left && r.top < dr.bottom && r.bottom > dr.top; };
+        return { inRow: d.parentNode === row, covers: [...row.querySelectorAll('button, .st')].filter((x) => x !== d && hit(x)).map((x) => x.className) };
+      }, sel);
+      check(t, got.inRow && !got.covers.length && Math.abs(after.width - before.width) < 0.5, `${sel}: the ⋯ in a place of its own, over nothing, the line the same width (${JSON.stringify(got)}, ${before.width} -> ${after.width})`);
+      const btn = await p.evaluate((sel) => { const b = [...document.querySelector(sel).querySelectorAll('button')].find((x) => x.id !== 'itemDots' && x.getBoundingClientRect().width > 0); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, sel);
+      await p.mouse.move(btn.x, btn.y);
+      await p.waitForTimeout(100);
+      check(t, await p.evaluate(() => !document.getElementById('itemDots').hidden), '  and it stays while the pointer is on the line\'s own button');
+    }
+    await p.locator('#itemDots').click();
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    check(t, true, 'pressed there, it opens the line\'s menu');
+  }],
+
   ['notes', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');

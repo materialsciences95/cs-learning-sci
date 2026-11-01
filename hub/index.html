@@ -1189,6 +1189,7 @@
   #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   #itemDots { position: fixed; z-index: 39; width: 22px; height: 22px; padding: 0; border-radius: 6px; background: var(--paper); color: var(--muted); font: 700 14px/1 var(--head); opacity: .85; }
   #itemDots[hidden] { display: none; }
+  #itemDots.inRow { position: static; flex: none; align-self: center; box-sizing: border-box; width: 24px; border: 0; }   /* in its own place at a line's end (DOT_ROWS in app.js) */
   @media (pointer: coarse) { #itemDots { display: none; } }
   #refMenu button { text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
   #refMenu button:hover, #refMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
