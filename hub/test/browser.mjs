@@ -587,6 +587,26 @@ const checks = [
     await until(p, () => document.getElementById('input').value.match(/\]\(inbox\//g)?.length === 2, null, 10000);
     await until(p, () => !document.querySelector('#tree .pending, .pending'), null, 15000).catch(() => {});
     check(t, true, `a picture pasted (a file, or copied HTML with the picture in it) is added to the inbox, written into the note, and shown under the box (${decodeURIComponent(pasted)})`);
+    // The photo button (what a phone uses): a large photo chosen through it is redrawn as a JPEG of at most 2048 pixels
+    // on its long side (notePhoto), kept, written in as "photo …", and shown under the box.
+    check(t, (await p.getAttribute('#photoInput', 'accept')) === 'image/*' && (await p.getAttribute('#photoInput', 'capture')) == null, 'the photo input asks for pictures, without `capture` (which would leave a phone the camera alone)');
+    await p.evaluate(async () => {
+      const c = document.createElement('canvas');
+      c.width = 3000; c.height = 2000;
+      const g = c.getContext('2d');
+      for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 37 % 360} 70% 50%)`; g.fillRect((i * 97) % 3000, (i * 53) % 2000, 120, 90); }
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      const i = document.getElementById('input');
+      i.setSelectionRange(i.value.length, i.value.length);
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], 'IMG_0001.png', { type: 'image/png' }));
+      const f = document.getElementById('photoInput');
+      f.files = dt.files;
+      f.dispatchEvent(new Event('change'));
+    });
+    await until(p, () => /\]\(inbox\/IMG_0001\.jpg\)/.test(document.getElementById('input').value), null, 15000);
+    const photo = await until(p, () => { const m = [...document.querySelectorAll('#notePics img.notePic')].find((x) => /IMG_0001/.test(x.title) || /IMG_0001/.test(x.alt)); return m?.naturalWidth ? [m.naturalWidth, m.naturalHeight] : null; }, null, 15000).then((h) => h.jsonValue());
+    check(t, photo[0] === 2048 && photo[1] === 1365, `a photo from the photo button is made a JPEG of at most 2048 pixels and written into the note (${photo.join('×')})`);
     // The note saved with it, and a picture of the workspace's: both small in the note; the gallery steps through them.
     await p.evaluate(() => { const i = document.getElementById('input'); i.setSelectionRange(i.value.length, i.value.length); });
     await p.keyboard.type(' ![a trip](trips/pictures/photo-1.png)');
