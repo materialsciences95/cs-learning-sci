@@ -607,6 +607,8 @@ const checks = [
     await until(p, () => /\]\(inbox\/IMG_0001\.jpg\)/.test(document.getElementById('input').value), null, 15000);
     const photo = await until(p, () => { const m = [...document.querySelectorAll('#notePics img.notePic')].find((x) => /IMG_0001/.test(x.title) || /IMG_0001/.test(x.alt)); return m?.naturalWidth ? [m.naturalWidth, m.naturalHeight] : null; }, null, 15000).then((h) => h.jsonValue());
     check(t, photo[0] === 2048 && photo[1] === 1365, `a photo from the photo button is made a JPEG of at most 2048 pixels and written into the note (${photo.join('×')})`);
+    // Taken out again, so the note below holds the pictures the rest of this check counts.
+    await p.evaluate(() => { const i = document.getElementById('input'); i.value = i.value.replace(/!\[IMG_0001\]\([^)]*\)/, ''); i.dispatchEvent(new Event('input')); });
     // The note saved with it, and a picture of the workspace's: both small in the note; the gallery steps through them.
     await p.evaluate(() => { const i = document.getElementById('input'); i.setSelectionRange(i.value.length, i.value.length); });
     await p.keyboard.type(' ![a trip](trips/pictures/photo-1.png)');
