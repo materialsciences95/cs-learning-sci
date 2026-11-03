@@ -632,11 +632,11 @@ const checks = [
     await p.keyboard.press('Escape');
     await until(p, () => !document.getElementById('cropBox'));
     await p.waitForTimeout(300);
-    check(t, (await p.inputValue('#input')) === before, 'cancelled at the crop step (Escape), nothing is added');
+    check(t, (await p.inputValue('#input')) === before && (await p.evaluate(() => document.activeElement?.id)) === 'input', 'cancelled at the crop step (Escape), nothing is added, and the note box has the keyboard again');
     // Taken out again, so the note below holds the pictures the rest of this check counts.
     await p.evaluate(() => { const i = document.getElementById('input'); i.value = i.value.replace(/!\[IMG_000[12]\]\([^)]*\)/g, ''); i.dispatchEvent(new Event('input')); });
     // The note saved with it, and a picture of the workspace's: both small in the note; the gallery steps through them.
-    await p.evaluate(() => { const i = document.getElementById('input'); i.setSelectionRange(i.value.length, i.value.length); });
+    await p.evaluate(() => { const i = document.getElementById('input'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); });
     await p.keyboard.type(' ![a trip](trips/pictures/photo-1.png)');
     await selectWords(p, 7);
     await p.press('#input', 'Control+Enter');

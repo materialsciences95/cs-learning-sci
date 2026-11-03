@@ -11018,7 +11018,7 @@ async function notePictures(files, word = 'pasted') {
     if (said) kept.push(said);
     if (file) fitted.push(file);   // none: its crop was cancelled
   }
-  if (!fitted.length) return true;
+  if (!fitted.length) { input.focus(); return true; }   // every crop cancelled: back to writing
   const named = fitted.map((f, i) => (/^image\.(png|jpe?g|gif|webp|hei[cf])$/i.test(f.name) || !f.name ? new File([f], `${word} ${when}${fitted.length > 1 ? ' ' + (i + 1) : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f));
   const paths = await addFiles(named);
   if (kept.length && paths.length) { net.said = kept.join(' '); renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
