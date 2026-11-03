@@ -1180,6 +1180,8 @@
   #itemMenu button { text-align: left; padding: 9px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
   @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
   #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #itemMenu button.off { color: var(--muted); cursor: default; background: none; }   /* greyed out: cannot be done on this device, the reason under it */
+  #itemMenu button.off .why { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; }
   #itemDots { position: fixed; z-index: 39; width: 22px; height: 22px; padding: 0; border-radius: 6px; background: var(--paper); color: var(--muted); font: 700 14px/1 var(--head); opacity: .85; }
   #itemDots[hidden] { display: none; }
   #itemDots.inRow { position: static; flex: none; align-self: center; box-sizing: border-box; width: 24px; border: 0; }   /* in its own place at a line's end (DOT_ROWS in app.js) */

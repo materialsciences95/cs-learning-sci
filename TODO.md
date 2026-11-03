@@ -1,5 +1,17 @@
 # Hub — to do
 
+## Show on this device (3 November 2026; `REVIEW.md` 109)
+
+Asked: "add to the right click / ... context menu - show on this device - go to the file on the desktop or on the phone if possible", and "greyed out if the file isn't saved to the device".
+
+- [x] "Show on this device" in the item menu of a file, a book and a folder (`showHereAct` in `hub/app.js`); the menu can show a line greyed out with its reason under it (`showMenu`: a fourth value, the reason, when there is nothing to do)
+- [x] On the hub's own computer (`session.here`): `POST /api/reveal` shows it in Finder / File Explorer (selected) or opens its folder (Linux, `xdg-open`), where it really is (`sys::reveal` in `platform.hpp`, both halves; the route in `hub.cpp`); the reader says "Shown in Finder: <path>" or the server's reason. Greyed out while the server is out of reach
+- [x] Anywhere else: only a file kept on this device, handed to the share sheet from this browser's storage (iPhone: "Save to Files"), or saved as a download where there is none; works with the server stopped. If reading the copy took the press's moment away (iOS refuses the sheet), a card offers the sheet with a press of its own. Greyed out, with the reason, when the file is not kept here, and for a folder or a book
+- [x] Tests written: `test/served.sh` (shown where it really is, through a served folder too; 404 for nothing there, hidden, a link out, `..`; 403 for another hub's reader and a device on the network, nothing started), browser check "item menu" (POSIX: pressed, the stand-in given the real path), `test:offline` (server stopped: the kept file downloaded whole, a folder greyed). A stand-in program (`HUB_REVEAL_WITH`) takes the file manager's place in them
+- [ ] Run them: the server could not be built in this session (only mbedTLS 2 here); `sys::reveal` was run on Linux on its own, its Windows half only compiled (MinGW-w64)
+- [ ] Not tried on a Mac (Finder), Windows (File Explorer), a Raspberry Pi, Safari or a real iPhone's share sheet
+- [ ] A book's `.epub` on a phone: a book is kept as its pages, so it cannot be handed over from the phone; keeping the `.epub` itself too would let it
+
 ## High contrast as a switch over any theme (1 November 2026; `REVIEW.md` 108)
 
 Asked: "Can High contrast be made to a toggle in the settings? making any theme into a high contrast theme?"

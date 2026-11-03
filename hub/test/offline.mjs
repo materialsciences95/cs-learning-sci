@@ -172,6 +172,29 @@ async function run(name, userAgent, roomToo) {
     } catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
   };
   await opens('README.md', () => document.querySelector('#panes article h1, #panes article h2'), 'a kept markdown document opens');
+  // "Show on this device" (the item menu), with the server off: a kept file is handed over from this device's storage
+  // (this browser has no share sheet for files, so as a download, whose bytes are compared with the file); a folder is
+  // greyed out, with its reason. The server is out of reach, so the page does not know it is on the hub's computer.
+  const menuOf = (sel) => p.evaluate((s) => {
+    const it = document.querySelector(s);
+    if (!it) return null;
+    it.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+    return [...document.querySelectorAll('#itemMenu button')].map((b) => ({ t: b.textContent, off: b.disabled }));
+  }, sel);
+  const fileMenu = await menuOf('#tree .file[data-path="README.md"]');
+  const shows = fileMenu?.find((b) => /^Show on this device/.test(b.t));
+  check(!!shows && !shows.off, `a kept file can be shown on this device with the server off (${JSON.stringify(shows)})`);
+  if (shows && !shows.off) {
+    const got = p.waitForEvent('download', { timeout: 10000 }).catch(() => null);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /^Show on this device/.test(b.textContent))?.click());
+    const dl = await got, path = dl && await dl.path().catch(() => null);
+    check(!!path && readFileSync(path, 'utf8') === readFileSync(join(ws, 'README.md'), 'utf8'), `  and is handed over whole, from this device's storage (${dl?.suggestedFilename()})`);
+  }
+  await p.keyboard.press('Escape');
+  const folderMenu = await menuOf('#tree summary[data-folder="kept"]');
+  const greyed = folderMenu?.find((b) => /^Show on this device/.test(b.t));
+  check(!!greyed && greyed.off && /hub’s own computer/.test(greyed.t), `a folder's is greyed out, saying why (${JSON.stringify(greyed)})`);
+  await p.keyboard.press('Escape');
   await opens('kept/paper.pdf', () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), 'a kept PDF opens, its text drawn');
   await opens('kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'a kept picture shows');
   // The player is not in the page: its length shown says it read the file.

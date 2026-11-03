@@ -11,13 +11,14 @@
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
 const work = join(repo, 'server-cpp', 'build', 'browser-test'), ws = join(work, 'ws'), state = join(work, 'state'), spaces = join(work, 'workspaces');
+const revealer = join(repo, 'server-cpp', 'build', 'reveal-stand-in.sh'), revealed = join(repo, 'server-cpp', 'build', 'revealed.txt');   // outside `work`, which is made afresh
 const port = Number(process.env.HUB_TEST_PORT || 4420), base = `http://localhost:${port}`;
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 
@@ -132,7 +133,11 @@ let server;
 async function startHub() {
   const hubd = process.env.HUBD || join(repo, 'server-cpp', win ? 'hubd.exe' : 'hubd');
   if (!existsSync(hubd)) throw new Error(`no server at ${hubd}: build it first (cd server-cpp && make)`);
-  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', state, '--workspaces', spaces], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // "Show on this device" on the hub's computer starts the file manager: here a stand-in that writes down what it was
+  // given (HUB_REVEAL_WITH; API.md, "Show on this device"). On Windows the line is looked at but not pressed.
+  const env = { ...process.env };
+  if (!win) { mkdirSync(work, { recursive: true }); writeFileSync(revealer, `#!/bin/sh\nprintf '%s' "$1" > '${revealed}'\n`); chmodSync(revealer, 0o755); env.HUB_REVEAL_WITH = revealer; }
+  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', state, '--workspaces', spaces], { stdio: ['ignore', 'pipe', 'pipe'], env });
   server.log = '';
   server.stdout.on('data', (d) => (server.log += d));
   server.stderr.on('data', (d) => (server.log += d));
@@ -2265,6 +2270,21 @@ const checks = [
     await p.click('#tree .file[data-path="styled.html"]', { button: 'right' });
     await until(p, () => !document.getElementById('itemMenu').hidden);
     check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Remove from this device')), 'kept, the menu offers to remove it');
+    // On the hub's own computer (this page is its, from 127.0.0.1) "Show on this device" asks the server to show the file
+    // in the file manager, where it really is.
+    const shows = await p.evaluate(() => { const b = [...document.querySelectorAll('#itemMenu button')].find((x) => x.textContent === 'Show on this device'); return b ? !b.disabled : null; });
+    check(t, shows === true, `on the hub's computer a file's menu offers "Show on this device" (${shows})`);
+    if (!win && shows) {
+      rmSync(revealed, { force: true });
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((x) => x.textContent === 'Show on this device').click());
+      let got = '';
+      for (let i = 0; i < 40 && !got; i++) { await p.waitForTimeout(100); got = existsSync(revealed) ? readFileSync(revealed, 'utf8') : ''; }
+      check(t, got === realpathSync(join(ws, 'styled.html')), `  and the server shows it where it is (${got})`);
+      await until(p, () => /Shown in /.test(document.getElementById('net')?.textContent || ''));
+      check(t, true, '  and the reader says so');
+      await p.click('#tree .file[data-path="styled.html"]', { button: 'right' });
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+    }
     await p.mouse.click(3, 3);   // a press elsewhere closes it (Escape does too; with a page in a frame open, Playwright's key press did not return)
     await until(p, () => document.getElementById('itemMenu').hidden);
     // A folder's card on a collection's page: put in a collection, from the menu.
