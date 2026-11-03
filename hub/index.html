@@ -1351,6 +1351,18 @@
   #photoBtn { flex: none; width: 30px; height: 30px; padding: 4px; border: 0; color: var(--muted); }
   #photoBtn svg { display: block; width: 100%; height: 100%; }
   #photoBtn:hover, #photoBtn:focus-visible { color: var(--accent); }
+  /* the crop step of the photo button (cropPhoto in app.js): over everything, dark like the gallery */
+  #cropBox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #121214; color: #eee; }
+  #cropBox .cropStage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px 16px; }
+  #cropBox canvas { display: block; max-width: 100%; max-height: 100%; touch-action: none; user-select: none; }
+  #cropBox .cropFrame { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 2px solid #fff; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .65); cursor: move; touch-action: none; }
+  #cropBox .cropKnob { position: absolute; width: 28px; height: 28px; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; border: 2px solid #121214; box-sizing: border-box; }
+  #cropBox .cropKnob.nw { left: 0; top: 0; cursor: nwse-resize; } #cropBox .cropKnob.ne { left: 100%; top: 0; cursor: nesw-resize; }
+  #cropBox .cropKnob.sw { left: 0; top: 100%; cursor: nesw-resize; } #cropBox .cropKnob.se { left: 100%; top: 100%; cursor: nwse-resize; }
+  #cropBox .cropBar { display: flex; align-items: center; gap: 8px; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); }
+  #cropBox .cropBar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #bbb; }
+  #cropBox .cropBar button { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .3); background: transparent; color: #eee; font: 600 15px var(--head); }
+  #cropBox .cropBar button.go { background: #eee; color: #121214; }
   #bare .in, #bare[aria-pressed="true"] .out { display: none; }
   #bare[aria-pressed="true"] .in { display: inline; }
   #bare[aria-pressed="true"] { color: var(--accent); }
