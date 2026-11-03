@@ -50,6 +50,14 @@ function prepare() {
   writeFileSync(join(ws, 'shelf', 'find', 'pages.pdf'), pdfWithPages());
   // A web page with a look of its own, whose highlighted paragraph will be copied in above it.
   writeFileSync(join(ws, 'styled.html'), STYLED(''));
+  // Gauntlet pages (the "gauntlet pages" check): one as the workbook's Export HTML saves it (its styles inside, a ◐
+  // checkbox, no script) and one of its site, which links to an assets/ folder that is not beside it.
+  mkdirSync(join(ws, 'gauntlet'), { recursive: true });
+  writeFileSync(join(ws, 'gauntlet', 'export.html'), '<!doctype html><html lang="en" data-skin="dots" data-theme="light"><head><meta charset="utf-8"><title>M1 · Gauntlet</title>' +
+    '<style>:root { --bg: rgb(250, 250, 250); } :root[data-skin="dots"] { --bg: rgb(1, 2, 3); } :root[data-theme]:where(:has(.theme-switch:checked)) { --bg: rgb(9, 9, 9); } :root[data-skin="dots"][data-theme]:where(:has(.theme-switch:checked)) { --bg: rgb(4, 5, 6); } body { background: var(--bg); }</style></head>' +
+    '<body><input class="theme-switch" type="checkbox" id="theme-switch"><label class="theme-switch-label" for="theme-switch">◐</label><main data-module="I-M1"><h1>Exported</h1><p>An exported module.</p></main></body></html>');
+  writeFileSync(join(ws, 'gauntlet', 'site.html'), '<!doctype html><html lang="en" data-skin="dots"><head><meta charset="utf-8"><title>M2 · Gauntlet</title><link rel="stylesheet" href="assets/app.css"></head>' +
+    '<body><header class="topbar"><button data-action="skin"></button><button data-action="theme">◐</button></header><main data-module="I-M2"><h1>Of the site</h1><p>A module of the site.</p></main></body></html>');
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
@@ -2051,6 +2059,49 @@ const checks = [
     // Wait for the reader to show the page as written back, so that its reload does not land in the next check.
     await until(p, () => { const d = document.querySelector('.body > iframe')?.contentDocument; return d?.querySelector('#orig') && !d.querySelector('blockquote'); }, null, 15000);
     await theme('plain');
+  }],
+
+  // Pages of the Gauntlet workbook: their look (Dots, Classic, the reader's theme) and light or dark set from the bar
+  // over them and kept; an exported page through its ◐ checkbox, one of the site through data-theme, given the
+  // workbook's styles when its own are not beside it. (Kept and opened with the server stopped: test/offline.mjs.)
+  ['gauntlet pages', async (t) => {
+    const p = await page(t);
+    const look = () => p.evaluate(() => {
+      const d = document.querySelector('.body iframe')?.contentDocument, bar = document.querySelector('.pageLook');
+      return d?.body && bar ? { skin: d.documentElement.dataset.skin, theme: d.documentElement.dataset.theme, box: d.getElementById('theme-switch')?.checked ?? null,
+        bg: getComputedStyle(d.body).backgroundColor, own: getComputedStyle(d.querySelector('.theme-switch-label, [data-action="theme"]')).display, pick: bar.querySelector('select').value,
+        dark: bar.querySelector('button').getAttribute('aria-pressed') } : null;
+    });
+    const pick = (v) => p.evaluate((v) => { const s = document.querySelector('.pageLook select'); s.value = v; s.dispatchEvent(new Event('change')); }, v);
+    await open(p, 'gauntlet/export.html');
+    await until(p, () => document.querySelector('.pageLook'));
+    let l = await look();
+    check(t, l?.skin === 'dots' && l.box === false && l.bg === 'rgb(1, 2, 3)' && l.own === 'none' && l.pick === 'dots', `an exported page: its bar, in its own skin, light as the reader is, its own ◐ hidden (${JSON.stringify(l)})`);
+    await p.evaluate(() => document.querySelector('.pageLook button').click());
+    l = await look();
+    check(t, l?.box === true && l.theme === 'light' && l.bg === 'rgb(4, 5, 6)' && l.dark === 'true', `◐ makes it dark, through its checkbox (${JSON.stringify(l)})`);
+    await pick('classic');
+    l = await look();
+    check(t, l?.skin === 'classic' && l.bg === 'rgb(9, 9, 9)', `Classic, still dark (${JSON.stringify(l)})`);
+    await p.reload();
+    await until(p, () => document.querySelector('.pageLook'));
+    l = await look();
+    check(t, l?.skin === 'classic' && l.box === true && l.pick === 'classic', `both kept over a reload (${JSON.stringify(l)})`);
+    await pick('reader');
+    const paper = await p.evaluate(() => { const s = document.createElement('span'); document.querySelector('.body').append(s); s.style.color = 'var(--paper)'; const c = getComputedStyle(s).color; s.remove(); return c; });
+    l = await look();
+    check(t, l?.bg === paper && l.pick === 'reader', `"Reader's theme" gives it the reader's paper (${l?.bg} / ${paper})`);
+    await open(p, 'gauntlet/site.html');
+    await until(p, () => document.querySelector('.pageLook') && document.querySelector('.body iframe')?.contentDocument?.querySelector('style[data-hub="gauntlet"]'));
+    await pick('dots');
+    l = await look();
+    check(t, l?.skin === 'dots' && l.theme === 'dark' && l.bg === 'rgb(29, 22, 51)' && l.own === 'none', `a page of the site without its assets: the workbook's styles, Dots, dark through data-theme, its dead buttons hidden (${JSON.stringify(l)})`);
+    await p.evaluate(() => document.querySelector('.pageLook button').click());
+    l = await look();
+    check(t, l?.theme === 'light' && l.bg === 'rgb(255, 255, 252)', `and light again (${JSON.stringify(l)})`);
+    await open(p, 'styled.html');
+    await until(p, () => document.querySelector('.body > iframe')?.contentDocument?.body);
+    check(t, !(await p.evaluate(() => !!document.querySelector('.pageLook'))), 'another web page has no such bar');
   }],
 
   ['a page on an iPhone', async (t) => {

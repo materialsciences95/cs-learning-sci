@@ -1,6 +1,6 @@
 # Hub — to do
 
-## Show on this device (3 November 2026; `REVIEW.md` 109)
+## Show on this device (3 November 2026; `REVIEW.md` 110)
 
 Asked: "add to the right click / ... context menu - show on this device - go to the file on the desktop or on the phone if possible", and "greyed out if the file isn't saved to the device".
 
@@ -11,6 +11,15 @@ Asked: "add to the right click / ... context menu - show on this device - go to 
 - [ ] Run them: the server could not be built in this session (only mbedTLS 2 here); `sys::reveal` was run on Linux on its own, its Windows half only compiled (MinGW-w64)
 - [ ] Not tried on a Mac (Finder), Windows (File Explorer), a Raspberry Pi, Safari or a real iPhone's share sheet
 - [ ] A book's `.epub` on a phone: a book is kept as its pages, so it cannot be handed over from the phone; keeping the `.epub` itself too would let it
+## Gauntlet pages: their themes changed in the hub, uploaded ones too (3 November 2026; `REVIEW.md` 109)
+
+Asked: "make it so I can change the-gauntlet-html page themes within the app also when theyre uploaded". The pages are the modules of the Gauntlet workbook (`klyle-11/gauntlet-html-reader`): its site's pages (`assets/app.css`, `dots.css` and a script beside them) and the single files its "Export HTML" saves (styles inside, no script, a ◐ checkbox). Their look is a skin, `data-skin` (Dots, Classic), and light or dark (`data-theme`, or the export's `#theme-switch`), both set by the page's script, which the hub never runs.
+
+- [x] A bar above any such page (`isGauntlet`, `gauntletBar`, `dressGauntlet` in `hub/app.js`; `.pageLook` in `index.html`): Dots, Classic or "Reader's theme" (the reader's colours and typeface, as "pages in theme", for these pages alone), and ◐ light or dark, which follows the reader's theme (the pane's paper) until pressed. Kept on this device in the layout (`state.gauntletLook`, `state.gauntletDark`), for every Gauntlet page, from the server or from the copy kept here; a change of the reader's theme moves an unchosen ◐ with it (`dressBooks`). The page's own ◐ and skin buttons are hidden
+- [x] A page of the site uploaded without its `assets/` folder is given the workbook's styles, kept with the reader (`hub/js/gauntlet.js`, from the workbook's `src/client/app.css` + `dots.css` at commit 2a167d4; in the service worker's SHELL, so offline too), first in its `<head>`. Where its own are there, they are used and nothing is added
+- [x] Checked: browser check "gauntlet pages"; `npm run test:offline` (a lone page of the site kept, Classic and dark chosen, opened with the server stopped: styled, in that look; as Chromium and as an iPhone); by hand in headless Chromium, the user's own `I-M1.html` beside its assets, alone, and as an export
+- [ ] Not checked: Safari and a real iPhone; Windows (no server change)
+- [ ] When the workbook's styles change: `node hub/js/gauntlet.js --from <path to gauntlet-html-reader>`, and say the commit in its first lines. Better, if the workbook's site put its styles inside each page (as its export does), an uploaded page would need nothing from the hub; that is a change in that repository, not made from here
 
 ## High contrast as a switch over any theme (1 November 2026; `REVIEW.md` 108)
 
