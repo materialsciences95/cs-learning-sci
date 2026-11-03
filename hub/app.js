@@ -311,7 +311,7 @@ const shownLabel = (item) => {
 };
 function dressBook(v) {
   if (!v?.dress || !v.body) return;
-  if (v.dress.dataset.page && !view.pages) { v.dress.textContent = ''; v.dress.ownerDocument.documentElement.style.removeProperty('color-scheme'); return; }
+  if (v.dress.dataset.page && !view.pages && v.gauntlet?.look !== 'reader') { v.dress.textContent = ''; v.dress.ownerDocument.documentElement.style.removeProperty('color-scheme'); return; }
   const probe = el('span'), c = {};
   v.body.append(probe);
   for (const name of ['paper', 'ink', 'accent']) { probe.style.color = `var(--${name})`; c[name] = getComputedStyle(probe).color; }
@@ -358,7 +358,93 @@ function frameHere(v, node) {
   v.bookHere = top;
   top.classList.add('hub-here');
 }
-const dressBooks = () => { views.forEach(dressBook); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+const dressBooks = () => { views.forEach((v) => { dressBook(v); dressGauntlet(v); }); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+
+// Gauntlet pages (3 November 2026): the modules of the Gauntlet workbook (klyle-11/gauntlet-html-reader), either as
+// its site writes them (`assets/app.css`, `assets/dots.css` and a script beside them) or as its "Export HTML" saves
+// one (a single file, its styles inside, no script). Either way the look is two things the page's own styles read: a
+// skin, `data-skin` on <html> ("dots" or "classic"), and light or dark: `data-theme` on <html> for a page of the
+// site, and a checkbox (#theme-switch, ticked by its ◐) for an exported one. The page's own buttons for them need its
+// script, which the hub never runs, and its ◐ was forgotten on every reload; so the reader sets both itself, from a
+// small bar over the page, kept on this device (`state.gauntletLook`, `state.gauntletDark`) and so applied the same
+// with the server out of reach, to the copy kept here. Light or dark follows the reader's own theme (the pane's
+// paper) until ◐ is pressed, as a PDF's pages do. A third look, "the reader's theme", gives it the reader's colours
+// and typeface as "pages in theme" does, for this kind of page alone. A page of the site uploaded on its own, without
+// its `assets/` folder, has none of its styles: it is given the workbook's, kept with the reader (`js/gauntlet.js`),
+// so the same three looks work on it, online or not. Only if even those cannot be had is the reader's theme all it has.
+const isGauntlet = (d) => d.documentElement.hasAttribute('data-skin') &&
+  !!(d.querySelector('input#theme-switch[type="checkbox"]') || d.querySelector('[data-action="skin"], [data-action="theme"]') || d.querySelector('main[data-module]'));
+const paneDark = (v) => {
+  const probe = el('span');
+  v.body.append(probe);
+  probe.style.color = 'var(--paper)';
+  const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+  probe.remove();
+  return r * 0.299 + g * 0.587 + b * 0.114 < 128;
+};
+// The Gauntlet page in pane `v` drawn in the look chosen. `v.gauntlet`: { d, skin (as the page came), styled (its own
+// styles loaded), bar, look, dark }.
+function dressGauntlet(v) {
+  const g = v?.gauntlet;
+  if (!g || !g.d.documentElement?.isConnected) return;
+  const root = g.d.documentElement, sw = g.d.getElementById('theme-switch');
+  g.look = !g.styled ? 'reader' : state.gauntletLook === 'reader' || state.gauntletLook === 'classic' || state.gauntletLook === 'dots' ? state.gauntletLook : g.skin;
+  g.dark = typeof state.gauntletDark === 'boolean' ? state.gauntletDark : paneDark(v);
+  root.dataset.skin = g.look === 'reader' ? g.skin : g.look;
+  if (sw) { sw.checked = g.dark; root.dataset.theme = 'light'; }   // an exported page: its styles read the box (and only with data-theme there)
+  else root.dataset.theme = g.dark ? 'dark' : 'light';
+  g.pick.value = g.look;
+  g.night.setAttribute('aria-pressed', g.dark);
+  g.night.disabled = g.look === 'reader';
+  dressBook(v);   // the reader's theme, on or off for this page
+}
+// The workbook's styles kept with the reader (js/gauntlet.js), for a page that came without its own; null if they
+// cannot be had (a copy of the reader from before they were kept, opened with the server out of reach).
+let gauntletCss = null;
+const gauntletStyles = () => (gauntletCss ||= import('./js/gauntlet.js').then((m) => m.GAUNTLET_CSS, () => { gauntletCss = null; return null; }));
+// The bar over a Gauntlet page, once it has loaded in `frame`.
+async function gauntletBar(v, frame, d) {
+  v.body.querySelector(':scope > .pageLook')?.remove();
+  v.gauntlet = null;
+  // Its own styles: what they set on <html>. Without them (a page of the site uploaded without its assets folder) it
+  // is given the workbook's, as kept with the reader, under anything of its own (they go first in its <head>).
+  let styled = !!getComputedStyle(d.documentElement).getPropertyValue('--bg').trim();
+  if (!styled) {
+    const css = await gauntletStyles();
+    if (v.frame !== frame || frame.contentDocument !== d) return;   // another page meanwhile
+    if (css) {
+      const own = d.createElement('style');
+      own.dataset.hub = 'gauntlet';
+      own.textContent = css;
+      d.head.prepend(own);
+      styled = !!getComputedStyle(d.documentElement).getPropertyValue('--bg').trim();
+    }
+  }
+  // The page's own ◐ and skin buttons are hidden: the bar's are the ones that are kept (a page of the site's need its
+  // script, so did nothing here; an exported page's ◐ works, but is forgotten on every reload).
+  const quiet = d.createElement('style');
+  quiet.textContent = '.theme-switch-label, [data-action="skin"], [data-action="theme"] { display: none !important; }';
+  d.head.append(quiet);
+  const bar = el('div', 'pageLook'), pick = el('select'), night = el('button', '', '◐ dark');
+  for (const [value, label] of [['dots', 'Dots'], ['classic', 'Classic'], ['reader', 'Reader’s theme']]) {
+    const o = el('option', '', label);
+    o.value = value;
+    o.disabled = !styled && value !== 'reader';
+    pick.append(o);
+  }
+  pick.title = styled ? 'How this Gauntlet page looks: its Dots or Classic skin, or the reader’s own theme. Kept on this device, for every Gauntlet page'
+    : 'This page came without its styles (assets/app.css and dots.css), and the copy the reader keeps of them could not be had here, so it is shown in the reader’s theme. Opened once with the hub in reach, Dots and Classic will be there';
+  pick.setAttribute('aria-label', 'Look of Gauntlet pages');
+  night.title = 'Light or dark. Until pressed, it follows the reader’s theme. Kept on this device, for every Gauntlet page';
+  night.setAttribute('aria-label', 'Dark');
+  pick.onchange = () => { state.gauntletLook = pick.value; save(); views.forEach(dressGauntlet); };
+  night.onclick = () => { state.gauntletDark = night.getAttribute('aria-pressed') !== 'true'; save(); views.forEach(dressGauntlet); };
+  bar.append(pick, night);
+  if (!styled) bar.append(el('span', 'pageLookWhy', 'no styles of its own'));
+  v.body.prepend(bar);
+  v.gauntlet = { d, skin: d.documentElement.dataset.skin === 'classic' ? 'classic' : 'dots', styled, bar, pick, night };
+  dressGauntlet(v);
+}
 
 // High contrast (1 November 2026): a switch in the settings that works over any theme, as "soft edges" does, rather
 // than a theme of its own. It keeps the theme's hues and pushes them apart: the paper half-way to white (a light
@@ -5040,7 +5126,7 @@ async function drawDoc(pane, hash, keepScroll) {
   const v = views[pane], path = state.panes[pane].active;
   const y = v.scroller ? v.scroller.scrollTop : 0;
   for (const u of v.urls || []) URL.revokeObjectURL(u);   // the pictures of a book's page drawn from the engine
-  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null });
+  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null });
   sweepBooks();
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
   if (gateOf(path)) { showLock(pane, gateOf(path)); return; }
@@ -5136,6 +5222,7 @@ async function drawDoc(pane, hash, keepScroll) {
           v.dress.dataset.page = '1';
           d.head.append(v.dress);
           dressBook(v);
+          if (isGauntlet(d)) gauntletBar(v, frame, d); else { v.gauntlet = null; v.body.querySelector(':scope > .pageLook')?.remove(); }
         } else {
           v.dress = d.createElement('style');
           d.head.append(v.dress);
