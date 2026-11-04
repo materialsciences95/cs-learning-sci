@@ -323,6 +323,7 @@ async function addedOffline(name, userAgent) {
   await stopHub();
   await allOpen('after it was sent, with the hub off again', { md: 'inbox/memo.md', pdf: 'inbox/paper.pdf', png: 'inbox/clash 2.png', wav: 'inbox/same.wav' });
   await ctx.close();
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });   // the runs after this one keep the sample as it was
 }
 try {
   await addedOffline('[added offline] ', null);

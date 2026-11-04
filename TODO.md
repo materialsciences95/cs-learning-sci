@@ -1,6 +1,6 @@
 # Hub — to do
 
-## Files added with the hub out of reach: opened here, sent when it is back (4 November 2026; `REVIEW.md` 110)
+## Files added with the hub out of reach: opened here, sent when it is back (4 November 2026; `REVIEW.md` 111)
 
 Asked: "Should be able to upload a file from a client device while its offline and view it on that client, have it sync to the hub once connected to the hub again"
 
@@ -13,7 +13,7 @@ Most of it was there (the + button, `addFiles`: held in IndexedDB's `files` stor
 - [x] At start, with the hub in reach, what draws a PDF is kept when a waiting file is a PDF, as when a kept one is
 - [x] `test/offline.mjs`, "added offline" (as Chromium and as an iPhone): the server's process stopped, five files added through `#fileInput` (markdown, PDF, two PNGs, a WAV); listed, each opened from the device, and again after a reload; then, on the hub's disk, a different `inbox/clash.png` and the same `inbox/same.wav` written, and the server started: with nothing pressed, every file reaches the hub as it was added, the other `clash.png` is untouched and this one is `clash 2.png`, `same.wav` is not sent twice; then with the server stopped again each still opens
 - [x] Run (4 November 2026) against a stand-in for `hubd` (a small Node server answering only the calls these use: the page and its vendor files, `/api/config`, `/api/docs`, `/api/doc`, `/raw/` with ranges, `/api/upload` with `skipped`, `/api/files`, `/api/notes`; kept outside the repository), with its process stopped and started: "added offline" 28 of 28 pass, as Chromium and as an iPhone; on the code before this change 16 fail (the PDF, picture and sound added offline, `clash.png` lost, and everything after sending)
-- [ ] Not run here: `npm run test:offline` and the browser suite against the real server (mbedTLS 3 not available in this session; the user chose the stand-in); CI runs both. Not tried on a real iPhone, in Safari, or on Windows (no server code changed)
+- [ ] Not run here: `npm run test:offline` and the browser suite against the real server (mbedTLS 3 not available in this session; the user chose the stand-in); CI runs both (`.github/workflows/ci.yml` now runs `hub/test/offline.mjs` after the browser suite; PR #31 adds the same step, so keep one when both are merged). Not tried on a real iPhone, in Safari, or on Windows (no server code changed)
 - [ ] Sent only while the reader is open: iOS has no Background Sync for a home-screen app, so a file waits until the app is opened with the hub in reach (it finds the hub by itself within seconds: the probe in `app.js`)
 - [ ] A device that has never drawn a PDF with the hub in reach cannot draw one added offline until it has (the reader says so); it can after its next start with the hub in reach
 - [ ] Not changed: a file over the server's or this device's limit is still refused when added (said), and a file the hub refuses for good (413, 400) stays on the device, marked waiting, until discarded

@@ -70,11 +70,14 @@ jobs:
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" memory
       - name: The reader in a browser
         run: node hub/test/browser.mjs
+      - name: The reader with the server stopped (kept copies, and files added offline then sent)
+        run: node hub/test/offline.mjs
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: hub-test-scratch
           path: |
             server-cpp/build/browser-test
+            server-cpp/build/offline-test
             server-cpp/small.txt
           if-no-files-found: ignore
