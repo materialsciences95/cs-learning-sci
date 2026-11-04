@@ -2663,6 +2663,30 @@ static http::Response answer(http::Request &req) {
       if (name == "runner.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'\r\n";
       return r;
     }
+    // Text recognition for scanning photos of pages into a PDF (hub/js/scan.js): Tesseract (tesseract.js, Apache-2.0),
+    // which runs on the device, and its English model. These six files by name and nothing else of the packages: the
+    // page's module, its worker, the two builds of the WebAssembly (with SIMD and without; a device fetches one), and
+    // the model, gzipped as published (the worker unzips it itself, so it is sent as plain bytes). From node_modules,
+    // or from a copy beside the page (vendor/ocr/). The worker runs under the policy its own file is sent with: it
+    // loads the WebAssembly build from here and compiles it, fetches the model from here, and does nothing else.
+    if (starts_with(p, "/vendor/ocr/")) {
+      static const std::pair<const char *, const char *> OCR[] = {
+          {"tesseract.esm.min.js", "node_modules/tesseract.js/dist/tesseract.esm.min.js"},
+          {"worker.min.js", "node_modules/tesseract.js/dist/worker.min.js"},
+          {"tesseract-core-simd-lstm.wasm.js", "node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js"},
+          {"tesseract-core-lstm.wasm.js", "node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js"},
+          {"eng.traineddata.gz", "node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz"}};
+      const string name = p.substr(12);
+      for (const auto &f : OCR) {
+        if (name != f.first) continue;
+        const string beside = WWW + "/vendor/ocr/" + name;
+        const bool model = name == "eng.traineddata.gz";
+        http::Response r = asset_response(is_file(beside) ? beside : WWW + "/" + f.second, model ? "application/octet-stream" : "text/javascript");
+        if (name == "worker.min.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'\r\n";
+        return r;
+      }
+      return http::error(404, "no such file");
+    }
   }
 
   // A page on another website must not be able to use what is here. Browsers

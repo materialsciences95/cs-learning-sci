@@ -9,7 +9,7 @@
 // start is instant, with the server near, far or absent, and a change to the
 // page shows one load later than it used to.
 const CACHE = 'hub-shell-v1';
-const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/gauntlet.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
+const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/gauntlet.js', '/js/scan.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 // The document engine is kept by version: its manifest (/vendor/marginalia/manifest.json) names the version installed,
 // and its files are fetched from /vendor/marginalia/<version>/, so one version's worker is never paired with another's
@@ -26,6 +26,11 @@ const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs'];
 // hub without it installs without them. A newer version's are kept as they are first asked for, and the older let go.
 const DEVBOX_MANIFEST = '/vendor/devbox/manifest.json';
 const DEVBOX = '/vendor/devbox/';
+// Text recognition, for scanning photos of pages into a PDF (js/scan.js): Tesseract's module, worker and WebAssembly
+// (the one build this device uses) and its English model, about 7 MB. Kept the first time a scan asks for them (the
+// reader's keepOcr fetches them through here and checks they were), not at install; after that a scan recognises words
+// with the hub out of reach. Brought up to date behind, as the rest of the page is.
+const OCR = '/vendor/ocr/';
 const versionOf = async (response) => { try { return response ? (await response.json()).version || null : null; } catch { return null; } };
 const WAIT = 8000;   // how long the check behind a served file may take
 
@@ -80,7 +85,7 @@ self.addEventListener('fetch', (e) => {
   // A page that runs its own scripts apart from the reader (/raw/<page>?app=1: runsItself in app.js), likewise kept once
   // the reader has kept the file, so it opens and runs with the hub out of reach. See page().
   if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/raw/') && url.searchParams.get('app') === '1') { e.respondWith(page(url)); return; }
-  if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE) || url.pathname.startsWith(DEVBOX))) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE) || url.pathname.startsWith(DEVBOX) || url.pathname.startsWith(OCR))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
     // Nothing kept yet: wait for the server. Each request gets a copy of its own: two asking at once (the engine's
