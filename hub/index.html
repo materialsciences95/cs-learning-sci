@@ -1356,6 +1356,21 @@
   /* Before "In:": puts the bars over the page away (the tabs, a phone's top bar), and brings them back. The note box stays, so the button does. */
   #bare { flex: none; width: 26px; height: 26px; padding: 4px; border: 0; color: var(--muted); }
   #bare svg { display: block; width: 100%; height: 100%; }
+  #photoBtn { flex: none; width: 30px; height: 30px; padding: 4px; border: 0; color: var(--muted); }
+  #photoBtn svg { display: block; width: 100%; height: 100%; }
+  #photoBtn:hover, #photoBtn:focus-visible { color: var(--accent); }
+  /* the crop step of the photo button (cropPhoto in app.js): over everything, dark like the gallery */
+  #cropBox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #121214; color: #eee; }
+  #cropBox .cropStage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px 16px; }
+  #cropBox canvas { display: block; max-width: 100%; max-height: 100%; touch-action: none; user-select: none; }
+  #cropBox .cropFrame { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 2px solid #fff; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .65); cursor: move; touch-action: none; }
+  #cropBox .cropKnob { position: absolute; width: 28px; height: 28px; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; border: 2px solid #121214; box-sizing: border-box; }
+  #cropBox .cropKnob.nw { left: 0; top: 0; cursor: nwse-resize; } #cropBox .cropKnob.ne { left: 100%; top: 0; cursor: nesw-resize; }
+  #cropBox .cropKnob.sw { left: 0; top: 100%; cursor: nesw-resize; } #cropBox .cropKnob.se { left: 100%; top: 100%; cursor: nwse-resize; }
+  #cropBox .cropBar { display: flex; align-items: center; gap: 8px; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); }
+  #cropBox .cropBar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #bbb; }
+  #cropBox .cropBar button { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .3); background: transparent; color: #eee; font: 600 15px var(--head); }
+  #cropBox .cropBar button.go { background: #eee; color: #121214; }
   #bare .in, #bare[aria-pressed="true"] .out { display: none; }
   #bare[aria-pressed="true"] .in { display: inline; }
   #bare[aria-pressed="true"] { color: var(--accent); }
@@ -1498,7 +1513,7 @@
   #composer.idle { padding-top: 6px; padding-bottom: 6px; }
   #composer.idle .inner { display: flex; align-items: center; gap: 6px; }
   #composer.idle #ctxRow { display: contents; }
-  #composer.idle :is(#grip, #context, #send) { display: none; }
+  #composer.idle :is(#grip, #context, #send, #photoBtn) { display: none; }
   #composer.idle #input { order: 1; flex: 1; min-width: 0; height: 36px !important; padding-top: 7px; padding-bottom: 7px; border-radius: 18px; }
   #composer.idle #favBtn { order: 2; }
   #composer.idle #tagBtn { order: 3; }
@@ -1861,7 +1876,7 @@
     <form id="composer">
       <div class="inner">
         <button type="button" id="grip" aria-label="Make the note box taller or shorter" title="Drag up to make the note box taller, or press to switch between small and tall"></button>
-        <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><button type="submit" id="send" title="Save the note">Save note</button></div>
+        <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><button type="button" id="photoBtn" aria-label="Add a photo" title="Add a photo: from the library, the camera or your files. It is made a JPEG of at most 2048 pixels, kept on this device and sent with the note's pictures."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><input id="photoInput" type="file" accept="image/*" multiple hidden><button type="submit" id="send" title="Save the note">Save note</button></div>
         <textarea id="input" placeholder="Select words, then write a note or a question…  (Ctrl+Enter or ⌘+Enter to save; // to link to a note, highlight, file or media)"></textarea>
       </div>
     </form>

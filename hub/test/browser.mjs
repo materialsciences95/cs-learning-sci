@@ -600,8 +600,56 @@ const checks = [
     await until(p, () => document.getElementById('input').value.match(/\]\(inbox\//g)?.length === 2, null, 10000);
     await until(p, () => !document.querySelector('#tree .pending, .pending'), null, 15000).catch(() => {});
     check(t, true, `a picture pasted (a file, or copied HTML with the picture in it) is added to the inbox, written into the note, and shown under the box (${decodeURIComponent(pasted)})`);
+    // The photo button (what a phone uses): a large photo chosen through it is cropped, or not, then redrawn as a JPEG of
+    // at most 2048 pixels on its long side (notePhoto), kept, written in, and shown under the box.
+    check(t, (await p.getAttribute('#photoInput', 'accept')) === 'image/*' && (await p.getAttribute('#photoInput', 'capture')) == null, 'the photo input asks for pictures, without `capture` (which would leave a phone the camera alone)');
+    // Each photo goes through the crop step (cropPhoto): "Whole photo" keeps it all; a corner dragged in, then "Crop",
+    // keeps what is in the frame; "Cancel" adds nothing.
+    const choose = (name) => p.evaluate(async (name) => {
+      const c = document.createElement('canvas');
+      c.width = 3000; c.height = 2000;
+      const g = c.getContext('2d');
+      for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 37 % 360} 70% 50%)`; g.fillRect((i * 97) % 3000, (i * 53) % 2000, 120, 90); }
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      const i = document.getElementById('input');
+      i.focus();
+      i.setSelectionRange(i.value.length, i.value.length);
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], name + '.png', { type: 'image/png' }));
+      const f = document.getElementById('photoInput');
+      f.files = dt.files;
+      f.dispatchEvent(new Event('change'));
+    }, name);
+    const shown = (name) => until(p, (name) => { const m = [...document.querySelectorAll('#notePics img.notePic')].find((x) => x.alt === name); return m?.naturalWidth ? [m.naturalWidth, m.naturalHeight] : null; }, name, 15000).then((h) => h.jsonValue());
+    await choose('IMG_0001');
+    await p.waitForSelector('#cropBox .cropFrame', { timeout: 15000 });
+    await p.click('#cropBox button:has-text("Whole photo")');
+    await until(p, () => /\]\(inbox\/IMG_0001\.jpg\)/.test(document.getElementById('input').value), null, 15000);
+    const photo = await shown('IMG_0001');
+    check(t, photo[0] === 2048 && photo[1] === 1365 && !(await p.$('#cropBox')), `a photo from the photo button, kept whole at the crop step, is made a JPEG of at most 2048 pixels and written into the note (${photo.join('×')})`);
+    await choose('IMG_0002');
+    await p.waitForSelector('#cropBox .cropFrame', { timeout: 15000 });
+    await p.waitForTimeout(100);
+    const knob = await p.locator('#cropBox .cropKnob.se').boundingBox(), frameBox = await p.locator('#cropBox .cropFrame').boundingBox();
+    await p.mouse.move(knob.x + knob.width / 2, knob.y + knob.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(knob.x - frameBox.width / 2, knob.y, { steps: 6 });
+    await p.mouse.up();
+    await p.click('#cropBox button.go');
+    await until(p, () => /\]\(inbox\/IMG_0002\.jpg\)/.test(document.getElementById('input').value), null, 15000);
+    const cropped = await shown('IMG_0002');
+    check(t, cropped[0] > 1000 && cropped[0] < 1800 && cropped[1] > 1500 && cropped[1] < 2000, `a corner dragged in at the crop step keeps what is in the frame, at the photo's own resolution (${cropped.join('×')})`);
+    const before = await p.inputValue('#input');
+    await choose('IMG_0003');
+    await p.waitForSelector('#cropBox .cropFrame', { timeout: 15000 });
+    await p.keyboard.press('Escape');
+    await until(p, () => !document.getElementById('cropBox'));
+    await p.waitForTimeout(300);
+    check(t, (await p.inputValue('#input')) === before && (await p.evaluate(() => document.activeElement?.id)) === 'input', 'cancelled at the crop step (Escape), nothing is added, and the note box has the keyboard again');
+    // Taken out again, so the note below holds the pictures the rest of this check counts.
+    await p.evaluate(() => { const i = document.getElementById('input'); i.value = i.value.replace(/!\[IMG_000[12]\]\([^)]*\)/g, ''); i.dispatchEvent(new Event('input')); });
     // The note saved with it, and a picture of the workspace's: both small in the note; the gallery steps through them.
-    await p.evaluate(() => { const i = document.getElementById('input'); i.setSelectionRange(i.value.length, i.value.length); });
+    await p.evaluate(() => { const i = document.getElementById('input'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); });
     await p.keyboard.type(' ![a trip](trips/pictures/photo-1.png)');
     await selectWords(p, 7);
     await p.press('#input', 'Control+Enter');
