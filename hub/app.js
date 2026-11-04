@@ -6825,7 +6825,7 @@ async function pdfFrom(lib, path, copy, got = { bytes: 0 }) {
       return out;
     };
   } else {
-    const blob = kept.has(path) ? (await idb.get('docs', keyOf(path)))?.blob : await call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
+    const blob = onDevice(path) ? (await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)))?.blob : await call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
     if (!blob) throw new Error('no copy of it was found');
     size = blob.size;
     piece = (begin, end) => blob.slice(begin, end).arrayBuffer().then((b) => new Uint8Array(b));

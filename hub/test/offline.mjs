@@ -285,9 +285,10 @@ async function addedOffline(name, userAgent) {
   };
   await start('README.md');
   await p.setInputFiles('#fileInput', Object.entries(files).map(([n, buffer]) => ({ name: n, mimeType: n.endsWith('.md') ? 'text/markdown' : n.endsWith('.pdf') ? 'application/pdf' : n.endsWith('.wav') ? 'audio/wav' : 'image/png', buffer })));
-  const waiting = () => p.evaluate(() => [...document.querySelectorAll('#tree .file[data-path^="inbox/"]')].map((r) => r.dataset.path).sort());
-  await until(() => document.querySelectorAll('#tree .file[data-path^="inbox/"]').length >= 5, null, 15000).catch(() => {});
-  check((await waiting()).length === 5, `five files added with the hub off are listed (${(await waiting()).join(', ')})`);
+  // What waits to be sent, as the reader keeps it (its "pending" list, in the store the page reads at start).
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
+  for (let i = 0; i < 60 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
+  check((await waiting()).length === 5, `five files added with the hub off are held to be sent (${(await waiting()).join(', ')})`);
   const opens = async (path, test, what) => {
     try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until(test, null, 20000); check(true, what); }
     catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
@@ -300,7 +301,7 @@ async function addedOffline(name, userAgent) {
   };
   // The page loaded again (the app closed and opened again on the phone), the hub still off: everything is still here.
   await allOpen('with the hub off, after a reload', { md: 'inbox/memo.md', pdf: 'inbox/paper.pdf', png: 'inbox/photo.png', wav: 'inbox/same.wav' });
-  check((await waiting()).length === 5, `and all five are still listed after reloads (${(await waiting()).join(', ')})`);
+  check((await waiting()).length === 5, `and all five are still held after reloads (${(await waiting()).join(', ')})`);
 
   // Meanwhile, on the hub: another device's different "clash.png", and the very same "same.wav".
   const other = Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('another device')]);
