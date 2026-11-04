@@ -72,7 +72,7 @@ jobs:
         run: node hub/test/browser.mjs
       # What the phone is used for: kept copies opened with the server's process stopped (CLAUDE.md, "The reader on a
       # phone, offline"). Run here since 3 November 2026 (PR 31); before, only by hand.
-      - name: The reader with the server stopped
+      - name: The reader with the server stopped (kept copies, and files added offline then sent)
         if: success() || failure()
         run: node hub/test/offline.mjs
       - if: failure()

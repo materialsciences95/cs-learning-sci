@@ -296,7 +296,82 @@ async function outOfRoom() {
 
   await stopHub();
 }
+// Files added with the hub out of reach (the + button): held on this device, opened from there at once, still there after
+// a reload, and sent by themselves once the hub answers again; then still on this device, as kept copies. While away,
+// another device put a different file under one of their names in the inbox, and the same file under another: the
+// different one is not written over, nor is the one added here lost (it is sent as "… 2"); the same one is just sent.
+async function addedOffline(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await start();
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+  // A PDF opened once with the hub in reach: what draws a PDF is then kept by the service worker (a device that never
+  // opened one is told so, and has it from its next start with the hub in reach: see keepViewer in app.js).
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/paper.pdf'));
+  await until(() => document.querySelector('.pdfpage canvas'), null, 20000).catch(() => {});
+  await p.waitForTimeout(1500);
+  await stopHub();
+
+  const files = {
+    'memo.md': Buffer.from('# Written on the train\n\nAdded with the hub out of reach.\n'),
+    'paper.pdf': pdf(),
+    'photo.png': Buffer.from(PNG, 'base64'),
+    'clash.png': Buffer.from(PNG, 'base64'),
+    'same.wav': silence(1),
+  };
+  await start('README.md');
+  await p.setInputFiles('#fileInput', Object.entries(files).map(([n, buffer]) => ({ name: n, mimeType: n.endsWith('.md') ? 'text/markdown' : n.endsWith('.pdf') ? 'application/pdf' : n.endsWith('.wav') ? 'audio/wav' : 'image/png', buffer })));
+  // What waits to be sent, as the reader keeps it (its "pending" list, in the store the page reads at start).
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
+  for (let i = 0; i < 60 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
+  check((await waiting()).length === 5, `five files added with the hub off are held to be sent (${(await waiting()).join(', ')})`);
+  const opens = async (path, test, what) => {
+    try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until(test, null, 20000); check(true, what); }
+    catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
+  };
+  const allOpen = async (when, names) => {
+    await opens(names.md, () => /Written on the train/.test(document.querySelector('#panes article')?.textContent || ''), `${when}: the markdown file added opens`);
+    await opens(names.pdf, () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), `${when}: the PDF added opens, its text drawn`);
+    await opens(names.png, () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), `${when}: the picture added shows`);
+    await opens(names.wav, () => /0:00 \/ 0:01/.test(document.getElementById('panes').innerText), `${when}: the sound file added is loaded into the player`);
+  };
+  // The page loaded again (the app closed and opened again on the phone), the hub still off: everything is still here.
+  await allOpen('with the hub off, after a reload', { md: 'inbox/memo.md', pdf: 'inbox/paper.pdf', png: 'inbox/photo.png', wav: 'inbox/same.wav' });
+  check((await waiting()).length === 5, `and all five are still held after reloads (${(await waiting()).join(', ')})`);
+
+  // Meanwhile, on the hub: another device's different "clash.png", and the very same "same.wav".
+  const other = Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('another device')]);
+  mkdirSync(join(ws, 'inbox'), { recursive: true });
+  writeFileSync(join(ws, 'inbox', 'clash.png'), other);
+  writeFileSync(join(ws, 'inbox', 'same.wav'), files['same.wav']);
+  await startHub();
+  // Nothing is pressed: the reader finds the hub again by itself and sends what waited.
+  const onHub = (n) => { try { return readFileSync(join(ws, 'inbox', n)); } catch { return null; } };
+  const sent = () => Object.entries(files).every(([n, b]) => (n === 'clash.png' ? onHub('clash 2.png') : onHub(n))?.equals(b));
+  for (let i = 0; i < 120 && !sent(); i++) await p.waitForTimeout(250);
+  check(sent(), 'once the hub is back, every file added is on it, as it was added, without anything pressed');
+  check(onHub('clash.png')?.equals(other), 'the other device\'s "clash.png" is not written over, and the one added here is "clash 2.png"');
+  check(!onHub('same 2.wav'), 'the same file, already there, is not sent twice under another name');
+  await until(() => !document.querySelector('#tree .st.wait'), null, 15000).then(() => check(true, 'nothing is left marked as waiting to be sent'), () => check(false, 'nothing is left marked as waiting to be sent'));
+  await p.waitForTimeout(2000);   // the copies kept behind the sending
+
+  // With the hub off again, what was added here still opens: it stayed on this device as kept copies.
+  await stopHub();
+  await allOpen('after it was sent, with the hub off again', { md: 'inbox/memo.md', pdf: 'inbox/paper.pdf', png: 'inbox/clash 2.png', wav: 'inbox/same.wav' });
+  await ctx.close();
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });   // the runs after this one keep the sample as it was
+}
 try {
+  await addedOffline('[added offline] ', null);
+  await addedOffline('[added offline, as an iPhone] ', IPHONE);
   await run('', null);
   await run('[as an iPhone] ', IPHONE);
   label = '';
