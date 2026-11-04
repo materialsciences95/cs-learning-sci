@@ -311,7 +311,7 @@ const shownLabel = (item) => {
 };
 function dressBook(v) {
   if (!v?.dress || !v.body) return;
-  if (v.dress.dataset.page && !view.pages) { v.dress.textContent = ''; v.dress.ownerDocument.documentElement.style.removeProperty('color-scheme'); return; }
+  if (v.dress.dataset.page && !view.pages && v.gauntlet?.look !== 'reader') { v.dress.textContent = ''; v.dress.ownerDocument.documentElement.style.removeProperty('color-scheme'); return; }
   const probe = el('span'), c = {};
   v.body.append(probe);
   for (const name of ['paper', 'ink', 'accent']) { probe.style.color = `var(--${name})`; c[name] = getComputedStyle(probe).color; }
@@ -358,7 +358,93 @@ function frameHere(v, node) {
   v.bookHere = top;
   top.classList.add('hub-here');
 }
-const dressBooks = () => { views.forEach(dressBook); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+const dressBooks = () => { views.forEach((v) => { dressBook(v); dressGauntlet(v); }); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+
+// Gauntlet pages (3 November 2026): the modules of the Gauntlet workbook (klyle-11/gauntlet-html-reader), either as
+// its site writes them (`assets/app.css`, `assets/dots.css` and a script beside them) or as its "Export HTML" saves
+// one (a single file, its styles inside, no script). Either way the look is two things the page's own styles read: a
+// skin, `data-skin` on <html> ("dots" or "classic"), and light or dark: `data-theme` on <html> for a page of the
+// site, and a checkbox (#theme-switch, ticked by its ◐) for an exported one. The page's own buttons for them need its
+// script, which the hub never runs, and its ◐ was forgotten on every reload; so the reader sets both itself, from a
+// small bar over the page, kept on this device (`state.gauntletLook`, `state.gauntletDark`) and so applied the same
+// with the server out of reach, to the copy kept here. Light or dark follows the reader's own theme (the pane's
+// paper) until ◐ is pressed, as a PDF's pages do. A third look, "the reader's theme", gives it the reader's colours
+// and typeface as "pages in theme" does, for this kind of page alone. A page of the site uploaded on its own, without
+// its `assets/` folder, has none of its styles: it is given the workbook's, kept with the reader (`js/gauntlet.js`),
+// so the same three looks work on it, online or not. Only if even those cannot be had is the reader's theme all it has.
+const isGauntlet = (d) => d.documentElement.hasAttribute('data-skin') &&
+  !!(d.querySelector('input#theme-switch[type="checkbox"]') || d.querySelector('[data-action="skin"], [data-action="theme"]') || d.querySelector('main[data-module]'));
+const paneDark = (v) => {
+  const probe = el('span');
+  v.body.append(probe);
+  probe.style.color = 'var(--paper)';
+  const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+  probe.remove();
+  return r * 0.299 + g * 0.587 + b * 0.114 < 128;
+};
+// The Gauntlet page in pane `v` drawn in the look chosen. `v.gauntlet`: { d, skin (as the page came), styled (its own
+// styles loaded), bar, look, dark }.
+function dressGauntlet(v) {
+  const g = v?.gauntlet;
+  if (!g || !g.d.documentElement?.isConnected) return;
+  const root = g.d.documentElement, sw = g.d.getElementById('theme-switch');
+  g.look = !g.styled ? 'reader' : state.gauntletLook === 'reader' || state.gauntletLook === 'classic' || state.gauntletLook === 'dots' ? state.gauntletLook : g.skin;
+  g.dark = typeof state.gauntletDark === 'boolean' ? state.gauntletDark : paneDark(v);
+  root.dataset.skin = g.look === 'reader' ? g.skin : g.look;
+  if (sw) { sw.checked = g.dark; root.dataset.theme = 'light'; }   // an exported page: its styles read the box (and only with data-theme there)
+  else root.dataset.theme = g.dark ? 'dark' : 'light';
+  g.pick.value = g.look;
+  g.night.setAttribute('aria-pressed', g.dark);
+  g.night.disabled = g.look === 'reader';
+  dressBook(v);   // the reader's theme, on or off for this page
+}
+// The workbook's styles kept with the reader (js/gauntlet.js), for a page that came without its own; null if they
+// cannot be had (a copy of the reader from before they were kept, opened with the server out of reach).
+let gauntletCss = null;
+const gauntletStyles = () => (gauntletCss ||= import('./js/gauntlet.js').then((m) => m.GAUNTLET_CSS, () => { gauntletCss = null; return null; }));
+// The bar over a Gauntlet page, once it has loaded in `frame`.
+async function gauntletBar(v, frame, d) {
+  v.body.querySelector(':scope > .pageLook')?.remove();
+  v.gauntlet = null;
+  // Its own styles: what they set on <html>. Without them (a page of the site uploaded without its assets folder) it
+  // is given the workbook's, as kept with the reader, under anything of its own (they go first in its <head>).
+  let styled = !!getComputedStyle(d.documentElement).getPropertyValue('--bg').trim();
+  if (!styled) {
+    const css = await gauntletStyles();
+    if (v.frame !== frame || frame.contentDocument !== d) return;   // another page meanwhile
+    if (css) {
+      const own = d.createElement('style');
+      own.dataset.hub = 'gauntlet';
+      own.textContent = css;
+      d.head.prepend(own);
+      styled = !!getComputedStyle(d.documentElement).getPropertyValue('--bg').trim();
+    }
+  }
+  // The page's own ◐ and skin buttons are hidden: the bar's are the ones that are kept (a page of the site's need its
+  // script, so did nothing here; an exported page's ◐ works, but is forgotten on every reload).
+  const quiet = d.createElement('style');
+  quiet.textContent = '.theme-switch-label, [data-action="skin"], [data-action="theme"] { display: none !important; }';
+  d.head.append(quiet);
+  const bar = el('div', 'pageLook'), pick = el('select'), night = el('button', '', '◐ dark');
+  for (const [value, label] of [['dots', 'Dots'], ['classic', 'Classic'], ['reader', 'Reader’s theme']]) {
+    const o = el('option', '', label);
+    o.value = value;
+    o.disabled = !styled && value !== 'reader';
+    pick.append(o);
+  }
+  pick.title = styled ? 'How this Gauntlet page looks: its Dots or Classic skin, or the reader’s own theme. Kept on this device, for every Gauntlet page'
+    : 'This page came without its styles (assets/app.css and dots.css), and the copy the reader keeps of them could not be had here, so it is shown in the reader’s theme. Opened once with the hub in reach, Dots and Classic will be there';
+  pick.setAttribute('aria-label', 'Look of Gauntlet pages');
+  night.title = 'Light or dark. Until pressed, it follows the reader’s theme. Kept on this device, for every Gauntlet page';
+  night.setAttribute('aria-label', 'Dark');
+  pick.onchange = () => { state.gauntletLook = pick.value; save(); views.forEach(dressGauntlet); };
+  night.onclick = () => { state.gauntletDark = night.getAttribute('aria-pressed') !== 'true'; save(); views.forEach(dressGauntlet); };
+  bar.append(pick, night);
+  if (!styled) bar.append(el('span', 'pageLookWhy', 'no styles of its own'));
+  v.body.prepend(bar);
+  v.gauntlet = { d, skin: d.documentElement.dataset.skin === 'classic' ? 'classic' : 'dots', styled, bar, pick, night };
+  dressGauntlet(v);
+}
 
 // High contrast (1 November 2026): a switch in the settings that works over any theme, as "soft edges" does, rather
 // than a theme of its own. It keeps the theme's hues and pushes them apart: the paper half-way to white (a light
@@ -5050,7 +5136,7 @@ async function drawDoc(pane, hash, keepScroll) {
   const v = views[pane], path = state.panes[pane].active;
   const y = v.scroller ? v.scroller.scrollTop : 0;
   for (const u of v.urls || []) URL.revokeObjectURL(u);   // the pictures of a book's page drawn from the engine
-  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null });
+  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null });
   sweepBooks();
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
   if (gateOf(path)) { showLock(pane, gateOf(path)); return; }
@@ -5146,6 +5232,7 @@ async function drawDoc(pane, hash, keepScroll) {
           v.dress.dataset.page = '1';
           d.head.append(v.dress);
           dressBook(v);
+          if (isGauntlet(d)) gauntletBar(v, frame, d); else { v.gauntlet = null; v.body.querySelector(':scope > .pageLook')?.remove(); }
         } else {
           v.dress = d.createElement('style');
           d.head.append(v.dress);
@@ -8126,6 +8213,7 @@ function itemActions(it) {
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
+    out.push(showHereAct(it));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
     else put('Put away on this device', () => putAside([it.path]));
   } else if (it.kind === 'folder') {
@@ -8138,6 +8226,7 @@ function itemActions(it) {
     }
     put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
+    out.push(showHereAct(it));
     if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
     else put('Put away on this device', () => putAside([it.path + '/']));
   } else if (it.kind === 'collection') {
@@ -8169,6 +8258,82 @@ function itemActions(it) {
   }
   return out;
 }
+// "Show on this device" (3 November 2026): from an item in the hub to the real file on the device in hand. A page cannot
+// open a file manager, so what it does depends on where the reader is:
+// - on the hub's own computer (the session says `here`), the server shows it there: Finder or File Explorer with it
+//   selected, or its folder opened on Linux (POST /api/reveal; API.md, "Show on this device"). A file, a book's .epub, a
+//   folder. Needs the server running: greyed out, saying so, when it is out of reach.
+// - anywhere else (the phone), only what is saved on this device: the copy kept in this browser's storage is handed to
+//   the share sheet ("Save to Files" on an iPhone, or open it in another app), or where there is none (a computer's
+//   browser), saved as a download. Works with the server off. Greyed out, with the reason, for what is not kept here
+//   (the user's ask: "greyed out if the file isn't saved to the device"), a folder, or a book (kept as its pages, not
+//   as the .epub file).
+// The line: [label, what it does, asks again, why it cannot be done (greyed out) or ''].
+function showHereAct(it) {
+  const label = 'Show on this device', off = (why) => [label, null, false, why];
+  const path = it.path;
+  if (path === CONSOLE) return off('The console is a page of the hub, not a file.');
+  if (!hub.url && session?.here) {
+    if (isPending(path)) return off('It is still waiting to be sent to the hub, so it is not on this computer’s disk yet.');
+    if (!net.online) return off('The hub’s server is not running: start it, and this shows it in the file manager.');
+    return [label, () => revealHere(path)];
+  }
+  if (it.kind === 'folder') return off('A folder can be shown only on the hub’s own computer. Here, show a file in it that is kept on this device.');
+  if (it.kind === 'book') return off('A book is kept here as its pages, not as its .epub file. On the hub’s own computer this shows the file.');
+  if (!kept.has(path)) return off('Not saved on this device. Keep it on this device first (in this menu, with the server in reach).');
+  return [label + '…', () => handOver(path)];
+}
+async function revealHere(path) {
+  let r, why = '';
+  try { r = await call('/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }); }
+  catch { return sayHere(`“${givenName(path)}” was not shown: the hub’s server is not reachable.`); }
+  if (r.ok) { const a = await r.json().catch(() => ({})); return sayHere(`Shown in ${a.how || 'the file manager'}: ${a.where || path}`); }
+  try { why = (await r.json()).error || ''; } catch { /* no reason given */ }
+  sayHere(`“${givenName(path)}” was not shown: ${why || 'the server said ' + r.status}.`);
+}
+// The copy kept on this device, as a file to hand to the share sheet or save. Read from this browser's storage only.
+async function keptFile(path) {
+  let rec;
+  try { rec = await idb.get('docs', keyOf(path)); } catch (e) { copyUnread(path, e); return null; }
+  if (!rec) return null;
+  const type = rec.blob?.type || (/\.html?$/i.test(path) ? 'text/html' : /\.md$/i.test(path) ? 'text/markdown' : 'text/plain');
+  const blob = rec.blob ? await keptBlob(path) : typeof rec.text === 'string' ? new Blob([rec.text], { type }) : null;
+  return blob && new File([blob], givenName(path), { type });
+}
+async function handOver(path) {
+  const file = await keptFile(path);
+  if (!file) return sayHere(`“${givenName(path)}” is not in this device’s storage any more: keep it again with the server in reach.`);
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) {
+      if (e?.name === 'AbortError') return;   // the sheet closed: nothing to say
+      // Reading the copy took the press's moment away (a large file): a press of its own starts the sheet.
+      if (e?.name === 'NotAllowedError') return showGate(givenName(path), (card) => {
+        const go = el('button', 'main', 'Share or save…');
+        go.onclick = async () => { closeGate(); try { await navigator.share({ files: [file] }); } catch (e2) { if (e2?.name !== 'AbortError') sayHere(`The share sheet could not be opened (${e2?.name || 'Error'}: ${e2?.message || e2}).`); } };
+        card.append(el('p', 'sub', 'The copy on this device is ready. Choose “Save to Files” to put it in the Files app, or an app to open it in.'), go);
+      }, true);
+      return sayHere(`The share sheet could not be opened (${e?.name || 'Error'}: ${e?.message || e}).`);
+    }
+  }
+  // No share sheet for files here (most computers' browsers): saved as a download, from the copy on this device.
+  const a = el('a'), url = URL.createObjectURL(file);
+  a.href = url;
+  a.download = file.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  sayHere(`“${file.name}” was handed to the browser to save, where it keeps downloads.`);
+}
+// A line on the status box over the file list, for a while; on a phone, where that box is in a drawer out of sight, a
+// card over the page.
+function sayHere(text) {
+  if (phone.matches) return showGate('Show on this device', (card) => card.append(el('p', 'say', text)), true);
+  net.said = text;
+  renderNet();
+  setTimeout(() => { if (net.said === text) { net.said = ''; renderNet(); } }, 10000);
+}
 // Show the menu for an item, at a point on the screen (kept inside the window). A line under a tag has, last, the way
 // out from under it.
 function showItemMenu(it, x, y) {
@@ -8182,10 +8347,12 @@ function showItemMenu(it, x, y) {
 function showMenu(acts, x, y) {
   if (!acts.length) return;
   menuAt = { x, y };
-  itemMenu.replaceChildren(...acts.map(([label, go, ask]) => {
+  itemMenu.replaceChildren(...acts.map(([label, go, ask, why]) => {
     const b = el('button', '', label);
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
+    // A line that cannot be done here is greyed out with its reason under it, rather than left out or failing silently.
+    if (!go) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); b.classList.add('off'); if (why) b.append(el('span', 'why', why)); return b; }
     b.onclick = () => { if (ask && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = label + ' — sure?'; return; } closeItemMenu(); go(); };
     return b;
   }));
@@ -8193,7 +8360,7 @@ function showMenu(acts, x, y) {
   const w = itemMenu.offsetWidth, h = itemMenu.offsetHeight;
   itemMenu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
   itemMenu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
-  itemMenu.querySelector('button')?.focus();
+  itemMenu.querySelector('button:not(:disabled)')?.focus();
 }
 // The context menu on a computer; the ⋯ that follows the pointer; a long press on a touch screen.
 document.addEventListener('contextmenu', (e) => {

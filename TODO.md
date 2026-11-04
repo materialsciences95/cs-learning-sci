@@ -1,5 +1,26 @@
 # Hub — to do
 
+## Show on this device (3 November 2026; `REVIEW.md` 110)
+
+Asked: "add to the right click / ... context menu - show on this device - go to the file on the desktop or on the phone if possible", and "greyed out if the file isn't saved to the device".
+
+- [x] "Show on this device" in the item menu of a file, a book and a folder (`showHereAct` in `hub/app.js`); the menu can show a line greyed out with its reason under it (`showMenu`: a fourth value, the reason, when there is nothing to do)
+- [x] On the hub's own computer (`session.here`): `POST /api/reveal` shows it in Finder / File Explorer (selected) or opens its folder (Linux, `xdg-open`), where it really is (`sys::reveal` in `platform.hpp`, both halves; the route in `hub.cpp`); the reader says "Shown in Finder: <path>" or the server's reason. Greyed out while the server is out of reach
+- [x] Anywhere else: only a file kept on this device, handed to the share sheet from this browser's storage (iPhone: "Save to Files"), or saved as a download where there is none; works with the server stopped. If reading the copy took the press's moment away (iOS refuses the sheet), a card offers the sheet with a press of its own. Greyed out, with the reason, when the file is not kept here, and for a folder or a book
+- [x] Tests written: `test/served.sh` (shown where it really is, through a served folder too; 404 for nothing there, hidden, a link out, `..`; 403 for another hub's reader and a device on the network, nothing started), browser check "item menu" (POSIX: pressed, the stand-in given the real path), `test:offline` (server stopped: the kept file downloaded whole, a folder greyed). A stand-in program (`HUB_REVEAL_WITH`) takes the file manager's place in them
+- [x] Run them: on PR 31's CI, `served.sh` and the browser check "item menu" pass (the server could not be built in this session: only mbedTLS 2 here; `sys::reveal` was run on Linux on its own, its Windows half only compiled with MinGW-w64)
+- [x] `test:offline` added to CI (`.github/workflows/ci.yml`, after the browser suite): it had been run only by hand, so the server-off lines here had run nowhere
+- [ ] Not tried on a Mac (Finder), Windows (File Explorer), a Raspberry Pi, Safari or a real iPhone's share sheet
+- [ ] A book's `.epub` on a phone: a book is kept as its pages, so it cannot be handed over from the phone; keeping the `.epub` itself too would let it
+## Gauntlet pages: their themes changed in the hub, uploaded ones too (3 November 2026; `REVIEW.md` 109)
+
+Asked: "make it so I can change the-gauntlet-html page themes within the app also when theyre uploaded". The pages are the modules of the Gauntlet workbook (`klyle-11/gauntlet-html-reader`): its site's pages (`assets/app.css`, `dots.css` and a script beside them) and the single files its "Export HTML" saves (styles inside, no script, a ◐ checkbox). Their look is a skin, `data-skin` (Dots, Classic), and light or dark (`data-theme`, or the export's `#theme-switch`), both set by the page's script, which the hub never runs.
+
+- [x] A bar above any such page (`isGauntlet`, `gauntletBar`, `dressGauntlet` in `hub/app.js`; `.pageLook` in `index.html`): Dots, Classic or "Reader's theme" (the reader's colours and typeface, as "pages in theme", for these pages alone), and ◐ light or dark, which follows the reader's theme (the pane's paper) until pressed. Kept on this device in the layout (`state.gauntletLook`, `state.gauntletDark`), for every Gauntlet page, from the server or from the copy kept here; a change of the reader's theme moves an unchosen ◐ with it (`dressBooks`). The page's own ◐ and skin buttons are hidden
+- [x] A page of the site uploaded without its `assets/` folder is given the workbook's styles, kept with the reader (`hub/js/gauntlet.js`, from the workbook's `src/client/app.css` + `dots.css` at commit 2a167d4; in the service worker's SHELL, so offline too), first in its `<head>`. Where its own are there, they are used and nothing is added
+- [x] Checked: browser check "gauntlet pages"; `npm run test:offline` (a lone page of the site kept, Classic and dark chosen, opened with the server stopped: styled, in that look; as Chromium and as an iPhone); by hand in headless Chromium, the user's own `I-M1.html` beside its assets, alone, and as an export
+- [ ] Not checked: Safari and a real iPhone; Windows (no server change)
+- [ ] When the workbook's styles change: `node hub/js/gauntlet.js --from <path to gauntlet-html-reader>`, and say the commit in its first lines. Better, if the workbook's site put its styles inside each page (as its export does), an uploaded page would need nothing from the hub; that is a change in that repository, not made from here
 ## A photo button in the note box (3 November 2026; `REVIEW.md` 109)
 
 Asked: "Whats it like adding an ios/phone add photo button for annotation text editor? Could it auto convert heic to jpg? Could there be a crop feature or would it be better off cropped in the ios"

@@ -41,6 +41,8 @@
 #  include <ifaddrs.h>
 #  include <net/if.h>
 #  include <sys/statvfs.h>
+#  include <sys/resource.h>
+#  include <sys/wait.h>
 #  ifdef __APPLE__
 #    include <dns_sd.h>
 #  endif
@@ -581,6 +583,92 @@ inline bool path_too_long(const std::string &path) {
   size_t part = 0;
   for (char c : path) { part = c == '/' ? 0 : part + 1; if (part > 255) return true; }
   return false;
+#endif
+}
+
+// Show a file or a folder of this computer to the person at it, in the system's own file manager: Finder with it
+// selected (macOS: `open -R`), File Explorer with it selected (Windows: `explorer /select,`), and elsewhere the folder
+// it is in, or the folder itself, opened by whatever opens folders (`xdg-open`; Linux has no one way to select a file).
+// `path` is a full, real path. The program is started directly, never through a shell, so nothing in a name is read as
+// a command, and it is given none of the server's open files or sockets (a file manager left running would otherwise
+// hold the hub's port after the hub stops). HUB_REVEAL_WITH, if set, names a program to start in its place with the
+// path as its one argument (the tests: no file manager is opened there). `how` says what was used, for the person.
+// False if it could not be started, or said at once that it failed (no desktop to show it on, a Raspberry Pi run as a
+// service); a program still running after five seconds is taken to have done it and is left to finish.
+inline bool reveal(const std::string &path, bool folder, std::string &how) {
+  const char *with = std::getenv("HUB_REVEAL_WITH");
+#ifdef _WIN32
+  (void)folder;
+  const auto wide = [](const std::string &s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(n > 1 ? static_cast<size_t>(n - 1) : 0, L'\0');
+    if (n > 1) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    return w;
+  };
+  std::string at = path;
+  for (char &c : at) if (c == '/') c = '\\';
+  // A name on Windows cannot hold a '"', so the quotes around the path cannot be closed early by it.
+  std::wstring line = with && *with ? L"\"" + wide(with) + L"\" \"" + wide(at) + L"\"" : L"explorer.exe /select,\"" + wide(at) + L"\"";
+  how = with && *with ? "HUB_REVEAL_WITH" : "File Explorer";
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(nullptr, &line[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+  // explorer.exe's exit code says nothing (it is 1 when it worked), so it is not waited for, except a stand-in's.
+  if (with && *with) {
+    DWORD code = 1;
+    if (WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &code); else code = 0;
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    return code == 0;
+  }
+  CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+  return true;
+#else
+  std::vector<std::string> args;
+  if (with && *with) { args = {with, path}; how = "HUB_REVEAL_WITH"; }
+  else {
+#  ifdef __APPLE__
+    args = {"/usr/bin/open", "-R", path};
+    how = "Finder";
+#  else
+    std::string where = path;
+    if (!folder) { const size_t cut = where.rfind('/'); where = cut == 0 ? "/" : where.substr(0, cut); }
+    // Found on PATH here, before the fork: the child does nothing but close files and start it.
+    const char *dirs = std::getenv("PATH");
+    std::string found, list = dirs ? dirs : "/usr/local/bin:/usr/bin:/bin";
+    for (size_t at = 0; at <= list.size() && found.empty();) {
+      const size_t end = list.find(':', at);
+      const std::string dir = list.substr(at, end == std::string::npos ? std::string::npos : end - at);
+      if (!dir.empty() && ::access((dir + "/xdg-open").c_str(), X_OK) == 0) found = dir + "/xdg-open";
+      if (end == std::string::npos) break;
+      at = end + 1;
+    }
+    if (found.empty()) return false;
+    args = {found, where};
+    how = "the file manager";
+#  endif
+  }
+  std::vector<char *> argv;
+  for (std::string &a : args) argv.push_back(&a[0]);
+  argv.push_back(nullptr);
+  struct rlimit rl{};
+  const long most = ::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < 65536 ? static_cast<long>(rl.rlim_cur) : 65536;
+  const pid_t pid = ::fork();
+  if (pid < 0) return false;
+  if (pid == 0) {
+    for (long fd = 3; fd < most; fd++) ::close(static_cast<int>(fd));
+    ::execv(argv[0], argv.data());
+    ::_exit(127);
+  }
+  for (int i = 0; i < 100; i++) {
+    int status = 0;
+    const pid_t got = ::waitpid(pid, &status, WNOHANG);
+    if (got == pid) return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (got < 0) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  std::thread([pid] { int status = 0; ::waitpid(pid, &status, 0); }).detach();   // still going: reaped when it ends
+  return true;
 #endif
 }
 

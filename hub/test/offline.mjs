@@ -62,6 +62,10 @@ writeFileSync(join(ws, 'kept', 'saved.json'), JSON.stringify([{ title: 'A saved 
 const PLAYER = "document.getElementById('root').textContent = 'Drawn by its player, at ' + origin;";
 writeFileSync(join(ws, 'kept', 'song.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Songbook</title></head><body><div id="root"></div><script type="module">${PLAYER}</script></body></html>`);
 writeFileSync(join(ws, 'kept', 'other.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Songbook</title></head><body><div id="root"></div><script>document.getElementById('root').textContent = 'ran';</script></body></html>`);
+// A module of the Gauntlet workbook, uploaded alone: it links to its site's assets/app.css, which is not beside it, and
+// its own skin and ◐ buttons need its script. The reader gives it the workbook's styles it keeps, and its look.
+writeFileSync(join(ws, 'kept', 'gauntlet.html'), '<!doctype html><html lang="en" data-skin="dots"><head><meta charset="utf-8"><title>M1 · Gauntlet</title><link rel="stylesheet" href="assets/app.css"><link rel="stylesheet" href="assets/dots.css"></head>' +
+  '<body><header class="topbar"><button class="icon" type="button" data-action="theme">◐</button></header><main class="module" data-module="I-M1"><h1>One Honest Endpoint</h1><p>A module of the workbook.</p></main></body></html>');
 {
   const cfg = JSON.parse(readFileSync(join(ws, 'hub.json'), 'utf8'));
   cfg.trustedScripts = ['sha256-' + createHash('sha256').update(PLAYER).digest('base64')];
@@ -156,6 +160,20 @@ async function run(name, userAgent, roomToo) {
   const other = await pageFrame(/drawn by its own scripts|ran/);
   check(!!other && !/^ran/.test(other.t) && /Its scripts: sha256-/.test(other.t), `one whose script is not trusted does not run it, and says so with its script's hash (${other?.t.slice(0, 60)}…)`);
 
+  // A Gauntlet page uploaded alone: styled from the reader's copy of the workbook's styles; Classic and dark chosen here.
+  const gauntlet = () => p.evaluate(() => {
+    const d = document.querySelector('#panes iframe')?.contentDocument, bar = document.querySelector('#panes .pageLook');
+    return d?.body && bar ? { skin: d.documentElement.dataset.skin, theme: d.documentElement.dataset.theme, bg: getComputedStyle(d.body).backgroundColor, pick: bar.querySelector('select').value } : null;
+  });
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/gauntlet.html'));
+  await until(() => document.querySelector('#panes .pageLook'), null, 20000).catch(() => {});
+  const before = await gauntlet();
+  check(before?.skin === 'dots' && before.bg === 'rgb(255, 255, 252)', `a Gauntlet page uploaded without its styles is given the workbook's, in its Dots skin (${JSON.stringify(before)})`);
+  await p.evaluate(() => { const s = document.querySelector('#panes .pageLook select'); s.value = 'classic'; s.dispatchEvent(new Event('change')); });
+  await p.evaluate(() => { const b = document.querySelector('#panes .pageLook button'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+  const chosen = await gauntlet();
+  check(chosen?.skin === 'classic' && chosen.theme === 'dark' && chosen.bg === 'rgb(21, 21, 20)', `and takes Classic and dark from the reader's bar over it (${JSON.stringify(chosen)})`);
+
   const listed = await (await fetch(base + '/api/docs')).json();
   const bookPage = (listed.docs || listed).map((d) => d.path).find((x) => /^cs-learning\.epub\/.*\.x?html$/i.test(x));
   await stopHub();
@@ -172,6 +190,29 @@ async function run(name, userAgent, roomToo) {
     } catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
   };
   await opens('README.md', () => document.querySelector('#panes article h1, #panes article h2'), 'a kept markdown document opens');
+  // "Show on this device" (the item menu), with the server off: a kept file is handed over from this device's storage
+  // (this browser has no share sheet for files, so as a download, whose bytes are compared with the file); a folder is
+  // greyed out, with its reason. The server is out of reach, so the page does not know it is on the hub's computer.
+  // The page's ⋯ (a phone's bar) has the open document's or folder's menu, as a person on the phone reaches it.
+  const pageMenu = async () => {
+    await p.click('#mMore').catch(() => {});
+    await until(() => !document.getElementById('itemMenu').hidden, null, 5000).catch(() => {});
+    return p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => ({ t: b.textContent, off: b.disabled })));
+  };
+  const fileMenu = await pageMenu();
+  const shows = fileMenu.find((b) => /^Show on this device/.test(b.t));
+  check(!!shows && !shows.off, `a kept file can be shown on this device with the server off (${JSON.stringify(shows || fileMenu.map((b) => b.t))})`);
+  if (shows && !shows.off) {
+    const got = p.waitForEvent('download', { timeout: 10000 }).catch(() => null);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /^Show on this device/.test(b.textContent))?.click());
+    const dl = await got, path = dl && await dl.path().catch(() => null);
+    check(!!path && readFileSync(path, 'utf8') === readFileSync(join(ws, 'README.md'), 'utf8'), `  and is handed over whole, from this device's storage (${dl?.suggestedFilename()})`);
+  }
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/'));
+  await until(() => document.querySelector('.pane.active'), null, 20000).catch(() => {});
+  const folderMenu = await pageMenu();
+  const greyed = folderMenu.find((b) => /^Show on this device/.test(b.t));
+  check(!!greyed && greyed.off && /hub’s own computer/.test(greyed.t), `a folder's is greyed out, saying why (${JSON.stringify(greyed || folderMenu.map((b) => b.t))})`);
   await opens('kept/paper.pdf', () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), 'a kept PDF opens, its text drawn');
   await opens('kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'a kept picture shows');
   // The player is not in the page: its length shown says it read the file.
@@ -186,6 +227,9 @@ async function run(name, userAgent, roomToo) {
   await p.goto(base + '/?doc=' + encodeURIComponent('kept/song.html'));
   song = await pageFrame(/Drawn by its player/);
   check(!!song && song.origin === 'null', `a kept page with a trusted player runs with the server off, still a stranger (${song?.t.trim()})`);
+  await opens('kept/gauntlet.html', () => { const d = document.querySelector('#panes iframe')?.contentDocument; return d?.body && document.querySelector('#panes .pageLook') && getComputedStyle(d.body).backgroundColor === 'rgb(21, 21, 20)'; }, 'a kept Gauntlet page opens with the server off, styled, in the look chosen (Classic, dark)');
+  const off = await gauntlet();
+  check(off?.skin === 'classic' && off.pick === 'classic', `and its bar still says Classic (${JSON.stringify(off)})`);
   await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
   // The console (Devbox): its files kept by the service worker as it installed, so it opens and runs with the server off.
   await opens('devbox:console', () => document.querySelector('.devboxHost .db-area'), 'the console opens');

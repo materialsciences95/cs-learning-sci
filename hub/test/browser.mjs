@@ -11,13 +11,14 @@
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
 const work = join(repo, 'server-cpp', 'build', 'browser-test'), ws = join(work, 'ws'), state = join(work, 'state'), spaces = join(work, 'workspaces');
+const revealer = join(repo, 'server-cpp', 'build', 'reveal-stand-in.sh'), revealed = join(repo, 'server-cpp', 'build', 'revealed.txt');   // outside `work`, which is made afresh
 const port = Number(process.env.HUB_TEST_PORT || 4420), base = `http://localhost:${port}`;
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 
@@ -49,6 +50,14 @@ function prepare() {
   writeFileSync(join(ws, 'shelf', 'find', 'pages.pdf'), pdfWithPages());
   // A web page with a look of its own, whose highlighted paragraph will be copied in above it.
   writeFileSync(join(ws, 'styled.html'), STYLED(''));
+  // Gauntlet pages (the "gauntlet pages" check): one as the workbook's Export HTML saves it (its styles inside, a ◐
+  // checkbox, no script) and one of its site, which links to an assets/ folder that is not beside it.
+  mkdirSync(join(ws, 'gauntlet'), { recursive: true });
+  writeFileSync(join(ws, 'gauntlet', 'export.html'), '<!doctype html><html lang="en" data-skin="dots" data-theme="light"><head><meta charset="utf-8"><title>M1 · Gauntlet</title>' +
+    '<style>:root { --bg: rgb(250, 250, 250); } :root[data-skin="dots"] { --bg: rgb(1, 2, 3); } :root[data-theme]:where(:has(.theme-switch:checked)) { --bg: rgb(9, 9, 9); } :root[data-skin="dots"][data-theme]:where(:has(.theme-switch:checked)) { --bg: rgb(4, 5, 6); } body { background: var(--bg); }</style></head>' +
+    '<body><input class="theme-switch" type="checkbox" id="theme-switch"><label class="theme-switch-label" for="theme-switch">◐</label><main data-module="I-M1"><h1>Exported</h1><p>An exported module.</p></main></body></html>');
+  writeFileSync(join(ws, 'gauntlet', 'site.html'), '<!doctype html><html lang="en" data-skin="dots"><head><meta charset="utf-8"><title>M2 · Gauntlet</title><link rel="stylesheet" href="assets/app.css"></head>' +
+    '<body><header class="topbar"><button data-action="skin"></button><button data-action="theme">◐</button></header><main data-module="I-M2"><h1>Of the site</h1><p>A module of the site.</p></main></body></html>');
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
@@ -132,7 +141,11 @@ let server;
 async function startHub() {
   const hubd = process.env.HUBD || join(repo, 'server-cpp', win ? 'hubd.exe' : 'hubd');
   if (!existsSync(hubd)) throw new Error(`no server at ${hubd}: build it first (cd server-cpp && make)`);
-  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', state, '--workspaces', spaces], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // "Show on this device" on the hub's computer starts the file manager: here a stand-in that writes down what it was
+  // given (HUB_REVEAL_WITH; API.md, "Show on this device"). On Windows the line is looked at but not pressed.
+  const env = { ...process.env };
+  if (!win) { mkdirSync(work, { recursive: true }); writeFileSync(revealer, `#!/bin/sh\nprintf '%s' "$1" > '${revealed}'\n`); chmodSync(revealer, 0o755); env.HUB_REVEAL_WITH = revealer; }
+  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', state, '--workspaces', spaces], { stdio: ['ignore', 'pipe', 'pipe'], env });
   server.log = '';
   server.stdout.on('data', (d) => (server.log += d));
   server.stderr.on('data', (d) => (server.log += d));
@@ -2096,6 +2109,49 @@ const checks = [
     await theme('plain');
   }],
 
+  // Pages of the Gauntlet workbook: their look (Dots, Classic, the reader's theme) and light or dark set from the bar
+  // over them and kept; an exported page through its ◐ checkbox, one of the site through data-theme, given the
+  // workbook's styles when its own are not beside it. (Kept and opened with the server stopped: test/offline.mjs.)
+  ['gauntlet pages', async (t) => {
+    const p = await page(t);
+    const look = () => p.evaluate(() => {
+      const d = document.querySelector('.body iframe')?.contentDocument, bar = document.querySelector('.pageLook');
+      return d?.body && bar ? { skin: d.documentElement.dataset.skin, theme: d.documentElement.dataset.theme, box: d.getElementById('theme-switch')?.checked ?? null,
+        bg: getComputedStyle(d.body).backgroundColor, own: getComputedStyle(d.querySelector('.theme-switch-label, [data-action="theme"]')).display, pick: bar.querySelector('select').value,
+        dark: bar.querySelector('button').getAttribute('aria-pressed') } : null;
+    });
+    const pick = (v) => p.evaluate((v) => { const s = document.querySelector('.pageLook select'); s.value = v; s.dispatchEvent(new Event('change')); }, v);
+    await open(p, 'gauntlet/export.html');
+    await until(p, () => document.querySelector('.pageLook'));
+    let l = await look();
+    check(t, l?.skin === 'dots' && l.box === false && l.bg === 'rgb(1, 2, 3)' && l.own === 'none' && l.pick === 'dots', `an exported page: its bar, in its own skin, light as the reader is, its own ◐ hidden (${JSON.stringify(l)})`);
+    await p.evaluate(() => document.querySelector('.pageLook button').click());
+    l = await look();
+    check(t, l?.box === true && l.theme === 'light' && l.bg === 'rgb(4, 5, 6)' && l.dark === 'true', `◐ makes it dark, through its checkbox (${JSON.stringify(l)})`);
+    await pick('classic');
+    l = await look();
+    check(t, l?.skin === 'classic' && l.bg === 'rgb(9, 9, 9)', `Classic, still dark (${JSON.stringify(l)})`);
+    await p.reload();
+    await until(p, () => document.querySelector('.pageLook'));
+    l = await look();
+    check(t, l?.skin === 'classic' && l.box === true && l.pick === 'classic', `both kept over a reload (${JSON.stringify(l)})`);
+    await pick('reader');
+    const paper = await p.evaluate(() => { const s = document.createElement('span'); document.querySelector('.body').append(s); s.style.color = 'var(--paper)'; const c = getComputedStyle(s).color; s.remove(); return c; });
+    l = await look();
+    check(t, l?.bg === paper && l.pick === 'reader', `"Reader's theme" gives it the reader's paper (${l?.bg} / ${paper})`);
+    await open(p, 'gauntlet/site.html');
+    await until(p, () => document.querySelector('.pageLook') && document.querySelector('.body iframe')?.contentDocument?.querySelector('style[data-hub="gauntlet"]'));
+    await pick('dots');
+    l = await look();
+    check(t, l?.skin === 'dots' && l.theme === 'dark' && l.bg === 'rgb(29, 22, 51)' && l.own === 'none', `a page of the site without its assets: the workbook's styles, Dots, dark through data-theme, its dead buttons hidden (${JSON.stringify(l)})`);
+    await p.evaluate(() => document.querySelector('.pageLook button').click());
+    l = await look();
+    check(t, l?.theme === 'light' && l.bg === 'rgb(255, 255, 252)', `and light again (${JSON.stringify(l)})`);
+    await open(p, 'styled.html');
+    await until(p, () => document.querySelector('.body > iframe')?.contentDocument?.body);
+    check(t, !(await p.evaluate(() => !!document.querySelector('.pageLook'))), 'another web page has no such bar');
+  }],
+
   ['a page on an iPhone', async (t) => {
     // WebKit calls no listener on a frame that may not run scripts (framesHear in app.js). Chromium does, so the reader
     // is made to take WebKit's way here: its frames get scripts from the sandbox, and only the policy keeps a page's own
@@ -2313,6 +2369,21 @@ const checks = [
     await p.click('#tree .file[data-path="styled.html"]', { button: 'right' });
     await until(p, () => !document.getElementById('itemMenu').hidden);
     check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Remove from this device')), 'kept, the menu offers to remove it');
+    // On the hub's own computer (this page is its, from 127.0.0.1) "Show on this device" asks the server to show the file
+    // in the file manager, where it really is.
+    const shows = await p.evaluate(() => { const b = [...document.querySelectorAll('#itemMenu button')].find((x) => x.textContent === 'Show on this device'); return b ? !b.disabled : null; });
+    check(t, shows === true, `on the hub's computer a file's menu offers "Show on this device" (${shows})`);
+    if (!win && shows) {
+      rmSync(revealed, { force: true });
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((x) => x.textContent === 'Show on this device').click());
+      let got = '';
+      for (let i = 0; i < 40 && !got; i++) { await p.waitForTimeout(100); got = existsSync(revealed) ? readFileSync(revealed, 'utf8') : ''; }
+      check(t, got === realpathSync(join(ws, 'styled.html')), `  and the server shows it where it is (${got})`);
+      await until(p, () => /Shown in /.test(document.getElementById('net')?.textContent || ''));
+      check(t, true, '  and the reader says so');
+      await p.click('#tree .file[data-path="styled.html"]', { button: 'right' });
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+    }
     await p.mouse.click(3, 3);   // a press elsewhere closes it (Escape does too; with a page in a frame open, Playwright's key press did not return)
     await until(p, () => document.getElementById('itemMenu').hidden);
     // A folder's card on a collection's page: put in a collection, from the menu.
