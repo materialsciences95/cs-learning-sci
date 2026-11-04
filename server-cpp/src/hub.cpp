@@ -288,6 +288,9 @@ static bool clean_parts(const string &rel, Strings &parts, bool strict) {
     if (part.empty() || part == ".") continue;
     if (part == ".." || part.find('\\') != string::npos || part.find('\0') != string::npos) return false;
     if (strict && (part[0] == '.' || lower(part) == "node_modules")) return false;
+    // A name with a control character in it (a line break, a tab, an escape) is not written: it breaks every list and
+    // tool it reaches (and cannot be made on Windows at all), and nothing a person names a file needs one.
+    if (strict && std::any_of(part.begin(), part.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) return false;
 #ifdef _WIN32
     if (sys::odd_on_windows(part)) return false;
 #endif
@@ -1777,22 +1780,29 @@ static http::Response file_response(const string &abs, const char *type) {
   r.length = size;
   return r;
 }
-// The document engine's manifest (engine.hpp), read again only when the file changes (npm installed another version).
-static std::mutex engine_lock;
-static string engine_path;
-static long long engine_stamp = -2;
-static std::shared_ptr<const engine::Manifest> engine_now = std::make_shared<engine::Manifest>();
-static std::shared_ptr<const engine::Manifest> engine_manifest(const string &abs) {
+// A package's manifest (engine.hpp) as last read, read again when it changes on disk (an `npm install` of another version). One for
+// the document engine, one for Devbox.
+struct ManifestCache {
+  explicit ManifestCache(const char *package) : name(package) {}
+  const char *name;
+  std::mutex lock;
+  string path;
+  long long stamp = -2;
+  std::shared_ptr<const engine::Manifest> now = std::make_shared<engine::Manifest>();
+};
+static ManifestCache engine_cache("marginalia-engine"), devbox_cache("devbox");
+static std::shared_ptr<const engine::Manifest> manifest_of(ManifestCache &c, const string &abs) {
   const long long stamp = stamp_of(abs);
-  std::lock_guard<std::mutex> g(engine_lock);
-  if (stamp != engine_stamp || abs != engine_path) {
+  std::lock_guard<std::mutex> g(c.lock);
+  if (stamp != c.stamp || abs != c.path) {
     string text;
-    engine_now = std::make_shared<engine::Manifest>(stamp >= 0 && read_file(abs, text) ? engine::parse(text) : engine::Manifest{});
-    engine_stamp = stamp;
-    engine_path = abs;
+    c.now = std::make_shared<engine::Manifest>(stamp >= 0 && read_file(abs, text) ? engine::parse(text, c.name) : engine::Manifest{});
+    c.stamp = stamp;
+    c.path = abs;
   }
-  return engine_now;
+  return c.now;
 }
+static std::shared_ptr<const engine::Manifest> engine_manifest(const string &abs) { return manifest_of(engine_cache, abs); }
 
 static http::Response asset_response(const string &abs, const char *type) {
   long long stamp = stamp_of(abs);
@@ -2205,8 +2215,7 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   FILE *f = std::fopen(abs.c_str(), "rb");
   if (!f) return hashes;
   static const char OPEN[] = "<script", CLOSE[] = "</script";
-  enum class ScriptState { Outside, Tag, Body };
-  ScriptState at = ScriptState::Outside;
+  enum { OUT, TAG, BODY } at = OUT;
   size_t matched = 0;            // how much of OPEN (outside) or CLOSE (in a script) the last bytes were
   bool after_cr = false, open_seen = false;
   std::vector<unsigned char> buf(32u << 10), held;   // held: bytes of a script not yet hashed
@@ -2223,16 +2232,16 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   while ((n = std::fread(buf.data(), 1, buf.size(), f)) > 0) {
     for (size_t i = 0; i < n; i++) {
       const unsigned char c = buf[i], lc = static_cast<unsigned char>(std::tolower(c));
-      if (at == ScriptState::Outside) {
+      if (at == OUT) {
         if (open_seen) {   // "<script" then a space, "/" or ">": a script's tag; anything else ("<scripts") is not
           open_seen = false;
-          if (c == '>') { at = ScriptState::Body; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
-          if (std::isspace(c) || c == '/') { at = ScriptState::Tag; continue; }
+          if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
+          if (std::isspace(c) || c == '/') { at = TAG; continue; }
         }
         if (lc == static_cast<unsigned char>(OPEN[matched])) { if (++matched == sizeof OPEN - 1) { matched = 0; open_seen = true; } }
         else matched = lc == '<' ? 1 : 0;
-      } else if (at == ScriptState::Tag) {
-        if (c == '>') { at = ScriptState::Body; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
+      } else if (at == TAG) {
+        if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
       } else {
         if (lc == static_cast<unsigned char>(CLOSE[matched])) {
           partial += static_cast<char>(c);
@@ -2241,7 +2250,7 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
             held.clear();
             partial.clear();
             finish();
-            at = ScriptState::Outside;
+            at = OUT;
             matched = 0;
           }
           continue;
@@ -2700,6 +2709,20 @@ static http::Response answer(http::Request &req) {
       // and may do nothing else; the one that recolours pages only runs.
       if (name == "worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'\r\n";
       else if (name == "recolor-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self'\r\n";
+      return r;
+    }
+    // Devbox (klyle-11/devbox): the console in the Code section, for small programs typed and run on the device. Served
+    // as the engine is, by its manifest and under a path that names the version, from node_modules or from a copy beside
+    // the page (its dist/ folder as vendor/devbox/). Its runner is the one file that runs what is typed: it is sent with
+    // eval and nothing else, so nothing can be fetched, imported or connected to from it (REVIEW.md 106).
+    if (starts_with(p, "/vendor/devbox/")) {
+      const string dir = is_file(WWW + "/vendor/devbox/manifest.json") ? WWW + "/vendor/devbox" : WWW + "/node_modules/devbox/dist";
+      if (p == "/vendor/devbox/manifest.json") return asset_response(dir + "/manifest.json", "application/json");
+      const std::shared_ptr<const engine::Manifest> manifest = manifest_of(devbox_cache, dir + "/manifest.json");
+      const string name = engine::file_for(*manifest, p.substr(15));
+      if (name.empty() || name.find('/') != string::npos) return http::error(404, "no such file");
+      http::Response r = asset_response(dir + "/" + name, engine::type_of(name));
+      if (name == "runner.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'\r\n";
       return r;
     }
   }
@@ -3577,6 +3600,31 @@ static http::Response answer(http::Request &req) {
     return json_response(out.p);
   }
 
+  // Show a file or a folder of the workspace in this computer's file manager (sys::reveal): Finder, File Explorer, or
+  // the folder opened on Linux. Only from this computer itself, by its own page, as /api/served: the person is at the
+  // screen it opens on, and a paired device (a phone) cannot make the hub start a program here. The real place is
+  // shown, every link followed, so a file in a folder served where it is is shown where it really is.
+  if (p == "/api/reveal" && m == "POST") {
+    if (!req.local || cross) return http::error(403, "only on the hub's own computer");
+    string text;
+    if (int bad = json_body(req, text)) return body_error(bad);
+    Json body(cJSON_Parse(text.c_str()));
+    if (!cJSON_IsObject(body.p)) return http::error(400, "json object required");
+    Strings parts;
+    if (!clean_parts(str_of(body.p, "path"), parts, true) || !inside(ROOT + "/" + join(parts))) return http::error(404, "no such file");
+    const string abs = ROOT + "/" + join(parts);
+    struct stat st;
+    string real;
+    if (::stat(abs.c_str(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) || !sys::final_path(abs, real)) return http::error(404, "no such file");
+    string how;
+    if (!sys::reveal(real, S_ISDIR(st.st_mode), how)) return http::error(500, "the file manager could not be opened on this computer");
+    Json out(cJSON_CreateObject());
+    cJSON_AddBoolToObject(out.p, "shown", true);
+    cJSON_AddStringToObject(out.p, "how", how.c_str());
+    cJSON_AddStringToObject(out.p, "where", real.c_str());
+    return json_response(out.p);
+  }
+
   // A file's SHA-256 (see file_sha256): { path, size, sha256 }.
   if (p == "/api/sha256" && m == "GET") {
     Strings parts;
@@ -3850,6 +3898,9 @@ static http::Response answer(http::Request &req) {
     // A refusal after this point reads the body first: answered while the file
     // is still being sent, the browser sees a broken connection and no answer.
     auto refuse = [&](int status, const char *why) { req.discard_body(profile.max_upload); return http::error(status, why); };
+    // The workspace's own notes and settings are written only by their own requests, which keep an earlier copy and
+    // never write over a damaged file: an upload would replace them whole, every note gone at once. As DELETE /api/file.
+    if (lower(parts[0]) == "notes" || (parts.size() == 1 && lower(parts[0]) == "hub.json")) return refuse(400, "the hub's own notes and settings are not uploaded over");
     string tmp = abs + "." + secure::random_hex(4) + ".tmp";
     if (sys::path_too_long(tmp)) return refuse(400, "the name is too long for this system");
     Json out(cJSON_CreateObject());

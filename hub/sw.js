@@ -9,10 +9,7 @@
 // start is instant, with the server near, far or absent, and a change to the
 // page shows one load later than it used to.
 const CACHE = 'hub-shell-v1';
-// The code sandbox (its editor, 615 KB, TypeScript's stripper, 200 KB, its runner, the worker that drives its compiler
-// and the preview a page with scripts is drawn in) is part of the page, so it
-// runs with the hub out of reach. The compiler itself (105 MB) is kept only when asked: see /vendor/clang/ below.
-const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/content-sync.js', '/js/sandbox.js', '/js/sandbox-worker.js', '/js/clang-worker.js', '/js/codemirror.js', '/js/typescript.js', '/sandbox-preview.html', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
+const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/gauntlet.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 // The document engine is kept by version: its manifest (/vendor/marginalia/manifest.json) names the version installed,
 // and its files are fetched from /vendor/marginalia/<version>/, so one version's worker is never paired with another's
@@ -24,6 +21,11 @@ const AT_START = ['anchor.js', 'html.js', 'flyout.js', 'flyout.css', 'markdown.j
 // What a PDF is drawn with: kept as well, so a PDF kept on the device opens without the server. The reader installs
 // without them if they cannot be had (a server from before it had them); they are then kept the first time one is drawn.
 const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs'];
+// Devbox (the console, in the Code section: showConsole in app.js), kept by version as the engine is. All of its files
+// (about 280 KB) are kept at install when the hub has it, so the console opens and runs with the hub out of reach; a
+// hub without it installs without them. A newer version's are kept as they are first asked for, and the older let go.
+const DEVBOX_MANIFEST = '/vendor/devbox/manifest.json';
+const DEVBOX = '/vendor/devbox/';
 const versionOf = async (response) => { try { return response ? (await response.json()).version || null : null; } catch { return null; } };
 const WAIT = 8000;   // how long the check behind a served file may take
 
@@ -43,6 +45,11 @@ self.addEventListener('install', (e) => e.waitUntil((async () => {
     const response = await refresh(cache, ENGINE + version + '/' + name, null);
     if (!response.ok) throw new Error(`Shell file unavailable: ${ENGINE + version}/${name}`);
   }
+  try {
+    const listed = await refresh(cache, DEVBOX_MANIFEST, null);
+    const m = listed.ok ? await listed.clone().json() : null;
+    if (m?.version) for (const name of m.files || []) await refresh(cache, DEVBOX + m.version + '/' + name, null).catch(() => {});
+  } catch { /* no Devbox on this hub: the console says so when opened */ }
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
@@ -70,24 +77,10 @@ self.addEventListener('fetch', (e) => {
   // they are on. Kept here once the reader has kept the file (it asks with ?keep=1), so it opens with the hub out of
   // reach while the device still has the internet. See cards().
   if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/cards/')) { e.respondWith(cards(url)); return; }
-  // The code sandbox's compiler for C and C++ (/vendor/clang/): from the copy the reader kept, when it kept one
-  // (js/sandbox.js, keepCompiler, in a cache named by the compiler's version), else from the hub. Never kept here
-  // on its own: it is 105 MB, and kept only when asked.
-  if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/vendor/clang/')) {
-    e.respondWith((async () => {
-      for (const name of await caches.keys()) {
-        if (!name.startsWith('hub-clang-')) continue;
-        const held = await (await caches.open(name)).match(url.pathname);
-        if (held) return held;
-      }
-      return fetch(e.request);
-    })());
-    return;
-  }
   // A page that runs its own scripts apart from the reader (/raw/<page>?app=1: runsItself in app.js), likewise kept once
   // the reader has kept the file, so it opens and runs with the hub out of reach. See page().
   if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/raw/') && url.searchParams.get('app') === '1') { e.respondWith(page(url)); return; }
-  if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE))) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE) || url.pathname.startsWith(DEVBOX))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
     // Nothing kept yet: wait for the server. Each request gets a copy of its own: two asking at once (the engine's
@@ -125,6 +118,7 @@ async function refreshOne(cache, key, held) {
     // A device with no room left to keep it is still given the file.
     if (!(await cache.put(key, r.clone()).then(() => true, () => false))) return r;
     if (key === MANIFEST && held) await keepEngines(cache, [await versionOf(held.clone()), await versionOf(r.clone())]);
+    if (key === DEVBOX_MANIFEST && held) await keepEngines(cache, [await versionOf(held.clone()), await versionOf(r.clone())], DEVBOX, DEVBOX_MANIFEST);
     const was = held && held.headers.get('etag'), now = r.headers.get('etag');
     // A tag changes with a file's time even when its bytes do not: compare the
     // bytes before claiming a page update.
@@ -140,11 +134,12 @@ async function refreshOne(cache, key, held) {
 
 // A newer engine was installed on the server: the files of every version but it and the one before are let go. The one
 // before stays, for a page that is open with it still (it is told "page-updated", and changes over when reloaded).
-async function keepEngines(cache, versions) {
+// Devbox's versions are let go the same way (its own folder and manifest).
+async function keepEngines(cache, versions, folder = ENGINE, manifest = MANIFEST) {
   for (const request of await cache.keys()) {
     const path = new URL(request.url).pathname;
-    if (!path.startsWith(ENGINE) || path === MANIFEST) continue;
-    if (!versions.includes(path.slice(ENGINE.length).split('/')[0])) await cache.delete(request);
+    if (!path.startsWith(folder) || path === manifest) continue;
+    if (!versions.includes(path.slice(folder.length).split('/')[0])) await cache.delete(request);
   }
 }
 

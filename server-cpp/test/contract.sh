@@ -199,6 +199,10 @@ run() { # run <port> <root> <log>: the request script
   echo "## vendor document engine: its manifest"; curl -s -o /dev/null -D - "$B/vendor/marginalia/manifest.json" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
   V=$(curl -s "$B/vendor/marginalia/manifest.json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1)
   echo "## vendor document engine, at its version: modules, its workers, its WebAssembly, and what is not served"; for f in "$V/index.js" "$V/worker.js" "$V/recolor-worker.js" "$V/ui.css" "$V/wasm/marginalia_wasm_bg.wasm" "$V/html.js" "$V/anchor.js" "$V/direct.js" "$V/wasm-ocr/marginalia_wasm.js" "$V/../package.json" "$V/Index.js" "$V/.js" "$V/ocr-worker.js" "$V/node.js" "$V/manifest.json" "$V/anchor-vectors.json" "0.0.0/index.js" index.js "$V"; do curl -s -o /dev/null --path-as-is -D - "$B/vendor/marginalia/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
+  # Devbox (the console in the Code section), served the same way: its version from its manifest, its runner under a policy of its own.
+  echo "## vendor devbox: its manifest"; curl -s -o /dev/null -D - "$B/vendor/devbox/manifest.json" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'
+  DV=$(curl -s "$B/vendor/devbox/manifest.json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1)
+  echo "## vendor devbox, at its version: the console, its runner (eval and nothing else), its style, TypeScript, and what is not served"; for f in "$DV/console.js" "$DV/runner.js" "$DV/devbox.css" "$DV/typescript.js" "$DV/../package.json" "$DV/manifest.json" "$DV/build.mjs" "0.0.0/console.js" console.js "$DV"; do curl -s -o /dev/null --path-as-is -D - "$B/vendor/devbox/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type|content-security-policy)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
   req "sha256 of a file"      body "$B/api/sha256?path=a/1-doc.md"
   req "sha256 again, kept"    body "$B/api/sha256?path=a/1-doc.md"
   req "sha256 of media"       body "$B/api/sha256?path=b/clip.mp4"
@@ -395,6 +399,11 @@ print(sorted((d['title'].replace(sys.argv[1], '<long>'), d.get('asked', '').repl
   req "uploaded content"      body "$B/api/doc?path=up/new%20file.md"
   req "upload traversal"      body -X POST --data-binary 'x' "$B/api/upload?path=../evil.md"
   req "upload hidden"         body -X POST --data-binary 'x' "$B/api/upload?path=up/.secret"
+  req "upload over the notes"  body -X POST --data-binary '# owned' "$B/api/upload?path=notes/notes.json&replace=1"
+  req "upload over the settings" body -X POST --data-binary '# owned' "$B/api/upload?path=hub.json&replace=1"
+  req "upload, a line break in the name" body -X POST --data-binary 'x' "$B/api/upload?path=up/a%0D%0Ab.md"
+  req "two lengths that differ" status-only -H 'Content-Length: 0' -H 'Content-Length: 3' --data-binary 'abc' "$B/api/docs"
+  req "a length and chunks"   status-only -X POST -H 'Transfer-Encoding: chunked' -H 'Content-Length: 3' --data-binary 'abc' "$B/api/notes"
   req "look saved"            body -X PUT "${J[@]}" -d '{"look":{"theme":"lime-dark","fs":20,"roomy":true,"font":"sans","bad key!":"x","script":"<b>","themeSide":""}}' "$B/api/config"
   req "upload replaces"       body -X POST --data-binary '# Newer, and longer' "$B/api/upload?path=up/new%20file.md&replace=1"
   req "replaced content"      body "$B/api/doc?path=up/new%20file.md"

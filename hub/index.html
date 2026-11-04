@@ -37,6 +37,12 @@
     --quote: #3b382f;
     --c-kw: #8c2f1b; --c-str: #2f6f4f; --c-com: #8a8473; --c-num: #a05a00; --c-fn: #1f4e8c; --c-type: #6b3fa0;
     --press: #1d163e; --press-ink: #fff;   /* a button or link being pressed (or pointed at, with a mouse) */
+    /* states: kept or connected, offline (the dot, with --warn-edge for a line), waiting to be sent, wrong; and the edge of a field.
+       The values are the ones written into the rules before they were tokens, so a theme that sets none draws as it did; the
+       themes for reading comfort (29 October 2026) set their own (EVALUATION.md, its bars) */
+    /* the smallest text anywhere: 12 px, 13 on a phone (below); what was 9 to 11.5 px before 29 October 2026 (REVIEW.md 93) */
+    --fs-xs: 12px;
+    --ok: #3f8f4f; --warn: #e2a400; --warn-edge: var(--warn); --wait: #b9770e; --bad: #c0392b; --field-edge: var(--rule);
     --accent2: var(--accent);              /* a second accent for small marks (progress, what is playing); most themes have just the one */
     /* a page's title (its h1): the reader's own themes as they always were; the panel themes, in Ballet in their hover ink */
     --title-face: var(--head); --title-ink: var(--ink); --title-weight: 700; --title-scale: 1;
@@ -210,7 +216,64 @@
     --c-kw: #f08a6e; --c-str: #a3d977; --c-com: #9a8470; --c-num: #f2b950; --c-fn: #e0a870; --c-type: #61c8f0;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
+  /* Themes for reading comfort (29 October 2026; REVIEW.md 97). Each meets EVALUATION.md's bars, measured: body text 7:1 or more,
+     secondary text and links 4.5:1, every code colour 4.5:1 on the code's own background, a field's edge and the status marks 3:1.
+     Each sets its own state colours (--ok, --warn, --wait, --bad) and field edge. The themes above are as they were. */
+  [data-theme="quiet"] { /* Quiet paper: warm off-white and a soft dark ink, about 12:1; no pure white or black, a muted accent: low glare for long reading */
+    color-scheme: light;
+    --paper: #f4efe4; --shade: #ebe4d6; --ink: #2e2a24; --muted: #5b5347; --rule: #d8cfbf;
+    --accent: #6b4426; --mark: #f1e2a6; --reply: #e4e8d8; --field: #faf7f0; --quote: #433c33;
+    --c-kw: #7b3a2a; --c-str: #3a5e40; --c-com: #615a4c; --c-num: #73501a; --c-fn: #38506c; --c-type: #5a4676;
+    --ok: #2f6e3e; --warn: #d8a21c; --wait: #7a4e10; --bad: #9e321e; --field-edge: #8f8574;
+  }
+  [data-theme="cream"] { /* Cream: a cream tint, for those who read better on one */
+    color-scheme: light;
+    --paper: #fbf3dc; --shade: #f1e6c6; --ink: #2b2618; --muted: #5a503b; --rule: #e2d5ae;
+    --accent: #7a4810; --mark: #f5dc82; --reply: #ebe9cf; --field: #fffaea; --quote: #463e2c;
+    --c-kw: #7f3524; --c-str: #3d5f2e; --c-com: #5f5642; --c-num: #7a4f12; --c-fn: #2f4f72; --c-type: #5b4277;
+    --ok: #2f6c34; --warn: #dba318; --wait: #7a4a0c; --bad: #a1311c; --field-edge: #948562;
+  }
+  [data-theme="rosetint"] { /* Rose tint: a rose tint, for those who read better on one */
+    color-scheme: light;
+    --paper: #fbeff0; --shade: #f2e0e3; --ink: #3a2328; --muted: #664a50; --rule: #e7cdd2;
+    --accent: #862b46; --mark: #f6e3a0; --reply: #ebe6df; --field: #fff8f9; --quote: #523840;
+    --c-kw: #8a2a3a; --c-str: #3a5e45; --c-com: #6a5257; --c-num: #7c4a1a; --c-fn: #3a4f78; --c-type: #62407a;
+    --ok: #2f6b40; --warn: #d9a21c; --wait: #7a4512; --bad: #a3263a; --field-edge: #9a7f86;
+  }
+  [data-theme="dim"] { /* Dim: a dark grey, not black, with an off-white ink, about 11:1: for night; pure white on black blurs for many with astigmatism */
+    color-scheme: dark;
+    --paper: #1f2124; --shade: #272a2f; --ink: #d9d5cc; --muted: #a8a399; --rule: #3a3f45;
+    --accent: #e2bd82; --mark: #e8d48a; --reply: #25332b; --field: #18191c; --quote: #c6c1b6;
+    --press: #d9d5cc; --press-ink: #1f2124;
+    --c-kw: #dba9c6; --c-str: #a0d2ab; --c-com: #a09b90; --c-num: #e6b483; --c-fn: #a3c4e8; --c-type: #c6b6ee;
+    --ok: #79c48b; --warn: #e6c04f; --wait: #e8b06a; --bad: #f29484; --field-edge: #7d838b;
+  }
+  [data-theme="greyscale"] { /* Greyscale: no colour but the highlights (theirs are the reader's own), for when colour itself distracts; a state is told by shape: connected filled, offline hollow */
+    color-scheme: light;
+    --paper: #fafafa; --shade: #eeeeee; --ink: #1a1a1a; --muted: #545454; --rule: #d4d4d4;
+    --accent: #1a1a1a; --mark: #fbeeb0; --reply: #ebebeb; --field: #ffffff; --quote: #333333;
+    --press: #000000; --press-ink: #ffffff;
+    --c-kw: #1a1a1a; --c-str: #404040; --c-com: #575757; --c-num: #333333; --c-fn: #1a1a1a; --c-type: #404040;
+    --ok: #1a1a1a; --warn: #fafafa; --wait: #404040; --bad: #1a1a1a; --field-edge: #7a7a7a; --warn-edge: #545454;
+  }
+  /* their fields' edges at 3:1 (the other themes draw them in the rule colour, as before) */
+  :is([data-theme="quiet"], [data-theme="cream"], [data-theme="rosetint"], [data-theme="dim"], [data-theme="greyscale"], [data-contrast="high"]) :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"]), select, textarea) { border-color: var(--field-edge); }
+  /* Greyscale and high contrast (the switch, over any theme; `applyContrast` in app.js sets the colours): a link is underlined
+     (in Greyscale its colour is the ink's); high contrast: the focus ring doubled, ink, a band of paper, ink again */
+  :is([data-theme="greyscale"], [data-contrast="high"]) :is(a, .crumbs button, .note .meta button) { text-decoration: underline; text-underline-offset: 2px; }
+  [data-contrast="high"] :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 6px var(--paper), 0 0 0 8px var(--ink); }
   :root[data-font="sans"] { --body: var(--sans); --head: var(--serif); }
+  small { font-size: max(var(--fs-xs), .83em); }   /* a small inside small text stops at the floor */
+  /* Every control at least 24 × 24 px where it is pressed (WCAG 2.5.8; REVIEW.md 93): what is drawn may stay small, the box
+     may not. Links inside running text are exempt, as WCAG allows. :where(), so a rule written for a control still decides
+     everything else about it. */
+  :where(button, select, summary, [role="button"], input:not([type="checkbox"], [type="radio"], [type="hidden"])) { min-height: 24px; }
+  :where(button, [role="button"], input[type="color"]) { min-width: 24px; }
+  :where(.viewbar a, .crumbs button) { display: inline-flex; align-items: center; min-height: 24px; }
+  :where(#toc a) { min-height: 24px; box-sizing: border-box; }
+  /* The first two Tab stops: past the bars and the file list (52 presses to the note box before them), out of sight until focused */
+  #skips button { position: fixed; z-index: 60; left: 8px; top: 8px; padding: 8px 14px; border: 2px solid var(--ink); background: var(--paper); color: var(--ink); font: 600 15px var(--head); transform: translateY(-200%); }
+  #skips button:focus { transform: none; }
   /* Two typefaces made for reading (served by the hub; see FACES in app.js): Atkinson Hyperlegible, whose letters are
      told apart even when blurred, for text and headings; OpenDyslexic, weighted at the foot, for the text. */
   :root[data-font="legible"] { --body: "Atkinson Hyperlegible", var(--sans); --head: "Atkinson Hyperlegible", var(--sans); }
@@ -284,7 +347,7 @@
   body.side-closed #app { grid-template-columns: minmax(0, 1fr) auto; }
   body.side-closed #side { position: fixed; z-index: 6; left: 0; top: 0; bottom: 0; width: 264px; background: var(--paper); box-shadow: 4px 0 16px rgba(0, 0, 0, .18); transform: translateX(-105%); }
   body.side-closed.side-peek #side, body.side-closed #side:focus-within { transform: none; }
-  #sideEdge { display: none; position: fixed; z-index: 5; left: 0; top: 0; bottom: 0; width: 14px; padding: 0; border: 0; border-right: 1px solid var(--rule); background: var(--shade); color: var(--muted); font-size: 11px; }
+  #sideEdge { display: none; position: fixed; z-index: 5; left: 0; top: 0; bottom: 0; width: 14px; padding: 0; border: 0; border-right: 1px solid var(--rule); background: var(--shade); color: var(--muted); font-size: var(--fs-xs); }
   body.side-closed #sideEdge { display: block; }
   body.side-closed #work { padding-left: 14px; }
   @media (prefers-reduced-motion: no-preference) { body.side-closed #side { transition: transform .12s; } }
@@ -314,9 +377,9 @@
   @media (max-width: 760px) { #flourish::before { font-size: 120px; bottom: .6em; } }
   #hubHome svg { flex: none; width: 17px; height: 17px; color: var(--muted); }
   #hubHome:hover, #hubHome:hover svg { color: var(--accent); }
-  #hubHome .st { flex: none; border: 0; padding: 0 2px; font-size: 11px; font-weight: 400; color: var(--muted); }   /* the front page's keep mark (see renderTree) */
-  #hubHome .st.kept { color: #3f8f4f; }
-  #hubHome .st.wait { color: #b9770e; font-weight: 700; }
+  #hubHome .st { flex: none; border: 0; padding: 0 2px; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }   /* the front page's keep mark (see renderTree) */
+  #hubHome .st.kept { color: var(--ok); }
+  #hubHome .st.wait { color: var(--wait); font-weight: 700; }
   /* icon buttons: the sidebar's own controls, and the player's */
   .ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 3px; border: 0; color: var(--muted); }
   .ic svg { display: block; width: 100%; height: 100%; }
@@ -324,15 +387,18 @@
   /* settings: text, connection and this device, shown by the gear */
   #settings { flex: none; max-height: 60%; overflow-y: auto; margin-bottom: 8px; }
   #settings[hidden] { display: none; }
-  #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: #c0392b; font-size: 12.5px; }
+  #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: var(--bad); font-size: 12.5px; }
   #netBrief[hidden], #settings:not([hidden]) ~ #netBrief { display: none; }
   /* Make a tag, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
   #treeTools { flex: none; align-self: center; display: flex; align-items: center; gap: 2px; margin-left: auto; }
   #treeTools .ic { visibility: visible; width: 22px; height: 22px; padding: 3px; color: var(--muted); }
   #treeTools .ic:hover { color: var(--accent); }
+  /* their row under the list's first line, lined up with the names (not at the line's end, where the ⋯ comes) */
+  .treeToolsRow { display: flex; padding: 0 0 4px 6px; }
+  .treeToolsRow #treeTools { margin-left: 0; gap: 6px; }
   .file.bare { cursor: default; }
   #sideTools button { margin: 0 4px 8px 0; }
-  .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 8px 0 4px; border-top: 1px solid var(--rule); }
+  .label { font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 8px 0 4px; border-top: 1px solid var(--rule); }
   #tree, #toc { flex: 1 1 50%; min-height: 0; overflow-y: auto; padding: 0 8px 12px 0; }
   /* the outline takes what it needs, up to under half; the files get the rest */
   #tree { flex: 1 1 0; }
@@ -371,13 +437,13 @@
   #tocLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; }
   /* the file list in sections: the starter material together, then each added folder by itself */
   #tree .sect { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 6px; }
-  #tree .sect-h { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 0 0 4px; }
+  #tree .sect-h { font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 0 0 4px; }
   #tree .sect.up { border-top: 0; padding-top: 0; }
   #tree .sect.up > details > summary { background: var(--shade); border-top: 2px solid var(--accent2); padding: 5px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #tree .sect.up > details > .kids { padding-top: 4px; }
   /* the added folders under their kinds (mixed, audio, video, galleries, books and documents): a kind is one line that opens out to its folders */
   #tree .sect.cat { border-top: 0; margin-top: 8px; padding-top: 0; }
-  #tree .sect.cat > details > summary { padding: 4px 0; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #tree .sect.cat > details > summary { padding: 4px 0; font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #tree .sect.cat > details > summary small { font-weight: 400; }
   #tree .sect.cat > details > .kids { padding-left: 0; }
   #tree .sect.cat .sect.up { margin-top: 6px; }
@@ -385,8 +451,8 @@
   #tree summary .pin { float: right; width: 18px; height: 18px; padding: 2px; margin-left: 4px; border: 0; background: none; color: var(--muted); opacity: 0; }
   #tree summary .pin svg { display: block; width: 100%; height: 100%; }
   /* a folder's keep mark: ○ on the server only, ◐ partly on this device, ● all of it (see folderKeep) */
-  #tree summary .st { float: right; margin-left: 4px; padding: 0 2px; border: 0; background: none; color: var(--muted); font-size: 11px; line-height: 18px; }
-  #tree summary .st.kept, #tree summary .st.part { color: #3f8f4f; }
+  #tree summary .st { float: right; margin-left: 4px; padding: 0 2px; border: 0; background: none; color: var(--muted); font-size: var(--fs-xs); line-height: 18px; }
+  #tree summary .st.kept, #tree summary .st.part { color: var(--ok); }
   #tree summary .st.ask { color: var(--accent); font-weight: 700; }
   #tree summary .st:disabled { opacity: .5; }
   #tree summary:hover .pin, #tree summary .pin:focus-visible, #tree summary .pin[aria-pressed="true"] { opacity: 1; }
@@ -460,7 +526,7 @@
   .file.open { color: var(--ink); }
   .file.active { color: var(--accent); background: var(--shade); }
   .file small { color: var(--muted); }
-  .file button { visibility: hidden; border: 0; padding: 0 2px; color: var(--accent); font-size: 11px; }
+  .file button { visibility: hidden; border: 0; padding: 0 2px; color: var(--accent); font-size: var(--fs-xs); }
   .file:hover button, .file:focus-within button { visibility: visible; }
   .file .plus { font-size: 15px; font-weight: 700; }
   #toc a { display: block; padding: 3px 0 3px 8px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; }
@@ -512,7 +578,7 @@
   .tabs > button.back { margin-left: 0; left: 0; right: auto; z-index: 1; padding: 0 12px; border-right: 1px solid var(--rule); color: var(--ink); font-size: 20px; line-height: 1; }
   .tabs > button.back:disabled { color: var(--rule); cursor: default; }
   /* Beside back: the list of the latest opened. */
-  .tabs > button.recentB { position: static; margin-left: 0; padding: 0 7px; border-right: 1px solid var(--rule); font-size: 11px; }
+  .tabs > button.recentB { position: static; margin-left: 0; padding: 0 7px; border-right: 1px solid var(--rule); font-size: var(--fs-xs); }
   /* And up, to the folder of what is open (see upButton). */
   .tabs > button.upB { position: static; margin-left: 0; padding: 0 9px; border-right: 1px solid var(--rule); color: var(--ink); }
   .tabs > button.upB svg { display: block; width: 15px; height: 15px; }
@@ -521,10 +587,10 @@
   .tabs > button.newTab, #pickNote, .tab .tabWhere { display: none; }
   .recent { position: fixed; z-index: 6; display: flex; flex-direction: column; min-width: 200px; max-width: min(340px, calc(100vw - 16px)); overflow-y: auto; padding: 4px 0; background: var(--field); border: 1px solid var(--rule); box-shadow: 0 2px 8px rgba(0, 0, 0, .14); font: 13px var(--head); }
   .recent[hidden] { display: none; }
-  .recent > small { padding: 3px 10px 4px; color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+  .recent > small { padding: 3px 10px 4px; color: var(--muted); font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; }
   .recent button { flex: none; display: flex; align-items: baseline; gap: 8px; border: 0; padding: 5px 10px; text-align: left; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .recent button:hover, .recent button:focus-visible { background: var(--shade); color: var(--accent); }
-  .recent button small { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+  .recent button small { margin-left: auto; padding-left: 8px; color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
   /* A copy being made: a thin bar along the foot of the item's line or card, as wide as the share that has arrived. */
   .getting { position: relative; }
   .getting::after { content: ''; position: absolute; left: 0; bottom: 0; z-index: 1; height: 2px; width: var(--got, 0%); background: var(--accent); transition: width .15s linear; pointer-events: none; }
@@ -567,6 +633,11 @@
   .bookwrap .turnHint { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); max-width: 80%; padding: 4px 12px; border: 1px solid var(--rule); border-radius: 14px; background: color-mix(in srgb, var(--paper) 92%, transparent); color: var(--muted); font: 12px var(--head); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bookwrap .turnHint[hidden] { display: none; }
   .empty { color: var(--muted); font: 14px var(--head); padding: 24px 32px; }
+  /* The console (Devbox: showConsole in app.js): the pane's whole height, in the theme's colours and its code's. */
+  .devboxHost { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .devboxHost .devbox { flex: 1; --db-bg: var(--paper); --db-fg: var(--ink); --db-panel: var(--shade); --db-line: var(--rule); --db-muted: var(--muted);
+    --db-accent: var(--accent); --db-string: var(--c-str); --db-number: var(--c-num); --db-keyword: var(--c-kw); --db-key: var(--c-type); --db-fn: var(--c-fn);
+    --db-error: var(--bad, #c4302b); --db-warn: var(--wait, #a66a00); --db-info: var(--accent); --db-mono: Menlo, Consolas, monospace; }
 
   /* contents dial: shown when the sidebar is not. A bare icon over the page;
      it opens a small scrolling list where the centred heading is the big one. */
@@ -581,7 +652,7 @@
   body.side-closed #tocBtn { display: block; }
   #dial { position: absolute; z-index: 4; top: 82px; right: 10px; width: min(72%, 300px); height: 46vh; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; padding: calc(23vh - 13px) 0; background: color-mix(in srgb, var(--paper) 93%, transparent); border: 1px solid var(--rule); font-family: var(--head); }
   #dial[hidden] { display: none; }
-  #dial .d { height: 26px; line-height: 26px; padding: 0 10px; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; scroll-snap-align: center; cursor: pointer; }
+  #dial .d { height: 26px; line-height: 26px; padding: 0 10px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; scroll-snap-align: center; cursor: pointer; }
   #dial .d.l2 { padding-left: 20px; }
   #dial .d.l3 { padding-left: 30px; }
   #dial .d.sel { font-size: 16px; font-weight: 700; color: var(--accent); padding-left: 10px; border-left: 3px solid var(--accent); }
@@ -590,10 +661,11 @@
   /* connection and device-copy status */
   #net { margin: 0 10px 10px 0; padding: 6px 8px; border: 1px solid var(--rule); font-size: 12.5px; line-height: 1.45; }
   #net b { font-weight: 600; }
-  #net .dot, #mobileBar .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #3f8f4f; margin-right: 6px; }
+  /* the ring: the yellow on a light paper is about 2 to 1, under the 3 to 1 a mark that says something needs; its edge gives that on every theme */
+  #net .dot, #mobileBar .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); margin-right: 6px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
   /* out of reach of the server: yellow, not red, as working from this device is nothing wrong */
-  body.offline #net .dot, body.offline #mobileBar .dot { background: #e2a400; }
-  body.offline #net { border-color: #e2a400; }
+  body.offline #net .dot, body.offline #mobileBar .dot { background: var(--warn); }
+  body.offline #net { border-color: var(--warn-edge); }
   #net .sub { color: var(--muted); }
   /* whether every note and highlight has reached the server, on the connection's line (see paintSaved) */
   #net #saved { margin-left: 4px; color: var(--muted); white-space: nowrap; }
@@ -602,13 +674,13 @@
   #net #saved.wait { color: var(--accent); }
   #net #saved.say { color: var(--accent); font-weight: 600; }
   #net button { border: 0; padding: 0; color: var(--accent); font-size: 12.5px; text-decoration: underline; }
-  #net .say { color: #c0392b; }
+  #net .say { color: var(--bad); }
   /* what is only partly on this device: a line that opens to the list */
   #net .partly summary { cursor: pointer; }
   #net .partly > div { padding-left: 14px; }
-  .file .st { visibility: visible !important; display: inline-block !important; border: 0; padding: 0 2px; font-size: 11px; color: var(--muted); }
-  .file .st.kept { color: #3f8f4f; }
-  .file .st.wait { color: #b9770e; font-weight: 700; }
+  .file .st { visibility: visible !important; display: inline-block !important; border: 0; padding: 0 2px; font-size: var(--fs-xs); color: var(--muted); }
+  .file .st.kept { color: var(--ok); }
+  .file .st.wait { color: var(--wait); font-weight: 700; }
   #side.drop, #seek.drop { outline: 3px dashed var(--accent); outline-offset: -3px; }
 
   /* music player: one player for the whole reader, with the playlist as a document */
@@ -620,7 +692,7 @@
   .pl-seek { flex: 1; min-width: 140px; accent-color: var(--accent); }
   .pl-vol { width: 110px; accent-color: var(--accent); }
   .pl-time { color: var(--muted); font-variant-numeric: tabular-nums; }
-  .player h5 { margin: 18px 0 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+  .player h5 { margin: 18px 0 4px; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .track { display: flex; gap: 10px; align-items: baseline; padding: 6px 6px; border-top: 1px solid var(--rule); cursor: pointer; }
   .track.cur { color: var(--accent); font-weight: 700; background: var(--shade); }
   .track.gone { color: var(--muted); cursor: default; }
@@ -628,7 +700,7 @@
   .mtree { border-top: 1px solid var(--rule); }
   .mtree > summary { display: flex; gap: 8px; align-items: baseline; padding: 6px 6px; cursor: pointer; font-weight: 600; list-style: none; }
   .mtree > summary::-webkit-details-marker { display: none; }
-  .mtree > summary::before { content: '\25B8'; flex: none; width: 10px; color: var(--muted); font-size: 11px; }
+  .mtree > summary::before { content: '\25B8'; flex: none; width: 10px; color: var(--muted); font-size: var(--fs-xs); }
   .mtree[open] > summary::before { content: '\25BE'; }
   .mtree > summary small { margin-left: auto; color: var(--muted); font-weight: 400; }
   .mtree > .kids { margin-left: 14px; padding-left: 8px; border-left: 2px solid var(--rule); }
@@ -637,7 +709,7 @@
   .track small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
   .track small + small { flex: none; }
   .track .st { border: 0; padding: 0 4px; font-size: 12px; color: var(--muted); }
-  .track .st.kept { color: #3f8f4f; }
+  .track .st.kept { color: var(--ok); }
   /* the queue: its button on a row, and the list under the controls */
   .q { color: var(--muted); align-self: center; }
   .q.on, .q:hover { color: var(--accent); }
@@ -645,7 +717,7 @@
   .file .q { width: 18px; height: 18px; padding: 1px; }
   .file .q.on { visibility: visible; }
   .pl-row .ic.off { opacity: .4; }
-  .ic.kept { color: #3f8f4f; }
+  .ic.kept { color: var(--ok); }
   .ic:disabled { opacity: .4; cursor: default; }
   .viewbar .keepB, .track .keepB, #mini .keepB { flex: none; width: 22px; height: 22px; padding: 2px; }
   .thumb .keepB { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 5px; border-radius: 50%; background: color-mix(in srgb, var(--paper) 88%, transparent); }
@@ -675,7 +747,7 @@
   #mini .track { gap: 4px; }
   #mini .track .mvs { margin-left: auto; }
   #mini .track .mvs .mv, #mini .track .mvs ~ .q { margin-left: 0; }
-  #mini .pl-time { margin-left: auto; padding-left: 4px; font-size: 11px; white-space: nowrap; }
+  #mini .pl-time { margin-left: auto; padding-left: 4px; font-size: var(--fs-xs); white-space: nowrap; }
   /* a video that carries on in the background: kept in the page, out of sight */
   #park { position: fixed; left: -10px; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
   #park video { width: 1px; height: 1px; }
@@ -689,7 +761,7 @@
   #hubsBox .sub { color: var(--muted); }
   #hubsBox button { border: 0; padding: 0; color: var(--accent); font-size: 12.5px; text-decoration: underline; }
   #panes > button.link { display: block; margin: 0 32px; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font-size: 14px; }
-  #gate h5 { margin: 16px 0 2px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+  #gate h5 { margin: 16px 0 2px; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   #gate .dev.go { cursor: pointer; }
   /* space on this device: a line per copy, largest first */
   #gate .dev.space { gap: 8px; padding: 5px 0; border-top-color: color-mix(in srgb, var(--rule) 60%, transparent); }
@@ -702,7 +774,7 @@
   #gate .dev.go:hover span { color: var(--accent); }
   #privacy b { font-weight: 600; }
   #privacy button { border: 0; padding: 0; color: var(--accent); font-size: 12.5px; text-decoration: underline; }
-  #privacy .say, .say { color: #c0392b; }
+  #privacy .say, .say { color: var(--bad); }
 
   /* the gate: unlocking, pairing, and the panels for devices and the passphrase. In front of everything that is the
      reader's, the search among them: with search to get around a phone's search fills the screen (z-index 30), and
@@ -732,10 +804,10 @@
 
   /* problems: a plain sentence, with the technical part folded away */
   #problems { position: fixed; z-index: 36; right: 12px; bottom: 12px; width: min(calc(100vw - 24px), 380px); display: flex; flex-direction: column; gap: 8px; font: 13.5px/1.45 var(--head); }
-  .problem { padding: 10px 12px; background: var(--paper); border: 1px solid #c0392b; border-left-width: 4px; box-shadow: 0 4px 16px rgba(0, 0, 0, .18); }
+  .problem { padding: 10px 12px; background: var(--paper); border: 1px solid var(--bad); border-left-width: 4px; box-shadow: 0 4px 16px rgba(0, 0, 0, .18); }
   .problem p { margin: 2px 0 6px; }
   .problem summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-  .problem pre { margin: 6px 0; padding: 6px 8px; background: var(--shade); font: 11.5px/1.4 Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
+  .problem pre { margin: 6px 0; padding: 6px 8px; background: var(--shade); font: var(--fs-xs)/1.4 Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
   .problem .row { display: flex; gap: 8px; margin-top: 6px; }
   #panes > .problem, .body > .problem { margin: 24px 32px; box-shadow: none; align-self: flex-start; }
   #mini[hidden] { display: none; }
@@ -788,7 +860,7 @@
   .tl-pick { position: absolute; top: 4px; height: 16px; background: color-mix(in srgb, var(--accent) 22%, transparent); outline: 1px solid var(--accent); pointer-events: none; }
   .tl-pick.moment { width: 2px; transform: translateX(-1px); }
   .tl-pick[hidden] { display: none; }
-  .tl-pin { position: absolute; top: 2px; min-width: 12px; height: 20px; padding: 0 2px; transform: translateX(-50%); border: 1px solid rgba(0, 0, 0, .35); border-radius: 6px; background: var(--c, var(--accent)); color: #1d1b16; font: 600 10px/18px var(--head); text-align: center; }
+  .tl-pin { position: absolute; top: 2px; min-width: 12px; height: 20px; padding: 0 2px; transform: translateX(-50%); border: 1px solid rgba(0, 0, 0, .35); border-radius: 6px; background: var(--c, var(--accent)); color: #1d1b16; font: 600 var(--fs-xs)/18px var(--head); text-align: center; }
   .tl-pin:not(.said) { top: 5px; height: 14px; line-height: 12px; opacity: .85; }   /* a mark with nothing written: smaller */
   .tl-pin.on { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 1; }
   .tl-row { display: flex; gap: 10px; align-items: baseline; margin-top: 2px; min-width: 0; }
@@ -834,7 +906,7 @@
      the text. Pressing it opens the notes at them. */
   .md [data-notes] { position: relative; }
   .md [data-notes]::after { content: attr(data-notes); position: absolute; top: .15em; right: -2.4em; min-width: 1.5em; padding: 0 .35em; border-radius: .75em; background: color-mix(in srgb, var(--accent) 14%, var(--paper)); color: var(--accent); font: 600 12px/1.6 var(--head); font-style: normal; text-align: center; cursor: pointer; }
-  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .md [data-notes]::after { right: -1.05em; min-width: 1.3em; padding: 0 .2em; font-size: 11px; } }   /* inside the page's 16 px gutter (REVIEW.md 65) */
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { .md [data-notes]::after { right: -1.05em; min-width: 1.3em; padding: 0 .2em; font-size: var(--fs-xs); } }   /* inside the page's 16 px gutter (REVIEW.md 65) */
   .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
   .md td, .md th { border: 1px solid var(--rule); padding: 6px 10px; vertical-align: top; }
   .md img { max-width: 100%; }
@@ -896,7 +968,7 @@
   .tiles.small ~ .browse { clear: both; margin-top: .8em; }
   .listing .item .keepB { flex: none; width: 22px; height: 22px; padding: 2px; }
   .listing { margin-top: 14px; font-size: 14.5px; }
-  .listing h5 { margin: 16px 0 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+  .listing h5 { margin: 16px 0 4px; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .listing .item { display: flex; gap: 8px; align-items: baseline; padding: 4px 2px; border-top: 1px solid var(--rule); cursor: pointer; }
   .listing .item span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .listing .item small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--muted); }
@@ -954,7 +1026,7 @@
     .md:has(:is(.library, .browse, .thumbs, .accList, .tagList)) > :is(p, ul, ol, blockquote, pre) { max-width: 40em; }
     .scroller:has(> .md .library) > :is(.latestRow, .frontPics) { max-width: 72em; }
   }
-  .library h5 { margin: 18px 0 6px; font: 400 11px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .library h5 { margin: 18px 0 6px; font: 400 var(--fs-xs) var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .library .thumbs.sets { margin: 0 0 4px; }
   /* over a folder page's title: the pages above it */
   .md .crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin: 0 0 -1.2em; font: 12px var(--head); color: var(--muted); }
@@ -966,6 +1038,12 @@
   .md .lockTop { margin: -6px 0 10px; }
   /* an HTML file in a codebase: shown as its code, or as its page, the other a press away (see asCode) */
   .md p.viewAs { margin: -6px 0 12px; font: 13px var(--head); color: var(--muted); }
+  /* over a Gauntlet page: its look and light or dark (see gauntletBar) */
+  .pageLook { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 4px 12px; border-bottom: 1px solid var(--rule); background: var(--paper); font: 12px var(--head); }
+  .pageLook select, .pageLook button { font: inherit; padding: 2px 8px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); }
+  .pageLook button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  .pageLook button:disabled { opacity: .4; }
+  .pageLookWhy { color: var(--muted); padding: 0 4px; }
   .bookwrap .viewAsBtn { position: absolute; z-index: 2; top: 8px; right: 22px; padding: 4px 10px; border: 1px solid var(--rule); background: var(--paper); color: var(--accent); font: 12px var(--head); }
   /* "On this device": a folder of what is kept here, a line that opens out to the things in it (see showKept) */
   #gate details.keptFolder { margin: 0 0 4px; border-top: 1px solid var(--rule); }
@@ -973,6 +1051,8 @@
   #gate details.keptFolder > summary span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   #gate details.keptFolder > summary button { flex: none; }
   #gate details.keptFolder > .dev { padding-left: 14px; }
+  /* the folder last removed from (showKept): a bar down its side, to find it again at a glance */
+  #gate details.keptFolder.lately { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
   #gate h5 button.link { font-weight: 400; text-transform: none; letter-spacing: 0; }
   /* "choose with the other chooser", after the folder picker came back with nothing (see offerOtherChooser) */
   .otherChooser { position: fixed; z-index: 40; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 8px 12px; border: 1px solid var(--rule); background: var(--paper); box-shadow: 0 6px 20px rgba(0, 0, 0, .15); font: 13px var(--head); }
@@ -986,11 +1066,11 @@
   .outView iframe { flex: 1; width: 100%; border: 0; background: #fff; }
   /* how much of a folder (or of the workspace) is on this device, and the button to keep the rest (see addKeepTop) */
   .md .keepTop { margin: -6px 0 12px; font: 13px var(--head); color: var(--muted); }
-  .md .keepTop.kept { color: #3f8f4f; }
+  .md .keepTop.kept { color: var(--ok); }
   .md .keepTop button { padding: 2px 10px; font: 12px var(--head); color: var(--accent); }
   .md .keepTop button.ask { font-weight: 700; }
   .thumb .keepF { left: 4px; right: auto; color: var(--muted); }
-  .thumb .keepF.kept, .thumb .keepF.part { color: #3f8f4f; }
+  .thumb .keepF.kept, .thumb .keepF.part { color: var(--ok); }
   .thumb .keepF.ask { color: var(--accent); font-weight: 700; }
   .md .lockTop button { padding: 2px 10px; font: 12px var(--head); color: var(--accent); }
   /* on a card with sound in it: play all of it from here */
@@ -998,7 +1078,7 @@
   .thumb .playB:hover, .thumb .playB:focus-visible { background: var(--accent); color: var(--paper); }
   .thumb .playB svg { display: block; width: 100%; height: 100%; }
   /* on a book's card: which form of the book it is */
-  .thumb.book em { position: absolute; top: 4px; left: 4px; padding: 1px 5px; background: color-mix(in srgb, var(--paper) 88%, transparent); color: var(--muted); font: 600 9px var(--head); letter-spacing: .06em; font-style: normal; }
+  .thumb.book em { position: absolute; top: 4px; left: 4px; padding: 1px 5px; background: color-mix(in srgb, var(--paper) 88%, transparent); color: var(--muted); font: 600 var(--fs-xs) var(--head); letter-spacing: .06em; font-style: normal; }
   /* a folder as a card, on the page of the set it is in (an album, an author, a season): its picture, its name, how much is in it */
   .thumbs.sets { margin: 14px 0 6px; clear: both; }
   .thumb.unit { cursor: pointer; }
@@ -1012,7 +1092,7 @@
   .thumb.book { aspect-ratio: 2 / 3; cursor: pointer; background: var(--paper); }
   .thumb.book img, .thumb.book canvas { object-fit: contain; object-position: top; }
   .thumb.book i svg { width: 34%; height: auto; }
-  .thumb b { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 5px; background: color-mix(in srgb, var(--paper) 88%, transparent); font: 11px var(--head); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  .thumb b { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 5px; background: color-mix(in srgb, var(--paper) 88%, transparent); font: var(--fs-xs) var(--head); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
   .thumb i { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 600 12px var(--head); color: var(--muted); font-style: normal; }
   .frontEditor { max-width: 720px; margin: 0 auto; padding: 16px 0; }
   .frontEditor textarea { width: 100%; min-height: 55vh; padding: 12px; border: 1px solid var(--rule); background: var(--field); font: 14px/1.5 Menlo, Consolas, monospace; }
@@ -1024,7 +1104,7 @@
   #right.no-doc #notes { flex: 1 1 0; }
   #notes .flip { float: right; border: 0; padding: 0; color: var(--accent); font-size: 12px; }
   #notes .notesX { float: right; margin: -9px -9px 2px 6px; font-size: 20px; line-height: 1; }   /* in the corner; the first line runs beside it */
-  #notes h4 { margin: 0 0 10px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+  #notes h4 { margin: 0 0 10px; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   #notes .empty { padding: 0; }
   /* references: while "//" has just been typed in the note box, everything that can be referred to carries a link button */
   body.reffing button.refBtn, body.picking button.pickBtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 2px; margin-left: 4px; border: 1px solid var(--accent); border-radius: 3px; color: var(--accent); background: var(--paper); visibility: visible; vertical-align: middle; }
@@ -1060,7 +1140,7 @@
   .nav-tags > summary { cursor: pointer; padding: 5px 0; font: 13px/1.5 var(--head); }
   .tags[hidden] { display: none; }
   .tag { flex: none; max-width: 100%; padding: 1px 8px; border: 1px solid var(--rule); border-radius: 11px; background: none; color: var(--accent); font: 12px/1.5 var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tag small { color: var(--muted); font-size: 11px; }
+  .tag small { color: var(--muted); font-size: var(--fs-xs); }
   .tag[aria-expanded="true"], .tag[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
   .tag[aria-expanded="true"] small, .tag[aria-pressed="true"] small { color: inherit; }
   #tree .sect.group .tags { padding: 4px 0 2px; }
@@ -1109,8 +1189,11 @@
      above all on its side, 390 px high; a scroll at its end does not move the page under it */
   #itemMenu { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
   #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #itemMenu button.off { color: var(--muted); cursor: default; background: none; }   /* greyed out: cannot be done on this device, the reason under it */
+  #itemMenu button.off .why { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; }
   #itemDots { position: fixed; z-index: 39; width: 22px; height: 22px; padding: 0; border-radius: 6px; background: var(--paper); color: var(--muted); font: 700 14px/1 var(--head); opacity: .85; }
   #itemDots[hidden] { display: none; }
+  #itemDots.inRow { position: static; flex: none; align-self: center; box-sizing: border-box; width: 24px; border: 0; }   /* in its own place at a line's end (DOT_ROWS in app.js) */
   @media (pointer: coarse) { #itemDots { display: none; } }
   #refMenu button { text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
   #refMenu button:hover, #refMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -1124,12 +1207,12 @@
   .latestRow:not(:has(.latest:not([hidden]))) { display: none; }
   .latestRow > .latest { break-inside: avoid; margin: 0 0 8px; }
   .latest { display: block; min-width: 0; max-height: 40vh; overflow-y: auto; margin: 0; padding: 8px 10px; border: 1px solid var(--rule); background: var(--shade); font: 13px/1.35 var(--head); }
-  .latest h5 { margin: 0 0 2px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+  .latest h5 { margin: 0 0 2px; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .latest .empty { margin: 6px 0 0; color: var(--muted); }
   /* Each folds (latestBox): its name and how many are in it on the line that folds it. */
   .latest summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; list-style: none; font: 600 13px/1.3 var(--head); color: var(--ink); }
   .latest summary::-webkit-details-marker { display: none; }
-  .latest summary::before { content: '\25B8'; flex: none; width: 10px; color: var(--muted); font-size: 11px; transition: transform .15s; }
+  .latest summary::before { content: '\25B8'; flex: none; width: 10px; color: var(--muted); font-size: var(--fs-xs); transition: transform .15s; }
   .latest details[open] > summary::before { transform: rotate(90deg); }
   .latest summary small { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
   .tick { border-left: 3px solid var(--rule); padding: 3px 0 3px 8px; margin-top: 8px; cursor: pointer; }
@@ -1137,18 +1220,18 @@
   .tick.tagged .said { flex: 1; min-width: 0; }
   .tick.tagged .acts { flex: none; display: flex; align-items: center; gap: 2px; }
   .tick.tagged .acts button { border: 0; padding: 0 3px; background: none; font-size: 13px; color: var(--muted); }
-  .tick.tagged .acts .st.kept { color: #3f8f4f; }
+  .tick.tagged .acts .st.kept { color: var(--ok); }
   .tick.tagged .acts .sideB { color: var(--accent); }
   /* where you were, at the top of the main front page's column */
   .latest[hidden] { display: none; }
   .whereRow { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   .whereRow .words { flex: 1; min-width: 0; }
-  .whereRow small { display: block; font-size: 11px; color: var(--muted); }
+  .whereRow small { display: block; font-size: var(--fs-xs); color: var(--muted); }
   .whereRow .what { overflow-wrap: anywhere; }
   .whereRow button { flex: none; font-size: 12px; padding: 2px 8px; }
   /* where was I: a card over the page on coming back, which closes by itself */
   .whereCard { position: absolute; z-index: 6; top: 46px; left: 50%; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); padding: 12px 14px 12px; background: var(--paper); border: 1px solid var(--rule); box-shadow: 0 6px 24px rgba(0, 0, 0, .16); font: 13.5px/1.4 var(--head); }
-  .whereCard h5 { margin: 0; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+  .whereCard h5 { margin: 0; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .whereCard .x { position: absolute; top: 6px; right: 8px; border: 0; color: var(--muted); font-size: 16px; }
   /* getting around by search ("getting around by search" in app.js): no list; the search is a box under the tab bar */
   body.seek #side, body.seek #sideEdge { display: none !important; }
@@ -1167,7 +1250,7 @@
   #seek .seekX { flex: none; width: 30px; height: 30px; border: 0; color: var(--muted); font-size: 18px; }
   #seek .seekGear { width: 30px; height: 30px; padding: 6px; }
   #seek .seekGear.attn { position: relative; }
-  #seek .seekGear.attn::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #c0392b; }   /* something needs attention: the line under the settings says what */
+  #seek .seekGear.attn::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }   /* something needs attention: the line under the settings says what */
   #seek #netBrief { margin: 2px 0 8px; }
   #seek .seekBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }
   #seek #found { max-height: none; margin: 0; padding: 0; border: 0; background: none; font-size: 14px; }
@@ -1191,6 +1274,7 @@
   #seekNotices > * { pointer-events: auto; margin: 0; background: var(--paper); box-shadow: 0 4px 14px rgba(0, 0, 0, .12); }
   #bareBar #bareSeek[hidden] { display: none; }
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    :root, [data-theme] { --fs-xs: 13px; }
     #seek, #seek.full { position: fixed; z-index: 30; inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
     #seek .seekX { width: 40px; height: 40px; font-size: 22px; }
     #seek .seekGear { width: 40px; height: 40px; padding: 9px; }
@@ -1199,7 +1283,7 @@
     #seekNotices { top: 50px; }
   }
   .tick .quote { font-family: var(--body); font-style: italic; color: var(--muted); }
-  .tick .meta { margin-top: 2px; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tick .meta { margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* On a narrow page, one under the other, with a strip at the right left free to scroll the page past them. */
   @container (max-width: 560px) { .latestRow { columns: 1; margin-right: 56px; } }   /* one under another, a strip at the right to scroll the page past them */
   .note.lost .quote::after { content: ' · not found in this document as it is now'; font-style: normal; color: var(--accent); }
@@ -1275,6 +1359,21 @@
   /* Before "In:": puts the bars over the page away (the tabs, a phone's top bar), and brings them back. The note box stays, so the button does. */
   #bare { flex: none; width: 26px; height: 26px; padding: 4px; border: 0; color: var(--muted); }
   #bare svg { display: block; width: 100%; height: 100%; }
+  #photoBtn { flex: none; width: 30px; height: 30px; padding: 4px; border: 0; color: var(--muted); }
+  #photoBtn svg { display: block; width: 100%; height: 100%; }
+  #photoBtn:hover, #photoBtn:focus-visible { color: var(--accent); }
+  /* the crop step of the photo button (cropPhoto in app.js): over everything, dark like the gallery */
+  #cropBox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #121214; color: #eee; }
+  #cropBox .cropStage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px 16px; }
+  #cropBox canvas { display: block; max-width: 100%; max-height: 100%; touch-action: none; user-select: none; }
+  #cropBox .cropFrame { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 2px solid #fff; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .65); cursor: move; touch-action: none; }
+  #cropBox .cropKnob { position: absolute; width: 28px; height: 28px; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; border: 2px solid #121214; box-sizing: border-box; }
+  #cropBox .cropKnob.nw { left: 0; top: 0; cursor: nwse-resize; } #cropBox .cropKnob.ne { left: 100%; top: 0; cursor: nesw-resize; }
+  #cropBox .cropKnob.sw { left: 0; top: 100%; cursor: nesw-resize; } #cropBox .cropKnob.se { left: 100%; top: 100%; cursor: nwse-resize; }
+  #cropBox .cropBar { display: flex; align-items: center; gap: 8px; padding: 10px 16px max(10px, env(safe-area-inset-bottom)); }
+  #cropBox .cropBar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #bbb; }
+  #cropBox .cropBar button { min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .3); background: transparent; color: #eee; font: 600 15px var(--head); }
+  #cropBox .cropBar button.go { background: #eee; color: #121214; }
   #bare .in, #bare[aria-pressed="true"] .out { display: none; }
   #bare[aria-pressed="true"] .in { display: inline; }
   #bare[aria-pressed="true"] { color: var(--accent); }
@@ -1294,7 +1393,7 @@
   #bareBar button[hidden] { display: none; }
   #bareLess, #bareMore { font: 600 17px/1 var(--head); }
   #bareBar #bareFind { width: auto; padding: 0 10px; border-radius: 15px; font: 600 12px/1 var(--head); }
-  #bareBar small { padding: 2px 7px; border-radius: 9px; background: color-mix(in srgb, var(--paper) 78%, transparent); font: 11px var(--head); white-space: nowrap; }
+  #bareBar small { padding: 2px 7px; border-radius: 9px; background: color-mix(in srgb, var(--paper) 78%, transparent); font: var(--fs-xs) var(--head); white-space: nowrap; }
   #bareBar small:empty { display: none; }
   /* A PDF's page, pressed, becomes a box to key another page into (pageBox); the outline has one too, above its pages. */
   .pdfwhere, .tab .tabWhere, #bareBar small { cursor: pointer; }
@@ -1302,8 +1401,8 @@
   .pageAsk { white-space: nowrap; color: var(--muted); font: 12px var(--head); }
   .pageBox { width: 4.5em; padding: 1px 4px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--rule); border-radius: 4px; }
   #toc .tocPage { padding: 6px 0 4px 10px; color: var(--muted); }
-  #toc .tocSub { margin-top: 10px; padding-left: 10px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-  #toc a .tocPg { float: right; padding-right: 4px; color: var(--muted); font-size: 11px; }
+  #toc .tocSub { margin-top: 10px; padding-left: 10px; font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  #toc a .tocPg { float: right; padding-right: 4px; color: var(--muted); font-size: var(--fs-xs); }
   @media (pointer: coarse) { .pageBox { font-size: 16px; } }   /* iOS does not zoom into a box of 16 px */
   .pageBox { appearance: textfield; -moz-appearance: textfield; }
   .pageAsk .pageBox { margin: 0 4px; height: 20px; }
@@ -1351,7 +1450,7 @@
   .tagList .item .where { flex: none; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
   .tagList .item.gone .nm { color: var(--muted); text-decoration: line-through; }
   .tagList .item .st { border: 0; background: none; color: var(--muted); }
-  .tagList .item .st.kept { color: #3f8f4f; }
+  .tagList .item .st.kept { color: var(--ok); }
   .tagList .item .dlB { flex: none; display: inline-flex; width: 26px; height: 26px; padding: 4px; border-radius: 6px; color: var(--accent); }
   .tagList .item .dlB svg { width: 100%; height: 100%; }
   .tagList .item .sideB { visibility: visible; }
@@ -1413,7 +1512,7 @@
   .accList .accBody > .sub { margin: 6px 0 6px 24px; }
   .accList .accGo { flex: none; border: 0; padding: 0 8px; background: none; color: var(--accent); font-size: 20px; line-height: 1; }
   .accList .st { flex: none; border: 0; background: none; color: var(--muted); font-size: 12px; }
-  .accList .st.kept { color: #3f8f4f; }
+  .accList .st.kept { color: var(--ok); }
   .accList .sideB { visibility: hidden; }
   .accList :is(.accFile, summary):is(:hover, :focus-within) .sideB { visibility: visible; }
   .accList .tag { margin: 6px 4px 6px 24px; }
@@ -1424,7 +1523,7 @@
   #composer.idle { padding-top: 6px; padding-bottom: 6px; }
   #composer.idle .inner { display: flex; align-items: center; gap: 6px; }
   #composer.idle #ctxRow { display: contents; }
-  #composer.idle :is(#grip, #context, #send) { display: none; }
+  #composer.idle :is(#grip, #context, #send, #photoBtn) { display: none; }
   #composer.idle #input { order: 1; flex: 1; min-width: 0; height: 36px !important; padding-top: 7px; padding-bottom: 7px; border-radius: 18px; }
   #composer.idle #favBtn { order: 2; }
   #composer.idle #tagBtn { order: 3; }
@@ -1464,6 +1563,7 @@
     #bareBar #bareTools:not([hidden]) { display: block; }
     #work { grid-row: 2; padding-left: 0 !important; }
     #tocBtn { display: block; right: 6px; }
+    body:has(.devboxHost) #tocBtn { display: none; }   /* the console has no contents, and its first line is where the button would be */
     .pageCover { display: none; }   /* on a phone: #coverBtn, beside the contents button */
     #coverBtn:not([hidden]) { display: block; }
     #dial { right: 6px; }
@@ -1566,7 +1666,7 @@
     .md table.wide td { display: block; border: 0; border-top: 1px solid var(--rule); padding: 6px 10px; }
     .md table.wide td:first-child { border-top: 0; background: var(--shade); font-weight: 600; }
     .md table.wide td:empty { display: none; }
-    .md table.wide td[data-label]::before { content: attr(data-label); display: block; font: 400 11px var(--head); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+    .md table.wide td[data-label]::before { content: attr(data-label); display: block; font: 400 var(--fs-xs) var(--head); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
     .md { padding: 8px 0 60px; }
     .md h1 { font-size: calc(1.45em * var(--title-scale)); }
     .tab { padding: 9px 8px 8px 12px; }
@@ -1843,6 +1943,7 @@
 </style>
 </head>
 <body>
+<div id="skips"><button type="button" id="skipText">Skip to the text</button><button type="button" id="skipNote">Skip to the note box</button></div>
 <div id="app">
   <header id="mobileBar"><button id="mBack" aria-label="Back" title="Back (hold for the latest opened)">‹</button><button id="mFiles" aria-label="Files and outline">☰</button><button id="mHead" type="button" title="Contents of this document"><span class="dot"></span><span id="mTitle"></span><small id="mWhere" hidden></small></button><button id="mTools" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes">Notes</button><button id="mMore" aria-label="More: this page, its tabs, keep it on this device" title="More: this page, its tabs, keep it on this device">⋯</button></header>
   <button id="sideEdge" aria-label="Show sidebar" title="Sidebar (hover to peek, click to keep open)">›</button>
@@ -1856,7 +1957,7 @@
     </div>
     <div id="settings" hidden>
       <div class="label">Text</div>
-      <div id="sideTools"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup></select><button id="themeOne" title="One theme for the whole reader. Release it to give the left and right panes themes of their own.">one theme</button><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div>
+      <div id="sideTools"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option></optgroup></select><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="themeOne" title="One theme for the whole reader. Release it to give the left and right panes themes of their own.">one theme</button><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div>
       <div class="label">Connection</div>
       <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>
       <div class="label">This device</div>
@@ -1886,7 +1987,7 @@
     <form id="composer">
       <div class="inner">
         <button type="button" id="grip" aria-label="Make the note box taller or shorter" title="Drag up to make the note box taller, or press to switch between small and tall"></button>
-        <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><button type="submit" id="send" title="Save the note">Save note</button></div>
+        <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><button type="button" id="photoBtn" aria-label="Add a photo" title="Add a photo: from the library, the camera or your files. It is made a JPEG of at most 2048 pixels, kept on this device and sent with the note's pictures."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><input id="photoInput" type="file" accept="image/*" multiple hidden><button type="submit" id="send" title="Save the note">Save note</button></div>
         <textarea id="input" placeholder="Select words, then write a note or a question…  (Ctrl+Enter or ⌘+Enter to save; // to link to a note, highlight, file or media)"></textarea>
       </div>
     </form>

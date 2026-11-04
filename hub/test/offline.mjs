@@ -62,6 +62,10 @@ writeFileSync(join(ws, 'kept', 'saved.json'), JSON.stringify([{ title: 'A saved 
 const PLAYER = "document.getElementById('root').textContent = 'Drawn by its player, at ' + origin;";
 writeFileSync(join(ws, 'kept', 'song.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Songbook</title></head><body><div id="root"></div><script type="module">${PLAYER}</script></body></html>`);
 writeFileSync(join(ws, 'kept', 'other.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Songbook</title></head><body><div id="root"></div><script>document.getElementById('root').textContent = 'ran';</script></body></html>`);
+// A module of the Gauntlet workbook, uploaded alone: it links to its site's assets/app.css, which is not beside it, and
+// its own skin and ◐ buttons need its script. The reader gives it the workbook's styles it keeps, and its look.
+writeFileSync(join(ws, 'kept', 'gauntlet.html'), '<!doctype html><html lang="en" data-skin="dots"><head><meta charset="utf-8"><title>M1 · Gauntlet</title><link rel="stylesheet" href="assets/app.css"><link rel="stylesheet" href="assets/dots.css"></head>' +
+  '<body><header class="topbar"><button class="icon" type="button" data-action="theme">◐</button></header><main class="module" data-module="I-M1"><h1>One Honest Endpoint</h1><p>A module of the workbook.</p></main></body></html>');
 {
   const cfg = JSON.parse(readFileSync(join(ws, 'hub.json'), 'utf8'));
   cfg.trustedScripts = ['sha256-' + createHash('sha256').update(PLAYER).digest('base64')];
@@ -178,6 +182,20 @@ async function run(name, userAgent, roomToo) {
   const other = await pageFrame(/drawn by its own scripts|ran/);
   check(!!other && !/^ran/.test(other.t) && /Its scripts: sha256-/.test(other.t), `one whose script is not trusted does not run it, and says so with its script's hash (${other?.t.slice(0, 60)}…)`);
 
+  // A Gauntlet page uploaded alone: styled from the reader's copy of the workbook's styles; Classic and dark chosen here.
+  const gauntlet = () => p.evaluate(() => {
+    const d = document.querySelector('#panes iframe')?.contentDocument, bar = document.querySelector('#panes .pageLook');
+    return d?.body && bar ? { skin: d.documentElement.dataset.skin, theme: d.documentElement.dataset.theme, bg: getComputedStyle(d.body).backgroundColor, pick: bar.querySelector('select').value } : null;
+  });
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/gauntlet.html'));
+  await until(() => document.querySelector('#panes .pageLook'), null, 20000).catch(() => {});
+  const before = await gauntlet();
+  check(before?.skin === 'dots' && before.bg === 'rgb(255, 255, 252)', `a Gauntlet page uploaded without its styles is given the workbook's, in its Dots skin (${JSON.stringify(before)})`);
+  await p.evaluate(() => { const s = document.querySelector('#panes .pageLook select'); s.value = 'classic'; s.dispatchEvent(new Event('change')); });
+  await p.evaluate(() => { const b = document.querySelector('#panes .pageLook button'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+  const chosen = await gauntlet();
+  check(chosen?.skin === 'classic' && chosen.theme === 'dark' && chosen.bg === 'rgb(21, 21, 20)', `and takes Classic and dark from the reader's bar over it (${JSON.stringify(chosen)})`);
+
   const listed = await (await fetch(base + '/api/docs')).json();
   const bookPage = (listed.docs || listed).map((d) => d.path).find((x) => /^cs-learning\.epub\/.*\.x?html$/i.test(x));
   await stopHub();
@@ -194,6 +212,29 @@ async function run(name, userAgent, roomToo) {
     } catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
   };
   await opens('README.md', () => document.querySelector('#panes article h1, #panes article h2'), 'a kept markdown document opens');
+  // "Show on this device" (the item menu), with the server off: a kept file is handed over from this device's storage
+  // (this browser has no share sheet for files, so as a download, whose bytes are compared with the file); a folder is
+  // greyed out, with its reason. The server is out of reach, so the page does not know it is on the hub's computer.
+  // The page's ⋯ (a phone's bar) has the open document's or folder's menu, as a person on the phone reaches it.
+  const pageMenu = async () => {
+    await p.click('#mMore').catch(() => {});
+    await until(() => !document.getElementById('itemMenu').hidden, null, 5000).catch(() => {});
+    return p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => ({ t: b.textContent, off: b.disabled })));
+  };
+  const fileMenu = await pageMenu();
+  const shows = fileMenu.find((b) => /^Show on this device/.test(b.t));
+  check(!!shows && !shows.off, `a kept file can be shown on this device with the server off (${JSON.stringify(shows || fileMenu.map((b) => b.t))})`);
+  if (shows && !shows.off) {
+    const got = p.waitForEvent('download', { timeout: 10000 }).catch(() => null);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /^Show on this device/.test(b.textContent))?.click());
+    const dl = await got, path = dl && await dl.path().catch(() => null);
+    check(!!path && readFileSync(path, 'utf8') === readFileSync(join(ws, 'README.md'), 'utf8'), `  and is handed over whole, from this device's storage (${dl?.suggestedFilename()})`);
+  }
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/'));
+  await until(() => document.querySelector('.pane.active'), null, 20000).catch(() => {});
+  const folderMenu = await pageMenu();
+  const greyed = folderMenu.find((b) => /^Show on this device/.test(b.t));
+  check(!!greyed && greyed.off && /hub’s own computer/.test(greyed.t), `a folder's is greyed out, saying why (${JSON.stringify(greyed || folderMenu.map((b) => b.t))})`);
   await opens('kept/paper.pdf', () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), 'a kept PDF opens, its text drawn');
   await opens('kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'a kept picture shows');
   // The player is not in the page: its length shown says it read the file.
@@ -208,24 +249,16 @@ async function run(name, userAgent, roomToo) {
   await p.goto(base + '/?doc=' + encodeURIComponent('kept/song.html'));
   song = await pageFrame(/Drawn by its player/);
   check(!!song && song.origin === 'null', `a kept page with a trusted player runs with the server off, still a stranger (${song?.t.trim()})`);
+  await opens('kept/gauntlet.html', () => { const d = document.querySelector('#panes iframe')?.contentDocument; return d?.body && document.querySelector('#panes .pageLook') && getComputedStyle(d.body).backgroundColor === 'rgb(21, 21, 20)'; }, 'a kept Gauntlet page opens with the server off, styled, in the look chosen (Classic, dark)');
+  const off = await gauntlet();
+  check(off?.skin === 'classic' && off.pick === 'classic', `and its bar still says Classic (${JSON.stringify(off)})`);
   await opens(bookPage, () => document.querySelector('#panes article p, #panes iframe') && !/not on this device/.test(document.getElementById('panes').innerText), `a kept book's page opens (${bookPage})`);
-  // The code sandbox is part of the page (sw.js keeps its editor and its runner): a lesson's code runs with the server off.
-  await opens('sandbox/two-sum.md', () => document.querySelector('#panes .pane.active article .sbOpen'), 'a lesson with code offers the sandbox');
-  try {
-    await p.click('#panes .pane.active article .sbOpen');
-    await until(() => document.querySelector('.sandbox .cm-content'), null, 20000);
-    await p.click('.sbHead .sbRun');
-    await until(() => document.querySelector('.sbOut .sbLine.sum'), null, 20000);
-    const sum = await p.textContent('.sbOut .sbLine.sum');
-    check(sum === '3 of 3 test cases passed', `and its code runs against its cases, from this device (${sum})`);
-  } catch (e) { check(false, 'and its code runs against its cases, from this device  [' + String(e.message || e).slice(0, 160) + ']'); }
-  // And C, by the compiler kept above: the project's three files from their copies, Clang from the service worker's.
-  try {
-    await runCProject();
-    await until(() => /All tests passed|exited with code|Not kept|Download|could not/.test(document.querySelector('.sbOut')?.textContent || ''), null, 300000);
-    const said = await p.textContent('.sbOut');
-    check(/All tests passed\./.test(said) && /exited with code 0/.test(said), `and C compiles and runs from this device, with the files beside it (${said.replace(/\s+/g, ' ').slice(0, 160)})`);
-  } catch (e) { check(false, 'and C compiles and runs from this device  [' + String(e.message || e).slice(0, 160) + ']'); }
+  // The console (Devbox): its files kept by the service worker as it installed, so it opens and runs with the server off.
+  await opens('devbox:console', () => document.querySelector('.devboxHost .db-area'), 'the console opens');
+  await p.fill('.devboxHost .db-area', '[1, 2, 3].map((x) => x * x)').catch(() => {});
+  await p.press('.devboxHost .db-area', 'Enter').catch(() => {});
+  await until(() => /\[1, 4, 9\]/.test([...document.querySelectorAll('.devboxHost .db-result')].pop()?.textContent || ''), null, 15000)
+    .then(() => check(true, 'and runs what is typed, on this device'), () => check(false, 'and runs what is typed, on this device'));
   await ctx.close();
 }
 async function outOfRoom() {
@@ -254,9 +287,113 @@ async function outOfRoom() {
     await c.close();
   }
 
+  // The small store (localStorage, about 5 MB for the whole site) full while the device has room: nothing is lost, the
+  // larger store takes it, and the device is not said to be full. A refusal not for room is not called "full" either;
+  // and with both stores out of room, it still is.
+  const smallFull = () => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/^(theme|font|view|hlType|annotator)/.test(k)) return set.call(this, k, v); throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); }; };
+  const largeFull = () => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, ...rest) { if (typeof v?.key === 'string' && v.key.startsWith('plain|')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.call(this, v, ...rest); }; };
+  for (const [how, init, expect] of [
+    ['the small store is full and the larger has room', `(${smallFull})()`, 'kept'],
+    ['the small store refuses for another reason (SecurityError)', `Storage.prototype.setItem = function () { throw new DOMException('The operation is insecure.', 'SecurityError'); }`, 'other'],
+    ['both stores are out of room', `(${smallFull})(); (${largeFull})()`, 'full'],
+  ]) {
+    const c = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+    await c.addInitScript(init);
+    const q = await c.newPage();
+    q.on('pageerror', (e) => errors.push(e.message));
+    await q.goto(base + '/');
+    await q.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    const write = () => q.evaluate(async () => { const { store, local } = await import('/local.js'); store.set('layout:probe', { n: 1 }); store.set('notes:probe', [{ id: 'x' }]); await local.whenSaved(); await new Promise((r) => setTimeout(r, 50)); });
+    await write();
+    const brief = await q.evaluate(() => document.getElementById('netBrief').textContent);
+    if (expect === 'kept') {
+      await q.reload();
+      await q.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+      const back = await q.evaluate(async () => { const { store } = await import('/local.js'); return JSON.stringify([store.get('layout:probe'), store.get('notes:probe')]); });
+      check(!/full|could not be saved/i.test(brief) && back === '[{"n":1},[{"id":"x"}]]', `when ${how}: nothing is said to be full, and the values are read back after a reload (${JSON.stringify({ brief, back })})`);
+    } else if (expect === 'other') check(!/full/i.test(brief) && /could not be saved/.test(brief), `when ${how}: it is not called full, and is said (${JSON.stringify(brief)})`);
+    else check(/Storage on this device is full/.test(brief), `when ${how}: the device is said to be full (${JSON.stringify(brief)})`);
+    await c.close();
+  }
+
   await stopHub();
 }
+// Files added with the hub out of reach (the + button): held on this device, opened from there at once, still there after
+// a reload, and sent by themselves once the hub answers again; then still on this device, as kept copies. While away,
+// another device put a different file under one of their names in the inbox, and the same file under another: the
+// different one is not written over, nor is the one added here lost (it is sent as "… 2"); the same one is just sent.
+async function addedOffline(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await start();
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+  // A PDF opened once with the hub in reach: what draws a PDF is then kept by the service worker (a device that never
+  // opened one is told so, and has it from its next start with the hub in reach: see keepViewer in app.js).
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/paper.pdf'));
+  await until(() => document.querySelector('.pdfpage canvas'), null, 20000).catch(() => {});
+  await p.waitForTimeout(1500);
+  await stopHub();
+
+  const files = {
+    'memo.md': Buffer.from('# Written on the train\n\nAdded with the hub out of reach.\n'),
+    'paper.pdf': pdf(),
+    'photo.png': Buffer.from(PNG, 'base64'),
+    'clash.png': Buffer.from(PNG, 'base64'),
+    'same.wav': silence(1),
+  };
+  await start('README.md');
+  await p.setInputFiles('#fileInput', Object.entries(files).map(([n, buffer]) => ({ name: n, mimeType: n.endsWith('.md') ? 'text/markdown' : n.endsWith('.pdf') ? 'application/pdf' : n.endsWith('.wav') ? 'audio/wav' : 'image/png', buffer })));
+  // What waits to be sent, as the reader keeps it (its "pending" list, in the store the page reads at start).
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
+  for (let i = 0; i < 60 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
+  check((await waiting()).length === 5, `five files added with the hub off are held to be sent (${(await waiting()).join(', ')})`);
+  const opens = async (path, test, what) => {
+    try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until(test, null, 20000); check(true, what); }
+    catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
+  };
+  const allOpen = async (when, names) => {
+    await opens(names.md, () => /Written on the train/.test(document.querySelector('#panes article')?.textContent || ''), `${when}: the markdown file added opens`);
+    await opens(names.pdf, () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), `${when}: the PDF added opens, its text drawn`);
+    await opens(names.png, () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), `${when}: the picture added shows`);
+    await opens(names.wav, () => /0:00 \/ 0:01/.test(document.getElementById('panes').innerText), `${when}: the sound file added is loaded into the player`);
+  };
+  // The page loaded again (the app closed and opened again on the phone), the hub still off: everything is still here.
+  await allOpen('with the hub off, after a reload', { md: 'inbox/memo.md', pdf: 'inbox/paper.pdf', png: 'inbox/photo.png', wav: 'inbox/same.wav' });
+  check((await waiting()).length === 5, `and all five are still held after reloads (${(await waiting()).join(', ')})`);
+
+  // Meanwhile, on the hub: another device's different "clash.png", and the very same "same.wav".
+  const other = Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('another device')]);
+  mkdirSync(join(ws, 'inbox'), { recursive: true });
+  writeFileSync(join(ws, 'inbox', 'clash.png'), other);
+  writeFileSync(join(ws, 'inbox', 'same.wav'), files['same.wav']);
+  await startHub();
+  // Nothing is pressed: the reader finds the hub again by itself and sends what waited.
+  const onHub = (n) => { try { return readFileSync(join(ws, 'inbox', n)); } catch { return null; } };
+  const sent = () => Object.entries(files).every(([n, b]) => (n === 'clash.png' ? onHub('clash 2.png') : onHub(n))?.equals(b));
+  for (let i = 0; i < 120 && !sent(); i++) await p.waitForTimeout(250);
+  check(sent(), 'once the hub is back, every file added is on it, as it was added, without anything pressed');
+  check(onHub('clash.png')?.equals(other), 'the other device\'s "clash.png" is not written over, and the one added here is "clash 2.png"');
+  check(!onHub('same 2.wav'), 'the same file, already there, is not sent twice under another name');
+  await until(() => !document.querySelector('#tree .st.wait'), null, 15000).then(() => check(true, 'nothing is left marked as waiting to be sent'), () => check(false, 'nothing is left marked as waiting to be sent'));
+  await p.waitForTimeout(2000);   // the copies kept behind the sending
+
+  // With the hub off again, what was added here still opens: it stayed on this device as kept copies.
+  await stopHub();
+  await allOpen('after it was sent, with the hub off again', { md: 'inbox/memo.md', pdf: 'inbox/paper.pdf', png: 'inbox/clash 2.png', wav: 'inbox/same.wav' });
+  await ctx.close();
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });   // the runs after this one keep the sample as it was
+}
 try {
+  await addedOffline('[added offline] ', null);
+  await addedOffline('[added offline, as an iPhone] ', IPHONE);
   await run('', null);
   await run('[as an iPhone] ', IPHONE);
   label = '';

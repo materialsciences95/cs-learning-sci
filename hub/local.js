@@ -52,34 +52,61 @@ const db = {
 };
 
 const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
-// A write the browser refuses (its small store is full) is remembered, so the reader can say so.
-// Which values could not be written; one that is written successfully later comes off the list.
-const unsaved = new Set();
-const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); unsaved.delete(k); } catch { unsaved.add(k); } };
+// Whether a refusal was for want of room: by its name, or by the old numeric codes (22 in WebKit and Chrome, 1014 in
+// Firefox). Anything else (storage switched off, a value that cannot be written as JSON, the store gone away while the
+// app slept) is a failure of its own, and is never said to be the device being full.
+const isFull = (e) => e?.name === 'QuotaExceededError' || e?.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e?.code === 22 || e?.code === 1014;
+// The values that could not be kept anywhere on this device, each with the browser's reason; one that is written later
+// comes off the list. A value the small store refuses but the larger store takes is not on it: nothing was lost.
+const unsaved = new Map();
+let onUnsaved = null;   // the reader's: told when the list changes, so what it says is never left over from a moment ago
+const markUnsaved = (k, err) => { const was = unsaved.get(k); unsaved.set(k, err || new DOMException('The value was not written.', 'UnknownError')); if (!was || isFull(was) !== isFull(unsaved.get(k))) onUnsaved?.(); };
+const markSaved = (k) => { if (unsaved.delete(k)) onUnsaved?.(); };
+
+// The small store (localStorage) holds about 5 MB for the whole site, every hub and workspace kept here together,
+// however much room the device has. A value it refuses for want of room goes to the larger store (IndexedDB) instead,
+// numbered as the mirrored ones are, and is read from there (see below): so a full small store loses nothing.
+const mirrors = new Map();   // key -> JSON text, for the keys whose copy in the larger store is the newer one
+let numbered = 0;
+const nextNumber = () => (numbered = Math.max(Date.now(), numbered + 1));
+const mirrorKey = (k) => 'plain|' + k;
+function spill(k, json, smallErr) {
+  const n = nextNumber();
+  mirrors.set(k, json);
+  later(async () => { if ((await db.put('kv', { key: mirrorKey(k), k, json, n })) != null) markSaved(k); else markUnsaved(k, isFull(smallErr) ? smallErr : db.refused || smallErr); });
+}
+function lsSet(k, v) {
+  let json;
+  try { json = JSON.stringify(v); } catch (e) { return markUnsaved(k, e); }
+  try {
+    localStorage.setItem(k, json);
+    // Once spilled, the larger store's copy is older now: numbered, so the start reads this one.
+    if (mirrors.has(k)) { mirrors.delete(k); try { localStorage.setItem('n:' + k, String(nextNumber())); } catch {} later(() => db.del('kv', mirrorKey(k))); }
+    markSaved(k);
+  } catch (e) {
+    if (isFull(e) && !PLAIN.has(k)) spill(k, json, e); else markUnsaved(k, e);
+  }
+}
 
 async function putKv(k, json) {
   const key = await vault.name('kv|' + k);
   // With protection on, values live in the larger store; a failed write there is noted the same way.
-  if ((await db.put('kv', { key, data: await vault.seal(te.encode(JSON.stringify({ k, json })), key) })) == null) unsaved.add(k); else unsaved.delete(k);
+  if ((await db.put('kv', { key, data: await vault.seal(te.encode(JSON.stringify({ k, json })), key) })) == null) markUnsaved(k, db.refused); else markSaved(k);
 }
 
-// The notes, what waits to be sent, and the lists of documents can outgrow the small store (about 5 MB, shared by
-// every hub and workspace kept here), and a write it refuses was lost on the next start. Unprotected, they are written
-// to the larger store too, numbered, and at the start the newer of the two is read: so a full small store loses none
-// of them, and a write still lands at once wherever it fits. (Protected, everything private is in the larger store already.)
+// The notes, what waits to be sent, and the lists of documents can outgrow the small store, and a write it refuses was
+// lost on the next start. Unprotected, they are written to the larger store too, numbered, and at the start the newer
+// of the two is read: so a full small store loses none of them, and a write still lands at once wherever it fits.
+// (Protected, everything private is in the larger store already.)
 const MIRRORED = /^(notes|outbox|pending|refused|docs):/;
-const mirrors = new Map();   // key -> JSON text, for the mirrored keys whose copy in the larger store is the newer one
-let numbered = 0;
-const nextNumber = () => (numbered = Math.max(Date.now(), numbered + 1));
-const mirrorKey = (k) => 'plain|' + k;
 function setMirrored(k, v) {
   const json = JSON.stringify(v), n = nextNumber();
   mirrors.set(k, json);
   // The small store's copy is numbered only once it is written whole: a refused write leaves its number behind. The
-  // value is lost only if neither store takes it.
-  let small = true;
-  try { localStorage.setItem(k, json); localStorage.setItem('n:' + k, String(n)); unsaved.delete(k); } catch { small = false; unsaved.add(k); }
-  later(async () => { if ((await db.put('kv', { key: mirrorKey(k), k, json, n })) != null) unsaved.delete(k); else if (!small) unsaved.add(k); });
+  // value is lost only if neither store takes it, and is said to be only once the larger store has answered.
+  let small = null;
+  try { localStorage.setItem(k, json); localStorage.setItem('n:' + k, String(n)); markSaved(k); } catch (e) { small = e; }
+  later(async () => { if ((await db.put('kv', { key: mirrorKey(k), k, json, n })) != null) markSaved(k); else if (small) markUnsaved(k, isFull(small) ? small : db.refused || small); });
 }
 async function loadMirrors() {
   mirrors.clear();
@@ -94,7 +121,7 @@ async function loadMirrors() {
 export const store = {
   get(k) {
     if (PLAIN.has(k)) return lsGet(k);
-    if (mode === 'plain') { if (MIRRORED.test(k) && mirrors.has(k)) { try { return JSON.parse(mirrors.get(k)); } catch { return null; } } return lsGet(k); }
+    if (mode === 'plain') { if (mirrors.has(k)) { try { return JSON.parse(mirrors.get(k)); } catch { return null; } } return lsGet(k); }
     try { return cache.has(k) ? JSON.parse(cache.get(k)) : null; } catch { return null; }
   },
   set(k, v) {
@@ -207,7 +234,11 @@ const privateKeys = () => Object.keys(localStorage).filter((k) => !PLAIN.has(k) 
 export const local = {
   get mode() { return mode; },
   get canProtect() { return vault.available; },
-  get full() { return unsaved.size > 0; },
+  // Some value could not be kept anywhere on this device for want of room (`full`), or for another reason (`unsaved`:
+  // the browser's error, or null). The reader says which: a refusal that is not for room is never called "full".
+  get full() { return [...unsaved.values()].some(isFull); },
+  get unsaved() { return unsaved.size ? [...unsaved.values()].find((e) => !isFull(e)) || [...unsaved.values()][0] : null; },
+  onUnsaved(fn) { onUnsaved = fn; },
   // Call first. Says whether a passphrase is needed before anything can be read.
   start() { return (mode = vault.enabled ? 'locked' : 'plain'); },
   // Unprotected, call (and wait for) this next: the copies of the notes and the outbox kept in the larger store.
@@ -232,7 +263,7 @@ export const local = {
     const records = { docs: (await db.all('docs')) || [], files: (await db.all('files')) || [] };
     await vault.create(passphrase);
     mode = 'open';
-    for (const [k, json] of values) { if (k.startsWith('n:')) { localStorage.removeItem(k); continue; } const newer = MIRRORED.test(k) && mirrors.has(k) ? mirrors.get(k) : json; cache.set(k, newer); later(() => putKv(k, newer)); localStorage.removeItem(k); }
+    for (const [k, json] of values) { if (k.startsWith('n:')) { localStorage.removeItem(k); continue; } const newer = mirrors.has(k) ? mirrors.get(k) : json; cache.set(k, newer); later(() => putKv(k, newer)); localStorage.removeItem(k); }
     for (const [k, json] of mirrors) if (!cache.has(k)) { cache.set(k, json); later(() => putKv(k, json)); }   // newer than the small store had, or not in it at all
     for (const k of mirrors.keys()) later(() => db.del('kv', mirrorKey(k)));
     mirrors.clear();
@@ -256,7 +287,7 @@ export const local = {
     vault.remove();
     mode = 'plain';
     cache.clear();
-    for (const [k, json] of values) { if (MIRRORED.test(k)) { try { setMirrored(k, JSON.parse(json)); } catch {} } else try { localStorage.setItem(k, json); } catch {} }
+    for (const [k, json] of values) { let v; try { v = JSON.parse(json); } catch { continue; } if (MIRRORED.test(k)) setMirrored(k, v); else lsSet(k, v); }
     await tail;
     for (const name of ['docs', 'files']) for (const rec of records[name]) await db.put(name, rec);
   },

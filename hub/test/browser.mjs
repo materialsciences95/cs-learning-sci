@@ -11,13 +11,14 @@
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
 const work = join(repo, 'server-cpp', 'build', 'browser-test'), ws = join(work, 'ws'), state = join(work, 'state'), spaces = join(work, 'workspaces');
+const revealer = join(repo, 'server-cpp', 'build', 'reveal-stand-in.sh'), revealed = join(repo, 'server-cpp', 'build', 'revealed.txt');   // outside `work`, which is made afresh
 const port = Number(process.env.HUB_TEST_PORT || 4420), base = `http://localhost:${port}`;
 const only = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 
@@ -53,6 +54,14 @@ function prepare() {
   writeFileSync(join(ws, 'shelf', 'find', 'pages.pdf'), pdfWithPages());
   // A web page with a look of its own, whose highlighted paragraph will be copied in above it.
   writeFileSync(join(ws, 'styled.html'), STYLED(''));
+  // Gauntlet pages (the "gauntlet pages" check): one as the workbook's Export HTML saves it (its styles inside, a ◐
+  // checkbox, no script) and one of its site, which links to an assets/ folder that is not beside it.
+  mkdirSync(join(ws, 'gauntlet'), { recursive: true });
+  writeFileSync(join(ws, 'gauntlet', 'export.html'), '<!doctype html><html lang="en" data-skin="dots" data-theme="light"><head><meta charset="utf-8"><title>M1 · Gauntlet</title>' +
+    '<style>:root { --bg: rgb(250, 250, 250); } :root[data-skin="dots"] { --bg: rgb(1, 2, 3); } :root[data-theme]:where(:has(.theme-switch:checked)) { --bg: rgb(9, 9, 9); } :root[data-skin="dots"][data-theme]:where(:has(.theme-switch:checked)) { --bg: rgb(4, 5, 6); } body { background: var(--bg); }</style></head>' +
+    '<body><input class="theme-switch" type="checkbox" id="theme-switch"><label class="theme-switch-label" for="theme-switch">◐</label><main data-module="I-M1"><h1>Exported</h1><p>An exported module.</p></main></body></html>');
+  writeFileSync(join(ws, 'gauntlet', 'site.html'), '<!doctype html><html lang="en" data-skin="dots"><head><meta charset="utf-8"><title>M2 · Gauntlet</title><link rel="stylesheet" href="assets/app.css"></head>' +
+    '<body><header class="topbar"><button data-action="skin"></button><button data-action="theme">◐</button></header><main data-module="I-M2"><h1>Of the site</h1><p>A module of the site.</p></main></body></html>');
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
@@ -136,7 +145,11 @@ let server;
 async function startHub() {
   const hubd = process.env.HUBD || join(repo, 'server-cpp', win ? 'hubd.exe' : 'hubd');
   if (!existsSync(hubd)) throw new Error(`no server at ${hubd}: build it first (cd server-cpp && make)`);
-  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', state, '--workspaces', spaces], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // "Show on this device" on the hub's computer starts the file manager: here a stand-in that writes down what it was
+  // given (HUB_REVEAL_WITH; API.md, "Show on this device"). On Windows the line is looked at but not pressed.
+  const env = { ...process.env };
+  if (!win) { mkdirSync(work, { recursive: true }); writeFileSync(revealer, `#!/bin/sh\nprintf '%s' "$1" > '${revealed}'\n`); chmodSync(revealer, 0o755); env.HUB_REVEAL_WITH = revealer; }
+  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', state, '--workspaces', spaces], { stdio: ['ignore', 'pipe', 'pipe'], env });
   server.log = '';
   server.stdout.on('data', (d) => (server.log += d));
   server.stderr.on('data', (d) => (server.log += d));
@@ -401,6 +414,102 @@ const checks = [
     check(t, panels.length >= 5 && panels.every((x) => x.endsWith('in front')), `on a phone, each panel the search's settings open comes in front of it (${panels.join('; ')})`);
   }],
 
+  ['to the other side', async (t) => {
+    // The tab bar's "open on right" moves what is being read into a pane on the right (the front page left on the left);
+    // "to other side" from the right, its only tab, closes the right pane and puts it after the tabs on the left
+    // (30 October 2026; the sides swapped before). Before 30 October 2026 both only went to where it already was.
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('#panes .pane .tab.active'));
+    const sides = () => p.evaluate(() => [...document.querySelectorAll('.pane')].map((e) => ({ tabs: [...e.querySelectorAll('.tab[title]')].map((b) => b.title), active: e.querySelector('.tab.active')?.title || null })));
+    const split = (i, label) => p.evaluate(([i, label]) => { const b = [...document.querySelectorAll('.pane')][i].querySelector('.tabs > button.split'); return b && b.textContent === label && (b.click(), true); }, [i, label]);
+    const was = await sides();
+    check(t, await split(0, 'open on right'), `one pane: its tab bar says "open on right" (${JSON.stringify(was)})`);
+    await until(p, () => document.querySelectorAll('.pane').length === 2 && document.querySelectorAll('.pane')[1].querySelector('.tab.active'));
+    let s = await sides();
+    check(t, s.length === 2 && s[1].active === 'c-lessons-project/README.md' && !s[0].tabs.includes('c-lessons-project/README.md') && s[0].active, `"open on right" moves it to a pane on the right, something left on the left (${JSON.stringify(s)})`);
+    check(t, await split(1, 'to other side'), 'two panes: the tab bar says "to other side"');
+    await until(p, () => document.querySelectorAll('.pane').length === 1 && document.querySelector('.pane .tab.active')?.title === 'c-lessons-project/README.md');
+    s = await sides();
+    check(t, s.length === 1 && s[0].tabs.join() === ['FRONTPAGE.md', 'c-lessons-project/README.md'].join(), `"to other side" from the right closes the right pane, the tab after those on the left (${JSON.stringify(s)})`);
+    // With more than one tab on its side, only that tab goes across.
+    await p.click('#tree .file[data-path="c-lessons-project/dyn_array.c"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open in a new tab').click());
+    await until(p, () => document.querySelectorAll('.pane')[0].querySelector('.tab.active')?.title === 'c-lessons-project/dyn_array.c');
+    const before = await sides();
+    check(t, await split(0, 'open on right'), `  with three tabs on the left (${JSON.stringify(before)})`);
+    await until(p, () => document.querySelectorAll('.pane')[1]?.querySelector('.tab.active')?.title === 'c-lessons-project/dyn_array.c');
+    s = await sides();
+    check(t, s[0].tabs.join() === before[0].tabs.filter((x) => x !== 'c-lessons-project/dyn_array.c').join() && s[1].tabs.join() === 'c-lessons-project/dyn_array.c', `only that tab goes across, the others staying (${JSON.stringify(s)})`);
+    // A tab has no × (the ⋯ over a tab pointed at lay over it): "Close this tab" is the first line of its menu.
+    check(t, await p.evaluate(() => ![...document.querySelectorAll('.tab[title] button')].some((b) => b.textContent === '×')), 'a tab has no ×');
+    await p.click('.pane .tab[title="c-lessons-project/dyn_array.c"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    check(t, await p.evaluate(() => document.querySelector('#itemMenu button')?.textContent === 'Close this tab'), '  "Close this tab" is the first line of its menu');
+    await p.evaluate(() => document.querySelector('#itemMenu button').click());
+    await until(p, () => document.querySelectorAll('.pane').length === 1);
+    check(t, !(await sides()).some((x) => x.tabs.includes('c-lessons-project/dyn_array.c')), '  and closes it (its pane with it, it being the only one there)');
+    // A phone shows one pane: nothing there offers to open beside, which would only open it.
+    const m = await page(t, PHONE);
+    await open(m, 'c-lessons-project/README.md');
+    await until(m, () => document.querySelector('.pane.active .tab.active'));
+    check(t, await m.evaluate(() => !document.querySelector('.tabs > button.split')?.getClientRects().length), 'on a phone the tab bar has no "open on right"');
+    await m.evaluate(() => { const e = document.querySelector('#tree .file[data-path="c-lessons-project/dyn_array.c"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 10 })); });
+    await until(m, () => !document.getElementById('itemMenu').hidden);
+    const menu = await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, menu.includes('Open in a new tab') && !menu.some((l) => /beside/.test(l)), `  and a file's menu offers a new tab, not "Open beside" (${menu.join(' · ')})`);
+  }],
+
+  ['a new note in sight', async (t) => {
+    // The notes are listed newest first: a note just saved is brought into sight where it is, near the top, not the
+    // list's last element, the oldest (as it was before 30 October 2026).
+    const kept = notesOnDisk(), doc = 'c-lessons-project/README.md';
+    const old = Array.from({ length: 30 }, (_, i) => ({ id: 'old' + i, doc, heading: '', headingText: '', quote: '', type: '', text: 'An older note, number ' + i + '\n\nwith a second line to take room.', ts: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(), status: 'open' }));
+    writeFileSync(join(ws, 'notes', 'notes.json'), JSON.stringify([...kept, ...old], null, 2) + '\n');
+    const p = await page(t);
+    await open(p, doc);
+    await until(p, () => document.querySelectorAll('#notes .note').length >= 30, null, 10000);
+    const box = () => p.evaluate((sel) => { const n = document.querySelector(sel); let s = n?.parentElement; while (s && !(s.scrollHeight > s.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement; if (!n || !s) return null; const a = n.getBoundingClientRect(), b = s.getBoundingClientRect(); return { inSight: a.bottom > b.top && a.top < b.bottom, top: Math.round(s.scrollTop) }; }, '#notes .note');
+    check(t, (await box()) !== null, 'the notes list scrolls (30 older notes)');
+    const text = 'The newest note ' + Date.now();
+    await selectWords(p);
+    await write(p, text);
+    await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
+    await p.waitForTimeout(300);
+    const at = await p.evaluate((s) => { const n = [...document.querySelectorAll('#notes .note')].find((x) => x.textContent.includes(s)); let c = n.parentElement; while (c && !(c.scrollHeight > c.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(c).overflowY))) c = c.parentElement; const a = n.getBoundingClientRect(), b = c.getBoundingClientRect(); return { first: n === document.querySelector('#notes .note'), inSight: a.bottom > b.top && a.top < b.bottom, last: document.querySelector('#notes .note:last-of-type')?.textContent.slice(0, 30) }; }, text);
+    check(t, at.first && at.inSight, `the note just saved is first in the list and in sight, not scrolled past to the oldest (${JSON.stringify(at)})`);
+    writeFileSync(join(ws, 'notes', 'notes.json'), JSON.stringify(kept, null, 2) + '\n');
+  }],
+
+  ['the ⋯ in its own place', async (t) => {
+    // On a tab and a line of the file list the ⋯ takes a place of its own at the end, kept empty until it is pointed at:
+    // it covers none of the line's buttons (the keep mark, the arrow, the +), the line does not change width when it
+    // comes, and it stays while the pointer is on those buttons (1 November 2026: it lay over the keep mark before).
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane .tab.active .keepB') && document.querySelector('#tree .file[data-path] .sideBtn'));
+    for (const sel of ['.pane .tab.active', '#tree .file[data-path]:not(.active)']) {
+      const e = p.locator(sel).first(), before = await e.boundingBox();
+      await p.mouse.move(before.x + 8, before.y + before.height / 2);
+      await until(p, () => !document.getElementById('itemDots').hidden);
+      const after = await e.boundingBox();
+      const got = await p.evaluate((sel) => {
+        const row = document.querySelector(sel), d = document.getElementById('itemDots'), dr = d.getBoundingClientRect();
+        const hit = (x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.left < dr.right && r.right > dr.left && r.top < dr.bottom && r.bottom > dr.top; };
+        return { inRow: d.parentNode === row, covers: [...row.querySelectorAll('button, .st')].filter((x) => x !== d && hit(x)).map((x) => x.className) };
+      }, sel);
+      check(t, got.inRow && !got.covers.length && Math.abs(after.width - before.width) < 0.5, `${sel}: the ⋯ in a place of its own, over nothing, the line the same width (${JSON.stringify(got)}, ${before.width} -> ${after.width})`);
+      const btn = await p.evaluate((sel) => { const b = [...document.querySelector(sel).querySelectorAll('button')].find((x) => x.id !== 'itemDots' && x.getBoundingClientRect().width > 0); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, sel);
+      await p.mouse.move(btn.x, btn.y);
+      await p.waitForTimeout(100);
+      check(t, await p.evaluate(() => !document.getElementById('itemDots').hidden), '  and it stays while the pointer is on the line\'s own button');
+    }
+    await p.locator('#itemDots').click();
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    check(t, true, 'pressed there, it opens the line\'s menu');
+  }],
+
   ['notes', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
@@ -419,7 +528,8 @@ const checks = [
     const on = await selectWords(p);
     await write(p, text);
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
-    const made = notesOnDisk().find((n) => n.text === text);
+    let made = notesOnDisk().find((n) => n.text === text);
+    for (let i = 0; i < 40 && !made; i++) { await p.waitForTimeout(100); made = notesOnDisk().find((n) => n.text === text); }
     check(t, made?.quote === on && !!made?.type, `on words selected, it is a highlight in the colour in use, and the note on it (${made?.type})`);
     const parent = notesOnDisk().find((n) => n.text === text);
     check(t, !!parent?.stamps?.text, 'a note reaches the server, stamped');
@@ -465,10 +575,10 @@ const checks = [
     const text = 'Written after a redraw ' + Date.now();
     await write(p, text);
     await until(p, (s) => [...document.querySelectorAll('#notes .note')].some((n) => n.textContent.includes(s)), text);
-    // The note is drawn before the server has written it: wait for it on disk.
-    let saved = null;
-    for (let i = 0; i < 40 && !saved; i++) { saved = notesOnDisk().find((n) => n.text === text); if (!saved) await p.waitForTimeout(150); }
-    check(t, saved?.quote === on, 'and the note is saved on them');
+    // The note is drawn before the server has written it: wait for the file, as in "moments" (seen failing on CI, 31 October 2026).
+    let saved = notesOnDisk().find((n) => n.text === text);
+    for (let i = 0; i < 40 && !saved; i++) { await p.waitForTimeout(100); saved = notesOnDisk().find((n) => n.text === text); }
+    check(t, saved?.quote === on, `and the note is saved on them${saved ? (saved.quote === on ? '' : ` (on ${JSON.stringify(saved.quote)})`) : ' (not on the server after 4 s)'}`);
     const again = await selectWords(p, 5);
     // A loose file at the top (a starter file's line is inside the starter collection now, closed).
     await p.evaluate(() => document.querySelector('#tree .file[data-path="styled.html"]').click());
@@ -518,8 +628,56 @@ const checks = [
     await until(p, () => document.getElementById('input').value.match(/\]\(inbox\//g)?.length === 2, null, 10000);
     await until(p, () => !document.querySelector('#tree .pending, .pending'), null, 15000).catch(() => {});
     check(t, true, `a picture pasted (a file, or copied HTML with the picture in it) is added to the inbox, written into the note, and shown under the box (${decodeURIComponent(pasted)})`);
+    // The photo button (what a phone uses): a large photo chosen through it is cropped, or not, then redrawn as a JPEG of
+    // at most 2048 pixels on its long side (notePhoto), kept, written in, and shown under the box.
+    check(t, (await p.getAttribute('#photoInput', 'accept')) === 'image/*' && (await p.getAttribute('#photoInput', 'capture')) == null, 'the photo input asks for pictures, without `capture` (which would leave a phone the camera alone)');
+    // Each photo goes through the crop step (cropPhoto): "Whole photo" keeps it all; a corner dragged in, then "Crop",
+    // keeps what is in the frame; "Cancel" adds nothing.
+    const choose = (name) => p.evaluate(async (name) => {
+      const c = document.createElement('canvas');
+      c.width = 3000; c.height = 2000;
+      const g = c.getContext('2d');
+      for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 37 % 360} 70% 50%)`; g.fillRect((i * 97) % 3000, (i * 53) % 2000, 120, 90); }
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      const i = document.getElementById('input');
+      i.focus();
+      i.setSelectionRange(i.value.length, i.value.length);
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], name + '.png', { type: 'image/png' }));
+      const f = document.getElementById('photoInput');
+      f.files = dt.files;
+      f.dispatchEvent(new Event('change'));
+    }, name);
+    const shown = (name) => until(p, (name) => { const m = [...document.querySelectorAll('#notePics img.notePic')].find((x) => x.alt === name); return m?.naturalWidth ? [m.naturalWidth, m.naturalHeight] : null; }, name, 15000).then((h) => h.jsonValue());
+    await choose('IMG_0001');
+    await p.waitForSelector('#cropBox .cropFrame', { timeout: 15000 });
+    await p.click('#cropBox button:has-text("Whole photo")');
+    await until(p, () => /\]\(inbox\/IMG_0001\.jpg\)/.test(document.getElementById('input').value), null, 15000);
+    const photo = await shown('IMG_0001');
+    check(t, photo[0] === 2048 && photo[1] === 1365 && !(await p.$('#cropBox')), `a photo from the photo button, kept whole at the crop step, is made a JPEG of at most 2048 pixels and written into the note (${photo.join('×')})`);
+    await choose('IMG_0002');
+    await p.waitForSelector('#cropBox .cropFrame', { timeout: 15000 });
+    await p.waitForTimeout(100);
+    const knob = await p.locator('#cropBox .cropKnob.se').boundingBox(), frameBox = await p.locator('#cropBox .cropFrame').boundingBox();
+    await p.mouse.move(knob.x + knob.width / 2, knob.y + knob.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(knob.x - frameBox.width / 2, knob.y, { steps: 6 });
+    await p.mouse.up();
+    await p.click('#cropBox button.go');
+    await until(p, () => /\]\(inbox\/IMG_0002\.jpg\)/.test(document.getElementById('input').value), null, 15000);
+    const cropped = await shown('IMG_0002');
+    check(t, cropped[0] > 1000 && cropped[0] < 1800 && cropped[1] > 1500 && cropped[1] < 2000, `a corner dragged in at the crop step keeps what is in the frame, at the photo's own resolution (${cropped.join('×')})`);
+    const before = await p.inputValue('#input');
+    await choose('IMG_0003');
+    await p.waitForSelector('#cropBox .cropFrame', { timeout: 15000 });
+    await p.keyboard.press('Escape');
+    await until(p, () => !document.getElementById('cropBox'));
+    await p.waitForTimeout(300);
+    check(t, (await p.inputValue('#input')) === before && (await p.evaluate(() => document.activeElement?.id)) === 'input', 'cancelled at the crop step (Escape), nothing is added, and the note box has the keyboard again');
+    // Taken out again, so the note below holds the pictures the rest of this check counts.
+    await p.evaluate(() => { const i = document.getElementById('input'); i.value = i.value.replace(/!\[IMG_000[12]\]\([^)]*\)/g, ''); i.dispatchEvent(new Event('input')); });
     // The note saved with it, and a picture of the workspace's: both small in the note; the gallery steps through them.
-    await p.evaluate(() => { const i = document.getElementById('input'); i.setSelectionRange(i.value.length, i.value.length); });
+    await p.evaluate(() => { const i = document.getElementById('input'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); });
     await p.keyboard.type(' ![a trip](trips/pictures/photo-1.png)');
     await selectWords(p, 7);
     await p.press('#input', 'Control+Enter');
@@ -903,7 +1061,7 @@ const checks = [
   ['full storage', async (t) => {
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
-    await p.evaluate(() => { const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
+    await p.evaluate(() => { window.__roomGone = true; const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
     await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
     const text = 'Written with the small store full ' + Date.now();
     await selectWords(p, 2);
@@ -920,9 +1078,12 @@ const checks = [
   ['full storage, in the search', async (t) => {
     const p = await page(t);
     await p.addInitScript(() => { try { if (!localStorage.getItem('view')) localStorage.setItem('view', JSON.stringify({ nav: 'search' })); } catch {} });
+    // Both stores out of room: the small one filled below, the larger one refusing the values that would go to it
+    // instead (with only the small one full, nothing is lost, and nothing is said: REVIEW.md 105).
+    await p.addInitScript(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, ...rest) { if (window.__roomGone && typeof v?.key === 'string' && v.key.startsWith('plain|')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.call(this, v, ...rest); }; });
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.body.classList.contains('seek'));
-    await p.evaluate(() => { const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
+    await p.evaluate(() => { window.__roomGone = true; const chunk = 'x'.repeat(256 * 1024); try { for (let i = 0; ; i++) localStorage.setItem('junk' + i, chunk); } catch {} for (const size of [16384, 1024, 64, 1]) { try { for (let i = 0; ; i++) localStorage.setItem(`jnk${size}_${i}`, 'x'.repeat(size)); } catch {} } });
     await p.route('**/api/notes', (r) => (r.request().method() === 'POST' ? r.abort() : r.continue()));
     await selectWords(p, 6);
     await write(p, 'Written in the search with the store full ' + Date.now());
@@ -1259,7 +1420,9 @@ const checks = [
     await until(p, () => /At .*0:10–0:15/.test(document.getElementById('context').textContent));
     await write(p, 'All of this stretch');
     await until(p, () => document.querySelectorAll('.player .tl-band').length === 1);
-    const stretch = onDisk().find((n) => n.text === 'All of this stretch');
+    // The band too is drawn before the server has written the note: wait for the file (seen failing on CI, 30 October 2026).
+    let stretch = onDisk().find((n) => n.text === 'All of this stretch');
+    for (let i = 0; i < 40 && !stretch; i++) { await p.waitForTimeout(100); stretch = onDisk().find((n) => n.text === 'All of this stretch'); }
     check(t, stretch && Math.abs(stretch.media.t - 10) < 0.3 && Math.abs(stretch.media.end - 15) < 0.3, `dragging along it writes a note on that stretch (${JSON.stringify(stretch?.media)})`);
     await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"] .at`).click(), stretch.id);
     await until(p, () => document.querySelector('.player .tl-now')?.textContent.includes('All of this stretch'));
@@ -1553,6 +1716,192 @@ const checks = [
     check(t, (await q.evaluate(() => document.querySelector('.viewer.lb .lbFiles').getAttribute('aria-label'))) === 'Search' && await shown(q, '#seek'), 'with the search, a phone\'s lightbox has the search where the list was, and it opens');
   }],
 
+  ['reading comfort', async (t) => {
+    // The themes for reading comfort (29 October 2026; REVIEW.md 97): in the menu, and each meets EVALUATION.md's bars.
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const themes = await p.evaluate(() => [...document.querySelectorAll('#theme optgroup[label="For reading comfort"] option')].map((o) => o.value));
+    check(t, themes.join() === 'quiet,cream,rosetint,dim,greyscale', `the five themes for reading comfort are in the menu, High contrast now a switch over any of them (${themes})`);
+    const ratios = await p.evaluate((list) => {
+      const probe = document.createElement('span'); document.body.append(probe);
+      const rgb = (css) => { probe.style.color = ''; probe.style.color = css; return getComputedStyle(probe).color.match(/[\d.]+/g).map(Number).slice(0, 3); };
+      const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const ratio = (a, b) => { const x = lum(rgb(a)), y = lum(rgb(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const out = {};
+      for (const th of [...list, 'plain', 'eva']) {
+        document.documentElement.dataset.theme = th;
+        const v = (n) => `var(--${n})`, cs = getComputedStyle(document.documentElement);
+        out[th] = { ink: ratio(v('ink'), v('paper')), muted: Math.min(ratio(v('muted'), v('paper')), ratio(v('muted'), v('shade'))), accent: ratio(v('accent'), v('paper')),
+          comment: ratio(v('c-com'), v('shade')), edge: ratio(v('field-edge'), v('paper')), ok: ratio(v('ok'), v('paper')), bad: ratio(v('bad'), v('paper')),
+          tokens: ['--ok', '--warn', '--wait', '--bad'].map((n) => cs.getPropertyValue(n).trim()).join(' ') };
+      }
+      probe.remove();
+      return out;
+    }, themes);
+    const short = Object.entries(ratios).filter(([th]) => themes.includes(th)).flatMap(([th, r]) => [['ink', 7], ['muted', 4.5], ['accent', 4.5], ['comment', 4.5], ['edge', 3], ['ok', 3], ['bad', 4.5]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`));
+    check(t, !short.length, `each meets the bars: text 7, secondary text, links, code comments and wrong 4.5, field edges and marks 3${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
+    check(t, ratios.plain.tokens === '#3f8f4f #e2a400 #b9770e #c0392b' && ratios.eva.tokens === ratios.plain.tokens, `the themes from before keep the colours they had (${ratios.plain.tokens})`);
+    // Sizes (REVIEW.md 93): no text under 12 px, no control under 24 px (links in running text, a document's or a note's, apart: WCAG 2.5.8's inline exception).
+    const sizes = (q) => q.evaluate(() => {
+      const vis = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && !e.closest('[hidden], [aria-hidden="true"], svg'); };
+      let small = 9999;
+      for (const n of document.querySelectorAll('body *')) if (vis(n) && [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim())) small = Math.min(small, parseFloat(getComputedStyle(n).fontSize));
+      const tiny = [...document.querySelectorAll('button, a[href], input, select, textarea, [role="button"], summary')].filter((e) => vis(e) && !(e.tagName === 'A' && e.closest('.md p, .md li, .note .text')))
+        .filter((e) => { const r = e.getBoundingClientRect(); return Math.min(r.width, r.height) < 23.5; }).map((e) => (e.title || e.textContent || e.tagName).trim().slice(0, 24));
+      return { small, tiny };
+    });
+    let s = await sizes(p);
+    check(t, s.small >= 12 && !s.tiny.length, `on a computer: text 12 px or more (smallest ${s.small}), no control under 24 px${s.tiny.length ? ' (' + s.tiny.join(' | ') + ')' : ''}`);
+    const m = await page(t, PHONE);
+    await open(m, 'c-lessons-project/README.md');
+    await until(m, () => document.querySelector('.pane .md h1'));
+    s = await sizes(m);
+    const floor = await m.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--fs-xs').trim());
+    check(t, s.small >= 12 && floor === '13px' && !s.tiny.length, `on a phone: the smallest text's size is 13 px (${floor}), none under 12 (smallest ${s.small}), no control under 24 px${s.tiny.length ? ' (' + s.tiny.join(' | ') + ')' : ''}`);
+    // Keyboard (REVIEW.md 91): from the top, Tab and Enter to the text; Tab, Tab and Enter to the note box (it was 52 Tabs).
+    const k = await page(t);
+    await open(k, 'c-lessons-project/README.md');
+    await until(k, () => document.querySelector('.pane .md h1'));
+    await k.keyboard.press('Tab');
+    const first = await k.evaluate(() => document.activeElement?.id);
+    await k.keyboard.press('Enter');
+    const text = await k.evaluate(() => !!document.activeElement?.closest('.pane'));
+    await k.reload();
+    await until(k, () => document.querySelector('.pane .md h1'));
+    await k.keyboard.press('Tab'); await k.keyboard.press('Tab'); await k.keyboard.press('Enter');
+    check(t, first === 'skipText' && text && await k.evaluate(() => document.activeElement?.id === 'input'), `the first Tab is "Skip to the text" (${first}), which goes to the text; the second, "Skip to the note box", goes there`);
+  }],
+
+  ['high contrast over any theme', async (t) => {
+    // High contrast is a switch in the settings over whichever theme is chosen (1 November 2026), no longer a theme of
+    // its own: on, every theme's colours meet its bars (applyContrast in app.js); off, the theme's own come back; a pane
+    // with a theme of its own is done too; it is kept over a reload; whoever had the old theme gets Plain with it on.
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const menus = await p.evaluate(() => ({ pressed: document.getElementById('contrastToggle')?.getAttribute('aria-pressed'), old: ['theme', 'themeSide', 'themeMiddle', 'themeRight'].filter((id) => [...document.getElementById(id).options].some((o) => o.value === 'contrast')) }));
+    check(t, menus.pressed === 'false' && !menus.old.length, `"high contrast" is a switch in the settings, off at first, and no theme menu has the old theme (${JSON.stringify(menus)})`);
+    const before = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--ink').trim());
+    await p.evaluate(() => document.getElementById('contrastToggle').click());
+    const measure = (scope) => p.evaluate((scope) => {
+      const host = scope ? document.getElementById(scope) : document.body, probe = document.createElement('span'); host.append(probe);
+      const rgba = (css) => { probe.style.color = ''; probe.style.color = css; const s = getComputedStyle(probe).color, n = s.match(/[\d.]+/g).map(Number); return /^color\(srgb/.test(s) ? [n[0] * 255, n[1] * 255, n[2] * 255, n[3] ?? 1] : [n[0], n[1], n[2], n[3] ?? 1]; };
+      const lum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const ratio = (a, b) => { const x = lum(rgba(`var(--${a})`)), y = lum(rgba(`var(--${b})`)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const shade = rgba('var(--shade)')[3] === 1;
+      const r = { ink: ratio('ink', 'paper'), muted: Math.min(ratio('muted', 'paper'), shade ? ratio('muted', 'shade') : 99), accent: ratio('accent', 'paper'), comment: Math.min(ratio('c-com', 'paper'), shade ? ratio('c-com', 'shade') : 99),
+        bad: ratio('bad', 'paper'), edge: ratio('field-edge', 'paper'), pressed: ratio('press-ink', 'press') };
+      probe.remove();
+      return r;
+    }, scope);
+    const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
+    const bars = (th, r) => [['ink', th === 'sun-sound' ? 7 : 18], ['muted', 7], ['accent', 7], ['comment', 7], ['bad', 7], ['edge', 4.5], ['pressed', 7]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`);
+    const short = [];
+    for (const th of await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value))) { await theme(th); short.push(...bars(th, await measure())); }
+    check(t, !short.length, `on, every theme meets the bars: text 18 (Sun Sound, whose moving paper is kept, 7), secondary text, links, code comments, wrong and a pressed button's text 7, field edges 4.5${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
+    await theme('plain');
+    const aids = await p.evaluate(() => { const a = document.querySelector('.pane .md a'); return { on: document.documentElement.dataset.contrast, link: a ? getComputedStyle(a).textDecorationLine : 'underline' }; });
+    check(t, aids.on === 'high' && aids.link === 'underline', `and links are underlined (${JSON.stringify(aids)})`);
+    // A pane with a theme of its own: its colours are pushed apart too.
+    await p.evaluate(() => { document.getElementById('themeOne').click(); const s = document.getElementById('themeRight'); s.value = 'dim'; s.dispatchEvent(new Event('change')); });
+    const right = await measure('right');
+    check(t, !bars('dim (right pane)', right).length, `a pane with a theme of its own (Dim on the right) meets them too (ink ${right.ink.toFixed(1)}, muted ${right.muted.toFixed(1)})`);
+    await p.evaluate(() => { const s = document.getElementById('themeRight'); s.value = ''; s.dispatchEvent(new Event('change')); document.getElementById('themeOne').click(); });
+    await p.reload();
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const kept = await p.evaluate(() => ({ on: document.documentElement.dataset.contrast, pressed: document.getElementById('contrastToggle').getAttribute('aria-pressed'), theme: document.documentElement.dataset.theme }));
+    check(t, kept.on === 'high' && kept.pressed === 'true' && kept.theme === 'plain', `kept over a reload, with the theme (${JSON.stringify(kept)})`);
+    await p.evaluate(() => document.getElementById('contrastToggle').click());
+    const after = await p.evaluate(() => ({ ink: getComputedStyle(document.documentElement).getPropertyValue('--ink').trim(), on: document.documentElement.dataset.contrast }));
+    check(t, after.on === 'normal' && after.ink === before, `off, the theme's own colours come back (${after.ink}, was ${before})`);
+    // Whoever had the old "High contrast" theme: Plain with the switch on, and kept so.
+    const o = await page(t);
+    await o.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('theme', JSON.stringify('contrast')); } });
+    await open(o, 'c-lessons-project/README.md');
+    await until(o, () => document.querySelector('.pane .md h1'));
+    const moved = await o.evaluate(() => ({ theme: document.documentElement.dataset.theme, on: document.documentElement.dataset.contrast, kept: [localStorage.getItem('theme'), localStorage.getItem('contrast')] }));
+    check(t, moved.theme === 'plain' && moved.on === 'high' && moved.kept.join() === '"plain",true', `the old High contrast theme becomes Plain with the switch on (${JSON.stringify(moved)})`);
+    await o.evaluate(() => document.getElementById('contrastToggle').click());   // and the hub's look left without it, for the checks after this one
+    await o.waitForTimeout(1600);
+    const look = (await api('/api/config')).look || {};
+    if (look.contrast) await api('/api/config', 'PUT', { look: { ...look, contrast: false } });
+  }],
+
+  ['redraws', async (t) => {
+    // What is drawn again, and what is left (REVIEW.md 103): a drag over a paragraph does not draw the notes again at
+    // each step; a note from another device on another document leaves the page's highlights and this document's notes
+    // as they are; one on this document without words draws the notes, not the highlights.
+    const doc = 'c-lessons-project/README.md', p = await page(t);
+    await open(p, doc);
+    await until(p, () => document.querySelectorAll('.pane.active .md p').length > 2);
+    const words = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md p')].map((x) => x.textContent.match(/[A-Za-z]{7,}/g) || []).flat().filter((w, i, all) => all.indexOf(w) === i && all.filter((x) => x === w).length === 1).slice(0, 2));
+    for (const q of words) await api('/api/notes', 'POST', { doc, quote: q, text: 'on ' + q, status: 'open' });
+    await until(p, () => document.querySelectorAll('.pane.active mark[data-note]').length >= 2, null, 10000);
+    await p.waitForTimeout(3500);   // the last of those changes taken up too (at most every 3 s: applyChanges)
+    const tag = () => p.evaluate(() => { for (const m of document.querySelectorAll('.pane.active mark[data-note], #notes .note')) m.__kept = 1; });
+    const kept = () => p.evaluate(() => ({ marks: [...document.querySelectorAll('.pane.active mark[data-note]')].every((m) => m.__kept), notes: [...document.querySelectorAll('#notes .note')].every((n) => n.__kept), count: document.querySelectorAll('#notes .note').length }));
+    await tag();
+    await api('/api/notes', 'POST', { doc: 'attack.md', text: 'from elsewhere', status: 'open' });
+    await p.waitForTimeout(4000);   // changes on disk are taken up at most every 3 s (applyChanges)
+    let k = await kept();
+    check(t, k.marks && k.notes, `a note from another device on another document: this page's highlights and notes left as they were (${JSON.stringify(k)})`);
+    const n0 = k.count;
+    await api('/api/notes', 'POST', { doc, text: 'a note on no words', status: 'open' });
+    await until(p, (n) => document.querySelectorAll('#notes .note').length > n, n0, 10000);
+    k = await kept();
+    check(t, k.marks && !k.notes, `one on this document, on no words: its notes drawn again, its highlights not (${JSON.stringify(k)})`);
+    // A drag over a paragraph: the notes drawn at most twice (the first words, and the end), not at each step.
+    await p.evaluate(() => { window.__drawn = 0; new MutationObserver((l) => { for (const r of l) if (r.removedNodes.length > 3) window.__drawn++; }).observe(document.getElementById('notes'), { childList: true }); });
+    const r = await p.evaluate(() => { const x = [...document.querySelectorAll('.pane.active .md p')].find((e) => e.textContent.length > 80 && e.getBoundingClientRect().top > 60); x.scrollIntoView({ block: 'center' }); const b = x.getBoundingClientRect(); return { x: b.left + 2, y: b.top + 8, w: b.width - 10 }; });
+    await p.mouse.move(r.x, r.y);
+    await p.mouse.down();
+    for (let i = 1; i <= 20; i++) await p.mouse.move(r.x + (r.w * i) / 20, r.y);
+    await p.mouse.up();
+    await p.waitForTimeout(400);
+    const drawn = await p.evaluate(() => window.__drawn), said = await p.evaluate(() => getSelection().toString().length);
+    check(t, said > 20 && drawn <= 2, `a drag over a paragraph (${said} characters selected): the notes drawn ${drawn} times, not at each step`);
+  }],
+  ['kept list stays put', async (t) => {
+    // "On this device": removing a copy, or a folder of them, draws the list again. The folders opened stay open and
+    // the closed stay closed, nothing moves (the order is the one they had once measured, not again by size), the place
+    // scrolled to stays, the keyboard is on the next copy's remove button in that folder (or on the next folder's line,
+    // the folder gone), and the folder removed from is marked.
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await p.click('#settingsBtn');
+    const b = p.locator('#settings button', { hasText: 'keep all documents' });
+    if (await b.count()) await b.first().evaluate((x) => x.click());
+    await until(p, () => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000);
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((x) => /everything on this device/.test(x.textContent)).click());
+    await until(p, () => /Copies kept here: \d/.test(document.getElementById('gate').innerText), null, 30000);
+    const look = () => p.evaluate(() => {
+      const dets = [...document.querySelectorAll('#gate details.keptFolder')];
+      const f = document.activeElement, det = f?.closest('details.keptFolder');
+      return { names: dets.map((d) => d.dataset.key), open: dets.filter((d) => d.open).map((d) => d.dataset.key), lately: dets.filter((d) => d.classList.contains('lately')).map((d) => d.dataset.key),
+        y: document.getElementById('gate').scrollTop, focus: f ? (f.tagName === 'SUMMARY' ? 'line of ' : f.closest('.dev') ? 'remove in ' : f.tagName + ' in ') + (det?.dataset.key || '') : '' };
+    });
+    const first = await look();
+    // Two folders with more than one copy opened (the list has more than three, so all start closed), then scrolled.
+    const two = await p.evaluate(() => { const ds = [...document.querySelectorAll('#gate details.keptFolder')].filter((d) => d.querySelectorAll(':scope > .dev').length > 2).slice(-2); for (const d of ds) d.open = true; return ds.map((d) => d.dataset.key); });
+    await p.waitForTimeout(100);
+    await p.evaluate((k) => [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k).scrollIntoView({ block: 'start' }), two[0]);   // not to the very end, where a shorter list cannot stay
+    const before = await look();
+    // A copy in the first of them removed: pressed, then pressed again ("remove from device?").
+    await p.evaluate((k) => { const d = [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k); const btn = d.querySelectorAll(':scope > .dev button')[1]; btn.click(); btn.click(); }, two[0]);
+    await until(p, (n) => document.querySelectorAll('#gate .dev').length === n - 1, await p.evaluate(() => document.querySelectorAll('#gate .dev').length));
+    const one = await look();
+    check(t, first.open.length === 0 && two.length === 2, `the list starts with its folders closed (${first.names.length} folders)`);
+    check(t, one.open.join() === before.open.join() && one.names.join() === before.names.join(), `a copy removed: the same folders open, in the same order (${one.open.join(', ')})`);
+    check(t, Math.abs(one.y - before.y) < 4 && one.y > 0, `  scrolled where it was (${before.y} → ${one.y})`);
+    check(t, one.focus === 'remove in ' + two[0] && one.lately.join() === two[0], `  the keyboard on the next copy's remove, the folder marked (${one.focus})`);
+    // The whole of the first of them removed: the next folder's line has the keyboard; the other stays open.
+    await p.evaluate((k) => { const d = [...document.querySelectorAll('#gate details.keptFolder')].find((x) => x.dataset.key === k); const btn = d.querySelector('summary button'); btn.click(); btn.click(); }, two[0]);
+    await until(p, (k) => ![...document.querySelectorAll('#gate details.keptFolder')].some((x) => x.dataset.key === k), two[0]);
+    const gone = await look();
+    check(t, gone.open.join() === before.open.filter((k) => k !== two[0]).join() && gone.names.join() === before.names.filter((k) => k !== two[0]).join() && gone.focus === 'line of ' + before.names[before.names.indexOf(two[0]) + 1], `a folder removed: the rest as they were, the keyboard on the next folder's line (${gone.focus})`);
+    await p.evaluate(() => document.querySelector('#gate .x')?.click());
+  }],
   ['one more note on a highlight', async (t) => {
     // A highlight with a note; that note opened from the flyout to be edited; then "+ new annotation": the box is
     // emptied, and what is written is a second note on the same highlight, beside the first in the notes panel.
@@ -1713,7 +2062,7 @@ const checks = [
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
     const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
-    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha', `the panel themes come after the reader's own, which are as they were (${values})`);
+    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,greyscale', `the panel themes come after the reader's own, which are as they were, and the reading-comfort ones last (${values})`);
     const plainBefore = await look();
     const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, cut: t.overflow + ' ' + t.textOverflow + ' ' + t.position + ' ' + t.pointerEvents, behind: f.content, behindInk: f.color }; });
     const sideBefore = await side();
@@ -1786,6 +2135,49 @@ const checks = [
     // Wait for the reader to show the page as written back, so that its reload does not land in the next check.
     await until(p, () => { const d = document.querySelector('.body > iframe')?.contentDocument; return d?.querySelector('#orig') && !d.querySelector('blockquote'); }, null, 15000);
     await theme('plain');
+  }],
+
+  // Pages of the Gauntlet workbook: their look (Dots, Classic, the reader's theme) and light or dark set from the bar
+  // over them and kept; an exported page through its ◐ checkbox, one of the site through data-theme, given the
+  // workbook's styles when its own are not beside it. (Kept and opened with the server stopped: test/offline.mjs.)
+  ['gauntlet pages', async (t) => {
+    const p = await page(t);
+    const look = () => p.evaluate(() => {
+      const d = document.querySelector('.body iframe')?.contentDocument, bar = document.querySelector('.pageLook');
+      return d?.body && bar ? { skin: d.documentElement.dataset.skin, theme: d.documentElement.dataset.theme, box: d.getElementById('theme-switch')?.checked ?? null,
+        bg: getComputedStyle(d.body).backgroundColor, own: getComputedStyle(d.querySelector('.theme-switch-label, [data-action="theme"]')).display, pick: bar.querySelector('select').value,
+        dark: bar.querySelector('button').getAttribute('aria-pressed') } : null;
+    });
+    const pick = (v) => p.evaluate((v) => { const s = document.querySelector('.pageLook select'); s.value = v; s.dispatchEvent(new Event('change')); }, v);
+    await open(p, 'gauntlet/export.html');
+    await until(p, () => document.querySelector('.pageLook'));
+    let l = await look();
+    check(t, l?.skin === 'dots' && l.box === false && l.bg === 'rgb(1, 2, 3)' && l.own === 'none' && l.pick === 'dots', `an exported page: its bar, in its own skin, light as the reader is, its own ◐ hidden (${JSON.stringify(l)})`);
+    await p.evaluate(() => document.querySelector('.pageLook button').click());
+    l = await look();
+    check(t, l?.box === true && l.theme === 'light' && l.bg === 'rgb(4, 5, 6)' && l.dark === 'true', `◐ makes it dark, through its checkbox (${JSON.stringify(l)})`);
+    await pick('classic');
+    l = await look();
+    check(t, l?.skin === 'classic' && l.bg === 'rgb(9, 9, 9)', `Classic, still dark (${JSON.stringify(l)})`);
+    await p.reload();
+    await until(p, () => document.querySelector('.pageLook'));
+    l = await look();
+    check(t, l?.skin === 'classic' && l.box === true && l.pick === 'classic', `both kept over a reload (${JSON.stringify(l)})`);
+    await pick('reader');
+    const paper = await p.evaluate(() => { const s = document.createElement('span'); document.querySelector('.body').append(s); s.style.color = 'var(--paper)'; const c = getComputedStyle(s).color; s.remove(); return c; });
+    l = await look();
+    check(t, l?.bg === paper && l.pick === 'reader', `"Reader's theme" gives it the reader's paper (${l?.bg} / ${paper})`);
+    await open(p, 'gauntlet/site.html');
+    await until(p, () => document.querySelector('.pageLook') && document.querySelector('.body iframe')?.contentDocument?.querySelector('style[data-hub="gauntlet"]'));
+    await pick('dots');
+    l = await look();
+    check(t, l?.skin === 'dots' && l.theme === 'dark' && l.bg === 'rgb(29, 22, 51)' && l.own === 'none', `a page of the site without its assets: the workbook's styles, Dots, dark through data-theme, its dead buttons hidden (${JSON.stringify(l)})`);
+    await p.evaluate(() => document.querySelector('.pageLook button').click());
+    l = await look();
+    check(t, l?.theme === 'light' && l.bg === 'rgb(255, 255, 252)', `and light again (${JSON.stringify(l)})`);
+    await open(p, 'styled.html');
+    await until(p, () => document.querySelector('.body > iframe')?.contentDocument?.body);
+    check(t, !(await p.evaluate(() => !!document.querySelector('.pageLook'))), 'another web page has no such bar');
   }],
 
   ['a page on an iPhone', async (t) => {
@@ -2005,6 +2397,21 @@ const checks = [
     await p.click('#tree .file[data-path="styled.html"]', { button: 'right' });
     await until(p, () => !document.getElementById('itemMenu').hidden);
     check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Remove from this device')), 'kept, the menu offers to remove it');
+    // On the hub's own computer (this page is its, from 127.0.0.1) "Show on this device" asks the server to show the file
+    // in the file manager, where it really is.
+    const shows = await p.evaluate(() => { const b = [...document.querySelectorAll('#itemMenu button')].find((x) => x.textContent === 'Show on this device'); return b ? !b.disabled : null; });
+    check(t, shows === true, `on the hub's computer a file's menu offers "Show on this device" (${shows})`);
+    if (!win && shows) {
+      rmSync(revealed, { force: true });
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((x) => x.textContent === 'Show on this device').click());
+      let got = '';
+      for (let i = 0; i < 40 && !got; i++) { await p.waitForTimeout(100); got = existsSync(revealed) ? readFileSync(revealed, 'utf8') : ''; }
+      check(t, got === realpathSync(join(ws, 'styled.html')), `  and the server shows it where it is (${got})`);
+      await until(p, () => /Shown in /.test(document.getElementById('net')?.textContent || ''));
+      check(t, true, '  and the reader says so');
+      await p.click('#tree .file[data-path="styled.html"]', { button: 'right' });
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+    }
     await p.mouse.click(3, 3);   // a press elsewhere closes it (Escape does too; with a page in a frame open, Playwright's key press did not return)
     await until(p, () => document.getElementById('itemMenu').hidden);
     // A folder's card on a collection's page: put in a collection, from the menu.
@@ -2020,8 +2427,20 @@ const checks = [
     await p.click('.pane.active .tab.active', { button: 'right' });
     await until(p, () => !document.getElementById('itemMenu').hidden);
     check(t, await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Open')), 'a tab has the menu of what it shows');
+    check(t, await p.evaluate(() => ![...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Open in a new tab')), '  without "Open in a new tab": it has its tab');
     await p.mouse.click(3, 3);
     await until(p, () => document.getElementById('itemMenu').hidden);
+    // "Open in a new tab": a tab of its own in the middle, after what is open there, which stays; again, another tab.
+    const tabsOf = (q) => q.evaluate(() => [...document.querySelectorAll('.pane')].map((e) => [...e.querySelectorAll('.tab[title]')].map((b) => b.title)));
+    const was = (await tabsOf(p))[0];
+    for (const path of ['attack.md', 'fonts.pdf']) {
+      await p.click(`#tree .file[data-path="${path}"]`, { button: 'right' });
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open in a new tab').click());
+      await until(p, (x) => document.querySelector('.pane.active .tab.active')?.title === x, path);
+    }
+    const now = await tabsOf(p);
+    check(t, now.length === 1 && now[0].join() === [...was, 'attack.md', 'fonts.pdf'].join(), `"Open in a new tab", twice: each a tab of its own after what was open, in the middle, none on the right (${JSON.stringify(now)})`);
     // Several picked: keep them all on this device from the bar.
     await p.evaluate(() => document.getElementById('groupBtn').click());
     await until(p, () => document.querySelectorAll('#tree .file .pickBtn').length >= 2);
@@ -2039,6 +2458,11 @@ const checks = [
     await until(m, () => !document.getElementById('itemMenu').hidden);
     check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
     check(t, await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'); return getComputedStyle(e).userSelect === 'none' && getComputedStyle(e.querySelector('*') || e).userSelect === 'none'; }), '  and the press selects none of its text (no iOS selection or callout over it)');
+    const mWas = (await tabsOf(m))[0];
+    await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open its page in a new tab').click());
+    await until(m, (n) => document.querySelectorAll('.pane .tab[title]').length > n, mWas.length);
+    const mNow = await tabsOf(m);
+    check(t, mNow.length === 1 && mNow[0].length === mWas.length + 1 && mNow[0].slice(0, -1).join() === mWas.join(), `on a phone, "Open its page in a new tab" adds a tab after the open one (${JSON.stringify(mNow)})`);
     await api('/api/config', 'PUT', { collections: [] });
   }],
   ['keep a tag', async (t) => {
@@ -2534,6 +2958,45 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .md [data-notes]'));
     const edge = await p.evaluate(() => { const e = document.querySelector('.pane.active .md [data-notes]'), cs = getComputedStyle(e, '::after'); return Math.round(e.getBoundingClientRect().right - parseFloat(cs.right)); });
     check(t, edge <= await p.evaluate(() => innerWidth) - 2, `the count beside the paragraph ends inside the screen (${edge} px)`);
+  }],
+  // The console (Devbox, klyle-11/devbox; showConsole in app.js): a line of the Code section (or of its own, with the
+  // kinds not listed), its page a tab, an entry run on this device with what an earlier one defined, listed beside it,
+  // and nothing of the reader's storage in the runner's reach; the runner sent with eval and nothing else.
+  ['console', async (t) => {
+    const p = await page(t);
+    await p.goto(base + '/');
+    await until(p, () => document.querySelector('#tree summary'));
+    // (Opened until it stays open: the list may be drawn again as the reader starts, with the section closed.)
+    await until(p, () => {
+      const shown = (s) => [...document.querySelectorAll(s)].find((x) => x.offsetParent);
+      if (shown('#tree summary[data-path="devbox:console"]')) return true;
+      const code = shown('#tree summary[data-name="Code"]');
+      if (code && !code.parentElement.open) code.click();
+      return false;
+    }).then(() => check(t, true, 'the list has the console, in the Code section'), () => check(t, false, 'the list has the console, in the Code section'));
+    // Pressed until it opens: a press on a line the list then draws again (the reader is still starting) is lost.
+    await until(p, () => {
+      if (document.querySelector('.devboxHost .db-area')) return true;
+      const now = Date.now();
+      if (now - (window.__consolePressed || 0) > 1500) { window.__consolePressed = now; [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].find((x) => x.offsetParent)?.click(); }
+      return false;
+    }, null, 15000).catch(async (e) => {
+      // What the page shows instead (seen on CI 1 November 2026, two runs in four, not reproduced elsewhere): said, then failed.
+      const seen = await p.evaluate(async () => ({ tab: document.querySelector('.pane.active .tab.active')?.textContent, body: document.querySelector('.pane.active')?.innerText.slice(0, 300),
+        manifest: await fetch('/vendor/devbox/manifest.json').then((r) => r.status + ' ' + r.statusText, (x) => String(x)), sheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href) })).catch((x) => String(x));
+      throw new Error(e.message + ' — the page: ' + JSON.stringify(seen));
+    });
+    check(t, /Console/.test(await p.evaluate(() => document.querySelector('.pane.active .tab.active')?.textContent || '')), 'it opens in a tab of its own');
+    const enter = async (code) => { await p.fill('.devboxHost .db-area', code); await p.press('.devboxHost .db-area', 'Enter'); };
+    await enter('const sq = (v) => v * v');
+    await enter('[sq(7), typeof indexedDB, typeof caches, typeof fetch]');
+    await until(p, () => /49/.test([...document.querySelectorAll('.devboxHost .db-result')].pop()?.textContent || ''), null, 15000);
+    const got = await p.evaluate(() => [...document.querySelectorAll('.devboxHost .db-result')].pop().textContent);
+    check(t, got.includes("[49, 'undefined', 'undefined', 'undefined']"), `an entry runs with what the one before defined, and nothing of the reader's storage or the network is in reach (${got})`);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.devboxHost .db-var .db-name')].some((n) => n.textContent === 'sq')), 'what was defined is listed beside it');
+    const version = (await api('/vendor/devbox/manifest.json')).version;
+    const runner = await fetch(`${base}/vendor/devbox/${version}/runner.js`);
+    check(t, runner.headers.get('content-security-policy') === "default-src 'none'; script-src 'unsafe-eval'", 'its runner is sent with eval and nothing else: ' + runner.headers.get('content-security-policy'));
   }],
 ];
 

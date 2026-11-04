@@ -215,7 +215,7 @@ const resolve = (base, rel) => decodeURIComponent(new URL(rel, 'http://x/' + bas
 // was cleared or forgets when it is closed, the reader opened at another address, a new device) starts from what
 // the server has. So the look outlasts a browser that forgets it. `fresh` notes, before anything is written,
 // which of them this device has not chosen; what it has chosen is never overruled by the server.
-const fresh = { theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null,
+const fresh = { theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null, contrast: store.get('contrast') == null,
   panes: store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null };
 let lookReady = false, lookTimer = 0;   // nothing is sent while the reader is starting: nothing has been chosen yet
 function pushLook() {
@@ -224,7 +224,7 @@ function pushLook() {
   lookTimer = setTimeout(() => {
     if (!net.online || hub.url) return;
     const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeOne: oneTheme,
-      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft };
+      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast };
     api('/api/config', 'PUT', { look }).catch(() => {});
   }, 1200);
 }
@@ -232,10 +232,11 @@ function pushLook() {
 function adoptLook() {
   const look = hub.url ? null : config.look;
   if (look) {
-    if (fresh.theme && [...$('theme').options].some((o) => o.value === look.theme)) setTheme(look.theme);
+    if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
+    if (fresh.theme && (look.theme === HC_FROM || [...$('theme').options].some((o) => o.value === look.theme))) setTheme(look.theme);
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
     if (fresh.panes) {
-      for (const [id] of paneThemes) if (typeof look[id] === 'string' && [...$(id).options].some((o) => o.value === look[id])) { $(id).value = look[id]; store.set(id, look[id]); }
+      for (const [id] of paneThemes) if (look[id] === HC_FROM) { $(id).value = 'plain'; store.set(id, 'plain'); setContrast(true); } else if (typeof look[id] === 'string' && [...$(id).options].some((o) => o.value === look[id])) { $(id).value = look[id]; store.set(id, look[id]); }
       if (typeof look.themeOne === 'boolean') { oneTheme = look.themeOne; store.set('themeOne', oneTheme); }
       applyPaneThemes();
     }
@@ -311,7 +312,7 @@ const shownLabel = (item) => {
 };
 function dressBook(v) {
   if (!v?.dress || !v.body) return;
-  if (v.dress.dataset.page && !view.pages) { v.dress.textContent = ''; v.dress.ownerDocument.documentElement.style.removeProperty('color-scheme'); return; }
+  if (v.dress.dataset.page && !view.pages && v.gauntlet?.look !== 'reader') { v.dress.textContent = ''; v.dress.ownerDocument.documentElement.style.removeProperty('color-scheme'); return; }
   const probe = el('span'), c = {};
   v.body.append(probe);
   for (const name of ['paper', 'ink', 'accent']) { probe.style.color = `var(--${name})`; c[name] = getComputedStyle(probe).color; }
@@ -358,12 +359,179 @@ function frameHere(v, node) {
   v.bookHere = top;
   top.classList.add('hub-here');
 }
-const dressBooks = () => { views.forEach(dressBook); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+const dressBooks = () => { views.forEach((v) => { dressBook(v); dressGauntlet(v); }); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+
+// Gauntlet pages (3 November 2026): the modules of the Gauntlet workbook (klyle-11/gauntlet-html-reader), either as
+// its site writes them (`assets/app.css`, `assets/dots.css` and a script beside them) or as its "Export HTML" saves
+// one (a single file, its styles inside, no script). Either way the look is two things the page's own styles read: a
+// skin, `data-skin` on <html> ("dots" or "classic"), and light or dark: `data-theme` on <html> for a page of the
+// site, and a checkbox (#theme-switch, ticked by its ◐) for an exported one. The page's own buttons for them need its
+// script, which the hub never runs, and its ◐ was forgotten on every reload; so the reader sets both itself, from a
+// small bar over the page, kept on this device (`state.gauntletLook`, `state.gauntletDark`) and so applied the same
+// with the server out of reach, to the copy kept here. Light or dark follows the reader's own theme (the pane's
+// paper) until ◐ is pressed, as a PDF's pages do. A third look, "the reader's theme", gives it the reader's colours
+// and typeface as "pages in theme" does, for this kind of page alone. A page of the site uploaded on its own, without
+// its `assets/` folder, has none of its styles: it is given the workbook's, kept with the reader (`js/gauntlet.js`),
+// so the same three looks work on it, online or not. Only if even those cannot be had is the reader's theme all it has.
+const isGauntlet = (d) => d.documentElement.hasAttribute('data-skin') &&
+  !!(d.querySelector('input#theme-switch[type="checkbox"]') || d.querySelector('[data-action="skin"], [data-action="theme"]') || d.querySelector('main[data-module]'));
+const paneDark = (v) => {
+  const probe = el('span');
+  v.body.append(probe);
+  probe.style.color = 'var(--paper)';
+  const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+  probe.remove();
+  return r * 0.299 + g * 0.587 + b * 0.114 < 128;
+};
+// The Gauntlet page in pane `v` drawn in the look chosen. `v.gauntlet`: { d, skin (as the page came), styled (its own
+// styles loaded), bar, look, dark }.
+function dressGauntlet(v) {
+  const g = v?.gauntlet;
+  if (!g || !g.d.documentElement?.isConnected) return;
+  const root = g.d.documentElement, sw = g.d.getElementById('theme-switch');
+  g.look = !g.styled ? 'reader' : state.gauntletLook === 'reader' || state.gauntletLook === 'classic' || state.gauntletLook === 'dots' ? state.gauntletLook : g.skin;
+  g.dark = typeof state.gauntletDark === 'boolean' ? state.gauntletDark : paneDark(v);
+  root.dataset.skin = g.look === 'reader' ? g.skin : g.look;
+  if (sw) { sw.checked = g.dark; root.dataset.theme = 'light'; }   // an exported page: its styles read the box (and only with data-theme there)
+  else root.dataset.theme = g.dark ? 'dark' : 'light';
+  g.pick.value = g.look;
+  g.night.setAttribute('aria-pressed', g.dark);
+  g.night.disabled = g.look === 'reader';
+  dressBook(v);   // the reader's theme, on or off for this page
+}
+// The workbook's styles kept with the reader (js/gauntlet.js), for a page that came without its own; null if they
+// cannot be had (a copy of the reader from before they were kept, opened with the server out of reach).
+let gauntletCss = null;
+const gauntletStyles = () => (gauntletCss ||= import('./js/gauntlet.js').then((m) => m.GAUNTLET_CSS, () => { gauntletCss = null; return null; }));
+// The bar over a Gauntlet page, once it has loaded in `frame`.
+async function gauntletBar(v, frame, d) {
+  v.body.querySelector(':scope > .pageLook')?.remove();
+  v.gauntlet = null;
+  // Its own styles: what they set on <html>. Without them (a page of the site uploaded without its assets folder) it
+  // is given the workbook's, as kept with the reader, under anything of its own (they go first in its <head>).
+  let styled = !!getComputedStyle(d.documentElement).getPropertyValue('--bg').trim();
+  if (!styled) {
+    const css = await gauntletStyles();
+    if (v.frame !== frame || frame.contentDocument !== d) return;   // another page meanwhile
+    if (css) {
+      const own = d.createElement('style');
+      own.dataset.hub = 'gauntlet';
+      own.textContent = css;
+      d.head.prepend(own);
+      styled = !!getComputedStyle(d.documentElement).getPropertyValue('--bg').trim();
+    }
+  }
+  // The page's own ◐ and skin buttons are hidden: the bar's are the ones that are kept (a page of the site's need its
+  // script, so did nothing here; an exported page's ◐ works, but is forgotten on every reload).
+  const quiet = d.createElement('style');
+  quiet.textContent = '.theme-switch-label, [data-action="skin"], [data-action="theme"] { display: none !important; }';
+  d.head.append(quiet);
+  const bar = el('div', 'pageLook'), pick = el('select'), night = el('button', '', '◐ dark');
+  for (const [value, label] of [['dots', 'Dots'], ['classic', 'Classic'], ['reader', 'Reader’s theme']]) {
+    const o = el('option', '', label);
+    o.value = value;
+    o.disabled = !styled && value !== 'reader';
+    pick.append(o);
+  }
+  pick.title = styled ? 'How this Gauntlet page looks: its Dots or Classic skin, or the reader’s own theme. Kept on this device, for every Gauntlet page'
+    : 'This page came without its styles (assets/app.css and dots.css), and the copy the reader keeps of them could not be had here, so it is shown in the reader’s theme. Opened once with the hub in reach, Dots and Classic will be there';
+  pick.setAttribute('aria-label', 'Look of Gauntlet pages');
+  night.title = 'Light or dark. Until pressed, it follows the reader’s theme. Kept on this device, for every Gauntlet page';
+  night.setAttribute('aria-label', 'Dark');
+  pick.onchange = () => { state.gauntletLook = pick.value; save(); views.forEach(dressGauntlet); };
+  night.onclick = () => { state.gauntletDark = night.getAttribute('aria-pressed') !== 'true'; save(); views.forEach(dressGauntlet); };
+  bar.append(pick, night);
+  if (!styled) bar.append(el('span', 'pageLookWhy', 'no styles of its own'));
+  v.body.prepend(bar);
+  v.gauntlet = { d, skin: d.documentElement.dataset.skin === 'classic' ? 'classic' : 'dots', styled, bar, pick, night };
+  dressGauntlet(v);
+}
+
+// High contrast (1 November 2026): a switch in the settings that works over any theme, as "soft edges" does, rather
+// than a theme of its own. It keeps the theme's hues and pushes them apart: the paper half-way to white (a light
+// theme) or black (a dark one), and each colour drawn on it darkened or lightened, a step at a time, until it meets
+// a bar against every opaque ground it is drawn on (paper, shade, field, reply): text 18:1, quoted text and titles
+// 12:1, secondary text, links, code and the states 7:1, a field's edge 4.5:1, rules and the yellow dot 3:1, and a
+// pressed button's text 7:1 on it. Then what does not hang on colour: links underlined, the focus ring doubled, field
+// edges in ink (index.html, `[data-contrast="high"]`). It is worked out from what the theme gives, on the element that
+// carries it (the reader, and a pane with a theme of its own), and written there as inline values; so it follows a
+// theme added later with no more work. A paper that is animated (Sun Sound) is left to move; the colours on it are
+// measured against it as it is when the switch is turned on. The "High contrast" theme of 29 October 2026 is now
+// Plain with this switch on (`HC_FROM`).
+const HC_TOKENS = { ink: 18, quote: 12, 'title-ink': 12, muted: 7, accent: 7, press: 7, 'c-kw': 7, 'c-str': 7, 'c-com': 7, 'c-num': 7, 'c-fn': 7, 'c-type': 7,
+  ok: 7, wait: 7, bad: 7, accent2: 4.5, 'field-edge': 4.5, rule: 3, warn: 3 };
+const HC_GROUNDS = ['paper', 'shade', 'field', 'reply'];
+const HC_SET = ['paper', ...Object.keys(HC_TOKENS), 'press-ink'];
+const HC_FROM = 'contrast';   // the theme this switch replaced: whoever had it gets Plain and the switch
+let contrast = store.get('contrast') === true;
+const hcLum = ([r, g, b]) => { const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+const hcRatio = (a, b) => { const x = hcLum(a), y = hcLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const hcMix = (a, b, t) => a.map((x, i) => i < 3 ? x + (b[i] - x) * t : 1);
+const hcCss = ([r, g, b]) => '#' + [r, g, b].map((x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, '0')).join('');
+// A colour as the browser computes it: rgb(), rgba() or color(srgb …) (what color-mix() gives), to [r, g, b, alpha].
+function hcRgb(s) {
+  const n = (s.match(/-?[\d.]+(e-?\d+)?/g) || []).map(Number);
+  if (/^color\(srgb/.test(s)) return [n[0] * 255, n[1] * 255, n[2] * 255, n.length > 3 ? n[3] : 1];
+  return n.length >= 3 ? [n[0], n[1], n[2], n.length > 3 ? n[3] : 1] : null;
+}
+// From a theme's colours (name to [r, g, b, alpha]), the high-contrast ones (name to #rrggbb). Pure: the browser check
+// runs it on every theme.
+function hcTokens(c, { animated = false } = {}) {
+  const out = {}, got = {}, paper = c.paper, light = hcLum(paper) > 0.18, ext = light ? [0, 0, 0, 1] : [255, 255, 255, 1], far = light ? [255, 255, 255, 1] : [0, 0, 0, 1];
+  const ground = { ...c };
+  if (!animated && paper[3] === 1) { ground.paper = hcMix(paper, far, 0.5); out.paper = hcCss(ground.paper); }
+  const grounds = HC_GROUNDS.map((k) => ground[k]).filter((g) => g && g[3] === 1);
+  const meets = (x, bar, on = grounds) => on.every((g) => hcRatio(x, g) >= bar);
+  for (const [k, bar] of Object.entries(HC_TOKENS)) {
+    if (!c[k] || c[k][3] < 1) continue;   // a see-through colour (Sun Sound's rule) is left as the theme has it
+    let x = c[k];
+    for (let t = 0.1; !meets(x, bar) && t <= 1.0001; t += 0.1) x = hcMix(c[k], ext, t);
+    got[k] = x;
+    out[k] = hcCss(x);
+  }
+  // A pressed button: its ground is --press (pushed above), its text --press-ink, at 7:1 on it.
+  if (c['press-ink'] && got.press) {
+    const press = got.press, away = hcLum(press) > 0.18 ? [0, 0, 0, 1] : [255, 255, 255, 1];
+    let x = c['press-ink'];
+    for (let t = 0.1; hcRatio(x, press) < 7 && t <= 1.0001; t += 0.1) x = hcMix(c['press-ink'], away, t);
+    out['press-ink'] = hcCss(x);
+  }
+  return out;
+}
+// Read what the theme gives on `e` (with what this wrote there taken off first), and write the high-contrast values on it.
+function hcDress(e) {
+  for (const k of HC_SET) e.style.removeProperty('--' + k);
+  if (!contrast) return;
+  const probe = el('span');
+  (e === document.documentElement ? document.body : e).append(probe);
+  const c = {};
+  for (const k of new Set([...HC_GROUNDS, ...HC_SET])) { probe.style.color = ''; probe.style.color = `var(--${k})`; const v = hcRgb(getComputedStyle(probe).color); if (v) c[k] = v; }
+  probe.remove();
+  if (!c.paper) return;
+  const out = hcTokens(c, { animated: getComputedStyle(e).animationName !== 'none' });
+  for (const [k, v] of Object.entries(out)) e.style.setProperty('--' + k, v);
+}
+// The reader, then each pane with a theme of its own (a pane without one takes the reader's, already done).
+function applyContrast() {
+  document.documentElement.dataset.contrast = contrast ? 'high' : 'normal';
+  $('contrastToggle').setAttribute('aria-pressed', contrast);
+  hcDress(document.documentElement);
+  for (const id of ['side', 'work', 'right']) { const e = $(id); if (e) hcDress(e); }
+}
+function setContrast(on, keep = true) {
+  contrast = on;
+  if (keep) { store.set('contrast', on); pushLook(); }
+  applyContrast();
+  dressBooks();
+}
+$('contrastToggle').onclick = () => setContrast(!contrast);
 
 function setTheme(t, keep = true) {
+  if (t === HC_FROM) { t = 'plain'; keep = true; if (!contrast) setContrast(true); }   // the old High contrast theme: Plain with the switch on
   document.documentElement.dataset.theme = t;
   $('theme').value = t;
   if (keep) { store.set('theme', t); pushLook(); }
+  applyContrast();
   dressBooks();
 }
 $('theme').onchange = () => setTheme($('theme').value);
@@ -381,13 +549,14 @@ function applyPaneThemes() {
     sel.disabled = oneTheme;
     if (t) $(target).dataset.theme = t; else delete $(target).dataset.theme;
   }
+  applyContrast();
   dressBooks();
   pushLook();
 }
 for (const [id, , name] of paneThemes) {
   const sel = $(id);
   sel.append(new Option(name + ': same', ''), ...[...$('theme').options].map((o) => new Option(name + ': ' + o.text, o.value)));
-  sel.value = store.get(id) || '';
+  sel.value = store.get(id) === HC_FROM ? (store.set(id, 'plain'), setContrast(true), 'plain') : store.get(id) || '';   // the old High contrast theme, as for the reader's
   if (sel.selectedIndex < 0) sel.value = '';
   sel.onchange = () => { store.set(id, sel.value); applyPaneThemes(); };
 }
@@ -523,6 +692,24 @@ function paintBare() {
   if (on) paintBareWhere();
 }
 $('bare').onclick = () => setBare(!bareOn());
+// The skip buttons, first in the order Tab goes in: to what the pane in use shows (a document's text, a book's or a page's
+// frame, a viewer), or to the note box. A part that cannot take focus is given it for the moment (tabindex -1).
+$('skipText').onclick = () => {
+  const v = views[state.active], to = v?.scroller || v?.frame || v?.body;
+  if (!to) return;
+  if (!to.matches('iframe, [tabindex]')) to.tabIndex = -1;
+  to.focus({ preventScroll: true });
+};
+$('skipNote').onclick = () => input.focus();
+// With nothing focused and nothing pressed yet, Tab starts at them: the browser's own starting point can be left in the file
+// list by its first drawing (it was 52 presses from there to the note box). After a press, Tab goes on from it, as usual.
+let pressedYet = false;
+document.addEventListener('pointerdown', () => { pressedYet = true; }, { once: true, capture: true });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || e.shiftKey || pressedYet || document.activeElement !== document.body) return;
+  e.preventDefault();
+  $('skipText').focus();
+});
 matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').addEventListener('change', () => paintBare());
 const bareEdge = el('button');
 bareEdge.id = 'bareEdge';
@@ -1342,6 +1529,8 @@ let roomSaid = '';   // why the last copy could not be kept, for want of room: s
 let outbox = [], pendingFiles = [], kept = new Set(), flushing = false;
 const keyOf = (path) => config.root + '|' + path;
 const isPending = (path) => pendingFiles.some((f) => f.path === path);
+// The file itself is on this device: a kept copy, or added here and waiting to be sent (both open without the server).
+const onDevice = (path) => kept.has(path) || isPending(path);
 const canKeep = (path) => !docOf(path)?.made;   // documents, and (one at a time, or by their own "keep all") music, pictures and video
 function saveLocal() {
   store.set('notes:' + config.root, notes);
@@ -1649,6 +1838,13 @@ const showSpace = () => showKept('size');
 async function showKept(order = 'folder') {
   const items = new Map();   // root + '|' + book or path -> { id, root, url, from, here, label, unit, folder, keys, size, book }
   let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder', checking = false, checked = false;
+  // What a removal leaves as it was: each folder or tag left open or closed by the user (`opened`), the order the lines had
+  // once measured (`rank`: largest first then, not again after each removal, so nothing moves under the pointer), the
+  // place scrolled to, and the keyboard's place (`after`: the next copy's remove button in that folder, else its line).
+  // The folder last removed from is marked (`lately`), so it is easy to find again.
+  const opened = new Map(), rank = new Map();
+  let after = null, lately = '';
+  const ranked = (keys) => { if (!measuring) for (const k of keys) if (!rank.has(k)) rank.set(k, rank.size); return (a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity); };
   // Each copy of this workspace's read back whole, a piece at a time (so a large one is never held whole): one the
   // browser cannot read is marked with its reason. Another workspace's are not opened from here, so not checked.
   const checkCopies = async () => {
@@ -1672,6 +1868,11 @@ async function showKept(order = 'folder') {
     e.preventDefault();
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = ask; b.classList.add('sure'); return; }
     b.disabled = true;
+    // Where the keyboard goes once it is gone: the copy after it in its folder (or the one before), else the folder's line,
+    // else (the folder gone) the next folder's. Largest first, the copies are in no folder: the one after it in the list.
+    const det = b.closest('details.keptFolder'), box = det || b.closest('.card'), rows = box ? [...box.querySelectorAll(':scope > .dev')] : [];
+    lately = det?.dataset.key || '';
+    after = { key: lately, at: rows.indexOf(b.closest('.dev')), next: det?.nextElementSibling?.dataset?.key || '' };
     await act();
   }; };
   // As dropCopy does, for every key of what is removed at once; the lists are drawn again once.
@@ -1750,7 +1951,8 @@ async function showKept(order = 'folder') {
     const groups = new Map();
     for (const it of items.values()) { if (!groups.has(it.from)) groups.set(it.from, []); groups.get(it.from).push(it); }
     const sum = (list) => list.reduce((n, it) => n + it.size, 0);
-    for (const [from, list] of [...groups].sort((x, y) => (y[1][0].here ? 1 : 0) - (x[1][0].here ? 1 : 0) || sum(y[1]) - sum(x[1]))) {
+    const fromSorted = [...groups].sort((x, y) => (y[1][0].here ? 1 : 0) - (x[1][0].here ? 1 : 0) || sum(y[1]) - sum(x[1])), fromOrder = ranked(fromSorted.map(([f]) => 'from|' + f));
+    for (const [from, list] of fromSorted.sort((x, y) => fromOrder('from|' + x[0], 'from|' + y[0]))) {
       const h = el('h5', '', `${from} · ${size(sum(list))} `), all = el('button', 'link', 'remove all');
       all.title = 'Remove every copy kept from here. They stay on the server.';
       twice(all, 'remove all from this device?', () => drop(list));
@@ -1769,18 +1971,37 @@ async function showKept(order = 'folder') {
         if (!tags.length) put('', it);
         for (const t of tags) put('#' + t, it);
       }
-      for (const [name, inside] of [...sets].sort((x, y) => (byTag ? (x[0] ? 0 : 1) - (y[0] ? 0 : 1) : 0) || sum(y[1]) - sum(x[1]))) {
-        const det = el('details', 'keptFolder'), s = el('summary'), out = el('button', '', byTag ? 'remove these' : 'remove folder');
+      const keyOf = (name) => `${from}|${byTag ? 'tag' : 'folder'}|${name}`;
+      const setSorted = [...sets].sort((x, y) => (byTag ? (x[0] ? 0 : 1) - (y[0] ? 0 : 1) : 0) || sum(y[1]) - sum(x[1])), setOrder = ranked(setSorted.map(([n]) => keyOf(n)));
+      for (const [name, inside] of setSorted.sort((x, y) => setOrder(keyOf(x[0]), keyOf(y[0])))) {
+        const key = keyOf(name);
+        const det = el('details', 'keptFolder' + (key === lately ? ' lately' : '')), s = el('summary'), out = el('button', '', byTag ? 'remove these' : 'remove folder');
+        det.dataset.key = key;
         out.title = byTag ? 'Remove the copies of everything under this tag from the device. They stay on the server.' : 'Remove the copies of everything in this folder from the device. It stays on the server.';
         twice(out, 'remove all of it?', () => drop(inside));
         s.append(el('span', '', name || (byTag ? 'No tag' : 'At the top')), el('small', '', ` ${inside.length} · ${size(sum(inside))} `), out);
         det.append(s, ...inside.sort((x, y) => y.size - x.size).map((it) => row(it, byTag)));
-        det.open = sets.size <= 3;
+        if (!opened.has(key)) opened.set(key, sets.size <= 3);   // as first drawn: fewer folders after a removal opens no others
+        det.open = opened.get(key);
+        det.ontoggle = () => opened.set(key, det.open);
         card.append(det);
       }
     }
   };
-  const redraw = () => showGate('On this device', fill, true);
+  const redraw = () => {
+    const y = gate.hidden ? null : gate.scrollTop, there = after;
+    after = null;
+    showGate('On this device', fill, true);
+    if (y == null) return;
+    // showGate focuses its first button, scrolling to the top: back to where it was, and after a removal the keyboard too.
+    if (there) {
+      const find = (k) => (k ? [...gate.querySelectorAll('details.keptFolder')].find((d) => d.dataset.key === k) : null);
+      const det = find(there.key), box = there.key ? det : gate.querySelector('.card'), rows = box ? [...box.querySelectorAll(':scope > .dev')] : [];
+      const to = rows.length && there.at >= 0 ? rows[Math.min(there.at, rows.length - 1)].querySelector('button') : (det || find(there.next))?.querySelector('summary');
+      to?.focus({ preventScroll: true });
+    }
+    gate.scrollTop = y;
+  };
   redraw();
   if (navigator.storage?.estimate) used = await navigator.storage.estimate().catch(() => null);
   if (navigator.storage?.persisted && durable == null) durable = await navigator.storage.persisted().catch(() => null);
@@ -2048,6 +2269,9 @@ function paintSaved() {
 }
 function renderNet() {
   paintSaved();
+  // The phone's top bar says it in words too, for a screen reader and on pointing at it: a colour alone says nothing to some.
+  const dot = document.querySelector('#mobileBar .dot');
+  if (dot) { dot.setAttribute('role', 'img'); dot.title = net.online ? 'Connected to the server' : 'Not connected: working from this device'; dot.setAttribute('aria-label', dot.title); }
   const box = $('net');
   if (!box) return;
   box.textContent = '';
@@ -2145,15 +2369,16 @@ function renderNet() {
     box.append(full);
   }
   if (local.full) box.append(el('div', 'say', 'This browser\'s storage for the reader is full. Notes waiting to be sent, and the layout, may not survive closing it: connect to the server so they can be sent, or remove some kept copies.'));
+  else if (local.unsaved) box.append(el('div', 'say', `Something the reader keeps on this device could not be saved, though not for want of room: ${local.unsaved.message || explain(local.unsaved)}${local.unsaved.name ? ' (' + local.unsaved.name + ')' : ''}. Notes waiting to be sent may not survive closing it: connect to the server so they can be sent.`));
   // With the settings folded away, anything that needs attention still shows, in one line. Being out of reach of the
   // server is not among them: the reader is used without it as much as with it, and a line saying so hung over the
   // page (with search to get around) in the way. The dot in the top bar says it (yellow), and the settings say more.
-  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : '');
+  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : local.unsaved ? 'Something could not be saved on this device' : '');
   $('netBrief').hidden = !brief;
   $('netBrief').textContent = brief;
   $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
   if ($('seekGear')) $('seekGear').title = 'Settings: text, connection, this device, hubs' + (brief ? ' (' + brief + ')' : '');
-  renderPrivacy();
+  if (!$('settings').hidden) renderPrivacy();   // in the settings: drawn when they are opened (setSettingsOpen), not at each change while shut
 }
 
 // The text of a document: one added here and not yet sent, else from the
@@ -2304,6 +2529,16 @@ function noteRefusal(err, path) {
   setTimeout(() => { net.said = ''; renderNet(); }, 12000);
   return false;
 }
+// The service worker's store did not take a file: it does not say why (sw.js hands the file over all the same). It is
+// said to be for want of room only when the browser reports little left (under 1% of what it allows, or 5 MB);
+// otherwise as a failure of its own, so a phone with room to spare is never told it is full.
+async function notKept(what) {
+  let e = null;
+  try { e = await navigator.storage?.estimate?.(); } catch {}
+  const quota = e?.quota || 0, room = quota ? quota - (e.usage || 0) : null;
+  if (room != null && room < Math.max(5 << 20, quota / 100)) return new DOMException(what, 'QuotaExceededError');
+  return new DOMException(what + (room != null ? `, though the browser reports ${mb(room)} free for the reader: keep it again` : ': keep it again'), 'UnknownError');
+}
 // What draws a PDF (PDF.js and the document engine, as the engine's manifest lists its files, all but its OCR), kept by
 // the service worker so that a PDF kept here opens with the server off. The service worker keeps each of these the
 // first time it is fetched; they are fetched here, through it, when a PDF is kept, so it no longer depends on a PDF
@@ -2333,7 +2568,7 @@ const keepViewer = () => (viewerKept ||= (async () => {
     if (!r.ok) return Object.assign(new Error(`what draws a PDF could not be had from the server (${p}: ${r.status})`), { status: r.status });
     await r.arrayBuffer();
     // The worker keeps a file before handing it over, and hands it over all the same when the browser refuses to keep it.
-    if (!(await cache.match(p))) return new DOMException(`what draws a PDF could not be kept on this device (${p})`, 'QuotaExceededError');
+    if (!(await cache.match(p))) return await notKept(`what draws a PDF could not be kept on this device (${p})`);
   }
   return true;
 })().then((ok) => { if (ok !== true) viewerKept = null; return ok; }, (e) => { viewerKept = null; return e; }));
@@ -2393,7 +2628,7 @@ async function keepParts(path, text) {
 }
 // The address of a kept file's copy, for a page shown from its own: '' if this device has none.
 async function keptUrl(path) {
-  if (!kept.has(path)) return '';
+  if (!onDevice(path)) return '';
   const u = await mediaSrc(path);
   return u.startsWith('blob:') ? u : '';
 }
@@ -2626,15 +2861,17 @@ async function unreadable(key) {
 // ("WebKitBlobResource error 1"; WebKit bugs 235687 and 292142) while reading its bytes works. Null when there is no
 // copy, or it cannot be read (then said, with the browser's reason, on the line over the file list).
 const WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Firefox/.test(navigator.userAgent);
+// A file added on this device and not yet sent is read the same way, from where it waits (the "files" store).
 async function keptBlob(path) {
   let copy;
-  try { copy = await idb.get('docs', keyOf(path)); } catch (e) { return copyUnread(path, e); }
+  try { copy = await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)); } catch (e) { return copyUnread(path, e); }
   if (!copy?.blob) return null;
   if (!WEBKIT) return copy.blob;
   try { return new Blob([await copy.blob.arrayBuffer()], { type: copy.blob.type }); } catch (e) { return copyUnread(path, e); }
 }
 function copyUnread(path, e) {
-  net.said = `The copy of “${path.split('/').pop()}” on this device cannot be read (${e?.name || 'Error'}: ${e?.message || e}). Remove it under “On this device”, and keep it again with the server in reach.`;
+  if (isPending(path)) net.said = `“${path.split('/').pop()}”, added on this device and not yet sent, cannot be read from this device's storage (${e?.name || 'Error'}: ${e?.message || e}). Discard it (its ↑ mark) and add it again.`;
+  else net.said = `The copy of “${path.split('/').pop()}” on this device cannot be read (${e?.name || 'Error'}: ${e?.message || e}). Remove it under “On this device”, and keep it again with the server in reach.`;
   renderNet();
   setTimeout(() => { net.said = ''; renderNet(); }, 20000);
   return null;
@@ -2642,7 +2879,7 @@ function copyUnread(path, e) {
 // Where a picture or video is read from: the copy on this device if there is one, else the server.
 const blobUrls = new Map();
 async function mediaSrc(path) {
-  if (!kept.has(path)) return srcOf(path);
+  if (!onDevice(path)) return srcOf(path);
   if (!blobUrls.has(path)) {
     const blob = await keptBlob(path);
     if (!blob) return srcOf(path);
@@ -2734,13 +2971,17 @@ async function flush() {
   try {
     while (outbox.length) {
       const op = outbox[0];
-      let r = null;
+      let r = null, f = null;
       if (op.kind === 'add') r = await call('/api/notes', json('POST', op.at ? { ...op.note, at: op.at } : op.note));
       else if (op.kind === 'set') r = await call('/api/notes/' + op.id, json('PUT', op.at ? { ...op.fields, at: op.at } : op.fields));
       else if (op.kind === 'del') r = await call('/api/notes/' + op.id, json('DELETE'));
       else if (op.kind === 'file') {
-        const f = await idb.get('files', keyOf(op.path));
-        if (f) r = await call('/api/upload?path=' + encodeURIComponent(op.path), { method: 'POST', body: f.blob });
+        f = await idb.get('files', keyOf(op.path));
+        // WebKit: a Blob from IndexedDB handed to fetch may fail as one shown from there does (see keptBlob), and the
+        // failure would look like the hub being out of reach, for ever: its bytes are read first and sent from memory.
+        let body = f?.blob;
+        if (body && WEBKIT) { try { body = new Blob([await body.arrayBuffer()], { type: body.type }); } catch (e) { stuck = `“${op.path.split('/').pop()}”, added on this device, cannot be read from its storage (${e?.name || 'Error'}: ${e?.message || e}). It is kept waiting; discard it (its ↑ mark) and add it again.`; break; } }
+        if (f) r = await sendFile(op, body);
         else { refused.push({ what: opLabel(op), why: 'its contents were not kept on this device, so it could not be sent', ts: Date.now() }); store.set('refused:' + config.root, refused); }
       }
       if (r && !r.ok) {
@@ -2752,12 +2993,14 @@ async function flush() {
         if (!moot) { refused.push({ what: opLabel(op), why, ts: Date.now() }); store.set('refused:' + config.root, refused); }
       }
       if (op.kind === 'file' && (!r || r.ok)) {
+        const said = r ? await r.clone().json().catch(() => null) : null, at = said?.path || op.path;
+        // On the hub now. It stays on this device as a kept copy, so what was added here still opens without the server.
+        if (r && f?.blob) await keepSent(at, f.blob);
         await idb.del('files', keyOf(op.path));
         pendingFiles = pendingFiles.filter((x) => x.path !== op.path);
         sentFile = true;
         // Kept by the hub under a shorter name (its own was too long for the hub's system): a tab showing it follows.
-        const said = r ? await r.clone().json().catch(() => null) : null;
-        if (said?.path && said.path !== op.path) for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === op.path ? said.path : t)); if (pane.active === op.path) pane.active = said.path; }
+        if (at !== op.path) for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === op.path ? at : t)); if (pane.active === op.path) pane.active = at; }
       }
       outbox.shift();
       saveLocal();
@@ -2765,7 +3008,104 @@ async function flush() {
   } catch { /* still out of reach: everything left stays in the outbox */ }
   flushing = false;
   renderNet();
-  if (sentFile && net.online) loadDocs();
+  if (sentFile && net.online) {
+    await loadDocs();
+    for (const path of keepAfterList) { keepAfterList.delete(path); if (net.online && allDocs.some((d) => d.path === path)) await keepCopy(path, true); }
+    renderTree();
+    renderNet();
+  }
+}
+// A file added on this device, sent. The hub never writes over a file it has (`skipped`: POST /api/upload in
+// server-cpp/API.md), and while this device was away another may have put a different file under the same name in
+// the inbox: that answer was taken as sent, and the file added here was then let go from this device, lost. Now a
+// skip counts as sent only when the hub's file is this one (sent before, its answer lost on the way back): the same
+// size, then the same bytes. Otherwise the file is given the next free name ("photo 2.jpg") and sent again, and the
+// notes made on it, and pictures in notes that show it, follow it there (renamePending). Throws when out of reach.
+async function sendFile(op, blob) {
+  for (let tries = 0; tries < 50; tries++) {
+    const r = await call('/api/upload?path=' + encodeURIComponent(op.path), { method: 'POST', body: blob });
+    if (!r.ok) return r;
+    if (!(await r.clone().json().catch(() => null))?.skipped) return r;
+    const folder = op.path.split('/').slice(0, -1).join('/');
+    const there = await call('/api/files?path=' + encodeURIComponent(folder)).then((x) => (x.ok ? x.json() : [])).catch((e) => { if (e?.offline) throw e; return []; });
+    const theirs = Array.isArray(there) ? there.find((x) => x.path === op.path) : null;
+    if (theirs && theirs.size === blob.size && (await sameBytes(op.path, blob))) return r;
+    const taken = new Set([...(Array.isArray(there) ? there.map((x) => x.path) : []), ...allDocs.map((d) => d.path), ...pendingFiles.map((x) => x.path)]);
+    const name = op.path.split('/').pop();
+    let to = op.path;
+    for (let n = 2; taken.has(to); n++) to = (folder ? folder + '/' : '') + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
+    if (!(await renamePending(op.path, to))) return new Response(JSON.stringify({ error: `“${name}” is on the hub already with other contents, and could not be given another name on this device` }), { status: 507, headers: { 'Content-Type': 'application/json' } });
+    net.said = `“${name}” was already on the hub with other contents: the one added here is sent as “${to.split('/').pop()}”.`;
+    setTimeout(() => { net.said = ''; renderNet(); }, 15000);
+  }
+  return new Response('{"error":"no free name was found for it"}', { status: 409, headers: { 'Content-Type': 'application/json' } });
+}
+// Whether the hub's file at `path` holds exactly these bytes: read from the hub a piece at a time and compared with
+// the same piece of the file here, so neither is held whole.
+async function sameBytes(path, blob) {
+  const r = await call(rawUrl(path));
+  if (!r.ok || !r.body) return false;
+  const reader = r.body.getReader();
+  let at = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return at === blob.size;
+      if (at + value.length > blob.size) return false;
+      const mine = new Uint8Array(await blob.slice(at, at + value.length).arrayBuffer());
+      for (let i = 0; i < value.length; i++) if (mine[i] !== value[i]) return false;
+      at += value.length;
+    }
+  } finally { reader.cancel().catch(() => {}); }
+}
+// A file waiting to be sent, given another name before it is sent: moved in this device's storage (written under the
+// new name and read back before the old is removed), and everything here that names it follows: the outbox (its own
+// entry, notes on it, pictures in notes), the notes, the file list and the tabs. False if it could not be moved.
+const mdRef = (p) => encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29');   // as a picture in a note names it (notePictures)
+async function renamePending(from, to) {
+  const rec = await idb.get('files', keyOf(from));
+  if (!rec?.blob) return false;
+  if (!(await idb.put('files', { ...rec, key: keyOf(to), path: to }))) return false;
+  if (!(await idb.readable('files', keyOf(to), { size: rec.blob.size }))) { await idb.del('files', keyOf(to)); return false; }
+  await idb.del('files', keyOf(from));
+  const refFrom = '](' + mdRef(from) + ')', refTo = '](' + mdRef(to) + ')';
+  const retext = (t) => (typeof t === 'string' ? t.split(refFrom).join(refTo) : t);
+  const renote = (n) => { if (!n) return; if (n.doc === from) n.doc = to; n.text = retext(n.text); };
+  for (const op of outbox) {
+    if (op.kind === 'file' && op.path === from) op.path = to;
+    if (op.kind === 'add') renote(op.note);
+    if (op.kind === 'set' && op.fields) { if (op.fields.doc === from) op.fields.doc = to; if ('text' in op.fields) op.fields.text = retext(op.fields.text); }
+  }
+  for (const n of notes) renote(n);
+  for (const x of pendingFiles) if (x.path === from) x.path = to;
+  // The hub's own file under the old name (listed from serverDocs) stays as it is; the one added here is listed anew.
+  allDocs = allDocs.filter((d) => d.path !== from || serverDocs.includes(d));
+  allDocs.push({ path: to, group: to.split('/').slice(0, -1).join('/'), title: to.split('/').pop(), side: false, front: false });
+  for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === from ? to : t)); if (pane.active === from) pane.active = to; }
+  if (blobUrls.has(from)) { blobUrls.set(to, blobUrls.get(from)); blobUrls.delete(from); }
+  saveLocal();
+  applyLocks();
+  renderTree();
+  renderNotes();
+  return true;
+}
+// A file sent from here, kept on this device as a copy of the hub's (as its keep mark would), so it opens without the
+// server as it did while it waited. The file itself is kept, as a picture, a PDF or a song is kept; a document the
+// hub reads out (its text, /api/doc) is fetched as keepCopy fetches it, once the list of documents has it. Counted as
+// kept only once it reads back whole; if it is not, it is simply on the hub, as anything not kept is.
+const keepAfterList = new Set();
+async function keepSent(path, blob) {
+  if (!canKeep(path) || kept.has(path)) return;
+  if (!isBinary(path)) { keepAfterList.add(path); return; }
+  const key = keyOf(path);
+  try {
+    // WebKit: a Blob from IndexedDB, stored again, may not read back (see keptBlob): its bytes are written instead.
+    const body = WEBKIT ? new Blob([await blob.arrayBuffer()], { type: blob.type }) : blob;
+    if (!(await idb.put('docs', { key, root: config.root, path, blob: body, ts: Date.now() }))) return void noteRefusal(idb.refused, path);
+    if (!(await idb.readable('docs', key, { size: blob.size }))) return void (await idb.del('docs', key));
+    if (isPdf(path) && (await keepViewer()) !== true) return void (await idb.del('docs', key));
+  } catch (e) { if (!e?.offline) noteRefusal(e, path); await idb.del('docs', key); return; }
+  kept.add(path);
 }
 // While something is stuck, try again every half minute.
 setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
@@ -2785,7 +3125,17 @@ async function addFiles(fileList) {
     if (file.size > limit) { left.push(`“${name}” is over ${mb(limit)}: put it in a folder and use "Upload a folder", which sends large files straight from the disk`); continue; }
     let path = 'inbox/' + name;
     for (let n = 2; docs.some((d) => d.path === path); n++) path = 'inbox/' + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
-    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) { left.push(`no room on this device for “${name}”`); continue; }
+    // Kept only once it reads back from this device's storage whole (idb.readable): a file the browser refused, or lost
+    // part of, is said so, and for want of room with what the browser reports (noteRefusal), never as added.
+    const room = await roomLeft();
+    if (room != null && file.size > room) { noteRefusal(new DOMException('no room', 'QuotaExceededError'), path); left.push(`no room on this device for “${name}” (${mb(file.size)}; the browser reports ${mb(Math.max(0, room))} left)`); continue; }
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+      const err = idb.refused;
+      left.push(noteRefusal(err, path) ? `no room on this device for “${name}”` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}`);
+      continue;
+    }
+    if (!(await idb.readable('files', keyOf(path), { size: file.size }))) { await idb.del('files', keyOf(path)); left.push(`“${name}” did not read back whole from this device's storage: add it again`); continue; }
+    askDurable();
     pendingFiles.push({ path });
     added.push(path);
     outbox.push({ kind: 'file', path });
@@ -2856,6 +3206,7 @@ const locks = () => config.locks || {};
 const gateOf = (path) => Object.keys(locks()).filter((f) => path.startsWith(f + '/') && !unlocked.has(f)).sort((a, b) => a.length - b.length)[0] || null;
 const frontOf = (folder) => folder + '/FRONTPAGE.md';
 const INBOX = 'inbox';   // the folder added files go to
+const CONSOLE = 'devbox:console';   // the console's page (no file: see showConsole), listed first in the Code section
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
 // A folder's front page is its gallery and music page too: the tile it opens on.
@@ -2982,6 +3333,8 @@ function applyLocks() {
   for (const d of docMap.values()) if (d.gallery && d.path.endsWith('/')) d.title = lineName(d.path.slice(0, -1));
   // The inbox (where "add files" puts things) always has its page, with or without anything in it yet: everything in it, the latest first (see inboxBody).
   if (!gateOf(frontOf(INBOX))) docMap.set(INBOX + '/', { path: INBOX + '/', title: 'Inbox', gallery: 'inbox', side: false, front: false });
+  // The console likewise: a page that is no file, always there (see showConsole).
+  docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
   // Each collection's page (see collectionBody).
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
   fileTagIdx = tagIdx = null;   // the tags files give themselves are the list's (see fileTagged), so before the tags' pages
@@ -3631,15 +3984,16 @@ function renderTree() {
     for (const part of d.path.split('/').slice(0, -1)) { node = node.dirs[part] ??= { dirs: {}, files: [] }; if (/\.epub$/i.test(part)) break; }
     node.files.push(d);
   }
-  // The first line is the workspace's front page, under the workspace's name. At its end: make a group, add files, upload a folder.
+  // The first line is the workspace's front page, under the workspace's name. Under it, a row of the list's own buttons:
+  // make a tag, add files, upload a folder (at the line's end they lay under the ⋯ that comes over a line pointed at).
   const front = docs.find((d) => d.front), frontRow = front ? fileRow(front, config.title || 'Front page', counts) : null, head = front && matchesFind(front) ? frontRow : el('div', 'file bare');
   head.classList.add('head');
   // Its keep mark is not on the line, where the room goes to the name: it is on the home button over the list, between the title and the house.
   const st = frontRow?.querySelector('.st');
   $('hubHome').querySelector('.st')?.remove();
   if (st) $('hubHome').querySelector('svg').before(st);
-  if (tools && !seekOn()) head.append(tools);   // with search to get around, they are in the search (see applySeek)
   treeEl.append(head);
+  if (tools && !seekOn()) { const row = el('div', 'treeToolsRow'); row.append(tools); treeEl.append(row); }   // with search to get around, they are in the search (see applySeek)
   const draw = (node, parent, prefix) => {
     // A folder's own front page comes first, under that name.
     const fp = prefix ? node.files.find((f) => isFront(f.path)) : null;
@@ -3752,6 +4106,7 @@ function renderTree() {
     det.append(sum);
     section(' cat').append(det);
   }
+  if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
   drawCollections(section, draw, root, counts);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
   if (!uploadsShown() && !finding) {
@@ -3802,14 +4157,17 @@ function renderTree() {
   const added = Object.entries(root.dirs).filter(([name]) => !(starterLine && starter.has(name)) && !pins.includes(name) && !(inboxed && name === INBOX)).sort(([a], [b]) => (b === 'inbox') - (a === 'inbox') || (newest[b] || 0) - (newest[a] || 0));
   for (const [cat, label] of CATS) {
     const mine = added.filter(([name]) => catOf(name) === cat);
-    if (!mine.length) continue;
+    if (!mine.length && (cat !== 'code' || finding)) continue;   // Code is there with no codebase in it: the console is in it
     const det = el('details'), sum = el('summary', '', label), kids = el('div', 'kids');
     sum.dataset.name = label;
     sum.prepend(kindIcon(cat));
-    sum.append(el('small', '', ' \u00b7 ' + mine.length));
+    if (mine.length) sum.append(el('small', '', ' \u00b7 ' + mine.length));
     holdOpen(det, ':cat:' + cat);
     det.append(sum, kids);
-    fillOnOpen(det, () => { for (const [name, sub] of mine) { const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [name]: sub }, files: [] }, s, ''); } });
+    fillOnOpen(det, () => {
+      if (cat === 'code' && !finding) kids.append(consoleLine());
+      for (const [name, sub] of mine) { const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [name]: sub }, files: [] }, s, ''); }
+    });
     section(' cat').append(det);
   }
   if (loose.length) draw({ dirs: {}, files: loose }, section('', starter.size && starterLine ? 'Other files' : ''), '');
@@ -3908,6 +4266,23 @@ function trimTree() {
 // folder's page: its front page, or else its gallery or music page.
 // Whether `p` is what a one-line folder opens, or anything inside the folder: such a line is the only sign in the list of all that is in it.
 const inLine = (sum, p) => !!p && (p === sum.dataset.path || p.startsWith(sum.dataset.folder + '/'));
+// The console's line (see showConsole): first in the Code section, or after the inbox when the kinds are not listed.
+function consoleLine() {
+  const det = el('details', 'leaf'), sum = el('summary', '', 'Console');
+  sum.prepend(kindIcon('code'));
+  sum.append(el('small', '', ' \u00b7 JS, TS'));
+  sum.title = 'Small programs, run on this device as in a browser’s console';
+  sum.dataset.folder = CONSOLE;
+  sum.dataset.path = CONSOLE;
+  sum.setAttribute('role', 'button');
+  if (state.panes.some((p) => p.tabs.includes(CONSOLE))) sum.classList.add('open');
+  if (activeDoc() === CONSOLE) sum.classList.add('active');
+  sum.onclick = (e) => { e.preventDefault(); openDoc(CONSOLE, { side: e.metaKey || e.ctrlKey || e.altKey }); };
+  sum.ondblclick = () => openDoc(CONSOLE, { keep: true });
+  sum.append(plusBtn(() => CONSOLE));
+  det.append(sum);
+  return det;
+}
 function leafRow(folder, path, media, label, says) {
   const det = el('details', 'leaf'), sum = el('summary', '', label || folder.split('/').pop()), sign = kindIcon(kindOf(folder));
   sum.prepend(sign);
@@ -4021,7 +4396,7 @@ async function learnBookFronts() {
     learned = true;
     store.set('bookFronts:' + config.root, known);
   }
-  if (learned) { renderTree(); views.forEach((v, i) => renderTabs(i)); chrome(); }
+  if (learned) { renderTree(); views.forEach((v, i) => renderTabs(i)); chrome({ notes: false }); }   // names and starts of books: not the notes
 }
 const bookStarts = () => store.get('bookStarts:' + config.root) || {};   // book -> the page found to be its contents ('' for none)
 function bookStart(pages) {
@@ -4491,6 +4866,12 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   if (!docOf(path)) return;
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
+  // Asked for the other side while it is open on this one (the tab bar's "open on right" / "to other side", or the
+  // arrow on a line for what is being read): it is moved across, not only gone to where it already is.
+  if (side && !back) {
+    const at = state.panes[pane]?.tabs.findIndex((t) => t === path || (isBookPage(path) && inBook(bookOf(path), t))) ?? -1;
+    if (at >= 0) return moveAcross(pane, at, path, hash);
+  }
   // A document is open in one tab at most. What is open already is gone to, however it is asked for (a press, the +
   // for a tab of its own, "side"), and never opened again in place of another tab: in whichever pane has it (on a
   // computer; a phone shows one pane). A book is one document: a page of a book that has a tab is turned to in that tab.
@@ -4535,6 +4916,40 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   if (rebuilt && hash) goTo(pane, hash);
   if (keep && phone.matches) views[pane].tabsEl.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });   // the tab just added, where it can be seen
   chrome();
+}
+
+// A tab taken from its pane to the other one (made, on the right, if there is only one), after the tabs there. The
+// last tab of a pane joins the other side and its pane closes (30 October 2026; it swapped the two sides before); the
+// only tab of the only pane leaves the front page (or what was opened before it) on the left. Where it was being read
+// goes with it (placesOf, by its path).
+async function moveAcross(from, at, path, hash) {
+  const src = state.panes[from], old = src.tabs[at];
+  remember(from);
+  leave(from);
+  if (src.tabs.length === 1 && state.panes.length > 1) {
+    const to = state.panes[1 - from];
+    to.tabs.push(path);
+    to.active = path;
+    state.panes.splice(from, 1);
+    trail.splice(from, 1);
+    state.active = 0;
+    scrollMem.clear();
+    await buildPanes();
+    if (hash) goTo(0, hash);
+    chrome();
+    return;
+  }
+  src.tabs.splice(at, 1);
+  if (!src.tabs.length) {
+    const fill = [config.front, ...(state.recent || [])].find((x) => x && x !== path && x !== old && docOf(x) && !isBookPage(x) && !state.panes.some((q) => q.tabs.includes(x)));
+    if (!fill) { src.tabs.splice(at, 0, old); return; }
+    src.tabs.push(fill);
+  }
+  scrollMem.delete(from + ':' + old);
+  if (src.active === old) src.active = src.tabs[Math.min(at, src.tabs.length - 1)];
+  const split = state.panes.length > 1;
+  await openDoc(path, { pane: from, side: true, keep: true, hash });
+  if (split) { renderTabs(from); await showDoc(from); chrome(); }   // made on the right, both were drawn anew (buildPanes)
 }
 
 async function closeTab(pane, path) {
@@ -4706,10 +5121,9 @@ function renderTabs(pane) {
     }
     // What is being read can be kept on this device from its tab (a file, not a folder's page or one that is locked or still waiting to be sent).
     if (path === p.active && d && !d.gallery && !gateOf(path) && !isPending(path) && canKeep(path)) tab.append(tabKeepBtn(path));
-    const x = el('button', '', '×');
-    x.title = 'Close';
-    x.onclick = (e) => { e.stopPropagation(); closeTab(pane, path); };
-    tab.append(x);
+    // No × on the tab (the ⋯ that comes over a tab pointed at lay over it): "Close this tab" is the first line of the
+    // tab's menu (the ⋯, the context menu, a long press; showItemMenu), and a middle click closes it too.
+    tab.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(pane, path); } };
     tab.onclick = async () => {
       if (p.active === path) return;
       remember(pane);
@@ -4722,8 +5136,8 @@ function renderTabs(pane) {
     bar.append(tab);
   }
   if (p.active) {
-    const split = el('button', '', state.panes.length > 1 ? 'to other side' : 'open on right');
-    split.title = 'Open this document in the other pane';
+    const split = el('button', 'split', state.panes.length > 1 ? 'to other side' : 'open on right');
+    split.title = state.panes.length > 1 ? 'Move this document to the other pane' : 'Move this document to a pane on the right';
     split.onclick = () => openDoc(p.active, { pane, side: true });
     bar.append(split);
   }
@@ -4874,11 +5288,12 @@ async function drawDoc(pane, hash, keepScroll) {
   const v = views[pane], path = state.panes[pane].active;
   const y = v.scroller ? v.scroller.scrollTop : 0;
   for (const u of v.urls || []) URL.revokeObjectURL(u);   // the pictures of a book's page drawn from the engine
-  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null });
+  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null });
   sweepBooks();
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
   if (gateOf(path)) { showLock(pane, gateOf(path)); return; }
 
+  if (path === CONSOLE) { showConsole(pane); return; }
   if (docOf(path)?.gallery) { showGallery(pane, path); return; }
   if (isAudio(path)) { showPlayer(pane, path); return; }
   if (docOf(path)?.links) { showLinks(pane, path, hash); return; }
@@ -4969,6 +5384,7 @@ async function drawDoc(pane, hash, keepScroll) {
           v.dress.dataset.page = '1';
           d.head.append(v.dress);
           dressBook(v);
+          if (isGauntlet(d)) gauntletBar(v, frame, d); else { v.gauntlet = null; v.body.querySelector(':scope > .pageLook')?.remove(); }
         } else {
           v.dress = d.createElement('style');
           d.head.append(v.dress);
@@ -5487,7 +5903,7 @@ function skipButtons(media) {
   on.onclick = () => skip(media(), 10);
   return [back, on];
 }
-const playable = (path) => net.online || kept.has(path);
+const playable = (path) => net.online || onDevice(path);
 
 async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
@@ -5499,7 +5915,7 @@ async function playTrack(path, start = true) {
   music.url = null;
   fadeAsked = null;
   let src = '';
-  if (kept.has(path)) { const blob = await keptBlob(path); if (blob) src = music.url = URL.createObjectURL(blob); }
+  if (onDevice(path)) { const blob = await keptBlob(path); if (blob) src = music.url = URL.createObjectURL(blob); }
   if (!src) src = await srcOf(path);
   music.path = path;
   player.src = src;
@@ -6266,7 +6682,7 @@ const marginalia = () => (mgLib ||= Promise.all(['index', 'selection', 'themes',
   return Object.assign({}, ...parts);
 }).catch((e) => { mgLib = null; throw e; }));
 // A PDF's file, for the engine, which reads it in place: the copy kept on this device, or the whole file from the server.
-const pdfBlob = async (path) => (kept.has(path) ? await keptBlob(path) : null) || call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
+const pdfBlob = async (path) => (onDevice(path) ? await keptBlob(path) : null) || call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
 // The file's SHA-256 is what the engine knows it by. Working it out reads the whole file, so it is remembered.
 const mgPrints = () => store.get('mgPrints:' + config.root) || {};
 // A book (an .epub) is opened in the engine while one of its pages is open. From this hub the engine reads it from the
@@ -6609,7 +7025,7 @@ async function pdfFrom(lib, path, copy, got = { bytes: 0 }) {
       return out;
     };
   } else {
-    const blob = kept.has(path) ? (await idb.get('docs', keyOf(path)))?.blob : await call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
+    const blob = onDevice(path) ? (await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)))?.blob : await call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
     if (!blob) throw new Error('no copy of it was found');
     size = blob.size;
     piece = (begin, end) => blob.slice(begin, end).arrayBuffer().then((b) => new Uint8Array(b));
@@ -6884,7 +7300,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     try {
       // From this server, a PDF that is not kept here is read in pieces as pages are drawn (engine.open({ url })), and its
       // SHA-256 comes from the server; otherwise the engine reads the copy on this device (or another hub's file, whole).
-      const lib = await marginalia(), fromHere = !kept.has(path) && net.online && !hub.url;
+      const lib = await marginalia(), fromHere = !onDevice(path) && net.online && !hub.url;
       const print = fromHere ? await serverPrint(path) : null;
       let summary;
       if (print) {
@@ -7064,8 +7480,7 @@ function showPdf(pane, path) {
   v.body.replaceChildren(box);
   // This server's own address can be given to a frame or to PDF.js. Otherwise (no server in reach, or another hub's
   // file) the reader draws the pages itself, from the copy kept on this device, or from the other hub while it answers.
-  // A kept PDF the hub is still waiting for (moved without its contents: docText) is drawn from the copy here.
-  const here = net.online && !hub.url && !(docOf(path)?.unavailable && kept.has(path)), copy = !here && (kept.has(path) || (!!hub.url && net.online));
+  const here = net.online && !hub.url && !isPending(path), copy = !here && (onDevice(path) || (!!hub.url && net.online));
   if (here || copy) {
     const own = copy || (state.pdfOwn ?? true), mine = el('button', '', 'reader');
     mine.title = 'Draw the pages in the reader itself, where their words can be highlighted and written about. Off: the browser\'s own PDF viewer, in which nothing can be highlighted.';
@@ -7187,7 +7602,7 @@ async function keepCards(path) {
     if (!r.ok) return Object.assign(new Error(`its gallery could not be had from the server (${r.status})`), { status: r.status });
     await r.text();
   } catch { return unreachable({}); }
-  return (await cardsKept(path)) ? true : new DOMException('its gallery could not be kept on this device', 'QuotaExceededError');
+  return (await cardsKept(path)) ? true : await notKept('its gallery could not be kept on this device');
 }
 const cardsKept = async (path) => { try { return !!(await (await caches.open(SHELL_CACHE)).match(cardsPath(path))); } catch { return false; } };
 const dropCards = async (path) => { try { await (await caches.open(SHELL_CACHE)).delete(cardsPath(path)); } catch { /* nothing kept */ } };
@@ -7701,6 +8116,57 @@ function folderBody(article, pane, folder, first) {
   } else appendBrowse(article, pane, folder, u ? u.kind : first);
   addCover(article, folder);
 }
+// ---- the console (Devbox: klyle-11/devbox) ------------------------------------------------------------------------
+// (31 October 2026; REVIEW.md 106.) A page of its own, first in the Code section, that is no file: small programs typed
+// and run on this device as in a browser's console, JavaScript and TypeScript to begin with, each language a session
+// that keeps what its entries define, values drawn as trees, the session's variables beside it. Nothing of a codebase
+// is run: its files import from each other and are for reading and annotating; a function is copied in to try it.
+// Devbox is installed as the engine is (hub/package.json) and served from /vendor/devbox/<version>/ (its manifest names
+// the version; sw.js keeps its files, so it opens with the hub out of reach); its runner is sent with eval and nothing
+// else. One console for the reader, made the first time its page is shown and kept while the reader is open: its
+// sessions live in it, so the page drawn again (a tab come back to, the list redrawn) finds them as they were.
+let devbox = null;   // the promise of { host, box }
+function loadDevbox() {
+  devbox ||= (async () => {
+    const r = await fetch('/vendor/devbox/manifest.json');
+    if (!r.ok) throw new Error(r.status === 404 ? 'Devbox is not installed: run npm install in hub/ on the computer running the hub, then start the hub again' : `the server answered ${r.status}`);
+    const base = `/vendor/devbox/${(await r.json()).version}/`;
+    await new Promise((ok, fail) => {
+      const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: base + 'devbox.css' });
+      link.onload = ok;
+      link.onerror = () => fail(new Error('its style sheet could not be had'));
+      document.head.append(link);
+    });
+    const { mountConsole } = await import(base + 'console.js');
+    const host = el('div', 'devboxHost');
+    const box = mountConsole(host, {
+      store: { get: (k) => store.get(k), set: (k, v) => store.set(k, v) },   // each language's history, on this device
+      highlight: (code, lang) => {
+        const name = lang === 'ts' ? 'typescript' : 'javascript';
+        if (!window.hljs?.getLanguage(name)) return null;
+        const c = el('code', 'hljs');
+        c.innerHTML = hljs.highlight(code, { language: name, ignoreIllegals: true }).value;   // as colourCode does: highlight.js's own escaping
+        return c;
+      },
+    });
+    return { host, box };
+  })();
+  devbox.catch(() => { devbox = null; });   // asked again next time
+  return devbox;
+}
+async function showConsole(pane) {
+  const v = views[pane];
+  v.body.replaceChildren(el('p', 'empty', 'Opening the console…'));
+  try {
+    const { host } = await loadDevbox();
+    if (state.panes[pane]?.active !== CONSOLE) return;   // gone elsewhere meanwhile
+    v.body.replaceChildren(host);
+    if (!matchMedia('(pointer: coarse)').matches) host.querySelector('.db-area')?.focus({ preventScroll: true });
+  } catch (e) {
+    v.body.replaceChildren(problemBox(e, 'The console could not be opened'));
+  }
+}
+
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
@@ -7948,15 +8414,14 @@ function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); }
 function itemActions(it) {
   const out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
   const target = (p) => encPath(p);
+  // "in a new tab": a tab of its own in the middle pane, after the ones there, what is open left open (as after the tab
+  // bar's +); each such press another tab. Not offered for what has a tab already, which openDoc would only go to.
+  const tabbed = (has) => state.panes.some((x) => x.tabs.some(has));
+  const newTab = (label, path, has = (t) => t === path) => { if (!tabbed(has)) put(label, () => openDoc(path, { pane: phone.matches ? state.active : 0, keep: true })); };   // a phone shows one pane: that one
   if (it.kind === 'file' || it.kind === 'book') {
     const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
-    put('Open beside', () => openDoc(open, { side: true }));
-    if (net.online && (docOf(open)?.unavailable || docOf(it.path)?.unavailable)) {
-      put('Stop recovering this file', async () => {
-        await api('/api/content?path=' + encodeURIComponent(it.path), 'DELETE');
-        await loadDocs(); recoverContent();
-      }, true);
-    }
+    newTab('Open in a new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);   // a book is one tab, whatever its page
+    if (!phone.matches) put('Open beside', () => openDoc(open, { side: true }));   // a phone shows one pane: there it would only open it
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
       if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
@@ -7968,11 +8433,12 @@ function itemActions(it) {
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
+    out.push(showHereAct(it));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
     else put('Put away on this device', () => putAside([it.path]));
   } else if (it.kind === 'folder') {
     const page = pageOf(it.path);
-    if (page) put('Open its page', () => openDoc(page));
+    if (page) { put('Open its page', () => openDoc(page)); newTab('Open its page in a new tab', page); }
     const h = folderHere(it.path);
     if (h.items.length) {
       if (h.all) put('Remove the copies from this device', () => dropFolder(it.path), true);
@@ -7980,12 +8446,14 @@ function itemActions(it) {
     }
     put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
+    out.push(showHereAct(it));
     if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
     else put('Put away on this device', () => putAside([it.path + '/']));
   } else if (it.kind === 'collection') {
     const c = collById(it.id);
     if (!c) return out;
     put('Open', () => openDoc(collPath(it.id)));
+    newTab('Open in a new tab', collPath(it.id));
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
     put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
@@ -7994,7 +8462,8 @@ function itemActions(it) {
   } else if (it.kind === 'tag') {
     const g = groups.find((x) => x.tag === it.tag);
     put('Open its page', () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); });
-    put('Open its page beside', () => openDoc(tagPath(it.tag), { side: true }));
+    newTab('Open its page in a new tab', tagPath(it.tag));
+    if (!phone.matches) put('Open its page beside', () => openDoc(tagPath(it.tag), { side: true }));
     const keep = tagKeepAct(it.tag);
     if (keep) out.push(keep);
     put('Find what carries it', () => findTagged(it.tag));
@@ -8009,10 +8478,88 @@ function itemActions(it) {
   }
   return out;
 }
+// "Show on this device" (3 November 2026): from an item in the hub to the real file on the device in hand. A page cannot
+// open a file manager, so what it does depends on where the reader is:
+// - on the hub's own computer (the session says `here`), the server shows it there: Finder or File Explorer with it
+//   selected, or its folder opened on Linux (POST /api/reveal; API.md, "Show on this device"). A file, a book's .epub, a
+//   folder. Needs the server running: greyed out, saying so, when it is out of reach.
+// - anywhere else (the phone), only what is saved on this device: the copy kept in this browser's storage is handed to
+//   the share sheet ("Save to Files" on an iPhone, or open it in another app), or where there is none (a computer's
+//   browser), saved as a download. Works with the server off. Greyed out, with the reason, for what is not kept here
+//   (the user's ask: "greyed out if the file isn't saved to the device"), a folder, or a book (kept as its pages, not
+//   as the .epub file).
+// The line: [label, what it does, asks again, why it cannot be done (greyed out) or ''].
+function showHereAct(it) {
+  const label = 'Show on this device', off = (why) => [label, null, false, why];
+  const path = it.path;
+  if (path === CONSOLE) return off('The console is a page of the hub, not a file.');
+  if (!hub.url && session?.here) {
+    if (isPending(path)) return off('It is still waiting to be sent to the hub, so it is not on this computer’s disk yet.');
+    if (!net.online) return off('The hub’s server is not running: start it, and this shows it in the file manager.');
+    return [label, () => revealHere(path)];
+  }
+  if (it.kind === 'folder') return off('A folder can be shown only on the hub’s own computer. Here, show a file in it that is kept on this device.');
+  if (it.kind === 'book') return off('A book is kept here as its pages, not as its .epub file. On the hub’s own computer this shows the file.');
+  if (!kept.has(path)) return off('Not saved on this device. Keep it on this device first (in this menu, with the server in reach).');
+  return [label + '…', () => handOver(path)];
+}
+async function revealHere(path) {
+  let r, why = '';
+  try { r = await call('/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path }) }); }
+  catch { return sayHere(`“${givenName(path)}” was not shown: the hub’s server is not reachable.`); }
+  if (r.ok) { const a = await r.json().catch(() => ({})); return sayHere(`Shown in ${a.how || 'the file manager'}: ${a.where || path}`); }
+  try { why = (await r.json()).error || ''; } catch { /* no reason given */ }
+  sayHere(`“${givenName(path)}” was not shown: ${why || 'the server said ' + r.status}.`);
+}
+// The copy kept on this device, as a file to hand to the share sheet or save. Read from this browser's storage only.
+async function keptFile(path) {
+  let rec;
+  try { rec = await idb.get('docs', keyOf(path)); } catch (e) { copyUnread(path, e); return null; }
+  if (!rec) return null;
+  const type = rec.blob?.type || (/\.html?$/i.test(path) ? 'text/html' : /\.md$/i.test(path) ? 'text/markdown' : 'text/plain');
+  const blob = rec.blob ? await keptBlob(path) : typeof rec.text === 'string' ? new Blob([rec.text], { type }) : null;
+  return blob && new File([blob], givenName(path), { type });
+}
+async function handOver(path) {
+  const file = await keptFile(path);
+  if (!file) return sayHere(`“${givenName(path)}” is not in this device’s storage any more: keep it again with the server in reach.`);
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) {
+      if (e?.name === 'AbortError') return;   // the sheet closed: nothing to say
+      // Reading the copy took the press's moment away (a large file): a press of its own starts the sheet.
+      if (e?.name === 'NotAllowedError') return showGate(givenName(path), (card) => {
+        const go = el('button', 'main', 'Share or save…');
+        go.onclick = async () => { closeGate(); try { await navigator.share({ files: [file] }); } catch (e2) { if (e2?.name !== 'AbortError') sayHere(`The share sheet could not be opened (${e2?.name || 'Error'}: ${e2?.message || e2}).`); } };
+        card.append(el('p', 'sub', 'The copy on this device is ready. Choose “Save to Files” to put it in the Files app, or an app to open it in.'), go);
+      }, true);
+      return sayHere(`The share sheet could not be opened (${e?.name || 'Error'}: ${e?.message || e}).`);
+    }
+  }
+  // No share sheet for files here (most computers' browsers): saved as a download, from the copy on this device.
+  const a = el('a'), url = URL.createObjectURL(file);
+  a.href = url;
+  a.download = file.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  sayHere(`“${file.name}” was handed to the browser to save, where it keeps downloads.`);
+}
+// A line on the status box over the file list, for a while; on a phone, where that box is in a drawer out of sight, a
+// card over the page.
+function sayHere(text) {
+  if (phone.matches) return showGate('Show on this device', (card) => card.append(el('p', 'say', text)), true);
+  net.said = text;
+  renderNet();
+  setTimeout(() => { if (net.said === text) { net.said = ''; renderNet(); } }, 10000);
+}
 // Show the menu for an item, at a point on the screen (kept inside the window). A line under a tag has, last, the way
 // out from under it.
 function showItemMenu(it, x, y) {
   const acts = itemActions(it), tag = it.el?.dataset.tag, target = it.el?.dataset.target;
+  const tabPane = it.el?.matches('.tab[title]') ? views.findIndex((v) => v.tabsEl.contains(it.el)) : -1;
+  if (tabPane >= 0) acts.unshift(['Close this tab', () => closeTab(tabPane, it.el.title)]);   // a tab's own ×, which the ⋯ covered
   if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
 }
@@ -8020,10 +8567,12 @@ function showItemMenu(it, x, y) {
 function showMenu(acts, x, y) {
   if (!acts.length) return;
   menuAt = { x, y };
-  itemMenu.replaceChildren(...acts.map(([label, go, ask]) => {
+  itemMenu.replaceChildren(...acts.map(([label, go, ask, why]) => {
     const b = el('button', '', label);
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
+    // A line that cannot be done here is greyed out with its reason under it, rather than left out or failing silently.
+    if (!go) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); b.classList.add('off'); if (why) b.append(el('span', 'why', why)); return b; }
     b.onclick = () => { if (ask && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = label + ' — sure?'; return; } closeItemMenu(); go(); };
     return b;
   }));
@@ -8031,7 +8580,7 @@ function showMenu(acts, x, y) {
   const w = itemMenu.offsetWidth, h = itemMenu.offsetHeight;
   itemMenu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
   itemMenu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
-  itemMenu.querySelector('button')?.focus();
+  itemMenu.querySelector('button:not(:disabled)')?.focus();
 }
 // The context menu on a computer; the ⋯ that follows the pointer; a long press on a touch screen.
 document.addEventListener('contextmenu', (e) => {
@@ -8041,23 +8590,38 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   showItemMenu(it, e.clientX, e.clientY);
 });
+// On a line of a list or a tab the ⋯ takes a place of its own at the line's end, after its keep mark, arrow and the
+// rest (1 November 2026: lying over the line's end, it covered them): the line keeps that room empty until it is
+// pointed at (a spacer, DOT_ROWS below), so nothing moves when it comes. Over a card, a table's row or a note it
+// still comes over the corner, where they have nothing to press.
+const DOT_ROWS = '.tab[title], #tree .file[data-path], .sect.group .file[data-target], .accList .accFile[data-path], .accList details.acc > summary[data-folder], .accList details.acc > summary[data-coll]';
+document.head.append(el('style', '', `@media (pointer: fine) { :is(${DOT_ROWS})::after { content: ''; flex: none; width: 24px; height: 1px; } :is(${DOT_ROWS}):has(> #itemDots:not([hidden]))::after { display: none; } }`));
+function hideDots() { dotsFor = null; itemDots.hidden = true; if (itemDots.parentNode !== document.body) document.body.append(itemDots); }
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType !== 'mouse') return;
-  // Over one of the item's own buttons or links (keep, download, +), the ⋯ steps aside so that the press reaches them.
-  if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target)) { dotsFor = null; itemDots.hidden = true; } return; }
+  // Over one of the item's own buttons or links (keep, download, +): where the ⋯ has its own place on the line it stays
+  // beside them; where it would lie over them, it steps aside so that the press reaches them.
+  if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target) && !(itemDots.parentNode === dotsFor && dotsFor.contains(e.target))) hideDots(); return; }
   const it = itemOf(e.target);
   // Off every item (or the item redrawn away), the ⋯ goes: left where it was, it would lie over whatever is there now.
-  if (!it) { if (e.target !== itemDots && dotsFor) { dotsFor = null; itemDots.hidden = true; } return; }
+  if (!it) { if (e.target !== itemDots && dotsFor) hideDots(); return; }
   if (it.el === dotsFor) return;
   dotsFor = it.el;
-  const r = it.el.getBoundingClientRect();
   itemDots.hidden = false;
+  if (it.el.matches(DOT_ROWS)) {
+    itemDots.classList.add('inRow');
+    it.el.append(itemDots);
+    return;
+  }
+  itemDots.classList.remove('inRow');
+  if (itemDots.parentNode !== document.body) document.body.append(itemDots);
+  const r = it.el.getBoundingClientRect();
   itemDots.style.left = Math.max(0, r.right - 26) + 'px';
   itemDots.style.top = (r.top + Math.min(r.height, 28) / 2 - 11) + 'px';
 });
 document.addEventListener('pointerout', (e) => {
   if (!dotsFor || e.relatedTarget === itemDots || dotsFor.contains(e.relatedTarget) || (e.relatedTarget && itemDots.contains(e.relatedTarget))) return;
-  if (e.target === dotsFor || dotsFor.contains(e.target)) { dotsFor = null; itemDots.hidden = true; }
+  if (e.target === dotsFor || dotsFor.contains(e.target)) hideDots();
 });
 itemDots.onclick = (e) => { e.stopPropagation(); const it = dotsFor && itemOf(dotsFor); if (it) { const r = itemDots.getBoundingClientRect(); showItemMenu(it, r.left, r.bottom + 4); } };
 // On a touch screen the long press is the menu's, not the browser's: the items of the lists (not a note, whose text is
@@ -8140,6 +8704,7 @@ function versionsStrip(set, pane) {
     const open = el('button', 'qlink', 'open'), beside = el('button', 'qlink', 'beside'), keep = el('button', 'qlink', 'keep this one'), apart = el('button', 'qlink', 'not the same');
     open.onclick = () => openDoc(to, { pane });
     beside.onclick = () => openDoc(to, { side: true });
+    beside.hidden = phone.matches;   // a phone shows one pane
     keep.title = 'Put the other versions away on this device; they stay on the hub, and “put away…” in the settings brings them back';
     keep.onclick = () => putAside(members.filter((x) => x !== d).map((x) => x.book || x.path));
     apart.title = 'Not a version of the others: taken out of this set, for every device';
@@ -8930,7 +9495,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dial.hi
 
 // Everything outside the panes that depends on which document has focus.
 let focused = null;   // the pane and document chrome() last drew for
-function chrome() {
+// `notes: false`: what changed is not the notes' (the books' starts learned after the start): the notes panel is left as
+// it is unless the document in focus is another.
+function chrome({ notes: withNotes = true } = {}) {
   views.forEach((v, i) => v.root.classList.toggle('active', i === state.active));
   lightboxSync();
   paintCoverBtn();
@@ -8948,8 +9515,8 @@ function chrome() {
   // What the note box is on (words selected, a highlight, a moment, the note answered) and the flyout over it are let
   // go when the reader moves to another document or pane, not when this is only drawn again: the books looked
   // through quietly after the start (learnBookFronts), a lock changed elsewhere, a tab of the other pane closed.
-  const now = state.active + '\n' + activeDoc();
-  if (now !== focused) {
+  const now = state.active + '\n' + activeDoc(), moved = now !== focused;
+  if (moved) {
     focused = now;
     if (pageFind && (pageFind.pane !== state.active || pageFind.key !== findKeyOf(activeDoc()))) endFind();   // the find bar is the page's, or the book's
     pendingQuote = '';
@@ -8961,7 +9528,7 @@ function chrome() {
   }
   renderOutline();
   renderContext();
-  renderNotes(false);
+  if (withNotes || moved) renderNotes(false);
   setTabTitle();
   const here = docOf(activeDoc());
   $('mTitle').textContent = here ? (here.front ? config.title : here.title) : config.title;
@@ -8979,13 +9546,17 @@ function takeSelection(raw, pane, node, offset = 0) {
   const text = raw.replace(/\s+/g, ' ').trim();
   if (text.length < 3) return;
   if (pane !== state.active) { state.active = pane; chrome(); }
+  // The notes are drawn again only when what they show changes: their "attach selection" buttons come with the first
+  // words selected, and a highlight that was on is let go. Not at every step of a drag, where selectionchange comes
+  // again and again (it was the whole panel, notes' markdown and all, 30 times over one paragraph).
+  const notesChange = !pendingQuote || !!activeHl;
   pendingQuote = text;
   pendingAt = node && views[pane].surface ? { article: views[pane].surface, node, offset } : null;
   activeHl = null;
   // The heading the selection sits under (not merely the one scrolled to).
   pendingHead = node ? views[pane].heads.filter((h) => h.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).pop() || null : null;
   renderContext();
-  renderNotes(false);
+  if (notesChange) renderNotes(false);
 }
 document.addEventListener('selectionchange', () => {
   const sel = window.getSelection();
@@ -9167,10 +9738,26 @@ function replyToNote(id) {
   markActive();
   input.focus();
 }
-async function loadNotes() {
+// `quiet`: fetched because something may have changed (a change on disk, which this reader's own writes come back as; the
+// minute's poll; a note just saved, already drawn by noteOp): drawn again only if the notes are not what is shown. What
+// is compared leaves out the server's stamps (when each part was changed) and the order of a note's keys, which the
+// server writes in its own order: a note just sent comes back so, and is the same note.
+const notesShown = (list) => JSON.stringify(list.map((n) => Object.keys(n).filter((k) => k !== 'stamps').sort().map((k) => [k, n[k]])));
+// What the notes panel shows of them: the notes of the document it is for, and those of its other versions it offers to
+// carry here (carryLines). A change elsewhere leaves the panel as it is; the counts in the list and the front page's
+// latest are drawn again.
+const panelShown = () => { const d = notesDoc(), offers = d ? carryOffers(d).map((o) => o.path) : []; return JSON.stringify(offers) + notesShown(notes.filter((n) => n.doc === d || offers.includes(n.doc))); };
+async function loadNotes({ quiet = false } = {}) {
   // While changes are still waiting to be sent, this device's copy is the newer one.
   if (!outbox.some((op) => op.kind !== 'file')) {
-    try { notes = await api('/api/notes'); seeStamps(notes); saveLocal(); }
+    try {
+      const got = await api('/api/notes'), shown = quiet && notesShown(notes), panel = quiet && panelShown();
+      notes = got;
+      seeStamps(notes);
+      saveLocal();
+      if (quiet && notesShown(got) === shown) return;
+      if (quiet && panelShown() === panel) { renderLatest(); renderTree(); return; }
+    }
     catch (e) { notes = store.get('notes:' + config.root) || notes; if (e.refused) { net.said = 'Notes shown are this device\'s copy: ' + e.message + '.'; renderNet(); } }
   }
   renderNotes();
@@ -9192,16 +9779,20 @@ $('composer').onsubmit = async (e) => {
   input.value = '';
   replyTo = null;
   editingNote = null;
-  if (mine) await noteOp({ kind: 'set', id: mine.id, fields: { text } });
-  else if (to) await noteOp({ kind: 'add', note: makeNote({ doc: to.doc, text, replyTo: to.id, heading: to.heading, headingText: to.headingText }) });
-  else if (hl && !hl.text) await noteOp({ kind: 'set', id: hl.id, fields: { text } });
-  else if (hl) await noteOp({ kind: 'add', note: makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}), ...(hl.mg ? { mg: hl.mg } : {}), ...(timed(hl) ? { media: hl.media } : {}) }) });
-  else await createNote(text);
+  let id;   // the note just saved, brought into sight below
+  if (mine) { id = mine.id; await noteOp({ kind: 'set', id, fields: { text } }); }
+  else if (to) { const n = makeNote({ doc: to.doc, text, replyTo: to.id, heading: to.heading, headingText: to.headingText }); id = n.id; await noteOp({ kind: 'add', note: n }); }
+  else if (hl && !hl.text) { id = hl.id; await noteOp({ kind: 'set', id, fields: { text } }); }
+  else if (hl) { const n = makeNote({ doc: hl.doc, text, quote: hl.quote, type: hl.type, heading: hl.heading, headingText: hl.headingText, ...(hl.anchor ? { anchor: hl.anchor } : {}), ...(hl.mg ? { mg: hl.mg } : {}), ...(timed(hl) ? { media: hl.media } : {}) }); id = n.id; await noteOp({ kind: 'add', note: n }); }
+  else id = (await createNote(text))?.id;
   letGo(was);
   renderContext();
-  await loadNotes();
+  renderNotes();   // the words let go: no "attach selection" left on the notes (the page's highlights as noteOp left them)
+  await loadNotes({ quiet: true });   // the server's copy, drawn only if it differs
   if (!state.notesOpen) setNotesOpen(true);
-  notesEl.lastElementChild?.scrollIntoView({ block: 'nearest' });
+  // The note itself, wherever it is in the list (newest passage first, so a new one near the top; before 30 October
+  // 2026 the list's last element was scrolled to: the oldest).
+  (id && notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`))?.scrollIntoView({ block: 'nearest' });
 };
 // Enter is a new line, on a phone and a computer alike; Ctrl+Enter (⌘+Enter on a Mac) or "Save note" saves.
 input.addEventListener('keydown', (e) => {
@@ -9827,6 +10418,7 @@ const collectionHolding = (top) => collections.find((c) => c.items.some((it) => 
 // collection the folder is in (and those that one is in), else Unfiled.
 function sectionKeysFor(top) {
   if (!top) return [];
+  if (top === CONSOLE) return uploadsShown() ? [':cat:code'] : [];   // first in Code, or a line of its own
   if (!uploadsShown()) { const c = collectionHolding(top); return c ? [':colls', ...collectionChain(collections, c.id).map((x) => ':coll:' + x.id)] : [':unfiled']; }
   const starter = (config.starter || []).map((x) => x.replace(/\/$/, '')).includes(top);
   if (starter && !collById(STARTER_ID)) return [':starter'];
@@ -10707,9 +11299,21 @@ function noteLists(text) {
     return '    '.repeat(depth) + line.slice(m[1].length);
   }).join('\n');
 }
+// What a note's text turns into (markdown, then DOMPurify) is kept per text: the notes are drawn again often, each note's
+// text rarely changes, and the two are most of the cost of drawing a note. At most NOTE_HTML_MAX texts, the oldest let go.
+const noteHtml = new Map(), NOTE_HTML_MAX = 600;
+function noteTextHtml(text) {
+  let html = noteHtml.get(text);
+  if (html == null) {
+    html = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+    if (noteHtml.size >= NOTE_HTML_MAX) noteHtml.delete(noteHtml.keys().next().value);
+  } else noteHtml.delete(text);
+  noteHtml.set(text, html);
+  return html;
+}
 function noteText(text, opts = {}) {
   const box = el('div', 'text'), made = document.createElement('template');
-  made.innerHTML = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+  made.innerHTML = noteTextHtml(text);
   // Pictures are put in place while still in the template, where nothing is fetched.
   for (const img of made.content.querySelectorAll('img')) img.replaceWith(notePicture(img.getAttribute('src') || '', img.getAttribute('alt') || '', opts));
   for (const h of made.content.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
@@ -10788,11 +11392,23 @@ function paintNotePics() {
 input.addEventListener('input', paintNotePics);
 // A picture or video pasted into the note box, or dropped on it: added to the inbox (as "add files" does: kept on this
 // device until sent) and written in where the caret is. Anything else pasted or dropped is left to the browser.
-async function notePictures(files) {
-  const pics = files.filter((f) => /^(image|video)\//.test(f.type));
+// A picture from the note box's photo button comes the same way (`word` "photo" names it, as "pasted" names a paste).
+// Every picture is first made fit to keep (notePhoto): a photo is 3-5 MB, and shares this device's room with the copies.
+const isHeic = (f) => /^image\/hei[cf](-sequence)?$/i.test(f.type) || (!f.type && /\.hei[cf]$/i.test(f.name));
+async function notePictures(files, word = 'pasted') {
+  const pics = files.filter((f) => /^(image|video)\//.test(f.type) || isHeic(f));
   if (!pics.length) return false;
-  const named = pics.map((f) => (/^image\.(png|jpe?g|gif|webp)$/i.test(f.name) || !f.name ? new File([f], `pasted ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.')}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f));
+  const when = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.'), kept = [];
+  const fitted = [];
+  for (const f of pics) {
+    const { file, said } = await notePhoto(f, { crop: word === 'photo' });
+    if (said) kept.push(said);
+    if (file) fitted.push(file);   // none: its crop was cancelled
+  }
+  if (!fitted.length) { input.focus(); return true; }   // every crop cancelled: back to writing
+  const named = fitted.map((f, i) => (/^image\.(png|jpe?g|gif|webp|hei[cf])$/i.test(f.name) || !f.name ? new File([f], `${word} ${when}${fitted.length > 1 ? ' ' + (i + 1) : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f));
   const paths = await addFiles(named);
+  if (kept.length && paths.length) { net.said = kept.join(' '); renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
   if (!paths.length) return true;
   const put = paths.map((p) => `![${p.split('/').pop().replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](${encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29')})`).join('\n');
   input.focus();
@@ -10800,6 +11416,138 @@ async function notePictures(files) {
   paintNotePics();
   return true;
 }
+// A picture made fit to keep with a note: redrawn on this device as a JPEG at most PHOTO_EDGE pixels on its long side,
+// turned as the camera held it. That turns a HEIC (an iPhone's own format, which only Apple's browsers show) into
+// what every browser shows, brings a 12-megapixel photo from 3-5 MB to about half a megabyte, and leaves behind what
+// the camera wrote in the file (where it was taken, among it). Kept as it is: a video, a GIF (it may move), an SVG,
+// and a picture already within the size and no larger than its redrawing would be. A HEIC this browser cannot read
+// (Chrome, Firefox, Windows: they have no decoder for it) is kept as it is, and `said` says it may not show elsewhere.
+// With `crop` (the photo button), the crop step comes first (cropPhoto): a photo cropped is always redrawn, and one
+// whose crop is cancelled is not added (file null).
+// Returns { file, said? }.
+const PHOTO_EDGE = 2048, PHOTO_QUALITY = 0.85;
+async function notePhoto(file, { crop = false } = {}) {
+  if (!/^image\//.test(file.type) && !isHeic(file)) return { file };
+  if (/^image\/(gif|svg)/i.test(file.type)) return { file };
+  let pic = null, w = 0, h = 0, url = null;
+  try {
+    pic = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    w = pic.width; h = pic.height;
+  } catch {
+    try {
+      url = URL.createObjectURL(file);
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      pic = img; w = img.naturalWidth; h = img.naturalHeight;
+    } catch { pic = null; }
+  }
+  const heic = isHeic(file), base = file.name.replace(/\.[^.]+$/, '') || 'image';
+  try {
+    if (!pic || !w || !h) return heic ? { file, said: `“${file.name}” is a HEIC photo, which this browser cannot read, so it was added as it is: it shows in Safari, and may not in other browsers.` } : { file };
+    let r = { x: 0, y: 0, w, h };
+    if (crop) {
+      const got = await cropPhoto(pic, w, h, file.name);
+      if (!got) return { file: null };
+      r = got;
+    }
+    const cut = r.w !== w || r.h !== h;
+    const k = Math.min(1, PHOTO_EDGE / Math.max(r.w, r.h)), cw = Math.max(1, Math.round(r.w * k)), ch = Math.max(1, Math.round(r.h * k));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';   // a JPEG has no transparency: what was see-through is white, not black
+    g.fillRect(0, 0, cw, ch);
+    g.drawImage(pic, r.x, r.y, r.w, r.h, 0, 0, cw, ch);
+    const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', PHOTO_QUALITY));
+    canvas.width = canvas.height = 0;   // let the pixels go at once: a phone holds little
+    if (!blob) return heic ? { file, said: `“${file.name}” could not be turned into a JPEG here, so it was added as it is.` } : { file };
+    if (!heic && !cut && k === 1 && /^image\/(jpeg|png|webp)$/i.test(file.type) && file.size <= blob.size) return { file };
+    return { file: new File([blob], base + '.jpg', { type: 'image/jpeg', lastModified: file.lastModified }) };
+  } finally {
+    pic?.close?.();
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+// The crop step for a photo from the photo button: the photo over the whole screen, a frame on it to drag (inside it
+// moves it, a corner resizes it), and "Cancel", "Whole photo" and "Crop" (Escape and Enter for the first and last).
+// What is shown is a copy at most 1600 px on its long side (a phone's memory); the frame is worked back to the photo's
+// own pixels. Resolves { x, y, w, h } in those pixels, or null when cancelled.
+function cropPhoto(pic, w, h, name) {
+  return new Promise((done) => {
+    const box = el('div'), stage = el('div', 'cropStage'), bar = el('div', 'cropBar'), frame = el('div', 'cropFrame');
+    box.id = 'cropBox';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'Crop the photo');
+    const view = document.createElement('canvas'), s = Math.min(1, 1600 / Math.max(w, h));
+    view.width = Math.max(1, Math.round(w * s)); view.height = Math.max(1, Math.round(h * s));
+    view.getContext('2d').drawImage(pic, 0, 0, view.width, view.height);
+    for (const c of ['nw', 'ne', 'sw', 'se']) { const k = el('span', 'cropKnob ' + c); k.dataset.c = c; frame.append(k); }
+    stage.append(view, frame);
+    const cancel = el('button', '', 'Cancel'), whole = el('button', '', 'Whole photo'), ok = el('button', 'go', 'Crop');
+    for (const b of [cancel, whole, ok]) b.type = 'button';
+    bar.append(el('span', '', name || 'Photo'), cancel, whole, ok);
+    box.append(stage, bar);
+    document.body.append(box);
+    // The frame in the shown canvas's CSS pixels; it starts as the whole photo, inset a little to show it can move.
+    const size = () => view.getBoundingClientRect();
+    let f = null;
+    const place = () => { frame.style.left = f.x + 'px'; frame.style.top = f.y + 'px'; frame.style.width = f.w + 'px'; frame.style.height = f.h + 'px'; };
+    const fit = () => { const b = size(), m = Math.min(b.width, b.height) * 0.05; f = { x: m, y: m, w: b.width - 2 * m, h: b.height - 2 * m }; frame.style.transform = `translate(${view.offsetLeft}px, ${view.offsetTop}px)`; place(); };
+    requestAnimationFrame(fit);
+    const MIN = 32;
+    let drag = null;
+    frame.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      frame.setPointerCapture(e.pointerId);
+      drag = { c: e.target.dataset.c || 'move', x: e.clientX, y: e.clientY, f: { ...f } };
+    });
+    frame.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const b = size(), dx = e.clientX - drag.x, dy = e.clientY - drag.y, o = drag.f;
+      let { x, y, w: fw, h: fh } = o;
+      if (drag.c === 'move') { x = Math.min(Math.max(0, o.x + dx), b.width - o.w); y = Math.min(Math.max(0, o.y + dy), b.height - o.h); }
+      else {
+        if (drag.c.includes('w')) { x = Math.min(Math.max(0, o.x + dx), o.x + o.w - MIN); fw = o.x + o.w - x; }
+        if (drag.c.includes('e')) fw = Math.min(Math.max(MIN, o.w + dx), b.width - o.x);
+        if (drag.c.includes('n')) { y = Math.min(Math.max(0, o.y + dy), o.y + o.h - MIN); fh = o.y + o.h - y; }
+        if (drag.c.includes('s')) fh = Math.min(Math.max(MIN, o.h + dy), b.height - o.y);
+      }
+      f = { x, y, w: fw, h: fh };
+      place();
+    });
+    const up = () => { drag = null; };
+    frame.addEventListener('pointerup', up);
+    frame.addEventListener('pointercancel', up);
+    const onResize = () => fit();
+    addEventListener('resize', onResize);
+    const finish = (out) => {
+      removeEventListener('resize', onResize);
+      document.removeEventListener('keydown', key, true);
+      view.width = view.height = 0;
+      box.remove();
+      done(out);
+    };
+    const region = () => {
+      const b = size(), k = w / b.width, x = Math.round(f.x * k), y = Math.round(f.y * k);
+      return { x, y, w: Math.max(1, Math.min(w - x, Math.round(f.w * k))), h: Math.max(1, Math.min(h - y, Math.round(f.h * k))) };
+    };
+    const key = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(region()); }
+    };
+    document.addEventListener('keydown', key, true);
+    cancel.onclick = () => finish(null);
+    whole.onclick = () => finish({ x: 0, y: 0, w, h });
+    ok.onclick = () => finish(region());
+    ok.focus();
+  });
+}
+// The note box's photo button: on an iPhone or iPad one menu offers the photo library, the camera and the Files app
+// (the input has no `capture`, which would leave the camera alone). `accept` is image/* and does not name HEIC: so
+// named, Safari would hand over the HEIC itself rather than the JPEG it makes of a photo from the library.
+$('photoBtn').onclick = () => $('photoInput').click();
+$('photoInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) notePictures(files, 'photo'); };
 // What a paste holds as pictures: files (a picture copied in a browser, a screenshot, a photo on a phone), as the
 // clipboard lists them or as its items, and pictures written into copied HTML as data. A picture copied from a web page
 // with no file behind it (only its address) is left to the browser: the reader shows pictures from the hub alone.
@@ -11607,7 +12355,7 @@ function renderNotes(rehighlight = true) {
     }
   }
   notesEl.append(renderTypes());
-  if (rehighlight) views.forEach((v, i) => (v.surface ? highlightAll(v.surface, state.panes[i].active) : v.pdfMarks?.place()));
+  if (rehighlight) views.forEach((v, i) => (v.surface ? (hlSig.get(v.surface) === marksSig(state.panes[i].active) ? markActive() : highlightAll(v.surface, state.panes[i].active)) : v.pdfMarks?.place()));
   paintRails();
   renderLatest();
 }
@@ -11810,7 +12558,13 @@ function headingIn(article, slug) {
 }
 // Where a note's words are in a page's map (domMap): { start, length }, or null if they are not there.
 const placeIn = (map, n, article) => locate(map, { quote: n.quote, anchor: n.anchor, after: headingIn(article, n.heading) });
+// What the highlights on a page are drawn from (where, their colour, whether written on or answered, for the margin's
+// counts): when it is as it was when they were last drawn there, a redraw of the notes leaves the page alone. Putting
+// them in again walks the whole page (the engine's domMap): about 110 ms for 150 highlights, each time a note changed.
+const hlSig = new WeakMap();   // a page's article -> marksSig when its highlights were drawn
+const marksSig = (path) => JSON.stringify(notes.filter((n) => n.doc === path && (n.quote || n.replyTo)).map((n) => [n.id, n.quote, n.anchor, n.mg?.anchor, n.type && typeOf(n.type).color, n.heading, !!n.text, n.replyTo]));
 function highlightAll(article, path) {
+  hlSig.set(article, marksSig(path));
   clear(article);   // first, so a book's page is measured as it is without marks (bookSpot)
   const mine = notes.filter((n) => n.doc === path && n.quote);
   // On a page of a book the engine's word on where a highlight is comes first, where it has one (see placeBookMarks):
@@ -11882,7 +12636,7 @@ function listen() {
   events?.close();
   if (hub.url) {
     clearInterval(asking);
-    asking = setInterval(() => { if (net.online && !document.hidden && !gateOpen()) { loadDocs(); loadNotes(); } }, 60000);
+    asking = setInterval(() => { if (net.online && !document.hidden && !gateOpen()) { loadDocs(); loadNotes({ quiet: true }); } }, 60000);
     return;
   }
   events = new EventSource('/api/events');
@@ -11913,7 +12667,7 @@ async function applyChanges() {
   changesApplied = Date.now();
   const files = [...changedFiles];
   changedFiles.clear();
-  if (files.some((f) => f.endsWith('notes.json'))) loadNotes();
+  if (files.some((f) => f.endsWith('notes.json'))) loadNotes({ quiet: true });
   const others = files.filter((f) => !f.endsWith('notes.json'));
   if (!others.length) return;
   // The settings but the tags and the collections, which are redrawn by their own (groupsChanged, collectionsChanged).
@@ -11951,6 +12705,9 @@ $('moved').onclick = () => { location.href = '/'; };
   // Private copies first: if they are encrypted, ask for the passphrase.
   if (local.start() === 'locked') await askUnlock();
   else await local.load();
+  // A value that could not be kept, or is kept after all (the larger store took it): said, or unsaid, at once.
+  let netDue = false;
+  local.onUnsaved(() => { if (!netDue) { netDue = true; queueMicrotask(() => { netDue = false; try { renderNet(); } catch {} }); } });
   // Which hub to look at: this one, or the other one this device was pointed at last.
   hubs = store.get('hub:list') || [];
   hub = hubs.find((h) => h.url === store.get('hub:at')) || HOME;
@@ -11991,7 +12748,7 @@ $('moved').onclick = () => { location.href = '/'; };
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && docOf(p)?.links && !(await cardsKept(p))) await keepCards(p); }, 5000);
   // Pages that run (runsItself) kept before their answer was kept too: caught up the same way.
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
-  if (net.online && [...kept].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
+  if (net.online && [...kept, ...pendingFiles.map((f) => f.path)].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
   try { notes = outbox.some((op) => op.kind !== 'file') ? store.get('notes:' + config.root) || [] : (await early.notes) || await api('/api/notes'); seeStamps(notes); saveLocal(); }
