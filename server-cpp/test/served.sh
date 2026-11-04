@@ -4,6 +4,8 @@
 # nothing is written, replaced or removed through it; what it holds is not counted towards the quota. Only this
 # computer's own page may change the list: not a reader from another hub, not another device. A link out that is not
 # on the list is still not followed. Windows makes a junction, not a symbolic link: not tried there yet.
+# Also "show on this device" (/api/reveal): from this computer's own page only, with a stand-in for the file manager
+# (HUB_REVEAL_WITH) that writes down the path it was given.
 #   ./test/served.sh     (from server-cpp/, after `make`; `make test` runs it after links.sh)
 set -u
 cd "$(dirname "$0")/.."
@@ -24,6 +26,9 @@ ln -s "$WORK/secret" "$WORK/ws/sneak"   # a link out, put in by hand, that is on
 ln -s "$WORK/secret" "$WORK/music/peek"  # and one inside the folder that will be served
 printf 'hidden' > "$WORK/music/.hidden.md"
 H=("$HUBD" "$WORK/ws" --state "$WORK/state" --www ../hub)
+printf '#!/bin/sh\nprintf "%%s" "$1" > "%s/revealed"\n' "$WORK" > "$WORK/reveal.sh"; chmod +x "$WORK/reveal.sh"
+export HUB_REVEAL_WITH="$WORK/reveal.sh"
+REAL="$(cd "$WORK" && pwd -P)"   # where the file manager is shown it: every link followed (macOS: /var is /private/var)
 "${H[@]}" --port $PORT > "$WORK/log" 2>&1 &
 PID=$!
 B="http://127.0.0.1:$PORT"
@@ -79,6 +84,18 @@ TAKEN_BODY="{\"path\":\"$WORK/secret\",\"name\":\"notes\"}"
 PATH_BODY="{\"path\":\"$WORK/secret\",\"name\":\"../x\"}"
 check "a name that is taken"                400 "$(code -X POST "${J[@]}" -d "$TAKEN_BODY" "$B/api/served")"
 check "a name that is a path"               400 "$(code -X POST "${J[@]}" -d "$PATH_BODY" "$B/api/served")"
+shown() { rm -f "$WORK/revealed"; code -X POST "${J[@]}" -d "{\"path\":\"$1\"}" "$B/api/reveal"; }
+check "show a file on this computer"        200 "$(shown music/Album/one.mp3)"
+check "  where it really is"                "$REAL/music/Album/one.mp3" "$(cat "$WORK/revealed" 2>/dev/null)"
+check "show a folder"                       200 "$(shown music)"
+check "  where it really is"                "$REAL/music" "$(cat "$WORK/revealed" 2>/dev/null)"
+check "show a file of the workspace"        200 "$(shown FRONTPAGE.md)"
+check "  where it is"                       "$REAL/ws/FRONTPAGE.md" "$(cat "$WORK/revealed" 2>/dev/null)"
+check "show nothing there"                  404 "$(shown music/none.mp3)"
+check "show a hidden file"                  404 "$(shown music/.hidden.md)"
+check "show through a link out"             404 "$(shown sneak/s.md)"
+check "show out of the workspace"           404 "$(shown ../secret/s.md)"
+check "  nothing shown"                     no  "$(there "$WORK/revealed")"
 check "  none of them made a link"          no  "$(ls "$WORK/ws" | grep -qvE '^(FRONTPAGE.md|notes|music|Films|sneak)$' && echo yes || echo no)"
 
 # A reader loaded from another hub, paired with this one, may read the folders but not change the list.
@@ -89,6 +106,9 @@ check "another hub's reader: reads it"      200 "$(code "${O[@]}" "$B/raw/music/
 check "  but may not list"                  403 "$(code "${O[@]}" "$B/api/served")"
 check "  or add"                            403 "$(code -X POST "${O[@]}" "${J[@]}" -d "{\"path\":\"$WORK/secret\"}" "$B/api/served")"
 check "  or stop one"                       403 "$(code -X DELETE "${O[@]}" "$B/api/served?name=music")"
+rm -f "$WORK/revealed"
+check "  or show a file on this computer"   403 "$(code -X POST "${O[@]}" "${J[@]}" -d '{"path":"music/Album/one.mp3"}' "$B/api/reveal")"
+check "  nothing shown"                     no  "$(there "$WORK/revealed")"
 
 # Another device: a paired one, on the network.
 IP=$( (hostname -I 2>/dev/null || ipconfig getifaddr en0 2>/dev/null) | awk '{print $1}')
@@ -103,6 +123,9 @@ if [ -n "$IP" ] && [ "${IP#127.}" = "$IP" ]; then
   check "another device: reads it"          200 "$(code -b "$WORK/jar" "$N/raw/music/Album/one.mp3")"
   check "  but may not list"                403 "$(code -b "$WORK/jar" "$N/api/served")"
   check "  or add"                          403 "$(code -b "$WORK/jar" -X POST "${J[@]}" -d "{\"path\":\"$WORK/secret\"}" "$N/api/served")"
+  rm -f "$WORK/revealed"
+  check "  or show a file on the hub's computer" 403 "$(code -b "$WORK/jar" -X POST "${J[@]}" -d '{"path":"music/Album/one.mp3"}' "$N/api/reveal")"
+  check "  nothing shown"                   no  "$(there "$WORK/revealed")"
 else
   echo "skip  another device (this machine has no address on a network)"
 fi

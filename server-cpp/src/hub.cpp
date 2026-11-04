@@ -3512,6 +3512,31 @@ static http::Response answer(http::Request &req) {
     return json_response(out.p);
   }
 
+  // Show a file or a folder of the workspace in this computer's file manager (sys::reveal): Finder, File Explorer, or
+  // the folder opened on Linux. Only from this computer itself, by its own page, as /api/served: the person is at the
+  // screen it opens on, and a paired device (a phone) cannot make the hub start a program here. The real place is
+  // shown, every link followed, so a file in a folder served where it is is shown where it really is.
+  if (p == "/api/reveal" && m == "POST") {
+    if (!req.local || cross) return http::error(403, "only on the hub's own computer");
+    string text;
+    if (int bad = json_body(req, text)) return body_error(bad);
+    Json body(cJSON_Parse(text.c_str()));
+    if (!cJSON_IsObject(body.p)) return http::error(400, "json object required");
+    Strings parts;
+    if (!clean_parts(str_of(body.p, "path"), parts, true) || !inside(ROOT + "/" + join(parts))) return http::error(404, "no such file");
+    const string abs = ROOT + "/" + join(parts);
+    struct stat st;
+    string real;
+    if (::stat(abs.c_str(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) || !sys::final_path(abs, real)) return http::error(404, "no such file");
+    string how;
+    if (!sys::reveal(real, S_ISDIR(st.st_mode), how)) return http::error(500, "the file manager could not be opened on this computer");
+    Json out(cJSON_CreateObject());
+    cJSON_AddBoolToObject(out.p, "shown", true);
+    cJSON_AddStringToObject(out.p, "how", how.c_str());
+    cJSON_AddStringToObject(out.p, "where", real.c_str());
+    return json_response(out.p);
+  }
+
   // A file's SHA-256 (see file_sha256): { path, size, sha256 }.
   if (p == "/api/sha256" && m == "GET") {
     Strings parts;

@@ -1,7 +1,7 @@
 name: ci
 
 # The hub, checked on every push and pull request: the server built and its tests (the unit checks, the recorded
-# answers, links, folders served where they are, memory on both profiles), and the reader in a browser. A pull request
+# answers, links, folders served where they are, memory on both profiles), the reader in a browser, and the reader with the server stopped (hub/test/offline.mjs). A pull request
 # that moves the document engine to a new version is checked here before it is merged.
 #
 # The engine is installed from its private repository (hub/package.json: github:klyle-11/annotation-engine#semver:…),
@@ -70,7 +70,10 @@ jobs:
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" memory
       - name: The reader in a browser
         run: node hub/test/browser.mjs
+      # What the phone is used for: kept copies opened with the server's process stopped (CLAUDE.md, "The reader on a
+      # phone, offline"). Run here since 3 November 2026 (PR 31); before, only by hand.
       - name: The reader with the server stopped (kept copies, and files added offline then sent)
+        if: success() || failure()
         run: node hub/test/offline.mjs
       - if: failure()
         uses: actions/upload-artifact@v4
