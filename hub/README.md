@@ -180,19 +180,3 @@ All front pages are editable in the reader with "edit front page". They are the 
 ```
 
 A reply written in the reader is a note of its own with `"replyTo": "<id of the note it answers>"`. Notes changed from the reader carry `"stamps": { "text", "type", "place" }`, when each part was last changed (`server-cpp/API.md`, "Stamps"); a note written by hand needs neither.
-
-
-## Move the hub without carrying the document library
-
-Update the hub code on both computers first. Let the installed reader pick up the new page while the original hub is reachable (accept its reload notice). Keep the phone’s existing installation and storage.
-
-1. Stop the original hub. From its `hub/`, run `npm run handoff:out`. It reads files to build a size/SHA-256 catalogue, but the archive carries only identity, paired-device state, notes, settings and front pages. Leave the original `data/` and any externally served folders on that computer.
-2. Carry the small handoff file to the next computer. With its hub stopped, run `npm run handoff:in -- <file>` (Windows: `handoff:in:win`). Start it with `npm run start:network` (`start:network:win`). The `.local` name must resolve to that computer, its firewall must permit the connection, and the phone must reach it over HTTPS; handoff does not fix network discovery.
-3. Connected readers automatically offer their kept copies, at startup and every 15 seconds while visible. Their workspace identity stays the same even when the server’s disk path changes. Missing documents remain listed; a device with a copy can keep reading it, while other devices see that its source has not connected yet. Missing files are not deletions.
-4. On a desktop holding originals, run `npm run contribute -- --folder ../data --hub https://learner-servr.local:4321 --pair` (`contribute:win` on Windows). The folder can be an old hub’s `data/`, selected with an absolute path too. Enter a fresh pairing code from the active hub’s Settings → devices…. It reads only that source folder and links approved in this computer’s `served.json`; it does not start or announce another hub. It trusts the existing hub CA in this computer’s state folder. Use `--state <path>` for another state folder. Leave it running to supply missing files as the hub becomes reachable; later runs can omit `--pair`. `--once` performs one pass. Source files are never edited.
-
-Transfers use 4 MB chunks and resume after interruption or a server restart. Only a requested size and SHA-256 can complete a file; different local versions are reported and left untouched. A cached old version is not treated as current. Rendered EPUB pages alone cannot reconstruct the original EPUB archive: a desktop source with that archive must reconnect. Browser storage may be incomplete or evicted; keep originals until recovery is complete.
-
-On a return handoff, the original computer restores its own registered folder links and reuses matching ordinary local files with hard links, without copying their bytes. Existing data is still moved aside first. Those reused files share storage with the preserved files; direct in-place edits through a preserved hard link affect both, while normal hub API replacements are atomic. Do not edit the preserved folders as a second workspace. Files with different hashes are not reused. Externally sourced folders remain read-only even on a hub holding recovered copies.
-
-The file menu’s “Stop recovering this file” cancels an outstanding request without deleting any source original or device copy. A cancelled request, or a recovered file explicitly deleted from the active hub, cannot be restored by a stale contributor. Existing full-data handoff archives can still be imported. Certificates and paired-device identity still travel privately in the handoff; file contributors never supply private certificate keys. Do not run both public hubs at once.

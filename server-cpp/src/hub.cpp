@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -49,10 +48,9 @@ static string open_root;               // the workspace that is open: HOME_DIR, 
 static string root_now() { std::lock_guard<std::mutex> g(root_lock); return open_root; }
 // What a page calls the workspace it shows (`workspace` in /api/config, sent back as X-Hub-Workspace): a hash of its
 // folder, so the folder's name, in whatever letters, never has to travel in a header.
-static string logical_root(const string &root);
 static string workspace_id(const string &root) {
   unsigned long long h = 1469598103934665603ULL;
-  for (char ch : logical_root(root)) h = (h ^ static_cast<unsigned char>(ch)) * 1099511628211ULL;
+  for (char ch : root) h = (h ^ static_cast<unsigned char>(ch)) * 1099511628211ULL;
   char out[17];
   std::snprintf(out, sizeof out, "%016llx", h);
   return out;
@@ -146,30 +144,6 @@ static bool read_file(const string &p, string &out) {
   bool ok = !std::ferror(f);
   std::fclose(f);
   return ok;
-}
-// Preserve the client's storage namespace when the hub moves between computers.
-static string logical_root(const string &root) {
-  string text;
-  if (read_file(root + "/.hub-workspace.json", text)) {
-    cJSON *identity = cJSON_Parse(text.c_str());
-    const cJSON *value = cJSON_GetObjectItemCaseSensitive(identity, "root");
-    const string saved = cJSON_IsString(value) ? value->valuestring : "";
-    cJSON_Delete(identity);
-    if (!saved.empty() && saved.size() < 4096) return saved;
-  }
-  return root;
-}
-static Strings portable_sources(const string &root) {
-  string text;
-  Strings names;
-  if (!read_file(root + "/.hub-workspace.json", text)) return names;
-  cJSON *identity = cJSON_Parse(text.c_str());
-  const cJSON *v;
-  cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(identity, "sourceFolders")) {
-    if (cJSON_IsString(v) && v->valuestring[0] && string(v->valuestring).find_first_of("/\\") == string::npos) names.push_back(v->valuestring);
-  }
-  cJSON_Delete(identity);
-  return names;
 }
 // The first `max` bytes of a file: enough to tell what kind of file it is without reading a large one whole.
 static bool read_start(const string &p, string &out, size_t max) {
@@ -631,14 +605,11 @@ static cJSON *read_config() {
   } else {
     cJSON_AddNullToObject(cfg, "front");
   }
-  cJSON_AddStringToObject(cfg, "root", logical_root(ROOT).c_str());
+  cJSON_AddStringToObject(cfg, "root", ROOT.c_str());
   cJSON_AddStringToObject(cfg, "workspace", workspace_id(ROOT).c_str());
   // The folders at its top that are served where they are: read-only, for the reader to offer no uploads, update or removal on.
   cJSON *served = cJSON_AddArrayToObject(cfg, "served");
-  std::set<string> source_names;
-  for (const string &name : portable_sources(ROOT)) source_names.insert(name);
-  for (const Served &f : served_list()) if (f.root == ROOT) source_names.insert(f.name);
-  for (const string &name : source_names) cJSON_AddItemToArray(served, cJSON_CreateString(name.c_str()));
+  for (const Served &f : served_list()) if (f.root == ROOT) cJSON_AddItemToArray(served, cJSON_CreateString(f.name.c_str()));
   if (!public_origin.empty()) cJSON_AddStringToObject(cfg, "address", public_origin.c_str());   // where other devices open it
   return cfg;
 }
@@ -1881,8 +1852,6 @@ static bool listing_ok = false;
 
 static cJSON *read_names(const string &base);
 
-static void pending_docs(Sink &out, bool &first);
-
 static void make_list(Sink &out, OldTitles *old = nullptr, Sink *titles = nullptr) {
   Json cfg(read_config());
   Listing ls{list_of(cfg.p, "ignore"), list_of(cfg.p, "side"), &out, profile.sort_budget};
@@ -1893,7 +1862,6 @@ static void make_list(Sink &out, OldTitles *old = nullptr, Sink *titles = nullpt
   if (old) old->next();
   out.put("[");
   walk(ROOT, "", ls);
-  pending_docs(out, ls.first);
   out.put("]");
   out.flush();
 }
@@ -2560,8 +2528,6 @@ static http::Response served_response() {
   return json_response(out.p);
 }
 
-#include "content.hpp"
-
 static http::Response answer(http::Request &req) {
   const string &p = req.path, &m = req.method;
 
@@ -2606,40 +2572,12 @@ static http::Response answer(http::Request &req) {
       r.extra += "Content-Security-Policy: default-src 'none'; connect-src 'self'\r\n";
       return r;
     }
-    // The code sandbox's preview of a page with its scripts on (hub/js/sandbox.js, openWeb): it is handed the page by the
-    // reader and writes it in place of itself. Its scripts and the page's run, as a stranger (no allow-same-origin),
-    // loading nothing from anywhere but what is written into it (data: and blob: pictures, inline styles).
-    if (p == "/sandbox-preview.html") {
-      http::Response r = asset_response(WWW + p, "text/html");
-      r.extra += "Content-Security-Policy: sandbox allow-scripts allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                 "img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'\r\n";
-      return r;
-    }
     if (p == "/manifest.webmanifest") return asset_response(WWW + p, "application/manifest+json");
     if (p == "/icon-192.png" || p == "/icon-512.png" || p == "/apple-touch-icon.png") return asset_response(WWW + p, "image/png");
     // The reader's own modules: hub/js/<name>.js, by plain names only.
     if (starts_with(p, "/js/") && p.size() > 7 && p.compare(p.size() - 3, 3, ".js") == 0 &&
         std::all_of(p.begin() + 4, p.end() - 3, [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-'; })) {
-      http::Response r = asset_response(WWW + p, "text/javascript");
-      // The code sandbox's runner (js/sandbox.js) runs what is typed into it with eval, and under this policy may do
-      // nothing else: fetch, import and connect to nothing. It takes the storage it would share with the reader out of
-      // its own reach before running anything. See REVIEW.md, 86.
-      // A C or C++ program compiled on the device is WebAssembly, which it runs too: 'wasm-unsafe-eval'.
-      if (p == "/js/sandbox-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval' 'wasm-unsafe-eval'\r\n";
-      // Its compiler (js/clang-worker.js) loads Clang from this server (below) and compiles its WebAssembly; nothing else.
-      if (p == "/js/clang-worker.js") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'\r\n";
-      return r;
-    }
-    // The code sandbox's compiler for C and C++: Clang and LLD built for WebAssembly (node_modules/@yowasp/clang/gen),
-    // by these names only. The page fetches them only when asked to keep them on the device (105 MB, the largest file
-    // 75 MB: sent from disk in pieces, as any large file is, never held whole).
-    if (starts_with(p, "/vendor/clang/")) {
-      static const std::pair<const char *, const char *> CLANG[] = {
-          {"bundle.js", "text/javascript"}, {"llvm.core.wasm", "application/wasm"}, {"llvm.core2.wasm", "application/wasm"},
-          {"llvm.core3.wasm", "application/wasm"}, {"llvm.core4.wasm", "application/wasm"}, {"llvm-resources.tar", "application/x-tar"}};
-      for (const auto &f : CLANG)
-        if (p.compare(14, string::npos, f.first) == 0) return asset_response(WWW + "/node_modules/@yowasp/clang/gen/" + f.first, f.second);
-      return http::error(404, "no such file");
+      return asset_response(WWW + p, "text/javascript");
     }
     for (const auto &a : ASSETS) {
       if (p != a.first) continue;
@@ -2798,28 +2736,6 @@ static http::Response answer(http::Request &req) {
     http::Response r = http::error(412, "another workspace has been opened on this hub");
     r.extra += "X-Hub-Workspace: " + workspace_id(ROOT) + "\r\n";
     return r;
-  }
-
-  // Recovery decisions and the writes that retire them take content_lock (content.hpp) only around the
-  // catalogue and the file they change, never while a body is read: one device's long upload must not
-  // hold up another's notes.
-  if (p == "/api/content") return content_response(req);
-  if ((m == "POST" || m == "PUT" || m == "DELETE") &&
-      (p == "/api/upload" || p == "/api/front" || p == "/api/folder" || p == "/api/file")) {
-    string target;
-    const auto path = req.query.find("path");
-    if (path != req.query.end()) target = path->second;
-    // /api/front names its folder in JSON and retains the existing within()
-    // restriction for actual links. Its portable-source check is below.
-    for (const string &name : portable_sources(ROOT)) if (target == name || starts_with(target, name + "/")) {
-      req.discard_body(profile.max_upload);
-      return http::error(400, "source folders are read-only");
-    }
-  }
-  if (m == "GET" && (starts_with(p, "/raw/") || p == "/api/doc")) {
-    const auto path = req.query.find("path");
-    const string asked = starts_with(p, "/raw/") ? p.substr(5) : path == req.query.end() ? "" : path->second;
-    if (content_waiting(asked)) return http::error(503, "this file is waiting for a source device to reconnect");
   }
 
   if (p == "/api/session" && m == "GET") return session_json(device, req.local && !cross);
@@ -3365,12 +3281,10 @@ static http::Response answer(http::Request &req) {
     string key = join(parts);
     // Not the page's own folder, nor a folder that holds it.
     if (in_page_folder(ROOT + "/" + key) || starts_with(WWW + "/", ROOT + "/" + key + "/")) return http::error(400, "no such folder");
-    std::lock_guard<std::mutex> cl(content_lock);   // before store_lock, as everywhere
     std::lock_guard<std::mutex> g(store_lock);
     std::lock_guard<std::mutex> rl(removed_lock);
     let_go_old(ROOT);
     // Moved into .removed/, so it can be put back. Where it cannot be moved (another disk), it is deleted, as before.
-    if (!cancel_content(key)) return http::error(500, "could not cancel pending content");
     const string undo = new_id(), into = ROOT + "/" + REMOVED + "/" + undo;
     make_dirs(into);
     const bool kept = sys::move(ROOT + "/" + key, into + "/" + parts.back());
@@ -3413,11 +3327,9 @@ static http::Response answer(http::Request &req) {
     const string key = join(parts);
     if (in_page_folder(ROOT + "/" + key) || lower(parts.back()) == "hub.json" || lower(parts.back()) == "frontpage.md") return http::error(400, "no such file");
     for (size_t i = 1; i < parts.size(); i++) if (sys::is_link(ROOT + "/" + join(Strings(parts.begin(), parts.begin() + static_cast<long>(i))))) return http::error(400, "no such file");   // inside a folder served where it is: never written through
-    std::lock_guard<std::mutex> cl(content_lock);   // before store_lock, as everywhere
     std::lock_guard<std::mutex> g(store_lock);
     std::lock_guard<std::mutex> rl(removed_lock);
     let_go_old(ROOT);
-    if (!cancel_content(key)) return http::error(500, "could not cancel pending content");
     const string undo = new_id(), into = ROOT + "/" + REMOVED + "/" + undo;
     make_dirs(into);
     const bool kept = sys::move(ROOT + "/" + key, into + "/" + parts.back());
@@ -3669,7 +3581,6 @@ static http::Response answer(http::Request &req) {
     // With "folder", it is that folder's own front page; without, the workspace's.
     string dir = ROOT, folder = str_of(body.p, "folder");
     if (!folder.empty()) {
-      for (const string &name : portable_sources(ROOT)) if (folder == name || starts_with(folder, name + "/")) return http::error(400, "source folders are read-only");
       Strings parts;
       if (!clean_parts(folder, parts, true) || !is_dir(ROOT + "/" + join(parts)) || !within(ROOT + "/" + join(parts))) return http::error(400, "no such folder");
       dir = ROOT + "/" + join(parts);
@@ -3920,15 +3831,7 @@ static http::Response answer(http::Request &req) {
     if (!room_in(base, req.content_length)) return http::error(507, "storage is full");
     make_dirs(dirname_of(abs));
     if (int bad = req.save_body(tmp, profile.max_upload, profile.piece)) return bad == 507 ? http::error(507, "storage is full") : bad == 500 ? refuse(500, "could not save") : body_error(bad);
-    std::lock_guard<std::mutex> cl(content_lock);
-    // A recovered copy may have arrived while this was being sent: one not asked to replace still leaves it.
-    if (!replace && fs::info(abs, exists_dir, exists_size)) {
-      ::unlink(tmp.c_str());
-      cJSON_AddBoolToObject(out.p, "skipped", true);
-      return json_response(out.p);
-    }
     if (!sys::replace(tmp, abs)) { ::unlink(tmp.c_str()); return http::error(500, "could not save"); }
-    if (base == ROOT && !cancel_content(join(parts))) return http::error(500, "could not retire pending content");
     changed(abs, static_cast<long long>(req.content_length) - static_cast<long long>(old_size));   // what it adds; less than nothing if it shrank
     if (join(parts) != asked) { std::lock_guard<std::mutex> g(store_lock); remember_name(base, join(parts), asked); }
     touch_tree();
@@ -4057,7 +3960,7 @@ int main(int argc, char **argv) {
     else if (a == "--make-cert") make_cert = true;
     else if (a == "--new-authority") make_cert = new_authority = true;
     else if ((a == "--add-folder" || a == "--remove-folder") && i + 1 < argc) { command = a; command_arg = argv[++i]; }
-    else if (a == "--folders" || a == "--content-catalogue") command = a;
+    else if (a == "--folders") command = a;
     else if (a == "--name" && i + 1 < argc) serve_name = argv[++i];
     else if (a == "--help" || a == "-h") {
       std::printf("usage: hubd [folder] [--port 4321] [--host 127.0.0.1] [--www <folder>/hub] [--profile desktop|small]\n"
@@ -4085,7 +3988,6 @@ int main(int argc, char **argv) {
   sys::owner_only(STATE, 0700);
   if (!command.empty()) {   // a change to the folders served where they are: nothing is started
     if (int bad = settle_folders(folder, www, workspaces)) return bad;
-    if (command == "--content-catalogue") return export_content();
     return folder_command(command, command_arg, serve_name);
   }
   if (!sys::net_start()) { std::fprintf(stderr, "the network could not be started\n"); return 1; }   // before the machine's names are asked for

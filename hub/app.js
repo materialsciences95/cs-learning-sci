@@ -4,7 +4,6 @@ import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
-import { fillMissing } from './js/content-sync.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -1495,36 +1494,6 @@ notesX.onclick = () => { setNotesOpen(false); save(); };
 // open when the server is out of reach. Notes and highlights made meanwhile, and
 // files added from this device, wait in an outbox and are sent when it answers.
 const net = { online: true, said: '' };
-let contentReady = false, fillingContent = false, contentStatus = '';
-const rejectedContent = new Map();
-async function recoverContent() {
-  if (!contentReady || fillingContent || !net.online || document.hidden) return;
-  fillingContent = true;
-  try {
-    const result = await fillMissing({ call,
-      root: hub.url ? config.root.slice(hub.url.length + 1) : config.root,
-      read: async (entry) => {
-        if (!kept.has(entry.path) || rejectedContent.get(entry.path) === entry.sha256) return null;
-        const copy = await idb.get('docs', keyOf(entry.path));
-        if (!copy) return null;
-        const blob = copy.blob || (typeof copy.text === 'string' ? new Blob([copy.text]) : null);
-        if (!blob || blob.size !== entry.size) return null;
-        // Hash small copies before offering them. Large copies stream in chunks;
-        // their saved checksum, when present, avoids sending a known old version.
-        // The server always verifies the complete checksum, including old caches.
-        let hash = copy.sha256;
-        if (blob.size <= 16 * 1024 * 1024) hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
-        return !hash || hash === entry.sha256 ? blob : null;
-      },
-      refused: (entry) => rejectedContent.set(entry.path, entry.sha256),
-      progress: ({ sent }) => { contentStatus = `Filled ${sent} missing files from this device…`; renderNet(); },
-    });
-    contentStatus = result.missing ? `${result.missing} files waiting for their source devices` + (result.conflicts ? `; ${result.conflicts} have a different local version, left alone` : '') : '';
-    if (result.sent) await loadDocs();
-  } catch (e) { contentStatus = e.elsewhere ? '' : e.offline ? 'File recovery will resume when the hub is reachable.' : `File recovery paused: ${e.message}`; }
-  finally { fillingContent = false; renderNet(); }
-}
-setInterval(() => recoverContent(), 15000);
 let roomSaid = '';   // why the last copy could not be kept, for want of room: see noteRefusal
 let outbox = [], pendingFiles = [], kept = new Set(), flushing = false;
 const keyOf = (path) => config.root + '|' + path;
@@ -1549,7 +1518,6 @@ function setOnline(on) {
 }
 // Back in reach: send what was waiting, then take the server's view of things.
 async function cameBack() {
-  recoverContent();
   await flush();
   if (!net.online) return;
   // Started without the server: now it can say which device this is.
@@ -2277,7 +2245,6 @@ function renderNet() {
   box.textContent = '';
   box.append(el('span', 'dot'), el('b', '', net.online ? 'Connected to the server' : 'Server not reachable'), savedEl);
   if (!net.online) box.append(el('div', 'sub', 'Working from the copies on this device. New notes and files are held here and sent when it is back.'));
-  if (contentStatus) box.append(el('div', 'sub', contentStatus));
   if (outbox.length) box.append(el('div', 'sub', `${outbox.length} change${outbox.length > 1 ? 's' : ''} waiting to be sent`));
   if (stuck) box.append(el('div', 'say', stuck));
   if (refused.length) {
@@ -2391,10 +2358,6 @@ async function docText(path) {
   try {
     // With a copy to fall back on, the server gets a shorter time to answer.
     const r = await call('/api/doc?path=' + encodeURIComponent(path), copy ? { wait: 2500 } : {});
-    // 503: the hub was moved here without this file's contents (a lightweight hand-off), and it waits for a device that
-    // has them. Not a deletion: the copy kept here is read as before, and offered to the hub behind it (recoverContent).
-    if (r.status === 503 && copy?.text != null) return copy.text;
-    if (r.status === 503) return WAITING;
     if (!r.ok) return '# Not found\n\nThis file is no longer in the folder.\n';
     const text = await r.text();
     if (keepsItself(path)) rememberDoc(path, text);
@@ -2403,9 +2366,6 @@ async function docText(path) {
     return copy ? copy.text : null;
   }
 }
-const WAITING = '# Not here yet\n\nThis file came with the hub when it moved to this computer, but its contents have not arrived yet. ' +
-  'They are filled in by themselves when a device that has them connects: a phone or browser that kept a copy, or the computer the hub came from (`npm run contribute` there). ' +
-  'Nothing was deleted, and your notes on it are kept.\n';
 // Opening a document does not copy it to this device: that is asked for, with its keep mark. Two things are still
 // written here when read from the server: a copy that is already kept (so it is the latest), and a front page (the
 // way around the reader when the server is out of reach).
@@ -2468,11 +2428,7 @@ async function keepCopy(path, quiet) {
     const length = Number(r.headers.get('Content-Length')) || 0, room = await roomLeft();
     if (length && room != null && length > room) { r.body?.cancel().catch(() => {}); throw new DOMException(`${length} bytes, with ${Math.max(0, room)} left`, 'QuotaExceededError'); }
     const body = isBinary(path) ? { blob: await bodyOf(r, path, true) } : { text: await bodyOf(r, path, false) };
-    let sha256;
-    if (body.blob?.size > 16 * 1024 * 1024) {
-      try { sha256 = (await api('/api/sha256?path=' + encodeURIComponent(path))).sha256; } catch { /* old hub or virtual book page */ }
-    }
-    if (!(await idb.put('docs', { key, root: config.root, path, ...body, sha256, ts: Date.now() }))) throw idb.refused || new DOMException('The copy was not stored.', 'UnknownError');
+    if (!(await idb.put('docs', { key, root: config.root, path, ...body, ts: Date.now() }))) throw idb.refused || new DOMException('The copy was not stored.', 'UnknownError');
     if (!(await idb.readable('docs', key, body.blob ? { size: body.blob.size } : { length: body.text.length }))) { await idb.del('docs', key); throw new DOMException('The copy could not be read back from this device.', 'NotReadableError'); }
     if (isPdf(path)) {
       const viewer = await keepViewer();
@@ -2486,7 +2442,6 @@ async function keepCopy(path, quiet) {
       const gallery = await keepCards(path);
       if (gallery !== true) { await idb.del('docs', key); throw gallery; }
     }
-    rejectedContent.delete(path);
     kept.add(path);
     askDurable();
     stored = true;
@@ -5179,7 +5134,7 @@ async function fetchDoc(path) {
   if (docOf(path)?.made) return `# ${config.title}\n`;   // the front page made for a workspace that has none
   let text = await docText(path);
   if (text == null) return '# Not on this device\n\nThe server is not reachable, and no copy of this document was kept here.\n';
-  if (path.endsWith('.md') || text === WAITING) return text;
+  if (path.endsWith('.md')) return text;
   const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((t) => t.length + 1)));
   const name = path.split('/').pop();
   return `# ${name}\n\n${fence}${LANG[name] || LANG[name.split('.').pop()] || ''}\n${text}\n${fence}\n`;   // by its whole name first: Makefile, CMakeLists.txt
@@ -5586,7 +5541,6 @@ async function drawDoc(pane, hash, keepScroll) {
     if (m.tagName === 'VIDEO') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; }
   }
   colourCode(article);
-  sandboxButtons(article, path);
   hideAnswers(article);
   labelTables(article);
   if (docOf(path)?.front) appendSearches(article);   // the tags are a box over the title (renderLatest)
@@ -5651,73 +5605,6 @@ function colourCode(root) {
     if (!lang || !hljs.getLanguage(lang)) continue;
     code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value;
   }
-}
-
-// The code sandbox (js/sandbox.js): under each block of JavaScript, a button that opens it in an editor, runs it on this
-// device and shows what it printed and returned; a ```tests block straight after it is its cases (shown as they are,
-// marked as cases). A block of C or C++ with a main of its own runs too (compiled on the device, once the compiler is
-// kept). A whole source file is one block: a .js, .c or .cpp file runs, compiled with the files beside it, and a
-// Python file opens to edit a copy (on this device only: the file itself, an added folder's above all, is never written).
-// TypeScript runs as JavaScript does (its types stripped). A block of HTML opens as a page with a live preview, with the
-// ```css and ```js blocks straight after it as its CSS and script (they get no button of their own); a block of CSS
-// alone opens on a sample page; a .html or .css file of a codebase, with the stylesheets and scripts it names beside it. The buttons
-// carry no text of their own (their label is the style sheet's), so a highlight's words and the document's blocks
-// are what they were without them.
-let sandboxLib = null;
-const sandboxMod = () => (sandboxLib ||= import('./js/sandbox.js').catch((e) => { sandboxLib = null; throw e; }));
-async function sandboxButtons(article, path) {
-  const blocks = [...article.querySelectorAll('pre > code')];
-  if (!blocks.length) return;
-  const whole = !/\.md$/i.test(path);
-  const langOf = (code) => (code.className.match(/language-([\w+#-]+)/) || [])[1] || '';
-  const quick = /^(js|javascript|mjs|cjs|ts|typescript|html|css)$/i, native = /^(c|cpp|c\+\+|cc)$/i, edits = /^(js|javascript|mjs|cjs|c|cpp|python|xml)$/i;
-  // In a lesson, a block of C or C++ is offered only when it is a whole program (it has a main): most are fragments.
-  const offered = (c) => quick.test(langOf(c)) || (native.test(langOf(c)) && (whole || /\bmain\s*\(/.test(c.textContent))) || (whole && edits.test(langOf(c)));
-  // The blocks that go with a block of HTML: a ```css and a ```js straight after it (each at most once), in either order.
-  const taken = new Set(), partsOf = (i) => {
-    const parts = {};
-    for (let j = i + 1; j < blocks.length && j <= i + 2; j++) {
-      const l = langOf(blocks[j]).toLowerCase(), k = l === 'css' ? 'css' : /^(js|javascript)$/.test(l) ? 'js' : null;
-      if (!k || parts[k] != null || blocks[j - 1].parentElement.nextElementSibling !== blocks[j].parentElement) break;
-      parts[k] = blocks[j].textContent.replace(/\n$/, '');
-      taken.add(j);
-    }
-    return parts;
-  };
-  if (!blocks.some(offered)) return;
-  let sb;
-  try { sb = await sandboxMod(); } catch { return; }   // not on this device (an old copy of the reader, kept before the sandbox)
-  blocks.forEach((code, i) => {
-    const pre = code.parentElement;
-    // A header opens to edit, not to run; a page of a codebase is shown as its code under hljs's name for HTML, "xml".
-    const lang = whole && /\.(h|hh|hpp|hxx|inc)$/i.test(path) ? 'h' : whole && /\.html?$/i.test(path) ? 'html' : langOf(code);
-    if (lang === 'tests') { pre.classList.add('sbCases'); return; }
-    if (taken.has(i) || !offered(code)) return;
-    const parts = !whole && lang.toLowerCase() === 'html' ? partsOf(i) : null;
-    const next = blocks[i + 1], tests = next && langOf(next) === 'tests' && pre.nextElementSibling === next.parentElement ? next.textContent.replace(/\n$/, '') : '';
-    const bar = el('div', 'sbBar'), go = el('button', 'sbOpen');
-    go.type = 'button';
-    go.dataset.label = sb.web(lang) ? '▶ Try it: live preview' : sb.runnable(lang) ? (tests ? '▶ Try it: ' + sb.parseTests(tests).length + ' test cases' : '▶ Try it') : '✎ Open in sandbox';
-    go.setAttribute('aria-label', go.dataset.label.replace(/^\W+/, ''));
-    go.title = sb.runnable(lang) ? 'Open this code in the sandbox, to edit and run it here' : 'Open a copy of this file in the sandbox, to edit (running ' + lang + ' is not there yet)';
-    // The files beside a file of a folder, for C and C++: its headers, and the sources it is built with (sandbox.js).
-    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
-    // For a page (.html, .css), the stylesheets and scripts beside it, which it may name.
-    const kinds = sb.web(lang) ? /\.(css|js|mjs)$/i : /\.(c|h|cc|cpp|cxx|hh|hpp|hxx|inc)$/i;
-    const beside = async () => {
-      const near = docs.filter((d) => d.path !== path && d.path.startsWith(dir) && !d.path.slice(dir.length).includes('/') && kinds.test(d.path)).slice(0, 40);
-      const out = {};
-      for (const d of near) { const t = await docText(d.path).catch(() => null); if (t != null) out[d.path.slice(dir.length)] = t; }
-      return out;
-    };
-    go.onclick = () => sb.openSandbox({
-      code: code.textContent.replace(/\n$/, ''), lang, tests, store, key: path + '#' + i,
-      file: whole ? path.split('/').pop() : '', files: whole && (sb.compiled(lang) || sb.web(lang)) ? beside : null, parts,
-      title: whole ? path.split('/').pop() : (docOf(path)?.title || path.split('/').pop()), source: whole ? path : path + ', block ' + (i + 1),
-    }).catch(showProblem);
-    bar.append(go);
-    pre.after(bar);
-  });
 }
 
 // ---- music ---------------------------------------------------------------------------
@@ -12780,8 +12667,6 @@ $('moved').onclick = () => { location.href = '/'; };
   else { if (want && hash) goTo(state.active, hash); chrome(); }
   focusTree();   // the list starts short, at where you are
   renderNet();
-  contentReady = true;
-  recoverContent();
   flush(); // anything left waiting from last time
   if (awayFor > AWAY) setTimeout(() => showWhereWas(wasAt), 1200);
 })().catch(showProblem);

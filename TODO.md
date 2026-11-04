@@ -253,6 +253,7 @@ A long press on a line of the file list, a card, a tab or any other item opened 
 - [x] Automatically separate tags supplied only by Focus Aid clips into their own navigation fold; general and clip tags start collapsed and remember expansion. Bound all tag chip clouds with vertical scrolling.
 - [x] Verified on Windows: isolated server build, 293 contract requests, 129 anchor and 56 engine-file checks; browser checks for file tags and front page; scratch browser check for automatic separation, collapsed defaults and scrolling 101 chips. Symbolic-link and served-folder checks skip on Windows.
 
+
 ## Front page pictures, the boxes as masonry, the Tags box; tag thumbnails (25 October 2026; `REVIEW.md`, 82)
 
 - [x] Tag thumbnails (asked): `targetThumb` before every line under a tag (file list, search, the front page's Tags box, a tag's page; file-given tags too): a picture itself, a video's first frame, a PDF's first page or a book's cover, a folder's picture from inside, else the sign of its kind; fetched in sight, one at a time (`coverSeen`)
@@ -599,11 +600,13 @@ Looked at in headless Chromium at 390×844 (a phone upright), 844×390 (on its s
 - [x] Checked: the browser suite (the notes check now also: Enter makes a new line; a note with nothing selected is not saved and stays in the box; on words selected it is a highlight in the colour in use. Notes are now written on selected words in outbox, full storage and workspaces, with Ctrl+Enter). With the released 0.3.1 (lockfile on `v0.3.1`, `9a54d2e`): the browser suite 21 of 21 (outbox, full storage and workspaces each select words in a paragraph of their own: a highlight the check before made is redrawn meanwhile, and took a selection made on the same words in one full run), `test/anchors.mjs` 130, `make test`; and the reader on a 390 px touch screen, words selected mid-line and at the line's end: the flyout beside them, right then left, never over them, one swatch and "note", in the reader's colours. [ ] On an iPhone itself: the flyout clear of Copy and Look Up; Enter on its keyboard
 - Terminal questions written into `notes.json` by Claude (CLAUDE.md, "Questions asked in the terminal") have no words and stay as they are: the rule is the reader's, for what is written in it
 
+
 ## The flyout is the engine's too (22 October 2026)
 
 - [x] The panel over a selection or a highlight (swatches, "note", what is written on the passage, remove or delete) is the engine's `marginalia-engine/flyout` since its 0.3.0 (made there from this reader's `showFlyout`). The reader keeps only what each button does (`actions`: `pickType`, `highlightSelection` then the note box, `editNote`, the delete) and its look: `#flyout` sets the engine's `--mg-flyout-*` variables from the reader's theme (`index.html`); the engine's `flyout.css` has the rest, and its larger sizes for a finger come from `(pointer: coarse)` where the reader used its phone layout. `showFlyout`/`hideFlyout` stay as the reader's names for it; `annotationsOf` and `firstWords` are gone (the engine's `threadOn` picks what is written on a passage). `hub/package.json` asks for `^0.3.0`; `sw.js` keeps `flyout.js` and `flyout.css` with the page (it cannot start without them); the swatches' class is `mg-fl-sw`, left out of the reader's pressed and hover button styles like `.sw`
 - [x] Checked: the browser suite, 21 of 21 (its flyout steps on the engine's class names; `moments` now waits for the note to reach the file, not only the page: it failed once when the machine was loaded); `test/anchors.mjs` (130, now also: no flyout of the reader's own); `make test` (engine files 53: the flyout's two files served from the manifest, nothing else); screenshots of the flyout over a highlight with a note and a reply, before and after, on a desktop and a phone: the same to the pixel's eye, same size and contents
 - [ ] Next on the same line, in the engine: the note box (writing, editing, replying to a note on a highlight; the engine's `TODO.md`, ninth pass)
+
 
 ## No engine code left here: the server's C++ anchors come from the engine too (22 October 2026)
 
@@ -611,6 +614,7 @@ Looked at in headless Chromium at 390×844 (a phone upright), 844×390 (on its s
 - [x] Checked with 0.2.1 built locally: `make test` (units: the installed header against the installed cases, 129; 275 requests; links; served), and a build with 0.2.0 installed stops with the message. Then with the release itself: see the next line
 - [x] Lockfile on the `v0.2.1` tag (package commit `38c0a3f`, made by the engine's release workflow from the merge `756e9d4`); with it, from a clean build: `make test` (units 129 + 51, 275 requests, links, served) and `test/anchors.mjs` (127). CI on the pull request
 - Not checked: Windows and macOS builds (the include path is the only change for them: standard `-I`, no system-specific code)
+
 
 ## The document engine installed from its repository; the hub keeps no copy of it (21 October 2026)
 
@@ -698,7 +702,7 @@ Every step of "The document engine" (below) is done: the engine's release 0.2.0 
 - [ ] Check from the iPhone that the name is found on the home Wi-Fi (only this Mac has resolved it so far)
 - [ ] Windows: build (`make` in MSYS2 UCRT64, now linking `dnsapi`) and try the announcement; `WINDOWS.md`
 - [ ] Linux / Raspberry Pi: name the machine `learner-servr`, or write an avahi half for `sys::announce`
-- [x] The same state folder on two computers (one authority, one list of paired devices), so the name is the hub whichever computer runs it: carried by the hand-off (26 October 2026, top of this file); `issuer-key.pem` is then on both; `CERTIFICATES.md`, `REVIEW.md` 88
+- [ ] The same state folder on two computers (one authority, one list of paired devices), so the name is the hub whichever computer runs it: `issuer-key.pem` would then be on both; a line in `CERTIFICATES.md` and `REVIEW.md` when done
 
 ## The reader on a phone, tags, keeping, adding folders (19 October 2026, branch `tags-and-folder-keep`)
 
@@ -898,6 +902,7 @@ When every step above is done the engine is fully extracted: the hub keeps no co
 - [x] A saved HTML page cannot load anything from the internet (the content policy on `/raw/`; not an option, always on)
 - [ ] Confirm on a real phone that an external link opens the default browser (could not be observed in the test browser)
 
+
 ## Next phase: highlight and annotate, Hypothesis-style
 
 **Formats**
@@ -1018,7 +1023,7 @@ Still to do:
 - [x] Send and receive files in pieces instead of reading them whole
 - [x] HTTP Range requests, so video can be played and a large PDF fetched a piece at a time. [ ] Cache headers: everything is still sent whole each time (review, 33)
 - [x] Keep connections open between requests
-- [x] One address for every other device, `learner-servr.local`, announced by the server itself (19 October; see the top of this file). [x] One hub on two computers (one running at a time), so a phone keeps the one installed reader: `npm run handoff:out` / `handoff:in` (26 October 2026, top of this file)
+- [x] One address for every other device, `learner-servr.local`, announced by the server itself (19 October; see the top of this file). [ ] One hub on two computers (Windows and the Mac, one running at a time), so a phone keeps the one installed reader: the same state folder on both, and the same `data/` (it is not in git), synced by something outside the hub or served from one place
 - [ ] One notes file per document, so a save rewrites a small file
 - [ ] Run the page against `hubd` in a browser for a full session (only the API has been compared so far)
 - [x] `hub/server.js` deleted. The last commit that has it is `d8d878f`, if it is ever needed for comparison
