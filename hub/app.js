@@ -1412,6 +1412,8 @@ let roomSaid = '';   // why the last copy could not be kept, for want of room: s
 let outbox = [], pendingFiles = [], kept = new Set(), flushing = false;
 const keyOf = (path) => config.root + '|' + path;
 const isPending = (path) => pendingFiles.some((f) => f.path === path);
+// The file itself is on this device: a kept copy, or added here and waiting to be sent (both open without the server).
+const onDevice = (path) => kept.has(path) || isPending(path);
 const canKeep = (path) => !docOf(path)?.made;   // documents, and (one at a time, or by their own "keep all") music, pictures and video
 function saveLocal() {
   store.set('notes:' + config.root, notes);
@@ -2495,7 +2497,7 @@ async function keepParts(path, text) {
 }
 // The address of a kept file's copy, for a page shown from its own: '' if this device has none.
 async function keptUrl(path) {
-  if (!kept.has(path)) return '';
+  if (!onDevice(path)) return '';
   const u = await mediaSrc(path);
   return u.startsWith('blob:') ? u : '';
 }
@@ -2728,15 +2730,17 @@ async function unreadable(key) {
 // ("WebKitBlobResource error 1"; WebKit bugs 235687 and 292142) while reading its bytes works. Null when there is no
 // copy, or it cannot be read (then said, with the browser's reason, on the line over the file list).
 const WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Firefox/.test(navigator.userAgent);
+// A file added on this device and not yet sent is read the same way, from where it waits (the "files" store).
 async function keptBlob(path) {
   let copy;
-  try { copy = await idb.get('docs', keyOf(path)); } catch (e) { return copyUnread(path, e); }
+  try { copy = await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)); } catch (e) { return copyUnread(path, e); }
   if (!copy?.blob) return null;
   if (!WEBKIT) return copy.blob;
   try { return new Blob([await copy.blob.arrayBuffer()], { type: copy.blob.type }); } catch (e) { return copyUnread(path, e); }
 }
 function copyUnread(path, e) {
-  net.said = `The copy of “${path.split('/').pop()}” on this device cannot be read (${e?.name || 'Error'}: ${e?.message || e}). Remove it under “On this device”, and keep it again with the server in reach.`;
+  if (isPending(path)) net.said = `“${path.split('/').pop()}”, added on this device and not yet sent, cannot be read from this device's storage (${e?.name || 'Error'}: ${e?.message || e}). Discard it (its ↑ mark) and add it again.`;
+  else net.said = `The copy of “${path.split('/').pop()}” on this device cannot be read (${e?.name || 'Error'}: ${e?.message || e}). Remove it under “On this device”, and keep it again with the server in reach.`;
   renderNet();
   setTimeout(() => { net.said = ''; renderNet(); }, 20000);
   return null;
@@ -2744,7 +2748,7 @@ function copyUnread(path, e) {
 // Where a picture or video is read from: the copy on this device if there is one, else the server.
 const blobUrls = new Map();
 async function mediaSrc(path) {
-  if (!kept.has(path)) return srcOf(path);
+  if (!onDevice(path)) return srcOf(path);
   if (!blobUrls.has(path)) {
     const blob = await keptBlob(path);
     if (!blob) return srcOf(path);
@@ -2836,13 +2840,17 @@ async function flush() {
   try {
     while (outbox.length) {
       const op = outbox[0];
-      let r = null;
+      let r = null, f = null;
       if (op.kind === 'add') r = await call('/api/notes', json('POST', op.at ? { ...op.note, at: op.at } : op.note));
       else if (op.kind === 'set') r = await call('/api/notes/' + op.id, json('PUT', op.at ? { ...op.fields, at: op.at } : op.fields));
       else if (op.kind === 'del') r = await call('/api/notes/' + op.id, json('DELETE'));
       else if (op.kind === 'file') {
-        const f = await idb.get('files', keyOf(op.path));
-        if (f) r = await call('/api/upload?path=' + encodeURIComponent(op.path), { method: 'POST', body: f.blob });
+        f = await idb.get('files', keyOf(op.path));
+        // WebKit: a Blob from IndexedDB handed to fetch may fail as one shown from there does (see keptBlob), and the
+        // failure would look like the hub being out of reach, for ever: its bytes are read first and sent from memory.
+        let body = f?.blob;
+        if (body && WEBKIT) { try { body = new Blob([await body.arrayBuffer()], { type: body.type }); } catch (e) { stuck = `“${op.path.split('/').pop()}”, added on this device, cannot be read from its storage (${e?.name || 'Error'}: ${e?.message || e}). It is kept waiting; discard it (its ↑ mark) and add it again.`; break; } }
+        if (f) r = await sendFile(op, body);
         else { refused.push({ what: opLabel(op), why: 'its contents were not kept on this device, so it could not be sent', ts: Date.now() }); store.set('refused:' + config.root, refused); }
       }
       if (r && !r.ok) {
@@ -2854,12 +2862,14 @@ async function flush() {
         if (!moot) { refused.push({ what: opLabel(op), why, ts: Date.now() }); store.set('refused:' + config.root, refused); }
       }
       if (op.kind === 'file' && (!r || r.ok)) {
+        const said = r ? await r.clone().json().catch(() => null) : null, at = said?.path || op.path;
+        // On the hub now. It stays on this device as a kept copy, so what was added here still opens without the server.
+        if (r && f?.blob) await keepSent(at, f.blob);
         await idb.del('files', keyOf(op.path));
         pendingFiles = pendingFiles.filter((x) => x.path !== op.path);
         sentFile = true;
         // Kept by the hub under a shorter name (its own was too long for the hub's system): a tab showing it follows.
-        const said = r ? await r.clone().json().catch(() => null) : null;
-        if (said?.path && said.path !== op.path) for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === op.path ? said.path : t)); if (pane.active === op.path) pane.active = said.path; }
+        if (at !== op.path) for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === op.path ? at : t)); if (pane.active === op.path) pane.active = at; }
       }
       outbox.shift();
       saveLocal();
@@ -2867,7 +2877,104 @@ async function flush() {
   } catch { /* still out of reach: everything left stays in the outbox */ }
   flushing = false;
   renderNet();
-  if (sentFile && net.online) loadDocs();
+  if (sentFile && net.online) {
+    await loadDocs();
+    for (const path of keepAfterList) { keepAfterList.delete(path); if (net.online && allDocs.some((d) => d.path === path)) await keepCopy(path, true); }
+    renderTree();
+    renderNet();
+  }
+}
+// A file added on this device, sent. The hub never writes over a file it has (`skipped`: POST /api/upload in
+// server-cpp/API.md), and while this device was away another may have put a different file under the same name in
+// the inbox: that answer was taken as sent, and the file added here was then let go from this device, lost. Now a
+// skip counts as sent only when the hub's file is this one (sent before, its answer lost on the way back): the same
+// size, then the same bytes. Otherwise the file is given the next free name ("photo 2.jpg") and sent again, and the
+// notes made on it, and pictures in notes that show it, follow it there (renamePending). Throws when out of reach.
+async function sendFile(op, blob) {
+  for (let tries = 0; tries < 50; tries++) {
+    const r = await call('/api/upload?path=' + encodeURIComponent(op.path), { method: 'POST', body: blob });
+    if (!r.ok) return r;
+    if (!(await r.clone().json().catch(() => null))?.skipped) return r;
+    const folder = op.path.split('/').slice(0, -1).join('/');
+    const there = await call('/api/files?path=' + encodeURIComponent(folder)).then((x) => (x.ok ? x.json() : [])).catch((e) => { if (e?.offline) throw e; return []; });
+    const theirs = Array.isArray(there) ? there.find((x) => x.path === op.path) : null;
+    if (theirs && theirs.size === blob.size && (await sameBytes(op.path, blob))) return r;
+    const taken = new Set([...(Array.isArray(there) ? there.map((x) => x.path) : []), ...allDocs.map((d) => d.path), ...pendingFiles.map((x) => x.path)]);
+    const name = op.path.split('/').pop();
+    let to = op.path;
+    for (let n = 2; taken.has(to); n++) to = (folder ? folder + '/' : '') + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
+    if (!(await renamePending(op.path, to))) return new Response(JSON.stringify({ error: `“${name}” is on the hub already with other contents, and could not be given another name on this device` }), { status: 507, headers: { 'Content-Type': 'application/json' } });
+    net.said = `“${name}” was already on the hub with other contents: the one added here is sent as “${to.split('/').pop()}”.`;
+    setTimeout(() => { net.said = ''; renderNet(); }, 15000);
+  }
+  return new Response('{"error":"no free name was found for it"}', { status: 409, headers: { 'Content-Type': 'application/json' } });
+}
+// Whether the hub's file at `path` holds exactly these bytes: read from the hub a piece at a time and compared with
+// the same piece of the file here, so neither is held whole.
+async function sameBytes(path, blob) {
+  const r = await call(rawUrl(path));
+  if (!r.ok || !r.body) return false;
+  const reader = r.body.getReader();
+  let at = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return at === blob.size;
+      if (at + value.length > blob.size) return false;
+      const mine = new Uint8Array(await blob.slice(at, at + value.length).arrayBuffer());
+      for (let i = 0; i < value.length; i++) if (mine[i] !== value[i]) return false;
+      at += value.length;
+    }
+  } finally { reader.cancel().catch(() => {}); }
+}
+// A file waiting to be sent, given another name before it is sent: moved in this device's storage (written under the
+// new name and read back before the old is removed), and everything here that names it follows: the outbox (its own
+// entry, notes on it, pictures in notes), the notes, the file list and the tabs. False if it could not be moved.
+const mdRef = (p) => encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29');   // as a picture in a note names it (notePictures)
+async function renamePending(from, to) {
+  const rec = await idb.get('files', keyOf(from));
+  if (!rec?.blob) return false;
+  if (!(await idb.put('files', { ...rec, key: keyOf(to), path: to }))) return false;
+  if (!(await idb.readable('files', keyOf(to), { size: rec.blob.size }))) { await idb.del('files', keyOf(to)); return false; }
+  await idb.del('files', keyOf(from));
+  const refFrom = '](' + mdRef(from) + ')', refTo = '](' + mdRef(to) + ')';
+  const retext = (t) => (typeof t === 'string' ? t.split(refFrom).join(refTo) : t);
+  const renote = (n) => { if (!n) return; if (n.doc === from) n.doc = to; n.text = retext(n.text); };
+  for (const op of outbox) {
+    if (op.kind === 'file' && op.path === from) op.path = to;
+    if (op.kind === 'add') renote(op.note);
+    if (op.kind === 'set' && op.fields) { if (op.fields.doc === from) op.fields.doc = to; if ('text' in op.fields) op.fields.text = retext(op.fields.text); }
+  }
+  for (const n of notes) renote(n);
+  for (const x of pendingFiles) if (x.path === from) x.path = to;
+  // The hub's own file under the old name (listed from serverDocs) stays as it is; the one added here is listed anew.
+  allDocs = allDocs.filter((d) => d.path !== from || serverDocs.includes(d));
+  allDocs.push({ path: to, group: to.split('/').slice(0, -1).join('/'), title: to.split('/').pop(), side: false, front: false });
+  for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === from ? to : t)); if (pane.active === from) pane.active = to; }
+  if (blobUrls.has(from)) { blobUrls.set(to, blobUrls.get(from)); blobUrls.delete(from); }
+  saveLocal();
+  applyLocks();
+  renderTree();
+  renderNotes();
+  return true;
+}
+// A file sent from here, kept on this device as a copy of the hub's (as its keep mark would), so it opens without the
+// server as it did while it waited. The file itself is kept, as a picture, a PDF or a song is kept; a document the
+// hub reads out (its text, /api/doc) is fetched as keepCopy fetches it, once the list of documents has it. Counted as
+// kept only once it reads back whole; if it is not, it is simply on the hub, as anything not kept is.
+const keepAfterList = new Set();
+async function keepSent(path, blob) {
+  if (!canKeep(path) || kept.has(path)) return;
+  if (!isBinary(path)) { keepAfterList.add(path); return; }
+  const key = keyOf(path);
+  try {
+    // WebKit: a Blob from IndexedDB, stored again, may not read back (see keptBlob): its bytes are written instead.
+    const body = WEBKIT ? new Blob([await blob.arrayBuffer()], { type: blob.type }) : blob;
+    if (!(await idb.put('docs', { key, root: config.root, path, blob: body, ts: Date.now() }))) return void noteRefusal(idb.refused, path);
+    if (!(await idb.readable('docs', key, { size: blob.size }))) return void (await idb.del('docs', key));
+    if (isPdf(path) && (await keepViewer()) !== true) return void (await idb.del('docs', key));
+  } catch (e) { if (!e?.offline) noteRefusal(e, path); await idb.del('docs', key); return; }
+  kept.add(path);
 }
 // While something is stuck, try again every half minute.
 setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
@@ -5596,7 +5703,7 @@ function skipButtons(media) {
   on.onclick = () => skip(media(), 10);
   return [back, on];
 }
-const playable = (path) => net.online || kept.has(path);
+const playable = (path) => net.online || onDevice(path);
 
 async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
@@ -5608,7 +5715,7 @@ async function playTrack(path, start = true) {
   music.url = null;
   fadeAsked = null;
   let src = '';
-  if (kept.has(path)) { const blob = await keptBlob(path); if (blob) src = music.url = URL.createObjectURL(blob); }
+  if (onDevice(path)) { const blob = await keptBlob(path); if (blob) src = music.url = URL.createObjectURL(blob); }
   if (!src) src = await srcOf(path);
   music.path = path;
   player.src = src;
@@ -6375,7 +6482,7 @@ const marginalia = () => (mgLib ||= Promise.all(['index', 'selection', 'themes',
   return Object.assign({}, ...parts);
 }).catch((e) => { mgLib = null; throw e; }));
 // A PDF's file, for the engine, which reads it in place: the copy kept on this device, or the whole file from the server.
-const pdfBlob = async (path) => (kept.has(path) ? await keptBlob(path) : null) || call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
+const pdfBlob = async (path) => (onDevice(path) ? await keptBlob(path) : null) || call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
 // The file's SHA-256 is what the engine knows it by. Working it out reads the whole file, so it is remembered.
 const mgPrints = () => store.get('mgPrints:' + config.root) || {};
 // A book (an .epub) is opened in the engine while one of its pages is open. From this hub the engine reads it from the
@@ -6993,7 +7100,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     try {
       // From this server, a PDF that is not kept here is read in pieces as pages are drawn (engine.open({ url })), and its
       // SHA-256 comes from the server; otherwise the engine reads the copy on this device (or another hub's file, whole).
-      const lib = await marginalia(), fromHere = !kept.has(path) && net.online && !hub.url;
+      const lib = await marginalia(), fromHere = !onDevice(path) && net.online && !hub.url;
       const print = fromHere ? await serverPrint(path) : null;
       let summary;
       if (print) {
@@ -7173,7 +7280,7 @@ function showPdf(pane, path) {
   v.body.replaceChildren(box);
   // This server's own address can be given to a frame or to PDF.js. Otherwise (no server in reach, or another hub's
   // file) the reader draws the pages itself, from the copy kept on this device, or from the other hub while it answers.
-  const here = net.online && !hub.url, copy = !here && (kept.has(path) || (!!hub.url && net.online));
+  const here = net.online && !hub.url && !isPending(path), copy = !here && (onDevice(path) || (!!hub.url && net.online));
   if (here || copy) {
     const own = copy || (state.pdfOwn ?? true), mine = el('button', '', 'reader');
     mine.title = 'Draw the pages in the reader itself, where their words can be highlighted and written about. Off: the browser\'s own PDF viewer, in which nothing can be highlighted.';
@@ -12361,7 +12468,7 @@ $('moved').onclick = () => { location.href = '/'; };
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && docOf(p)?.links && !(await cardsKept(p))) await keepCards(p); }, 5000);
   // Pages that run (runsItself) kept before their answer was kept too: caught up the same way.
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
-  if (net.online && [...kept].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
+  if (net.online && [...kept, ...pendingFiles.map((f) => f.path)].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
   try { notes = outbox.some((op) => op.kind !== 'file') ? store.get('notes:' + config.root) || [] : (await early.notes) || await api('/api/notes'); seeStamps(notes); saveLocal(); }

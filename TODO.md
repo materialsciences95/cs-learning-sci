@@ -1,5 +1,22 @@
 # Hub — to do
 
+## Files added with the hub out of reach: opened here, sent when it is back (4 November 2026; `REVIEW.md` 110)
+
+Asked: "Should be able to upload a file from a client device while its offline and view it on that client, have it sync to the hub once connected to the hub again"
+
+Most of it was there (the + button, `addFiles`: held in IndexedDB's `files` store, an outbox entry, sent by `flush` when the hub answers; 109 added the read-back and the quota line). What did not work, and now does (`hub/app.js`):
+
+- [x] A PDF, a picture, a sound or video file added offline did not open on the device: they were asked of the server (`mediaSrc`, `pdfBlob`, the PDF pane's `here`/`copy`, the player's `playable`, `keptUrl` all looked at `kept` only). Now `onDevice(path)` (kept, or waiting to be sent), and `keptBlob` reads a waiting file from `files` (into memory first on WebKit, as for kept copies). Text and markdown already opened (`docText`)
+- [x] The hub never writes over a file it has (`{ "skipped": true }`, `POST /api/upload`), and `flush` took that as sent and let the file go from the device: a file of the same name added to the inbox by another device meanwhile lost this one. Now `sendFile`: a skip counts as sent only when the hub's file is this one (same size from `GET /api/files`, then the same bytes, compared a piece at a time: `sameBytes`). Otherwise it is renamed "name 2.ext" (the first free name) on the device and sent again (`renamePending`: the record moved and read back before the old goes; the outbox entry, notes on it (`doc`) and pictures in notes and in waiting note edits (`](inbox/…)`), the list and the tabs follow), and the line over the file list says so
+- [x] Once sent, the file used to be deleted from the device, so what was added here no longer opened offline. Now it stays as a kept copy (`keepSent`): a picture, PDF or sound file moved into `docs` as it is and read back (a PDF also keeps what draws it), a document the hub reads out (markdown, text) fetched as its keep mark would (`keepCopy`) once the list has it. If either fails, it is simply on the hub, as anything not kept
+- [x] On WebKit the waiting file is read into memory before it is sent (a Blob from IndexedDB handed to `fetch` may fail like one shown from there, and that failure looked like the hub being away, for ever); a file that cannot be read is said, and left waiting to be discarded
+- [x] At start, with the hub in reach, what draws a PDF is kept when a waiting file is a PDF, as when a kept one is
+- [x] `test/offline.mjs`, "added offline" (as Chromium and as an iPhone): the server's process stopped, five files added through `#fileInput` (markdown, PDF, two PNGs, a WAV); listed, each opened from the device, and again after a reload; then, on the hub's disk, a different `inbox/clash.png` and the same `inbox/same.wav` written, and the server started: with nothing pressed, every file reaches the hub as it was added, the other `clash.png` is untouched and this one is `clash 2.png`, `same.wav` is not sent twice; then with the server stopped again each still opens
+- [ ] Not run in this session: `npm run test:offline` and the browser suite against the real server (see the thread's note in 110 for why, if still so); CI runs both. Not tried on a real iPhone, in Safari, or on Windows (no server code changed)
+- [ ] Sent only while the reader is open: iOS has no Background Sync for a home-screen app, so a file waits until the app is opened with the hub in reach (it finds the hub by itself within seconds: the probe in `app.js`)
+- [ ] A device that has never drawn a PDF with the hub in reach cannot draw one added offline until it has (the reader says so); it can after its next start with the hub in reach
+- [ ] Not changed: a file over the server's or this device's limit is still refused when added (said), and a file the hub refuses for good (413, 400) stays on the device, marked waiting, until discarded
+
 ## A photo button in the note box (3 November 2026; `REVIEW.md` 109)
 
 Asked: "Whats it like adding an ios/phone add photo button for annotation text editor? Could it auto convert heic to jpg? Could there be a crop feature or would it be better off cropped in the ios"
