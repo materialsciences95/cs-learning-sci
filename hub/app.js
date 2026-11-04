@@ -2887,7 +2887,17 @@ async function addFiles(fileList) {
     if (file.size > limit) { left.push(`“${name}” is over ${mb(limit)}: put it in a folder and use "Upload a folder", which sends large files straight from the disk`); continue; }
     let path = 'inbox/' + name;
     for (let n = 2; docs.some((d) => d.path === path); n++) path = 'inbox/' + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
-    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) { left.push(`no room on this device for “${name}”`); continue; }
+    // Kept only once it reads back from this device's storage whole (idb.readable): a file the browser refused, or lost
+    // part of, is said so, and for want of room with what the browser reports (noteRefusal), never as added.
+    const room = await roomLeft();
+    if (room != null && file.size > room) { noteRefusal(new DOMException('no room', 'QuotaExceededError'), path); left.push(`no room on this device for “${name}” (${mb(file.size)}; the browser reports ${mb(Math.max(0, room))} left)`); continue; }
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+      const err = idb.refused;
+      left.push(noteRefusal(err, path) ? `no room on this device for “${name}”` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}`);
+      continue;
+    }
+    if (!(await idb.readable('files', keyOf(path), { size: file.size }))) { await idb.del('files', keyOf(path)); left.push(`“${name}” did not read back whole from this device's storage: add it again`); continue; }
+    askDurable();
     pendingFiles.push({ path });
     added.push(path);
     outbox.push({ kind: 'file', path });
@@ -10995,11 +11005,23 @@ function paintNotePics() {
 input.addEventListener('input', paintNotePics);
 // A picture or video pasted into the note box, or dropped on it: added to the inbox (as "add files" does: kept on this
 // device until sent) and written in where the caret is. Anything else pasted or dropped is left to the browser.
-async function notePictures(files) {
-  const pics = files.filter((f) => /^(image|video)\//.test(f.type));
+// A picture from the note box's photo button comes the same way (`word` "photo" names it, as "pasted" names a paste).
+// Every picture is first made fit to keep (notePhoto): a photo is 3-5 MB, and shares this device's room with the copies.
+const isHeic = (f) => /^image\/hei[cf](-sequence)?$/i.test(f.type) || (!f.type && /\.hei[cf]$/i.test(f.name));
+async function notePictures(files, word = 'pasted') {
+  const pics = files.filter((f) => /^(image|video)\//.test(f.type) || isHeic(f));
   if (!pics.length) return false;
-  const named = pics.map((f) => (/^image\.(png|jpe?g|gif|webp)$/i.test(f.name) || !f.name ? new File([f], `pasted ${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.')}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f));
+  const when = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.'), kept = [];
+  const fitted = [];
+  for (const f of pics) {
+    const { file, said } = await notePhoto(f, { crop: word === 'photo' });
+    if (said) kept.push(said);
+    if (file) fitted.push(file);   // none: its crop was cancelled
+  }
+  if (!fitted.length) { input.focus(); return true; }   // every crop cancelled: back to writing
+  const named = fitted.map((f, i) => (/^image\.(png|jpe?g|gif|webp|hei[cf])$/i.test(f.name) || !f.name ? new File([f], `${word} ${when}${fitted.length > 1 ? ' ' + (i + 1) : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f));
   const paths = await addFiles(named);
+  if (kept.length && paths.length) { net.said = kept.join(' '); renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
   if (!paths.length) return true;
   const put = paths.map((p) => `![${p.split('/').pop().replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](${encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29')})`).join('\n');
   input.focus();
@@ -11007,6 +11029,138 @@ async function notePictures(files) {
   paintNotePics();
   return true;
 }
+// A picture made fit to keep with a note: redrawn on this device as a JPEG at most PHOTO_EDGE pixels on its long side,
+// turned as the camera held it. That turns a HEIC (an iPhone's own format, which only Apple's browsers show) into
+// what every browser shows, brings a 12-megapixel photo from 3-5 MB to about half a megabyte, and leaves behind what
+// the camera wrote in the file (where it was taken, among it). Kept as it is: a video, a GIF (it may move), an SVG,
+// and a picture already within the size and no larger than its redrawing would be. A HEIC this browser cannot read
+// (Chrome, Firefox, Windows: they have no decoder for it) is kept as it is, and `said` says it may not show elsewhere.
+// With `crop` (the photo button), the crop step comes first (cropPhoto): a photo cropped is always redrawn, and one
+// whose crop is cancelled is not added (file null).
+// Returns { file, said? }.
+const PHOTO_EDGE = 2048, PHOTO_QUALITY = 0.85;
+async function notePhoto(file, { crop = false } = {}) {
+  if (!/^image\//.test(file.type) && !isHeic(file)) return { file };
+  if (/^image\/(gif|svg)/i.test(file.type)) return { file };
+  let pic = null, w = 0, h = 0, url = null;
+  try {
+    pic = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    w = pic.width; h = pic.height;
+  } catch {
+    try {
+      url = URL.createObjectURL(file);
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      pic = img; w = img.naturalWidth; h = img.naturalHeight;
+    } catch { pic = null; }
+  }
+  const heic = isHeic(file), base = file.name.replace(/\.[^.]+$/, '') || 'image';
+  try {
+    if (!pic || !w || !h) return heic ? { file, said: `“${file.name}” is a HEIC photo, which this browser cannot read, so it was added as it is: it shows in Safari, and may not in other browsers.` } : { file };
+    let r = { x: 0, y: 0, w, h };
+    if (crop) {
+      const got = await cropPhoto(pic, w, h, file.name);
+      if (!got) return { file: null };
+      r = got;
+    }
+    const cut = r.w !== w || r.h !== h;
+    const k = Math.min(1, PHOTO_EDGE / Math.max(r.w, r.h)), cw = Math.max(1, Math.round(r.w * k)), ch = Math.max(1, Math.round(r.h * k));
+    const canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';   // a JPEG has no transparency: what was see-through is white, not black
+    g.fillRect(0, 0, cw, ch);
+    g.drawImage(pic, r.x, r.y, r.w, r.h, 0, 0, cw, ch);
+    const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', PHOTO_QUALITY));
+    canvas.width = canvas.height = 0;   // let the pixels go at once: a phone holds little
+    if (!blob) return heic ? { file, said: `“${file.name}” could not be turned into a JPEG here, so it was added as it is.` } : { file };
+    if (!heic && !cut && k === 1 && /^image\/(jpeg|png|webp)$/i.test(file.type) && file.size <= blob.size) return { file };
+    return { file: new File([blob], base + '.jpg', { type: 'image/jpeg', lastModified: file.lastModified }) };
+  } finally {
+    pic?.close?.();
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+// The crop step for a photo from the photo button: the photo over the whole screen, a frame on it to drag (inside it
+// moves it, a corner resizes it), and "Cancel", "Whole photo" and "Crop" (Escape and Enter for the first and last).
+// What is shown is a copy at most 1600 px on its long side (a phone's memory); the frame is worked back to the photo's
+// own pixels. Resolves { x, y, w, h } in those pixels, or null when cancelled.
+function cropPhoto(pic, w, h, name) {
+  return new Promise((done) => {
+    const box = el('div'), stage = el('div', 'cropStage'), bar = el('div', 'cropBar'), frame = el('div', 'cropFrame');
+    box.id = 'cropBox';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', 'Crop the photo');
+    const view = document.createElement('canvas'), s = Math.min(1, 1600 / Math.max(w, h));
+    view.width = Math.max(1, Math.round(w * s)); view.height = Math.max(1, Math.round(h * s));
+    view.getContext('2d').drawImage(pic, 0, 0, view.width, view.height);
+    for (const c of ['nw', 'ne', 'sw', 'se']) { const k = el('span', 'cropKnob ' + c); k.dataset.c = c; frame.append(k); }
+    stage.append(view, frame);
+    const cancel = el('button', '', 'Cancel'), whole = el('button', '', 'Whole photo'), ok = el('button', 'go', 'Crop');
+    for (const b of [cancel, whole, ok]) b.type = 'button';
+    bar.append(el('span', '', name || 'Photo'), cancel, whole, ok);
+    box.append(stage, bar);
+    document.body.append(box);
+    // The frame in the shown canvas's CSS pixels; it starts as the whole photo, inset a little to show it can move.
+    const size = () => view.getBoundingClientRect();
+    let f = null;
+    const place = () => { frame.style.left = f.x + 'px'; frame.style.top = f.y + 'px'; frame.style.width = f.w + 'px'; frame.style.height = f.h + 'px'; };
+    const fit = () => { const b = size(), m = Math.min(b.width, b.height) * 0.05; f = { x: m, y: m, w: b.width - 2 * m, h: b.height - 2 * m }; frame.style.transform = `translate(${view.offsetLeft}px, ${view.offsetTop}px)`; place(); };
+    requestAnimationFrame(fit);
+    const MIN = 32;
+    let drag = null;
+    frame.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      frame.setPointerCapture(e.pointerId);
+      drag = { c: e.target.dataset.c || 'move', x: e.clientX, y: e.clientY, f: { ...f } };
+    });
+    frame.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const b = size(), dx = e.clientX - drag.x, dy = e.clientY - drag.y, o = drag.f;
+      let { x, y, w: fw, h: fh } = o;
+      if (drag.c === 'move') { x = Math.min(Math.max(0, o.x + dx), b.width - o.w); y = Math.min(Math.max(0, o.y + dy), b.height - o.h); }
+      else {
+        if (drag.c.includes('w')) { x = Math.min(Math.max(0, o.x + dx), o.x + o.w - MIN); fw = o.x + o.w - x; }
+        if (drag.c.includes('e')) fw = Math.min(Math.max(MIN, o.w + dx), b.width - o.x);
+        if (drag.c.includes('n')) { y = Math.min(Math.max(0, o.y + dy), o.y + o.h - MIN); fh = o.y + o.h - y; }
+        if (drag.c.includes('s')) fh = Math.min(Math.max(MIN, o.h + dy), b.height - o.y);
+      }
+      f = { x, y, w: fw, h: fh };
+      place();
+    });
+    const up = () => { drag = null; };
+    frame.addEventListener('pointerup', up);
+    frame.addEventListener('pointercancel', up);
+    const onResize = () => fit();
+    addEventListener('resize', onResize);
+    const finish = (out) => {
+      removeEventListener('resize', onResize);
+      document.removeEventListener('keydown', key, true);
+      view.width = view.height = 0;
+      box.remove();
+      done(out);
+    };
+    const region = () => {
+      const b = size(), k = w / b.width, x = Math.round(f.x * k), y = Math.round(f.y * k);
+      return { x, y, w: Math.max(1, Math.min(w - x, Math.round(f.w * k))), h: Math.max(1, Math.min(h - y, Math.round(f.h * k))) };
+    };
+    const key = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(null); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(region()); }
+    };
+    document.addEventListener('keydown', key, true);
+    cancel.onclick = () => finish(null);
+    whole.onclick = () => finish({ x: 0, y: 0, w, h });
+    ok.onclick = () => finish(region());
+    ok.focus();
+  });
+}
+// The note box's photo button: on an iPhone or iPad one menu offers the photo library, the camera and the Files app
+// (the input has no `capture`, which would leave the camera alone). `accept` is image/* and does not name HEIC: so
+// named, Safari would hand over the HEIC itself rather than the JPEG it makes of a photo from the library.
+$('photoBtn').onclick = () => $('photoInput').click();
+$('photoInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) notePictures(files, 'photo'); };
 // What a paste holds as pictures: files (a picture copied in a browser, a screenshot, a photo on a phone), as the
 // clipboard lists them or as its items, and pictures written into copied HTML as data. A picture copied from a web page
 // with no file behind it (only its address) is left to the browser: the reader shows pictures from the hub alone.
