@@ -214,7 +214,9 @@ export async function scanToPdf(files, { title, ocr = false, clean = true, maxSi
     for (const file of files) {
       current = pages.length + 1;
       status(`Page ${current} of ${files.length}: preparing the picture…`);
-      const canvas = await pagePicture(file, { maxSide, clean });
+      // Recognised as photographed, cleaned up after: Tesseract makes its own black and white of a page, and on one
+      // already pushed to black and white it loses thin strokes (light serif type lost whole words and lines in CI).
+      const canvas = await pagePicture(file, { maxSide, clean: false });
       const page = { width: canvas.width, height: canvas.height, words: [] };
       if (reader) {
         status(`Page ${current} of ${files.length}: reading the words…`);
@@ -225,6 +227,7 @@ export async function scanToPdf(files, { title, ocr = false, clean = true, maxSi
           if (r.words.length && r.confidence != null) confs.push(r.confidence);
         } catch (e) { ocrError = e?.message || String(e); reader.end(); reader = null; }
       }
+      if (clean) cleanUp(canvas.getContext('2d', { willReadFrequently: true }), canvas.width, canvas.height);
       page.jpeg = await jpegOf(canvas, quality);
       canvas.width = canvas.height = 0;   // let the pixels go now (Safari holds a canvas's memory until then)
       pages.push(page);
