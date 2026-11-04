@@ -53,7 +53,7 @@ self.addEventListener('install', (e) => e.waitUntil((async () => {
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
-  for (const k of await caches.keys()) if (k !== CACHE && !k.startsWith('hub-clang-')) await caches.delete(k);   // the compiler for C and C++ is the reader's to keep and let go (js/sandbox.js)
+  for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
   // What a reader from before versioned engine paths kept: the engine's files by name alone, and its own engine worker.
   // (Versions are let go only when a newer one comes: see keepEngines.)
   const cache = await caches.open(CACHE);

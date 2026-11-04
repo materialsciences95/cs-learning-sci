@@ -38,7 +38,6 @@ Several agents work on this repository and on the ones beside it, and each knows
 - A server change needs the server restarted. A page change (`hub/`) shows one reload late: the reader opens from the copy it kept and then offers "a newer version is ready".
 - Try things on a scratch copy, never on `data/`: `PORT=4396 HUB_STATE=<dir> ./start.sh data-test --workspaces <dir>`. Put scratch state under `server-cpp/build/` (ignored by git).
 - The real state folder is `~/.config/hub` (certificates, paired devices, `served.json`: the folders served where they are). Do not make, replace or delete certificates there without being asked: every device that trusts the hub has to follow by hand.
-- The hub moves between the user's computers by a hand-off (`hub/handoff.mjs`, `npm run handoff:out` / `handoff:in`): the state folder, `data/` and the workspaces in one file, so the phone's reader carries on. `handoff.json` in the state folder says whether this computer holds the hub; `start.mjs` will not start it on one that handed it on. Its `served.json` is each computer's own and is never carried. Never take a hand-off in, or write one, for the user unasked: it replaces `data/`.
 - Any change to who may connect, what is served, or how certificates are made gets a line in `REVIEW.md` and, if it affects devices, in `CERTIFICATES.md`.
 
 New learning material the user should keep goes in `data/` (so they see it) and, if it is meant as part of the starter set, in `sample/` too. Never commit anything from `data/`. For testing, work on a scratch copy (`data-test/`, also ignored), not on `data/`.
@@ -50,10 +49,6 @@ Memory efficiency and safety come first on every platform the hub runs on: a com
 The ESP32 board was retired on 19 October 2026: its firmware, its profiles and the server code only it needed are gone from `main` (they are in git history, and on the `claude/esp32-store-tier` branch).
 
 Other devices reach the hub at one name, `https://learner-servr.local:4321`, whatever the computer's IP address: the server announces it on the home network (`sys::announce` in `platform.hpp`), and an authority made now vouches for that name and nothing else (`secure.hpp`; `CERTIFICATES.md`). This computer itself uses `http://localhost:4321`, which needs no certificate.
-
-## Moving the hub and supplying files
-
-New handoffs (`hub/handoff.mjs`) carry identity, notes/settings/front pages and file catalogues, not document payloads. `.hub-workspace.json` preserves the original client storage namespace (`root`) across machine paths and operating systems; use the actual server ROOT for disk access. `.hub-content.json` tracks exact missing file versions. Do not erase it or interpret missing files as deletions. Readers offer kept copies automatically; `npm run contribute -- --folder <old-data> --hub https://learner-servr.local:4321 --pair` (`contribute:win`) offers desktop originals and locally registered links without starting a second public hub. Portable source folders remain read-only. Retain original/preserved data until recovery is complete. See `hub/README.md` and `server-cpp/API.md`. `npm run test:content` exercises an isolated server and browser (build `hubd-own` first); macOS/Windows runtime and real iPhone validation remain outstanding.
 
 ## The reader on a phone, offline
 

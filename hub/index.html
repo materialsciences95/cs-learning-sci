@@ -1185,9 +1185,6 @@
   #itemMenu[hidden] { display: none; }
   #itemMenu button { text-align: left; padding: 9px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
   @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
-  /* a long menu (⋯ over a document has a dozen lines) scrolls inside itself rather than running off a phone's screen,
-     above all on its side, 390 px high; a scroll at its end does not move the page under it */
-  #itemMenu { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
   #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   #itemMenu button.off { color: var(--muted); cursor: default; background: none; }   /* greyed out: cannot be done on this device, the reason under it */
   #itemMenu button.off .why { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; }
@@ -1468,13 +1465,6 @@
   .latest.tagbox .chips button { padding: 1px 8px; font-size: 12px; border-radius: 12px; }
   .latest.tagbox .chips button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   .latest.tagbox .chips small { opacity: .7; }
-  /* a tag's chip, on a touch screen: tall enough for a finger (the box's and the list's were 18 and 26 px) */
-  @media (pointer: coarse) {
-    .tags .chips button { min-height: 36px; }
-    .latest.tagbox .chips { gap: 6px; }
-    .latest.tagbox .chips button { min-height: 32px; padding: 4px 11px; font-size: 13px; border-radius: 16px; }
-    #gate button.x { top: 6px; right: 6px; min-width: 44px; min-height: 44px; font-size: 18px; }
-  }
   .latest.tagbox .foot { margin-top: 6px; }
   /* the main front page's pictures (drawFrontPics): rows of pictures whole, each as wide as its shape asks */
   .frontPics { position: relative; display: flex; flex-wrap: wrap; gap: 6px; max-width: 40em; margin: 16px auto 0; }
@@ -1838,107 +1828,6 @@
       background-size: 100% 1.5px, 100% 100%; background-position: left 0 top 6px, 0 0; background-repeat: no-repeat;
     }
     :root[data-edges="soft"] .md table.wide tr { border-color: var(--faint); border-radius: 12px; overflow: hidden; }
-  }
-  /* The code sandbox (js/sandbox.js). Under a block of code, its button (labelled from data-label, so the page's text is
-     unchanged); a ```tests block marked as the cases; and the sandbox itself, over the reader: the whole screen on a
-     phone, a panel in the middle on a wider one. */
-  .md .sbBar { margin: -.6em 0 1em; display: flex; justify-content: flex-end; }
-  .md .sbOpen { font: 13px var(--sans); padding: 4px 10px; border: 1px solid var(--rule); border-top: none; border-radius: 0 0 6px 6px; background: var(--shade); color: var(--accent); cursor: pointer; }
-  .md .sbOpen::before { content: attr(data-label); }
-  .md .sbOpen:hover, .md .sbOpen:focus-visible { background: var(--press); color: var(--press-ink); }
-  .md pre.sbCases { border-left: 3px solid var(--accent); }
-  .md pre.sbCases::before { content: "test cases"; display: block; font: 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
-  .sandbox { position: fixed; inset: 0; z-index: 60; background: color-mix(in srgb, var(--ink) 35%, transparent); display: flex; align-items: center; justify-content: center; }
-  .sbPanel { background: var(--paper); color: var(--ink); width: min(900px, 94vw); height: min(860px, 92vh); display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; border: 1px solid var(--rule); border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
-  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-    .sandbox { align-items: stretch; }
-    .sbPanel { width: 100%; height: 100%; height: 100dvh; border-radius: 0; border: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
-  }
-  .sbHead { display: flex; align-items: center; gap: 6px; flex: none; }
-  .sbTitle { flex: 1 1 auto; min-width: 0; font: 600 15px var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sbTitle small { display: block; font: 12px var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-  .sbHead button { font: 14px var(--sans); min-height: 36px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--field); color: var(--ink); cursor: pointer; }
-  .sbHead .sbRun { background: var(--accent); color: var(--paper); border-color: var(--accent); font-weight: 600; }
-  .sbHead button:disabled { opacity: .5; cursor: default; }
-  .sbHead .sbClose { font-size: 20px; line-height: 1; padding: 4px 10px; }
-  .sbEdit { flex: 1 1 50%; min-height: 120px; overflow: hidden; display: flex; }
-  .sbEdit .cm-editor { flex: 1; height: 100%; }
-  .sbLabel { flex: none; font: 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
-  .sbTests { flex: none; resize: vertical; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--field); color: var(--ink); }
-  .sbOut { flex: 1 1 35%; min-height: 80px; overflow: auto; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; padding: 6px 8px; background: var(--shade); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .sbLine { padding: 1px 0; border-bottom: 1px solid color-mix(in srgb, var(--rule) 50%, transparent); }
-  .sbLine.warn { color: var(--c-num); }
-  .sbLine.error, .sbGot.err { color: var(--accent); }
-  .sbLine.value { color: var(--c-fn); }
-  .sbLine.hint, .sbHint, .sbTook { color: var(--muted); font-family: var(--sans); }
-  .sbTook { font-size: 11px; text-align: right; margin-top: 4px; }
-  .sbLine.sum { font: 600 13px var(--sans); padding: 2px 0 6px; }
-  .sbLine.sum.pass { color: var(--c-str); }
-  .sbLine.sum.fail { color: var(--accent); }
-  .sbAt { font: 11px var(--sans); margin-right: 6px; padding: 0 5px; border: 1px solid var(--rule); border-radius: 4px; background: var(--field); color: var(--muted); cursor: pointer; }
-  .sbCase { padding: 4px 0 4px 8px; margin: 4px 0; border-left: 3px solid var(--c-str); }
-  .sbCase.fail { border-left-color: var(--accent); }
-  .sbCase .sbCall { font-weight: 600; }
-  .sbCase .sbWant { color: var(--c-str); }
-  /* a page in the sandbox: its HTML, CSS and script in tabs over one editor's place, the preview under it */
-  .sbTabs { display: flex; gap: 4px; flex: none; }
-  .sbTab { font: 600 12px var(--sans); letter-spacing: .06em; padding: 5px 12px; min-height: 32px; border: 1px solid var(--rule); border-radius: 6px 6px 0 0; background: var(--shade); color: var(--muted); cursor: pointer; }
-  .sbTab[aria-selected="true"] { background: var(--field); color: var(--ink); border-bottom-color: var(--field); }
-  .sbWeb .sbEdit { flex: 1 1 40%; }
-  .sbPart { flex: 1; display: flex; min-width: 0; }
-  .sbPart[hidden] { display: none; }
-  .sbPart .cm-editor { flex: 1; height: 100%; }
-  .sbPreviewHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
-  .sbScripts { font: 13px var(--sans); color: var(--muted); display: flex; align-items: center; gap: 4px; cursor: pointer; }
-  .sbPreview { flex: 1 1 45%; min-height: 120px; display: flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: #fff; }
-  .sbFrame { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
-  .sbWeb .sbLogs { flex: 0 1 20%; min-height: 40px; }
-  .sbKeep p { margin: 0 0 8px; font-family: var(--sans); white-space: normal; }
-  .sbKeep .sbGet { font: 600 14px var(--sans); min-height: 40px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: var(--paper); cursor: pointer; }
-  .sbKeep .sbGet:disabled { opacity: .6; }
-  .sbSaid.err { color: var(--accent); }
-  .sbCase.fail .sbGot { color: var(--accent); }
-  /* The sandbox on a touch screen (26 October 2026; forPhone in sandbox.js). Its buttons a finger's size and never
-     broken over two lines; the keys a phone's keyboard hides, in a row at the foot while code is typed; with the
-     keyboard up (.sbKb) the sandbox is the part of the screen above it, the code given most of that. On a phone on its
-     side, the code on the left and what it gives (cases, output, preview) on the right, as there is little height. */
-  .sbKeys { display: none; }
-  @media (pointer: coarse) {
-    .sbHead button { min-height: 44px; white-space: nowrap; }
-    .sbHead .sbClose { min-width: 44px; }
-    .sbTab { min-height: 40px; padding: 5px 16px; }
-    .sbScripts { min-height: 44px; }
-    .sbScripts input { width: 20px; height: 20px; }
-    .sbAt { padding: 3px 8px; font-size: 12px; }
-    .sbKeep .sbGet { min-height: 44px; }
-    .sandbox.sbTyping .sbKeys { display: flex; flex: none; gap: 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin: 0 -2px; padding: 2px; }
-    .sbKeys::-webkit-scrollbar { display: none; }
-    .sbKeys button { flex: none; min-width: 38px; min-height: 40px; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--field); color: var(--ink); font: 17px ui-monospace, Menlo, Consolas, monospace; touch-action: manipulation; }
-    .sbKeys button:active { background: var(--press); color: var(--press-ink); }
-    .sandbox.sbKb .sbPanel { height: 100%; padding-bottom: 4px; }
-    .sandbox.sbKb .sbTitle small { display: none; }
-    .sandbox.sbKb :is(.sbLabel, .sbTook) { display: none; }
-    .sandbox.sbKb .sbEdit { flex: 1 1 auto; min-height: 80px; }
-    .sandbox.sbKb .sbTests { max-height: 3.2em; }
-    .sandbox.sbKb .sbOut { flex: 0 1 18%; min-height: 32px; }
-    .sandbox.sbKb .sbPreview { flex: 0 1 28%; min-height: 60px; }
-  }
-  @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
-    .sbPanel { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; column-gap: 10px; row-gap: 4px;
-      grid-template-areas: "head head" "edit inl" "edit inb" "edit outl" "edit out" "keys keys"; }
-    .sbHead { grid-area: head; }
-    .sbPanel > .sbEdit { grid-area: edit; min-height: 0; }
-    .sbInLabel { grid-area: inl; }
-    .sbTests { grid-area: inb; max-height: 30vh; }
-    .sbOutLabel { grid-area: outl; }
-    .sbPanel > .sbOut { grid-area: out; min-height: 0; }
-    .sbKeys { grid-area: keys; }
-    .sbPanel.sbWeb { grid-template-rows: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "head head" "tabs prev" "edit frame" "edit logs" "keys keys"; }
-    .sbWeb .sbTabs { grid-area: tabs; }
-    .sbWeb .sbPreviewHead { grid-area: prev; }
-    .sbWeb .sbPreview { grid-area: frame; min-height: 0; }
-    .sbWeb .sbLogs { grid-area: logs; max-height: 30vh; }
-    .sandbox.sbKb .sbOut, .sandbox.sbKb .sbPreview { min-height: 0; }
   }
 </style>
 </head>

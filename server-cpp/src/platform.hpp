@@ -272,20 +272,6 @@ inline bool move(const std::string &from, const std::string &to) {
   return ::rename(from.c_str(), to.c_str()) == 0;
 #endif
 }
-// Install a completed regular file without a check/rename overwrite race.
-inline bool install_new_file(const std::string &from, const std::string &to) {
-#ifdef _WIN32
-  return MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
-#else
-  if (::link(from.c_str(), to.c_str()) == 0) { ::unlink(from.c_str()); return true; }
-  // A disk without hard links (exFAT or FAT, as a Pi's USB drive may be): a rename, refused if
-  // anything is there. Its check and rename are one step only because the caller holds content_lock.
-  if (errno != EPERM && errno != ENOTSUP && errno != EOPNOTSUPP && errno != EMLINK) return false;
-  struct stat st;
-  if (::lstat(to.c_str(), &st) == 0) return false;
-  return ::rename(from.c_str(), to.c_str()) == 0;
-#endif
-}
 // Readable and writable by the owner only (0600, 0700). Windows keeps files
 // under the user's profile private to that user already.
 inline void owner_only(const std::string &path, int mode) {
