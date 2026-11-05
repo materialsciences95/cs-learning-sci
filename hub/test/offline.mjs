@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 'ws');
@@ -369,7 +369,105 @@ async function addedOffline(name, userAgent) {
   await ctx.close();
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });   // the runs after this one keep the sample as it was
 }
+// Pages scanned into a PDF (openScan in app.js, js/scan.js): with the hub in reach, two photos of printed pages chosen
+// through the scan button are made one PDF whose words are its text, and text recognition is kept on this device on
+// the way; then with the hub's process stopped, two photos added through "add files" are offered as a scan, made one
+// PDF with their words recognised here, held to be sent, opened with their words selectable, and sent once the hub is
+// back. The photos are drawn by the page itself (a canvas, as a JPEG), so the test needs no picture files.
+async function scanned(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await start();
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+  // What draws a PDF, kept (as in addedOffline): a PDF opened once with the hub in reach.
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/paper.pdf'));
+  await until(() => document.querySelector('.pdfpage canvas'), null, 20000).catch(() => {});
+  await start();
+  // Two photos of printed pages, a little grey and tilted light, as a phone takes them.
+  const photos = await p.evaluate(async () => {
+    const page = async (lines) => {
+      const c = document.createElement('canvas'); c.width = 1200; c.height = 1600;
+      const g = c.getContext('2d'); g.fillStyle = '#d9d4c8'; g.fillRect(0, 0, 1200, 1600); g.fillStyle = '#222'; g.font = '44px serif';
+      lines.forEach((l, i) => g.fillText(l, 100, 200 + i * 70));
+      const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+      return [...new Uint8Array(await b.arrayBuffer())];
+    };
+    return [await page(['Chapter three: hash tables', 'A hash table maps keys to values', 'by computing an index from each key.']), await page(['Collisions are resolved by chaining', 'or by open addressing, which probes', 'the next free slot in the array.'])];
+  });
+  const asFiles = (prefix) => photos.map((b, i) => ({ name: `${prefix}${i + 1}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(b) }));
+  const pdfWords = async (path) => {
+    const pdfjs = await import(pathToFileURL(join(hubDir, 'node_modules/pdfjs-dist/legacy/build/pdf.mjs')).href);
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), verbosity: 0 }).promise;
+    let text = '';
+    for (let i = 1; i <= doc.numPages; i++) text += (await (await doc.getPage(i)).getTextContent()).items.map((x) => x.str).join(' ') + '\n';
+    const n = doc.numPages;
+    await doc.destroy();
+    return { n, text };
+  };
+  const make = async (title) => {
+    await p.fill('#gate label:has-text("Name") input', title);
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'Make the PDF').click());
+  };
+
+  // With the hub in reach: the scan button, two photos chosen.
+  await p.evaluate(() => document.getElementById('scanBtn').click());
+  await until(() => /Scan pages/.test(document.querySelector('#gate h2')?.textContent || ''));
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent.startsWith('Choose photos')).click())]);
+  await chooser.setFiles(asFiles('online '));
+  await until(() => document.querySelectorAll('#gate ol.scanPages li').length === 2);
+  check(true, 'the scan lists the two photos chosen as its pages');
+  await make('Online scan');
+  const onHub = (n) => { try { return readFileSync(join(ws, 'inbox', n)); } catch { return null; } };
+  for (let i = 0; i < 240 && !onHub('Online scan.pdf'); i++) await p.waitForTimeout(250);
+  const online = onHub('Online scan.pdf') ? await pdfWords(join(ws, 'inbox', 'Online scan.pdf')) : { n: 0, text: '' };
+  check(online.n === 2 && /hash table/i.test(online.text) && /open addressing/i.test(online.text), `with the hub in reach: one PDF of two pages is on the hub, its words recognised as its text (${online.n} pages; ${JSON.stringify(online.text.slice(0, 80))})`);
+  const kept = await p.evaluate(async () => { const { ocrFiles } = await import('/js/scan.js'); const c = await caches.open('hub-shell-v1'); return Promise.all(ocrFiles().map(async (f) => !!(await c.match(f)))); });
+  check(kept.length === 4 && kept.every(Boolean), `text recognition is kept on this device after the first scan (${JSON.stringify(kept)})`);
+  await until(() => !document.querySelector('#tree .st.wait'), null, 15000).catch(() => {});
+  await p.waitForTimeout(1000);
+
+  // The hub's process stopped: photos added through "add files" are offered as a scan.
+  await stopHub();
+  await start('README.md');
+  await p.setInputFiles('#fileInput', asFiles('offline '));
+  await until(() => /2 photos/.test(document.querySelector('#gate h2')?.textContent || ''));
+  await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent.startsWith('Make one PDF')).click());
+  await until(() => document.querySelectorAll('#gate ol.scanPages li').length === 2);
+  await until(() => /Text recognition/.test(document.getElementById('gate').innerText)).catch(() => {});
+  const says = await p.evaluate(() => document.getElementById('gate').innerText);
+  check(/kept on this device: it works with the hub out of reach/.test(says), `with the hub off, the scan says text recognition is kept here (${JSON.stringify(says.replace(/\s+/g, ' ').slice(0, 400))})`);
+  await make('Offline scan');
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path); });
+  for (let i = 0; i < 240 && !(await waiting()).includes('inbox/Offline scan.pdf'); i++) await p.waitForTimeout(250);
+  check((await waiting()).includes('inbox/Offline scan.pdf'), `with the hub off, the PDF made is held on this device to be sent (${(await waiting()).join(', ')})`);
+  const said = await p.evaluate(() => document.getElementById('net')?.innerText || '');
+  check(/Scanned “Offline scan\.pdf”: 2 pages, .*words recognised/.test(said), `and the reader says what was made (${JSON.stringify(said.replace(/\s+/g, ' ').slice(0, 200))})`);
+  try {
+    await p.goto(base + '/?doc=' + encodeURIComponent('inbox/Offline scan.pdf'));
+    await until(() => document.querySelector('.pdfpage canvas') && /hash table/i.test(document.querySelector('.pdftext')?.textContent || ''), null, 30000);
+    check(true, 'with the hub off, after a reload, the scanned PDF opens and its recognised words are its text');
+  } catch { check(false, 'with the hub off, after a reload, the scanned PDF opens and its recognised words are its text  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
+
+  // The hub back: the PDF is sent by itself, the words in it as they were made here.
+  await startHub();
+  for (let i = 0; i < 160 && !onHub('Offline scan.pdf'); i++) await p.waitForTimeout(250);
+  const offline = onHub('Offline scan.pdf') ? await pdfWords(join(ws, 'inbox', 'Offline scan.pdf')) : { n: 0, text: '' };
+  check(offline.n === 2 && /next free slot/i.test(offline.text), `once the hub is back, the PDF scanned offline is on it, with its words (${offline.n} pages)`);
+  await ctx.close();
+  await stopHub();
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+}
 try {
+  await scanned('[scanned] ', null);
+  await scanned('[scanned, as an iPhone] ', IPHONE);
   await addedOffline('[added offline] ', null);
   await addedOffline('[added offline, as an iPhone] ', IPHONE);
   await run('', null);

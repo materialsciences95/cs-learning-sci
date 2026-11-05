@@ -951,6 +951,13 @@
   .lockbox button.link { display: block; border: 0; padding: 4px 0; margin-top: 14px; color: var(--muted); text-decoration: underline; text-align: left; }
   #gate label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 14px; }
   #gate label.check input { display: inline; width: auto; margin: 0; }
+  /* The pages of a scan (openScan in app.js): a small picture of each, in order, to move or take out. */
+  #gate ol.scanPages { list-style: none; margin: 8px 0; padding: 0; max-height: 40vh; overflow-y: auto; }
+  #gate ol.scanPages li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--rule); }
+  #gate ol.scanPages li:first-child { border-top: 0; }
+  #gate ol.scanPages img { width: 44px; height: 56px; object-fit: cover; flex: none; border: 1px solid var(--rule); background: var(--rule); }
+  #gate ol.scanPages span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  #gate ol.scanPages button { flex: none; padding: 2px 8px; font-size: 13px; }
   #gate button:disabled { opacity: .45; cursor: default; }
   /* front page: what is in here, by kind */
   .browse { margin-top: 1.6em; font-family: var(--head); }
@@ -1857,7 +1864,7 @@
     <button id="netBrief" hidden title="Open the settings for the details"></button>
     <select id="hubSel" title="Which hub to look at" hidden></select>
     <select id="workspace" title="Workspace" hidden></select>
-    <span id="treeTools"><button id="addBtn" class="ic" aria-label="Add files" title="Add files from this device. If the server is out of reach they are held here and sent later."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="uploadBtn" class="ic" aria-label="Upload a folder" title="Bring a folder from your computer into the hub. For several at once, drop them on the sidebar (on the search, with search to get around), or press “add another folder…” after choosing the first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5"/></svg></button></span><input id="fileInput" type="file" multiple hidden><input id="folderInput" type="file" webkitdirectory multiple hidden>
+    <span id="treeTools"><button id="addBtn" class="ic" aria-label="Add files" title="Add files from this device. If the server is out of reach they are held here and sent later."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="scanBtn" class="ic" aria-label="Scan pages" title="Scan pages: photograph printed or handwritten pages (or choose photos) and make them one PDF, with the words recognised so they can be highlighted and noted. Works with the hub out of reach."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/></svg></button><button id="uploadBtn" class="ic" aria-label="Upload a folder" title="Bring a folder from your computer into the hub. For several at once, drop them on the sidebar (on the search, with search to get around), or press “add another folder…” after choosing the first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5"/></svg></button></span><input id="fileInput" type="file" multiple hidden><input id="folderInput" type="file" webkitdirectory multiple hidden>
     <button id="fresh" hidden title="The reader itself has changed since this page was kept on this device">A newer version of the reader is ready. Reload</button>
     <button id="moved" hidden title="The hub has another workspace open now"></button>
     <button id="keptOnly" hidden title="The lists are showing only what is kept on this device. Press to show everything."></button>

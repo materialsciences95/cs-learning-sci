@@ -3117,7 +3117,146 @@ async function discardPending(path) {
   renderNet();
 }
 $('addBtn').onclick = () => $('fileInput').click();
-$('fileInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; addFiles(files); };
+$('fileInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; addOrScan(files); };
+// ---- scanning: photos of pages into one PDF ------------------------------------------------------------------------
+// Photos of printed or handwritten pages made into a PDF on this device (js/scan.js), with the words recognised on
+// them as its text layer, so it is selected, highlighted, found and noted like any PDF. Started from the scan button
+// beside "add files" (a page at a time from the camera, or photos chosen), or offered when photos are added. The PDF is
+// then added as any file is (addFiles): kept on this device, read back whole before it counts, and sent when the hub
+// is in reach. Text recognition's files (~7 MB) are fetched from the hub once and kept (keepOcr); without them, and out
+// of reach, the PDF is made without text and the scan says so.
+const isPhoto = (f) => /^image\/(jpeg|png|webp|heic|heif|gif|bmp)$/i.test(f.type || '') || /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name || '');
+let scanMod = null;
+const scanLib = () => (scanMod ||= import('/js/scan.js').catch((e) => { scanMod = null; throw e; }));
+// Whether text recognition's files are in this device's store (sw.js keeps each when first fetched): true, false, or
+// null where there is no store to look in (no service worker: the page itself then needs the server anyway).
+async function ocrKept() {
+  if (!('caches' in self) || !navigator.serviceWorker?.controller) return null;
+  try {
+    const { ocrFiles } = await scanLib(), cache = await caches.open(SHELL_CACHE);
+    for (const p of ocrFiles()) if (!(await cache.match(p))) return false;
+    return true;
+  } catch { return null; }
+}
+// Fetch them through the service worker so it keeps them, and check that it did. True, or the error that says why.
+async function keepOcr() {
+  const { ocrFiles } = await scanLib();
+  const cache = 'caches' in self ? await caches.open(SHELL_CACHE) : null;
+  for (const p of ocrFiles()) {
+    if (cache && (await cache.match(p))) continue;
+    let r;
+    try { r = await fetch(p, { signal: AbortSignal.timeout(120000) }); } catch { return unreachable({}); }
+    if (!r.ok) return Object.assign(new Error(`text recognition could not be had from the hub (${p}: ${r.status}); the hub may be older than this page`), { status: r.status });
+    await r.arrayBuffer();
+    if (cache && navigator.serviceWorker?.controller && !(await cache.match(p))) return await notKept('text recognition could not be kept on this device');
+  }
+  return true;
+}
+// Files added (the add button, or dropped on the sidebar): when every one is a photo, they may be made into a PDF
+// instead of added as pictures. A mixed batch is added as it is, as before (the scan button takes photos alone).
+function addOrScan(files) {
+  if (!files.length || !files.every(isPhoto)) return addFiles(files);
+  const one = files.length === 1;
+  showGate(one ? 'A photo' : `${files.length} photos`, (c) => {
+    c.append(el('p', '', `Add ${one ? 'it as a picture, or make it' : 'them as pictures, or make them'} into a PDF, as a scanner would, with the words in ${one ? 'it' : 'them'} recognised so they can be selected, highlighted and noted?`));
+    const scan = el('button', 'main', one ? 'Make a PDF of it…' : `Make one PDF of the ${files.length}…`);
+    scan.onclick = () => openScan(files);
+    const plain = el('button', '', one ? 'Add as a picture' : 'Add as pictures');
+    plain.onclick = () => { closeGate(); addFiles(files); };
+    c.append(scan, plain);
+  }, true);
+}
+// The scan: its pages (in order, each with a small picture, moved up or down or taken out), more from the camera or
+// the photos, its name, whether to clean the pages up as a scan and to recognise the words, then made.
+function openScan(first = []) {
+  const pages = [], urls = new Map();
+  const thumb = (f) => { if (!urls.has(f)) urls.set(f, URL.createObjectURL(f)); return urls.get(f); };
+  const letGo = () => { for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); };
+  const list = el('ol', 'scanPages'), says = el('p', 'sub'), progress = el('p', 'sub'), ocrSays = el('p', 'sub');
+  const picker = (camera) => {
+    const i = el('input');
+    i.type = 'file'; i.accept = 'image/*'; i.hidden = true;
+    if (camera) i.capture = 'environment'; else i.multiple = true;
+    i.onchange = () => { pages.push(...[...i.files].filter(isPhoto)); i.remove(); paint(); };
+    document.body.append(i);
+    i.click();
+  };
+  const shot = el('button', '', pages.length ? 'Take another photo' : 'Take a photo');
+  shot.title = 'Photograph a page with this device\'s camera: one page each time';
+  shot.onclick = () => picker(true);
+  const pick = el('button', '', 'Choose photos…');
+  pick.onclick = () => picker(false);
+  const stamp = new Date(), two = (n) => String(n).padStart(2, '0');
+  const nameWrap = el('label', '', 'Name'), name = el('input');
+  name.type = 'text'; name.spellcheck = false;
+  name.value = `Scan ${stamp.getFullYear()}-${two(stamp.getMonth() + 1)}-${two(stamp.getDate())} ${two(stamp.getHours())}.${two(stamp.getMinutes())}`;
+  nameWrap.append(name);
+  const box = (label, on, title) => { const w = el('label', 'check'), c = el('input'); c.type = 'checkbox'; c.checked = on; w.title = title; w.append(c, ' ' + label); return { w, c }; };
+  const clean = box('Clean up as a scan: greyscale, the paper made white', true, 'Shadows and a coloured light go, the ink stays, and the file is smaller. Untick for pages where colour matters.');
+  const ocr = box('Recognise the words, so they can be selected, highlighted and found', true, 'Text recognition (Tesseract) runs on this device. Printed pages read well; handwriting poorly.');
+  const make = el('button', 'main', 'Make the PDF');
+  const cancel = el('button', 'link', 'Cancel');
+  cancel.onclick = () => { letGo(); closeGate(); };
+  const paint = () => {
+    list.replaceChildren();
+    pages.forEach((f, i) => {
+      const li = el('li'), img = el('img'), up = el('button', '', '↑'), down = el('button', '', '↓'), out = el('button', '', '✕');
+      img.src = thumb(f); img.alt = ''; img.loading = 'lazy';
+      up.title = 'Earlier'; down.title = 'Later'; out.title = 'Take this page out';
+      up.disabled = i === 0; down.disabled = i === pages.length - 1;
+      up.onclick = () => { [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; paint(); };
+      down.onclick = () => { [pages[i + 1], pages[i]] = [pages[i], pages[i + 1]]; paint(); };
+      out.onclick = () => { const [f2] = pages.splice(i, 1); URL.revokeObjectURL(urls.get(f2)); urls.delete(f2); paint(); };
+      li.append(img, el('span', '', `${i + 1}. ${f.name || 'photo'}`), up, down, out);
+      list.append(li);
+    });
+    const size = pages.reduce((s, f) => s + f.size, 0);
+    says.textContent = pages.length ? `${pages.length} page${pages.length === 1 ? '' : 's'}, ${mb(size)} of photos. Each is made about 2000 pixels on its long side, so the PDF is usually 200–500 KB a page; the recognised words add a few KB.` : 'No pages yet: take a photo of the first, or choose photos.';
+    shot.textContent = pages.length ? 'Take another photo' : 'Take a photo';
+    make.disabled = !pages.length;
+  };
+  // Whether recognition will work: kept here (works offline), to be fetched (needs the hub, once), or out of reach.
+  const paintOcr = async () => {
+    const kept = await ocrKept();
+    if (kept === true) ocrSays.textContent = 'Text recognition is kept on this device: it works with the hub out of reach.';
+    else if (!net.online) { ocrSays.textContent = 'Text recognition is not on this device yet, and the hub is out of reach: the PDF will be made without its words. With the hub in reach, it is fetched once (about 7 MB) and kept.'; ocr.c.checked = false; ocr.c.disabled = true; }
+    else ocrSays.textContent = 'Text recognition is fetched from the hub the first time (about 7 MB) and kept, so it works offline after that.';
+    ocrSays.append(el('br'), 'It reads printed pages well. Handwriting it reads poorly (neat printing in part, joined-up writing hardly): the PDF still has every page, and notes can be put on a page.');
+  };
+  make.onclick = async () => {
+    if (!pages.length) return;
+    for (const b of [make, shot, pick, cancel, clean.c, ocr.c, name]) b.disabled = true;
+    const title = name.value.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim() || 'Scan';
+    let lib;
+    try { lib = await scanLib(); } catch { progress.textContent = 'Scanning could not be started: the reader on this device is older than its scanning. Reload it with the hub in reach.'; cancel.disabled = false; return; }
+    let wantOcr = ocr.c.checked, ocrWhy = '';
+    if (wantOcr && (await ocrKept()) !== true) {
+      progress.textContent = 'Fetching text recognition from the hub (about 7 MB, once)…';
+      const k = await keepOcr();
+      if (k !== true) { wantOcr = false; ocrWhy = k?.offline ? 'the hub is out of reach, and text recognition is not on this device yet' : k?.message || 'it could not be fetched'; if (k?.name === 'QuotaExceededError') noteRefusal(k, 'text recognition'); }
+    }
+    let r;
+    try { r = await lib.scanToPdf(pages, { title, ocr: wantOcr, clean: clean.c.checked, status: (t) => { progress.textContent = t; } }); }
+    catch (e) { progress.textContent = `The PDF was not made: ${e?.message || e}.`; for (const b of [make, shot, pick, cancel, clean.c, ocr.c, name]) b.disabled = false; return; }
+    if (wantOcr && !r.ocr) ocrWhy = r.ocrError || 'text recognition stopped';
+    const file = new File([r.pdf], title + '.pdf', { type: 'application/pdf' });
+    progress.textContent = `Keeping the PDF (${mb(file.size)}) on this device${net.online ? ' and sending it to the hub' : ''}…`;
+    const [path] = await addFiles([file]);
+    letGo();
+    if (!path) { progress.textContent = `The PDF (${mb(file.size)}) was made but not kept: ${net.said || roomSaid || 'see the line over the file list'}.`; cancel.disabled = false; cancel.textContent = 'Close'; return; }
+    closeGate();
+    const words = r.ocr ? (r.words ? `${r.words} words recognised${r.confidence != null ? `, ${r.confidence}% confidence` : ''}${r.confidence != null && r.confidence < 70 ? ': low, as for handwriting, so the words may be wrong in places' : ''}` : 'no words were found on the pages') : `without its words (${ocrWhy || 'recognition was not asked for'})`;
+    net.said = `Scanned “${path.split('/').pop()}”: ${r.pages} page${r.pages === 1 ? '' : 's'}, ${mb(file.size)}, ${words}. ${net.online ? 'Kept on this device and sent to the hub.' : 'Kept on this device; it is sent when the hub is in reach.'}`;
+    setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+    renderNet();
+    openDoc(path);
+  };
+  pages.push(...first);
+  showGate('Scan pages', (c) => c.append(list, says, shot, ' ', pick, nameWrap, clean.w, ocr.w, ocrSays, make, progress, cancel), true);
+  paint();
+  paintOcr();
+}
+$('scanBtn').onclick = () => openScan();
 const sideEl = $('side');
 // Files and folders are dropped on the sidebar; with search to get around, which has none, on the search (which a drag
 // of files over the reader opens: see the search's own section).
@@ -3129,7 +3268,7 @@ function dropTarget(box) {
     e.preventDefault();
     box.classList.remove('drop');
     const loose = [...e.dataTransfer.files], inFolders = await droppedFolders(e.dataTransfer);   // read at once: what was dropped cannot be asked about later
-    if (inFolders?.length) offerUpload(inFolders); else if (!inFolders) addFiles(loose);
+    if (inFolders?.length) offerUpload(inFolders); else if (!inFolders) addOrScan(loose);
   });
 }
 dropTarget(sideEl);

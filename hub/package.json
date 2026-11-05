@@ -20,6 +20,7 @@
     "evaluate": "node test/evaluate.mjs",
     "test:collections": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/collections.mjs",
     "test:carry": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/carry.mjs",
+    "test:scan": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/scan.mjs",
     "engine": "node engine.mjs",
     "engine:update": "npm update marginalia-engine && node engine.mjs",
     "devbox:update": "npm update devbox",
@@ -46,6 +47,7 @@
     "evaluate:win": "node test/evaluate.mjs",
     "test:collections:win": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/collections.mjs",
     "test:carry:win": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/carry.mjs",
+    "test:scan:win": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON test/scan.mjs",
     "engine:win": "node engine.mjs",
     "engine:update:win": "npm update marginalia-engine && node engine.mjs",
     "devbox:update:win": "npm update devbox",
@@ -71,11 +73,13 @@
     "@fontsource/space-mono": "^5.3.0",
     "@fontsource/syne-mono": "^5.3.0",
     "@highlightjs/cdn-assets": "^11.12.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "devbox": "github:klyle-11/devbox#semver:^0.1.0",
     "dompurify": "^3.4.16",
     "marginalia-engine": "github:klyle-11/annotation-engine#semver:^0.7.0",
     "marked": "^18.0.14",
-    "pdfjs-dist": "4.10.38"
+    "pdfjs-dist": "4.10.38",
+    "tesseract.js": "7.0.0"
   },
   "private": true,
   "devDependencies": {
