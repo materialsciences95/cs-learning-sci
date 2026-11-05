@@ -98,9 +98,10 @@ Built in the hub (`hub/js/scan.js`, `openScan` and "editing a scan the hub made"
 - [x] **New pages:** a clean-up choice and "Recognise the words" over the list are what a page added starts with, and
   "Set every page to this" gives them to all. They are remembered on the device (`scanDefaults` in the small store),
   with the keep box below
-- [x] **The small picture shows the page as it will come out** (240 px, made as its row comes into view, one at a time,
-  each let go when its settings change and all when the dialog closes); a tap shows it at 1000 px with its controls. A
-  page made already and unchanged is shown from its own JPEG, nothing decoded
+- [x] **The small picture shows the page about as it will come out**: the photo (or the page's own JPEG) in an
+  `<img>`, turned by a CSS rotation in a square box and cleaned up by a CSS filter; a tap shows it larger with its
+  controls. Nothing is decoded by the page until the PDF is made. (113 first drew each on a canvas at 240 px, which
+  decoded every photo in full as it was chosen; on an iPhone the photos then did not appear: `REVIEW.md` 114)
 - [x] **Moving pages:** ↑ ↓ as before, and a grip (⠿) on each row to drag it (pointer events, so a finger as a mouse;
   the list scrolls at its edges); each move is said for a screen reader ("Page 4 moved to 1")
 - [x] **Size, said before making:** about how large the PDF will be, and, over what the hub takes in one file
