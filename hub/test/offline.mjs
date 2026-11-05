@@ -539,9 +539,12 @@ async function editedScan(name, userAgent) {
   await p.selectOption('#gate select[aria-label="Clean-up of page 2"]', 'none');
   const keepOn = await p.evaluate(() => [...document.querySelectorAll('#gate label.check')].find((l) => /photos as taken/.test(l.textContent))?.querySelector('input').checked);
   check(keepOn === true, '"Keep the photos as taken" is on by default');
+  // The small pictures are the photos themselves, shown by the browser (nothing decoded by the page: an iPhone ended
+  // the reader when each was drawn on a canvas), turned and cleaned up by CSS.
   await until(() => [...document.querySelectorAll('#gate ol.scanPages img')].every((i) => i.complete && i.naturalWidth > 0), null, 20000).catch(() => {});
-  const thumb = await p.evaluate(() => { const i = document.querySelector('#gate ol.scanPages img'); return [i.naturalWidth, i.naturalHeight]; });
-  check(thumb[1] > thumb[0], `the small picture of the turned page shows it upright, as it will come out (${thumb.join(' × ')})`);
+  const thumb = await p.evaluate(() => [...document.querySelectorAll('#gate ol.scanPages img')].map((i) => ({ blob: i.src.startsWith('blob:'), w: i.naturalWidth, h: i.naturalHeight, turn: i.style.transform, filter: i.style.filter })));
+  check(thumb[0]?.blob && thumb[0].w === 1600 && thumb[0].turn === 'rotate(90deg)', `the small picture of the turned page is the photo itself, turned a quarter (${JSON.stringify(thumb[0])})`);
+  check(thumb[1]?.filter === '' && /grayscale/.test(thumb[2]?.filter || ''), `the page left as photographed is shown in colour, the one cleaned up in grey (${JSON.stringify(thumb.map((t) => t.filter))})`);
   await p.fill('#gate label:has-text("Name") input', 'Edit test');
   await click('Make the PDF');
   for (let i = 0; i < 360 && !onHub(); i++) await p.waitForTimeout(250);

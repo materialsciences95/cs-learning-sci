@@ -3220,51 +3220,44 @@ function openScan(first = [], edit = null) {
   const fixed = (pg) => pg.made && !pg.made.original;
   const reads = (pg) => pg.ocr && (pg.photo || pg.turn !== pg.made.turn || !pg.made.ocr);
 
-  // Pictures of the pages as they will come out: made one at a time, as each row comes into view, and let go when the
-  // dialog closes. A page made already and unchanged is shown from its own JPEG, decoding nothing here.
-  const thumbs = new Map();   // page id -> { key, url }
-  let queue = Promise.resolve();
-  const lookKey = (pg) => `${pg.turn}|${pg.clean}`;
-  async function look(pg, side) {
-    if (asMade(pg)) return URL.createObjectURL(pg.made.jpeg);
-    const lib = await scanLib(), src = pg.photo || pg.made.original;
-    const c = src ? await lib.pagePicture(src, { maxSide: side, clean: pg.clean, rotate: pg.turn })
-      : await lib.pagePicture(pg.made.jpeg, { maxSide: side, rotate: pg.turn - pg.made.turn, clean: rank(pg.clean) > rank(pg.made.clean) ? pg.clean : 'none' });
-    const b = await lib.jpegOf(c, 0.7);
-    c.width = c.height = 0;
-    return URL.createObjectURL(b);
-  }
-  const paintThumb = (img) => {
-    const pg = pages.find((p) => p.id === +img.dataset.id);
-    if (!pg) return;
-    const have = thumbs.get(pg.id);
-    if (have?.key === lookKey(pg)) { img.src = have.url; return; }
-    queue = queue.then(async () => {
-      if (closed || !img.isConnected) return;
-      const key = lookKey(pg);
-      if (thumbs.get(pg.id)?.key !== key) {
-        try {
-          const url = await look(pg, 240);
-          if (closed) return URL.revokeObjectURL(url);
-          const old = thumbs.get(pg.id);
-          if (old) URL.revokeObjectURL(old.url);
-          thumbs.set(pg.id, { key, url });
-        } catch (e) { img.alt = 'cannot be shown'; img.title = e?.message || ''; img.closest('li')?.classList.add('bad'); return; }
-      }
-      if (img.isConnected && thumbs.get(pg.id)?.key === lookKey(pg)) img.src = thumbs.get(pg.id).url;
-    });
+  // Pictures of the pages, turned and cleaned up as they will be, shown by the browser itself: the photo (or the page's
+  // own JPEG) in an <img>, the turn a CSS rotation and the clean-up a CSS filter, near enough to choose by. Nothing is
+  // decoded here: a phone's browser shows a large photo small without holding it whole, where drawing it on a canvas
+  // to make a picture of it decoded every photo in full (a 48-megapixel photo is about 190 MB), and an iPhone ended the
+  // reader for it after photos were chosen (5 November 2026). The pages are drawn for real only when the PDF is made.
+  const urls = new Map();   // Blob -> its address, let go when the dialog closes
+  const urlOf = (b) => { if (!urls.has(b)) urls.set(b, URL.createObjectURL(b)); return urls.get(b); };
+  const FILTER = { none: '', scan: 'grayscale(1) contrast(1.6) brightness(1.12)', bw: 'grayscale(1) contrast(6) brightness(1.15)' };
+  const showPage = (img, pg) => {
+    let src, by, clean;
+    if (pg.photo) [src, by, clean] = [pg.photo, pg.turn, pg.clean];
+    else if (pg.made.original && pg.clean !== pg.made.clean) [src, by, clean] = [pg.made.original, pg.turn, pg.clean];
+    else [src, by, clean] = [pg.made.jpeg, pg.turn - pg.made.turn, rank(pg.clean) > rank(pg.made.clean) ? pg.clean : 'none'];
+    if (img.dataset.src !== urlOf(src)) { img.src = urlOf(src); img.dataset.src = img.src; }
+    img.style.transform = by % 360 ? `rotate(${((by % 360) + 360) % 360}deg)` : '';
+    img.style.filter = FILTER[clean] || '';
   };
   const list = el('ol', 'scanPages'), says = el('p', 'sub'), progress = el('p', 'sub'), ocrSays = el('p', 'sub');
   const moved = el('p', 'vh');
   moved.setAttribute('aria-live', 'polite');
-  const seen = new IntersectionObserver((all) => { for (const e of all) if (e.isIntersecting) { seen.unobserve(e.target); paintThumb(e.target); } }, { root: list, rootMargin: '300px' });
-  const letGo = () => { closed = true; seen.disconnect(); for (const t of thumbs.values()) URL.revokeObjectURL(t.url); thumbs.clear(); };
+  const letGo = () => { closed = true; for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); };
+  // Anything that goes wrong in the dialog is said in it, not lost.
+  const said = (what, e) => { progress.textContent = `${what}: ${e?.name || 'Error'}: ${e?.message || e}`; };
 
   const picker = (camera) => {
     const i = el('input');
     i.type = 'file'; i.accept = 'image/*'; i.hidden = true;
     if (camera) i.capture = 'environment'; else i.multiple = true;
-    i.onchange = () => { for (const f of [...i.files].filter(isPhoto)) add(f); i.remove(); paint(); list.lastElementChild?.scrollIntoView({ block: 'nearest' }); };
+    i.onchange = () => {
+      try {
+        const all = [...(i.files || [])], photos = all.filter(isPhoto);
+        for (const f of photos) add(f);
+        i.remove();
+        paint();
+        if (all.length > photos.length) progress.textContent = `${all.length - photos.length} of the files chosen ${all.length - photos.length === 1 ? 'is not a photo this' : 'are not photos this'} browser can read (${all.filter((f) => !isPhoto(f)).map((f) => `${f.name || 'a file'}${f.type ? ', ' + f.type : ''}`).join('; ')}).`;
+        list.lastElementChild?.scrollIntoView({ block: 'nearest' });
+      } catch (e) { said('The photos chosen could not be listed', e); }
+    };
     document.body.append(i);
     i.click();
   };
@@ -3322,7 +3315,7 @@ function openScan(first = [], edit = null) {
     if (focus) list.children[to]?.querySelector(focus)?.focus();
   };
   const turn = (pg, by) => { pg.turn = (((pg.turn + by) % 360) + 360) % 360; paint(); };
-  const drop = (pg) => { const t = thumbs.get(pg.id); if (t) URL.revokeObjectURL(t.url); thumbs.delete(pg.id); };
+  const drop = (pg) => { const b = pg.photo; if (b && urls.has(b)) { URL.revokeObjectURL(urls.get(b)); urls.delete(b); } };
   // A page's controls: the same in its row and in its larger picture.
   const controls = (pg, i, after) => {
     const btn = (t, title, fn, off, cls) => { const b = el('button', cls || '', t); b.title = title; b.setAttribute('aria-label', title); b.disabled = !!off; b.onclick = fn; return b; };
@@ -3336,18 +3329,16 @@ function openScan(first = [], edit = null) {
     return [left, right, clean, words.w];
   };
   const bigger = (pg) => {
-    const wrap = el('div', 'scanLook'), img = el('img'), done = el('button', 'main', 'Done'), row = el('div', 'scanCtl');
-    img.alt = 'the page as it will come out';
-    let url = '';
-    const show = async () => {
+    const wrap = el('div', 'scanLook'), frame = el('div', 'scanBig'), img = el('img'), done = el('button', 'main', 'Done'), row = el('div', 'scanCtl');
+    img.alt = 'the page, about as it will come out';
+    frame.append(img);
+    const show = () => {
       const i = pages.indexOf(pg);
       row.replaceChildren(el('span', 'nm', `Page ${i + 1}`), ...controls(pg, i, show));
-      img.removeAttribute('src');
-      try { const u = await look(pg, 1000); if (url) URL.revokeObjectURL(url); url = u; if (wrap.isConnected) img.src = u; else URL.revokeObjectURL(u); }
-      catch (e) { img.alt = e?.message || 'it cannot be shown'; }
+      showPage(img, pg);
     };
-    done.onclick = () => { if (url) URL.revokeObjectURL(url); wrap.remove(); };
-    wrap.append(img, row, done);
+    done.onclick = () => wrap.remove();
+    wrap.append(frame, row, done);
     gateBox.append(wrap);
     show();
     done.focus();
@@ -3383,15 +3374,18 @@ function openScan(first = [], edit = null) {
     return s + (pg.made ? pg.made.jpeg.size : PAGE_GUESS) + (kept ? (pg.made?.original?.size || PAGE_GUESS * 1.4) : 0);
   }, 0);
   const limit = () => Math.min(uploadLimit, 200 * 1024 * 1024);
-  const paint = () => {
+  const paint = () => { try { paintRows(); } catch (e) { said('The pages could not be shown', e); } };
+  const paintRows = () => {
     list.replaceChildren();
     pages.forEach((pg, i) => {
-      const li = el('li'), img = el('img'), grip = el('button', 'grip', '⠿'), top = el('div', 'scanTop'), ctl = el('div', 'scanCtl'), side = el('div', 'scanSide');
+      const li = el('li'), pic = el('span', 'scanPic'), img = el('img'), grip = el('button', 'grip', '⠿'), top = el('div', 'scanTop'), ctl = el('div', 'scanCtl'), side = el('div', 'scanSide');
       li.dataset.id = pg.id;
       grip.title = 'Drag to move this page'; grip.setAttribute('aria-label', `Move page ${i + 1}: drag it, or use ↑ and ↓`);
       drag(grip, li, pg);
-      img.alt = `page ${i + 1}, as it will come out`; img.dataset.id = pg.id; img.title = 'Show it larger';
-      img.onclick = () => bigger(pg);
+      img.alt = `page ${i + 1}, about as it will come out`; img.title = 'Show it larger'; img.loading = 'lazy'; img.decoding = 'async';
+      img.onerror = () => { li.classList.add('bad'); img.alt = 'this browser cannot show this photo'; };
+      pic.append(img);
+      pic.onclick = () => bigger(pg);
       const what = pg.photo ? pg.photo.name || 'photo' : `page ${pg.made.index + 1} of the scan`;
       const btn = (t, title, fn, off) => { const b = el('button', '', t); b.title = title; b.setAttribute('aria-label', title); b.disabled = !!off; b.onclick = fn; return b; };
       const up = btn('↑', `Page ${i + 1} earlier`, () => move(i, i - 1, '.up'), i === 0), down = btn('↓', `Page ${i + 1} later`, () => move(i, i + 1, '.down'), i === pages.length - 1);
@@ -3401,10 +3395,9 @@ function openScan(first = [], edit = null) {
       ctl.append(...controls(pg, i, () => {}));
       side.append(top, ctl);
       if (pg.made && !asMade(pg)) side.append(el('span', 'scanNote', pg.turn !== pg.made.turn ? (pg.ocr ? 'turned: its words are read again' : 'turned') : 'cleaned up again'));
-      li.append(grip, img, side);
+      li.append(grip, pic, side);
       list.append(li);
-      const t = thumbs.get(pg.id);
-      if (t?.key === lookKey(pg)) img.src = t.url; else seen.observe(img);
+      showPage(img, pg);
     });
     const size = estimate(), over = size > limit(), many = pages.length > MAX_SCAN_PAGES;
     says.textContent = !pages.length ? (edit ? 'No pages left: add at least one, or cancel.' : 'No pages yet: take a photo of the first, or choose photos.')

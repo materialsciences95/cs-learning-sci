@@ -49,9 +49,24 @@ export async function pagePicture(file, { maxSide = 2000, clean = true, rotate =
     g.imageSmoothingQuality = 'high';
     if (turn) { g.translate(canvas.width / 2, canvas.height / 2); g.rotate((turn * Math.PI) / 180); g.drawImage(img, -w / 2, -h / 2, w, h); g.setTransform(1, 0, 0, 1, 0, 0); }
     else g.drawImage(img, 0, 0, w, h);
+    img.src = '';   // the decoded photo let go now, not when the collector comes (WebKit keeps it until then)
     if (mode !== 'none') cleanUp(g, canvas.width, canvas.height, mode);
     return canvas;
   } finally { URL.revokeObjectURL(url); }
+}
+// A canvas turned `rotate` degrees clockwise onto a new one, the old one's pixels let go: so a photo decoded once can
+// be kept as taken and turned without being decoded again. The same canvas back when there is no turn.
+export function turnCanvas(src, rotate) {
+  const turn = turnOf(rotate);
+  if (!turn) return src;
+  const c = document.createElement('canvas'), w = src.width, h = src.height;
+  [c.width, c.height] = turn % 180 ? [h, w] : [w, h];
+  const g = c.getContext('2d');
+  g.translate(c.width / 2, c.height / 2);
+  g.rotate((turn * Math.PI) / 180);
+  g.drawImage(src, -w / 2, -h / 2);
+  src.width = src.height = 0;
+  return c;
 }
 
 // As a scan: greyscale, and the levels stretched so the darkest 1% is black and the paper (what is at or above the
@@ -391,12 +406,12 @@ export async function scanToPdf(items, { title, ocr = false, clean = true, keep 
         if (source) {
           // Recognised as photographed, cleaned up after: Tesseract makes its own black and white of a page, and on one
           // already pushed to black and white it loses thin strokes (light serif type lost whole words and lines in CI).
+          // The photo is decoded once: kept as taken (upright, not turned or cleaned up) if asked, then turned.
           if (x.photo && keep) {
             const upright = await pagePicture(x.photo, { maxSide, clean: false });
             if (x.turn || x.clean !== 'none') original = await jpegOf(upright, 0.85);
-            upright.width = upright.height = 0;
-          }
-          canvas = await pagePicture(source, { maxSide, clean: false, rotate: x.turn });
+            canvas = turnCanvas(upright, x.turn);
+          } else canvas = await pagePicture(source, { maxSide, clean: false, rotate: x.turn });
         } else {
           // No photo as taken: the page's own JPEG, turned from where it was, and cleaned up more if asked (never less:
           // see `weaker` above). One cleaned up as much already is not cleaned again.
