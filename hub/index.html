@@ -951,13 +951,30 @@
   .lockbox button.link { display: block; border: 0; padding: 4px 0; margin-top: 14px; color: var(--muted); text-decoration: underline; text-align: left; }
   #gate label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 14px; }
   #gate label.check input { display: inline; width: auto; margin: 0; }
-  /* The pages of a scan (openScan in app.js): a small picture of each, in order, to move or take out. */
-  #gate ol.scanPages { list-style: none; margin: 8px 0; padding: 0; max-height: 40vh; overflow-y: auto; }
-  #gate ol.scanPages li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--rule); }
+  /* The pages of a scan (openScan in app.js): a picture of each as it will come out, in order, each with its grip (drag
+     to move), ↑ ↓ ✕, and its own turn, clean-up and "words"; a tap on the picture shows it larger (.scanLook). */
+  #gate ol.scanPages { list-style: none; margin: 8px 0; padding: 0; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; }
+  #gate ol.scanPages li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--rule); background: var(--paper); }
   #gate ol.scanPages li:first-child { border-top: 0; }
-  #gate ol.scanPages img { width: 44px; height: 56px; object-fit: cover; flex: none; border: 1px solid var(--rule); background: var(--rule); }
-  #gate ol.scanPages span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-  #gate ol.scanPages button { flex: none; padding: 2px 8px; font-size: 13px; }
+  #gate ol.scanPages li.dragging { position: relative; z-index: 1; box-shadow: 0 4px 14px rgba(0, 0, 0, .2); outline: 1px solid var(--accent); }
+  #gate ol.scanPages li.bad img { opacity: .4; }
+  #gate ol.scanPages img { width: 52px; height: 64px; object-fit: contain; flex: none; border: 1px solid var(--rule); background: var(--rule); cursor: zoom-in; }
+  #gate ol.scanPages .grip { flex: none; align-self: stretch; padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: 18px; cursor: grab; touch-action: none; }
+  #gate ol.scanPages .scanSide { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  #gate .scanTop, #gate .scanCtl { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  #gate .scanTop .nm, #gate .scanCtl .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  #gate .scanTop button:not(.x):not(.link), #gate .scanCtl button:not(.x):not(.link) { flex: none; padding: 4px 9px; font-size: 13px; }
+  #gate ol.scanPages button.grip:not(.x):not(.link) { padding: 0 4px; }
+  #gate .scanCtl select { display: inline-block; width: auto; margin: 0; padding: 2px 4px; font-size: 13px; }
+  #gate .scanCtl label.check { margin: 0 0 0 4px; font-size: 13px; gap: 4px; }
+  #gate .scanNote { font-size: 12px; color: var(--muted); }
+  #gate .scanDefaults { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; font-size: 13px; }
+  #gate .scanDefaults > span { color: var(--muted); }
+  #gate .scanDefaults select { display: inline-block; width: auto; margin: 0; }
+  #gate .scanDefaults label.check { margin: 0; font-size: 13px; }
+  #gate .scanLook { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; background: var(--paper); overflow-y: auto; }
+  #gate .scanLook img { max-width: 100%; max-height: 70vh; object-fit: contain; border: 1px solid var(--rule); background: var(--rule); }
+  #gate .scanLook .scanCtl { justify-content: center; }
   #gate button:disabled { opacity: .45; cursor: default; }
   /* front page: what is in here, by kind */
   .browse { margin-top: 1.6em; font-family: var(--head); }

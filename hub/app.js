@@ -2936,7 +2936,7 @@ async function flush() {
         // failure would look like the hub being out of reach, for ever: its bytes are read first and sent from memory.
         let body = f?.blob;
         if (body && WEBKIT) { try { body = new Blob([await body.arrayBuffer()], { type: body.type }); } catch (e) { stuck = `“${op.path.split('/').pop()}”, added on this device, cannot be read from its storage (${e?.name || 'Error'}: ${e?.message || e}). It is kept waiting; discard it (its ↑ mark) and add it again.`; break; } }
-        if (f) r = await sendFile(op, body);
+        if (f) r = op.replace ? await sendReplace(op, body) : await sendFile(op, body);
         else { refused.push({ what: opLabel(op), why: 'its contents were not kept on this device, so it could not be sent', ts: Date.now() }); store.set('refused:' + config.root, refused); }
       }
       if (r && !r.ok) {
@@ -2950,7 +2950,7 @@ async function flush() {
       if (op.kind === 'file' && (!r || r.ok)) {
         const said = r ? await r.clone().json().catch(() => null) : null, at = said?.path || op.path;
         // On the hub now. It stays on this device as a kept copy, so what was added here still opens without the server.
-        if (r && f?.blob) await keepSent(at, f.blob);
+        if (r && f?.blob) await keepSent(at, f.blob, op.replace);
         await idb.del('files', keyOf(op.path));
         pendingFiles = pendingFiles.filter((x) => x.path !== op.path);
         sentFile = true;
@@ -3017,12 +3017,24 @@ async function sameBytes(path, blob) {
 // new name and read back before the old is removed), and everything here that names it follows: the outbox (its own
 // entry, notes on it, pictures in notes), the notes, the file list and the tabs. False if it could not be moved.
 const mdRef = (p) => encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29');   // as a picture in a note names it (notePictures)
-async function renamePending(from, to) {
+// `carry` false (an edited scan sent beside the hub's changed one: sendReplace): only the file and its own outbox entry
+// move; the notes and the tabs stay with the hub's file.
+async function renamePending(from, to, carry = true) {
   const rec = await idb.get('files', keyOf(from));
   if (!rec?.blob) return false;
   if (!(await idb.put('files', { ...rec, key: keyOf(to), path: to }))) return false;
   if (!(await idb.readable('files', keyOf(to), { size: rec.blob.size }))) { await idb.del('files', keyOf(to)); return false; }
   await idb.del('files', keyOf(from));
+  if (!carry) {
+    for (const op of outbox) if (op.kind === 'file' && op.path === from) op.path = to;
+    for (const x of pendingFiles) if (x.path === from) x.path = to;
+    allDocs.push({ path: to, group: to.split('/').slice(0, -1).join('/'), title: to.split('/').pop(), side: false, front: false });
+    if (blobUrls.has(from)) { URL.revokeObjectURL(blobUrls.get(from)); blobUrls.delete(from); }
+    saveLocal();
+    applyLocks();
+    renderTree();
+    return true;
+  }
   const refFrom = '](' + mdRef(from) + ')', refTo = '](' + mdRef(to) + ')';
   const retext = (t) => (typeof t === 'string' ? t.split(refFrom).join(refTo) : t);
   const renote = (n) => { if (!n) return; if (n.doc === from) n.doc = to; n.text = retext(n.text); };
@@ -3049,8 +3061,17 @@ async function renamePending(from, to) {
 // hub reads out (its text, /api/doc) is fetched as keepCopy fetches it, once the list of documents has it. Counted as
 // kept only once it reads back whole; if it is not, it is simply on the hub, as anything not kept is.
 const keepAfterList = new Set();
-async function keepSent(path, blob) {
-  if (!canKeep(path) || kept.has(path)) return;
+// `replace`: an edited scan sent in place of the hub's: the copy kept here, if any, is replaced too, or let go if it
+// cannot be, rather than left showing the version before.
+async function keepSent(path, blob, replace = false) {
+  if (!canKeep(path) || (kept.has(path) && !replace)) return;
+  if (replace && kept.has(path)) {
+    const key = keyOf(path), body = WEBKIT ? new Blob([await blob.arrayBuffer()], { type: blob.type }) : blob;
+    if ((await idb.put('docs', { key, root: config.root, path, blob: body, ts: Date.now() })) && (await idb.readable('docs', key, { size: blob.size }))) return;
+    await idb.del('docs', key);
+    kept.delete(path);
+    return;
+  }
   if (!isBinary(path)) { keepAfterList.add(path); return; }
   const key = keyOf(path);
   try {
@@ -3106,6 +3127,14 @@ async function addFiles(fileList) {
   return added;
 }
 async function discardPending(path) {
+  // An edited scan waiting to replace the hub's: its note moves are taken back too, the notes put back as they were.
+  const edit = outbox.find((op) => op.kind === 'file' && op.path === path && op.replace);
+  if (edit) {
+    for (const b of edit.notesBefore || []) { const n = notes.find((x) => x.id === b.id); if (n) Object.assign(n, b.fields); }
+    outbox = outbox.filter((o) => !(o.kind === 'set' && o.scan === path));
+    if ((await scanBefore())?.path === path) await idb.del('files', scanBeforeKey());
+    renderNotes();
+  }
   await idb.del('files', keyOf(path));
   pendingFiles = pendingFiles.filter((f) => f.path !== path);
   outbox = outbox.filter((op) => !(op.kind === 'file' && op.path === path));
@@ -3166,22 +3195,80 @@ function addOrScan(files) {
     c.append(scan, plain);
   }, true);
 }
-// The scan: its pages (in order, each with a small picture, moved up or down or taken out), more from the camera or
-// the photos, its name, whether to clean the pages up as a scan and to recognise the words, then made.
-function openScan(first = []) {
-  const pages = [], urls = new Map();
-  const thumb = (f) => { if (!urls.has(f)) urls.set(f, URL.createObjectURL(f)); return urls.get(f); };
-  const letGo = () => { for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); };
+// The scan: its pages in order, each with a small picture of how it will come out (tap it for a larger one), its own
+// turn, clean-up and whether its words are read; moved by dragging its grip or with ↑ ↓, or taken out. More from the
+// camera or the photos; the settings a page added starts with ("set every page to this" gives them to all); whether
+// to keep the photos as taken (so a later edit can change a page's clean-up); its name; then made. `edit`, { path,
+// title, scan (readScan's), blob, base (its SHA-256) }, opens a scan the hub made to change it (editScan): its pages as
+// they are, and "Save the changes", which puts the new PDF in its place with its notes moved to their pages' new places
+// (saveScanEdit). TODO.md, "Scanning, next", item 3.
+const CLEANS = [['none', 'As photographed'], ['scan', 'Scan'], ['bw', 'Black and white']];
+const CLEAN_SAYS = { none: 'colour, only made smaller', scan: 'greyscale, the paper made white', bw: 'black or white, the smallest file; pencil and pale ink can lose strokes' };
+const MAX_SCAN_PAGES = 200, PAGE_GUESS = 350 * 1024;   // a page made from a photo is usually 200–500 KB
+function openScan(first = [], edit = null) {
+  const saved = store.get('scanDefaults') || {};
+  const def = { clean: CLEANS.some(([v]) => v === saved.clean) ? saved.clean : 'scan', ocr: saved.ocr ?? true };
+  let keep = edit?.scan.recipe ? edit.scan.recipe.keep !== false : saved.keep ?? true;
+  const pages = [];
+  let seq = 0, closed = false, busy = false, gateBox = null;
+  const add = (photo) => pages.push({ id: ++seq, photo, turn: 0, clean: def.clean, ocr: def.ocr });
+  if (edit) for (const p of edit.scan.pages) pages.push({ id: ++seq, made: p, turn: p.turn, clean: p.clean, ocr: p.ocr });
+  for (const f of first) add(f);
+  const rank = (c) => CLEANS.findIndex(([v]) => v === c);
+  // A page made already, as it is (its own JPEG shows it); one that cannot be cleaned up less (no photo as taken).
+  const asMade = (pg) => pg.made && pg.turn === pg.made.turn && pg.clean === pg.made.clean;
+  const fixed = (pg) => pg.made && !pg.made.original;
+  const reads = (pg) => pg.ocr && (pg.photo || pg.turn !== pg.made.turn || !pg.made.ocr);
+
+  // Pictures of the pages as they will come out: made one at a time, as each row comes into view, and let go when the
+  // dialog closes. A page made already and unchanged is shown from its own JPEG, decoding nothing here.
+  const thumbs = new Map();   // page id -> { key, url }
+  let queue = Promise.resolve();
+  const lookKey = (pg) => `${pg.turn}|${pg.clean}`;
+  async function look(pg, side) {
+    if (asMade(pg)) return URL.createObjectURL(pg.made.jpeg);
+    const lib = await scanLib(), src = pg.photo || pg.made.original;
+    const c = src ? await lib.pagePicture(src, { maxSide: side, clean: pg.clean, rotate: pg.turn })
+      : await lib.pagePicture(pg.made.jpeg, { maxSide: side, rotate: pg.turn - pg.made.turn, clean: rank(pg.clean) > rank(pg.made.clean) ? pg.clean : 'none' });
+    const b = await lib.jpegOf(c, 0.7);
+    c.width = c.height = 0;
+    return URL.createObjectURL(b);
+  }
+  const paintThumb = (img) => {
+    const pg = pages.find((p) => p.id === +img.dataset.id);
+    if (!pg) return;
+    const have = thumbs.get(pg.id);
+    if (have?.key === lookKey(pg)) { img.src = have.url; return; }
+    queue = queue.then(async () => {
+      if (closed || !img.isConnected) return;
+      const key = lookKey(pg);
+      if (thumbs.get(pg.id)?.key !== key) {
+        try {
+          const url = await look(pg, 240);
+          if (closed) return URL.revokeObjectURL(url);
+          const old = thumbs.get(pg.id);
+          if (old) URL.revokeObjectURL(old.url);
+          thumbs.set(pg.id, { key, url });
+        } catch (e) { img.alt = 'cannot be shown'; img.title = e?.message || ''; img.closest('li')?.classList.add('bad'); return; }
+      }
+      if (img.isConnected && thumbs.get(pg.id)?.key === lookKey(pg)) img.src = thumbs.get(pg.id).url;
+    });
+  };
   const list = el('ol', 'scanPages'), says = el('p', 'sub'), progress = el('p', 'sub'), ocrSays = el('p', 'sub');
+  const moved = el('p', 'vh');
+  moved.setAttribute('aria-live', 'polite');
+  const seen = new IntersectionObserver((all) => { for (const e of all) if (e.isIntersecting) { seen.unobserve(e.target); paintThumb(e.target); } }, { root: list, rootMargin: '300px' });
+  const letGo = () => { closed = true; seen.disconnect(); for (const t of thumbs.values()) URL.revokeObjectURL(t.url); thumbs.clear(); };
+
   const picker = (camera) => {
     const i = el('input');
     i.type = 'file'; i.accept = 'image/*'; i.hidden = true;
     if (camera) i.capture = 'environment'; else i.multiple = true;
-    i.onchange = () => { pages.push(...[...i.files].filter(isPhoto)); i.remove(); paint(); };
+    i.onchange = () => { for (const f of [...i.files].filter(isPhoto)) add(f); i.remove(); paint(); list.lastElementChild?.scrollIntoView({ block: 'nearest' }); };
     document.body.append(i);
     i.click();
   };
-  const shot = el('button', '', pages.length ? 'Take another photo' : 'Take a photo');
+  const shot = el('button', '', 'Take a photo');
   shot.title = 'Photograph a page with this device\'s camera: one page each time';
   shot.onclick = () => picker(true);
   const pick = el('button', '', 'Choose photos…');
@@ -3189,74 +3276,380 @@ function openScan(first = []) {
   const stamp = new Date(), two = (n) => String(n).padStart(2, '0');
   const nameWrap = el('label', '', 'Name'), name = el('input');
   name.type = 'text'; name.spellcheck = false;
-  name.value = `Scan ${stamp.getFullYear()}-${two(stamp.getMonth() + 1)}-${two(stamp.getDate())} ${two(stamp.getHours())}.${two(stamp.getMinutes())}`;
+  name.value = edit ? edit.title : `Scan ${stamp.getFullYear()}-${two(stamp.getMonth() + 1)}-${two(stamp.getDate())} ${two(stamp.getHours())}.${two(stamp.getMinutes())}`;
+  if (edit) { name.readOnly = true; name.title = 'An edited scan keeps its name and its place, with its notes'; }
   nameWrap.append(name);
   const box = (label, on, title) => { const w = el('label', 'check'), c = el('input'); c.type = 'checkbox'; c.checked = on; w.title = title; w.append(c, ' ' + label); return { w, c }; };
-  const clean = box('Clean up as a scan: greyscale, the paper made white', true, 'Shadows and a coloured light go, the ink stays, and the file is smaller. Untick for pages where colour matters.');
-  const ocr = box('Recognise the words, so they can be selected, highlighted and found', true, 'Text recognition (Tesseract) runs on this device. Printed pages read well; handwriting poorly.');
-  const make = el('button', 'main', 'Make the PDF');
+  const cleanPick = (value, change, least = 'none') => {
+    const s = el('select');
+    for (const [v, label] of CLEANS) {
+      const o = el('option', '', label);
+      o.value = v;
+      o.title = CLEAN_SAYS[v];
+      if (rank(v) < rank(least)) { o.disabled = true; o.textContent += ' (its photo as taken was not kept)'; }
+      s.append(o);
+    }
+    s.value = value;
+    s.title = 'Clean-up: ' + CLEANS.map(([v, l]) => `${l}: ${CLEAN_SAYS[v]}`).join('. ') + '.';
+    s.onchange = () => change(s.value);
+    return s;
+  };
+  // The settings a page added starts with.
+  const defs = el('div', 'scanDefaults');
+  const defClean = cleanPick(def.clean, (v) => { def.clean = v; });
+  const defOcr = box('Recognise the words', def.ocr, 'Text recognition (Tesseract) runs on this device. Printed pages read well; handwriting poorly.');
+  defOcr.c.onchange = () => { def.ocr = defOcr.c.checked; };
+  const toAll = el('button', '', 'Set every page to this');
+  toAll.title = 'Every page takes this clean-up and this choice of recognising the words (a page whose photo as taken was not kept is cleaned up no less than it is)';
+  toAll.onclick = () => { for (const pg of pages) { pg.clean = fixed(pg) && rank(def.clean) < rank(pg.made.clean) ? pg.made.clean : def.clean; pg.ocr = def.ocr; } paint(); };
+  const turnAll = el('button', '', 'Turn every page ↻');
+  turnAll.title = 'Every page a quarter to the right: for a run of photos taken sideways';
+  turnAll.onclick = () => { for (const pg of pages) pg.turn = (pg.turn + 90) % 360; moved.textContent = 'Every page turned a quarter to the right.'; paint(); };
+  const defLabel = el('span', '', 'New pages: ');
+  defs.append(defLabel, defClean, ' ', defOcr.w, ' ', toAll, ' ', turnAll);
+  const keepBox = box('Keep the photos as taken, so the clean-up can be changed later (about twice the size)', keep, 'Each photo, made smaller but not turned or cleaned up, goes into the PDF beside its page. "Edit scan" can then make a page lighter or in colour again; without it a page can only be cleaned up more.');
+  keepBox.c.onchange = () => { keep = keepBox.c.checked; paint(); };
+  const make = el('button', 'main', edit ? 'Save the changes' : 'Make the PDF');
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = () => { letGo(); closeGate(); };
+
+  const move = (from, to, focus) => {
+    if (to < 0 || to >= pages.length || from === to) return;
+    const [pg] = pages.splice(from, 1);
+    pages.splice(to, 0, pg);
+    moved.textContent = `Page ${from + 1} moved to ${to + 1}.`;
+    paint();
+    if (focus) list.children[to]?.querySelector(focus)?.focus();
+  };
+  const turn = (pg, by) => { pg.turn = (((pg.turn + by) % 360) + 360) % 360; paint(); };
+  const drop = (pg) => { const t = thumbs.get(pg.id); if (t) URL.revokeObjectURL(t.url); thumbs.delete(pg.id); };
+  // A page's controls: the same in its row and in its larger picture.
+  const controls = (pg, i, after) => {
+    const btn = (t, title, fn, off, cls) => { const b = el('button', cls || '', t); b.title = title; b.setAttribute('aria-label', title); b.disabled = !!off; b.onclick = fn; return b; };
+    const left = btn('↺', `Turn page ${i + 1} a quarter to the left`, () => { turn(pg, -90); after(); }, false, 'l');
+    const right = btn('↻', `Turn page ${i + 1} a quarter to the right`, () => { turn(pg, 90); after(); }, false, 'r');
+    const clean = cleanPick(pg.clean, (v) => { pg.clean = v; paint(); after(); }, fixed(pg) ? pg.made.clean : 'none');
+    clean.setAttribute('aria-label', `Clean-up of page ${i + 1}`);
+    const words = box('words', pg.ocr, 'Recognise the words on this page, so they can be selected, highlighted and found. Off for a photo or a drawing.');
+    words.c.onchange = () => { pg.ocr = words.c.checked; paint(); after(); };
+    words.c.setAttribute('aria-label', `Recognise the words on page ${i + 1}`);
+    return [left, right, clean, words.w];
+  };
+  const bigger = (pg) => {
+    const wrap = el('div', 'scanLook'), img = el('img'), done = el('button', 'main', 'Done'), row = el('div', 'scanCtl');
+    img.alt = 'the page as it will come out';
+    let url = '';
+    const show = async () => {
+      const i = pages.indexOf(pg);
+      row.replaceChildren(el('span', 'nm', `Page ${i + 1}`), ...controls(pg, i, show));
+      img.removeAttribute('src');
+      try { const u = await look(pg, 1000); if (url) URL.revokeObjectURL(url); url = u; if (wrap.isConnected) img.src = u; else URL.revokeObjectURL(u); }
+      catch (e) { img.alt = e?.message || 'it cannot be shown'; }
+    };
+    done.onclick = () => { if (url) URL.revokeObjectURL(url); wrap.remove(); };
+    wrap.append(img, row, done);
+    gateBox.append(wrap);
+    show();
+    done.focus();
+  };
+  // Dragging a page's grip moves the row with the finger (or the mouse); the others make room. Let go to drop it.
+  const drag = (grip, li, pg) => {
+    grip.onpointerdown = (e) => {
+      if (busy || e.button > 0) return;
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      li.classList.add('dragging');
+      const was = pages.indexOf(pg);
+      grip.onpointermove = (ev) => {
+        const rows = [...list.children], lb = list.getBoundingClientRect();
+        let to = rows.findIndex((r) => r !== li && ev.clientY < r.getBoundingClientRect().top + r.getBoundingClientRect().height / 2);
+        if (to < 0) list.append(li); else if (rows[to] !== li.nextElementSibling) rows[to].before(li);
+        if (ev.clientY < lb.top + 32) list.scrollTop -= 12; else if (ev.clientY > lb.bottom - 32) list.scrollTop += 12;
+      };
+      grip.onpointerup = grip.onpointercancel = () => {
+        grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+        li.classList.remove('dragging');
+        const order = [...list.children].map((r) => +r.dataset.id);
+        pages.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        const now = pages.indexOf(pg);
+        if (now !== was) moved.textContent = `Page ${was + 1} moved to ${now + 1}.`;
+        paint();
+      };
+    };
+  };
+  const estimate = () => pages.reduce((s, pg) => {
+    if (asMade(pg)) return s + pg.made.jpeg.size + (keep && pg.made.original && pg.made.original !== pg.made.jpeg ? pg.made.original.size : 0);
+    const kept = keep && (pg.photo ? pg.turn || pg.clean !== 'none' : pg.made.original && pg.made.original !== pg.made.jpeg);
+    return s + (pg.made ? pg.made.jpeg.size : PAGE_GUESS) + (kept ? (pg.made?.original?.size || PAGE_GUESS * 1.4) : 0);
+  }, 0);
+  const limit = () => Math.min(uploadLimit, 200 * 1024 * 1024);
   const paint = () => {
     list.replaceChildren();
-    pages.forEach((f, i) => {
-      const li = el('li'), img = el('img'), up = el('button', '', '↑'), down = el('button', '', '↓'), out = el('button', '', '✕');
-      img.src = thumb(f); img.alt = ''; img.loading = 'lazy';
-      up.title = 'Earlier'; down.title = 'Later'; out.title = 'Take this page out';
-      up.disabled = i === 0; down.disabled = i === pages.length - 1;
-      up.onclick = () => { [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; paint(); };
-      down.onclick = () => { [pages[i + 1], pages[i]] = [pages[i], pages[i + 1]]; paint(); };
-      out.onclick = () => { const [f2] = pages.splice(i, 1); URL.revokeObjectURL(urls.get(f2)); urls.delete(f2); paint(); };
-      li.append(img, el('span', '', `${i + 1}. ${f.name || 'photo'}`), up, down, out);
+    pages.forEach((pg, i) => {
+      const li = el('li'), img = el('img'), grip = el('button', 'grip', '⠿'), top = el('div', 'scanTop'), ctl = el('div', 'scanCtl'), side = el('div', 'scanSide');
+      li.dataset.id = pg.id;
+      grip.title = 'Drag to move this page'; grip.setAttribute('aria-label', `Move page ${i + 1}: drag it, or use ↑ and ↓`);
+      drag(grip, li, pg);
+      img.alt = `page ${i + 1}, as it will come out`; img.dataset.id = pg.id; img.title = 'Show it larger';
+      img.onclick = () => bigger(pg);
+      const what = pg.photo ? pg.photo.name || 'photo' : `page ${pg.made.index + 1} of the scan`;
+      const btn = (t, title, fn, off) => { const b = el('button', '', t); b.title = title; b.setAttribute('aria-label', title); b.disabled = !!off; b.onclick = fn; return b; };
+      const up = btn('↑', `Page ${i + 1} earlier`, () => move(i, i - 1, '.up'), i === 0), down = btn('↓', `Page ${i + 1} later`, () => move(i, i + 1, '.down'), i === pages.length - 1);
+      up.classList.add('up'); down.classList.add('down');
+      const out = btn('✕', `Take page ${i + 1} out`, () => { pages.splice(i, 1); drop(pg); moved.textContent = `Page ${i + 1} taken out.`; paint(); });
+      top.append(el('span', 'nm', `${i + 1}. ${what}`), up, down, out);
+      ctl.append(...controls(pg, i, () => {}));
+      side.append(top, ctl);
+      if (pg.made && !asMade(pg)) side.append(el('span', 'scanNote', pg.turn !== pg.made.turn ? (pg.ocr ? 'turned: its words are read again' : 'turned') : 'cleaned up again'));
+      li.append(grip, img, side);
       list.append(li);
+      const t = thumbs.get(pg.id);
+      if (t?.key === lookKey(pg)) img.src = t.url; else seen.observe(img);
     });
-    const size = pages.reduce((s, f) => s + f.size, 0);
-    says.textContent = pages.length ? `${pages.length} page${pages.length === 1 ? '' : 's'}, ${mb(size)} of photos. Each is made about 2000 pixels on its long side, so the PDF is usually 200–500 KB a page; the recognised words add a few KB.` : 'No pages yet: take a photo of the first, or choose photos.';
+    const size = estimate(), over = size > limit(), many = pages.length > MAX_SCAN_PAGES;
+    says.textContent = !pages.length ? (edit ? 'No pages left: add at least one, or cancel.' : 'No pages yet: take a photo of the first, or choose photos.')
+      : `${pages.length} page${pages.length === 1 ? '' : 's'}, about ${mb(size)}${keep ? ' with the photos as taken' : ''}. A page is made about 2000 pixels on its long side, usually 200–500 KB; the recognised words add a few KB.`
+        + (many ? ` A scan is at most ${MAX_SCAN_PAGES} pages: take some out, or make a second scan.` : '')
+        + (over ? ` That is over what ${hub.url ? 'the hub' : 'this hub'} takes in one file (${mb(limit())})${keep ? ': untick "Keep the photos as taken" to about halve it, or make two scans' : ': make two scans'}.` : '');
     shot.textContent = pages.length ? 'Take another photo' : 'Take a photo';
-    make.disabled = !pages.length;
+    make.disabled = busy || !pages.length || many || over;
   };
   // Whether recognition will work: kept here (works offline), to be fetched (needs the hub, once), or out of reach.
   const paintOcr = async () => {
     const kept = await ocrKept();
     if (kept === true) ocrSays.textContent = 'Text recognition is kept on this device: it works with the hub out of reach.';
-    else if (!net.online) { ocrSays.textContent = 'Text recognition is not on this device yet, and the hub is out of reach: the PDF will be made without its words. With the hub in reach, it is fetched once (about 7 MB) and kept.'; ocr.c.checked = false; ocr.c.disabled = true; }
+    else if (!net.online) ocrSays.textContent = 'Text recognition is not on this device yet, and the hub is out of reach: pages are made without their words. With the hub in reach, it is fetched once (about 7 MB) and kept.';
     else ocrSays.textContent = 'Text recognition is fetched from the hub the first time (about 7 MB) and kept, so it works offline after that.';
     ocrSays.append(el('br'), 'It reads printed pages well. Handwriting it reads poorly (neat printing in part, joined-up writing hardly): the PDF still has every page, and notes can be put on a page.');
   };
+  const controlsOf = () => [make, shot, pick, cancel, defClean, defOcr.c, toAll, turnAll, keepBox.c, name, ...list.querySelectorAll('button, select, input')];
   make.onclick = async () => {
-    if (!pages.length) return;
-    for (const b of [make, shot, pick, cancel, clean.c, ocr.c, name]) b.disabled = true;
-    const title = name.value.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim() || 'Scan';
+    if (!pages.length || busy) return;
+    busy = true;
+    for (const b of controlsOf()) b.disabled = true;
+    const title = edit ? edit.title : name.value.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim() || 'Scan';
+    const fail = (text) => { progress.textContent = text; busy = false; for (const b of controlsOf()) b.disabled = false; paint(); };
     let lib;
-    try { lib = await scanLib(); } catch { progress.textContent = 'Scanning could not be started: the reader on this device is older than its scanning. Reload it with the hub in reach.'; cancel.disabled = false; return; }
-    let wantOcr = ocr.c.checked, ocrWhy = '';
-    if (wantOcr && (await ocrKept()) !== true) {
+    try { lib = await scanLib(); } catch { return fail('Scanning could not be started: the reader on this device is older than its scanning. Reload it with the hub in reach.'); }
+    let canRead = true, ocrWhy = '';
+    if (pages.some(reads) && (await ocrKept()) !== true) {
       progress.textContent = 'Fetching text recognition from the hub (about 7 MB, once)…';
       const k = await keepOcr();
-      if (k !== true) { wantOcr = false; ocrWhy = k?.offline ? 'the hub is out of reach, and text recognition is not on this device yet' : k?.message || 'it could not be fetched'; if (k?.name === 'QuotaExceededError') noteRefusal(k, 'text recognition'); }
+      if (k !== true) { canRead = false; ocrWhy = k?.offline ? 'the hub is out of reach, and text recognition is not on this device yet' : k?.message || 'it could not be fetched'; if (k?.name === 'QuotaExceededError') noteRefusal(k, 'text recognition'); }
     }
+    const items = pages.map((pg) => pg.photo ? { photo: pg.photo, turn: pg.turn, clean: pg.clean, ocr: pg.ocr && canRead }
+      : { ...pg.made, turn: pg.turn, clean: pg.clean, ocr: pg.ocr && (canRead || !reads(pg)), was: { turn: pg.made.turn, clean: pg.made.clean, ocr: pg.made.ocr } });
+    const asked = items.some((x, i) => reads(pages[i]));
     let r;
-    try { r = await lib.scanToPdf(pages, { title, ocr: wantOcr, clean: clean.c.checked, status: (t) => { progress.textContent = t; } }); }
-    catch (e) { progress.textContent = `The PDF was not made: ${e?.message || e}.`; for (const b of [make, shot, pick, cancel, clean.c, ocr.c, name]) b.disabled = false; return; }
-    if (wantOcr && !r.ocr) ocrWhy = r.ocrError || 'text recognition stopped';
+    try { r = await lib.scanToPdf(items, { title, keep, status: (t) => { progress.textContent = t; } }); }
+    catch (e) { return fail(`The PDF was not made: ${e?.message || e}.`); }
+    if (!edit) store.set('scanDefaults', { clean: def.clean, ocr: def.ocr, keep });
+    if (asked && !canRead) r.ocrError ||= ocrWhy;
+    const words = r.words ? `${r.words} words recognised${r.confidence != null ? `, ${r.confidence}% confidence` : ''}${r.confidence != null && r.confidence < 70 ? ': low, as for handwriting, so the words may be wrong in places' : ''}` : 'no words recognised';
+    const why = r.ocrError ? ` (some pages without their words: ${r.ocrError})` : '';
+    const lighter = r.weaker.length ? ` Page${r.weaker.length > 1 ? 's' : ''} ${r.weaker.join(', ')} could not be cleaned up less: ${r.weaker.length > 1 ? 'their photos' : 'its photo'} as taken ${r.weaker.length > 1 ? 'were' : 'was'} not kept.` : '';
     const file = new File([r.pdf], title + '.pdf', { type: 'application/pdf' });
+    if (edit) {
+      progress.textContent = `Saving the changes (${mb(file.size)}) on this device${net.online ? ' and on the hub' : ''}…`;
+      const turned = new Set(pages.filter((pg) => pg.made && (pg.turn !== pg.made.turn || reads(pg) || (!pg.ocr && pg.made.ocr))).map((pg) => pg.made.index));
+      const done = await saveScanEdit(edit, file, r.from, turned);
+      if (done !== true) return fail(`The changes were made but not saved: ${done}.`);
+      letGo();
+      closeGate();
+      net.said = `Saved the changes to “${edit.path.split('/').pop()}”: ${r.pages} page${r.pages === 1 ? '' : 's'}, ${mb(file.size)}, ${words}${why}.${lighter} Its notes moved with their pages. ${net.online ? '' : 'It is sent to the hub when the hub is in reach. '}To take the changes back: “undo edit” over the PDF.`;
+      setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+      renderNet();
+      return;
+    }
     progress.textContent = `Keeping the PDF (${mb(file.size)}) on this device${net.online ? ' and sending it to the hub' : ''}…`;
     const [path] = await addFiles([file]);
+    if (!path) return fail(`The PDF (${mb(file.size)}) was made but not kept: ${net.said || roomSaid || 'see the line over the file list'}.`);
     letGo();
-    if (!path) { progress.textContent = `The PDF (${mb(file.size)}) was made but not kept: ${net.said || roomSaid || 'see the line over the file list'}.`; cancel.disabled = false; cancel.textContent = 'Close'; return; }
     closeGate();
-    const words = r.ocr ? (r.words ? `${r.words} words recognised${r.confidence != null ? `, ${r.confidence}% confidence` : ''}${r.confidence != null && r.confidence < 70 ? ': low, as for handwriting, so the words may be wrong in places' : ''}` : 'no words were found on the pages') : `without its words (${ocrWhy || 'recognition was not asked for'})`;
-    net.said = `Scanned “${path.split('/').pop()}”: ${r.pages} page${r.pages === 1 ? '' : 's'}, ${mb(file.size)}, ${words}. ${net.online ? 'Kept on this device and sent to the hub.' : 'Kept on this device; it is sent when the hub is in reach.'}`;
+    net.said = `Scanned “${path.split('/').pop()}”: ${r.pages} page${r.pages === 1 ? '' : 's'}, ${mb(file.size)}, ${r.words ? words : r.ocr ? 'no words were found on the pages' : `without its words (${r.ocrError || 'recognition was not asked for'})`}${r.words && why ? why : ''}. ${net.online ? 'Kept on this device and sent to the hub.' : 'Kept on this device; it is sent when the hub is in reach.'}`;
     setTimeout(() => { net.said = ''; renderNet(); }, 20000);
     renderNet();
     openDoc(path);
   };
-  pages.push(...first);
-  showGate('Scan pages', (c) => c.append(list, says, shot, ' ', pick, nameWrap, clean.w, ocr.w, ocrSays, make, progress, cancel), true);
+  showGate(edit ? `Edit scan: ${edit.title}` : 'Scan pages', (c) => {
+    gateBox = c;
+    if (edit && !edit.scan.recipe) c.append(el('p', 'sub', 'This scan was made before scans kept their photos as taken: its pages can be moved, taken out, turned and added to, and cleaned up more, but not less.'));
+    else if (edit && edit.scan.pages.some((p) => !p.original)) c.append(el('p', 'sub', 'Some pages were made without their photos as taken: those can be cleaned up more, not less.'));
+    c.append(list, moved, says, shot, ' ', pick, defs, keepBox.w, nameWrap, ocrSays, make, progress, cancel);
+  }, true);
   paint();
   paintOcr();
 }
 $('scanBtn').onclick = () => openScan();
+
+// ---- editing a scan the hub made -------------------------------------------------------------------------------
+// A scan this hub made says so in its Info dictionary (makePdf's /Producer, as hex), within its first few KB: looked
+// for there, from the copy on this device or with a request for those bytes alone, so nothing else of the file is read
+// to offer "edit scan". Remembered for the page's life, by the file's size.
+const HUB_SCAN = '/Producer <' + [...'cs-learning hub'].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('') + '>';
+const scanSeen = new Map();   // path -> { size, yes }
+async function isHubScan(path) {
+  try {
+    let head = null, size = null;
+    if (onDevice(path)) {
+      const rec = await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path));
+      if (!rec?.blob) return false;
+      size = rec.blob.size;
+      if (scanSeen.get(path)?.size === size) return scanSeen.get(path).yes;
+      head = await rec.blob.slice(0, 32768).arrayBuffer();
+    } else if (net.online) {
+      const r = await call(rawUrl(path), { headers: { Range: 'bytes=0-32767' }, quiet: true });
+      if (!r.ok) return false;
+      size = Number((r.headers.get('Content-Range') || '').split('/')[1]) || null;
+      if (size != null && scanSeen.get(path)?.size === size) { r.body?.cancel().catch(() => {}); return scanSeen.get(path).yes; }
+      head = await r.arrayBuffer();
+    } else return false;
+    const yes = new TextDecoder('latin1').decode(head.slice(0, 32768)).includes(HUB_SCAN);
+    scanSeen.set(path, { size, yes });
+    return yes;
+  } catch { return false; }
+}
+// The file's SHA-256, in hex, as the hub and the document engine give it. Reads the whole file.
+async function sha256Of(blob) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+// "edit scan" and, after an edit here, "undo edit", in a scan's bar.
+async function scanButtons(bar, path) {
+  if (!(await isHubScan(path)) || !bar.isConnected) return;
+  const b = el('button', '', 'edit scan');
+  b.title = 'Add pages from the camera or photos, move, take out or turn pages, or change how each is cleaned up. The notes on it move with their pages.';
+  b.onclick = () => editScan(path);
+  const undo = el('button', '', 'undo edit');
+  undo.title = 'Put back this scan as it was before the last edit made on this device, its notes where they were';
+  undo.onclick = () => undoScanEdit(path);
+  undo.hidden = (await scanBefore())?.path !== path;
+  const at = bar.querySelector('[data-keep]');
+  if (at) at.before(b, undo); else bar.append(b, undo);
+}
+async function editScan(path) {
+  const name = path.split('/').pop(), say = (t) => { net.said = t; renderNet(); setTimeout(() => { if (net.said === t) { net.said = ''; renderNet(); } }, 15000); };
+  if (!net.online && !onDevice(path)) return say(`“${name}” is not on this device, and the hub is out of reach: it can be edited with the hub in reach, or once it is kept here.`);
+  showGate('Edit scan', (c) => c.append(el('p', 'sub', `Reading “${name}”…`)), true);
+  let blob, scan;
+  try {
+    blob = await pdfBlob(path);
+    if (!blob) throw new Error('it could not be had');
+    scan = await (await scanLib()).readScan(blob);
+  } catch (e) { closeGate(); return say(`“${name}” could not be opened for editing: ${e?.message || e}.`); }
+  if (!gateOpen()) return;   // closed meanwhile
+  if (!scan) { closeGate(); return say(`“${name}” is not a scan this hub made, so it cannot be edited as one.`); }
+  let base;
+  try { base = await sha256Of(blob); } catch (e) { closeGate(); return say(`“${name}” could not be read whole on this device (${e?.name || 'Error'}: ${e?.message || e}).`); }
+  openScan([], { path, title: name.replace(/\.pdf$/i, ''), scan, blob, base });
+}
+
+// The version of a scan before the last edit made on this device, kept here (one, the last) for "undo edit":
+// { path, blob, sha (its SHA-256), after (the edit's), notes: [{ id, fields }] as they were }. Not on the hub: it
+// refuses hidden names, and the file is replaced there in one step (upload with replace=1), never removed first.
+const scanBeforeKey = () => keyOf('\u0000scan-before');
+const scanBefore = () => idb.get('files', scanBeforeKey()).catch(() => null);
+// Where a note on a scan's page is, from its engine anchor: the page (from 0), or null for none (taken out).
+const anchorPage = (a) => { const m = /^p(\d+)$/.exec(a?.unit || ''); return m ? +m[1] - 1 : a?.unit === 'removed' ? null : Number.isInteger(a?.unitIndex) ? a.unitIndex : null; };
+// An edited scan saved: kept here and waiting to be sent in place of the hub's (or sent at once), its notes moved to
+// their pages' new places, sent after it. `from[i]` is the old page the new page i was made from (null: a new one);
+// `reread` the old pages whose words were read again or dropped (turned, or recognition switched): their notes keep
+// their words and are found again on the page by the engine (resolve), or said lost. True, or why it was not saved.
+async function saveScanEdit(edit, file, from, reread) {
+  let sha;
+  try { sha = await sha256Of(file); } catch (e) { return `it could not be read back on this device (${e?.name || 'Error'}: ${e?.message || e})`; }
+  const moves = [];
+  for (const n of notes.filter((x) => x.doc === edit.path && x.mg?.anchor)) {
+    const a = n.mg.anchor, old = anchorPage(a);
+    if (old == null) continue;   // on a page taken out before: stays so
+    const now = from.indexOf(old);
+    const fields = now < 0
+      ? { mg: { doc: sha, anchor: { ...a, unit: 'removed', unitIndex: 999999 } }, headingText: `page ${old + 1}, taken out of this scan` }
+      : { mg: { doc: sha, anchor: reread.has(old) ? { ...a, unit: `p${now + 1}`, unitIndex: now, rects: [] } : { ...a, unit: `p${now + 1}`, unitIndex: now } }, headingText: `page ${now + 1}` };
+    moves.push({ id: n.id, fields, before: { mg: n.mg, headingText: n.headingText } });
+  }
+  // The version before, for "undo edit": not having room for it does not stop the edit, and is said.
+  let undoSaid = '';
+  const prev = { key: scanBeforeKey(), root: config.root, path: edit.path, blob: edit.blob, sha: edit.base, after: sha, notes: moves.map((m) => ({ id: m.id, fields: m.before })) };
+  if (!(await idb.put('files', prev)) || !(await idb.readable('files', prev.key, { size: edit.blob.size }))) { await idb.del('files', prev.key); undoSaid = ' (there was no room to keep the version before, so it cannot be undone)'; }
+  const r = await replaceScan(edit.path, file, sha, edit.base, moves);
+  if (r !== true) { await idb.del('files', prev.key); return r; }
+  if (undoSaid) { net.said = `The changes to “${edit.path.split('/').pop()}” were saved${undoSaid}.`; renderNet(); }
+  return true;
+}
+// The scan as it was before the last edit made here, put back as an edit is saved, its notes put back where they were.
+async function undoScanEdit(path) {
+  const rec = await scanBefore(), name = path.split('/').pop();
+  if (!rec?.blob || rec.path !== path) return;
+  const moves = (rec.notes || []).filter((m) => notes.some((n) => n.id === m.id)).map((m) => ({ id: m.id, fields: m.fields, before: null }));
+  const r = await replaceScan(path, rec.blob, rec.sha, rec.after, moves);
+  if (r === true) await idb.del('files', rec.key);
+  net.said = r === true ? `“${name}” is back as it was before the last edit, its notes where they were.` : `“${name}” could not be put back: ${r}.`;
+  renderNet();
+  setTimeout(() => { net.said = ''; renderNet(); }, 15000);
+}
+// A scan's new version, kept on this device and waiting to be sent in place of the hub's (`base`: the SHA-256 of the
+// version this was made from), with the note moves after it in the outbox, so the hub has the file before the notes
+// that point into it. If an earlier version of this edit waits still, this takes its place (the hub's is still the base).
+async function replaceScan(path, blob, sha, base, moves) {
+  const key = keyOf(path);
+  const room = await roomLeft();
+  if (room != null && blob.size > room) { noteRefusal(new DOMException('no room', 'QuotaExceededError'), path); return `there is no room on this device for it (${mb(blob.size)}; the browser reports ${mb(Math.max(0, room))} left)`; }
+  if (!(await idb.put('files', { key, root: config.root, path, blob }))) { const e = idb.refused; return noteRefusal(e, path) ? 'there is no room on this device for it' : `this device would not keep it${e?.message ? ': ' + e.message : ''}`; }
+  if (!(await idb.readable('files', key, { size: blob.size }))) return 'it did not read back whole from this device\'s storage';
+  askDurable();
+  const waiting = outbox.find((op) => op.kind === 'file' && op.path === path);
+  if (waiting) {
+    waiting.sha = sha;
+    const had = new Set((waiting.notesBefore || []).map((x) => x.id));
+    if (waiting.replace) waiting.notesBefore = [...(waiting.notesBefore || []), ...moves.filter((m) => m.before && !had.has(m.id)).map((m) => ({ id: m.id, fields: m.before }))];
+  } else outbox.push({ kind: 'file', path, replace: true, base, sha, notesBefore: moves.filter((m) => m.before).map((m) => ({ id: m.id, fields: m.before })) });
+  if (!isPending(path)) pendingFiles.push({ path });
+  for (const m of moves) {
+    const n = notes.find((x) => x.id === m.id);
+    if (n) Object.assign(n, m.fields);
+    outbox.push({ kind: 'set', id: m.id, fields: m.fields, at: stamp(), scan: path });
+  }
+  // What was known of the old file goes: its size and print, any address made for it, whether it is a scan.
+  store.set('mgPrints:' + config.root, { ...mgPrints(), [path]: { size: blob.size, print: sha } });
+  scanSeen.delete(path);
+  if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
+  if (remoteBlobs.has(path)) { URL.revokeObjectURL(remoteBlobs.get(path)); remoteBlobs.delete(path); }
+  saveLocal();
+  renderNotes();
+  renderTree();
+  renderNet();
+  for (const [i, pane] of state.panes.entries()) if (pane.active === path) showDoc(i);
+  flush();
+  return true;
+}
+// Sending an edited scan in place of the hub's (flush). The hub's file is replaced only if it is still the version the
+// edit was made from: if it is already this one, the earlier answer was lost on the way; if it is gone, this is sent as
+// new; if another device changed it meanwhile, the hub's is left as it is, with its notes, and this one is sent beside
+// it as "name 2.pdf", the note moves made for it put back as they were. Throws when out of reach.
+async function sendReplace(op, blob) {
+  const r0 = await call('/api/sha256?path=' + encodeURIComponent(op.path));
+  if (r0.status === 404) { op.replace = false; return sendFile(op, blob); }
+  if (!r0.ok) return r0;
+  const { sha256 } = await r0.json();
+  if (sha256 === op.sha) return new Response('{"saved":true}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  if (sha256 === op.base) return call('/api/upload?path=' + encodeURIComponent(op.path) + '&replace=1', { method: 'POST', body: blob });
+  const was = op.path, name = op.path.split('/').pop(), folder = op.path.split('/').slice(0, -1).join('/');
+  for (const b of op.notesBefore || []) { const n = notes.find((x) => x.id === b.id); if (n) Object.assign(n, b.fields); }
+  outbox = outbox.filter((o) => !(o.kind === 'set' && o.scan === op.path));
+  const taken = new Set([...allDocs.map((d) => d.path), ...pendingFiles.map((x) => x.path)]);
+  let to = op.path;
+  for (let n = 2; taken.has(to); n++) to = (folder ? folder + '/' : '') + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
+  if (!(await renamePending(op.path, to, false))) return new Response(JSON.stringify({ error: `“${name}” was changed on the hub meanwhile, and this edit could not be given another name on this device` }), { status: 507, headers: { 'Content-Type': 'application/json' } });
+  op.replace = false;
+  op.notesBefore = [];
+  if ((await scanBefore())?.path === was) await idb.del('files', scanBeforeKey());
+  net.said = `“${name}” was changed on the hub by another device since it was edited here: the hub's is left as it is, with its notes, and this edit is sent beside it as “${to.split('/').pop()}”, without notes.`;
+  setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+  saveLocal();
+  renderNotes();
+  return sendFile(op, blob);
+}
 const sideEl = $('side');
 // Files and folders are dropped on the sidebar; with search to get around, which has none, on the search (which a drag
 // of files over the reader opens: see the search's own section).
@@ -7533,6 +7926,7 @@ function showPdf(pane, path) {
     frame.paint = paint;
     open.href = rawUrl(path);
     bar.append(night, keepBtn(path));
+    scanButtons(bar, path);
     if (own) {
       const findB = el('button', '', 'find');
       findB.title = 'Find words in this PDF, every page (Ctrl/Cmd+F)';

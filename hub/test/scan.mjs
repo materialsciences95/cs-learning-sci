@@ -1,10 +1,13 @@
 // Scanning (hub/js/scan.js) in Node: the PDF made of pages and the words recognised on them, read back by PDF.js as a
 // reader would. The words must be the text of the page, in order, each where its box was in the picture and as wide;
 // a page with no words a picture alone; the JPEG put in byte for byte; and Tesseract's TSV read into words and lines.
+// Then (5 November 2026) a scan read back for editing (readScan): its recipe and photos as taken embedded, PDF.js
+// unbothered by them, a scan made before recipes (PR 35) read from its own layout, any other PDF refused; an edit that
+// moves and removes pages copies them byte for byte with their words; and the clean-up modes on pixels.
 //   node test/scan.mjs
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { makePdf, wordsOfTsv, winAnsi } from '../js/scan.js';
+import { makePdf, wordsOfTsv, winAnsi, readScan, scanToPdf, cleanUp, otsu, wordsOfContents, RECIPE } from '../js/scan.js';
 const here = dirname(fileURLToPath(import.meta.url));
 const pdfjs = await import(pathToFileURL(join(here, '../node_modules/pdfjs-dist/legacy/build/pdf.mjs')).href);
 let n = 0, bad = 0;
@@ -50,5 +53,75 @@ check(ops.fnArray.includes(pdfjs.OPS.paintImageXObject), 'the page draws its pic
 const t2 = await p2.getTextContent();
 check(t2.items.filter((i) => i.str.trim()).length === 0, 'a page with no words has no text');
 await doc.destroy();
+
+// ---- read back for editing ----
+const near2 = (a, b) => Math.abs(a - b) < 0.05;
+const sameWords = (a, b) => a.length === b.length && a.every((w, i) => w.text === b[i].text && near2(w.x, b[i].x) && near2(w.w, b[i].w) && near2(w.lineBox.y, b[i].lineBox.y) && near2(w.lineBox.h, b[i].lineBox.h));
+const bytesOf = async (b) => Buffer.from(await b.arrayBuffer());
+// A scan made before recipes (the PDF above): its pages, JPEGs and words come back from its own layout.
+const old = await readScan(blob);
+check(old && old.recipe === null && old.title === 'Scan test' && old.pages.length === 2, `a scan made before recipes is read back (${old && JSON.stringify({ recipe: old.recipe, title: old.title, pages: old.pages.length })})`);
+check(old && (await bytesOf(old.pages[0].jpeg)).equals(JPEG) && old.pages[0].width === 40 && old.pages[1].width === 60, 'its pages\' JPEGs are cut out of the file byte for byte, with their sizes');
+check(old && sameWords(old.pages[0].words, words.filter((w) => winAnsi(w.text).length)) && old.pages[1].words.length === 0, `its words come back where they were (${old && JSON.stringify(old.pages[0].words.map((w) => [w.text, +w.x.toFixed(2), +w.w.toFixed(2)]))})`);
+check(old && old.pages[0].ocr === true && old.pages[1].ocr === false && old.pages[0].clean === 'scan' && old.pages[0].original === null, 'without a recipe: read where it has words, cleaned up as a scan, no photo as taken');
+
+// With a recipe and a photo as taken.
+const photo = new Blob([Buffer.concat([JPEG, Buffer.from('photo')])], { type: 'image/jpeg' });
+const recipe = { v: 1, keep: true, pages: [{ turn: 90, clean: 'bw', ocr: true, confidence: 61, original: 'original-0001.jpg' }, { turn: 0, clean: 'none', ocr: false, confidence: null, original: 'page' }] };
+const made = makePdf([{ jpeg, width: 40, height: 60, words }, { jpeg, width: 60, height: 40 }], { title: 'With recipe', files: [{ name: RECIPE, blob: JSON.stringify(recipe), type: 'application/json' }, { name: 'original-0001.jpg', blob: photo, type: 'image/jpeg' }] });
+const madeBytes = new Uint8Array(await made.arrayBuffer());
+const doc2 = await pdfjs.getDocument({ data: madeBytes.slice(), verbosity: 0 }).promise;
+const att = await doc2.getAttachments();
+check(doc2.numPages === 2 && (await (await doc2.getPage(1)).getTextContent()).items.filter((i) => i.str.trim()).map((i) => i.str).join(' ') === 'Hello, world “café”', 'with files embedded, PDF.js reads the pages and their words as before');
+check(att && Object.keys(att).sort().join() === ['cs-learning-scan.json', 'original-0001.jpg'].join(), `PDF.js sees the embedded files as attachments (${att && Object.keys(att)})`);
+await doc2.destroy();
+const back = await readScan(made);
+check(back && back.recipe?.v === 1 && back.pages.length === 2, 'a scan with a recipe is read back with it');
+const [b1, b2] = back?.pages || [];
+check(b1 && b1.turn === 90 && b1.clean === 'bw' && b1.ocr === true && b1.confidence === 61, `the first page's settings from the recipe (${b1 && JSON.stringify({ turn: b1.turn, clean: b1.clean, ocr: b1.ocr, confidence: b1.confidence })})`);
+check(b1 && b1.original && (await bytesOf(b1.original)).equals(await bytesOf(photo)), 'the first page\'s photo as taken comes back byte for byte');
+check(b2 && b2.original === b2.jpeg && b2.clean === 'none' && b2.ocr === false, 'a page that is its own photo as taken gives its JPEG as the original');
+
+// Not a scan of this hub's: another producer, a damaged file, not a PDF.
+const other = makePdf([{ jpeg, width: 40, height: 60 }], { producer: 'Someone else' });
+check((await readScan(other)) === null, 'a PDF from another producer is not taken for a scan');
+check((await readScan(new Blob([madeBytes.slice(0, madeBytes.length - 40)]))) === null, 'a cut-off file is not taken for a scan');
+check((await readScan(new Blob(['hello world, this is not a PDF at all, it is just text to be long enough']))) === null, 'nor is a text file');
+
+// An edit that moves and removes pages, keeping the photos as taken: no page is decoded (there is no canvas in Node),
+// each is copied byte for byte with its words, and the recipe follows.
+const three = makePdf([{ jpeg, width: 40, height: 60, words }, { jpeg: photo, width: 60, height: 40 }, { jpeg, width: 40, height: 40 }], { title: 'Three', files: [{ name: RECIPE, type: 'application/json', blob: JSON.stringify({ v: 1, keep: true, pages: [{ turn: 0, clean: 'scan', ocr: true, confidence: 90, original: 'original-0001.jpg' }, { turn: 0, clean: 'none', ocr: false, original: 'page' }, { turn: 0, clean: 'scan', ocr: false, original: null }] }) }, { name: 'original-0001.jpg', blob: photo, type: 'image/jpeg' }] });
+const r3 = await readScan(three);
+const order = [r3.pages[1], r3.pages[0]];   // the third taken out, the first two swapped
+const edited = await scanToPdf(order.map((p) => ({ ...p, was: { turn: p.turn, clean: p.clean, ocr: p.ocr } })), { title: 'Three', keep: true });
+check(edited.pages === 2 && edited.from.join() === '1,0' && edited.weaker.length === 0, `the edit made two pages from pages 2 and 1 (${edited.from})`);
+const e = await readScan(edited.pdf);
+check(e && (await bytesOf(e.pages[0].jpeg)).equals(await bytesOf(photo)) && (await bytesOf(e.pages[1].jpeg)).equals(JPEG), 'each page\'s JPEG is copied as it was, in the new order');
+check(e && sameWords(e.pages[1].words, r3.pages[0].words) && e.pages[0].words.length === 0 && e.pages[1].confidence === 90, 'the words go with their page, not read again');
+check(e && e.pages[0].original === e.pages[0].jpeg && e.pages[1].original && (await bytesOf(e.pages[1].original)).equals(await bytesOf(photo)), 'and so does each photo as taken');
+const lighter = await scanToPdf([{ ...r3.pages[2], clean: 'none', was: { turn: 0, clean: 'scan', ocr: false } }], { keep: true });
+check(lighter.weaker.join() === '1' && (await bytesOf((await readScan(lighter.pdf)).pages[0].jpeg)).equals(JPEG), 'a page with no photo as taken, asked to be cleaned up less, is said and left as it was');
+const dropped = await scanToPdf([{ ...r3.pages[0], was: { turn: 0, clean: 'scan', ocr: true } }], { keep: false });
+check((await readScan(dropped.pdf)).pages[0].original === null, 'without "keep", the photos as taken are left out');
+
+// Words written into a page and read back by the inverse of the writer.
+check(sameWords(wordsOfContents('/F1 10 Tf 100 Tz 1 0 0 1 5 7 Tm <41> Tj', 612, 792), wordsOfContents('/F1 10 Tf 100 Tz 1 0 0 1 5 7 Tm <41> Tj', 612, 792)) && wordsOfContents('nothing here', 10, 10).length === 0, 'wordsOfContents reads only the writer\'s lines');
+
+// ---- the clean-up on pixels ----
+const fake = (vals) => { const data = new Uint8ClampedArray(vals.length * 4); vals.forEach((v, i) => { data.set(v, i * 4); data[i * 4 + 3] = 255; }); const img = { data }; return { img, getImageData: () => img, putImageData() {} }; };
+const pixels = [];
+for (let i = 0; i < 100; i++) pixels.push(i < 15 ? [40, 30, 20] : i < 20 ? [120, 110, 100] : [215, 205, 185]);   // ink, a pale stroke, yellowish paper
+const g1 = fake(pixels); cleanUp(g1, 10, 10, 'none');
+check(g1.img.data[0] === 40 && g1.img.data[1] === 30, '"none" leaves the pixels');
+const g2 = fake(pixels); cleanUp(g2, 10, 10, 'scan');
+const grey = [...g2.img.data].filter((_, i) => i % 4 === 0), same = [...g2.img.data].every((v, i) => i % 4 === 3 || v === g2.img.data[i - (i % 4)]);
+check(same && grey[0] === 0 && grey[99] === 255 && grey[17] > 0 && grey[17] < 255, `"scan": greyscale, ink black, paper white, the pale stroke grey (${grey[0]}, ${grey[17]}, ${grey[99]})`);
+const g3 = fake(pixels); cleanUp(g3, 10, 10, 'bw');
+const bw = [...g3.img.data].filter((_, i) => i % 4 === 0);
+check(bw.every((v) => v === 0 || v === 255) && bw[0] === 0 && bw[99] === 255, '"bw": every pixel black or white');
+cleanUp(fake(pixels), 10, 10, true);   // the older true still means "scan"
+const hist = new Float64Array(256); hist[20] = 30; hist[220] = 70;
+const t = otsu(hist, 100);
+check(t >= 20 && t < 220, `Otsu splits two levels between them (${t})`);
 console.log(`scan: ${n - bad} of ${n} checks ok`);
 if (bad) process.exit(1);

@@ -5,7 +5,8 @@
 //
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
-// HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431.
+// HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
+// HUB_TEST_ONLY=scanned,edited,added,kept,room runs only those parts.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -465,15 +466,179 @@ async function scanned(name, userAgent) {
   await stopHub();
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
 }
+// A scan made with settings for each page, then edited (TODO.md, "Scanning, next", item 3): three photos, the first
+// photographed sideways and turned once in the dialog, the second left as photographed (in colour), each with a note on
+// its words; then "edit scan": a fourth photo added and moved first, the second page taken out, the third cleaned up as
+// black and white from its photo as taken. The hub's file is replaced at the same path, its pages and words as asked,
+// and each note follows its page (the one on the page taken out is said so); "undo edit" puts the file and the notes
+// back. Then, with the hub's process stopped, an edit (a page moved) is kept here, opens from here after a reload, and
+// reaches the hub with its notes once it is back.
+async function editedScan(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await start();
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/paper.pdf'));
+  await until(() => document.querySelector('.pdfpage canvas'), null, 20000).catch(() => {});
+  await start();
+  // Photos drawn by the page: printed lines on a greyish sheet; `sideways` drawn a quarter turn to the left (as a phone
+  // held the wrong way takes it), `colour` on a coloured sheet with a red and a blue block.
+  const photos = await p.evaluate(async () => {
+    const page = async (lines, { sideways = false, colour = false } = {}) => {
+      const c = document.createElement('canvas');
+      [c.width, c.height] = sideways ? [1600, 1200] : [1200, 1600];
+      const g = c.getContext('2d');
+      g.fillStyle = colour ? '#f4e2b8' : '#d9d4c8'; g.fillRect(0, 0, c.width, c.height);
+      if (sideways) { g.translate(0, 1200); g.rotate(-Math.PI / 2); }
+      if (colour) { g.fillStyle = '#d02020'; g.fillRect(100, 600, 400, 400); g.fillStyle = '#2040d0'; g.fillRect(600, 600, 400, 400); }
+      g.fillStyle = '#222'; g.font = '44px serif';
+      lines.forEach((l, i) => g.fillText(l, 100, 200 + i * 70));
+      const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.85));
+      return [...new Uint8Array(await b.arrayBuffer())];
+    };
+    return [
+      await page(['Chapter three: hash tables', 'A hash table maps keys to values', 'by computing an index from each key.'], { sideways: true }),
+      await page(['Plate two: the colour figures', 'A red square and a blue square'], { colour: true }),
+      await page(['Collisions are resolved by chaining', 'or by open addressing, which probes', 'the next free slot in the array.']),
+      await page(['Appendix: a page added later', 'Load factors and resizing the table']),
+    ];
+  });
+  const asFile = (i) => ({ name: `page ${i + 1}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(photos[i]) });
+  const path = 'inbox/Edit test.pdf', onHub = () => { try { return readFileSync(join(ws, path)); } catch { return null; } };
+  const sha = (b) => b && createHash('sha256').update(b).digest('hex');
+  const scanLib = await import(pathToFileURL(join(hubDir, 'js', 'scan.js')).href);
+  const pdfjs = await import(pathToFileURL(join(hubDir, 'node_modules/pdfjs-dist/legacy/build/pdf.mjs')).href);
+  const pagesText = async (bytes) => {
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), verbosity: 0 }).promise, out = [];
+    for (let i = 1; i <= doc.numPages; i++) out.push((await (await doc.getPage(i)).getTextContent()).items.map((x) => x.str).join(' '));
+    await doc.destroy();
+    return out;
+  };
+  const hubNotes = () => JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8'));
+  const unitOf = (id) => hubNotes().find((n) => n.id === id)?.mg?.anchor?.unit;
+  const click = (label) => p.evaluate((l) => [...document.querySelectorAll('#gate button')].find((b) => b.getAttribute('aria-label') === l || b.textContent === l).click(), label);
+  const rows = () => p.evaluate(() => document.querySelectorAll('#gate ol.scanPages li').length);
+  const outboxEmpty = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return !(store.get('outbox:' + root) || []).length && !(store.get('pending:' + root) || []).length; });
+
+  // 1. Made with settings for each page.
+  await p.evaluate(() => document.getElementById('scanBtn').click());
+  await until(() => /Scan pages/.test(document.querySelector('#gate h2')?.textContent || ''));
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent.startsWith('Choose photos')).click())]);
+  await chooser.setFiles([asFile(0), asFile(1), asFile(2)]);
+  await until(() => document.querySelectorAll('#gate ol.scanPages li').length === 3);
+  await click('Turn page 1 a quarter to the right');
+  await p.selectOption('#gate select[aria-label="Clean-up of page 2"]', 'none');
+  const keepOn = await p.evaluate(() => [...document.querySelectorAll('#gate label.check')].find((l) => /photos as taken/.test(l.textContent))?.querySelector('input').checked);
+  check(keepOn === true, '"Keep the photos as taken" is on by default');
+  await until(() => [...document.querySelectorAll('#gate ol.scanPages img')].every((i) => i.complete && i.naturalWidth > 0), null, 20000).catch(() => {});
+  const thumb = await p.evaluate(() => { const i = document.querySelector('#gate ol.scanPages img'); return [i.naturalWidth, i.naturalHeight]; });
+  check(thumb[1] > thumb[0], `the small picture of the turned page shows it upright, as it will come out (${thumb.join(' × ')})`);
+  await p.fill('#gate label:has-text("Name") input', 'Edit test');
+  await click('Make the PDF');
+  for (let i = 0; i < 360 && !onHub(); i++) await p.waitForTimeout(250);
+  const first = onHub(), firstSha = sha(first);
+  const made = first ? await scanLib.readScan(new Blob([first])) : null;
+  const madeText = first ? await pagesText(first) : [];
+  check(made?.recipe?.v === 1 && made.pages.length === 3, `the scan is on the hub with its recipe, three pages (${made?.pages.length})`);
+  check(made && made.pages[0].turn === 90 && typeof made.pages[0].original === 'object' && made.pages[0].original && made.pages[0].original !== made.pages[0].jpeg && made.pages[0].height > made.pages[0].width, 'page 1: turned a quarter, upright, its photo as taken kept beside it');
+  check(/hash table/i.test(madeText[0] || ''), `page 1's words were read upright (${JSON.stringify((madeText[0] || '').slice(0, 60))})`);
+  check(made && made.pages[1].clean === 'none' && made.pages[1].original === made.pages[1].jpeg, 'page 2: as photographed, the page its own photo as taken');
+  const colour = await p.evaluate(async (pth) => {
+    const { readScan } = await import('/js/scan.js'), s = await readScan(await (await fetch('/raw/' + pth.split('/').map(encodeURIComponent).join('/'))).blob());
+    const bmp = await createImageBitmap(s.pages[1].jpeg), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d');
+    g.drawImage(bmp, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let most = 0;
+    for (let i = 0; i < d.length; i += 4 * 97) most = Math.max(most, Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]));
+    return most;
+  }, path);
+  check(colour > 80, `page 2 is in colour (largest difference between its channels ${colour})`);
+  check(/open addressing/i.test(madeText[2] || ''), 'page 3\'s words were read');
+
+  // 2. A note on each page's words, as the reader makes them (the engine's anchor, by page and words).
+  const note = async (unit, exact, text) => (await (await fetch(base + '/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc: path, quote: exact, text, heading: '', headingText: 'page ' + unit, mg: { doc: firstSha, anchor: { unit: 'p' + unit, unitIndex: unit - 1, quote: { exact, prefix: '', suffix: '' } } } }) })).json()).id;
+  const n1 = await note(1, 'hash table', 'on page 1'), n2 = await note(2, 'colour figures', 'on page 2'), n3 = await note(3, 'open addressing', 'on page 3');
+
+  // 3. Edited: a page added and moved first, page 2 taken out, page 3 made black and white.
+  await start(path);
+  await until(() => [...document.querySelectorAll('.viewbar button')].some((b) => b.textContent === 'edit scan'), null, 20000);
+  await p.evaluate(() => [...document.querySelectorAll('.viewbar button')].find((b) => b.textContent === 'edit scan').click());
+  await until(() => document.querySelectorAll('#gate ol.scanPages li').length === 3, null, 20000);
+  check(/Edit scan/.test(await p.evaluate(() => document.querySelector('#gate h2').textContent)), 'edit scan opens the scan\'s three pages');
+  const [chooser2] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent.startsWith('Choose photos')).click())]);
+  await chooser2.setFiles([asFile(3)]);
+  await until(() => document.querySelectorAll('#gate ol.scanPages li').length === 4);
+  for (const i of [4, 3, 2]) await click(`Page ${i} earlier`);
+  await click('Take page 3 out');
+  await p.selectOption('#gate select[aria-label="Clean-up of page 3"]', 'bw');
+  check((await rows()) === 3 && /Appendix|page 4/.test(await p.evaluate(() => document.querySelector('#gate ol.scanPages li .nm').textContent)), 'in the dialog: the new page first, three pages');
+  await click('Save the changes');
+  for (let i = 0; i < 360 && (sha(onHub()) === firstSha || !(await outboxEmpty())); i++) await p.waitForTimeout(250);
+  const second = onHub(), secondSha = sha(second), edited = second ? await scanLib.readScan(new Blob([second])) : null, editedText = second ? await pagesText(second) : [];
+  check(secondSha !== firstSha && edited?.pages.length === 3, `the hub's file is replaced at the same path, three pages (${edited?.pages.length})`);
+  check(/appendix/i.test(editedText[0] || '') && /hash table/i.test(editedText[1] || '') && /open addressing/i.test(editedText[2] || ''), `its pages in the new order, each with its words (${JSON.stringify(editedText.map((t) => t.slice(0, 24)))})`);
+  check(edited && edited.pages[2].clean === 'bw' && edited.pages[1].turn === 90, 'page 3 black and white from its photo as taken; the turned page as it was');
+  const ns = hubNotes(), [a1, a2, a3] = [n1, n2, n3].map((id) => ns.find((n) => n.id === id));
+  check(a1?.mg?.anchor?.unit === 'p2' && a1.headingText === 'page 2' && a1.mg.doc === secondSha, `the note on the old page 1 is on page 2 now, of this file (${a1?.mg?.anchor?.unit}, ${a1?.headingText})`);
+  check(a2?.mg?.anchor?.unit === 'removed' && /taken out/.test(a2.headingText), `the note on the page taken out says so (${a2?.headingText})`);
+  check(a3?.mg?.anchor?.unit === 'p3' && a3.quote === 'open addressing' && a3.text === 'on page 3', 'the note on page 3 stays on page 3, its words and text as they were');
+
+  // 4. Undone.
+  await start(path);
+  await until(() => [...document.querySelectorAll('.viewbar button')].some((b) => b.textContent === 'undo edit' && !b.hidden), null, 20000);
+  await p.evaluate(() => [...document.querySelectorAll('.viewbar button')].find((b) => b.textContent === 'undo edit').click());
+  for (let i = 0; i < 240 && (sha(onHub()) !== firstSha || !(await outboxEmpty())); i++) await p.waitForTimeout(250);
+  check(sha(onHub()) === firstSha, 'undo edit puts back the file as it was, byte for byte');
+  check(unitOf(n1) === 'p1' && unitOf(n2) === 'p2' && unitOf(n3) === 'p3', `and the notes where they were (${[n1, n2, n3].map(unitOf)})`);
+
+  // 5. Edited with the hub's process stopped: page 3 moved before page 2.
+  await stopHub();
+  await start(path);
+  await until(() => [...document.querySelectorAll('.viewbar button')].some((b) => b.textContent === 'edit scan'), null, 20000);
+  await p.evaluate(() => [...document.querySelectorAll('.viewbar button')].find((b) => b.textContent === 'edit scan').click());
+  await until(() => document.querySelectorAll('#gate ol.scanPages li').length === 3, null, 20000);
+  await click('Page 3 earlier');
+  await click('Save the changes');
+  await until(() => document.getElementById('gate').hidden, null, 30000).catch(() => {});
+  const waiting = await p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path); });
+  check(waiting.includes(path), `with the hub off, the edited scan is kept here to be sent (${waiting.join(', ')})`);
+  try {
+    await start(path);
+    await until(() => /open addressing/i.test(document.querySelectorAll('.pdfpage')[1]?.querySelector('.pdftext')?.textContent || ''), null, 30000);
+    check(true, 'after a reload with the hub off, the edited scan opens from this device, its pages in the new order');
+  } catch { check(false, 'after a reload with the hub off, the edited scan opens from this device, its pages in the new order'); }
+  await startHub();
+  for (let i = 0; i < 240 && (sha(onHub()) === firstSha || !(await outboxEmpty())); i++) await p.waitForTimeout(250);
+  const third = onHub(), thirdText = third ? await pagesText(third) : [];
+  check(sha(third) !== firstSha && /open addressing/i.test(thirdText[1] || '') && /colour figures/i.test(thirdText[2] || ''), 'once the hub is back, the edit made offline replaces its file');
+  check(unitOf(n3) === 'p2' && unitOf(n2) === 'p3' && unitOf(n1) === 'p1', `and its notes follow their pages (${[n1, n2, n3].map(unitOf)})`);
+  await ctx.close();
+  await stopHub();
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+}
+// HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
+const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
-  await scanned('[scanned] ', null);
-  await scanned('[scanned, as an iPhone] ', IPHONE);
-  await addedOffline('[added offline] ', null);
-  await addedOffline('[added offline, as an iPhone] ', IPHONE);
-  await run('', null);
-  await run('[as an iPhone] ', IPHONE);
+  if (runs('scanned')) await scanned('[scanned] ', null);
+  if (runs('scanned')) await scanned('[scanned, as an iPhone] ', IPHONE);
+  if (runs('edited')) await editedScan('[edited scan] ', null);
+  if (runs('edited')) await editedScan('[edited scan, as an iPhone] ', IPHONE);
+  if (runs('added')) await addedOffline('[added offline] ', null);
+  if (runs('added')) await addedOffline('[added offline, as an iPhone] ', IPHONE);
+  if (runs('kept')) await run('', null);
+  if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';
-  await outOfRoom();
+  if (runs('room')) await outOfRoom();
 } catch (e) {
   results.push('FAIL  ' + e.message.split('\n')[0]);
 } finally {
