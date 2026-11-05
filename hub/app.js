@@ -3302,8 +3302,11 @@ function openScan(first = [], edit = null) {
   const toAll = el('button', '', 'Set every page to this');
   toAll.title = 'Every page takes this clean-up and this choice of recognising the words (a page whose photo as taken was not kept is cleaned up no less than it is)';
   toAll.onclick = () => { for (const pg of pages) { pg.clean = fixed(pg) && rank(def.clean) < rank(pg.made.clean) ? pg.made.clean : def.clean; pg.ocr = def.ocr; } paint(); };
+  const turnAll = el('button', '', 'Turn every page ↻');
+  turnAll.title = 'Every page a quarter to the right: for a run of photos taken sideways';
+  turnAll.onclick = () => { for (const pg of pages) pg.turn = (pg.turn + 90) % 360; moved.textContent = 'Every page turned a quarter to the right.'; paint(); };
   const defLabel = el('span', '', 'New pages: ');
-  defs.append(defLabel, defClean, ' ', defOcr.w, ' ', toAll);
+  defs.append(defLabel, defClean, ' ', defOcr.w, ' ', toAll, ' ', turnAll);
   const keepBox = box('Keep the photos as taken, so the clean-up can be changed later (about twice the size)', keep, 'Each photo, made smaller but not turned or cleaned up, goes into the PDF beside its page. "Edit scan" can then make a page lighter or in colour again; without it a page can only be cleaned up more.');
   keepBox.c.onchange = () => { keep = keepBox.c.checked; paint(); };
   const make = el('button', 'main', edit ? 'Save the changes' : 'Make the PDF');
@@ -3419,7 +3422,7 @@ function openScan(first = [], edit = null) {
     else ocrSays.textContent = 'Text recognition is fetched from the hub the first time (about 7 MB) and kept, so it works offline after that.';
     ocrSays.append(el('br'), 'It reads printed pages well. Handwriting it reads poorly (neat printing in part, joined-up writing hardly): the PDF still has every page, and notes can be put on a page.');
   };
-  const controlsOf = () => [make, shot, pick, cancel, defClean, defOcr.c, toAll, keepBox.c, name, ...list.querySelectorAll('button, select, input')];
+  const controlsOf = () => [make, shot, pick, cancel, defClean, defOcr.c, toAll, turnAll, keepBox.c, name, ...list.querySelectorAll('button, select, input')];
   make.onclick = async () => {
     if (!pages.length || busy) return;
     busy = true;

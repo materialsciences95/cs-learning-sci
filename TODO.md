@@ -1,13 +1,14 @@
 # Hub — to do
 
-## Scanning, next: the engine's OCR, settings per page, editable scans, and "just highlight" for handwriting (planned 5 November 2026; not built)
+## Scanning, next: the engine's OCR, settings per page, editable scans, and "just highlight" for handwriting (planned 5 November 2026; item 3 built the same day)
 
 Asked (5 November 2026, after PR 35 merged): "merge both" (the engine's model fix, and scanning moved into the engine),
 "add ability to upload multiple pictures into a collated pdf document, and rotate pages in the app on upload as well",
 and for handwriting the OCR cannot read, a "don't try to translate, just highlight" switch, "not on upload, but for after
 upload that can be turned on or off anytime so that the gibberish doesnt show up in filters or the notes panel"; then
 scans made this way editable (more photos added later) and the clean-up and turn chosen for each page (item 3). Written
-up here so another account can take it on; nothing below is built yet unless marked `[x]`.
+up here so another account can take it on; nothing below is built yet unless marked `[x]` (item 3 is built, in the hub's
+`js/scan.js`, which item 2 moves into the engine).
 
 Where it starts: `hub/js/scan.js` (photos into one PDF, words written in as invisible text; recogniser Tesseract
 through tesseract.js, served at `/vendor/ocr/`), `openScan` / `addOrScan` in `hub/app.js`, `test/scan.mjs`, "scanned"
@@ -58,7 +59,9 @@ in `test/offline.mjs`; `REVIEW.md` 112 and the section below this one.
   default; and `tesseractRecognizer({ base })` (today's `startOcr` and `wordsOfTsv`), optional. On a phone, `OcrPool`
   with one or two workers (memory: each holds the models)
 - [ ] Rotation and clean-up per page (item 3a) as `pagePicture(file, { maxSide, rotate, clean })`, `clean` one of
-  `"none"`, `"scan"`, `"bw"`; the scan's recipe and `readScan` for editing (item 3b)
+  `"none"`, `"scan"`, `"bw"`; the scan's recipe, `wordsOfContents`, `readScan` and `scanToPdf` taking pages already
+  made, for editing (item 3b): **all built in `hub/js/scan.js` on 5 November 2026**, to be ported as they are, with
+  `test/scan.mjs`
 - [ ] Tests from `hub/test/scan.mjs` (PDF.js reads the words back where they were), plus one with the ocrs recogniser in
   Chromium (`scripts/`, as `flyout-test.mjs`); docs (`docs/API.md`, `AGENTS.md`, `packages/npm/README.md`); release
   0.8.0
@@ -72,121 +75,103 @@ in `test/offline.mjs`; `REVIEW.md` 112 and the section below this one.
   `ocrKept` in `app.js` check those instead. Tesseract (`/vendor/ocr/`) stays for the optional recogniser. `REVIEW.md`
   (what is served), `API.md`, `contract.sh` / `expected.txt`, `test:offline` "scanned" (with the server stopped) again
 
-### 3. The scan dialog, page by page, and scans that can be added to later (hub; the reading and writing in the engine's `scan`)
+### 3. The scan dialog, page by page, and scans that can be added to later (hub; built 5 November 2026, `REVIEW.md` 113)
 
 Asked (5 November 2026): "add ability to upload multiple pictures into a collated pdf document, and rotate pages in the
 app on upload as well"; then "when adding multiple photos to a pdf to ocr, make pdfs made like this editable- able to
 add more photos to, and also, allow re ordering on upload and choosing different clean up settings/rotate settings etc
-for each uploaded pic/page etc".
+for each uploaded pic/page etc"; and, asked whether to keep the photos as taken so a page's clean-up can be changed
+later (about twice the size): "Yes, and build all now".
 
-- [x] **Several pictures into one PDF already works** (PR 35): "Scan pages" (the scan button beside +) takes any number
-  of photos ("Take a photo" again for each page, or "Choose photos…" for many at once), in order, moved up or down or
-  taken out; photos added through + (all of them photos) are offered "Make one PDF of the N…"
-- [x] **Reordering on upload already works**, with ↑ and ↓ on each page (`openScan`'s `paint`). Left: see "drag" below
+Built in the hub (`hub/js/scan.js`, `openScan` and "editing a scan the hub made" in `hub/app.js`, styles in
+`hub/index.html`), so that item 2 moves it into the engine as it is: nothing in `scan.js` knows the reader.
 
-**3a. Settings per page in "Scan pages"** (`openScan` in `hub/app.js`; `pagePicture`, `cleanUp` in `js/scan.js`, the
-engine's `scan` after item 2). Today "Clean up as a scan" and "Recognise the words" are one box each for the whole PDF,
-and there is no turning.
+**3a. Settings per page in "Scan pages"**
 
-- [ ] `pages` holds `{ file, turn, clean, ocr }` instead of the File. The two boxes over the list become the
-  **defaults** for a page added from then on, and "Set every page to this" applies them to all pages. Each page's row
-  then has its own:
-  - **↻ Turn**, 90° clockwise each press (also ↺, and "Turn all" for a run of sideways photos). Passed to
-    `pagePicture(file, { rotate })`, which draws the photo turned on its canvas (width and height swapped for 90 and
-    270) **before** recognition, so the words are read upright and placed on the turned page. EXIF orientation is
-    applied first, as now; the turn is on top of it
-  - **Clean-up**, a small choice of three: *As photographed* (colour, only made smaller), *Scan* (greyscale, paper
-    made white: today's `cleanUp`), and *Black and white* (`cleanUp` then a threshold at the paper/ink split it already
-    finds: the smallest file, for pencil and pale ink it can lose strokes, so say so). Done after recognition, as now,
-    whatever is chosen
-  - **Recognise the words** on or off for that page (off for a page that is a photo or a drawing: no words written
-    into it, so nothing wrong to find or select)
-- [ ] **The small picture shows the result**, not the photo: the page drawn at about 240 px with its turn and clean-up
-  (`pagePicture(file, { maxSide: 240, rotate, clean })`, one at a time, each kept as a Blob URL until its settings
-  change, all let go on close or make). Otherwise choosing per page is blind. A tap opens it larger (about 1000 px,
-  the same call), with the three settings beside it
-- [ ] **Drag to reorder**, besides ↑ and ↓: pointer events on a handle on each row (a phone's touch as a mouse's),
-  the row following the finger and the others making room; ↑ ↓ stay for keyboard and for long lists. `aria-live` says
-  "page 3 moved to 1"
-- [ ] Memory: nothing is decoded until shown or made (the small pictures are made as rows come into view, one at a
-  time), and `scanToPdf` still decodes one photo at a time; a scan of 50 photos on an iPhone holds 50 Files (not read)
-  and their small pictures, not 50 decoded photos
-- [ ] Tests: `test/scan.mjs` (`makePdf` unchanged); a browser check (`test/browser.mjs`, "scan") that three photos, one
-  drawn sideways and turned once, one left as photographed, one with recognition off, make a PDF whose pages are in the
-  order chosen, the turned page upright with its words read, the colour page in colour (its JPEG has three
-  components), and no words on the third
+- [x] Each page has its own **turn** (↺ ↻, a quarter each press), **clean-up** (*As photographed*: colour, only made
+  smaller; *Scan*: greyscale, paper made white, as before; *Black and white*: *Scan*, then each pixel black or white at
+  the split Otsu's method finds, the smallest file, pencil can lose strokes, said so in the choice's title) and
+  **words** (recognise them or not: off for a photo or a drawing). `pagePicture(file, { maxSide, clean, rotate })`
+  turns the photo on its canvas after EXIF has set it upright, **before** recognition, so the words are read upright;
+  `cleanUp(g, w, h, mode)`, `otsu`, `cleanMode` (the older `true`/`false` are "scan"/"none"). Recognition still runs on
+  the page as photographed and the clean-up after it (PR 35's finding: a cleaned page loses thin strokes)
+- [x] **New pages:** a clean-up choice and "Recognise the words" over the list are what a page added starts with, and
+  "Set every page to this" gives them to all. They are remembered on the device (`scanDefaults` in the small store),
+  with the keep box below
+- [x] **The small picture shows the page as it will come out** (240 px, made as its row comes into view, one at a time,
+  each let go when its settings change and all when the dialog closes); a tap shows it at 1000 px with its controls. A
+  page made already and unchanged is shown from its own JPEG, nothing decoded
+- [x] **Moving pages:** ↑ ↓ as before, and a grip (⠿) on each row to drag it (pointer events, so a finger as a mouse;
+  the list scrolls at its edges); each move is said for a screen reader ("Page 4 moved to 1")
+- [x] **Size, said before making:** about how large the PDF will be, and, over what the hub takes in one file
+  (`maxUpload`, at most 200 MB) or over 200 pages, the button is off and the line says why (untick "keep the photos as
+  taken" to about halve it, or make two scans)
+- [x] "Turn every page ↻" beside them, for a run of photos taken sideways
+- [ ] Not done: crop and deskew (not asked)
 
-**3b. A scan the hub made can be opened again and changed: pages added, moved, taken out, turned, cleaned up
-differently.** Today a scan, once made, is a PDF like any other; making it again means starting over.
+**3b. A scan the hub made can be opened again and changed**
 
-How it works:
+- [x] **The scan carries its recipe.** `makePdf(pages, { files })` writes embedded files (the catalogue's
+  `/Names /EmbeddedFiles`, names in order): `cs-learning-scan.json`, `{ v: 1, made, keep, pages: [{ turn, clean, ocr,
+  confidence, original }] }`, and, with "Keep the photos as taken" (on by default, as the user chose), each page's photo
+  as taken (made about 2000 px, upright by EXIF, not turned, not cleaned up; JPEG 0.85) as `original-0001.jpg` and on.
+  A page that *is* its photo as taken (not turned, "as photographed") has `original: "page"` and no second copy. The
+  words are **not** in the recipe: they are read back from the page's own text (`wordsOfContents`, the inverse of
+  `contents`, to a hundredth of a point), so there is one copy of them. PDF.js reads such a PDF as before and shows
+  the files as attachments (`test/scan.mjs`); the engine's PDF reader is not tested on it here (it reads pages, not
+  attachments; the browser test opens and annotates such a PDF through it)
+- [x] **`readScan(blob)`** reads a scan this hub made, and nothing else (its `/Producer`, its layout through the
+  cross-reference table): the title, the recipe, and each page's JPEG cut out of the file (a slice: not copied, not
+  decoded), size, words, settings and photo as taken. A scan made before recipes (PR 35) is read too: settings taken as
+  "Scan", words where it has them, no photos as taken
+- [x] **`scanToPdf(items, { keep, … })`** takes photos and pages already made, each with what is wanted of it now (`was`:
+  as it was made). A page unchanged is copied (its JPEG and its words); one cleaned up differently is drawn again from
+  its photo as taken, words kept; one turned, or to be read when it was not, is drawn again (from its photo as taken,
+  or its own JPEG) and read again; without a photo as taken a page can be cleaned up more, never less (`weaker`, said
+  in the result, and those choices are greyed in the dialog). `from` says which old page each new one came from
+- [x] **"edit scan"** in the bar of a PDF that is a scan this hub made (`isHubScan`: its first 32 KB, from the copy on
+  the device or one range request; remembered by size): "Edit scan: <name>" with its pages, everything of 3a, adding
+  from the camera or photos, and "Save the changes". The name stays (the scan keeps its path, tags, collections)
+- [x] **Saved in place, the notes moved with their pages** (`saveScanEdit`, `replaceScan`). The new file waits in
+  this device's storage (read back before it counts) as a replacement of the hub's (`{ kind: "file", replace: true,
+  base, sha }` in the outbox: `base` the SHA-256 of the version edited), and each note on the scan with an engine
+  anchor is moved after it in the outbox: `mg.doc` the new file's SHA-256, `mg.anchor.unit` `p<N>` and `unitIndex` its
+  page's new place, `headingText` "page N"; words, position and context as they were. On a page read again (turned, or
+  words switched) its `rects` are dropped and the engine finds the words again (`resolve`), or says the note is lost. A
+  note on a page taken out keeps everything but is pointed at no page (`unit: "removed"`) and says "page 2, taken out of
+  this scan"; it is not deleted. The PDF shown is the new one at once, offline too
+- [x] **Sent** by `sendReplace` (from `flush`): the hub's SHA-256 asked first (`GET /api/sha256`); if it is still the
+  version edited, `POST /api/upload?…&replace=1` (written beside, then put in its place: never removed first); if it is
+  already this one, an earlier answer was lost; if the file is gone, it is sent as new; if **another device changed it
+  meanwhile**, the hub's is left with its notes, the note moves made here are put back, and this edit is sent beside it
+  as "name 2.pdf" with no notes (said on the line over the file list). The kept copy on this device is replaced too
+  (`keepSent(…, replace)`), or let go if it cannot be. Discarding the waiting file (its ↑ mark) puts the notes back
+- [x] **"undo edit"**: the version before the last edit made on this device is kept here (one, the last scan edited:
+  `files` store, key `<root>|\0scan-before`, with the notes as they were), and "undo edit" in that scan's bar puts it back
+  the same way an edit is saved, the notes where they were. **Not on the hub** (the plan said `.scans/<name>.prev.pdf`):
+  the hub refuses hidden names for uploads, and keeping it there would need a server change; the replacement itself is
+  one step on the hub, so nothing is lost if it fails. So another device cannot undo an edit made here
+- [ ] **Left:** another device's *kept* copy of an edited scan is not refreshed by itself: with the hub in reach it
+  draws the hub's (new) file, but out of reach it draws its old copy with the notes' new places (keep it again to
+  update it). A general "the hub's file changed, refresh the kept copy" for every kept file is the fix (not built)
+- [ ] **Left:** the SHA-256 of the new and old versions is worked out on the device by reading each file whole into
+  memory once (`sha256Of`; the engine does the same when it opens a PDF): fine for scans of tens of MB, heavy for 200
+  pages with their photos on an old phone
+- [ ] **Left:** an edit started on a scan that is only on the hub fetches the whole file (`pdfBlob`) to read it
 
-- [ ] **The scan carries its own recipe.** `makePdf` also writes into the PDF, as an embedded file (`/Names
-  /EmbeddedFiles` in the catalogue, the name `cs-learning-scan.json`; readers that do not know it show it at most as an
-  attachment, PDF.js and the engine ignore it), what each page was made from: `{ "v": 1, "pages": [{ "turn", "clean",
-  "ocr", "w", "h", "words": [{ text, x, y, w, h, conf, lineBox }], "confidence", "original": <index or null> }] }`. The
-  words are kept as recognised (picture pixels), so a page moved or kept as it is need not be read again. The file then
-  says by itself that it is a scan the hub made and can be edited; "Edit scan" is offered only on such a PDF (found by
-  that name, read by the engine's PDF reader or a few hundred bytes of our own parsing, since the hub wrote the file and
-  knows its layout)
-- [ ] **What is there to edit from.** Every page's JPEG is in the file (`DCTDecode`, copied out as it is, never decoded
-  and encoded again): enough to add, move, take out and turn pages (a turned page is decoded once, turned, recognised
-  again, encoded). It is *not* enough to undo a clean-up: a page made greyscale has lost its colour. So:
-- [ ] **To decide (asked the user, 5 November 2026): keep the photos as taken, so clean-up can be changed later?**
-  Recommended: yes, as a box in "Scan pages", *Keep the photos as taken, so the clean-up can be changed later (about
-  twice the size)*, on by default. The originals (about 2000 px, JPEG 0.85, colour, not cleaned) go into the same PDF
-  as embedded files (`original-<n>.jpg`), so the file stays the one thing that goes everywhere (as decided for the
-  words: no layer beside it), works offline as any kept PDF does, and survives being downloaded and uploaded again.
-  Without it a cleaned page can still be turned, moved or removed, and its clean-up made *stronger* (Scan → Black and
-  white), not undone; the dialog says so on such a page
-- [ ] **"Edit scan"** in a hub-made scan's ⋯ menu and bar: "Scan pages" opens with its pages (each page's small picture
-  from its JPEG, its settings from the recipe), and everything 3a has: add from the camera or photos, move, take out,
-  turn, clean-up, recognition. "Save" makes the PDF again: pages unchanged are copied as they are (their JPEG and their
-  words, no recognition run), pages turned or with a new clean-up from an original are made again, new pages are made
-  as now
-- [ ] **Saved in place, the notes kept on their pages.** The hub never writes over a file it has, except by
-  `POST /api/upload?…&replace=1` (`server-cpp/API.md`, "upload"), written beside first and then put in its place. The
-  edited scan goes back at the same path that way, so its name, tags, collections and place in lists stay. Notes on a
-  PDF are pinned by the file's SHA-256 and the engine's anchor (`mg: { doc, anchor }`, the anchor naming its page,
-  `unit` and `unitIndex`, and its words with their context). The editor knows exactly where every old page went, so on
-  save it moves each note with its page: `mg.doc` the new file's SHA-256, `unit`/`unitIndex` the page's new place,
-  `headingText` "page N" again; its words, position and `rects` stay as they were (an unchanged page has the same words
-  at the same places). A note on a page turned or read again is put through the engine's `resolve` on the new page
-  (its quote and context), and if not found keeps its words and says it was not found, as a carried note does
-  (`placed: "lost"`). A note on a page taken out is not deleted: it stays, said as "on a page taken out of this scan",
-  until the user deletes it. The notes are updated through `PUT /api/notes/<id>` with `at` (so offline edits merge), and
-  **the file and its notes change together**: notes first held on the device, the file sent, then the notes, so a
-  reader never sees the new file with old anchors for longer than a send. (This is the reader moving its own anchors
-  for an edit it made; `CLAUDE.md`'s "leave `mg` as it is" is about Claude answering notes and stays.)
-- [ ] **The version before, kept once.** Before replacing, the PDF as it was is kept on the device for an "Undo the
-  last edit" while the dialog's result line is shown (20 seconds, as the line is), and on the hub as
-  `.scans/<name>.prev.pdf` beside it (hidden, not listed; one, the last), so an edit that went wrong can be taken back
-  from the ⋯ menu ("Back to the scan before the last edit") with the notes moved back the same way. `REVIEW.md` gets a
-  line (a new hidden file the server writes on the user's behalf); `API.md`
-- [ ] **Offline.** An edit made with the hub out of reach is kept on the device and sent as a replacement when the hub
-  is back (the outbox, as for files added offline: `REVIEW.md` 111), with its note moves after it. If the hub's copy
-  changed meanwhile (another device edited the scan), the hub's is not overwritten: this edit is saved as "name 2.pdf"
-  with the notes carried, as `sendFile` does for a name taken
-- [ ] **Scans made before this** (PR 35, no recipe inside): recognised as the hub's by their `/Producer` ("cs-learning hub", written as a hex
-  string) and their layout, and given a recipe made from the file itself (each page's JPEG, and its words read back with PDF.js
-  as `test/scan.mjs` does), so pages can be added, moved, removed and turned on them too; their clean-up cannot be
-  undone (no originals), and the dialog says so
-- [ ] **Size limits.** A scan is at most 200 pages, and its file under the server's upload limit (`maxUpload`: 200 MB
-  on a computer, 50 MB on a Raspberry Pi), with the originals counted: the dialog shows the size it will be and says
-  before saving if it would go over (and that unticking "keep the photos as taken" halves it)
-- [ ] In the engine (item 2): `readScan(pdfBytes) → { recipe, pages: [{ jpeg: Blob, original: Blob | null }] }` and
-  `scanToPdf` taking pages that are already made (`{ jpeg, words, w, h }`) beside photos, so the hub's dialog does the
-  asking and the engine reads and writes the file (nothing of the reader in it). Until item 2 is done, the same in
-  `hub/js/scan.js`
-- [ ] Tests: `test/scan.mjs`: a recipe round trip (made, read back, the same), `readScan` on a PR 35 scan; a browser
-  check: a three-page scan with a note on page 2 and a highlight on page 3, edited (a photo added first, page 3 turned,
-  page 1 taken out), saved: the file at the same path, four pages in the new order, the note on page 2's words now on
-  page 2 of the new file at the same words, the highlight on the turned page found again or said lost, the note on the
-  removed page said so; undo brings back the file and the notes as they were. `test:offline`: an edit made with the
-  server stopped is kept and opens on the device, and reaches the hub once it is started
-
-- [ ] Maybe: crop a page (corners dragged on the larger picture, and straightened as a scanner app does). Not asked;
-  leave unless wanted
+**Checked (5 November 2026):** `npm run test:scan` (36 of 36: the round trip of a recipe and photos as taken, a scan
+from before recipes read from its layout, another producer's PDF, a cut-off file and a text file refused, an edit that
+moves and removes pages copying each byte for byte with its words and photo, a page asked to be cleaned up less without
+its photo, the clean-up modes on pixels, Otsu). `test/offline.mjs` "edited scan" (44 of 44 as Chromium and as an
+iPhone: a three-page scan with a page turned in the dialog (its small picture upright, its words read), one in colour
+(checked on its pixels), recipes and photos as taken; three notes on it; "edit scan" with a photo added and moved
+first, a page taken out, one made black and white from its photo as taken: the hub's file replaced at the same path,
+pages and words in the new order, each note on its page's new place, the one on the page taken out said so; "undo
+edit" puts back the file byte for byte and the notes; then with the server's process stopped an edit (a page moved)
+kept, opened after a reload from the device, and sent with its notes once the server starts) and "scanned" again, all
+**against a stand-in for `hubd`** (a small Node server answering the calls these use, outside the repository: mbedTLS 3
+could not be built in this session). The real `hubd`, the browser suite, Windows and a real iPhone: not run here; CI runs
+`offline.mjs` against the real server on the pull request.
 
 ### 4. "Just highlight, don't read the text": a switch per document, any time after upload (hub, engine)
 
