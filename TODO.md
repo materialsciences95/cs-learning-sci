@@ -1,5 +1,133 @@
 # Hub — to do
 
+## Scanning, next: the engine's OCR, rotating pages, and "just highlight" for handwriting (planned 5 November 2026; not built)
+
+Asked (5 November 2026, after PR 35 merged): "merge both" (the engine's model fix, and scanning moved into the engine),
+"add ability to upload multiple pictures into a collated pdf document, and rotate pages in the app on upload as well",
+and for handwriting the OCR cannot read, a "don't try to translate, just highlight" switch, "not on upload, but for after
+upload that can be turned on or off anytime so that the gibberish doesnt show up in filters or the notes panel". Written
+up here so another account can take it on; nothing below is built yet unless marked `[x]`.
+
+Where it starts: `hub/js/scan.js` (photos into one PDF, words written in as invisible text; recogniser Tesseract
+through tesseract.js, served at `/vendor/ocr/`), `openScan` / `addOrScan` in `hub/app.js`, `test/scan.mjs`, "scanned"
+in `test/offline.mjs`; `REVIEW.md` 112 and the section below this one.
+
+### Decided
+
+- Scans the hub makes keep their words **inside the PDF** (invisible text), not as a layer kept beside it: the file is
+  the hub's own, so its text goes wherever it goes, and PDF.js, the engine, find and notes need nothing more. The
+  engine's layer kept beside a file (`applyOcrLines`, `setOcrLayer`) is for PDFs that are already scans and must not be
+  rewritten; that is a later, separate step (last item below).
+- Scanning moves into the engine as **`marginalia-engine/scan`**, and the words are found by **the engine's own OCR
+  (ocrs, `marginalia-engine/ocr`)**; Tesseract stays as an optional recogniser (other languages). Chosen 5 November
+  2026 over keeping Tesseract alone: one OCR in the engine for scans made and scans already there. Cost: the ocrs
+  models (12.2 MB) and the engine's OCR WebAssembly (about 5.7 MB), fetched on first use and kept, against about 7 MB
+  for Tesseract now.
+- Handwriting is read poorly by both (ocrs and Tesseract are trained on print). Say so; never promise it.
+
+### 1. The engine's OCR models (engine) — done
+
+- [x] ocrs withdrew its `.rten` model files (robertknight/ocrs issue 282: their URLs answer 403 since about 30 October
+  2026); the same models are published as `text-detection.onnx` (2,499,479 bytes, SHA-256
+  `a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe`) and `text-recognition.onnx` (9,713,177 bytes,
+  `86c145c2edb96c8caed5b1ebb8f44d706408922211451c309c625157dd6061c5`) at
+  `https://ocrs-models.s3-accelerate.amazonaws.com/`. rten 0.26 reads ONNX as it read `.rten`, so only file names
+  changed: merged to the engine's `main` (`b561d2c`, branch `claude/ocr-onnx-models`; its `TODO.md`, "OCR", "Scanning" (`017a2d0`) and the
+  twentieth pass). Checked: its CLI on `scanned.pdf` (4179 characters, 2.2 s) and, in Chromium, the **0.7.1** OCR build
+  this hub has installed (`dist/ocr.js`, `OcrPool`) on a photo of a printed page: every word with its box, 1.5 s. So
+  the hub needs no new engine release to use ocrs, only the two files
+- [ ] **Open: a copy of the models of our own, and its licence.** The ocrs project says its URLs are not guaranteed
+  ("bundle or host your own copy"). The ocrs-models repository states **no licence for the trained weights** (trained
+  only on openly licensed data: HierText, CC BY-SA 4.0). Ask its owner (Robert Knight) before redistributing; until
+  then, fetch from his URLs at install and check the two SHA-256 sums above. If he agrees: a release asset in
+  `klyle-11/annotation-engine` (its release workflow fetches, checks and attaches them), and `OCRS_MODEL_BASE` pointed
+  there
+
+### 2. `marginalia-engine/scan` (engine, then a release)
+
+- [ ] Port `hub/js/scan.js` to TypeScript in the engine (`app/src/scan/` or beside `app/src/engine/`; exported as
+  `marginalia-engine/scan` from `packages/npm/`), keeping what it does now: `pagePicture` (EXIF upright through an
+  `<img>`, at most 2000 px), `cleanUp` (greyscale, levels; **after** recognition: recognising a cleaned page loses thin
+  strokes, PR 35's CI), `makePdf` (JPEG `DCTDecode` pages 612 pt on the short side; words as `3 Tr` Helvetica,
+  WinAnsi, `/Widths` all 500, each word stretched with `Tz` to its box, on its line's baseline), `scanToPdf` (one photo
+  decoded at a time). Nothing of the reader in it, as now
+- [ ] A recogniser is `{ recognize(canvas) → { words: [{ text, x, y, w, h, conf, lineBox }], confidence } , end() }`.
+  Two: `ocrsRecognizer({ det, rec, workers })` on `OcrPool` (its lines are `{ words: [{ text, rect: { left, top,
+  right, bottom }, confidence, chars }] }`: a word's box is its `rect`, a line's box the union of its words'), the
+  default; and `tesseractRecognizer({ base })` (today's `startOcr` and `wordsOfTsv`), optional. On a phone, `OcrPool`
+  with one or two workers (memory: each holds the models)
+- [ ] Rotation (item 3) as `pagePicture(file, { rotate })`
+- [ ] Tests from `hub/test/scan.mjs` (PDF.js reads the words back where they were), plus one with the ocrs recogniser in
+  Chromium (`scripts/`, as `flyout-test.mjs`); docs (`docs/API.md`, `AGENTS.md`, `packages/npm/README.md`); release
+  0.8.0
+- [ ] Then the hub: `npm run engine:update`; `openScan` takes `scanToPdf` from `/vendor/marginalia/<v>/scan.js`;
+  `hub/js/scan.js` and `test/scan.mjs` go (the engine has them). The server serves the engine's OCR part, which it
+  leaves out today (`server-cpp/src/engine.hpp`, `file_for`; `API.md`, "/vendor/marginalia/<version>/<file>": "less its
+  `ocr` part"): `ocr.js`, `ocr-pool.js`, `ocr-worker.js` and `wasm-ocr/*`, the worker sent with `script-src 'self'
+  'wasm-unsafe-eval'; connect-src 'self'`; and the two model files, from a folder fetched at install (`npm run
+  ocr-models` and `:win`: download, check the SHA-256 sums, keep in `hub/vendor/ocr-models/`, ignored by git), at
+  `/vendor/ocr-models/<name>.onnx`. `sw.js` keeps them on first use as it keeps `/vendor/ocr/` now; `keepOcr` /
+  `ocrKept` in `app.js` check those instead. Tesseract (`/vendor/ocr/`) stays for the optional recogniser. `REVIEW.md`
+  (what is served), `API.md`, `contract.sh` / `expected.txt`, `test:offline` "scanned" (with the server stopped) again
+
+### 3. Several photos into one PDF, and rotating pages before it is made (hub)
+
+- [x] **Several pictures into one PDF already works** (PR 35): "Scan pages" (the scan button beside +) takes any number
+  of photos ("Take a photo" again for each page, or "Choose photos…" for many at once), in order, moved up or down or
+  taken out; photos added through + (all of them photos) are offered "Make one PDF of the N…"
+- [ ] **Rotate a page before the PDF is made.** In `openScan`'s list, a ↻ button on each page (90° clockwise each press;
+  the small picture turned with CSS `transform: rotate()`, its box squared so a turned picture does not overflow). The
+  turn is kept with the page (`pages` holds `{ file, turn }` instead of the File) and passed to `pagePicture(file, {
+  rotate })`, which draws the photo turned on its canvas (width and height swapped for 90 and 270) **before**
+  recognition, so the words are read upright and placed on the turned page. EXIF orientation is applied first, as now;
+  the turn is on top of it. Also "Turn all" for a run of sideways photos. Test: `test/scan.mjs` for `makePdf` is
+  unchanged; a browser check that a photo drawn sideways and turned once comes out with its words read
+- [ ] Maybe: pages seen larger before making (a tap on the small picture), and crop. Not asked; leave unless wanted
+- [ ] Maybe: "Add pages to this scan" on a scanned PDF already in the hub. The hub never writes over a file, so it would
+  be a new file ("Scan … 2.pdf") with the notes carried (`js/carry.js`); not asked
+
+### 4. "Just highlight, don't read the text": a switch per document, any time after upload (hub, engine)
+
+What it is for: a handwritten page whose words the OCR got wrong or not at all. The user still wants to highlight and
+note it, but not to see the wrong words in the notes panel, the search, the tag filters, "Recent annotations" or the
+front page.
+
+- [ ] **The switch.** Per document, in the document's ⋯ menu and its bar: "Read the text" on (as now) or off. Kept on
+  the hub so every device has it: `PUT /api/config` with `"textOff": ["inbox/Scan … .pdf", …]` (paths of the workspace,
+  cleaned as `"code"` is, each once, up to 2000; the whole list replaced), passed back by `GET /api/config`
+  (`server-cpp/src/hub.cpp`, beside `"code"` around line 3096; `API.md`, "Settings"; a contract case). Offered on any
+  PDF, and said first on a scan whose mean confidence was low (the scan's result line could offer it). Nothing is
+  deleted when it is turned off: notes keep their `quote` and anchors in `notes.json`, so turning it on again brings
+  everything back as it was
+- [ ] **With it off, the words are not shown or searched.** One helper in `app.js`, `shownQuote(n)`: the note's `quote`,
+  or, for a note on a document with its text off, `""` (and the note says "handwriting, page N" from `headingText`
+  instead). Used wherever a quote is shown or searched (about 40 places read `.quote` in `app.js`: the notes panel
+  (`renderNotes`), the find over notes (around line 3819), tags (3903), "Recent annotations" and the front page's
+  last note (9311), export as Markdown, `marksSig`). The PDF's find bar is not offered for that document (it would
+  find the wrong words), and the document's text is left out of `/api/search` if the server ever reads PDF text. A note
+  on such a document shows a small picture of the place it is on instead of its words: cut from the page as drawn
+  (PDF.js), at the note's anchor box (`mg.anchor`) or region (below)
+- [ ] **Highlighting where no words were found: a box on the page** (the engine's: "capturing and editing highlights is
+  the engine's", its `CLAUDE.md`). Today a highlight on a PDF needs characters to select; a page with no recognised
+  words cannot be highlighted at all. In the engine: a region selection on PDF pages (`SelectionEngine` in a "box"
+  mode: drag a rectangle; on a phone, a long press then drag), an anchor `{ unit, rect: [x0, y0, x1, y1] }` in PDF
+  points (`createRegionAnchor`; `mg.anchor` with `kind: "region"`), drawn as highlights are and with the flyout over
+  it; `docs/API.md` "Anchor"; a release. In the hub: with "Read the text" off, the PDF's selection is in box mode; the
+  note is `{ mg: { doc, anchor: { kind: "region", unit, rect } }, quote: "", headingText: "page N" }` (`CLAUDE.md`
+  here, "Notes", gets the shape). With it on, a box can still be drawn (a diagram, a figure)
+- [ ] Tests: `test/browser.mjs`: a scanned PDF with its text turned off: the notes panel, the search over notes and a
+  tag's page show no quote for its notes, the find bar is not offered, a box drawn on a page makes a note that comes
+  back after a reload and on another device (the setting is on the hub); turned on again, the quotes are back.
+  `test:offline`: the switch and box highlights work with the server stopped (the setting is held in the config the
+  reader keeps, sent when the hub is back, as tags are)
+
+### 5. Later: recognising scans already in the hub (not asked)
+
+- [ ] A PDF that is already a scan (no text: the engine's `needsOcr`) gets "Recognise the text" in its bar: pages drawn
+  by PDF.js, `OcrPool.recognize`, `engine.applyOcrLines`. The layer cannot go in the file (it is the user's), so it is
+  kept beside it: on the hub by the file's SHA-256 (a new `GET`/`PUT /api/ocr?sha=`, files under the state folder) and
+  on the device, and given back with `setOcrLayer` when the PDF is opened. The "Read the text" switch applies to it too
+
 ## Scanning: photos of pages made into one PDF, its words recognised (4 November 2026; `REVIEW.md` 112)
 
 Asked: "upload an image and have it converted to pdf on upload as an option, and/ OCR ability for images, to detect and annotate text in images. The idea is to be able to take pics of handwritten notes and just printouts of typed texts, just like a scanner to bring docs in and have them work as annotate enabled docs, may be partially an engine thing".
@@ -18,7 +146,7 @@ How: the PDF is made on the device (`hub/js/scan.js`, no library): each photo tu
 - [ ] English only (one model, 2.9 MB). Another language is another `traineddata` file under `/vendor/ocr/` and a choice in the scan; Latin script also fits WinAnsi, others would need a Type0 font with a ToUnicode map in `makePdf`
 - [ ] No deskew or page-edge crop: a photo taken at an angle is a picture at an angle (the words are still found and placed, line by line). The engine has Otsu/skew preprocessing in Rust (`crates/ocr`) that could serve once scanning moves there
 - [ ] A scanned PDF already in the hub, or a picture already uploaded, is not recognised after the fact; that is the engine's `needsOcr`/`applyOcrLines` path (its `TODO.md`, "OCR"), or "make a PDF of it" offered on an open picture here
-- [ ] Moving `js/scan.js` into the engine as `marginalia-engine/scan` (with tesseract.js as the engine's "optional language pack", already on its `TODO.md`), so OSL can scan too: to be written up in the engine's repository and released there first
+- [ ] Moving `js/scan.js` into the engine as `marginalia-engine/scan`: decided 5 November 2026, planned in "Scanning, next" above (item 2)
 
 ## Files added with the hub out of reach: opened here, sent when it is back (4 November 2026; `REVIEW.md` 111)
 
@@ -808,7 +936,7 @@ Not yet checked on real devices: installing the authority on an iPhone and an An
 
 ## The document engine (started 8 October 2026, branch `marginalia-engine`)
 
-- [ ] (4 November 2026, `REVIEW.md` 112) Scanning (`hub/js/scan.js`: photos into a PDF with an invisible text layer from tesseract.js) needs nothing of the engine, and is written so it can move there as `marginalia-engine/scan`, with tesseract.js as the "optional language pack" on the engine's `TODO.md` ("OCR"). To be proposed in the engine's repository first; the engine's own OCR (ocrs) is stuck on its models (same section there).
+- [ ] (4 November 2026, `REVIEW.md` 112; planned 5 November 2026) Scanning moves into the engine as `marginalia-engine/scan`, its words found by the engine's ocrs (the models fixed: `.onnx`, the engine's `main` `b561d2c`), Tesseract optional; and region (box) highlights on PDF pages for handwriting. The plan: "Scanning, next" at the top of this file; the engine's `TODO.md`, "OCR" and "Scanning".
 - [ ] (30 October 2026, `REVIEW.md` 103 b) Adding one highlight puts them all into the page again (`highlight` from `marginalia-engine/html`, whose `domMap` walks the whole page: about 160 ms at 150 highlights). An "add one mark" (and "remove one") in the engine, on the map it built last, would make saving a note on new words cheap. To be made in the engine's repository first, and written up there (`klyle-11/annotation-engine`, its `TODO.md`), then taken up here.
 
 The engine is installed in `hub/` from its private repository at a release tag (`hub/package.json`), version 0.2.0, and only its npm package (WebAssembly) is used: the C library and the Python wheel are for Linux on x86-64, and the hub also has to run on Windows, macOS and a Raspberry Pi. Until 21 October 2026 its packages and guides were kept here in `marginalia-engine-integration/`.
