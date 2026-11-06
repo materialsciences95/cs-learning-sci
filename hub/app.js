@@ -3714,7 +3714,7 @@ let ones = new Map();     // folder -> { path } or { book }: the one thing right
 let tally = new Map();    // folder -> what is right inside it: { files, books, kids (the folders) }
 // Every book (an .epub, known only by its pages: "a/b.epub/OEBPS/ch1.xhtml" is a page of "a/b.epub"), wherever it is, the top
 // of the workspace too, which the tally leaves out. A book's own path is no document and no folder of the tally, so what
-// asks whether a target "is there" asks this (targetThere; REVIEW.md 106).
+// asks whether a target "is there" asks this (targetThere; REVIEW.md 115).
 let bookSet = new Set();
 // A path as the hub lists it: one that differs only in how an accent is written (é as one character or as e and a
 // combining mark: a Mac writes the second, and what is typed or kept elsewhere the first) stands for the file listed.

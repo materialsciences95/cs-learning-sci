@@ -2756,7 +2756,7 @@ const checks = [
     await api('/api/config', 'PUT', { collections: [], tags: [] });
   }],
   ['tag lines are there', async (t) => {
-    // REVIEW.md 106. A book under a tag, in a folder or at the top, and files whose names have spaces, #, %, ( ) and an
+    // REVIEW.md 115 and 116. A book under a tag, in a folder or at the top, and files whose names have spaces, #, %, ( ) and an
     // accent written the other way round (as a Mac writes it), were drawn crossed out ("gone") and would not open from the tag.
     const dir = join(ws, 'Tagged & more');
     mkdirSync(dir, { recursive: true });
