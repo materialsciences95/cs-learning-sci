@@ -4,7 +4,7 @@ import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
-import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath, collPath, isCollPath, collIdOf } from './js/collections.js';
+import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
 // (sw.js keeps both), so this page never pairs one version's files with another's. Its text anchors and its highlights
@@ -3712,6 +3712,22 @@ let covers = new Map();   // folder -> the path of its cover
 // for it (the folder's path ending in "/", or an album's music page). `kind` is the tile that page opens on.
 let ones = new Map();     // folder -> { path } or { book }: the one thing right inside it
 let tally = new Map();    // folder -> what is right inside it: { files, books, kids (the folders) }
+// Every book (an .epub, known only by its pages: "a/b.epub/OEBPS/ch1.xhtml" is a page of "a/b.epub"), wherever it is, the top
+// of the workspace too, which the tally leaves out. A book's own path is no document and no folder of the tally, so what
+// asks whether a target "is there" asks this (targetThere; REVIEW.md 115).
+let bookSet = new Set();
+// A path as the hub lists it: one that differs only in how an accent is written (é as one character or as e and a
+// combining mark: a Mac writes the second, and what is typed or kept elsewhere the first) stands for the file listed.
+let realIdx = null;
+function realPath(path) {
+  if (!path || docMap.has(path) || tally.has(path) || bookSet.has(path)) return path;
+  const n = path.normalize('NFC');
+  if (!realIdx) {
+    realIdx = new Map();
+    for (const k of [...docMap.keys(), ...tally.keys(), ...bookSet]) { const q = k.normalize('NFC'); if (!realIdx.has(q)) realIdx.set(q, k); }
+  }
+  return realIdx.get(n) ?? path;
+}
 let units = new Map();    // folder -> what unitOf found; forgotten when the list of files changes
 function unitOf(f) {
   if (units.has(f)) return units.get(f);
@@ -3779,11 +3795,14 @@ function applyLocks() {
   }
   ones = new Map();
   tally = new Map();
+  bookSet = new Set();
+  realIdx = null;
   units = new Map();
   folderCovers = new Map();
   const inside = (f) => tally.get(f) || tally.set(f, { files: [], books: new Set(), kids: new Set() }).get(f);
   for (const d of docs) {
     const at = d.path.search(/\.epub\//i), item = at >= 0 ? d.path.slice(0, at + 5) : d.path, f = folderOf(item);
+    if (at >= 0) bookSet.add(item);
     if (!f) continue;
     if (at >= 0) inside(f).books.add(item); else if (!isFront(d.path)) inside(f).files.push(d.path);
     for (let kid = f, up = folderOf(f); up; kid = up, up = folderOf(up)) inside(up).kids.add(kid);
@@ -4102,7 +4121,7 @@ function asideChanged() {
   if (!$('seekNow')?.hidden) drawNow();
 }
 // What a put-away target is called: a file by its title, a folder by its name, a book by its own.
-const asideLabel = (t) => (t.endsWith('/') ? lineName(t.slice(0, -1)) : docOf(t) ? (isBinary(t) ? showName(t) : titleOf(docOf(t))) : tally.has(t) ? givenName(t) : t.split('/').pop());
+const asideLabel = (t) => (t.endsWith('/') ? lineName(t.slice(0, -1)) : docOf(t) ? (isBinary(t) ? showName(t) : titleOf(docOf(t))) : tally.has(t) || bookSet.has(t) ? givenName(t) : t.split('/').pop());
 // The panel: everything put away on this device, the latest first.
 function showAside() {
   showGate('Put away on this device', (card) => {
@@ -8629,9 +8648,12 @@ const LATELY = 14 * 86400;   // seconds: what changed on the hub since then is n
 function inboxBody(article, pane, folder) {
   const when = (d) => (d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
+  const newest = sortFor('inbox').desc;
   const items = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
-    .sort((a, b) => when(b) - when(a)).slice(0, 150);
-  article.append(el('p', 'sub', 'What is in the inbox, and whatever reached the hub in the last two weeks, from any device: the latest first.'));
+    .sort((a, b) => when(b) - when(a)).slice(0, 150);   // the 150 latest, shown either way round
+  if (!newest) items.reverse();
+  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first.`));
+  if (items.length > 1) { const bar = el('div', 'listBar'); bar.append(sortToggle('inbox', () => showDoc(pane, null, true))); article.append(bar); }
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   if (!items.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
@@ -8807,7 +8829,7 @@ function itemFromPath(path) {
   if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1) };
   const at = path.search(/\.epub\//i);
   if (at >= 0) return { kind: 'book', path: path.slice(0, at + 5), page: path };
-  if (/\.epub$/i.test(path) && tally.has(path)) return { kind: 'book', path };
+  if (bookSet.has(path)) return { kind: 'book', path };
   return docOf(path) ? { kind: 'file', path } : null;
 }
 const itemMenu = el('div');
@@ -9341,9 +9363,11 @@ function pageMenu() {
 // a list already has (Pictures and video, Music, Books, Documents; or by folder), the items go by the rule.
 const SORTS = [
   ['name', false, 'Name, A to Z'], ['name', true, 'Name, Z to A'], ['added', true, 'Newest first'], ['added', false, 'Oldest first'],
-  ['opened', false, 'Last opened first'], ['size', true, 'Largest first'], ['notes', true, 'Most notes first'], ['kind', false, 'By kind of file'],
+  ['opened', false, 'Last opened first'], ['opened', true, 'Opened longest ago first'], ['size', true, 'Largest first'], ['size', false, 'Smallest first'],
+  ['notes', true, 'Most notes first'], ['notes', false, 'Fewest notes first'], ['kind', false, 'By kind of file'], ['kind', true, 'By kind of file, reversed'],
 ];
-const defaultSort = (key) => (key.startsWith('browse:collection:') ? { by: 'added', desc: true } : { by: 'name', desc: false });
+// A tag's page and the inbox are by when each was put there, latest first, until another rule is chosen.
+const defaultSort = (key) => (key.startsWith('browse:collection:') || key.startsWith('tag:') || key === 'inbox' ? { by: 'added', desc: true } : { by: 'name', desc: false });
 const sortFor = (key) => state.sort?.[key] || defaultSort(key);
 function setSort(key, by, desc) { state.sort = { ...(state.sort || {}), [key]: { by, desc } }; save(); }
 const sortName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
@@ -9367,14 +9391,37 @@ function sortItems(items, { by, desc }, sizes = new Map()) {
     return (desc ? -c : c) || sortName(a).localeCompare(sortName(b), undefined, { numeric: true, sensitivity: 'base' });
   });
 }
-// The chooser, for a list's bar.
-function sortSelect(key, redraw) {
-  const sel = el('select', 'sortSel'), { by, desc } = sortFor(key);
+// The up/down button: the same rule the other way round (A to Z becomes Z to A, newest first oldest first), whatever it sorts by.
+function sortToggle(key, redraw) {
+  const { by, desc } = sortFor(key), now = SORTS.find(([b, d]) => b === by && d === desc)?.[2] || (desc ? 'descending' : 'ascending');
+  const b = el('button', 'sortDir', desc ? '↓' : '↑');
+  b.type = 'button';
+  b.title = `Order: ${now}. Press for the opposite order.`;
+  b.setAttribute('aria-label', b.title);
+  b.onclick = () => { setSort(key, by, !desc); redraw(); };
+  return b;
+}
+// The chooser, for a list's bar, with the up/down button beside it. `only`: the kinds of rule (SORTS' first words) this list has.
+function sortSelect(key, redraw, only = null) {
+  const box = el('span', 'sortBox'), sel = el('select', 'sortSel'), { by, desc } = sortFor(key);
   sel.title = 'The order of this list, kept for this place on this device';
   sel.setAttribute('aria-label', sel.title);
-  for (const [b, d, label] of SORTS) { const o = new Option(label, b + (d ? ':desc' : '')); o.selected = b === by && d === desc; sel.append(o); }
+  for (const [b, d, label] of SORTS) { if (only && !only.includes(b)) continue; const o = new Option(label, b + (d ? ':desc' : '')); o.selected = b === by && d === desc; sel.append(o); }
   sel.onchange = () => { const [b, d] = sel.value.split(':'); setSort(key, b, d === 'desc'); redraw(); };
-  return sel;
+  box.append(sel, sortToggle(key, redraw));
+  return box;
+}
+// What a tag's lines are ordered by: when each was put under it, its name, its kind, or when it was last opened.
+// (`added`: the order they were put there in, whatever times they carry.)
+function sortTagItems(items, { by, desc }, all) {
+  const at = new Map(all.map((x, i) => [x, i])), recent = new Map((state.recent || []).map((p, i) => [p, i]));
+  const kindOf = (it) => { const k = targetKind(it.target), p = targetPath(it.target); return k + ':' + (/\.([a-z0-9]{1,6})$/i.exec(p)?.[1] || '').toLowerCase(); };
+  const value = { added: (it) => at.get(it), name: (it) => shownLabel(it) || '', kind: kindOf, opened: (it) => recent.get(targetPath(it.target)) ?? Infinity }[by] || ((it) => at.get(it));
+  return [...items].sort((a, b) => {
+    const x = value(a), y = value(b);
+    const c = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) : (x === y ? 0 : x < y ? -1 : 1);
+    return (desc ? -c : c) || (at.get(b) - at.get(a));   // alike: the one put later first
+  });
 }
 // Sizes for "largest first": the folder's own, or, for a collection (no one folder), those of the top folders of what
 // is listed, a few at most (the last eight folders asked about are kept: sizesIn).
@@ -10411,13 +10458,15 @@ let collections = [];
 const STARTER_ID = 'starter';   // the starter material (hub.json's "starter") as a collection, made once (see loadCollections)
 const collById = (id) => collections.find((c) => c.id === id);
 const collName = (id) => collById(id)?.name || 'a collection';
+// The path in a target, as the hub lists it (realPath: an accent written the other way still finds its file).
+const targetPath = (target) => { const p = targetPathAsGiven(target); return p ? realPath(p) : p; };
 // The paths a file, folder, book or tag target stands for (collections are followed by membersOf itself).
 function expandTarget(target, seen = new Set()) {
   const kind = targetKind(target), path = targetPath(target);
   if (kind === 'collection') return [...membersOf(collections, collIdOf(target), (t) => expandTarget(t, seen), seen)];
   const under = (f) => docs.filter((d) => d.path.startsWith(f + '/') && !isFront(d.path) && !d.gallery && !d.front).map((d) => d.path);
   if (kind === 'folder') return under(path);
-  if (kind === 'file' || kind === 'heading' || kind === 'note') { const d = docOf(path); return d && !d.gallery ? [path] : tally.has(path) ? under(path) : []; }   // a book is a folder of pages
+  if (kind === 'file' || kind === 'heading' || kind === 'note') { const d = docOf(path); return d && !d.gallery ? [path] : bookSet.has(path) || tally.has(path) ? under(path) : []; }   // a book is a folder of pages
   if (kind === 'tag') {
     if (seen.has(target)) return [];
     seen.add(target);
@@ -10435,7 +10484,7 @@ function targetThere(target) {
   if (kind === 'collection') return !!collById(collIdOf(target));
   if (kind === 'folder') return tally.has(path) || !!docOf(path + '/');
   if (kind === 'note') return notes.some((n) => n.id === target.slice(target.indexOf('#note:') + 6));
-  return !!docOf(path) || tally.has(path);
+  return !!docOf(path) || tally.has(path) || bookSet.has(path);
 }
 // What an item is called, from its target alone (the hub keeps no label on it).
 function targetLabel(target) {
@@ -10446,7 +10495,7 @@ function targetLabel(target) {
   if (kind === 'note') { const n = notes.find((x) => x.id === target.slice(target.indexOf('#note:') + 6)); return n ? refLabel(n.text || n.quote) || 'note' : 'a note'; }
   if (kind === 'heading') return `${target.slice(target.indexOf('#') + 1)} in ${docOf(path) ? titleOf(docOf(path)) : path.split('/').pop()}`;
   const d = docOf(path);
-  return d ? (isBinary(path) ? showName(path) : titleOf(d)) : tally.has(path) ? lineName(path) : path.split('/').pop();
+  return d ? (isBinary(path) ? showName(path) : titleOf(d)) : bookSet.has(path) ? givenName(path).replace(/\.epub$/i, '') : tally.has(path) ? lineName(path) : path.split('/').pop();
 }
 function saveCollections() {
   collMembers = new Map();
@@ -10620,7 +10669,7 @@ function collectionBody(article, pane, id) {
     const kind = targetKind(it.target), path = targetPath(it.target);
     if (!targetThere(it.target)) { if (kind !== 'collection') gone.push(it); continue; }
     if (!asideShown.on && (kind === 'folder' || kind === 'file') && (putAway(path) || putAway(path + '/'))) { away++; continue; }
-    if (kind === 'folder' || (kind === 'file' && !docOf(path) && tally.has(path))) folders.push(path);
+    if (kind === 'folder' || (kind === 'file' && !docOf(path) && bookSet.has(path))) folders.push(path);
     else if (kind === 'tag') tags.push(it.target);
     else if (kind === 'collection') refs.push(collById(collIdOf(it.target)));
   }
@@ -10641,7 +10690,7 @@ function collectionBody(article, pane, id) {
   // Its own documents (and those carrying a tag that is in it) are listed as a folder's are: the gallery or the table,
   // the sort. What is in its folders and collections is seen by opening them out above.
   const own = new Set(c.items.flatMap((it) => { const k = targetKind(it.target); return k === 'file' || k === 'heading' || k === 'note' ? [targetPath(it.target)] : k === 'tag' ? expandTarget(it.target) : []; }));
-  const ownBooks = [...own].filter((p) => !docOf(p) && tally.has(p));
+  const ownBooks = [...own].filter((p) => !docOf(p) && bookSet.has(p));
   if (own.size) appendBrowse(article, pane, '', 'all', 'browse:' + collPath(id), (d) => own.has(d.path) || ownBooks.some((b) => inBook(b, d.path)));
   else if (!kids.length && !folders.length && !tags.length && !refs.length) article.append(el('p', 'sub', 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
   if (gone.length) {
@@ -10729,7 +10778,7 @@ function drawCollections(section, draw, root, counts) {
       for (const kid of t.kids.get(c.id) || []) { const sec = el('div', 'sect up'); k.append(sec); drawColl(kid, sec); }
       for (const it of c.items) {
         const kind = targetKind(it.target), path = targetPath(it.target);
-        if (kind === 'folder' || (kind === 'file' && !docOf(path) && tally.has(path))) {
+        if (kind === 'folder' || (kind === 'file' && !docOf(path) && bookSet.has(path))) {
           const node = nodeAt(path);
           if (!node) { k.append(goneRow(c, it)); continue; }
           const sec = el('div', 'sect up'), cut = path.lastIndexOf('/');
@@ -11119,7 +11168,7 @@ function targetThumb(target) {
   if (kind === 'tag') { box.textContent = '#'; box.classList.add('hash'); return box; }
   if (kind === 'collection') { sign('coll'); return box; }
   if (kind === 'note') { sign('notes'); return box; }
-  const book = /\.epub$/i.test(path) && !docOf(path) && tally.has(path);
+  const book = !docOf(path) && bookSet.has(path);
   if (kind === 'folder' || book) {
     sign(book ? 'docs' : 'mixed');
     if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? () => coverUrl(path) : () => folderThumb(path));
@@ -11192,11 +11241,14 @@ function refreshTagPages() {
 function tagBody(article, pane, tag) {
   const t = tagsShown().find((x) => x.tag === tag), g = t ? t.group || t : null;   // a tag only files give has no group (fileTagged)
   if (!g) { article.append(el('p', 'say', 'This tag is gone.')); return; }
-  const shown = [...g.items].reverse().filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } });
+  const sortKey = 'tag:' + g.tag, rule = sortFor(sortKey);
+  const shown = sortTagItems(g.items.filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }), rule, g.items);
   const files = t.files.length ? ` ${t.files.length === 1 ? 'One more is' : `${t.files.length} more are`} tagged so in the file itself (its front matter), listed after them: it keeps the tag while the file does.` : '';
   article.append(el('p', 'sub', !g.items.length && !t.files.length ? 'Nothing under it yet. “add things…” below picks what goes under it; “#” on the note box, or “Tag…” in any item’s menu, puts one thing there.'
     : !g.items.length ? `${t.files.length} tagged so in ${t.files.length === 1 ? 'the file itself' : 'the files themselves'} (their front matter): they keep the tag while the files do. “add things…” puts more under it.`
-    : `${g.items.length} under it${shown.length < g.items.length ? ` (${g.items.length - shown.length} in locked folders, not named)` : ''}, the latest put here first.${files}`));
+    : `${g.items.length} under it${shown.length < g.items.length ? ` (${g.items.length - shown.length} in locked folders, not named)` : ''}, ${rule.by === 'added' && rule.desc ? 'the latest put here first' : 'in the order chosen below'}.${files}`));
+  // Their order, and the button that turns it round: kept for this tag on this device.
+  if (shown.length > 1) { const bar = el('div', 'listBar'); bar.append(sortSelect(sortKey, () => showDoc(pane, null, true), ['added', 'name', 'kind', 'opened'])); article.append(bar); }
   const list = el('div', 'listing tagList');
   for (const item of shown) {
     const row = el('div', 'item'), kind = targetKind(item.target), path = fileTarget(item.target);
@@ -11537,7 +11589,7 @@ function collInside(pane, body, id, seen, top) {
     if (!targetThere(it.target)) continue;
     if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && !seen.has(x.id)) { const line = accColl(pane, x, seen); line.querySelector('summary').title = 'In here as well'; body.append(line); } }
     else if (kind === 'folder' && (asideShown.on || !putAway(path + '/'))) body.append(accFolder(pane, path));
-    else if (kind === 'file' && !docOf(path) && tally.has(path)) body.append(accBook(pane, path));
+    else if (kind === 'file' && !docOf(path) && bookSet.has(path)) body.append(accBook(pane, path));
     else if (!top && kind === 'file' && docOf(path) && !docOf(path).gallery && (asideShown.on || !putAway(path))) body.append(accFile(pane, path));
     else if (!top && kind === 'tag') { const b = el('button', 'tag', it.target); b.dataset.chip = it.target.slice(1); b.onclick = () => openDoc(tagPath(it.target.slice(1))); body.append(b); }
   }
@@ -12090,6 +12142,9 @@ async function openRef(target, side) {
   try { path = decodeURIComponent(cut < 0 ? target : target.slice(0, cut)); } catch { return; }
   if (path.endsWith('/') && cut < 0) return openFolder(path.slice(0, -1), side);
   if (path.startsWith('collection:')) return collById(collIdOf(path)) ? openDoc(collPath(collIdOf(path)), { side }) : undefined;
+  path = realPath(path);
+  // A book is one thing to open (the page last read, or its first), as the item menu's "Open" does.
+  if (!docOf(path) && bookSet.has(path)) { const pages = docs.filter((d) => inBook(path, d.path) && inView(d)); return pages.length ? openDoc(bookTarget({ book: path, pages }), { side }) : undefined; }
   if (!docOf(path)) return;
   await openDoc(path, { side, hash: id ? undefined : hash || undefined });
   if (id) showNote(id);

@@ -249,8 +249,12 @@ const checks = [
     await until(p, () => /0 MB free/.test(document.getElementById('privacy').textContent));
     check(t, requests === before + 1, 'a write refreshes open settings, including zero, with one coalesced request');
     await p.locator('#settingsBtn').click();
+    // Counted from the closing: the upload sends two events ("storage" and the file's), and one arriving while the
+    // first request is out asks once more 300 ms later; the page's clock keeps running, so that one can be sent before
+    // the settings close. What is asked here is that nothing is asked once they are shut.
+    const atClose = requests;
     await p.clock.fastForward(31000);
-    check(t, requests === before + 1, 'closed settings do not poll storage');
+    check(t, requests === atClose, `closed settings do not poll storage (${requests - atClose} asked after closing)`);
   }],
   ['starts', async (t) => {
     const p = await page(t);
@@ -2754,6 +2758,48 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .item[data-path="discrete-math/lessons/4-relations.md"]'));
     check(t, true, 'a tag in a collection: what carries the tag, through the other collection, is listed, and no loop');
     await api('/api/config', 'PUT', { collections: [], tags: [] });
+  }],
+  ['tag lines are there', async (t) => {
+    // REVIEW.md 115 and 116. A book under a tag, in a folder or at the top, and files whose names have spaces, #, %, ( ) and an
+    // accent written the other way round (as a Mac writes it), were drawn crossed out ("gone") and would not open from the tag.
+    const dir = join(ws, 'Tagged & more');
+    mkdirSync(dir, { recursive: true });
+    cpSync(join(ws, 'cs-learning.epub'), join(dir, 'My Book (2nd ed) #1.epub'));
+    writeFileSync(join(dir, 'café.md'), '# Cafe\n');   // the accent as one character
+    writeFileSync(join(dir, '50% done #2 (draft).md'), '# Done\n');
+    const enc = (x) => x.split('/').map(encodeURIComponent).join('/').replace(/\(/g, '%28').replace(/\)/g, '%29');
+    const targets = ['cs-learning.epub', 'Tagged & more/My Book (2nd ed) #1.epub', 'Tagged & more/café.md'.normalize('NFD'), 'Tagged & more/50% done #2 (draft).md', 'linked-list.md'].map(enc);
+    await api('/api/config', 'PUT', { tags: [{ tag: 'present', ts: 1, items: targets.map((target) => ({ label: decodeURIComponent(target), target })) }] });
+    const p = await page(t);
+    await open(p, 'tag:present/');
+    await until(p, (n) => document.querySelectorAll('.pane.active .tagList .item').length === n && document.querySelector('#tree .file, #tree summary'), targets.length, 15000);
+    await p.waitForTimeout(1500);   // the folder just made, listed
+    const rows = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item')].map((r) => (r.classList.contains('gone') ? 'GONE ' : 'ok ') + decodeURIComponent(r.dataset.target)));
+    let now = await rows();
+    check(t, now.every((r) => r.startsWith('ok ')), `books, awkward names and an accent written the other way are not crossed out (${now.join(' | ')})`);
+    // Pressed, the nested book opens (a page of it, in a tab of its own).
+    await p.click('.pane.active .tagList .item[data-target^="Tagged"][data-target*="epub"]');
+    await until(p, () => /\.epub\//.test(document.querySelector('.pane.active .tab.active')?.title || ''), null, 15000);
+    check(t, true, 'a book pressed under a tag opens');
+    // The order of a tag's lines, and the up/down button.
+    await open(p, 'tag:present/');
+    await until(p, () => document.querySelector('.pane.active .sortDir'));
+    const order = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item')].map((r) => decodeURIComponent(r.dataset.target)));
+    const first = await order();
+    await p.click('.pane.active .sortDir');
+    await until(p, (f) => document.querySelector('.pane.active .tagList .item')?.dataset.target !== f, encodeURI(first[0]) && first[0].split('/').map(encodeURIComponent).join('/').replace(/\(/g, '%28').replace(/\)/g, '%29'));
+    const turned = await order();
+    check(t, JSON.stringify(turned) === JSON.stringify([...first].reverse()), `the up/down button turns the order round (${first.length} lines, latest first to oldest first)`);
+    await p.selectOption('.pane.active .sortSel', 'name');
+    await until(p, () => document.querySelector('.pane.active .sortDir')?.textContent === '↑');
+    const named = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item .nm')].map((e) => e.textContent.toLowerCase()));
+    check(t, JSON.stringify(named) === JSON.stringify([...named].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))), `by name, A to Z, with ↑ on the button (${named.join(' | ')})`);
+    await p.click('.pane.active .sortDir');
+    await until(p, () => document.querySelector('.pane.active .sortDir')?.textContent === '↓');
+    const reversed = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item .nm')].map((e) => e.textContent.toLowerCase()));
+    check(t, JSON.stringify(reversed) === JSON.stringify([...named].reverse()), 'and Z to A after the button, kept for this tag on this device');
+    rmSync(dir, { recursive: true, force: true });
+    await api('/api/config', 'PUT', { tags: [] });
   }],
   ['tags from files', async (t) => {
     // A markdown file's front matter (a clip exported from Focus Aid): not drawn; its tags are tags, found by "#name",

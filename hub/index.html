@@ -1010,6 +1010,10 @@
   .listBar { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 0; background: var(--paper); }
   .listBar .viewAs, .listBar .cardSize { margin: 0; }
   .listBar select.sortSel { font: 12px var(--head); color: var(--ink); background: var(--field); border: 1px solid var(--rule); border-radius: 6px; padding: 2px 4px; max-width: 46vw; }
+  /* the order menu with the up/down button that turns it round */
+  .sortBox { display: inline-flex; align-items: center; gap: 4px; }
+  .listBar button.sortDir { font: 600 15px/1 var(--head); color: var(--ink); background: var(--field); border: 1px solid var(--rule); border-radius: 6px; padding: 2px 9px; cursor: pointer; }
+  .listBar button.sortDir:hover { color: var(--accent); border-color: var(--accent); }
   .cardSize.auto { position: sticky; top: 0; z-index: 3; padding: 6px 0; background: var(--paper); }
   .md table.files thead th { position: sticky; top: var(--barH, 0px); z-index: 2; background: var(--paper); box-shadow: inset 0 -1px 0 var(--rule); }
   .viewAs { display: inline-flex; margin: 4px 10px 4px 0; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; vertical-align: middle; }
