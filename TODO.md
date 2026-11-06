@@ -6,6 +6,7 @@
 - [x] An up/down button beside the order menu of the folder, collection and kind pages; a tag's page has an order menu of its own; the inbox has the button (116)
 - [x] Checked: browser check "tag lines are there" (fails on the code before; `REVIEW.md` 115, 116); the suite on this machine passes but for the checks that need what main added since this container's `node_modules` was installed (the console's compiler, text recognition: they fail the same on main alone), so CI is the proof for those
 - [ ] Galleries (their own menu, in a frame), the file list and the search results have no direction button yet
+- [x] CI on PR 38 failed "storage" once ("closed settings do not poll storage"; main's last run passed it; 0 of 16 runs failed here on the branch and on main). Traced: the upload sends two events, one arriving while the first storage request is out asks once more 300 ms later, and the page's clock (Playwright's, installed) keeps running, so that one could go before the settings closed and be counted as a poll while shut. The check now counts from the closing; a request made after it still fails it
 - [ ] Not tried on an iPhone; a Mac's own decomposed file names only by a stand-in
 
 ## Scanning, next: the engine's OCR, settings per page, editable scans, and "just highlight" for handwriting (planned 5 November 2026; item 3 built the same day)

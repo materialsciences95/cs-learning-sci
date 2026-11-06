@@ -249,8 +249,12 @@ const checks = [
     await until(p, () => /0 MB free/.test(document.getElementById('privacy').textContent));
     check(t, requests === before + 1, 'a write refreshes open settings, including zero, with one coalesced request');
     await p.locator('#settingsBtn').click();
+    // Counted from the closing: the upload sends two events ("storage" and the file's), and one arriving while the
+    // first request is out asks once more 300 ms later; the page's clock keeps running, so that one can be sent before
+    // the settings close. What is asked here is that nothing is asked once they are shut.
+    const atClose = requests;
     await p.clock.fastForward(31000);
-    check(t, requests === before + 1, 'closed settings do not poll storage');
+    check(t, requests === atClose, `closed settings do not poll storage (${requests - atClose} asked after closing)`);
   }],
   ['starts', async (t) => {
     const p = await page(t);
