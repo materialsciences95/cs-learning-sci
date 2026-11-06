@@ -1,5 +1,13 @@
 # Hub — to do
 
+## Books under a tag no longer crossed out; an order button on tag pages and the lists (6 November 2026; `REVIEW.md` 111, 112)
+
+- [x] The cause of "crossed out and would not open" (111): a book is known only by its pages, and the code asked the folder tally whether a book was there; `bookSet` and `realPath` (accents written the other way) in `app.js`, `openRef` opens a book. Fixed for tags, collections and the pick lists at once
+- [x] An up/down button beside the order menu of the folder, collection and kind pages; a tag's page has an order menu of its own; the inbox has the button (112)
+- [x] Checked: browser check "tag lines are there" (fails on the code before); the suite on this machine passes but for the checks that need what main added since this container's `node_modules` was installed (the console's compiler, text recognition: they fail the same on main alone), so CI is the proof for those
+- [ ] Galleries (their own menu, in a frame), the file list and the search results have no direction button yet
+- [ ] Not tried on an iPhone; a Mac's own decomposed file names only by a stand-in
+
 ## Scanning, next: the engine's OCR, settings per page, editable scans, and "just highlight" for handwriting (planned 5 November 2026; item 3 built the same day)
 
 Asked (5 November 2026, after PR 35 merged): "merge both" (the engine's model fix, and scanning moved into the engine),
