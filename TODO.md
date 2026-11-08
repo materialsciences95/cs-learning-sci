@@ -1,5 +1,14 @@
 # Hub — to do
 
+## The hub's name taken by another device: said with its address, and taken back without a restart (8 November 2026; `REVIEW.md` 117)
+
+- [x] Reported: the phone not syncing, and the Mac's hub printing that another device already answers to `learner-servr.local`. Bonjour refuses the name and leaves the conflict to the hub, which asked again only when its addresses changed: from then on every device reached the other machine, and stopping that machine did not help until a restart
+- [x] macOS half of `sys::announce`: the addresses that do answer said once; the name asked for again every 30 seconds and said when it is this hub's again; `announced` said once Bonjour confirms it (`server-cpp/API.md`, "One name on the network")
+- [x] Checked against Apple's `dns_sd.h` and a scripted Bonjour, under sanitizers (the same script fails on the code before); the Linux build unchanged after preprocessing; Windows half untouched
+- [ ] On the Mac: build, then see the message with a second machine answering to the name (the Windows hub running, or a machine named `learner-servr`), and the name taken back within 30 seconds of it stopping
+- [ ] Windows half: report a conflict as one, with the same retry (not built or tried there; `WINDOWS.md`)
+- [ ] One hub on two computers (below, "One address for every other device"): only one may answer to the name at a time, and nothing enforces it
+
 ## Books under a tag no longer crossed out; an order button on tag pages and the lists (6 November 2026; `REVIEW.md` 115, 116)
 
 - [x] The cause of "crossed out and would not open" (115): a book is known only by its pages, and the code asked the folder tally whether a book was there; `bookSet` and `realPath` (accents written the other way) in `app.js`, `openRef` opens a book. Fixed for tags, collections and the pick lists at once
