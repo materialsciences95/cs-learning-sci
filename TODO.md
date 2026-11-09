@@ -1,13 +1,27 @@
 # Hub — to do
 
-## The hub's name taken by another device: said with its address, and taken back without a restart (8 November 2026; `REVIEW.md` 117)
+## The hub's name taken by another device, and who that device was (8 and 9 November 2026; `REVIEW.md` 117)
 
-- [x] Reported: the phone not syncing, and the Mac's hub printing that another device already answers to `learner-servr.local`. Bonjour refuses the name and leaves the conflict to the hub, which asked again only when its addresses changed: from then on every device reached the other machine, and stopping that machine did not help until a restart
-- [x] macOS half of `sys::announce`: the addresses that do answer said once; the name asked for again every 30 seconds and said when it is this hub's again; `announced` said once Bonjour confirms it (`server-cpp/API.md`, "One name on the network")
-- [x] Checked against Apple's `dns_sd.h` and a scripted Bonjour, under sanitizers (the same script fails on the code before); the Linux build unchanged after preprocessing; Windows half untouched
-- [ ] On the Mac: build, then see the message with a second machine answering to the name (the Windows hub running, or a machine named `learner-servr`), and the name taken back within 30 seconds of it stopping
+- [x] Reported: the phone not syncing, and the Mac's hub printing that another device already answers to `learner-servr.local`. Bonjour refuses the name, drops the hub's record and leaves the conflict to the hub, which asked again only when its addresses changed: from then on every device reached the other machine, and stopping that machine did not help until a restart
+- [x] macOS half of `sys::announce`: the name asked for again every 30 seconds and said when it is this hub's again; `announced` said once Bonjour confirms it; the message says how to see the other device's address (`server-cpp/API.md`, "One name on the network"). Simplified on review, 9 November: the hub no longer looks that address up itself (132 lines to 70), and a wait that could come out negative went with it
+- [x] Checked against Apple's `dns_sd.h` and a scripted Bonjour, under sanitizers, 23 checks (the same script failed on the code before); the Linux build unchanged after preprocessing; Windows half untouched
+- [x] Found, 9 November, from the code of the user's other apps: the other device was most likely not a hub. Time and Money (`klyle-11/inventory-and-schedule`, branch `time-and-money`) and the job app's companion (`klyle-11/job-app-app`) serve in the hub's name with the hub's `cert.pem` and `key.pem`; Time and Money announces the name itself where no hub listens, on any computer that has a copy of the hub's certificate and key. Whichever computer has the name first keeps it
+- [ ] On the Mac: build, then see the message with the second laptop's wifi sync on, and the name taken within 30 seconds of that being turned off
 - [ ] Windows half: report a conflict as one, with the same retry (not built or tried there; `WINDOWS.md`)
-- [ ] One hub on two computers (below, "One address for every other device"): only one may answer to the name at a time, and nothing enforces it
+
+## One authority, a name for each computer (proposed 9 November 2026; not decided, nothing built)
+
+Asked: two laptops and the phone's installed apps in sync at about the same time, for every app that uses the hub's certificate (Time and Money, the job app, this hub), none putting another out; securely.
+
+- Now: every one of them serves in the one name, `learner-servr.local`, with the hub's one key, each on a port of its own (hub 4321, the job app 8787, Time and Money 47822). A name is answered by one computer at a time, so the phone reaches one laptop, and the hub's reader only when that laptop is the Mac; the other laptop hears of the phone's changes through the first. The hub's key is on every computer that serves the name
+- Proposed: a name for each computer under the hub's, `<computer>.learner-servr.local`, each with a certificate and key of its own signed by the hub's issuer, whose key stays on the Mac. `learner-servr.local` itself is answered only by the computer that runs the hub, and the apps' phone pages are installed from there; every app serves at its computer's own name, and a phone's app dials each computer it has paired with, by that name, all at once. No name is wanted by two computers
+- No device has to trust anything new: an authority made since 19 October 2026 vouches for the hub's name and the names under it (`server-cpp/test/certificates.mjs`, "under-hub-name": accepted by OpenSSL), and for nothing else
+- [ ] The user's to decide: this, or keeping the one name with the Mac alone answering to it (less to build; then the phone syncs only when the Mac is on)
+- [ ] First, on the iPhone, does a name under the hub's resolve? Apple's resolver sends every name ending in `.local` to multicast DNS however many labels it has (mDNSResponder, `DNSCommon.c`, `IsLocalDomain`); not tried on a phone. On the Mac `dns-sd -P t _https._tcp local 4321 mac.learner-servr.local <the Mac's address>`, then `https://mac.learner-servr.local:4321/` in Safari on the phone: a certificate warning means the name was found (do not tap through it)
+- [ ] Apple's trust evaluation of a certificate for a name under the hub's (the test asks OpenSSL only for that one)
+- [ ] Here: issue a certificate for a computer's name, its key made on that computer so it never travels; the copy of the hub's key taken off the second laptop; `CERTIFICATES.md`, `REVIEW.md`
+- [ ] Time and Money and the job app: serve at the computer's name, never ask for the hub's name on another computer; the phone's app dials each paired computer (Time and Money's already remembers an address for each)
+- [ ] To know: a browser keeps cookies by host, not by port, so the hub's pairing cookie goes to every app serving in the hub's name. A name for each computer keeps it from the other laptop; apps on one computer still share it
 
 ## Books under a tag no longer crossed out; an order button on tag pages and the lists (6 November 2026; `REVIEW.md` 115, 116)
 

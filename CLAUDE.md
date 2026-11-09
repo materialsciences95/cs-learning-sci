@@ -51,6 +51,8 @@ The ESP32 board was retired on 19 October 2026: its firmware, its profiles and t
 
 Other devices reach the hub at one name, `https://learner-servr.local:4321`, whatever the computer's IP address: the server announces it on the home network (`sys::announce` in `platform.hpp`), and an authority made now vouches for that name and nothing else (`secure.hpp`; `CERTIFICATES.md`). This computer itself uses `http://localhost:4321`, which needs no certificate.
 
+Other apps of the user's serve in the hub's name with the hub's certificate, reading `cert.pem` and `key.pem` from the state folder: Time and Money (`klyle-11/inventory-and-schedule`, branch `time-and-money`, `wss://learner-servr.local:47822`; it announces the name itself where no hub listens) and the job app's companion (`klyle-11/job-app-app`, `https://learner-servr.local:8787`). A change to those files, to the names the certificate carries or to the announcement reaches them too (`REVIEW.md` 117; `TODO.md`, "One authority, a name for each computer").
+
 ## The reader on a phone, offline
 
 The hub is installed on the user's phone (an iPhone) as a home-screen web app and used there heavily; reading what was downloaded with the hub out of reach is a core requirement, not an extra.
