@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The suite: one authority, a name for each computer</title>
+<style>
+  :root { --ink: #1c1b19; --soft: #5d5a54; --rule: #d9d5cc; --paper: #fbfaf7; --tint: #f1eee7; --mark: #8a4b12; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #ece9e2; --soft: #a8a398; --rule: #3b3934; --paper: #191816; --tint: #24221f; --mark: #e0a060; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 48px; }
+  h1 { font-size: 25px; line-height: 1.2; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 22px 0 6px; padding-top: 10px; border-top: 1px solid var(--rule); }
+  h2 span { color: var(--mark); margin-right: 6px; }
+  p { margin: 6px 0; }
+  .lede { color: var(--soft); margin-bottom: 4px; }
+  ul, ol { margin: 6px 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  code { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--tint); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
+  pre { background: var(--tint); padding: 9px 11px; border-radius: 5px; overflow-x: auto; margin: 6px 0; }
+  pre code { background: none; padding: 0; overflow-wrap: normal; }
+  .wide { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--rule); }
+  th { color: var(--soft); font-weight: 600; white-space: nowrap; }
+  td:first-child { white-space: nowrap; padding-right: 16px; }
+  td:first-child code { overflow-wrap: normal; }
+  .never { border-left: 3px solid var(--mark); padding: 2px 0 2px 11px; margin: 8px 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; }
+  @media (max-width: 640px) { .cols { grid-template-columns: 1fr; } td:first-child { white-space: normal; } td:first-child code { overflow-wrap: anywhere; } }
+  footer { color: var(--soft); font-size: 13px; margin-top: 22px; padding-top: 10px; border-top: 1px solid var(--rule); }
+  @media print {
+    @page { size: A4; margin: 11mm 13mm; }
+    :root { --ink: #000; --soft: #444; --rule: #bbb; --paper: #fff; --tint: #f0f0f0; --mark: #7a3d05; }
+    body { font-size: 8.8pt; line-height: 1.31; }
+    main { max-width: none; padding: 0; }
+    h1 { font-size: 15pt; } h2 { font-size: 10pt; margin: 7pt 0 3pt; padding-top: 4pt; break-after: avoid; }
+    p, ul, ol, table, pre, .never { margin-top: 3pt; margin-bottom: 3pt; } li { margin: 1.5pt 0; }
+    th, td { padding-top: 2pt; padding-bottom: 2pt; }
+    code { font-size: 7.9pt; } table { font-size: 8.6pt; } footer { font-size: 8pt; margin-top: 8pt; padding-top: 5pt; }
+    li, tr, pre, .never, .cols { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+<h1>The suite: one authority, a name for each computer</h1>
+<p class="lede">For an agent building one of this owner's apps: how the app joins the others that sync between the owner's computers and phone over the home network, with no cloud. Kept in <code>klyle-11/cs-learning</code> as <code>SUITE.html</code>; if this copy and that one differ, that one is right. 10 November 2026.</p>
+
+<h2><span>1</span>What it is</h2>
+<p>A phone runs each app as an installed web page. A page may only talk to a server that has a <em>name</em> and a <em>certificate the phone trusts</em>. Every app uses the same small certificate authority, the cs-learning hub's, so a phone trusts one thing, once, and no app asks it to trust anything else. The authority can vouch for <code>learner-servr.local</code> and the names under it, and for nothing else: no other name, no IP address, TLS servers only.</p>
+
+<h2><span>2</span>Names: the rule everything else follows from</h2>
+<div class="wide"><table>
+<tr><th>Name</th><th>Whose</th></tr>
+<tr><td><code>learner-servr.local</code></td><td>The <strong>home computer</strong>: the one that runs the hub and holds the authority. Phone apps are installed from it.</td></tr>
+<tr><td><code>&lt;label&gt;.learner-servr.local</code></td><td>Every <strong>other computer</strong>, one name each, e.g. <code>thinkpad.learner-servr.local</code>.</td></tr>
+</table></div>
+<div class="never">A name is answered by one computer at a time. <strong>Serve and announce your own computer's name only.</strong> Never another's, and never the home computer's name from a different computer: two computers sharing a name put each other out, and the phone reaches only one of them.</div>
+
+<h2><span>3</span>What your app reads</h2>
+<p>One folder per computer, the same for every app: <code>$HUB_STATE</code> if set, else <code>~/.config/hub</code> (macOS, Linux) or <code>%APPDATA%\hub</code> (Windows).</p>
+<div class="wide"><table>
+<tr><th>File</th><th>What it is</th></tr>
+<tr><td><code>cert.pem</code></td><td>This computer's certificate, then the issuer's. Send both, in that order.</td></tr>
+<tr><td><code>key.pem</code></td><td>Its private key. Read it; never copy, log, upload, bundle or commit it.</td></tr>
+<tr><td><code>cert.names</code></td><td>The names the certificate carries, one a line. <strong>This computer's name</strong> is <code>learner-servr.local</code> if listed (or if the file is missing), else the first line ending in <code>.learner-servr.local</code>.</td></tr>
+<tr><td><code>ca.pem</code></td><td>The authority. Public: show its SHA-256, and verify against it in a desktop client.</td></tr>
+</table></div>
+<ul>
+<li>Read the files at every start (certificates are renewed), and check the certificate really covers the name before serving. Say in words what is wrong if not; a mismatch otherwise fails on the phone with no reason.</li>
+<li>No folder, or no usable certificate: say so and how to get one (section 8). Do not make an authority of your own and do not write into this folder.</li>
+<li>Certificates last 820 days. Show the days left and warn under 30. <code>npm run suite:check</code> in cs-learning's <code>hub/</code> says whether a computer's folder is right; it reads only.</li>
+</ul>
+
+<h2><span>4</span>Serving and announcing</h2>
+<p>Serve at <code>https://&lt;this computer's name&gt;:&lt;your port&gt;</code> (and <code>wss://</code>), TLS 1.2 or later. Each app has one fixed port: an address is name and port together, and it is where the phone keeps the app and its data.</p>
+<div class="wide"><table>
+<tr><th>App</th><th>Ports</th><th>Shape</th></tr>
+<tr><td>cs-learning hub</td><td>4321</td><td>One server, on the home computer</td></tr>
+<tr><td>Time and Money</td><td>47822 phones; 47821 and 47820/udp between computers; 47823 setup</td><td>Peers: every computer serves</td></tr>
+<tr><td>Job app companion</td><td>8787</td><td>One companion, on the home computer</td></tr>
+</table></div>
+<p>A new app takes a port not in this table and adds its row here, in cs-learning.</p>
+<ul>
+<li><strong>Announce the name</strong> by multicast DNS as an address record for this computer's current network address, and again when the address changes (look every 30 seconds). macOS: Bonjour, e.g. <code>dns-sd -P &lt;label&gt; _https._tcp local &lt;port&gt; &lt;name&gt; &lt;address&gt;</code>. Elsewhere: a responder in your process. Several apps on one computer announcing the same name at the same address do not conflict.</li>
+<li><strong>On the home computer</strong> the hub announces <code>learner-servr.local</code> while it runs. Before announcing that name, see whether something listens on <code>127.0.0.1:4321</code>, and stay quiet if so.</li>
+<li>Refuse a request whose <code>Host</code> is not this computer's name, and check <code>Origin</code> on WebSocket upgrades and on anything that changes data.</li>
+</ul>
+
+<h2><span>5</span>The phone app</h2>
+<ul>
+<li><strong>Installed once, from the home computer</strong>: <code>https://learner-servr.local:&lt;port&gt;/</code>. Opened at another computer's name it is a different app with empty storage, so other computers are places it <em>connects to</em>, never places to install it from. Say so in your interface.</li>
+<li>It <strong>connects to every paired computer at once</strong>, each at <code>wss://&lt;that computer's name&gt;:&lt;port&gt;</code>, remembers each address, and dials again when it comes to the foreground or back online.</li>
+<li>It works with no computer in reach: a service worker keeps the app, the data is in IndexedDB, and it asks for persistent storage. A change made offline is sent when a computer is next reached.</li>
+<li>Content-Security-Policy: your own files only, and <code>connect-src 'self' wss://learner-servr.local:&lt;port&gt; wss://*.learner-servr.local:&lt;port&gt;</code>.</li>
+</ul>
+
+<h2><span>6</span>Syncing: any device with any other, in any order</h2>
+<ul>
+<li>Every record has an id made on the device that created it (random, never a shared counter).</li>
+<li>Every change carries a stamp: the time, with the device's id to break ties. Merge field by field where you keep a stamp per field, else record by record: the later stamp wins. A deletion is a stamped record of its own, kept, so it can lose to a later edit and is never undone by an old copy.</li>
+<li>Merging the same change twice, or two changes in either order, gives the same result. Then it does not matter which devices meet, or how often.</li>
+<li><strong>Apply only what is newer than what you hold, and pass on only what you applied.</strong> A phone and two computers are a triangle; this is what stops a change going round it for ever.</li>
+<li>On connecting, exchange what each side lacks. Never replace one side's data with the other's.</li>
+</ul>
+<p>Two shapes are in use and both are fine: <em>peers</em>, where every computer serves and the phone dials them all (Time and Money), or <em>one companion</em> on the home computer that keeps the changes for everyone (the job app, with Yjs).</p>
+
+<h2><span>7</span>Security: what the certificate does not do</h2>
+<div class="never">The certificate proves <em>which computer</em> answered. It does not prove which app, or that the person at the other end is the owner: any program on a suite computer can read that computer's key and serve in its name, and anyone on the wifi can connect.</div>
+<ul>
+<li><strong>Pair every device inside your app</strong> before sending or accepting anything: a short code shown on the computer, few tries, soon expired, used in a key exchange bound to the code. Keep the resulting secret per pair of devices, use it to authenticate and encrypt the app's messages, and let the owner forget a device.</li>
+<li>Never ask the owner to install another authority, to tap through a certificate warning, or to use plain <code>http</code> or <code>ws</code> on the network.</li>
+<li>Only the home computer holds the authority's issuer key, and only <code>npm run suite:computer</code> issues certificates. An app never signs one, and never copies a key to another computer.</li>
+<li>A browser sends a host's cookies to <em>every port</em> on it, so other apps on that computer receive yours. Prefer a token kept in your own origin's storage; if you set a cookie, name it for your app and port, with <code>Secure; HttpOnly; SameSite=Strict</code>.</li>
+<li>Limit what a stranger can cost you: message sizes, connections per address, pairing attempts. Serve files from your own folder only, and keep keys, tokens and data out of the repository and out of logs.</li>
+</ul>
+
+<h2><span>8</span>Adding a computer (the owner does this, once per computer)</h2>
+<pre><code>cd cs-learning/hub
+npm run suite:computer -- thinkpad ~/Desktop/thinkpad-hub</code></pre>
+<p>On the home computer. It writes the four files of section 3 for <code>thinkpad.learner-servr.local</code> into a new folder; the hub's own folder is not changed. On a Mac it first asks Apple's own trust evaluation, the one an iPhone uses, and writes nothing if that refuses. Move them into the hub folder on that computer (setting aside any certificates already there), delete the folder they came in, and restart the apps' sync there. Phones need nothing new.</p>
+
+<h2><span>9</span>Before you call it done</h2>
+<div class="cols">
+<ul>
+<li>Serves at this computer's own name, on its own port, with the folder's certificate.</li>
+<li>Announces only this computer's name; quiet for the hub's name while the hub runs.</li>
+<li>Says in words why, when the folder is missing or wrong.</li>
+<li>Phone app installed from the home computer; connects to all paired computers at once.</li>
+</ul>
+<ul>
+<li>Nothing is sent to or taken from an unpaired device.</li>
+<li>Works offline, and catches up without losing either side's changes.</li>
+<li>A change reaches a third device once, not in a loop.</li>
+<li>Tested with the server's process stopped, and with a certificate for the wrong name.</li>
+</ul>
+</div>
+
+<footer>
+Reference code. Time and Money (<code>inventory-and-schedule</code>, branch <code>time-and-money</code>): <code>src-tauri/src/phone_tls.rs</code>, <code>announce.rs</code>, <code>src/sync/liveSync.ts</code>. Job app: <code>frontend/scripts/local-sync.mjs</code>. Issuing: cs-learning <code>hub/suite.mjs</code>. Why: its <code>CERTIFICATES.md</code>, and <code>REVIEW.md</code> 117 and 118.
+</footer>
+</main>
+</body>
+</html>

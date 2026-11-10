@@ -428,8 +428,9 @@ inline std::vector<LanAddress> lan_addresses() {
 // system's own responder: Bonjour (mDNSResponder) on macOS, the DNS Client service on Windows 10 and later. Nothing
 // here listens on the network itself. A thread looks at the addresses every 30 seconds and announces again when they
 // change, for as long as the server runs; when the server stops, the system withdraws the name. `say` is told what
-// happened: the name announced, or taken by another device, or that this system cannot announce it from here (then
-// false is returned, and `say` has been told what to do instead).
+// happened, once each: the name announced, or taken by another device, or that this system cannot announce it from
+// here (then false is returned, and `say` has been told what to do instead). On macOS a name another device has is
+// asked for again every 30 seconds, so it is this hub's once that device stops answering to it, without a restart.
 inline bool announce(const std::string &name, int port, std::function<void(const std::string &)> say) {
   auto listed = [](const std::vector<LanAddress> &now) {
     std::string text;
@@ -442,47 +443,70 @@ inline bool announce(const std::string &name, int port, std::function<void(const
   };
 #if defined(__APPLE__)
   (void)port;
-  struct State { std::string name; std::function<void(const std::string &)> say; bool told = false; };
-  auto *st = new State{name, std::move(say)};   // lives as long as the thread, which is as long as the server
-  std::thread([st, listed] {
-    // One answer per record, once Bonjour has checked that nobody else on the network has the name (a second or so).
+  // What Bonjour has said about the records of one round. Each is answered once Bonjour has checked that nobody else
+  // on the network has the name (a second or so), and again if another device claims the name later. A refused
+  // record is dropped and answers no more (mDNSResponder, uds_daemon.c, regrecord_callback): nothing asks for the
+  // name again unless this does, at the next round.
+  struct Answers {
+    int waiting = 0;                                       // records not answered yet
+    DNSServiceErrorType failed = kDNSServiceErr_NoError;   // the last refusal; kDNSServiceErr_NameConflict: another device has the name
+  };
+  std::thread([name, say = std::move(say), listed] {
     auto reply = [](DNSServiceRef, DNSRecordRef, DNSServiceFlags, DNSServiceErrorType err, void *context) {
-      auto *s = static_cast<State *>(context);
-      if (err == kDNSServiceErr_NoError || s->told) return;
-      s->told = true;   // once is enough: the next change of address tries again
-      s->say(err == kDNSServiceErr_NameConflict ? "another device on this network already answers to " + s->name + ": stop the hub on it, or run only one at a time"
-                                                : "could not announce " + s->name + " (Bonjour error " + std::to_string(err) + ")");
+      auto *a = static_cast<Answers *>(context);
+      if (a->waiting > 0) --a->waiting;
+      if (err != kDNSServiceErr_NoError) a->failed = err;
     };
-    const std::string fqdn = st->name + ".";
+    const std::string fqdn = name + ".", label = name.substr(0, name.find('.'));
+    enum class Said { nothing, announced, taken, failed } said = Said::nothing;   // the last thing said: each is said once
+    Answers got;   // Bonjour is given its address: it lives as long as this thread, which is as long as the server
     DNSServiceRef conn = nullptr;
     std::vector<LanAddress> have;
     for (;;) {
       std::vector<LanAddress> now = lan_addresses();
-      if (!(now == have) || !conn) {
+      const bool moved = !(now == have);
+      // A round: at a change of address, when Bonjour is back, and after a refusal, so that a name another device had
+      // is this hub's again once that device stops answering to it. Asking takes nothing from a device that still
+      // answers: Bonjour asks the network first, and whoever has the name keeps it.
+      if (moved || !conn || got.failed != kDNSServiceErr_NoError) {
         if (conn) { DNSServiceRefDeallocate(conn); conn = nullptr; }   // withdraws every record made on it
         have = now;
-        st->told = false;
-        if (!now.empty() && DNSServiceCreateConnection(&conn) == kDNSServiceErr_NoError) {
-          for (const LanAddress &a : now) {
-            DNSRecordRef record;
-            DNSServiceRegisterRecord(conn, &record, kDNSServiceFlagsUnique, a.index, fqdn.c_str(), kDNSServiceType_A, kDNSServiceClass_IN,
-                                     sizeof a.addr, &a.addr, 120, reply, st);
-          }
-          st->say("announced " + st->name + " at " + listed(now));
-        } else if (!now.empty()) {
-          conn = nullptr;
-          st->say("could not reach Bonjour to announce " + st->name + "; trying again in 30 seconds");
+        if (moved && said == Said::announced) said = Said::nothing;   // the new addresses are said
+        got = Answers{};
+        if (!now.empty() && (got.failed = DNSServiceCreateConnection(&conn)) != kDNSServiceErr_NoError) conn = nullptr;
+        for (const LanAddress &a : now) {
+          if (!conn) break;
+          DNSRecordRef record;
+          const DNSServiceErrorType err = DNSServiceRegisterRecord(conn, &record, kDNSServiceFlagsUnique, a.index, fqdn.c_str(), kDNSServiceType_A,
+                                                                   kDNSServiceClass_IN, sizeof a.addr, &a.addr, 120, reply, &got);
+          if (err == kDNSServiceErr_NoError) ++got.waiting;
+          else got.failed = err;
         }
       }
-      if (!conn) { std::this_thread::sleep_for(std::chrono::seconds(30)); continue; }
       // Bonjour's answers, until it is time to look at the addresses again.
       const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-      while (conn && std::chrono::steady_clock::now() < until) {
+      for (;;) {
+        if (got.failed == kDNSServiceErr_NameConflict) {
+          if (said != Said::taken)
+            say("another device on this network already answers to " + name + ", so other devices reach it instead of this hub. Its address: dns-sd -G v4 " + name +
+                ". On it, stop the hub or the app serving in the hub's name (Time and Money's wifi sync), or rename it if that machine is itself named " + label +
+                "; this hub then has the name within 30 seconds");
+          said = Said::taken;
+        } else if (got.failed != kDNSServiceErr_NoError) {
+          if (said != Said::failed) say("could not announce " + name + " (Bonjour error " + std::to_string(got.failed) + "); trying again every 30 seconds");
+          said = Said::failed;
+        } else if (conn && got.waiting == 0 && said != Said::announced) {
+          say("announced " + name + " at " + listed(have) + (said == Said::taken ? ": no other device answers to it now" : ""));
+          said = Said::announced;
+        }
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+        if (left <= 0) break;
+        if (!conn) { std::this_thread::sleep_for(std::chrono::milliseconds(left)); break; }
         pollfd p{DNSServiceRefSockFD(conn), POLLIN, 0};
-        const int left = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count());
-        if (::poll(&p, 1, left > 0 ? left : 0) > 0 && DNSServiceProcessResult(conn) != kDNSServiceErr_NoError) {
+        if (::poll(&p, 1, static_cast<int>(left)) > 0 && DNSServiceProcessResult(conn) != kDNSServiceErr_NoError) {
           DNSServiceRefDeallocate(conn);   // Bonjour restarted: everything is announced again
           conn = nullptr;
+          break;
         }
       }
     }

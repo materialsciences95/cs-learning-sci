@@ -1,5 +1,34 @@
 # Hub — to do
 
+## The hub's name taken by another device, and who that device was (8 and 9 November 2026; `REVIEW.md` 117)
+
+- [x] Reported: the phone not syncing, and the Mac's hub printing that another device already answers to `learner-servr.local`. Bonjour refuses the name, drops the hub's record and leaves the conflict to the hub, which asked again only when its addresses changed: from then on every device reached the other machine, and stopping that machine did not help until a restart
+- [x] macOS half of `sys::announce`: the name asked for again every 30 seconds and said when it is this hub's again; `announced` said once Bonjour confirms it; the message says how to see the other device's address (`server-cpp/API.md`, "One name on the network"). Simplified on review, 9 November: the hub no longer looks that address up itself (132 lines to 70), and a wait that could come out negative went with it
+- [x] Checked against Apple's `dns_sd.h` and a scripted Bonjour, under sanitizers, 23 checks (the same script failed on the code before); the Linux build unchanged after preprocessing; Windows half untouched
+- [x] Found, 9 November, from the code of the user's other apps: the other device was most likely not a hub. Time and Money (`klyle-11/inventory-and-schedule`, branch `time-and-money`) and the job app's companion (`klyle-11/job-app-app`) serve in the hub's name with the hub's `cert.pem` and `key.pem`; Time and Money announces the name itself where no hub listens, on any computer that has a copy of the hub's certificate and key. Whichever computer has the name first keeps it
+- [ ] On the Mac: build, then see the message with the second laptop's wifi sync on, and the name taken within 30 seconds of that being turned off
+- [ ] Windows half: report a conflict as one, with the same retry (not built or tried there; `WINDOWS.md`)
+- [x] The cure for the cause, each computer a name of its own: the next section
+
+## One authority, a name for each computer (decided and built 10 November 2026; `REVIEW.md` 118, `SUITE.html`)
+
+Asked: two laptops and the phone's installed apps in sync at about the same time, for every app that uses the hub's certificate (Time and Money, the job app, this hub), none putting another out; securely; and a short document for the agents of those apps.
+
+- [x] Was: every one of them served in the one name, `learner-servr.local`, with the hub's one key, each on a port of its own. A name is answered by one computer at a time, so the phone reached one laptop, and the hub's reader only when that laptop was the Mac
+- [x] Tried on the iPhone, 9 November: a name under the hub's is found (`dns-sd -P … mac.learner-servr.local` on the Mac; Safari reached the hub by it and stopped at the certificate). The user chose a name for each computer
+- [x] `hub/suite.mjs`, `npm run suite:computer -- <label> <new folder>` (and `:win`): a key and a certificate for `<label>.learner-servr.local` from this hub's issuer, with the authority, as the four files a computer keeps in its hub folder. Reads the state folder, writes nothing into it, writes over nothing, checks what it made, and on a Mac asks Apple's own trust evaluation (the one an iPhone uses) before writing, with nothing installed. `npm run suite:check` says whether what is in a hub folder is right, the hub's own or a computer's, reading only. `npm run test:suite` (30 checks; in CI, where it also runs against a folder the server made)
+- [x] `SUITE.html`, and `SUITE.pdf` printed from it (A4, two pages): names, the folder, serving and announcing, the phone app, merging, what the certificate does not do, adding a computer, a checklist; the ports in use. For the agents of the user's other apps
+- [x] Time and Money (`klyle-11/inventory-and-schedule`, branch `claude/adoring-fermat-qtxbx5`, from `time-and-money`): serves and announces by the computer's own name from such a folder; its phone app is connected to every paired computer at once
+- [x] The job app's companion: nothing to change (one server on the hub's computer; it never claims the name)
+- [x] Double-checked that no device installs anything again (`CERTIFICATES.md`, top): no authority is made or changed; Apple's rule read in its source; the command asks Apple's evaluation on the Mac first
+- [ ] On the Mac, first: `npm run suite:check`, to see that what is there now is right (asked 10 November: "evaluate the current cert that's there"; it cannot be seen from a session elsewhere). Then, on each other computer once it has its folder, the same
+- [ ] On the Mac, the first time: `npm run test:suite` (Apple's evaluation, for real, on disposable folders), then `npm run suite:computer -- <label> <folder>` (it must print "accepted at …, refused at learner-servr.local"), the four files into the laptop's hub folder (what was there set aside, not deleted), wifi sync off and on there; then Safari on the phone opens `https://<label>.learner-servr.local:47822/` **with no warning** (a warning means stop, put the folder back, and say so). Then pair the phone with that laptop in Time and Money, and see an edit on any of the three reach the other two
+- [ ] Take the copy of the hub's certificate and keys off the second laptop (`CERTIFICATES.md`, top)
+- [ ] `hubd` on a computer whose folder holds an issued certificate: say what the folder is instead of "incomplete certificate authority … use --new-authority" (which would destroy it); and, for the hub on a second computer (below, "One hub on two computers"), serve by that computer's name. Needs the server built: not possible in the session that wrote the rest (no mbedTLS 3 there)
+- [ ] A computer's certificate lasts 820 days and is not renewed by itself; no app shows the days left yet (`SUITE.html`, 3)
+- [ ] Not tried: Windows (`suite:computer:win`; Time and Money's announcing of such a name there, though its responder answered for one on Linux), macOS's own `openssl`
+- [ ] To know: a browser keeps cookies by host, not by port, so the hub's pairing cookie goes to every app serving in the hub's name on that computer. Each computer's own name keeps it from the other laptop; apps on one computer still share it (`SUITE.html`, 7)
+
 ## Books under a tag no longer crossed out; an order button on tag pages and the lists (6 November 2026; `REVIEW.md` 115, 116)
 
 - [x] The cause of "crossed out and would not open" (115): a book is known only by its pages, and the code asked the folder tally whether a book was there; `bookSet` and `realPath` (accents written the other way) in `app.js`, `openRef` opens a book. Fixed for tags, collections and the pick lists at once

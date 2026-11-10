@@ -61,6 +61,9 @@ jobs:
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" hubd
       - name: Server tests (unit checks, recorded answers, links, folders served where they are)
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" test
+      # hub/suite.mjs signs with openssl from the issuer in the hub's folder; here that folder is one this server made.
+      - name: A certificate for another computer of the suite, from a folder the server made
+        run: node hub/test/suite.mjs
       - name: The small profile (only the device's own answers, the quota among them, may differ)
         run: |
           cd server-cpp
