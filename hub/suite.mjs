@@ -1,6 +1,7 @@
 // A certificate for another of the user's computers, so that it serves by a name of its own.
 //
 //   node suite.mjs computer <label> <folder>      npm run suite:computer -- thinkpad ~/Desktop/thinkpad-hub
+//   node suite.mjs check [folder]                 npm run suite:check        (is what is there right? reads only)
 //
 // Run on the computer that runs the hub, whose state folder holds the authority's issuer. It writes, into a new
 // folder, the four files another computer keeps in ITS hub folder (~/.config/hub; %APPDATA%\hub on Windows) to serve
@@ -24,7 +25,7 @@
 // it at its name or nothing is written. No device has to trust anything new, and this finds out before one is asked.
 import { spawnSync } from 'node:child_process';
 import { X509Certificate, createPrivateKey, generateKeyPairSync, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,15 +154,135 @@ export function issueComputer({ label, out, state = stateDir(), program = proces
   }
 }
 
+// Is what is in a hub folder right? The hub's own (`kind` "hub": it holds the issuer's key) or one a computer was
+// issued ("computer"). Reads only: nothing in the folder is written, and no key is printed or kept. Answers
+// { state, kind, name, fingerprint, right, notes }, each note { ok, text }: ok true (as it should be), false (needs
+// attention; `right` is then false) or null (worth knowing).
+export function checkFolder({ state = stateDir(), program = process.env.OPENSSL || 'openssl', platform = process.platform, security = 'security', now = Date.now() } = {}) {
+  const notes = [];
+  const good = (text) => notes.push({ ok: true, text }), bad = (text) => notes.push({ ok: false, text }), know = (text) => notes.push({ ok: null, text });
+  const result = (more = {}) => ({ state, kind: 'none', name: null, fingerprint: null, ...more, notes, right: !notes.some((n) => n.ok === false) });
+  const read = (file) => { try { return readFileSync(join(state, file), 'utf8'); } catch { return null; } };
+  const parse = (pem, what) => { try { return new X509Certificate(pem); } catch { bad(`${what} cannot be read as a certificate`); return null; } };
+  const left = (cert) => Math.floor((new Date(cert.validTo) - now) / 86400000);
+  const until = (cert) => new Date(cert.validTo).toISOString().slice(0, 10);
+  // A key: the one for its certificate, and readable by this user only (file modes mean nothing on Windows).
+  const key = (file, cert, whose) => {
+    const pem = read(file);
+    if (!pem) return bad(`${file} is missing: ${whose}`);
+    let fits = false;
+    try { fits = cert.checkPrivateKey(createPrivateKey(pem)); } catch { /* not a key */ }
+    if (!fits) return bad(`${file} is not the key for ${whose}`);
+    const mode = statSync(join(state, file)).mode & 0o777;
+    if (platform !== 'win32' && mode & 0o077) bad(`${file} can be read by other users of this computer (mode ${mode.toString(8)}): chmod 600 "${join(state, file)}"`);
+    else good(`${file} is the key for ${whose}, and private to this user`);
+  };
+
+  const caPem = read('ca.pem'), certPem = read('cert.pem');
+  if (!caPem && !certPem) { bad(`no certificates in ${state}: no hub has been started on the network here, and none has issued this computer one`); return result(); }
+  if (!caPem || !certPem) { bad(`${caPem ? 'cert.pem' : 'ca.pem'} is missing from ${state}`); return result(); }
+  const kind = existsSync(join(state, 'issuer-key.pem')) ? 'hub' : 'computer';
+  const blocks = certPem.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+  const top = parse(caPem, 'ca.pem'), leaf = blocks[0] ? parse(blocks[0], 'cert.pem') : (bad('cert.pem holds no certificate'), null);
+  const issuerPem = kind === 'hub' ? read('issuer.pem') : blocks[1];
+  const by = issuerPem ? parse(issuerPem, kind === 'hub' ? 'issuer.pem' : "the issuer's certificate in cert.pem") : (bad(kind === 'hub' ? 'issuer.pem is missing' : 'cert.pem does not carry the issuer after the certificate'), null);
+  if (!top || !leaf || !by) return result({ kind });
+
+  // The authority: what each device has installed.
+  if (!top.ca || !top.checkIssued(top) || !top.verify(top.publicKey)) bad('ca.pem is not an authority signed by itself');
+  else if (left(top) <= 30) bad(`the authority ends on ${until(top)} (${left(top)} days): every device will need a new one`);
+  else good(`the authority is sound, until ${until(top)}`);
+  know(`the authority's SHA-256, which a device that trusts it shows too: ${top.fingerprint256}`);
+  if (existsSync(join(state, 'ca-key.pem'))) bad('ca-key.pem is here: the key of an authority from before 3 October 2026, which had no limits. See CERTIFICATES.md before anything else.');
+
+  // The issuer: the one thing the authority signed, which signs the certificates.
+  if (!by.ca || !by.checkIssued(top) || !by.verify(top.publicKey)) bad("the issuer's certificate is not signed by this authority");
+  else if (left(by) <= 30) bad(`the issuer ends on ${until(by)} (${left(by)} days)`);
+  else good(`the issuer is signed by the authority, until ${until(by)}`);
+  if (kind === 'hub') {
+    key('issuer-key.pem', by, 'the issuer');
+    if (blocks[1] && parse(blocks[1], "the issuer's certificate in cert.pem")?.fingerprint256 === by.fingerprint256) good("cert.pem sends the certificate, then the issuer's: the order a phone needs");
+    else bad("cert.pem does not carry this issuer's certificate after the server's: a phone cannot join it to the authority");
+    // What the authority may vouch for: as the hub wrote it down, and as the certificate itself says.
+    const zoneText = read('issuer.zones') || '', zones = zoneText.split('\n').filter((z) => z && !z.startsWith('#'));
+    const narrow = zoneText.includes('#addresses: none');   // written by an authority made since 19 October 2026 (secure.hpp, scope_text)
+    if (!zones.length) bad('issuer.zones is missing or empty: what the authority may vouch for is not written down');
+    else if (!zones.some((z) => HUB_NAME === z || HUB_NAME.endsWith('.' + z))) bad(`the authority may vouch for ${zones.join(', ')} only: not for ${HUB_NAME}`);
+    else if (narrow) good(`the authority may vouch for ${zones.join(', ')} and the names under ${zones.length > 1 ? 'them' : 'it'}, and for no address`);
+    else know(`the authority is of the kind made before 19 October 2026: it may vouch for ${zones.join(', ')}${zoneText.includes('#addresses: none') ? '' : ' and private addresses'}. ` +
+      "It works, and a computer's own name is inside it. Narrowing it means a new authority, which every device then installs by hand: only if you choose to (CERTIFICATES.md).");
+    const text = spawnSync(program, ['x509', '-in', join(state, 'issuer.pem'), '-noout', '-text'], { encoding: 'utf8', timeout: 20000 });
+    if (text.error || text.status !== 0) know(`the limits inside the issuer's certificate were not looked at (${program} could not be run)`);
+    else if (/Name Constraints:\s*critical/.test(text.stdout)) good("those limits are in the issuer's certificate itself, marked critical: a program that does not understand them must refuse it");
+    else bad("the issuer's certificate carries no critical limit on names: it could vouch for any site");
+  }
+
+  // The certificate this computer serves with.
+  const carried = (leaf.subjectAltName || '').split(', ').map((n) => n.replace(/^(DNS|IP Address):/, '')).filter(Boolean);
+  const listed = (read('cert.names') || '').split('\n').map((n) => n.trim()).filter(Boolean);
+  const name = carried.includes(HUB_NAME) ? HUB_NAME : carried.find((n) => n.endsWith('.' + HUB_NAME)) || null;
+  if (!leaf.checkIssued(by) || !leaf.verify(by.publicKey)) bad('the certificate in cert.pem is not signed by this issuer');
+  else good('the certificate is signed by the issuer');
+  if (leaf.ca || !(leaf.keyUsage || []).includes(SERVER_AUTH)) bad('the certificate is not one for a TLS server only');
+  if (!name) bad(`the certificate is for ${carried.join(', ') || 'no name'}: not ${HUB_NAME} or a name under it, so no phone reaches this computer by it`);
+  else if (kind === 'hub' && name !== HUB_NAME) bad(`this folder holds an issuer, and a certificate for ${name}: the hub's own should be for ${HUB_NAME}`);
+  else if (kind === 'computer' && name === HUB_NAME) bad(`this is a copy of the hub's own certificate (for ${HUB_NAME}) on a computer that is not the hub's: two computers answering to one name put each other out. ` +
+    "Replace it with one for this computer's own name: on the hub's computer, npm run suite:computer.");
+  else good(`it is for ${name}${carried.length > 1 ? ` (and ${carried.filter((n) => n !== name).join(', ')})` : ''}`);
+  if (listed.length && (listed.length !== carried.length || listed.some((n) => !carried.includes(n)))) bad(`cert.names lists ${listed.join(', ')}, but the certificate carries ${carried.join(', ')}`);
+  else if (!listed.length) know('cert.names is missing: apps take the name to be ' + HUB_NAME);
+  const lasts = Math.round((new Date(leaf.validTo) - new Date(leaf.validFrom)) / 86400000);
+  if (lasts > 825) bad(`the certificate lasts ${lasts} days: Apple devices refuse more than 825`);
+  if (left(leaf) < 0) bad(`the certificate ended on ${until(leaf)}`);
+  else if (left(leaf) <= 30) (kind === 'hub' ? know : bad)(`the certificate ends on ${until(leaf)} (${left(leaf)} days): ` +
+    (kind === 'hub' ? 'the hub makes a new one the next time it starts on the network; devices need nothing' : "make it again on the hub's computer (npm run suite:computer), into a new folder"));
+  else good(`it is good until ${until(leaf)} (${left(leaf)} days)`);
+  key('key.pem', leaf, 'the certificate');
+
+  // The whole chain as a browser reads it, the limits on names among it; and, on a Mac, as an iPhone judges it.
+  const work = mkdtempSync(join(tmpdir(), 'hub-suite-'));
+  try {
+    chmodSync(work, 0o700);
+    const at = (file, text) => { writeFileSync(join(work, file), text); return join(work, file); };
+    const leafFile = at('leaf.pem', leaf.toString()), issuerFile = at('issuer.pem', by.toString()), caFile = at('ca.pem', top.toString());
+    const chain = spawnSync(program, ['verify', '-CAfile', caFile, '-untrusted', issuerFile, '-purpose', 'sslserver', leafFile], { encoding: 'utf8', timeout: 20000 });
+    if (chain.error) know(`the chain was not checked with ${program} (it could not be run)`);
+    else if (chain.status !== 0) bad(`${program} refuses the chain: ${(chain.stderr || chain.stdout).trim().split('\n').slice(0, 2).join(' ')}`);
+    else good(`${program} accepts the chain, from the certificate to the authority`);
+    if (platform !== 'darwin') know("Apple's trust evaluation, the one an iPhone uses: not asked (this is not a Mac)");
+    else if (name) {
+      const apple = spawnSync(security, ['verify-cert', '-q', '-L', '-c', leafFile, '-c', issuerFile, '-r', caFile, '-p', 'ssl', '-n', name], { encoding: 'utf8', timeout: 20000 });
+      if (!apple.error && apple.status === 0) good(`Apple's trust evaluation, the one an iPhone uses, accepts it at ${name}`);
+      else bad(`Apple's trust evaluation, the one an iPhone uses, does not accept it at ${name}: ${apple.error ? apple.error.code || apple.error.message : (apple.stderr || apple.stdout || '').trim() || 'status ' + apple.status}`);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  return result({ kind, name, fingerprint: top.fingerprint256 });
+}
+
 function main(args) {
   if (args.includes('--win')) args.splice(args.indexOf('--win'), 1);   // the ":win" script's mark; nothing differs here
   const [command, label, out] = args;
+  if (command === 'check') {
+    let found;
+    try { found = checkFolder(label ? { state: resolve(label) } : {}); } catch (e) { console.error('suite: ' + e.message); process.exit(1); }
+    console.log(`${found.state}: ${found.kind === 'hub' ? "the hub's own folder" : found.kind === 'computer' ? "a computer's folder (certificates, and no issuer)" : 'no certificates'}\n`);
+    for (const n of found.notes) console.log((n.ok === true ? 'ok   ' : n.ok === false ? '!!   ' : '     ') + n.text);
+    const wrong = found.notes.filter((n) => n.ok === false).length;
+    console.log(wrong ? `\n${wrong} thing${wrong === 1 ? '' : 's'} to put right (marked !!). Nothing was changed.` : `\nRight as it is${found.name ? `: this computer serves as ${found.name}` : ''}. Nothing was changed.`);
+    process.exit(wrong ? 1 : 0);
+  }
   if (command !== 'computer' || !label || !out) {
     console.log(`A certificate for another of your computers, so that it serves by a name of its own:
 
   npm run suite:computer -- <label> <new folder>        e.g.  npm run suite:computer -- thinkpad ~/Desktop/thinkpad-hub
 
-Run on the computer that runs the hub. The other computer is then <label>.${HUB_NAME} (see SUITE.html).`);
+Run on the computer that runs the hub. The other computer is then <label>.${HUB_NAME} (see SUITE.html).
+
+Is what is here right? Reads only, on any of your computers:
+
+  npm run suite:check                                   (or: npm run suite:check -- <folder>)`);
     process.exit(command === 'help' || command === '--help' ? 0 : 1);
   }
   let made;

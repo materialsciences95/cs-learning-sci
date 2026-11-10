@@ -7,13 +7,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
-import { HUB_NAME, computerName, issueComputer } from '../suite.mjs';
+import { HUB_NAME, checkFolder, computerName, issueComputer } from '../suite.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), top = resolve(here, '..', '..');
 const openssl = process.env.OPENSSL || 'openssl';
@@ -134,7 +134,8 @@ try {
   ok('a phone that trusts another authority refuses it');
 
   // The authority that may be on the Mac still: made on 3 October 2026, wider, and good for a computer's name too.
-  await sound(fakeState(join(work, 'wide'), 'local', 'local', true), 'thinkpad', 'under an authority made before 19 October');
+  const wide = fakeState(join(work, 'wide'), 'local', 'local', true);
+  await sound(wide, 'thinkpad', 'under an authority made before 19 October');
 
   // Two computers: two keys, two certificates, each for itself.
   const second = issueComputer({ label: 'office-pc', out: join(work, 'office-pc'), state });
@@ -182,6 +183,54 @@ try {
     ok('SUITE_UNCHECKED=1 goes without it, and says so');
   }
 
+  // Is what is there right? (npm run suite:check) It reads, and says; it changes nothing.
+  {
+    const says = (found, what) => found.notes.some((n) => what.test(n.text));
+    const wrong = (found, what, why) => { assert(!found.right && found.notes.some((n) => n.ok === false && what.test(n.text)), why + ': ' + JSON.stringify(found.notes)); };
+    const copy = (from, name, change) => { const to = join(work, name); cpSync(from, to, { recursive: true }); change?.(to); return to; };
+    let found = checkFolder({ state });
+    assert(found.right && found.kind === 'hub' && found.name === HUB_NAME, JSON.stringify(found.notes));
+    assert(says(found, /may vouch for learner-servr\.local and the names under it, and for no address/) && says(found, /marked critical/) && says(found, /cert\.pem sends the certificate, then the issuer's/));
+    assert.equal(found.fingerprint, new X509Certificate(readFileSync(join(state, 'ca.pem'))).fingerprint256);
+    found = checkFolder({ state: out });
+    assert(found.right && found.kind === 'computer' && found.name === `thinkpad.${HUB_NAME}`, JSON.stringify(found.notes));
+    found = checkFolder({ state: wide });
+    assert(found.right && says(found, /of the kind made before 19 October 2026: it may vouch for local, localhost and private addresses\. It works/), JSON.stringify(found.notes));
+    assert.equal(digest(state), stateBefore, 'only read');
+    ok("check: the hub's folder, a computer's, and one under the older authority are right as they are; nothing is changed");
+
+    wrong(checkFolder({ state: copy(state, 'c1', (d) => writeFileSync(join(d, 'key.pem'), readFileSync(join(out, 'key.pem')))) }), /key\.pem is not the key for the certificate/, "another's key");
+    wrong(checkFolder({ state: copy(state, 'c2', (d) => writeFileSync(join(d, 'cert.names'), 'other.local\n')) }), /cert\.names lists other\.local, but the certificate carries learner-servr\.local/, 'names that are not the certificate\'s');
+    wrong(checkFolder({ state: copy(state, 'c3', (d) => writeFileSync(join(d, 'ca-key.pem'), 'x')) }), /ca-key\.pem is here/, "an old authority's key");
+    wrong(checkFolder({ state: copy(out, 'c4', (d) => writeFileSync(join(d, 'ca.pem'), readFileSync(join(stranger, 'ca.pem')))) }), /not signed by this authority/, 'another authority beside it');
+    wrong(checkFolder({ state: copy(state, 'c5', (d) => { for (const f of ['issuer.pem', 'issuer-key.pem', 'issuer.zones']) rmSync(join(d, f)); }) }), /a copy of the hub's own certificate \(for learner-servr\.local\) on a computer that is not the hub's/, "a copy of the hub's certificate on another computer");
+    wrong(checkFolder({ state: copy(state, 'c6', (d) => writeFileSync(join(d, 'cert.pem'), readFileSync(join(d, 'cert.pem'), 'utf8').split('-----END CERTIFICATE-----')[0] + '-----END CERTIFICATE-----\n')) }), /does not carry this issuer's certificate after the server's/, 'no issuer sent');
+    wrong(checkFolder({ state: copy(state, 'c7', (d) => writeFileSync(join(d, 'issuer.zones'), '#addresses: none\nelsewhere.local\n')) }), /not for learner-servr\.local/, 'a scope without the hub');
+    wrong(checkFolder({ state: join(work, 'nothing-here') }), /no certificates in/, 'nothing there');
+    if (process.platform !== 'win32') wrong(checkFolder({ state: copy(state, 'c8', (d) => chmodSync(join(d, 'issuer-key.pem'), 0o644)) }), /issuer-key\.pem can be read by other users of this computer \(mode 644\)/, 'a key others can read');
+    ok('check: says what is wrong with a wrong key, wrong names, an old key, another authority, a copied certificate, a missing issuer, a key others can read');
+
+    // Near its end: the hub renews its own; a computer's has to be made again.
+    const later = (days) => Date.now() + days * 86400000;
+    found = checkFolder({ state, now: later(800) });
+    assert(found.right && says(found, /the hub makes a new one the next time it starts on the network; devices need nothing/), JSON.stringify(found.notes));
+    wrong(checkFolder({ state: out, now: later(800) }), /make it again on the hub's computer/, "a computer's certificate near its end");
+    wrong(checkFolder({ state: out, now: later(830) }), /the certificate ended on/, 'ended');
+    ok("check: near its end, the hub's own is left to the hub, and a computer's is to be made again");
+
+    if (process.platform !== 'win32') {
+      const plays = (file, body) => { const p = join(work, file); writeFileSync(p, '#!/bin/sh\n' + body + '\n', { mode: 0o755 }); return p; };
+      const carries = openssl + ' x509 -in "$5" -noout -checkhost "${13}" | grep -q "does match"';
+      assert(says(checkFolder({ state: out, platform: 'darwin', security: plays('check-as-it-should', carries) }), /Apple's trust evaluation, the one an iPhone uses, accepts it at thinkpad\.learner-servr\.local/));
+      wrong(checkFolder({ state: out, platform: 'darwin', security: plays('check-refuses', 'echo "CSSMERR_TP_NOT_TRUSTED" >&2; exit 1') }), /does not accept it at thinkpad\.learner-servr\.local: CSSMERR_TP_NOT_TRUSTED/, "Apple's evaluation refusing");
+      ok("check on a Mac: Apple's evaluation is asked, and a refusal is said with what it said");
+    }
+    if (process.platform === 'darwin') {
+      assert(says(checkFolder({ state }), /Apple's trust evaluation, the one an iPhone uses, accepts it at learner-servr\.local/));
+      ok("check, for real: Apple's trust evaluation accepts a hub's certificate made as secure.hpp makes it");
+    }
+  }
+
   // As it is run.
   const cli = (args, env) => spawnSync(process.execPath, [join(here, '..', 'suite.mjs'), ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
   const typed = cli(['computer', 'kitchen', join(work, 'kitchen')], { HUB_STATE: state });
@@ -193,7 +242,16 @@ try {
   const refused = cli(['computer', 'Kitchen', join(work, 'k2')], { HUB_STATE: state });
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /^suite: "Kitchen" cannot be a computer's label/);
-  ok('the command: makes one, says what to do with it, and fails with a reason');
+  const looked = cli(['check'], { HUB_STATE: state });
+  assert.equal(looked.status, 0, looked.stdout + looked.stderr);
+  assert.match(looked.stdout, /the hub's own folder\n\nok   the authority is sound/);
+  assert.match(cli(['check', out], {}).stdout, /a computer's folder \(certificates, and no issuer\)\n/);
+  assert.match(looked.stdout, /\nRight as it is: this computer serves as learner-servr\.local\. Nothing was changed\.\n$/);
+  assert.doesNotMatch(looked.stdout, /PRIVATE KEY/);
+  const lookedAt = cli(['check', join(work, 'c2')], {});
+  assert.equal(lookedAt.status, 1);
+  assert.match(lookedAt.stdout, /!!   cert\.names lists other\.local[^\n]*\n[\s\S]*\n1 thing to put right \(marked !!\)\. Nothing was changed\.\n$/);
+  ok('the command: makes one, says what to do with it, and fails with a reason; check prints what it found and no key');
 
   // The hub's own folder, made by the hub.
   const hubd = [process.env.HUBD, join(top, 'server-cpp', 'build', 'hubd-own'), join(top, 'server-cpp', 'hubd')].find((p) => p && existsSync(p));
