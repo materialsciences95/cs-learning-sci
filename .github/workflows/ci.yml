@@ -55,6 +55,8 @@ jobs:
 
       - name: The engine's text anchors, as installed
         run: node hub/test/anchors.mjs
+      - name: Links between annotations (hub/js/links.js), with the engine's grammar and backlinks
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/links.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: Build the server

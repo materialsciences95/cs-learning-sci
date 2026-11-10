@@ -775,9 +775,12 @@ const checks = [
       `a numbered list with a list nested in it by two spaces, a task box, a quote and a rule (not a heading) (${JSON.stringify([got.list, got.nested, got.quote, got.rule])})`);
     check(t, got.code === 'public class Hi { int n = 1; }\n' && got.coloured && got.mono, `\`\`\`java code is in the code typeface, coloured as a document's (${JSON.stringify([got.code, got.coloured, got.mono])})`);
     check(t, got.web?.[0] === '_blank' && got.web?.[1] === 'https://example.com/x', `a web address is a link that opens in a new tab, the full stop after it left out (${JSON.stringify(got.web)})`);
+    // In the panel a link to a note opens it in place (since 10 November 2026: "links between annotations"); "go to it" brings it up.
     await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .text a.ref`)].find((a) => a.textContent === 'the other note').click(), n.id);
+    await until(p, (id) => document.querySelector(`#notes .note[data-id="${id}"] .linkCard .lcGo`), n.id);
+    await p.click(`#notes .note[data-id="${n.id}"] .linkCard .lcGo`);
     const on = await until(p, (id) => document.querySelector(`#notes .note.on[data-id="${id}"]`), to.id).then(() => true, () => false);
-    check(t, on, 'a link to another note brings that note up');
+    check(t, on, 'a link to another note opens it in place, and "go to it" brings that note up');
     // Exported as Markdown: the notes as written, each passage numbered, its words quoted, a link to a note here to its number.
     p.once('dialog', (dl) => dl.accept('Ada'));
     const [file] = await Promise.all([p.waitForEvent('download'), p.selectOption('#notes select.exportNotes', 'md')]);
@@ -1625,6 +1628,199 @@ const checks = [
     }
   }],
 
+  ['links between annotations', async (t) => {
+    // The links plan of 22 October 2026 (TODO.md), steps c to e: a link in a note opened in place, followed with a way
+    // back, the note linked to knowing it ("linked from"), in one display; a link added to a note already written; the
+    // picker over the note box; and going to look in another document. Notes are made on the server first.
+    const from = 'shelf/top.md', to = 'trips/notes.md';
+    const target = await api('/api/notes', 'POST', { doc: to, quote: 'Where we went', text: 'the target note', type: 'question' });
+    await api('/api/notes', 'POST', { doc: to, replyTo: target.id, text: 'a reply to it' });
+    const citing = await api('/api/notes', 'POST', { doc: from, quote: 'Some text to read', text: `compare [where we went, a long label that is cut short](ann:${target.id}) with this` });
+    const old = await api('/api/notes', 'POST', { doc: from, replyTo: citing.id, text: `the older form [older](trips/notes.md#note:${target.id}), after a rename [moved](was/called/otherwise.md#note:${target.id}), and [gone](ann:zz9removed)` });
+    const p = await page(t);
+    await open(p, from);
+    const note = (id) => `#notes .note[data-id="${id}"]`;
+    await until(p, (sel) => document.querySelector(sel + ' a.lnk'), note(citing.id));
+    const chip = await p.evaluate((sel) => { const a = document.querySelector(sel + ' a.lnk'), w = a.querySelector('.lnkWords'); return { open: a.getAttribute('aria-expanded'), cut: w.scrollWidth > w.clientWidth, card: !!document.querySelector(sel + ' .linkCard'), arrow: getComputedStyle(a.querySelector('.lnkArrow'), '::before').content }; }, note(citing.id));
+    check(t, chip.open === 'false' && chip.cut && !chip.card && chip.arrow.includes('▸'), `a link in a note is its words, cut short, with ▸, and closed (${JSON.stringify(chip)})`);
+    // Opened in place: the words, the note, the document, the replies; this document stays.
+    await p.click(note(citing.id) + ' a.lnk');
+    const card = await p.evaluate((sel) => { const c = document.querySelector(sel + ' .linkCard'); return c && { quote: c.querySelector('.quote')?.textContent, colour: c.querySelector('.quote')?.style.borderLeftColor, text: c.querySelector('.text')?.textContent.trim(), meta: c.querySelector('.lcMeta')?.textContent, go: c.querySelector('.lcGo')?.textContent, open: document.querySelector(sel + ' a.lnk').getAttribute('aria-expanded'), doc: new URLSearchParams(location.search).get('doc') }; }, note(citing.id));
+    check(t, card?.quote === 'Where we went' && !!card.colour && card.text === 'the target note' && /Trip notes/.test(card.meta) && /1 reply/.test(card.meta) && card.open === 'true', `opened in place it shows the highlighted words in their colour, the note, its document and its replies (${JSON.stringify(card)})`);
+    check(t, card?.doc === from && /Go to it in Trip notes/.test(card?.go || ''), 'this document stays, and the card offers to go to it');
+    // The older form, a path that no longer names the document, and a note that was removed.
+    const olds = await p.evaluate((sel) => [...document.querySelectorAll(sel + ' > .text a.lnk')].map((a) => [a.textContent, a.classList.contains('gone')]), note(old.id));
+    check(t, olds.length === 3 && !olds[0][1] && !olds[1][1] && olds[2][1], `a link written as path#note:id resolves, after its document is renamed too; one to a removed note is marked (${JSON.stringify(olds)})`);
+    await p.click(note(old.id) + ' > .text a.lnk:nth-of-type(2)');
+    await p.click(note(old.id) + ' > .text a.lnk.gone');
+    const oldCards = await p.evaluate((sel) => [...document.querySelectorAll(sel + ' .linkCard')].map((c) => c.querySelector('.quote')?.textContent || c.textContent), note(old.id));
+    check(t, oldCards.length === 2 && oldCards[0] === 'Where we went' && /was removed/.test(oldCards[1]), `the renamed one opens the same card; the removed one says so (${JSON.stringify(oldCards)})`);
+    // The panel drawn again (another note taken up to edit), what was opened stays open; a second press closes it.
+    await p.evaluate((sel) => [...document.querySelectorAll(sel + ' > .meta button')].find((b) => b.textContent === 'edit').click(), note(old.id));
+    await until(p, (sel) => document.querySelector(sel + '.replying'), note(old.id));
+    check(t, await p.evaluate((sel) => !!document.querySelector(sel + ' .linkCard') && document.querySelector(sel + ' a.lnk').getAttribute('aria-expanded') === 'true', note(citing.id)), 'drawn again, what was opened is still open');
+    await p.press('#input', 'Escape');
+    await p.click(note(citing.id) + ' a.lnk');
+    check(t, await p.evaluate((sel) => !document.querySelector(sel + ' .linkCard') && document.querySelector(sel + ' a.lnk').getAttribute('aria-expanded') === 'false', note(citing.id)), 'pressed again, it closes');
+    // Go to it: the other document, at the highlight, the note marked; and the way back, over the page and the notes.
+    await p.click(note(citing.id) + ' a.lnk');
+    await p.click(note(citing.id) + ' .linkCard .lcGo');
+    await until(p, (id) => document.querySelector(`#notes .note.linkedTo[data-id="${id}"]`), target.id);
+    const there = await p.evaluate((id) => ({ doc: new URLSearchParams(location.search).get('doc'), mark: document.querySelector(`#panes .pane.active mark[data-note="${id}"]`)?.classList.contains('on'), bar: document.querySelector('#panes .pane.active .wayBar .wayBack')?.textContent, panel: document.querySelector('#notes > .wayBack')?.textContent, panes: document.querySelectorAll('.pane').length }), target.id);
+    check(t, there.doc === to && there.mark && there.panes === 1, `"go to it" opens the other document in the same pane, at the highlight (${JSON.stringify(there)})`);
+    check(t, /back to top/.test(there.bar || '') && /back to top/.test(there.panel || ''), 'the way back is over the page and first in the notes');
+    // The note linked to knows it: "linked from", closed; opened, the same card for each note that links to it.
+    const line = await p.evaluate((id) => { const b = document.querySelector(`#notes .note[data-id="${id}"] .backLine`); return b && { text: b.textContent, open: b.getAttribute('aria-expanded'), cards: document.querySelectorAll(`#notes .note[data-id="${id}"] .backLinks .linkCard`).length }; }, target.id);
+    check(t, line?.text === '↩ linked from 2 notes' && line.open === 'false' && line.cards === 0, `the note linked to says "linked from 2 notes", closed (${JSON.stringify(line)})`);
+    await p.click(note(target.id) + ' .backLine');
+    const backs = await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .backLinks .linkCard`)].map((c) => ({ id: c.dataset.id, from: c.classList.contains('from'), quote: c.querySelector(':scope > .quote')?.textContent || '', text: c.querySelector(':scope > .text')?.textContent.trim().slice(0, 12), meta: c.querySelector(':scope > .lcMeta')?.textContent, go: !!c.querySelector(':scope > .lcGo') })), target.id);
+    check(t, backs.length === 2 && backs[0].id === citing.id && backs[1].id === old.id && backs.every((b) => b.from && b.go && /top/.test(b.meta)) && backs[0].quote === 'Some text to read' && backs[0].text === 'compare wher', `opened, each note that links to it is shown in the same card: words, note, document, and a way to it (${JSON.stringify(backs)})`);
+    // Over the highlight, the flyout says so in one line; pressed, the notes are at that line.
+    await p.click(`#panes .pane.active mark[data-note="${target.id}"]`);
+    const fl = await until(p, () => document.querySelector('#flyout:not([hidden]) .mg-fl-links')?.textContent).then((h) => h.jsonValue()).catch(() => '');
+    check(t, fl === '↩ 2 links', `over the highlight the flyout says "↩ 2 links" (${fl})`);
+    // Back: the place and the note come back, and the way back is used up.
+    await p.keyboard.press('Escape');
+    await p.click('#panes .pane.active .wayBar .wayBack');
+    await until(p, (d) => new URLSearchParams(location.search).get('doc') === d, from);
+    const home = await p.evaluate((id) => ({ bar: !!document.querySelector('.wayBar, #notes > .wayBack'), flashed: document.querySelector(`#notes .note[data-id="${id}"]`)?.classList.contains('flash'), on: document.querySelector(`#notes .note[data-id="${id}"]`)?.classList.contains('on') }), citing.id);
+    check(t, !home.bar && home.flashed && home.on, `back returns to the document and the note the link was in, and the way back is gone (${JSON.stringify(home)})`);
+    // Ctrl-click opens it beside, with nothing to go back from.
+    await p.click(note(citing.id) + ' a.lnk', { modifiers: ['Control'] });
+    await until(p, () => document.querySelectorAll('.pane').length === 2);
+    check(t, await p.evaluate(() => !document.querySelector('.wayBar')), 'Ctrl and a press opens it beside, with nothing to go back from');
+
+    // "link" on a note already written: the picker, and the link at the end of that note, as an edit.
+    const q = await page(t);
+    await open(q, from);
+    await until(q, (sel) => document.querySelector(sel + ' .meta'), note(citing.id));
+    await q.evaluate((sel) => [...document.querySelectorAll(sel + ' > .meta button')].find((b) => b.textContent === 'link').click(), note(citing.id));
+    await until(q, () => document.querySelector('.mg-picker:not([hidden]) .mg-pk-row'));
+    const rows = await q.evaluate(() => ({ groups: [...document.querySelectorAll('.mg-picker .mg-pk-group')].map((g) => g.textContent), targets: [...document.querySelectorAll('.mg-picker .mg-pk-row')].map((r) => r.dataset.target), focus: document.activeElement?.className, colour: getComputedStyle(document.querySelector('.mg-picker')).backgroundColor === getComputedStyle(document.getElementById('input')).backgroundColor }));
+    check(t, rows.groups[0] === 'This document' && rows.groups.length >= 2 && rows.targets.includes('ann:' + target.id) && !rows.targets.includes('ann:' + citing.id) && rows.focus === 'mg-pk-find', `"link" on a note opens the picker: this document's annotations first, then the others, never the note itself (${JSON.stringify(rows)})`);
+    check(t, rows.colour, 'the picker is in the reader\'s colours');
+    await q.keyboard.type('trip target');   // the document's name and the note's words
+    await until(q, () => document.querySelectorAll('.mg-picker .mg-pk-row').length === 1);
+    await q.keyboard.press('Enter');
+    const edited = await until(q, (id) => { const a = [...document.querySelectorAll(`#notes .note[data-id="${id}"] > .text a.lnk`)]; return a.length === 2 && a[1].textContent; }, citing.id).then((h) => h.jsonValue()).catch(() => '');
+    await q.waitForTimeout(300);
+    const disk = notesOnDisk().find((n) => n.id === citing.id)?.text || '';
+    check(t, edited === 'the target note' && disk.endsWith(` with this [the target note](ann:${target.id})`), `the link is added at the end of that note, by the annotation's id (${JSON.stringify(disk)})`);
+
+    // "//" in the note box: the picker over it; a row chosen is written where the "//" was, and writing goes on.
+    await q.click('#panes .pane.active mark[data-note]');
+    await q.keyboard.press('Escape');
+    await q.click('#input');
+    await q.keyboard.type('see  too');
+    for (let i = 0; i < 4; i++) await q.keyboard.press('ArrowLeft');
+    await q.keyboard.type('//');   // in the middle of what is written
+    await until(q, () => document.querySelector('.mg-picker:not([hidden]) .mg-pk-find') === document.activeElement);
+    const over = await q.evaluate(() => { const b = document.querySelector('.mg-picker').getBoundingClientRect(), c = document.getElementById('composer').getBoundingClientRect(); return b.bottom <= c.top + 1 && b.top >= 0; });
+    check(t, over, '"//" in the note box opens the picker over it');
+    await q.keyboard.type('trip where');
+    await until(q, () => document.querySelectorAll('.mg-picker .mg-pk-row').length === 1);
+    await q.click('.mg-picker .mg-pk-row');
+    const typed = await q.evaluate(() => ({ v: document.getElementById('input').value, at: document.getElementById('input').selectionStart, focus: document.activeElement?.id, shown: !document.querySelector('.mg-picker').hidden }));
+    check(t, typed.v === `see [the target note](ann:${target.id}) too` && typed.focus === 'input' && typed.at === typed.v.length - 4 && !typed.shown, `the row pressed is written where the "//" was, and the cursor is after it (${JSON.stringify(typed)})`);
+    // The note box's link button does the same at the cursor; a document, and a web address, from the other tabs.
+    await q.fill('#input', 'read ');
+    await q.click('#linkBtn');
+    await q.click('.mg-picker .mg-pk-tab[data-kind="document"]');
+    await q.keyboard.type('Trip notes');
+    await until(q, () => document.querySelector('.mg-picker .mg-pk-row')?.dataset.target === 'trips/notes.md');
+    await q.keyboard.press('Enter');
+    await q.click('#linkBtn');
+    await q.click('.mg-picker .mg-pk-tab[data-kind="web"]');
+    await q.fill('.mg-picker .mg-pk-address', 'example.org/a');
+    await q.keyboard.press('Enter');
+    const both = await q.inputValue('#input');
+    check(t, both === 'read [Trip notes](trips/notes.md) https://example.org/a ', `the link button: a document, and a web address, from the picker's other tabs (${JSON.stringify(both)})`);
+    await q.fill('#input', 'x //');
+    await until(q, () => !document.querySelector('.mg-picker').hidden);
+    await q.keyboard.press('Escape');
+    const esc = await q.evaluate(() => ({ hidden: document.querySelector('.mg-picker').hidden, focus: document.activeElement?.id, v: document.getElementById('input').value }));
+    check(t, esc.hidden && esc.focus === 'input' && esc.v === 'x //', `Escape closes the picker and leaves what was written, the cursor back in the note box (${JSON.stringify(esc)})`);
+
+    // Going to look (a computer): the note being written and what it is on are held; the document chosen opens
+    // beside; "Link here" in the flyout over a highlight there brings the link back into the note.
+    const g = await page(t), mine = 'c-lessons-project/README.md';
+    await open(g, mine);
+    const words = await selectWords(g), tab = await g.evaluate(() => document.querySelector('#panes .pane .tab.active')?.textContent);
+    await g.click('#input');
+    await g.keyboard.type('as in //');
+    await until(g, () => document.querySelector('.mg-picker:not([hidden]) .mg-pk-look'));
+    await g.click('.mg-picker .mg-pk-look');
+    await until(g, () => document.body.classList.contains('looking'));
+    const held = await g.evaluate(() => ({ bar: document.getElementById('lookBar').textContent, shown: !document.getElementById('lookBar').hidden, find: document.activeElement?.id, context: document.getElementById('context').textContent, v: document.getElementById('input').value }));
+    check(t, held.shown && /Picking a link for your note/.test(held.bar) && /Cancel/.test(held.bar) && held.find === 'find', `"Find it in a document…": a bar says a link is being picked, with Cancel, and the search for the document is ready (${JSON.stringify(held)})`);
+    check(t, held.v === 'as in //' && held.context.includes(words), `the note being written stays, on the words it was on, now a highlight (${JSON.stringify(held.context)})`);
+    await g.keyboard.type('Trip notes');
+    await until(g, () => document.querySelector('#found .hit[data-path="trips/notes.md"]'));
+    await g.click('#found .hit[data-path="trips/notes.md"]');
+    await until(g, (id) => document.querySelectorAll('.pane').length === 2 && document.querySelector(`#panes .pane.active mark[data-note="${id}"], #rightDoc .pane.active mark[data-note="${id}"]`), target.id);
+    const beside = await g.evaluate(() => ({ left: document.querySelector('#panes .pane .tab.active')?.textContent || '', here: [...document.querySelectorAll('#notes .note .linkHere')].length }));
+    check(t, beside.left === tab && beside.here >= 1, `the document chosen opens beside; the note's own stays; each note there offers "link here" (${JSON.stringify(beside)})`);
+    await g.click(`.pane.active mark[data-note="${target.id}"]`);
+    const one = await until(g, () => { const f = document.querySelector('#flyout:not([hidden])'); return f && [...f.querySelectorAll('button')].map((b) => b.textContent).join('|'); }).then((h) => h.jsonValue()).catch(() => '');
+    check(t, one === 'Link here', `over a highlight there the flyout is one button, "Link here" (${one})`);
+    await g.click('#flyout .mg-fl-here');
+    await until(g, () => !document.body.classList.contains('looking'));
+    const backHome = await g.evaluate(() => ({ v: document.getElementById('input').value, context: document.getElementById('context').textContent, bar: document.getElementById('lookBar').hidden, active: document.querySelector('.pane.active .tab.active')?.textContent || '', focus: document.activeElement?.id, here: document.querySelectorAll('#notes .note .linkHere').length }));
+    check(t, backHome.v === `as in [the target note](ann:${target.id}) ` && backHome.context.includes(words) && backHome.bar && backHome.active === tab && backHome.focus === 'input' && backHome.here === 0, `back in the note, with the link in it, on the same words, in its own document (${JSON.stringify(backHome)})`);
+    await g.press('#input', 'Control+Enter');
+    await until(g, () => !document.getElementById('input').value);
+    await g.waitForTimeout(300);
+    const saved = notesOnDisk().find((n) => n.text === `as in [the target note](ann:${target.id})`);
+    check(t, saved?.doc === mine && saved.quote === words, `saved, it is a note on those words that links to the other document's annotation (${JSON.stringify(saved && { doc: saved.doc, quote: saved.quote })})`);
+    // Cancel leaves the note as it was.
+    await g.click(`#panes .pane mark[data-note="${saved?.id}"]`);
+    await g.keyboard.press('Escape');
+    await g.click('#input');
+    await g.keyboard.type('kept //');
+    await g.click('.mg-picker .mg-pk-look');
+    await until(g, () => document.body.classList.contains('looking'));
+    await g.click('#lookBar button');
+    const cancelled = await g.evaluate(() => ({ v: document.getElementById('input').value, looking: document.body.classList.contains('looking'), bar: document.getElementById('lookBar').hidden }));
+    check(t, cancelled.v === 'kept //' && !cancelled.looking && cancelled.bar, `Cancel leaves the note as it was (${JSON.stringify(cancelled)})`);
+
+    // A phone: one document at a time. The card and "linked from" in the notes drawer; following puts the drawer away
+    // and leaves the way back; going to look opens the other document under the bar, and "link here" on a note there
+    // comes back to the note, the place and the link.
+    const m = await page(t, PHONE);
+    await open(m, from);
+    await m.tap('#mNotes');
+    await until(m, (sel) => document.querySelector(sel + ' a.lnk'), note(citing.id));
+    await m.tap(note(citing.id) + ' > .text a.lnk');
+    const tall = await m.evaluate((sel) => { const c = document.querySelector(sel + ' .linkCard'), go = c?.querySelector('.lcGo'), r = c?.getBoundingClientRect(); return c && { inside: r.left >= 0 && r.right <= innerWidth, go: go.getBoundingClientRect().height, wide: document.documentElement.scrollWidth <= innerWidth }; }, note(citing.id));
+    check(t, tall?.inside && tall.go >= 36 && tall.wide, `on a phone the card opens in the notes, inside the screen, its "go to it" large enough to press (${JSON.stringify(tall)})`);
+    await m.tap(note(citing.id) + ' .linkCard .lcGo');
+    await until(m, (d) => new URLSearchParams(location.search).get('doc') === d, to);
+    const mThere = await m.evaluate(() => ({ drawer: document.body.classList.contains('m-right'), bar: document.querySelector('#panes .pane.active .wayBar .wayBack')?.textContent || '', h: document.querySelector('#panes .pane.active .wayBar .wayBack')?.getBoundingClientRect().height }));
+    check(t, !mThere.drawer && /back to top/.test(mThere.bar) && mThere.h >= 36, `followed on a phone: the drawer is put away, the document is in front, and the way back is over it (${JSON.stringify(mThere)})`);
+    await m.tap('#panes .pane.active .wayBar .wayBack');
+    await until(m, (d) => new URLSearchParams(location.search).get('doc') === d, from);
+    await m.tap('#panes .pane.active mark[data-note]');
+    await m.tap('#input');
+    await m.keyboard.type('phone //');
+    await until(m, () => document.querySelector('.mg-picker:not([hidden]) .mg-pk-look'));
+    const mPick = await m.evaluate(() => { const b = document.querySelector('.mg-picker').getBoundingClientRect(); return { inside: b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight, row: document.querySelector('.mg-picker .mg-pk-row')?.getBoundingClientRect().height }; });
+    check(t, mPick.inside && mPick.row >= 40, `the picker on a phone is inside the screen, its rows large enough to press (${JSON.stringify(mPick)})`);
+    await m.tap('.mg-picker .mg-pk-look');
+    await until(m, () => document.body.classList.contains('looking'));
+    await m.keyboard.type('Trip notes');
+    await until(m, () => document.querySelector('#found .hit[data-path="trips/notes.md"]'));
+    await m.tap('#found .hit[data-path="trips/notes.md"]');
+    await until(m, (d) => new URLSearchParams(location.search).get('doc') === d, to);
+    const under = await m.evaluate(() => { const bar = document.getElementById('lookBar').getBoundingClientRect(), app = document.getElementById('app').getBoundingClientRect(); return { bar: !document.getElementById('lookBar').hidden && bar.top === 0, under: app.top >= bar.bottom - 1 }; });
+    check(t, under.bar && under.under, `on a phone the other document opens under the bar (${JSON.stringify(under)})`);
+    await m.tap('#mNotes');
+    await until(m, (sel) => document.querySelector(sel + ' .linkHere'), note(target.id));
+    await m.tap(note(target.id) + ' .linkHere');
+    await until(m, (d) => !document.body.classList.contains('looking') && new URLSearchParams(location.search).get('doc') === d, from);
+    const mBack = await m.evaluate(() => ({ v: document.getElementById('input').value, context: document.getElementById('context').textContent, drawer: document.body.classList.contains('m-right') }));
+    check(t, mBack.v === `phone [the target note](ann:${target.id}) ` && /Annotating/.test(mBack.context) && !mBack.drawer, `"link here" on a note there comes back to the note being written, still on its highlight, with the link (${JSON.stringify(mBack)})`);
+  }],
+
   ['both ways around', async (t) => {
     // What the search to get around moved or took away, checked in both ways of getting around.
     const shown = (p, sel) => p.evaluate((s) => { const e = document.querySelector(s); if (!e || e.closest('[hidden]')) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && r.right > 0 && r.left < innerWidth; }, sel);
@@ -1635,15 +1831,17 @@ const checks = [
     await l.click('.md h1');
     await l.keyboard.press('/');
     check(t, await l.evaluate(() => document.activeElement?.id === 'find'), 'with the file list, "/" puts the cursor in its find box');
-    // The file list, a phone: "//" in the note box, then "document": the find box, in the drawer, which comes out.
+    // The file list, a phone: "//" in the note box, then "Documents" in the picker that opens over it.
     const m = await page(t, PHONE);
     await open(m, 'trips/notes.md');
     await m.tap('#input');
     await m.keyboard.type('see //');
-    await until(m, () => !document.getElementById('refMenu').hidden);
-    await m.evaluate(() => [...document.querySelectorAll('#refMenu button')].find((b) => /document/i.test(b.textContent)).click());
+    await until(m, () => document.querySelector('.mg-picker:not([hidden]) .mg-pk-tab[data-kind="document"]'));
+    await m.tap('.mg-picker .mg-pk-tab[data-kind="document"]');
     await m.keyboard.type('Trip notes');
-    check(t, await m.evaluate(() => document.body.classList.contains('m-side') && document.activeElement?.id === 'find') && !!(await until(m, () => document.querySelector('#found .hit .refBtn')).catch(() => null)), 'with the file list on a phone, "//" for a document brings out the drawer, its find box ready and what is found linkable');
+    await until(m, () => document.querySelector('.mg-picker .mg-pk-row[data-target="trips/notes.md"]'));   // after this document's headings
+    await m.tap('.mg-picker .mg-pk-row[data-target="trips/notes.md"]');
+    check(t, (await m.inputValue('#input')) === 'see [Trip notes](trips/notes.md) ', 'with the file list on a phone, "//" opens the link picker, and a document found in it is written into the note (the picker, since 10 November 2026)');
     // The search, a computer: making a tag, the bar to name it stays while things on the page are picked.
     const s = await searching();
     await open(s, 'trips/pictures/');

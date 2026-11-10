@@ -4,6 +4,7 @@ import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
+import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -24,6 +25,11 @@ const { Flyout, threadOn, endRect } = await import(MG + 'flyout.js');
 const { markdownKeys } = await import(MG + 'markdown.js');
 const { mapOf, blocksOf, place, anchorAt, squeeze, markdownBlocks, htmlBlocks, textBlocks } = await import(MG + 'anchor.js');   // for notes carried between versions (carry.js)
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: MG + 'flyout.css' }));
+// Links between annotations (0.8.0): which notes link to which, by id (the grammar's `backlinks`), and the picker laid
+// over the note box where a link is chosen, with its style sheet ("links between annotations", below).
+const { backlinks: backlinksOf } = await import(MG + 'notes.js');
+const { Picker } = await import(MG + 'picker.js');
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: MG + 'picker.css' }));
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -5363,6 +5369,9 @@ document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLe
 
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false } = {}) {
   if (!docOf(path)) return;
+  // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
+  // beside it, so the note's document stays where it is.
+  if (looking && !looking.ending && !phone.matches && !back && !starting && pane === looking.pane && path !== looking.doc) side = true;
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
   // Asked for the other side while it is open on this one (the tab bar's "open on right" / "to other side", or the
@@ -9989,6 +9998,7 @@ function chrome({ notes: withNotes = true } = {}) {
   renderOutline();
   renderContext();
   if (withNotes || moved) renderNotes(false);
+  paintWay();   // the way back along links followed, over the page now in front
   setTabTitle();
   const here = docOf(activeDoc());
   $('mTitle').textContent = here ? (here.front ? config.title : here.title) : config.title;
@@ -10104,7 +10114,7 @@ const composerEl = $('composer'), HELP = input.placeholder;
 let pressingComposer = false, idleTimer = 0;
 function paintIdle() {
   clearTimeout(idleTimer);
-  const busy = !!input.value.trim() || !!replyTo || !!editingNote || !!hlNote() || !!pendingQuote || pick.on || document.activeElement === input;
+  const busy = !!input.value.trim() || !!replyTo || !!editingNote || !!hlNote() || !!pendingQuote || pick.on || !!linkAsk || document.activeElement === input;
   if (!busy && pressingComposer) return;   // tried again when the press is over
   composerEl.classList.toggle('idle', !busy);
   input.placeholder = !busy ? 'Write a note…' : touch.matches ? (pendingQuote || hlNote() ? 'Write a note on these words…' : 'Write a note…') : HELP;   // a touch screen has no keys to name (REVIEW.md 66)
@@ -10280,21 +10290,10 @@ markdownKeys(input);
 // "//" first opens a small flyout over the note box: link to an annotation or highlight (the notes open, and
 // only they carry link buttons), or to a document or media (the sidebar opens, the search is focused, and
 // everything else carries them). `kind` is '' until one is chosen.
+// Since 10 November 2026 "//" opens the link picker instead (askLink, "making a link"): `ref` is never on, and what is
+// left of it here is what picking for a tag shares with it (paintRefs, REF_TARGETS).
 const ref = { on: false, at: 0, len: 0, n: 0, kind: '' };
 const REF_NOTE_TARGETS = '#found .hit[data-id], #notes .note[data-id], .latest .tick[data-id]';
-const refMenu = el('div');
-refMenu.id = 'refMenu';
-refMenu.hidden = true;
-refMenu.setAttribute('role', 'menu');
-for (const [kind, text] of [['note', 'annotation / highlight'], ['doc', 'document / media']]) {
-  const b = el('button', '', 'Link to ' + text);
-  b.type = 'button';
-  b.setAttribute('role', 'menuitem');
-  b.onmousedown = (e) => e.preventDefault();   // the note box keeps the cursor until a choice is made
-  b.onclick = () => chooseRef(kind);
-  refMenu.append(b);
-}
-$('composer').append(refMenu);
 const REF_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .tagList .item[data-target], #found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
 const REF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
 const refWatch = new MutationObserver(() => paintRefs());   // lists are redrawn while the buttons are showing
@@ -10337,7 +10336,7 @@ function paintRefs() {
       b.title = 'Add a reference to this in the note';
       b.setAttribute('aria-label', b.title);
       b.onmousedown = (e) => e.preventDefault();   // the note box keeps the cursor
-      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const t = refTo(node); if (t) addRef(t); };
+      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); };
       host.append(b);
     }
     if (pick.on && !node.querySelector('.pickBtn')) {
@@ -10353,31 +10352,9 @@ function paintRefs() {
   }
 }
 const watchItems = () => { if (ref.on || pick.on) refWatch.observe(document.body, { childList: true, subtree: true }); else refWatch.disconnect(); };
-function startRefs(at) {
-  Object.assign(ref, { on: true, at, len: 2, n: 0, kind: '' });
-  refMenu.hidden = false;
-  watchItems();
-}
-// Annotation / highlight: the notes panel opens. Document / media: the sidebar opens and its search is focused.
-// Whatever is then pressed with a link button is written into the note.
-function chooseRef(kind) {
-  if (!ref.on) return;
-  ref.kind = kind;
-  refMenu.hidden = true;
-  document.body.classList.add('reffing');
-  if (kind === 'note') { if (!state.notesOpen) setNotesOpen(true); }
-  else if (seekOn()) openSeek();
-  else { if (!state.sideOpen) setSideOpen(true); if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); $('find').focus(); }   // on a phone the box is in a drawer
-  paintRefs();
-}
+// The note box let go of (saved, emptied, Escape): a picker left open for it goes too.
 function endRefs() {
-  if (!ref.on) return;
-  ref.on = false;
-  ref.kind = '';
-  refMenu.hidden = true;
-  watchItems();
-  document.body.classList.remove('reffing');
-  for (const b of document.querySelectorAll('.refBtn')) b.remove();
+  if (picker.shown && linkAsk && !linkAsk.into) { linkAsk = null; picker.close(); }
 }
 
 // ---- focus groups -------------------------------------------------------------
@@ -11122,6 +11099,16 @@ tagBtn.title = 'Put under a tag: type its name';
 tagBtn.setAttribute('aria-label', tagBtn.title);
 favBtn.after(tagBtn);
 tagBtn.onclick = () => { if (!tagAsk.hidden) return closeTagAsk(); askTag(favItem(), tagBtn.getBoundingClientRect()); };
+// The link button: a link to another highlight or note (or a document, or a web page) where the cursor is, chosen in
+// the picker; the same as typing "//" (askLink).
+const linkBtn = el('button');
+linkBtn.id = 'linkBtn';
+linkBtn.type = 'button';
+linkBtn.innerHTML = REF_ICON;
+linkBtn.title = 'Link to another highlight or note, a document or a web page (or type //)';
+linkBtn.setAttribute('aria-label', linkBtn.title);
+tagBtn.after(linkBtn);
+linkBtn.onclick = () => { if (picker.shown) return picker.close(); askLink({ at: input.selectionStart ?? input.value.length, len: 0 }); };
 // What "#fav" is pressed for: the highlight or note being worked on, or else the document that is open.
 function favItem() {
   const n = hlNote(), path = activeDoc(), d = docOf(path);
@@ -11708,17 +11695,11 @@ function drawGroups(section, redraw = renderTree, subset = null) {
   }
 }
 
-// The first reference takes the place of the "//"; later ones follow it.
-function addRef(token) {
-  const v = input.value, put = (ref.n ? ' ' : '') + token;
-  input.value = v.slice(0, ref.at) + put + v.slice(ref.at + ref.len);
-  Object.assign(ref, { at: ref.at + put.length, len: 0, n: ref.n + 1 });
-  input.focus();
-  input.setSelectionRange(ref.at, ref.at);
-}
+// "//" typed in the note box (not the "//" of a web address) asks for a link: the picker opens over the box, and what
+// is chosen takes the place of the "//" (askLink). Typing on closes nothing: the picker has the cursor until it is done.
 input.addEventListener('input', () => {
   const before = input.value.slice(0, input.selectionStart);
-  if (/(^|[^:\/])\/\/$/.test(before)) startRefs(before.length - 2); else endRefs();
+  if (/(^|[^:\/])\/\/$/.test(before)) askLink({ at: before.length - 2, len: 2 });
 });
 // A note's text is markdown, drawn as a document's is (marked, then cleaned: safeHtml's CLEAN), with the rules a note
 // keeps of its own:
@@ -11770,7 +11751,7 @@ const noteHtml = new Map(), NOTE_HTML_MAX = 600;
 function noteTextHtml(text) {
   let html = noteHtml.get(text);
   if (html == null) {
-    html = DOMPurify.sanitize(noteMarked().parse(noteLists(text)), CLEAN);
+    html = DOMPurify.sanitize(noteMarked().parse(noteLists(forMarkdown(text))), CLEAN);
     if (noteHtml.size >= NOTE_HTML_MAX) noteHtml.delete(noteHtml.keys().next().value);
   } else noteHtml.delete(text);
   noteHtml.set(text, html);
@@ -11789,18 +11770,360 @@ function noteText(text, opts = {}) {
     h.replaceWith(d);
   }
   box.append(made.content);
+  const chips = [];
   for (const a of box.querySelectorAll('a[href]')) {
-    const target = a.getAttribute('href');
+    const target = a.getAttribute('href'), ann = annId(target);
     a.className = 'ref';
-    if (/^[a-z][a-z\d+.-]*:/i.test(target)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); }
+    if (ann) chips.push(linkChip(a, ann, box, opts));   // a link to an annotation: opened in place, or followed
+    else if (/^[a-z][a-z\d+.-]*:/i.test(target)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); }
     else {
       a.href = '#';
       a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openRef(target, e.metaKey || e.ctrlKey || e.altKey); };
     }
   }
+  for (const paint of chips) paint?.();   // those left open, open again
   colourCode(box);
   return box;
 }
+
+// ---- links between annotations ------------------------------------------------------------------------------------
+// The plan of 22 October 2026 (TODO.md, "Links between annotations, across documents"), built 10 November 2026. A note
+// can point at any annotation, in this document or another, and the one pointed at knows it.
+// * A link names the annotation by its id: [words](ann:<id>), so moving or renaming its document breaks nothing; those
+//   written before as [words](path#note:<id>) are left as they are and read by their id the same way (js/links.js,
+//   annId; the grammar is the engine's). A link to a note that was removed says so.
+// * One display for both directions (linkCard): what a link in a note points at ("citations"), opened in place under
+//   the note, and the notes that link to a note ("↩ linked from 2 notes", backLine), are drawn by the same function,
+//   so they read alike: the highlighted words in their colour, the note in full, its document and heading, how many
+//   replies, and "Go to it in … →". To read, not to edit. A card's own links open in turn inside it.
+// * In the notes panel a link is its words, cut short, with ▸; pressed, it opens there, and the document and the rest
+//   of the panel stay as they are. Several can be open; they close when the panel is drawn for another document.
+//   Anywhere else a note's text is drawn (the front page's latest, an exported page), a link is followed when pressed.
+// * Following a link (followLink) opens the other document in the same pane at the highlight, the note linked to
+//   marked in the panel, and leaves "← back to <document>" over the page and over the panel: a list (back several
+//   steps), for this visit only. Ctrl/⌘-click opens it beside instead, with nothing to go back from; on a phone, which
+//   shows one document, a long press does as a press does.
+// * Which notes link to which is the engine's `backlinks` over every note's text, worked out once per drawing of the
+//   panel (backIndex). A note in a locked folder is neither shown in a card nor counted.
+// Everything here reads the notes this device holds, so it works the same with the hub out of reach.
+const way = new WayBack();
+const openLinks = new Set(), openBack = new Set();   // the links, and the "linked from" lines, opened in the panel
+let linksDoc = null;    // the document the panel was last drawn for: another one closes them
+let linkedTo = null;    // the note a link was last followed to: marked in the panel
+let backIdx = null;     // which notes link to which (the engine's backlinks), until the notes are drawn again
+const backIndex = () => (backIdx ||= backlinksOf(notes));
+const linkedFrom = (id) => (backIndex().get(id) || []).map((x) => notes.find((n) => n.id === x)).filter((n) => n && !gateOf(n.doc));
+const docName = (path) => { const d = docOf(path); return !d ? path.split('/').pop() : d.front ? config.title : isMedia(path) ? showName(path) : titleOf(d); };
+function repliesTo(id) {
+  const byId = new Map(notes.map((n) => [n.id, n]));
+  let count = 0;
+  for (const n of notes) for (let r = n, i = 0; r?.replyTo && i < 50; r = byId.get(r.replyTo), i++) if (r.replyTo === id) { count++; break; }
+  return count;
+}
+// The one display of an annotation where it is not at home: under a note that links to it, or under a note it links
+// to. `at`: its place among what is open (a key: the note it is under, then each link opened on the way to it);
+// `chain`: the notes on that way, the first the note of this panel it all hangs from, which is where back returns to.
+function linkCard(id, { at = '', chain = [], back = false } = {}) {
+  const n = notes.find((x) => x.id === id), card = el('div', 'linkCard' + (back ? ' from' : ''));
+  card.dataset.id = id;
+  card.dataset.key = at;
+  const gate = n && gateOf(n.doc);
+  if (!n || gate) {
+    card.classList.add('gone');
+    card.append(el('p', 'lcGone', !n ? 'The note linked to was removed.' : `The note linked to is in a locked folder (${gate}).`));
+    return card;
+  }
+  if (n.quote || timed(n)) {
+    const q = el('div', 'quote', n.quote || '▶ ' + atLabel(n.media));
+    if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
+    card.append(q);
+  }
+  if (n.text) card.append(noteText(n.text, { at, chain: [...chain, id] }));
+  const meta = el('div', 'lcMeta'), replies = repliesTo(id);
+  meta.append(docName(n.doc));
+  if (n.headingText) meta.append(' · ', n.headingText);
+  if (n.replyTo) meta.append(' · a reply');
+  if (replies) meta.append(` · ${replies} ${replies === 1 ? 'reply' : 'replies'}`);
+  card.append(meta);
+  if (!docOf(n.doc)) { card.append(el('p', 'lcGone', 'Its document is not on this hub now.')); return card; }
+  const go = el('button', 'lcGo');
+  go.type = 'button';
+  go.append('Go to it in ', el('i', '', docName(n.doc)), ' →');
+  go.title = 'Open the document at this highlight. A way back is kept. Ctrl or ⌘ and a press opens it beside instead';
+  go.onclick = (e) => { e.stopPropagation(); followLink(id, { side: e.metaKey || e.ctrlKey || e.altKey, from: chain[0] || '' }); };
+  card.append(go);
+  return card;
+}
+// A link to an annotation, in a note's text: its words and ▸. In the panel (`opts.at`: the note it is in) a press opens
+// what it points at under the note, and again closes it; elsewhere, or where it points back at a note already open on
+// the way to it, a press follows it. Gives what draws it open if it was left so (run once the text is whole).
+function linkChip(a, id, box, opts) {
+  const words = el('span', 'lnkWords'), chain = opts.chain || [];
+  words.append(...a.childNodes);
+  a.replaceChildren(words);
+  a.classList.add('lnk');
+  a.classList.toggle('gone', !notes.some((n) => n.id === id));
+  a.href = '#';
+  a.dataset.ann = id;
+  const follow = (side) => followLink(id, { side, from: chain[0] || '' });
+  const beside = (e) => e.metaKey || e.ctrlKey || e.altKey;
+  if (!opts.at || chain.includes(id) || chain.length > 5) {
+    a.title = 'Go to the note this links to';
+    a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); follow(beside(e)); };
+    return null;
+  }
+  const key = opts.at + '>' + id;
+  a.append(el('span', 'lnkArrow'));
+  a.setAttribute('role', 'button');
+  a.title = 'Read what this links to, here. Ctrl or ⌘ and a press opens it beside';
+  const paint = () => {
+    const open = openLinks.has(key);
+    a.setAttribute('aria-expanded', String(open));
+    let holder = box.querySelector(':scope > .linksOpen');
+    const had = holder && [...holder.children].find((c) => c.dataset.key === key);
+    if (open && !had) {
+      if (!holder) { holder = el('div', 'linksOpen'); box.append(holder); }
+      holder.append(linkCard(id, { at: key, chain }));
+    }
+    if (!open && had) { had.remove(); if (!holder.children.length) holder.remove(); }
+  };
+  a.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (beside(e)) return follow(true);
+    if (openLinks.has(key)) { for (const k of [...openLinks]) if (k === key || k.startsWith(key + '>')) openLinks.delete(k); }
+    else openLinks.add(key);
+    paint();
+  };
+  a.oncontextmenu = (e) => { if (!touch.matches) return; e.preventDefault(); follow(true); };   // a long press on a phone
+  return paint;
+}
+// Under a note that others link to: "↩ linked from 2 notes", closed; opened, each of them as a card, to go to.
+function backLine(n) {
+  const from = linkedFrom(n.id);
+  if (!from.length) return null;
+  const box = el('div', 'backLinks'), b = el('button', 'backLine', `↩ linked from ${from.length} ${from.length === 1 ? 'note' : 'notes'}`), list = el('div', 'linksOpen');
+  b.type = 'button';
+  b.title = 'The notes that link to this one';
+  const paint = () => {
+    const open = openBack.has(n.id);
+    b.setAttribute('aria-expanded', String(open));
+    list.hidden = !open;
+    list.replaceChildren(...(open ? from.map((f) => linkCard(f.id, { at: 'back:' + n.id + '>' + f.id, chain: [n.id], back: true })) : []));
+  };
+  b.onclick = (e) => { e.stopPropagation(); if (openBack.has(n.id)) openBack.delete(n.id); else openBack.add(n.id); paint(); };
+  box.append(b, list);
+  paint();
+  return box;
+}
+// How many notes link to a highlight: to it, or to anything written on it (the flyout's "↩ 2 links").
+const passageNotes = (hl) => [hl, ...threadOn(notes, hl, byTime).filter((n) => n.id !== hl.id)];
+const linksTo = (hl) => new Set(passageNotes(hl).flatMap((n) => linkedFrom(n.id).map((f) => f.id))).size;
+// The flyout's line pressed: the notes come out, with the "linked from" lines of that passage open.
+function showBacklinks(id) {
+  const hl = notes.find((n) => n.id === id);
+  if (!hl) return;
+  const linked = passageNotes(hl).filter((n) => linkedFrom(n.id).length);
+  for (const n of linked) openBack.add(n.id);
+  if (phone.matches) { if (!document.body.classList.contains('m-right')) drawer('right'); } else if (!state.notesOpen) setNotesOpen(true);
+  renderNotes(false);
+  notesEl.querySelector(`.note[data-id="${CSS.escape((linked[0] || hl).id)}"] .backLinks`)?.scrollIntoView({ block: 'nearest' });
+}
+// Follow a link to the annotation `id`: its document in this pane, at the highlight, the note marked in the panel;
+// where the reader was (and the note the link was in, `from`) is left on the way back. `side`: beside instead (a
+// computer), with nothing to go back from.
+async function followLink(id, { side = false, from = '' } = {}) {
+  const n = notes.find((x) => x.id === id);
+  if (!n || gateOf(n.doc) || !docOf(n.doc)) return;   // its card, or its link, says why
+  const beside = side && !phone.matches;
+  hideFlyout();
+  if (!beside) way.leave({ ...paneSpot(state.active), pane: state.active, note: from });
+  await openDoc(n.doc, { side: beside });
+  linkedTo = id;
+  if (!phone.matches && !state.notesOpen) setNotesOpen(true);
+  showNote(id);
+  renderNotes(false);
+  notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  paintWay();
+}
+// "← back to <document>": the place the last link was followed from, and the note it was in.
+async function backAlongLinks() {
+  const at = way.back();
+  if (!at) return;
+  linkedTo = null;
+  if (docOf(at.path)) {
+    await openDoc(at.path, { pane: at.pane < state.panes.length ? at.pane : state.active });
+    const v = views[state.active];
+    if (at.y != null && v?.scroller && activeDoc() === at.path) v.scroller.scrollTop = at.y;
+  }
+  const n = at.note && notes.find((x) => x.id === at.note);
+  if (n && n.doc === notesDoc() && (n.quote || timed(n))) { activeHl = n.id; renderContext(); markActive(); }
+  renderNotes(false);
+  const row = n && notesEl.querySelector(`.note[data-id="${CSS.escape(n.id)}"]`);
+  if (row) { row.scrollIntoView({ block: 'nearest' }); row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 1200); }
+  paintWay();
+}
+function wayButton() {
+  const at = way.top;
+  if (!at) return null;
+  const b = el('button', 'wayBack');
+  b.type = 'button';
+  b.append('← back to ', el('i', '', docName(at.path)));
+  if (way.size > 1) b.append(el('small', '', ` · ${way.size} steps`));
+  b.title = 'Back to where you followed the link from' + (way.size > 1 ? `: ${way.list.map((x) => docName(x.path)).reverse().join(', then ')}` : '');
+  b.onclick = backAlongLinks;
+  return b;
+}
+// Over the page being read (the panel's own is drawn with the notes: renderNotes).
+function paintWay() {
+  for (const old of document.querySelectorAll('.pane > .body > .wayBar')) old.remove();
+  const b = wayButton(), v = views[state.active];
+  if (!b || !v) return;
+  const bar = el('div', 'wayBar'), x = el('button', 'wayX', '×');
+  x.type = 'button';
+  x.title = 'Forget the way back';
+  x.setAttribute('aria-label', x.title);
+  x.onclick = () => { way.clear(); paintWay(); renderNotes(false); };
+  bar.append(b, x);
+  v.body.prepend(bar);
+}
+
+// ---- making a link: the picker, a note already written, going to look ----------------------------------------------
+// "//" in the note box, or its link button, opens the engine's picker over the box (marginalia-engine/picker, themed
+// through --mg-picker-*): a search over the annotations of every document (this document's first, then those of the
+// documents opened lately; what is typed filters on the words, the note and the document's name), and tabs for
+// documents (with this document's headings, and folders) and a web address. A row pressed writes the link where the
+// cursor was and writing goes on. "link" on a note in the panel opens the same picker, and the link is added at the
+// end of that note, as an edit. `linkAsk` says which: { into: <note id> } or { at, len } in the box.
+// "Find it in a document…" is the trip (`looking`): the note being written, what it is on and the place are held;
+// on a computer the document then chosen opens beside, on a phone in place, under the bar "Picking a link for your
+// note · Cancel". There the flyout over a highlight is one button, "Link here", and every note in the panel has "link
+// here"; one pressed comes back with the link written, Cancel without. Words that were only selected are made a
+// highlight before leaving (as the flyout's "note" does), so the note stays on them whatever is drawn meanwhile.
+let linkAsk = null, looking = null;
+const picker = new Picker({
+  links: ({ kind, query }) => (kind === 'annotation' ? annotationRows(notes, {
+    here: notesDoc() || '', recent: state.recent || [], query, nameOf: docName, colorOf: (t) => (t ? typeOf(t)?.color : '') || '',
+    skip: (n) => !!gateOf(n.doc) || !docOf(n.doc) || n.id === linkAsk?.into || n.id === editingNote,
+  }) : documentRows(query)),
+  on: {
+    pick: (row, kind) => {
+      const ask = linkAsk;
+      linkAsk = null;
+      if (!ask) return;
+      const bare = kind === 'web' && row.label === row.target && /^https?:/i.test(row.target);
+      writeLink(ask, bare ? row.target : `[${linkLabel(row.label, kind === 'web' ? 'link' : 'note')}](${row.target})`);
+    },
+    // Escape or Cancel: writing goes on in the note box. A press elsewhere on the page keeps what was pressed.
+    cancel: (why) => { const ask = linkAsk; linkAsk = null; if (ask && !ask.into && why !== 'outside') input.focus(); else paintIdle(); },
+    look: () => startLooking(),
+  },
+});
+function askLink(ask) {
+  if (looking) return;
+  linkAsk = ask;
+  hideFlyout();
+  if (phone.matches) away();   // the note box in sight, the picker over it
+  paintIdle();
+  picker.open(composerEl);
+}
+// Documents, for the picker: this document's headings, then documents (those opened lately first), then folders.
+function documentRows(query) {
+  const q = query.toLowerCase().split(/\s+/).filter(Boolean), has = (s) => q.every((w) => s.toLowerCase().includes(w));
+  const rows = [], here = activeDoc(), recent = state.recent || [];
+  if (here) for (const a of tocEl.querySelectorAll('a[href^="#"]')) {
+    const slug = a.getAttribute('href').slice(1), text = a.textContent.trim();
+    if (slug && text && has(text) && (q.length || rows.length < 8)) rows.push({ label: linkLabel(text, 'heading'), target: encPath(here) + '#' + slug, doc: docName(here), group: 'Headings of this document' });
+  }
+  const found = docs.filter((d) => !gateOf(d.path) && has(docName(d.path) + ' ' + d.path));
+  const rank = (d) => { const i = recent.indexOf(d.path); return i < 0 ? 1e6 : i; };
+  found.sort((a, b) => rank(a) - rank(b) || docName(a.path).localeCompare(docName(b.path)));
+  for (const d of found.slice(0, 60)) rows.push({ label: linkLabel(docName(d.path), 'document'), target: encPath(d.path), doc: folderOf(d.path) || '', group: recent.includes(d.path) ? 'Opened lately' : 'Documents' });
+  if (q.length) {
+    const folders = new Set();
+    for (const d of docs) for (let f = folderOf(d.path); f; f = folderOf(f)) if (!gateOf(d.path)) folders.add(f);
+    for (const f of [...folders].filter((f) => has(f)).sort().slice(0, 20)) rows.push({ label: linkLabel(f.split('/').pop()) + '/', target: encPath(f) + '/', doc: folderOf(f) || '', group: 'Folders' });
+  }
+  return rows;
+}
+// The link written: at the end of a note already written (an edit, stamped and sent as one), or into the note box where
+// the cursor was (in place of the "//" that asked).
+async function writeLink(ask, token) {
+  if (ask.into) {
+    const n = notes.find((x) => x.id === ask.into);
+    if (!n) return;
+    await noteOp({ kind: 'set', id: n.id, fields: { text: addLink(n.text, token) } });
+    renderNotes();
+    await loadNotes({ quiet: true });
+    notesEl.querySelector(`.note[data-id="${CSS.escape(n.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  const put = putLink(input.value, ask.at ?? input.value.length, ask.len || 0, token);
+  input.value = put.text;
+  input.focus();
+  input.setSelectionRange(put.at, put.at);
+  paintIdle();
+  paintNotePics();
+}
+const lookBar = el('div');
+lookBar.id = 'lookBar';
+lookBar.hidden = true;
+lookBar.setAttribute('role', 'status');
+{
+  const x = el('button', '', 'Cancel');
+  x.type = 'button';
+  x.onclick = () => endLooking(null);
+  lookBar.title = 'Open the document, press the highlight, then “Link here”. The note you were writing is kept as it is.';
+  lookBar.append(el('span', '', 'Picking a link for your note'), ' · ', x);
+  document.body.append(lookBar);
+}
+async function startLooking() {
+  const ask = linkAsk;
+  linkAsk = null;
+  if (!ask) return;
+  if (!ask.into && !editingNote && !replyTo && !hlNote() && (pendingQuote || pendingTime)) await highlightSelection(curType().id);
+  looking = { ask, pane: state.active, doc: activeDoc(), spot: paneSpot(state.active), hl: activeHl, replyTo, editingNote };
+  document.body.classList.add('looking');
+  lookBar.hidden = false;
+  renderNotes(false);
+  // The search for the document: the same one as ever.
+  if (seekOn()) openSeek();
+  else { if (!state.sideOpen) setSideOpen(true); if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); $('find').focus(); }
+}
+// Back from the trip, with the annotation chosen (`id`) or without (Cancel): the document and the place, what the
+// note box was on, and then the link.
+async function endLooking(id) {
+  const L = looking;
+  if (!L || L.ending) return;
+  L.ending = true;
+  hideFlyout();
+  const pane = Math.min(L.pane, state.panes.length - 1);
+  if (state.panes[pane]?.active === L.doc) setActive(pane);   // still there (a computer: the other was opened beside)
+  else if (docOf(L.doc)) {
+    await openDoc(L.doc, { pane });
+    const v = views[state.active];
+    if (L.spot?.y != null && v?.scroller && activeDoc() === L.doc) v.scroller.scrollTop = L.spot.y;
+  }
+  looking = null;
+  document.body.classList.remove('looking');
+  lookBar.hidden = true;
+  const still = (x) => (x && notes.some((n) => n.id === x) ? x : null);
+  editingNote = still(L.editingNote);
+  replyTo = still(L.replyTo);
+  activeHl = still(L.hl);
+  if (phone.matches) away();
+  renderContext();
+  renderNotes(false);
+  markActive();
+  const n = id && notes.find((x) => x.id === id);
+  if (n) await writeLink(L.ask, annLink(n.text || n.quote || n.headingText, id));
+  else if (!L.ask.into) input.focus();
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !looking || picker.shown || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  e.preventDefault();
+  endLooking(null);
+});
 
 // ---- pictures in notes, and the gallery ---------------------------------------------
 // A note can hold pictures and videos: ![words](path), the path a file of the workspace's (a picture pasted or dropped
@@ -12248,6 +12571,10 @@ const fly = new Flyout({ element: $('flyout'), actions: {
   newAnnotation: () => newAnnotation(flyHl),
   edit: (id) => editNote(id),
   remove: async (id) => { await noteOp({ kind: 'del', id }); activeHl = null; renderContext(); loadNotes(); },
+  // Links between annotations: "↩ 2 links" over a highlight others link to (the notes, at that line), and "Link here"
+  // while a link is being picked for a note written elsewhere (startLooking).
+  links: (id) => showBacklinks(id),
+  linkHere: (id) => endLooking(id),
 } });
 // What the flyout is placed against for words selected: on a touch screen the end of the selection, where the finger
 // left the last handle, so that it goes beside the words (the engine's `side`, its default there) and iOS's own Copy and
@@ -12260,6 +12587,8 @@ function showFlyout(rect, below) {
     current: hl ? typeOf(hl.type).id : curType().id,
     highlight: hl ? { id: hl.id, written: !!hl.text } : null,
     annotations: hl ? threadOn(notes, hl, byTime).map((n) => ({ id: n.id, text: n.text, reply: !!n.replyTo })) : [],
+    links: hl ? linksTo(hl) : 0,
+    linkHere: !!looking,
   }, { below });
 }
 function hideFlyout() { fly.hide(); }
@@ -12710,6 +13039,12 @@ function renderNotes(rehighlight = true) {
   $('mNotes').textContent = 'Notes' + (mine.length ? ` (${mine.length})` : '');
   notesEl.innerHTML = '';
   notesEl.append(notesX);   // first, so it is the corner and what else is on the first line stays beside it
+  // Links between annotations: which notes link to which is worked out afresh for this drawing; what was opened (a
+  // link, a "linked from" line) stays open while the panel is this document's; the way back, if there is one, is first.
+  backIdx = null;
+  if (doc !== linksDoc) { linksDoc = doc; openLinks.clear(); openBack.clear(); }
+  const wayB = wayButton();
+  if (wayB) notesEl.append(wayB);
   if (state.panes.length > 1) {
     const flip = el('button', 'flip', state.notesTop ? 'move notes below' : 'move notes above');
     flip.onclick = () => { state.notesTop = !state.notesTop; applyLayout(); renderNotes(false); save(); };
@@ -12775,7 +13110,8 @@ function renderNotes(rehighlight = true) {
       }
       if (n.id === activeHl) div.classList.add('on');
       if (lost.has(n.id)) div.classList.add('lost');
-      if (n.text) div.append(noteText(n.text));
+      if (n.id === linkedTo) div.classList.add('linkedTo');   // a link was followed to this one
+      if (n.text) div.append(noteText(n.text, { at: n.id, chain: [n.id] }));
       const fromMark = carriedMark(n);
       if (fromMark) div.append(fromMark);
 
@@ -12805,8 +13141,19 @@ function renderNotes(rehighlight = true) {
       if (n.id === replyTo) div.classList.add('replying');
       const del = el('button', '', 'delete');
       del.onclick = async () => { if (del.textContent === 'delete') return (del.textContent = 'really delete?'); await noteOp({ kind: 'del', id: n.id }); loadNotes(); };
-      meta.append(edit, answer, del);
+      const link = el('button', '', 'link');
+      link.title = 'Add a link to another highlight or note, in any document, at the end of this one';
+      link.onclick = () => askLink({ into: n.id });
+      meta.append(edit, answer, link, del);
+      if (looking) {   // a link is being picked for a note written elsewhere: this one can be it
+        const here = el('button', 'linkHere', 'link here');
+        here.title = 'Put a link to this in the note you were writing';
+        here.onclick = () => endLooking(n.id);
+        meta.append(here);
+      }
       div.append(meta);
+      const back = backLine(n);
+      if (back) div.append(back);
 
       if (n.reply) {
         const r = el('div', 'reply');

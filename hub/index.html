@@ -1209,8 +1209,6 @@
   .linksAsk .fly { flex: 1; min-height: 0; align-self: stretch; overflow-y: auto; border-top: 1px solid var(--rule); padding-top: 6px; font-size: 12px; }
   .linksAsk .fly div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 0; }
   .linksAsk .fly small { display: inline-block; width: 3.6em; color: var(--muted); }
-  #refMenu { position: absolute; left: 12px; bottom: calc(100% + 6px); z-index: 6; display: flex; flex-direction: column; min-width: 220px; padding: 4px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
-  #refMenu[hidden] { display: none; }
   #itemMenu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #itemMenu[hidden] { display: none; }
   #itemMenu button { text-align: left; padding: 9px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
@@ -1222,9 +1220,56 @@
   #itemDots[hidden] { display: none; }
   #itemDots.inRow { position: static; flex: none; align-self: center; box-sizing: border-box; width: 24px; border: 0; }   /* in its own place at a line's end (DOT_ROWS in app.js) */
   @media (pointer: coarse) { #itemDots { display: none; } }
-  #refMenu button { text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
-  #refMenu button:hover, #refMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   body.reffing #input { outline: 2px solid var(--accent2); outline-offset: 1px; }
+  /* ---- links between annotations (app.js, "links between annotations"; 10 November 2026) ----
+     A link to an annotation in a note: its words, cut short, and ▸ (▾ while what it points at is open under the note). */
+  .note .text a.lnk { display: inline-flex; align-items: baseline; gap: 3px; max-width: 100%; padding: 0 6px; border: 1px solid var(--rule); border-radius: 10px; text-decoration: none; vertical-align: bottom; cursor: pointer; }
+  a.lnk .lnkWords { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 24ch; }
+  a.lnk .lnkArrow::before { content: '\25b8'; }
+  a.lnk[aria-expanded="true"] .lnkArrow::before { content: '\25be'; }
+  a.lnk[aria-expanded="true"] { background: var(--shade); }
+  a.lnk.gone { color: var(--muted); text-decoration: line-through; }
+  /* The one card for both directions (linkCard): what a link points at, and each note that links to this one. */
+  .linksOpen { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .linksOpen[hidden] { display: none; }
+  .linkCard { padding: 8px 10px; border: 1px solid var(--rule); border-left: 3px solid var(--accent); background: var(--field); font-style: normal; }
+  .linkCard.from { border-left-color: var(--muted); }
+  .linkCard.gone { border-left-color: var(--rule); }
+  .linkCard .quote { cursor: default; font-size: 15px; }
+  .linkCard .text { font-size: 14px; }
+  .linkCard .lcMeta { margin-top: 6px; color: var(--muted); font: 12px var(--head); overflow-wrap: anywhere; }
+  .linkCard .lcGone { margin: 0; color: var(--muted); font: italic 13px var(--head); }
+  .linkCard .lcGo { display: block; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--accent); font: 13px var(--head); text-align: left; cursor: pointer; }
+  .backLinks { margin-top: 6px; }
+  #notes button.backLine { padding: 0 2px; border: 0; background: none; color: var(--muted); font: 12px var(--head); cursor: pointer; }   /* under a pointer, the reader's own press colour, as every button */
+  .backLine::after { content: ' \25b8'; }
+  .backLine[aria-expanded="true"]::after { content: ' \25be'; }
+  .note.linkedTo { box-shadow: inset 3px 0 0 var(--accent2); }
+  .note .meta button.linkHere { font-weight: 700; }
+  /* The way back along links followed: over the page, and first in the notes. */
+  .wayBar { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-bottom: 1px solid var(--rule); background: var(--paper); }
+  .wayBack { min-width: 0; padding: 2px 0; border: 0; background: none; color: var(--accent); font: 13px var(--head); text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+  .wayBack small { color: var(--muted); }
+  .wayBar .wayBack { flex: 1; }
+  .wayBar .wayX { flex: none; padding: 0 6px; border: 0; background: none; color: var(--muted); font: 16px/1 var(--head); cursor: pointer; }
+  #notes > .wayBack { display: block; max-width: calc(100% - 36px); margin: 0 0 6px; }
+  /* The picker over the note box (the engine's, marginalia-engine/picker): the reader's theme, over the drawers. */
+  .mg-picker { --mg-picker-paper: var(--field); --mg-picker-ink: var(--ink); --mg-picker-accent: var(--accent); --mg-picker-rule: var(--rule); --mg-picker-muted: var(--muted); --mg-picker-font: var(--head); --mg-picker-z: 9; border-radius: 10px; }
+  #linkBtn { flex: none; width: 30px; height: 30px; padding: 5px; border: 0; color: var(--muted); }
+  #linkBtn svg { display: block; width: 100%; height: 100%; }
+  #linkBtn:hover, #linkBtn:focus-visible { color: var(--accent); }
+  #composer.idle #linkBtn { display: none; }
+  /* Picking a link in another document (startLooking): a bar over everything, and the page under it. */
+  #lookBar { position: fixed; z-index: 36; top: 0; left: 0; right: 0; box-sizing: border-box; height: calc(36px + env(safe-area-inset-top, 0px)); padding: env(safe-area-inset-top, 0px) 12px 0; display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--ink); color: var(--paper); font: 600 13px var(--head); }
+  #lookBar[hidden] { display: none; }
+  #lookBar button { padding: 4px 8px; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+  body.looking #app { margin-top: calc(36px + env(safe-area-inset-top, 0px)); height: calc(100vh - 36px - env(safe-area-inset-top, 0px)); height: calc(100dvh - 36px - env(safe-area-inset-top, 0px)); }
+  body.looking :is(#side, #right, #seek) { top: calc(36px + env(safe-area-inset-top, 0px)); }
+  @media (pointer: coarse) {
+    .note .text a.lnk { padding: 3px 8px; }
+    .backLine, .linkCard .lcGo, .wayBack { min-height: 36px; font-size: 14px; }
+    #linkBtn { width: 36px; height: 36px; }
+  }
   @media (pointer: coarse) { body.reffing button.refBtn { width: 30px; height: 30px; padding: 5px; } }
   /* the latest notes and highlights: a box cut out of the main front page's right-hand corner; the text runs round it */
   .scroller.has-latest { container-type: inline-size; }
@@ -1907,7 +1952,7 @@
       <div class="inner">
         <button type="button" id="grip" aria-label="Make the note box taller or shorter" title="Drag up to make the note box taller, or press to switch between small and tall"></button>
         <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><button type="button" id="photoBtn" aria-label="Add a photo" title="Add a photo: from the library, the camera or your files. It is made a JPEG of at most 2048 pixels, kept on this device and sent with the note's pictures."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><input id="photoInput" type="file" accept="image/*" multiple hidden><button type="submit" id="send" title="Save the note">Save note</button></div>
-        <textarea id="input" placeholder="Select words, then write a note or a question…  (Ctrl+Enter or ⌘+Enter to save; // to link to a note, highlight, file or media)"></textarea>
+        <textarea id="input" placeholder="Select words, then write a note or a question…  (Ctrl+Enter or ⌘+Enter to save; // to link to a highlight or note in any document, a document or a web page)"></textarea>
       </div>
     </form>
   </div>
