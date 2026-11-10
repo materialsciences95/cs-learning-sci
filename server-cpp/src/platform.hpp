@@ -488,9 +488,9 @@ inline bool announce(const std::string &name, int port, std::function<void(const
       for (;;) {
         if (got.failed == kDNSServiceErr_NameConflict) {
           if (said != Said::taken)
-            say("another device on this network already answers to " + name + ", so other devices reach it instead of this hub. Its address: dns-sd -G v4 " + name +
-                ". On it, stop the hub or the app serving in the hub's name (Time and Money's wifi sync), or rename it if that machine is itself named " + label +
-                "; this hub then has the name within 30 seconds");
+            say("another computer on this network answers to " + name + ", so phones reach it instead of this hub. To fix it, on that computer: turn off Time and Money's " +
+                "wifi sync and update Time and Money (a current one never takes the hub's name); or stop a hub running there; or rename the machine if it is itself named " + label +
+                ". Its address: dns-sd -G v4 " + name + ". This hub takes the name back within 30 seconds of the other letting go");
           said = Said::taken;
         } else if (got.failed != kDNSServiceErr_NoError) {
           if (said != Said::failed) say("could not announce " + name + " (Bonjour error " + std::to_string(got.failed) + "); trying again every 30 seconds");
