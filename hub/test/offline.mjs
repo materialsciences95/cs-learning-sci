@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,room runs only those parts.
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,room runs only those parts.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -629,6 +629,72 @@ async function editedScan(name, userAgent) {
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
 }
+// Links between annotations with the hub's process stopped (10 November 2026): the notes are this device's copy, so a
+// link opens in place, is followed to a kept document with the way back, and the note linked to says where from; and a
+// link made with the hub off (the picker's rows are this device's notes) is kept here, to be sent.
+async function linked(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const post = (body) => fetch(base + '/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const A = 'README.md', B = 'discrete-math/sources/1-functions-and-proofs.md';
+  const target = await post({ doc: B, quote: 'It assumes you know nothing about discrete math.', text: 'the note linked to' });
+  const citing = await post({ doc: A, quote: 'A series of self-contained, runnable C lessons.', text: `see [the other one](ann:${target.id})` });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const docNow = () => p.evaluate(() => new URLSearchParams(location.search).get('doc'));
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // Both documents kept, through the settings' own button.
+    await p.click('#mFiles');
+    await p.click('#settingsBtn');
+    const keep = p.locator('button', { hasText: 'keep all documents' });   // not there when all are kept already
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await p.waitForTimeout(200);
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000);
+    await p.waitForTimeout(1000);
+    await stopHub();
+    // With the hub's process stopped: the page from the service worker (the engine's notes.js and picker with it).
+    await start(A);
+    await p.tap('#mNotes');
+    const chip = `#notes .note[data-id="${citing.id}"] > .text a.lnk`;
+    await until((sel) => document.querySelector(sel), chip);
+    await p.tap(chip);
+    const card = await p.evaluate((id) => { const c = document.querySelector(`#notes .note[data-id="${id}"] .linkCard`); return c && { quote: c.querySelector('.quote')?.textContent, text: c.querySelector('.text')?.textContent.trim(), meta: c.querySelector('.lcMeta')?.textContent }; }, citing.id);
+    check(card?.quote === 'It assumes you know nothing about discrete math.' && card.text === 'the note linked to' && /Functions and Proofs/.test(card.meta || ''), `with the hub off, a link opens in place from this device's notes (${JSON.stringify(card)})`);
+    await p.tap(`#notes .note[data-id="${citing.id}"] .linkCard .lcGo`);
+    await until((id) => document.querySelector(`#panes .pane.active mark[data-note="${id}"]`), target.id, 20000);
+    check((await docNow()) === B && await p.evaluate(() => /back to/.test(document.querySelector('#panes .pane.active .wayBar .wayBack')?.textContent || '')), 'followed with the hub off: the kept document opens at the highlight, with the way back');
+    await p.tap('#mNotes');
+    const line = await until((id) => document.querySelector(`#notes .note[data-id="${id}"] .backLine`)?.textContent, target.id).then((h) => h.jsonValue()).catch(() => '');
+    check(line === '↩ linked from 1 note', `and the note linked to says where from (${line})`);
+    await p.tap(`#notes .note[data-id="${target.id}"] .backLine`);
+    check(await p.evaluate(([id, from]) => document.querySelector(`#notes .note[data-id="${id}"] .backLinks .linkCard`)?.dataset.id === from, [target.id, citing.id]), 'opened, it is the note that links to it, in the same card');
+    // A link made with the hub off: "link" on the note, the picker's rows from this device's notes.
+    await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] > .meta button`)].find((b) => b.textContent === 'link').click(), target.id);
+    await until(() => document.querySelector('.mg-picker:not([hidden]) .mg-pk-row'));
+    await p.tap('.mg-picker .mg-pk-row');
+    await until((id) => document.querySelector(`#notes .note[data-id="${id}"] > .text a.lnk`), target.id);
+    const kept = await p.evaluate(async ([id, to]) => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; const n = (store.get('notes:' + root) || []).find((x) => x.id === id); return { text: n?.text, waiting: (store.get('outbox:' + root) || []).length }; }, [target.id, citing.id]);
+    check(kept.text === `the note linked to [see the other one](ann:${citing.id})` && kept.waiting >= 1, `a link made with the hub off is kept on this device, waiting to be sent (${JSON.stringify(kept)})`);
+    // Back along the link, still off; and once the hub is back the link reaches it.
+    await p.tap('#panes .pane.active .wayBar .wayBack');   // the drawer went when the picker came
+    await until((d) => new URLSearchParams(location.search).get('doc') === d, A, 20000);
+    check(true, 'the way back returns to the first document, with the hub off');
+    await startHub();
+    let onHub = '';
+    for (let i = 0; i < 120 && !onHub.includes('ann:' + citing.id); i++) { await p.waitForTimeout(250); onHub = JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8')).find((n) => n.id === target.id)?.text || ''; }
+    check(onHub.includes(`(ann:${citing.id})`), 'once the hub is back, the link made offline is sent to it');
+  } catch (e) { check(false, 'links with the hub off: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null) await stopHub();
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -638,6 +704,8 @@ try {
   if (runs('edited')) await editedScan('[edited scan, as an iPhone] ', IPHONE);
   if (runs('added')) await addedOffline('[added offline] ', null);
   if (runs('added')) await addedOffline('[added offline, as an iPhone] ', IPHONE);
+  if (runs('linked')) await linked('[links] ', null);
+  if (runs('linked')) await linked('[links, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';

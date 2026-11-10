@@ -1,5 +1,18 @@
 # Hub — to do
 
+## Links between annotations built: one display for citations and backlinks (10 November 2026; `REVIEW.md` 119)
+
+Asked: the links plan of 22 October (below, "Links between annotations, across documents", a to e), with citations and backlinks sharing one display.
+
+- [x] The engine's half, its 0.8.0 (`klyle-11/annotation-engine`, branch `claude/project-thread-cpbm2s`; its `TODO.md`, twenty-first pass): workspace paths and `path#note:<id>` in the grammar, `backlinks(notes)`, the picker (`/picker`, `picker.css`), the flyout's `links` count and `linkHere`.
+- [x] `hub/js/links.js` (no page in it; `npm run test:links`, 24 checks): `annId` (a target's annotation, either form), `annLink`, `linkLabel`, `forMarkdown` (`ann:` drawn from the fragment form, as markdown's cleaning drops unknown schemes), `putLink`, `addLink`, `annotationRows` (the picker's rows: this document, opened lately, the rest; filtered on words, note and document name), `WayBack`.
+- [x] `app.js`, "links between annotations": `linkCard` (the one display), `linkChip` (a link in a note: in the panel, opened in place; elsewhere followed), `backLine` ("↩ linked from N notes"), `followLink`, `backAlongLinks`, `paintWay` (the bar over the page), `showBacklinks` (the flyout's line). "making a link": `askLink` (from "//", `#linkBtn`, a note's "link"), `documentRows`, `writeLink`, `startLooking`/`endLooking` with `#lookBar`. The old "//" menu went; `ref` stays only for what picking for a tag shares.
+- [x] `sw.js` keeps `notes.js`, `picker.js`, `picker.css` and `js/links.js` with the page.
+- [x] Checks: browser "links between annotations" (computer and phone, 38 steps); `test/offline.mjs` "linked" (with the hub's process stopped, as a phone and as an iPhone, 14); "markdown in a note" and "both ways around" brought up to the new behaviour (a link in the panel opens in place; "//" opens the picker).
+- [ ] **Run against the real server.** The container this was built in could not build `hubd` (no mbedTLS 3; downloading it was not allowed there), so the browser and offline checks ran against a small stand-in for the server: the links checks, and the note-related ones, passed; the whole suite was run there too, and its failures compared with the code before the change (see the pull request). CI runs the real thing.
+- [ ] **Move to the engine's 0.8.0** once it is released (merging its branch to its `main` releases it): `hub/package.json` says `#semver:^0.8.0`; then `cd hub && npm install` and commit the lockfile. Until then the reader cannot start: it imports `picker.js`, which 0.7.x does not have.
+- [ ] Not done from the plan: the note box as the engine's `composer` (links as chips); a long press on a phone to open beside (a phone shows one document: a long press follows as a press does).
+
 ## The hub's name taken by another device, and who that device was (8 and 9 November 2026; `REVIEW.md` 117)
 
 - [x] Reported: the phone not syncing, and the Mac's hub printing that another device already answers to `learner-servr.local`. Bonjour refuses the name, drops the hub's record and leaves the conflict to the hub, which asked again only when its addresses changed: from then on every device reached the other machine, and stopping that machine did not help until a restart
@@ -809,11 +822,11 @@ Looked at in headless Chromium at 390×844 (a phone upright), 844×390 (on its s
 
 **In order** (each with its browser checks, and its docs, in the same commit):
 
-- [ ] a. The grammar: workspace paths, `path#note:<id>` read as an annotation link (the engine; a minor version)
-- [ ] b. The note box as the engine's behaviour on the reader's markup, with the picker (1): "Capturing and editing annotations move to the engine", below, step 1
-- [ ] c. Following a link in the same pane, with the way back (5); links collapsed in the panel and opened in place (4); backlinks (6). Checks: a link to another document's annotation opened in place shows its words and note while this document stays; "go to it" opens the other document at the highlight; back returns to the place and the note; a backlink is listed on the note linked to; a link written before as `path#note:id` still resolves, and still does after its document is renamed; a link to a removed note says so
-- [ ] d. "link" on a note already written (3)
-- [ ] e. Going to look in another document and coming back (2), on a computer and on a phone: the largest step, last. Checks: the note being written, and what it is on, are there on coming back, with the link in it; Cancel leaves it as it was
+- [x] a. The grammar: workspace paths, `path#note:<id>` read as an annotation link (the engine; a minor version). *10 November 2026: engine 0.8.0, with `backlinks`*
+- [x] b. The picker (1), *10 November 2026: the engine's `marginalia-engine/picker` over the reader's own note box (`askLink`). The note box itself becoming the engine's `composer` ("Capturing and editing annotations move to the engine", step 1) is not done: links stay markdown in the textarea, not chips*
+- [x] c. *(10 November 2026)* Following a link in the same pane, with the way back (5); links collapsed in the panel and opened in place (4); backlinks (6). Checks: a link to another document's annotation opened in place shows its words and note while this document stays; "go to it" opens the other document at the highlight; back returns to the place and the note; a backlink is listed on the note linked to; a link written before as `path#note:id` still resolves, and still does after its document is renamed; a link to a removed note says so
+- [x] d. "link" on a note already written (3) *(10 November 2026)*
+- [x] e. *(10 November 2026)* Going to look in another document and coming back (2), on a computer and on a phone: the largest step, last. Checks: the note being written, and what it is on, are there on coming back, with the link in it; Cancel leaves it as it was
 
 ## One more note on a highlight; the search's settings a view of their own (22 October 2026)
 

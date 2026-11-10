@@ -9,15 +9,15 @@
 // start is instant, with the server near, far or absent, and a change to the
 // page shows one load later than it used to.
 const CACHE = 'hub-shell-v1';
-const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/gauntlet.js', '/js/scan.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
+const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/alike.js', '/js/carry.js', '/js/links.js', '/js/gauntlet.js', '/js/scan.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 // The document engine is kept by version: its manifest (/vendor/marginalia/manifest.json) names the version installed,
 // and its files are fetched from /vendor/marginalia/<version>/, so one version's worker is never paired with another's
-// WebAssembly. Its text anchors and HTML highlighting (anchor.js, html.js), its flyout (flyout.js, flyout.css) and the note box's markdown keys (markdown.js) are needed for every document, so they are
+// WebAssembly. Its text anchors and HTML highlighting (anchor.js, html.js), its flyout (flyout.js, flyout.css), the note box's markdown keys (markdown.js) and what links between annotations need (notes.js, picker.js, picker.css) are needed for every document, so they are
 // kept with the page itself; the rest (the engine, its workers, the selection on a PDF's pages) when first used.
 const MANIFEST = '/vendor/marginalia/manifest.json';
 const ENGINE = '/vendor/marginalia/';
-const AT_START = ['anchor.js', 'html.js', 'flyout.js', 'flyout.css', 'markdown.js'];
+const AT_START = ['anchor.js', 'html.js', 'flyout.js', 'flyout.css', 'markdown.js', 'notes.js', 'picker.js', 'picker.css'];   // notes.js, picker.*: links between annotations (0.8.0)
 // What a PDF is drawn with: kept as well, so a PDF kept on the device opens without the server. The reader installs
 // without them if they cannot be had (a server from before it had them); they are then kept the first time one is drawn.
 const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs'];
