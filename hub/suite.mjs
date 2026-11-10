@@ -20,7 +20,8 @@
 //
 // The certificate is signed with the `openssl` program (OPENSSL=<path> for another one): the same way the audit in
 // ../server-cpp/test/certificates.mjs signs with this issuer. What it made is checked here, by Node, before
-// anything is written out.
+// anything is written out; and on a Mac by Apple's own trust evaluation, the one an iPhone uses, which must accept
+// it at its name or nothing is written. No device has to trust anything new, and this finds out before one is asked.
 import { spawnSync } from 'node:child_process';
 import { X509Certificate, createPrivateKey, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -53,10 +54,34 @@ function openssl(program, args) {
   return r.stdout;
 }
 
+// Apple's own trust evaluation, the one an iPhone uses, asked on a Mac with the authority given as an anchor for this
+// check only: nothing is installed or changed (as the audit asks it, ../server-cpp/test/certificates.mjs). It is asked
+// first about the hub's own certificate, which the phones accept already: if it refuses that, the check is not
+// working here and says nothing about the new one. Answers what it said; throws if the new certificate is refused,
+// or if the check cannot be relied on and `unchecked` does not waive it.
+function appleSays({ platform, security, unchecked, leaf, issuer, ca, name, hubLeaf, hubName }) {
+  if (platform !== 'darwin') return 'not asked: this is not a Mac';
+  if (unchecked) return 'not asked (SUITE_UNCHECKED=1)';
+  const judge = (cert, host) => spawnSync(security, ['verify-cert', '-q', '-L', '-c', cert, '-c', issuer, '-r', ca, '-p', 'ssl', '-n', host], { encoding: 'utf8', timeout: 20000 });
+  const said = (r) => (r.error ? r.error.code || r.error.message : (r.stderr || r.stdout || '').trim() || `status ${r.status}`);
+  const known = hubLeaf ? judge(hubLeaf, hubName) : null;
+  if (!known || known.error || known.status !== 0)
+    throw new Error(`Apple's trust evaluation cannot be relied on here: it does not accept the hub's own certificate at ${hubName} (${known ? said(known) : 'there is none to try'}), ` +
+      'which the phones do. Nothing was written. To make the files without asking it, put SUITE_UNCHECKED=1 in front; a phone is then the first to judge them.');
+  const own = judge(leaf, name);
+  if (own.error || own.status !== 0)
+    throw new Error(`Apple's trust evaluation, the one an iPhone uses, refuses the certificate made for ${name} (${said(own)}), though it accepts the hub's own. ` +
+      'A phone would show a warning. Nothing was written, and nothing on any device needs changing: say what this printed.');
+  if (judge(leaf, HUB_NAME).status === 0) throw new Error(`Apple's trust evaluation accepts the certificate made for ${name} at the hub's own name; nothing was written.`);
+  return `accepted at ${name}, refused at ${HUB_NAME}`;
+}
+
 // Make the certificate and key for the computer called `label`, and write them with the authority into `out`.
-// Answers { name, out, files, days, fingerprint }; throws, having written nothing into `out`, if anything is not as
-// it should be.
-export function issueComputer({ label, out, state = stateDir(), program = process.env.OPENSSL || 'openssl' }) {
+// Answers { name, out, files, days, fingerprint, apple }; throws, having written nothing into `out`, if anything is
+// not as it should be. (`platform`, `security` and `unchecked` are for the tests: which system this is, the program
+// that asks Apple's evaluation, and whether to go without it.)
+export function issueComputer({ label, out, state = stateDir(), program = process.env.OPENSSL || 'openssl',
+  platform = process.platform, security = 'security', unchecked = process.env.SUITE_UNCHECKED === '1' }) {
   const name = computerName(label);
   const read = (file) => { try { return readFileSync(join(state, file), 'utf8'); } catch { return null; } };
   const ca = read('ca.pem'), issuer = read('issuer.pem'), zones = read('issuer.zones');
@@ -111,13 +136,18 @@ export function issueComputer({ label, out, state = stateDir(), program = proces
     if (wrong) throw new Error(`the certificate made for ${name} is not right (${wrong}); nothing was written.`);
     // And the whole chain as a browser reads it, the authority's limits on names among it.
     openssl(program, ['verify', '-CAfile', join(state, 'ca.pem'), '-untrusted', join(state, 'issuer.pem'), '-purpose', 'sslserver', at('leaf.pem')]);
+    // And, on a Mac, as an iPhone would judge it.
+    const hubCert = read('cert.pem'), hubNames = (read('cert.names') || '').split('\n').filter(Boolean);
+    if (hubCert) writeFileSync(at('hub-leaf.pem'), new X509Certificate(hubCert).toString());
+    const apple = appleSays({ platform, security, unchecked, leaf: at('leaf.pem'), issuer: join(state, 'issuer.pem'), ca: join(state, 'ca.pem'), name,
+      hubLeaf: hubCert && at('hub-leaf.pem'), hubName: hubNames.includes(HUB_NAME) ? HUB_NAME : hubNames[0] || HUB_NAME });
 
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
     // 'wx': a file that is there already stops this rather than being written over.
     const files = { 'ca.pem': ca, 'cert.pem': leafPem + issuer, 'key.pem': key, 'cert.names': name + '\n' };
     for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text, { flag: 'wx', mode: file === 'key.pem' ? 0o600 : 0o644 });
-    return { name, out: dir, files: Object.keys(files), days: Math.round(days), fingerprint: top.fingerprint256 };
+    return { name, out: dir, files: Object.keys(files), days: Math.round(days), fingerprint: top.fingerprint256, apple };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -138,6 +168,7 @@ Run on the computer that runs the hub. The other computer is then <label>.${HUB_
   try { made = issueComputer({ label, out }); } catch (e) { console.error('suite: ' + e.message); process.exit(1); }
   console.log(`Made a certificate for ${made.name}, good for ${made.days} days, in
   ${made.out}
+Apple's trust evaluation, the one an iPhone uses: ${made.apple}.
 
 1. Move its four files (${made.files.join(', ')}) into the hub's folder on that computer:
      ~/.config/hub        (macOS, Linux)

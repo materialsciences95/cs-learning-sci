@@ -38,11 +38,15 @@ const refuses = (options, why, what) => {
   ok('refused: ' + what);
 };
 
-// A hub's state folder as secure.hpp makes it, for an authority that may vouch for `zone` and what is under it.
-function fakeState(dir, zone = HUB_NAME, said = zone) {
+// A hub's state folder as secure.hpp makes it, for an authority that may vouch for `zone` and what is under it; or,
+// `wide`, as one made before 19 October 2026 is: every name under .local, localhost and private addresses, its
+// server certificate carrying an address too, and no "#addresses: none" in issuer.zones.
+function fakeState(dir, zone = HUB_NAME, said = zone, wide = false) {
   mkdirSync(dir, { recursive: true });
   const at = (f) => join(dir, f);
-  const limits = `nameConstraints=critical,permitted;DNS:${zone},excluded;IP:0.0.0.0/0.0.0.0,excluded;IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0\n`;
+  const limits = wide
+    ? 'nameConstraints=critical,permitted;DNS:local,permitted;DNS:localhost,permitted;IP:127.0.0.0/255.0.0.0,permitted;IP:192.168.0.0/255.255.0.0\n'
+    : `nameConstraints=critical,permitted;DNS:${zone},excluded;IP:0.0.0.0/0.0.0.0,excluded;IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0\n`;
   const signs = (pathlen) => `basicConstraints=critical,CA:TRUE,pathlen:${pathlen}\nkeyUsage=critical,keyCertSign,cRLSign\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\n` + limits;
   const request = (cn) => `[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=${cn}\nO=Hub\n`;
   const key = (f) => run(openssl, ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', at(f)]);
@@ -54,12 +58,13 @@ function fakeState(dir, zone = HUB_NAME, said = zone) {
   run(openssl, ['req', '-new', '-key', at('issuer-key.pem'), '-config', at('issuer.cnf'), '-out', at('issuer.csr')]);
   run(openssl, ['x509', '-req', '-in', at('issuer.csr'), '-CA', at('ca.pem'), '-CAkey', at('ca-key.pem'), '-set_serial', '2', '-days', '3649', '-extfile', at('issuer.ext'), '-out', at('issuer.pem')]);
   writeFileSync(at('leaf.cnf'), request('Hub'));
-  writeFileSync(at('leaf.ext'), `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:${zone}\n`);
+  const names = wide ? [HUB_NAME, 'localhost', '192.168.1.152'] : [zone];
+  writeFileSync(at('leaf.ext'), `basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=${names.map((n) => (/^[0-9.]+$/.test(n) ? 'IP:' : 'DNS:') + n).join(',')}\n`);
   run(openssl, ['req', '-new', '-key', at('key.pem'), '-config', at('leaf.cnf'), '-out', at('leaf.csr')]);
   run(openssl, ['x509', '-req', '-in', at('leaf.csr'), '-CA', at('issuer.pem'), '-CAkey', at('issuer-key.pem'), '-set_serial', '3', '-days', '820', '-extfile', at('leaf.ext'), '-out', at('leaf.pem')]);
   writeFileSync(at('cert.pem'), readFileSync(at('leaf.pem'), 'utf8') + readFileSync(at('issuer.pem'), 'utf8'));
-  writeFileSync(at('cert.names'), zone + '\n');
-  writeFileSync(at('issuer.zones'), `#addresses: none\n${said}\n`);
+  writeFileSync(at('cert.names'), names.join('\n') + '\n');
+  writeFileSync(at('issuer.zones'), wide ? 'local\nlocalhost\n' : `#addresses: none\n${said}\n`);
   // The authority's key is used once and never written down; the rest was scaffolding.
   for (const f of ['ca-key.pem', 'ca.cnf', 'issuer.cnf', 'issuer.ext', 'issuer.csr', 'leaf.cnf', 'leaf.ext', 'leaf.csr', 'leaf.pem']) rmSync(at(f));
   return dir;
@@ -82,6 +87,9 @@ async function sound(state, label, how) {
   const out = join(work, `${how}-${label}`), before = digest(state), name = `${label}.${HUB_NAME}`;
   const made = issueComputer({ label, out, state });
   assert.equal(made.name, name);
+  // On a Mac this is Apple's own trust evaluation, the one an iPhone uses, asked for real: nothing is installed.
+  assert.equal(made.apple, process.platform === 'darwin' ? `accepted at ${name}, refused at ${HUB_NAME}` : 'not asked: this is not a Mac');
+  if (process.platform === 'darwin') ok(`${how}: Apple's trust evaluation accepts it at its own name, and not at the hub's`);
   assert.deepEqual(readdirSync(out).sort(), ['ca.pem', 'cert.names', 'cert.pem', 'key.pem']);
   assert.equal(readFileSync(join(out, 'cert.names'), 'utf8'), name + '\n');
   assert.equal(readFileSync(join(out, 'ca.pem'), 'utf8'), readFileSync(join(state, 'ca.pem'), 'utf8'));
@@ -125,6 +133,9 @@ try {
   assert.notEqual(await handshake(out, readFileSync(join(stranger, 'ca.pem')), `thinkpad.${HUB_NAME}`), 'trusted');
   ok('a phone that trusts another authority refuses it');
 
+  // The authority that may be on the Mac still: made on 3 October 2026, wider, and good for a computer's name too.
+  await sound(fakeState(join(work, 'wide'), 'local', 'local', true), 'thinkpad', 'under an authority made before 19 October');
+
   // Two computers: two keys, two certificates, each for itself.
   const second = issueComputer({ label: 'office-pc', out: join(work, 'office-pc'), state });
   assert.notEqual(readFileSync(join(second.out, 'key.pem'), 'utf8'), readFileSync(join(out, 'key.pem'), 'utf8'));
@@ -152,11 +163,31 @@ try {
   assert.equal(leftovers(), tmpBefore, 'no working folder (with a key in it) left behind');
   ok('no working folder left behind, after success or refusal');
 
+  // Apple's evaluation, as issueComputer asks it on a Mac, played here by programs that answer as it might: one that
+  // accepts a certificate at a name it carries, one that will not have a name under the hub's, one that is broken,
+  // one that accepts anything.
+  if (process.platform !== 'win32') {
+    const plays = (file, body) => { const p = join(work, file); writeFileSync(p, '#!/bin/sh\n# verify-cert -q -L -c CERT -c ISSUER -r CA -p ssl -n HOST\n' + body + '\n', { mode: 0o755 }); return p; };
+    const carries = openssl + ' x509 -in "$5" -noout -checkhost "${13}" | grep -q "does match"';
+    const mac = { label: 'thinkpad', state, platform: 'darwin' };
+    assert.equal(issueComputer({ ...mac, out: join(work, 'a1'), security: plays('security-as-it-should', carries) }).apple, `accepted at thinkpad.${HUB_NAME}, refused at ${HUB_NAME}`);
+    ok("on a Mac: Apple's evaluation is asked, about the hub's own certificate first, and its answer kept");
+    refuses({ ...mac, out: join(work, 'a2'), security: plays('security-no-names-under', `[ "\${13}" = "${HUB_NAME}" ] && ` + carries) },
+      /Apple's trust evaluation, the one an iPhone uses, refuses the certificate made for thinkpad\.learner-servr\.local .* though it accepts the hub's own/, "on a Mac, a certificate Apple's evaluation would not have");
+    const broken = plays('security-broken', 'echo "security: no such option" >&2; exit 2');
+    refuses({ ...mac, out: join(work, 'a3'), security: broken }, /cannot be relied on here: it does not accept the hub's own certificate at learner-servr\.local \(security: no such option\)/, "on a Mac, when Apple's evaluation does not work");
+    refuses({ ...mac, out: join(work, 'a4'), security: join(work, 'no-such-program') }, /cannot be relied on here/, "on a Mac, with no program to ask");
+    refuses({ ...mac, out: join(work, 'a5'), security: plays('security-anything', 'exit 0') }, /accepts the certificate made for thinkpad\.learner-servr\.local at the hub's own name/, "on a Mac, an evaluation that accepts it as the hub");
+    assert.equal(issueComputer({ ...mac, out: join(work, 'a6'), security: broken, unchecked: true }).apple, 'not asked (SUITE_UNCHECKED=1)');
+    ok('SUITE_UNCHECKED=1 goes without it, and says so');
+  }
+
   // As it is run.
   const cli = (args, env) => spawnSync(process.execPath, [join(here, '..', 'suite.mjs'), ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
   const typed = cli(['computer', 'kitchen', join(work, 'kitchen')], { HUB_STATE: state });
   assert.equal(typed.status, 0, typed.stderr);
   assert.match(typed.stdout, /Made a certificate for kitchen\.learner-servr\.local, good for 8[12]\d days/);
+  assert.match(typed.stdout, /Apple's trust evaluation, the one an iPhone uses: (accepted at kitchen\.learner-servr\.local, refused at learner-servr\.local|not asked: this is not a Mac)\./);
   assert.match(typed.stdout, /Nothing in this hub's own folder was changed/);
   assert.equal(cli([], { HUB_STATE: state }).status, 1);
   const refused = cli(['computer', 'Kitchen', join(work, 'k2')], { HUB_STATE: state });

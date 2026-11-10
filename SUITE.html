@@ -120,7 +120,7 @@
 <h2><span>8</span>Adding a computer (the owner does this, once per computer)</h2>
 <pre><code>cd cs-learning/hub
 npm run suite:computer -- thinkpad ~/Desktop/thinkpad-hub</code></pre>
-<p>On the home computer. It writes the four files of section 3 for <code>thinkpad.learner-servr.local</code> into a new folder; the hub's own folder is not changed. Move them into the hub folder on that computer (setting aside any certificates already there), delete the folder they came in, and restart the apps' sync there. Phones need nothing new.</p>
+<p>On the home computer. It writes the four files of section 3 for <code>thinkpad.learner-servr.local</code> into a new folder; the hub's own folder is not changed. On a Mac it first asks Apple's own trust evaluation, the one an iPhone uses, and writes nothing if that refuses. Move them into the hub folder on that computer (setting aside any certificates already there), delete the folder they came in, and restart the apps' sync there. Phones need nothing new.</p>
 
 <h2><span>9</span>Before you call it done</h2>
 <div class="cols">
