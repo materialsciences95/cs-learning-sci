@@ -1,5 +1,20 @@
 # The hub's certificate authority
 
+## A name and a certificate for each computer — 10 November 2026
+
+Changed in the code (branch `claude/adoring-fermat-qtxbx5`); nothing in `~/.config/hub` was touched, and nothing on any device.
+
+- **Why.** Three programs served as `learner-servr.local` with the hub's one key: the hub, Time and Money and the job app's companion. Time and Money also claims the name itself where no hub runs, on any computer holding a copy of the hub's certificate and key. A name is answered by one computer at a time, so the computers put each other out, the hub among them, and the phone reached one of them (`REVIEW.md` 117).
+- **Each computer now has a name of its own under the hub's.** The computer that runs the hub is `learner-servr.local`, as before. Any other is `<label>.learner-servr.local`. On the hub's computer, `cd hub && npm run suite:computer -- thinkpad <a new folder>` (`hub/suite.mjs`) makes that computer a key and a certificate for `thinkpad.learner-servr.local`, signed by this hub's issuer, and writes them with the authority into the folder named: `ca.pem`, `cert.pem` (the certificate, then the issuer's), `key.pem` and `cert.names`. Those four go into the hub folder on that computer (`~/.config/hub`; `%APPDATA%\hub` on Windows), where its apps read them. What every app does with them is in `SUITE.html`.
+- **No device trusts anything new.** The authority's limit is the hub's name and the names under it: a name constraint covers every name made by adding labels on the left (RFC 5280, 4.2.1.10). So a certificate for `thinkpad.learner-servr.local` is within what a phone that trusts this hub already accepts, and nothing outside the hub's name is added to what the authority can vouch for.
+- **Checked.** Accepted at its own name, refused at the hub's name and at another computer's, by OpenSSL (`hub/test/suite.mjs`; `server-cpp/test/certificates.mjs`, "under-hub-name", has shown the scope since October), by Node's TLS in a real handshake, and by rustls, which enforces the name limits, through Time and Money's own loading code. On the iPhone a name under the hub's is found: on 9 November `dns-sd -P` announced `mac.learner-servr.local` on the Mac and Safari reached the hub by it, stopping at the certificate, which was for the other name, as it should.
+- **Not checked: Apple's own trust evaluation of such a certificate, and a folder the real hub made** (the hub could not be built in the session that wrote this; CI runs the test against one). The first laptop set up is the test: with Time and Money's wifi sync on there, Safari on the phone must open `https://thinkpad.learner-servr.local:47822/` with no warning. If there is a warning, stop, do not tap through it, and say so.
+- **What it changes about keys.** Before, one key, the hub's, on every computer that served. Now each computer has its own, good for its own name and no other; the hub's key and the issuer's key stay on the hub's computer. `suite:computer` writes nothing into `~/.config/hub`: it reads `ca.pem`, `issuer.pem` and `issuer.zones`, signs with `issuer-key.pem` (through `openssl`, as the audit does), checks what it made, and writes into the new folder only, refusing one with anything in it. The new key is made on the hub's computer and carried once, by you (AirDrop, a USB stick): delete the folder afterwards. A copy of it can pose as that one computer, to your own devices on your own network, and as nothing else.
+- **A copy of the hub's folder on another computer** (how two computers were set up before) comes off that computer once its own four files are in place: it holds the hub's key and, if the whole folder was copied, the issuer's key, which can sign for any name under the hub's. Keep the four files in a hub folder with nothing else in it.
+- **A hub started on the network on such a computer refuses to start** ("incomplete certificate authority…"), because its folder has certificates and no issuer. That refusal is what keeps the files. Do **not** take its hint to use `--new-authority` there: it would replace them with an authority no phone trusts. A hub on a second computer, serving by that computer's name, is not built (`TODO.md`, "One authority, a name for each computer").
+- **It lasts** 820 days, as the hub's own does (Apple's limit is 825). The hub renews its own; a computer's is made again with the same command, into a new folder, when it nears its end.
+- **There is no taking one back.** A certificate issued is good until it ends. One on a lost laptop can pose as that laptop only, to your devices, on your network; if that matters, `cert:new-authority` replaces the authority, and every device then trusts the new one by hand.
+
 ## One name, and an authority for it alone — 19 October 2026, later the same day
 
 Changed in the code (branch `learner-servr-local`); nothing in `~/.config/hub` was touched, and nothing on any device.
@@ -364,6 +379,7 @@ Keep this up to date; it is the list to work through when something changes.
 cd hub && npm run start:network        # start on the network; prints the fingerprint (and a pairing code, if no device is paired yet)
 cd hub && npm run cert                 # make or renew certificates, print the fingerprint, stop
 cd hub && npm run cert:new-authority   # replace the authority; every device then installs the new one
+cd hub && npm run suite:computer -- thinkpad ~/Desktop/thinkpad-hub   # a certificate for another computer's own name (top of this file)
 openssl x509 -in ~/.config/hub/ca.pem -noout -subject -enddate -fingerprint -sha256
 openssl x509 -in ~/.config/hub/ca.pem -noout -text | grep -A10 "Name Constraints"
 ```
