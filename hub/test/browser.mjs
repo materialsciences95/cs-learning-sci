@@ -877,6 +877,26 @@ const checks = [
     const asTable2 = await p.evaluate(() => !!document.querySelector('#panes .pane.active .listBar .cardSize'));
     await p.click('#panes .pane.active .viewAs button:has-text("list")');
     check(t, asList && asTable2, `on a page with cards, the bar over the list has the cards' size as a list and as a table (${JSON.stringify({ asList, asTable2 })})`);
+    // One slider on a page, the one in the bar beside the sort, and it sizes every card on the page (REVIEW.md 122).
+    const sliders = () => p.evaluate(() => {
+      const shown = [...document.querySelectorAll('#panes .pane.active .cardSize')].filter((s) => s.getClientRects().length);
+      const sorts = !!document.querySelector('#panes .pane.active .listBar :is(.sortDir, .sortSel)');   // a list of one has no sort
+      return { n: shown.length, sort: !sorts || !!shown[0]?.closest('.listBar')?.querySelector('.sortDir, .sortSel') };
+    });
+    const one = {};
+    for (const [name, at] of [['folder', 'trips/'], ['inbox', 'inbox/'], ['front', '']]) {
+      await open(p, at);
+      await until(p, () => document.querySelector('#panes .pane.active .thumbs')).catch(() => {});
+      await p.waitForTimeout(300);
+      one[name] = await sliders();
+    }
+    await open(p, 'trips/');
+    await until(p, () => document.querySelector('#panes .pane.active .listBar .cardSize'));
+    await p.evaluate(() => { const s = [...document.querySelectorAll('#panes .pane.active .cardSize input')].find((x) => x.getClientRects().length); s.value = 300; s.dispatchEvent(new Event('input')); });
+    const sized = await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .thumbs')].map((g) => g.style.getPropertyValue('--card')));
+    await p.evaluate(() => { const s = [...document.querySelectorAll('#panes .pane.active .cardSize input')].find((x) => x.getClientRects().length); s.value = 150; s.dispatchEvent(new Event('input')); });
+    check(t, Object.values(one).every((x) => x.n <= 1 && x.sort) && one.folder.n === 1 && sized.length && sized.every((v) => v === '300px'),
+      `one card-size slider on a page, beside the sort, sizing every gallery on it (${JSON.stringify({ one, sized })})`);
   }],
 
   // The main front page: "where you were", the recent annotations and #fav each fold, under a name with how many are
@@ -2898,6 +2918,21 @@ const checks = [
     const box = await m.evaluate(() => { const r = document.getElementById('tagAsk').getBoundingClientRect(); return [r.left, r.right, innerWidth]; });
     check(t, box[0] >= 0 && box[1] <= box[2], `on a phone, Tag… in ⋯ opens the box, inside the screen (${box})`);
     await api('/api/config', 'PUT', { tags: [] });
+  }],
+  ['inbox folders', async (t) => {
+    // What came in a folder is one line for the folder on the inbox's page, closed; opened, its files as cards (12 November 2026).
+    const m = await page(t, PHONE);
+    await open(m, 'inbox/');
+    await until(m, () => document.querySelector('.pane.active details.inboxFolder > summary[data-folder="trips"]'));
+    const shut = await m.evaluate(() => { const d = document.querySelector('.pane.active summary[data-folder="trips"]').parentElement; return { open: d.open, cards: d.querySelectorAll('.thumb').length, words: d.querySelector('summary').textContent, loose: !!document.querySelector('.pane.active article > .thumbs .thumb[data-path^="trips/"]') }; });
+    const n = Number(/(\d+) files/.exec(shut.words)?.[1] || 0);
+    check(t, !shut.open && !shut.cards && !shut.loose && n >= 5, `a folder that reached the hub is one closed line, its files not shown (${JSON.stringify(shut)})`);
+    await m.click('.pane.active summary[data-folder="trips"] .fwords');
+    await until(m, () => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelector('.thumb[data-path="trips/notes.md"]'));
+    check(t, await m.evaluate((n) => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelectorAll('.thumb').length === n, n), 'opened, its files are cards under it, as many as its line says');
+    await m.click('.pane.active summary[data-folder="trips"] .fopen');
+    await until(m, () => document.querySelector('.pane.active h1')?.textContent && !/^Inbox$/.test(document.querySelector('.pane.active h1').textContent));
+    check(t, true, '“open” goes to the folder’s own page');
   }],
   ['put away', async (t) => {
     // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.

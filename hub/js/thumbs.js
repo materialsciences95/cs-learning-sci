@@ -336,3 +336,22 @@ export function mergeOff(...lists) {
   for (const list of lists) for (const x of validOff(list) || []) { const had = by.get(x.target); if (!had || x.ts >= had.ts) by.set(x.target, x); }
   return [...by.values()].slice(0, 5000);
 }
+
+// A folder's picture, chosen (12 November 2026, asked): hub.json's "folderPics", [{ folder, pick, ts }]. `folder` its
+// path ending in "/"; `pick` "" (the picture the reader finds), "*" (a different one of its pictures each visit) or the
+// path of a file in it; `ts` when it was last changed. Cleaned as the server cleans it (hub.cpp), and merged, a folder
+// seen twice keeping the later, as the hidden thumbnails are.
+const plainText = (s) => typeof s === 'string' && s.length <= 1000 && !/[\u0000-\u001f\u007f]/.test(s);
+export function validPicks(list) {
+  if (!Array.isArray(list)) return null;
+  return list.filter((x) => x && plainText(x.folder) && x.folder.length > 1 && x.folder.endsWith('/') && plainText(x.pick)
+    && (x.pick === '' || x.pick === '*' || (x.pick.startsWith(x.folder) && x.pick.length > x.folder.length && !x.pick.endsWith('/'))))
+    .map((x) => ({ folder: x.folder, pick: x.pick, ts: typeof x.ts === 'number' && x.ts >= 0 ? x.ts : 0 }));
+}
+export function mergePicks(...lists) {
+  const by = new Map();
+  for (const list of lists) for (const x of validPicks(list) || []) { const had = by.get(x.folder); if (!had || x.ts >= had.ts) by.set(x.folder, x); }
+  return [...by.values()].slice(0, 5000);
+}
+// One of `list` at random: `rand` a number in [0, 1) (Math.random, or a fixed one in a test).
+export const pickOne = (list, rand = Math.random()) => (list.length ? list[Math.min(list.length - 1, Math.floor(rand * list.length))] : undefined);

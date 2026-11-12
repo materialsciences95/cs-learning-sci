@@ -3289,6 +3289,40 @@ static http::Response answer(http::Request &req) {
       if (order.empty()) cJSON_Delete(clean);   // none: the key goes, as it was before any was hidden
       else cJSON_AddItemToObject(file.p, "thumbsOff", clean);
     }
+    // A folder's picture, chosen (12 November 2026; TODO.md, "A folder's picture, chosen or shuffled"): the same on every
+    // device. Each { "folder", "pick", "ts" }: the folder (its path ending in "/"), what stands for it ("" the picture
+    // the reader finds, "*" a different one of its pictures each visit, else the path of a file in it), and when it was
+    // last changed. Text without control characters, up to 1000 bytes each; a pick outside its folder is left out. A
+    // folder seen twice keeps the later; up to 5000. The whole list is replaced; the server reads nothing in it beyond this.
+    const cJSON *fp = cJSON_GetObjectItemCaseSensitive(body.p, "folderPics");
+    if (cJSON_IsArray(fp)) {
+      const auto plain = [](const string &t) { return t.size() <= 1000 && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; }); };
+      std::map<string, std::pair<double, string>> by;
+      std::vector<string> order;
+      const cJSON *o;
+      cJSON_ArrayForEach(o, fp) {
+        const cJSON *folder = cJSON_GetObjectItemCaseSensitive(o, "folder"), *ts = cJSON_GetObjectItemCaseSensitive(o, "ts"), *pick = cJSON_GetObjectItemCaseSensitive(o, "pick");
+        if (!cJSON_IsString(folder) || !folder->valuestring || !cJSON_IsString(pick) || !pick->valuestring) continue;
+        const string f = folder->valuestring, pk = pick->valuestring;
+        if (f.size() < 2 || f.back() != '/' || !plain(f) || !plain(pk)) continue;
+        if (!pk.empty() && pk != "*" && (pk.size() <= f.size() || pk.compare(0, f.size(), f) != 0 || pk.back() == '/')) continue;
+        const double when = cJSON_IsNumber(ts) && ts->valuedouble >= 0 ? ts->valuedouble : 0;
+        auto at = by.find(f);
+        if (at == by.end()) { if (order.size() >= 5000) continue; order.push_back(f); by[f] = {when, pk}; }
+        else if (when >= at->second.first) at->second = {when, pk};
+      }
+      cJSON *clean = cJSON_CreateArray();
+      for (const string &f : order) {
+        cJSON *x = cJSON_CreateObject();
+        cJSON_AddStringToObject(x, "folder", f.c_str());
+        cJSON_AddStringToObject(x, "pick", by[f].second.c_str());
+        cJSON_AddNumberToObject(x, "ts", by[f].first);
+        cJSON_AddItemToArray(clean, x);
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "folderPics");
+      if (order.empty()) cJSON_Delete(clean);
+      else cJSON_AddItemToObject(file.p, "folderPics", clean);
+    }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
     Json cfg(read_config());

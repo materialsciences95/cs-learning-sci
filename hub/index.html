@@ -1016,6 +1016,30 @@
   /* cards in columns, each the shape of its picture; --card is how wide one is (the size slider) */
   .thumbs { columns: var(--card, 150px); column-gap: 8px; }
   .thumb { display: block; padding: 0; margin: 0 0 8px; break-inside: avoid; border: 1px solid var(--rule); background: var(--shade); aspect-ratio: 1; overflow: hidden; position: relative; }
+  /* The inbox's page: what came in a folder is one line for the folder, closed (inboxGroup in app.js); opened, its cards. */
+  details.inboxFolder { margin: 0 0 8px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); }
+  details.inboxFolder > summary { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 10px 6px 6px; cursor: pointer; list-style: none; }
+  details.inboxFolder > summary::-webkit-details-marker { display: none; }
+  details.inboxFolder > summary::after { content: '\203A'; flex: none; margin-left: 2px; font: 600 22px/1 var(--head); color: var(--muted); transition: transform .15s; }
+  details.inboxFolder[open] > summary::after { transform: rotate(90deg); }
+  details.inboxFolder > summary:hover, details.inboxFolder > summary:focus-visible { background: var(--shade); border-radius: 8px; }
+  details.inboxFolder .fpic { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: var(--shade); color: var(--accent); overflow: hidden; }
+  details.inboxFolder .fpic svg { width: 26px; height: 26px; }
+  details.inboxFolder .fpic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  details.inboxFolder .fwords { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  details.inboxFolder .fwords b { font: 600 var(--fs-sm, 14px) var(--head); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  details.inboxFolder .fwords small { font: var(--fs-xs, 12px) var(--head); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  details.inboxFolder .fopen { flex: none; min-height: 32px; padding: 4px 10px; font: 12px var(--head); }
+  details.inboxFolder > .thumbs { padding: 8px 8px 0; }
+  details.inboxFolder > p.sub { margin: 0 8px 8px; }
+  .thumb b.two .nm { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
+  .thumb b.two small { display: block; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Choosing a folder's picture (chooseFolderPicture in app.js): the two ways, then what is in it, the chosen one marked. */
+  .pickWays { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+  #gate .card:has(.pickGrid) { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
+  .pickGrid { --card: 110px; margin-top: 6px; }
+  .pickGrid button.thumb { width: 100%; cursor: pointer; font: inherit; color: inherit; text-align: left; }
+  .pickGrid button.thumb.on { outline: 3px solid var(--accent); outline-offset: -3px; }
   .cardSize { display: flex; align-items: center; gap: 6px; margin: 4px 0; font: 12px var(--head); color: var(--muted); }
   .cardSize input { width: 150px; accent-color: var(--accent); }
   /* A folder's page as a table (fileTable in app.js), or as it is drawn otherwise: the switch over what it lists. */
@@ -1029,6 +1053,8 @@
   .listBar button.sortDir { font: 600 15px/1 var(--head); color: var(--ink); background: var(--field); border: 1px solid var(--rule); border-radius: 6px; padding: 2px 9px; cursor: pointer; }
   .listBar button.sortDir:hover { color: var(--accent); border-color: var(--accent); }
   .cardSize.auto { position: sticky; top: 0; z-index: 3; padding: 6px 0; background: var(--paper); }
+  /* one slider on a page: the one in the bar beside the sort; the one put over the first cards only where there is no such bar */
+  article:has(.listBar .cardSize) .cardSize.auto:not(.listBar > .cardSize) { display: none; }
   .md table.files thead th { position: sticky; top: var(--barH, 0px); z-index: 2; background: var(--paper); box-shadow: inset 0 -1px 0 var(--rule); }
   .viewAs { display: inline-flex; margin: 4px 10px 4px 0; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; vertical-align: middle; }
   .viewAs button { border: 0; border-radius: 0; padding: 2px 11px; font: 12px var(--head); color: var(--muted); background: none; cursor: pointer; }
@@ -1582,7 +1608,7 @@
   .tthumb img, .tthumb video { width: 100%; height: 100%; object-fit: cover; }
   .tthumb svg { width: 62%; height: 62%; }
   /* A document's page drawn small (fileThumb in app.js) shows its top where a card or a cell crops it. */
-  :is(.thumb, table.files .pic, .tthumb, .md .onecard .pic) img.page { object-position: top; }
+  :is(.thumb, table.files .pic, .tthumb, .md .onecard .pic, details.inboxFolder .fpic) img.page { object-position: top; }
   .player img.nowArt { display: block; width: min(100%, 220px); aspect-ratio: 1; object-fit: cover; margin: 0 0 12px; border: 1px solid var(--rule); border-radius: 6px; }
   .tthumb.hash { font: 700 13px var(--head); }
   .tagList .item .tthumb { width: 40px; height: 40px; border-radius: 6px; }
@@ -1625,6 +1651,8 @@
   .accList small { flex: none; color: var(--muted); font-size: 12px; }
   .accList .kind { flex: none; display: inline-block; width: 16px; height: 16px; color: var(--muted); }
   .accList .kind svg { display: block; width: 100%; height: 100%; }
+  .accList .kind.pic { width: 22px; height: 22px; }
+  .accList .kind.pic img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; border: 1px solid var(--rule); border-radius: 3px; box-sizing: border-box; }
   .accList .accBody { padding-left: 18px; }
   .accList .accBody > .sub { margin: 6px 0 6px 24px; }
   .accList .accGo { flex: none; border: 0; padding: 0 8px; background: none; color: var(--accent); font-size: 20px; line-height: 1; }
