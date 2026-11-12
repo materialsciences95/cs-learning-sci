@@ -814,10 +814,10 @@ const checks = [
     const want = { 'shelf/find/find.html': ['HTML', kb('shelf/find/find.html')], 'shelf/find/pages.pdf': ['PDF', kb('shelf/find/pages.pdf')] };
     check(t, offered === 'gallery:true table:false' && first.every((r) => want[r[0]]?.[0] === r[1] && want[r[0]]?.[1] === r[2] && r[3] && r[4] && /\d{4}/.test(r[5])),
       `"gallery" and "table" over a folder's listing; as a table, a line for each file: its sign, kind, size from the server, date and a download button (${offered}; ${JSON.stringify(first)})`);
-    // A small picture beside the sign where there is one: a PDF's first page; none for an HTML page.
+    // A small picture beside the sign: a PDF's first page; an HTML page's first part drawn small (since 12 November 2026: fileThumb).
     const pdfPic = await until(p, () => document.querySelector('table.files tr[data-path="shelf/find/pages.pdf"] td.pic img')?.naturalWidth > 0, null, 15000).then(() => true, () => false);
-    const htmlPic = await p.evaluate(() => document.querySelector('table.files tr[data-path="shelf/find/find.html"] td.pic')?.childElementCount);
-    check(t, pdfPic && htmlPic === 0, `a small picture beside the sign: a PDF's first page, nothing for an HTML page (${JSON.stringify({ pdfPic, htmlPic })})`);
+    const htmlPic = await until(p, () => document.querySelector('table.files tr[data-path="shelf/find/find.html"] td.pic img.page')?.naturalWidth > 0, null, 15000).then(() => true, () => false);
+    check(t, pdfPic && htmlPic, `a small picture beside the sign: a PDF's first page, an HTML page drawn small (${JSON.stringify({ pdfPic, htmlPic })})`);
     await p.click('table.files th.size button');
     const bySize = (await rows()).map((r) => r[0]);
     const bigger = statSync(join(ws, 'shelf/find/pages.pdf')).size > statSync(join(ws, 'shelf/find/find.html')).size ? 'shelf/find/pages.pdf' : 'shelf/find/find.html';
@@ -1406,6 +1406,30 @@ const checks = [
     await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"] .at`).click(), stretch.id);
     await until(p, () => document.querySelector('.player .tl-now')?.textContent.includes('All of this stretch'));
     check(t, true, 'its time in the notes plays from there, and the timeline names the note being passed');
+    // The ends of the mark chosen are dragged anywhere, without playing to them (12 November 2026).
+    const grip = async (which, toFrac) => {
+      const g = await p.locator(`.player .tl-grip.${which}`).boundingBox(), b = await bar.boundingBox();
+      await p.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(b.x + b.width * toFrac, g.y + g.height / 2, { steps: 8 });
+      await p.mouse.up();
+    };
+    const span = async () => { await p.waitForTimeout(150); for (let i = 0; i < 40; i++) { const n = onDisk().find((x) => x.id === stretch.id); if (n && n.headingText !== was) return n; await p.waitForTimeout(100); } return onDisk().find((x) => x.id === stretch.id); };
+    let was = stretch.headingText;
+    await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"] .at`).click(), stretch.id);
+    await p.evaluate((id) => { const pins = [...document.querySelectorAll('.player .tl-pin')]; pins.find((x) => /0:10/.test(x.getAttribute('aria-label')))?.click(); }, stretch.id);
+    await until(p, () => !document.querySelector('.player .tl-grip.end')?.hidden);
+    await grip('end', 0.9);
+    let moved = await span();
+    check(t, Math.abs(moved.media.t - 10) < 0.3 && Math.abs(moved.media.end - 18) < 0.4 && moved.headingText === '0:10–0:18', `dragging the end grip moves the stretch's end, not played to (${JSON.stringify(moved.media)} ${moved.headingText})`);
+    was = moved.headingText;
+    await grip('start', 0.6);
+    moved = await span();
+    check(t, Math.abs(moved.media.t - 12) < 0.4 && Math.abs(moved.media.end - 18) < 0.4, `and the start grip its start (${JSON.stringify(moved.media)})`);
+    was = moved.headingText;
+    await grip('end', 0.6);
+    moved = await span();
+    check(t, !(moved.media.end > moved.media.t) && moved.headingText === '0:12' && await p.evaluate(() => document.querySelector('.player .tl-grip.end').classList.contains('out')), `the end dragged onto the start makes it a moment again, with a tab to pull it out (${JSON.stringify(moved.media)})`);
     if (!existsSync(join(ws, 'media', 'clip.webm'))) return void t.done.push('skip  a video\'s timeline (no ffmpeg to make one)');
     await open(p, 'media/clip.webm');
     await until(p, () => document.querySelector('.viewer .tl')?.dur > 0, null, 10000);
@@ -1880,8 +1904,11 @@ const checks = [
     check(t, (await s.evaluate(() => document.querySelector('.pane.active .tab.active')?.title)) === 'trips/pictures/', 'with the search, a note\'s link to a folder opens the folder\'s page');
     // The player's queue, "save as a tag…", with the search closed: the bar to name it comes out over the page.
     await open(s, 'media/quiet.wav');
-    await until(s, () => [...document.querySelectorAll('.pane button')].some((b) => (b.title || '').startsWith('Queue every track')));
-    await s.evaluate(() => [...document.querySelectorAll('.pane button')].find((b) => (b.title || '').startsWith('Queue every track')).click());
+    // Shuffle on, with nothing queued, queues every track (its switch is in the shuffle button's flyout since 12 November 2026).
+    await until(s, () => document.querySelector('.pane .player .pl-shuf'));
+    await s.evaluate(() => document.querySelector('.pane .player .pl-shuf').click());
+    await until(s, () => !document.getElementById('queueFly').hidden);
+    await s.evaluate(() => [...document.querySelectorAll('#queueFly .seg button')].find((b) => b.textContent === 'On').click());
     await until(s, () => [...document.querySelectorAll('.pane .player .qlink')].some((b) => b.textContent.startsWith('save as a tag')));
     await s.evaluate(() => [...document.querySelectorAll('.pane .player .qlink')].find((b) => b.textContent.startsWith('save as a tag')).click());
     check(t, await shown(s, '#pickBar') && await s.evaluate(() => !!document.activeElement?.closest('#pickBar')), 'with the search closed, the queue\'s "save as a tag…" brings out the bar to name it');
@@ -2125,17 +2152,18 @@ const checks = [
   }],
 
   ['tag thumbnails', async (t) => {
-    // Each line under a tag has a small picture: a picture itself, a folder's from inside, a PDF's first page, and the
-    // sign of its kind for a document; in the file list, the front page's #fav and the tag's page (asked).
+    // Each line under a tag has a small picture: a picture itself, a folder's from inside, a PDF's first page, and a
+    // document's first part drawn small (since 12 November 2026: fileThumb); in the file list, the front page's #fav and the tag's page (asked).
     await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Photo', target: 'trips/pictures/photo-1.png' }, { label: 'trips', target: 'trips/' }, { label: 'Fonts', target: 'fonts.pdf' }, { label: 'Attack', target: 'attack.md' }] }] });
     const p = await page(t);
     await open(p, 'styled.html');
     await pressTag(p, 'fav');
     const kinds = () => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((r) => { const b = r.querySelector('.tthumb'); const i = b?.querySelector('img, video'); return [r.dataset.target, !b ? 'none' : i ? (i.tagName === 'IMG' ? (i.naturalWidth > 0 ? 'picture' : 'loading') : 'video') : b.querySelector('svg') ? 'sign' : b.textContent]; }), '#tree .sect.group .kids .file');
-    await until(p, () => [...document.querySelectorAll('#tree .sect.group .kids .file .tthumb img')].filter((i) => i.naturalWidth > 0).length >= 3, null, 15000).catch(() => {});
+    await until(p, () => [...document.querySelectorAll('#tree .sect.group .kids .file .tthumb img')].filter((i) => i.naturalWidth > 0).length >= 4, null, 15000).catch(() => {});
     const got = await kinds();
-    const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'sign' };
-    check(t, got.length === 4 && got.every(([k, v]) => want[k] === v), `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document's sign (${JSON.stringify(got)})`);
+    const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'picture' };
+    const drawn = await p.evaluate(() => !!document.querySelector('#tree .sect.group .kids .file[data-target="attack.md"] .tthumb img.page'));
+    check(t, got.length === 4 && got.every(([k, v]) => want[k] === v) && drawn, `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document drawn small (${JSON.stringify(got)}, drawn: ${drawn})`);
     await open(p, 'tag:fav/');
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item .tthumb').length === 4);
     const big = await p.evaluate(() => Math.round(document.querySelector('.pane.active .tagList .item .tthumb').getBoundingClientRect().width));
@@ -2179,6 +2207,42 @@ const checks = [
     await until(p, () => !document.getElementById('tagAsk').hidden && document.querySelector('#tagAsk .tagSug'));
     check(t, await p.evaluate(() => document.querySelector('#tagAsk .tagSug').firstChild.textContent) === '#fav', '  its box offers #fav first');
     await p.keyboard.press('Escape');
+  }],
+
+  ['shuffle and clear', async (t) => {
+    // Shuffle is a switch in a flyout from its button (on, off back to the order before, shuffle again, clear), and the
+    // queue has a "clear" beside its heading, in the player and in the sidebar, that can be undone (12 November 2026).
+    const p = await page(t), a = 'media/quiet.wav', b = 'media/quiet2.wav';
+    await open(p, a);
+    await until(p, () => document.querySelector('.player .pl-shuf'));
+    const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes('queue:'))) || 'null'));
+    const queueIt = (path) => p.evaluate((x) => document.querySelector(`[data-q="${x}"]`)?.click(), path);
+    if (!(await p.evaluate(() => document.querySelector('[data-q="media/quiet2.wav"]')))) await p.getByText('show as a flat list').click();
+    await queueIt(b); await queueIt(a);
+    let q = await saved();
+    check(t, q?.list.join() === [b, a].join() && !q.shuffled, `queued in the order pressed (${JSON.stringify(q?.list)})`);
+    await p.click('.player .pl-shuf');
+    await until(p, () => !document.getElementById('queueFly').hidden);
+    await p.locator('#queueFly .seg button', { hasText: 'On' }).click();
+    q = await saved();
+    check(t, q.shuffled && q.unshuffled.join() === [b, a].join() && await p.getAttribute('.player .pl-shuf', 'aria-pressed') === 'true', 'shuffle on: the button says so, and the order before is kept');
+    check(t, await p.locator('#queueFly .item', { hasText: 'Shuffle again' }).isVisible(), '  the flyout stays, with "shuffle again"');
+    await p.locator('#queueFly .seg button', { hasText: 'Off' }).click();
+    q = await saved();
+    check(t, !q.shuffled && q.list.join() === [b, a].join(), `off puts the queue back in its order (${JSON.stringify(q.list)})`);
+    await p.keyboard.press('Escape');
+    await p.click('.player .qhead .qclear');
+    q = await saved();
+    check(t, q.list.length === 0 && await p.locator('.player .qnone .qclear', { hasText: 'undo' }).isVisible(), '"clear" beside the queue empties it, and offers undo');
+    await p.click('.player .qnone .qclear');
+    check(t, (await saved()).list.join() === [b, a].join(), '  undo puts it back');
+    await p.click('#mini .mini-qh .qclear');
+    check(t, (await saved()).list.length === 0, 'the sidebar\'s "clear" beside "Up next" too');
+    await p.click('#mini .pl-shuf');
+    await p.locator('#queueFly .seg button', { hasText: 'On' }).click();
+    const all = (await saved()).list.length;
+    await p.locator('#queueFly .seg button', { hasText: 'Off' }).click();
+    check(t, all >= 2 && (await saved()).list.length === 0, `shuffle with nothing queued queues every track (${all}); off goes back to none queued`);
   }],
 
   ['crossfade', async (t) => {

@@ -5,6 +5,7 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
+import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -97,6 +98,7 @@ async function call(url, opts = {}) {
     const r = await fetch(hub.url + url, { ...(url === '/api/docs' ? { cache: 'no-cache' } : {}), ...opts, headers, signal: ctl.signal });
     clearTimeout(timer);
     setOnline(true);
+    sawServer();
     if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') invalidateStorage();
     if (r.status === 412 && r.headers.get('X-Hub-Workspace')) workspaceMoved();
     // 401: this device is not (or no longer) paired with the server.
@@ -1570,6 +1572,7 @@ function setOnline(on) {
 async function cameBack() {
   await flush();
   if (!net.online) return;
+  if (store.get('thumbsOffDue:' + config.root)) sendThumbsOff();   // thumbnails hidden or brought back while out of reach
   // Started without the server: now it can say which device this is.
   if (!session) { try { const r = await call('/api/session', { quiet: true }); if (r.status === 401) return askToPair(); if (r.ok) session = await r.json(); } catch { return; } }
   await loadDocs();
@@ -1898,6 +1901,7 @@ async function showKept(order = 'folder') {
     let mine = false;
     for (const it of list) {
       for (const key of it.keys) {
+        if (it.root === config.root && pinned(key.slice(key.indexOf('|') + 1))) continue;   // the front page stays
         await idb.del('docs', key);
         if (it.root !== config.root) continue;
         mine = true;
@@ -1924,10 +1928,11 @@ async function showKept(order = 'folder') {
     };
   };
   const row = (it, showFolder) => {
-    const r = el('div', 'dev space'), name = el('span', '', it.label), out = el('button', '', 'remove');
+    const r = el('div', 'dev space'), name = el('span', '', it.label), stays = it.here && pinned(it.unit), out = el('button', '', stays ? 'always here' : 'remove');
     name.title = it.unit;
-    out.title = 'Remove this copy from the device. It stays on the server.';
-    twice(out, 'remove from device?', () => drop([it]));
+    out.title = stays ? 'The front page always stays on this device, so the reader opens without the server. Press for the connection.' : 'Remove this copy from the device. It stays on the server.';
+    if (stays) out.onclick = (e) => { e.stopPropagation(); e.preventDefault(); statusFlyout(out); };
+    else twice(out, 'remove from device?', () => drop([it]));
     r.append(name, el('small', '', showFolder ? it.folder || 'at the top' : it.book ? 'book' : ''), el('small', 'size', measuring && !it.size ? '…' : size(it.size)), out);
     if (it.bad) { r.classList.add('bad'); r.insertBefore(el('small', 'say', 'cannot be read: ' + it.bad), out); }
     const open = go(it);
@@ -2493,6 +2498,9 @@ async function keepCopy(path, quiet) {
       if (gallery !== true) { await idb.del('docs', key); throw gallery; }
     }
     kept.add(path);
+    // A track's album picture comes with it (artOf: the folder's cover or the picture beside it), so that its thumbnail
+    // and the player's artwork are there with the server off. Kept as any file is; the track is kept whether or not it is.
+    if (isAudio(path)) { const art = artOf(folderOf(path)); if (art && !kept.has(art) && !gateOf(art)) keepCopy(art, true); }
     askDurable();
     stored = true;
     if (roomSaid) { roomSaid = ''; renderNet(); }   // room was found after all
@@ -2810,6 +2818,10 @@ function paintKeepTop(box) {
   b.title = h.all ? 'Remove the copies from this device (the files stay on the server)' : 'Copy everything in it to this device, to open without the server';
   b.disabled = h.busy || (!h.all && (!net.online || !!keeping));
   b.onclick = () => { if (!h.all) keepFolder(folder); else secondPress(b, 'press again to remove', () => dropFolder(folder)); };
+  // The workspace's own front page (the library) stays on this device: its line has no "remove the copies" (copies are
+  // removed one by one, by folder, or under "everything on this device…" in the settings), and ends in the connection's
+  // mark instead, which opens the flyout (pinned, below).
+  if (!folder) { box.replaceChildren(el('span', '', says + ' '), ...(h.all ? [] : [b]), pinBtn(config.front, true)); box.classList.toggle('kept', h.all); return; }
   box.replaceChildren(el('span', '', says + ' '), b);
   box.classList.toggle('kept', h.all);
   if (getting.has(folder)) paintGot(folder);
@@ -2901,13 +2913,152 @@ function paintKeepBtn(b) {
 }
 const paintKeepBtns = () => document.querySelectorAll('button[data-keep]').forEach(paintKeepBtn);
 function keepBtn(path) {
+  if (pinned(path)) return pinBtn(path);
   const b = el('button', 'ic keepB');
   b.dataset.keep = path;
   paintKeepBtn(b);
   b.onclick = (e) => { e.stopPropagation(); b.disabled = true; if (kept.has(path)) dropCopy(path); else keepCopy(path); };
   return b;
 }
+// ---- the front page stays on this device (12 November 2026) ----------------------------------------------------------
+// The workspace's own front page (config.front: what the title in the header opens, and what the reader opens on) is
+// the way around the reader with the server out of reach, so its copy is not one to remove. It is kept whenever the
+// server is in reach and this device has none (pinFront, after each list of documents), dropCopy and the list of
+// copies leave it be, and where its keep mark was (its tab, its line in the list, the ⋯ menu, the line under the
+// library's title) a mark says it stays here, and pressed opens a small flyout of the connection (statusFlyout): this
+// device's network, the server, and when the server last answered (sawServer). REVIEW.md 121.
+const pinned = (path) => !!path && path === config.front && !!docOf(path) && canKeep(path) && !isPending(path) && !gateOf(path);
+let pinning = false;
+async function pinFront() {
+  const p = config.front;
+  if (!net.online || pinning || !pinned(p)) return;
+  pinning = true;
+  try {
+    if (!kept.has(p)) await keepCopy(p);   // read back before it counts as kept; a refusal is said as any other (noteRefusal)
+    else { const rec = await idb.get('docs', keyOf(p)).catch(() => null); if (rec?.text != null) await keepParts(p, rec.text); }   // its pictures and styles, any missing
+  } finally { pinning = false; }
+}
+// When the server last answered this device (for the hub being looked at), kept on the device so it outlives a reload.
+// Written at most every half minute: every request goes through call().
+function seenAll() { return (net.seen ??= store.get('hub:seen') || {}); }
+const lastSeen = () => seenAll()[hub.url || ''] || 0;
+function sawServer() {
+  const now = Date.now(), at = hub.url || '';
+  seenAll()[at] = now;
+  if (now - (net.seenWrote?.[at] || 0) > 30000) { (net.seenWrote ??= {})[at] = now; store.set('hub:seen', net.seen); }
+}
+const pointRect = (p) => ({ left: p?.x ?? 8, right: p?.x ?? 8, top: p?.y ?? 8, bottom: p?.y ?? 8 });
+// The mark in place of a keep button. `wide`: with words, for the line under the library's title.
+function pinBtn(path, wide = false) {
+  const b = el('button', wide ? 'pinB' : 'ic keepB kept pinB');
+  b.type = 'button';
+  if (wide) { b.append(el('span', 'dot'), el('span', 'pinT', 'always here')); b.title = 'The front page always stays on this device. Press for the connection.'; b.setAttribute('aria-label', b.title); }
+  else setIcon(b, 'kept', 'Always on this device, so the reader opens without the server. Press for the connection.');
+  b.setAttribute('aria-haspopup', 'dialog');
+  b.onclick = (e) => { e.stopPropagation(); e.preventDefault(); statusFlyout(b); };
+  return b;
+}
+function pinMark() {
+  const st = el('button', 'st kept pin', '●');
+  st.type = 'button';
+  st.title = 'Always on this device, so the reader opens without the server. Press for the connection.';
+  st.setAttribute('aria-label', st.title);
+  st.setAttribute('aria-haspopup', 'dialog');
+  st.onclick = (e) => { e.stopPropagation(); e.preventDefault(); statusFlyout(st); };
+  return st;
+}
+// How long ago, in words, with the time itself.
+function agoSaid(t) {
+  if (!t) return 'never, on this device';
+  const s = Math.round((Date.now() - t) / 1000), when = new Date(t), today = when.toDateString() === new Date().toDateString();
+  const at = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (today ? '' : ', ' + when.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }));
+  const ago = s < 45 ? 'just now' : s < 90 ? 'a minute ago' : s < 3600 ? `${Math.round(s / 60)} minutes ago` : s < 5400 ? 'an hour ago' : s < 86400 ? `${Math.round(s / 3600)} hours ago` : s < 172800 ? 'yesterday' : `${Math.round(s / 86400)} days ago`;
+  return `${ago} (${at})`;
+}
+// The flyout: under (or, with no room, over) what was pressed, inside the screen. One at a time; a press elsewhere,
+// Escape or the × closes it. It asks the server once as it opens (`probe`, as the look for it while out of reach does),
+// so what it says is now, and reads the front page's copy back from this device before saying it is there.
+const statusEl = el('div', 'statusFly');
+statusEl.id = 'statusFly';
+statusEl.hidden = true;
+statusEl.setAttribute('role', 'dialog');
+statusEl.setAttribute('aria-label', 'Connection');
+document.body.append(statusEl);
+let statusFrom = null, statusAsk = 0;
+function closeStatus() { if (statusEl.hidden) return; statusEl.hidden = true; statusEl.replaceChildren(); const f = statusFrom; statusFrom = null; if (f?.isConnected) f.focus({ preventScroll: true }); }
+document.addEventListener('pointerdown', (e) => { if (!statusEl.hidden && !statusEl.contains(e.target) && e.target !== statusFrom && !statusFrom?.contains(e.target)) closeStatus(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !statusEl.hidden) { e.preventDefault(); closeStatus(); } });
+addEventListener('resize', () => closeStatus());
+async function statusFlyout(from) {
+  if (!statusEl.hidden && statusFrom === from) return closeStatus();
+  statusFrom = from instanceof Element ? from : null;
+  const ask = ++statusAsk, server = hub.url ? hub.name || new URL(hub.url).host : location.host;
+  const look = { checking: true, copy: null };
+  const line = (label, value, cls = '') => { const r = el('div', 'sfRow ' + cls); r.append(el('span', 'sfK', label), el('span', 'sfV', value)); return r; };
+  const draw = () => {
+    if (ask !== statusAsk) return;
+    const name = docOf(config.front) ? (config.title || titleOf(docOf(config.front))) : 'The front page';
+    const x = el('button', 'sfX', '×');
+    x.type = 'button';
+    x.title = 'Close';
+    x.setAttribute('aria-label', 'Close');
+    x.onclick = () => closeStatus();
+    const head = el('div', 'sfHead');
+    head.append(el('b', '', 'Connection'), x);
+    const dev = navigator.onLine ? 'online' : 'offline (no network)';
+    const srv = look.checking ? 'checking…' : net.online ? 'connected' : 'not reachable';
+    const rows = [
+      head,
+      line('This device', dev, navigator.onLine ? 'ok' : 'warn'),
+      line('Server', srv + ' · ' + server, look.checking ? '' : net.online ? 'ok' : 'warn'),
+      line('Last connected', net.online && !look.checking ? 'now' : agoSaid(lastSeen())),
+    ];
+    if (outbox.length) rows.push(line('Waiting to send', `${outbox.length} change${outbox.length > 1 ? 's' : ''}`, 'warn'));
+    const c = look.copy;
+    rows.push(el('p', 'sfPin ' + (c?.ok ? 'ok' : c ? 'warn' : ''), !c ? `${name} always stays on this device…`
+      : c.ok ? `${name} always stays on this device, so the reader opens without the server (copy from ${agoSaid(c.ts).replace(/ \(.*\)$/, '')}). It cannot be removed.`
+      : c.why ? `${name} should stay on this device, but its copy cannot be read: ${c.why}. ${net.online ? 'It is being copied again.' : 'It will be copied again when the server is in reach.'}`
+      : `${name} is not on this device yet: ${net.online ? 'it is being copied now.' : 'it will be copied the next time the server is in reach.'}`));
+    const again = el('button', 'sfAgain', look.checking ? 'checking…' : 'check now');
+    again.type = 'button';
+    again.disabled = look.checking;
+    again.onclick = () => check();
+    rows.push(again);
+    statusEl.replaceChildren(...rows);
+  };
+  const place = () => {
+    const r = statusFrom?.isConnected ? statusFrom.getBoundingClientRect() : from && !(from instanceof Element) ? from : { left: 8, right: 8, top: 56, bottom: 56 };
+    const w = statusEl.offsetWidth, h = statusEl.offsetHeight, gap = 6;
+    const below = r.bottom + gap + h <= innerHeight - 8 || r.top - gap - h < 8;
+    statusEl.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+    statusEl.style.top = Math.max(8, Math.min(below ? r.bottom + gap : r.top - gap - h, innerHeight - h - 8)) + 'px';
+  };
+  const readCopy = async () => {
+    const p = config.front;
+    if (!pinned(p)) return (look.copy = null);
+    const rec = kept.has(p) ? await idb.get('docs', keyOf(p)).catch(() => null) : null;
+    const why = rec ? await unreadable(keyOf(p)) : '';
+    look.copy = { ok: !!rec && !why, why, ts: rec?.ts || 0 };
+  };
+  const check = async () => {
+    look.checking = true;
+    draw(); place();
+    await call('/api/config', { cache: 'no-store', probe: true, quiet: true, wait: 4000 }).catch(() => {});
+    if (net.online) await pinFront();
+    await readCopy();
+    look.checking = false;
+    if (ask !== statusAsk || statusEl.hidden) return;
+    draw(); place();
+  };
+  closeItemMenu();
+  await readCopy();
+  statusEl.hidden = false;
+  draw(); place();
+  statusEl.querySelector('.sfAgain')?.focus({ preventScroll: true });
+  check();
+}
 async function dropCopy(path) {
+  if (pinned(path)) return;   // the front page stays (pinned, below)
   await idb.del('docs', keyOf(path));
   if (docOf(path)?.links && !hub.url) await dropCards(path);
   if (isHtml(path) && !hub.url) await dropPage(path);
@@ -4106,6 +4257,7 @@ function removeFolder(folder) {
       catch (e) { go.disabled = false; say.textContent = e.offline ? 'The server is not reachable. A folder can only be removed while connected.' : e.message; return; }
       for (const d of allDocs) if (d.path.startsWith(folder + '/') && kept.has(d.path)) await dropCopy(d.path);
       queue = queue.filter((p) => !p.startsWith(folder + '/'));
+      unshuffled = unshuffled.filter((p) => !p.startsWith(folder + '/'));
       saveQueue();
       closeGate();
       await loadConfig();
@@ -4184,6 +4336,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   renderTree();
   renderNet();
   renderPlayers();
+  pinFront();   // behind the list: the front page's copy, if this device has none yet
 }
 
 // ---- only what is on this device ---------------------------------------------------------
@@ -5117,6 +5270,7 @@ function plusBtn(target) {
 // (●; pressed, the copy is removed) or on the server only (○; pressed, a copy is kept). Null for what cannot be kept.
 // `after`: what to draw again once it has changed, besides the file list (which keepCopy and dropCopy draw).
 function keepMark(path, after) {
+  if (pinned(path)) return pinMark();
   if (!isPending(path) && !canKeep(path)) return null;
   const pend = isPending(path), here = kept.has(path);
   const st = el('button', 'st ' + (pend ? 'wait' : here ? 'kept' : ''), pend ? '↑' : here ? '●' : '○');
@@ -6269,15 +6423,56 @@ const tracks = () => docs.filter((d) => isAudio(d.path));
 // order they were added. While it is empty the player goes through every sound
 // file, as before. When it runs out it starts again from the top, unless
 // repeat is set to one song or switched off.
+//
+// Shuffle is a switch (12 November 2026; before, the button shuffled once and there was no way back): on, the queue is
+// put in a random order and what is added meanwhile goes somewhere random after what is playing; off, the queue goes
+// back to the order it had (`unshuffled`), what was added meanwhile after it, and a shuffle begun with nothing queued
+// goes back to nothing queued (every track, in order). The shuffle button opens a flyout (`showQueueFly`) with the
+// switch, "shuffle again" and "clear the queue". Clearing can be undone (`cleared`) until something is queued again.
 let queue = [], repeat = 'all';   // repeat: 'all' (the queue), 'one' (this song), 'off'
-const saveQueue = () => store.set('queue:' + config.root, { list: queue, repeat });
+let shuffled = false, unshuffled = [], cleared = null;
+const saveQueue = () => store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled });
 function loadQueue() {
   const q = store.get('queue:' + config.root);
   queue = Array.isArray(q?.list) ? q.list : [];
   repeat = ['all', 'one', 'off'].includes(q?.repeat) ? q.repeat : 'all';
+  shuffled = q?.shuffled === true;
+  unshuffled = shuffled && Array.isArray(q?.unshuffled) ? q.unshuffled : [];
+  cleared = null;
 }
+// Paths put in the queue: at its end, or with shuffle on, each somewhere random after what is playing.
+function enqueue(paths) {
+  const add = paths.filter((p, i) => !queue.includes(p) && paths.indexOf(p) === i);
+  if (!add.length) return;
+  cleared = null;
+  if (!shuffled) { queue = [...queue, ...add]; return; }
+  unshuffled = [...unshuffled, ...add.filter((p) => !unshuffled.includes(p))];
+  const from = queue.indexOf(nowPath()) + 1;   // 0 when nothing queued is playing
+  for (const p of add) queue.splice(from + Math.floor(Math.random() * (queue.length - from + 1)), 0, p);
+}
+// The queue made `list` (a folder's tracks, say): with shuffle on, in a random order.
+function replaceQueue(list) {
+  cleared = null;
+  queue = [...list];
+  if (shuffled) { unshuffled = [...list]; mix(queue); }
+}
+const mix = (list) => { for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
 function toggleQueue(path) {
-  queue = queue.includes(path) ? queue.filter((p) => p !== path) : [...queue, path];
+  if (queue.includes(path)) { queue = queue.filter((p) => p !== path); unshuffled = unshuffled.filter((p) => p !== path); } else enqueue([path]);
+  saveQueue();
+  renderPlayers();
+}
+function clearQueue() {
+  if (!queue.length) return;
+  cleared = { queue, shuffled, unshuffled };
+  queue = []; shuffled = false; unshuffled = [];
+  saveQueue();
+  renderPlayers();
+}
+function undoClear() {
+  if (!cleared) return;
+  ({ queue, shuffled, unshuffled } = cleared);
+  cleared = null;
   saveQueue();
   renderPlayers();
 }
@@ -6293,14 +6488,81 @@ function moveQueue(path, to) {
   renderPlayers();
 }
 // Put the queue in a random order, keeping what is playing at the top. With
-// nothing queued, every sound file is queued first.
+// nothing queued, every sound file is queued first. Turns shuffle on; pressed again ("shuffle again"), a new order.
 function shuffleQueue() {
-  const now = nowPath(), list = (queue.length ? queue : tracks().map((t) => t.path)).filter((p) => p !== now);
-  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  if (!shuffled) { unshuffled = [...queue]; shuffled = true; }
+  cleared = null;
+  const now = nowPath(), list = mix((queue.length ? queue : tracks().map((t) => t.path)).filter((p) => p !== now));
   queue = now && (!queue.length || queue.includes(now)) ? [now, ...list] : list;
   saveQueue();
   renderPlayers();
 }
+// Shuffle off: the order the queue had before, what was added since after it, what was taken out left out.
+function unshuffle() {
+  if (!shuffled) return;
+  queue = unshuffled.length ? [...unshuffled.filter((p) => queue.includes(p)), ...queue.filter((p) => !unshuffled.includes(p))] : [];
+  shuffled = false;
+  unshuffled = [];
+  saveQueue();
+  renderPlayers();
+}
+// The shuffle button: on or off at a glance; a press opens the flyout with the switch, "shuffle again" and "clear".
+function shuffleBtn() {
+  const b = iconBtn('shuffle', '', 'pl-shuf');
+  b.setAttribute('aria-pressed', String(shuffled));
+  b.setAttribute('aria-haspopup', 'dialog');
+  b.title = (shuffled ? 'Shuffle is on' : 'Shuffle is off') + '. Press for shuffle and the queue';
+  b.setAttribute('aria-label', b.title);
+  b.onclick = (e) => { e.stopPropagation(); if (!queueFly.hidden) closeQueueFly(); else showQueueFly(b, true); };
+  return b;
+}
+const queueFly = el('div');
+queueFly.id = 'queueFly';
+queueFly.hidden = true;
+queueFly.setAttribute('role', 'dialog');
+queueFly.setAttribute('aria-label', 'Shuffle and the queue');
+document.body.append(queueFly);
+let queueFlyAt = null;   // the button it was opened from, to put it beside again when the players are drawn again
+function closeQueueFly() { queueFly.hidden = true; queueFly.replaceChildren(); queueFlyAt = null; }
+function showQueueFly(anchor, focus) {
+  queueFlyAt = anchor.closest('#mini') ? '#mini .pl-shuf' : '.player .pl-shuf';
+  const sw = el('div', 'seg'), off = el('button', '', 'Off'), on = el('button', '', 'On');
+  sw.setAttribute('role', 'group');
+  sw.setAttribute('aria-label', 'Shuffle');
+  off.setAttribute('aria-pressed', String(!shuffled));
+  on.setAttribute('aria-pressed', String(shuffled));
+  off.title = 'Play the queue in the order it was in, or every track in order if nothing was queued';
+  on.title = queue.length ? 'Play the queue in a random order' : 'Queue every track, in a random order';
+  off.onclick = () => { unshuffle(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
+  on.onclick = () => { if (!shuffled) shuffleQueue(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
+  sw.append(off, on);
+  const head = el('div', 'row');
+  head.append(el('span', 'what', 'Shuffle'), sw);
+  const list = [head];
+  if (shuffled) {
+    const again = el('button', 'item', 'Shuffle again');
+    again.title = 'A new random order';
+    again.onclick = () => { shuffleQueue(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
+    list.push(again);
+  }
+  const clear = el('button', 'item danger', queue.length ? `Clear the queue (${queue.length})` : 'The queue is empty');
+  clear.disabled = !queue.length;
+  clear.onclick = () => { clearQueue(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
+  list.push(clear);
+  if (cleared && !queue.length) {
+    const undo = el('button', 'item', `Undo: put the ${cleared.queue.length} back`);
+    undo.onclick = () => { undoClear(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
+    list.push(undo);
+  }
+  queueFly.replaceChildren(...list);
+  queueFly.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = queueFly.offsetWidth, h = queueFly.offsetHeight;
+  queueFly.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - w - 8)) + 'px';
+  queueFly.style.top = (r.top > h + 16 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  if (focus) (shuffled ? on : off).focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!queueFly.hidden && !queueFly.contains(e.target) && !e.target.closest?.('.pl-shuf')) closeQueueFly(); }, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !queueFly.hidden) closeQueueFly(); });
 const REPEATS = { all: ['repeat', 'Repeating the queue. Press to repeat this song only.'], one: ['repeat1', 'Repeating this song. Press to stop repeating.'], off: ['repeat', 'Not repeating. Press to repeat the queue.'] };
 function cycleRepeat() {
   repeat = { all: 'one', one: 'off', off: 'all' }[repeat];
@@ -6444,6 +6706,7 @@ async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
   // A track playing gives way to this one: with crossfade on, it fades out in an element of its own as this fades in.
   const fadeFrom = start && view.crossfade && music.path && !player.paused && !player.ended && player.currentTime > 0.2;
+  const fromSilence = start && (!music.path || player.paused || player.ended);   // nothing was playing (12 November 2026, asked)
   endFade();   // a fade still under way ends here: its old track stops
   if (fadeFrom) crossfadeFrom();
   else if (music.url) URL.revokeObjectURL(music.url);
@@ -6462,9 +6725,16 @@ async function playTrack(path, start = true) {
     save();
     for (const sum of treeEl.querySelectorAll('summary[data-folder]')) paintQuick(sum);
   }
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: path.split('/').pop(), album: path.split('/').slice(0, -1).join(' / ') });
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: path.split('/').pop(), album: path.split('/').slice(0, -1).join(' / ') });
+    // The artwork on the lock screen and in the system's controls: the track's thumbnail, once it is had.
+    fileThumb(path).then((u) => { if (u && music.path === path && navigator.mediaSession.metadata) navigator.mediaSession.metadata.artwork = [{ src: new URL(u, location.href).href, sizes: '480x480', type: 'image/jpeg' }]; });
+  }
   renderPlayers();
   if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
+  // Played from silence on a computer: the player opens in the right pane, beside what is being read, unless a pane
+  // shows it already. Not on a phone (one pane: it would cover what is read) or when the player is what is open.
+  if (fromSilence && !phone.matches && !state.panes.some((x) => isAudio(x?.active || ''))) openDoc(path, { pane: 0, side: true });
 }
 // Next, or previous. "Previous" first goes back to the start of the track; a
 // second press within three seconds goes to the track before.
@@ -6638,10 +6908,9 @@ function transport(withSeek) {
   const [back, on] = skipButtons(() => player);
   row.append(prev, back, play, on, next);
   if (!withSeek) return row;
-  const mix = iconBtn('shuffle', queue.length ? 'Shuffle the queue' : 'Queue every track, in a random order'), again = iconBtn(...REPEATS[repeat], repeat === 'off' ? 'off' : '');
-  mix.onclick = shuffleQueue;
+  const again = iconBtn(...REPEATS[repeat], repeat === 'off' ? 'off' : '');
   again.onclick = cycleRepeat;
-  row.append(mix, again);
+  row.append(shuffleBtn(), again);
   // Keep the track that is playing on this device, or remove its copy.
   if (music.path && !isPending(music.path)) {
     const path = music.path, here = kept.has(path);
@@ -6709,17 +6978,23 @@ function renderPlayers() {
   const name = music.path ? music.path.split('/').pop() : 'Nothing playing', dir = music.path ? music.path.split('/').slice(0, -1).join(' / ') || 'top level' : '';
   for (const box of document.querySelectorAll('.player')) {
     box.replaceChildren(el('div', 'now', name), el('div', 'where', dir), transport(true));
+    const playing = music.path;   // its artwork (fileThumb), over its name, once it is had
+    if (playing) fileThumb(playing).then((u) => { if (u && box.isConnected && music.path === playing && !box.querySelector('img.nowArt')) { const a = thumbImg(playing, u); a.classList.add('nowArt'); box.prepend(a); } });
     if (music.path) box.append(marksRail(music.path));
     // The queue, under the controls: what plays next, in order.
-    box.append(el('h5', '', 'Queue' + (queue.length ? ' · ' + queue.length : '')));
-    if (!queue.length) box.append(el('p', 'qnone', 'Nothing queued, so the player goes through every track. Press the queue button on a track or a video to line it up.'));
+    const qHead = el('h5', 'qhead', 'Queue' + (queue.length ? ' · ' + queue.length : '') + (shuffled ? ' · shuffled' : ''));
+    if (queue.length) qHead.append(clearQBtn());
+    box.append(qHead);
+    if (!queue.length) {
+      const none = el('p', 'qnone', 'Nothing queued, so the player goes through every track. Press the queue button on a track or a video to line it up.');
+      if (cleared) none.prepend('Queue cleared. ', undoQBtn(), ' ');
+      box.append(none);
+    }
     box.append(...queueRows(true));
     if (queue.length) {
-      const clear = el('button', 'qlink', 'clear the queue');
-      clear.onclick = () => { queue = []; saveQueue(); renderPlayers(); };
       const keep = el('button', 'qlink', 'save as a tag…');
       keep.onclick = () => startPick(queue.filter((p) => !gateOf(p)).map((p) => ({ label: p.split('/').pop(), target: encPath(p) })));
-      box.append(clear, keep);
+      box.append(keep);
     }
     box.append(el('h5', '', 'All tracks'));
     // Folders, each a line that opens out with its contents indented under it, unless "show as a flat list" is chosen.
@@ -6769,17 +7044,32 @@ function renderPlayers() {
     // The player opens to the right first, leaving what is being read where it is.
     // With the player already there, the next press opens it in the main pane.
     title.onclick = () => openDoc(music.path, isAudio(state.panes[1]?.active) ? { pane: 0 } : { pane: 0, side: true });
+    // Beside the name, the same two ways said plainly (12 November 2026, asked): ○ opens the player here, in the main
+    // pane; → in the right pane (not on a phone, which shows one pane).
+    const head = el('div', 'mini-head'), here = el('button', 'ic mini-open', '○');
+    here.title = 'Open the player here';
+    here.setAttribute('aria-label', here.title);
+    here.onclick = () => openDoc(music.path, { pane: 0 });
+    head.append(title, here);
+    if (!phone.matches) {
+      const side = el('button', 'ic mini-open', '→');
+      side.title = 'Open the player in the right pane';
+      side.setAttribute('aria-label', side.title);
+      side.onclick = () => openDoc(music.path, { pane: 0, side: true });
+      head.append(side);
+    }
     const row = transport(false);
-    row.append(fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on
+    row.append(shuffleBtn(), fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on
     if (canKeep(music.path)) row.append(keepBtn(music.path));   // what is playing, kept on this device
     row.append(el('span', 'pl-time', ''));
-    mini.replaceChildren(title, row);
+    mini.replaceChildren(head, row);
   }
   // The queue, under the small controls: three rows show at a time, the rest by scrolling.
   if (!mini.hidden && queue.length) {
-    const list = el('div', 'mini-q'), now = nowPath();
+    const list = el('div', 'mini-q'), now = nowPath(), head = el('div', 'mini-qh', 'Up next · ' + queue.length + (shuffled ? ' · shuffled' : ''));
+    head.append(clearQBtn());
     list.append(...queueRows(false));
-    mini.append(list);
+    mini.append(head, list);
     // Keep the place it was scrolled to, unless what is playing has changed.
     const cur = list.querySelector('.cur');
     list.scrollTop = now === miniQ.now || !cur ? miniQ.top : cur.offsetTop;
@@ -6787,9 +7077,25 @@ function renderPlayers() {
     list.onscroll = () => { miniQ.top = list.scrollTop; };
     miniQ.top = list.scrollTop;
   }
+  if (!mini.hidden && !queue.length && cleared) { const head = el('div', 'mini-qh', 'Queue cleared. '); head.append(undoQBtn()); mini.append(head); }
+  if (!queueFly.hidden) { const b = document.querySelector(queueFlyAt); if (b) showQueueFly(b); else closeQueueFly(); }
   paintQueueBtns();
   markPlaying();
   tickPlayers();
+}
+// "clear" beside the queue's heading, in the player and in the sidebar; "undo" once it has been.
+function clearQBtn() {
+  const b = el('button', 'qclear', 'clear');
+  b.title = `Take all ${queue.length} out of the queue (it can be undone)`;
+  b.setAttribute('aria-label', 'Clear the queue');
+  b.onclick = (e) => { e.stopPropagation(); clearQueue(); };
+  return b;
+}
+function undoQBtn() {
+  const b = el('button', 'qclear', 'undo');
+  b.title = `Put the ${cleared.queue.length} back in the queue`;
+  b.onclick = (e) => { e.stopPropagation(); undoClear(); };
+  return b;
 }
 // Mark the playing track in the file list (the list is not rebuilt for this).
 function markPlaying() {
@@ -6814,7 +7120,8 @@ function tickPlayers() {
 // its highlight type, and the note being passed beside it as it plays. Pressing a pin goes there and brings up the
 // swatches, as pressing a highlight does; "mark" (or M) is on where it is playing; dragging along the timeline is on
 // that stretch, as selecting words is in a document; "end at" makes the moment the note box is on (or the mark chosen)
-// run on to where it is playing. Pins nearer than a pin's width are drawn as one, with a count.
+// run on to where it is playing. Pins nearer than a pin's width are drawn as one, with a count. The mark chosen (or the
+// moment held for the next note) has a grip at each end, to drag either end anywhere without playing to it (`retime`).
 // What is playing a file: the video kept alive, or the music player; null if neither has it.
 const mediaFor = (path) => (bg && bg.path === path ? bg.el : music.path && music.path === path ? player : null);
 const lengthOf = (path) => { const m = mediaFor(path); return m && Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 0; };
@@ -6853,6 +7160,9 @@ function marksRail(path) {
     choose: (n, rect) => selectHighlight(n.id, rect),
     show: (n) => showNote(n.id),
     endAt: () => endAt(path),
+    retime: (n, span) => retime(n, span),
+    rehold: (span) => { if (pendingTime?.path === path) { pendingTime = { path, ...span }; renderContext(); paintRails(); } },
+    adjustable: (n) => !n.quote,
     markTitle: 'Mark where it is playing (M): a highlight on this moment, or a note',
   });
   rail.root.dataset.path = path;
@@ -6885,6 +7195,13 @@ function endAt(path) {
   const end = ms(m.currentTime);
   if (!from.id) { pendingTime.end = end; return void renderContext(); }
   noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end, ...(from.src ? { src: from.src } : {}) }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);   // where it is on the web, if it came from there, stays
+}
+// A grip of a mark's timeline was dragged: the mark is on that moment or stretch now (`span`: { t, end }, no `end` a
+// moment). Where it is on the web, if it came from there, stays.
+function retime(n, span) {
+  const media = { ...span, ...(n.media?.src ? { src: n.media.src } : {}) };
+  noteOp({ kind: 'set', id: n.id, fields: { media, headingText: atLabel(span) } }).then(() => { renderContext(); paintRails(); });
+  paintRails();
 }
 // The pins and bands on every timeline shown, from the notes as they are now; and what moves as it plays. A timeline is
 // put on the page in the same step it is made (nothing draws in between), so one that is not on the page has left it.
@@ -8073,6 +8390,7 @@ const thumbSeen = new IntersectionObserver((all) => {
   }
 }, { rootMargin: '200px' });
 function videoThumb(path) {
+  if (thumbOff(path)) return kindSign('video');   // its thumbnail hidden (thumbOff): the sign of its kind
   const v = el('video');
   v.muted = true;
   v.playsInline = true;
@@ -8335,6 +8653,7 @@ const coverSeen = new IntersectionObserver((all) => {
 // The first picture a book shows (its cover, in most): looked for in its first pages. '' if it has none there.
 const bookCovers = new Map();
 async function bookCover(book) {
+  if (thumbOff(book)) return '';
   if (bookCovers.has(book)) return bookCovers.get(book);
   let found = '';
   for (const d of docs.filter((x) => inBook(book, x.path)).slice(0, 3)) {
@@ -8381,6 +8700,7 @@ async function smallPicture(src) {
   } catch { return blob ? URL.createObjectURL(blob) : src; }
 }
 function coverUrl(key) {
+  if (thumbOff(key)) return Promise.resolve('');
   if (!coverUrls.has(key)) coverUrls.set(key, (async () => {
     if (!isPdf(key)) { const p = await bookCover(key); return !p ? '' : smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p)); }
     const drawn = await pdfThumb(key);
@@ -8426,6 +8746,7 @@ const openPdfs = new Map();
 // is not opened a second time for it: its first page is drawn from the document the pane has open, so the start of
 // the file is not fetched and held twice.
 async function pdfThumb(path) {
+  if (thumbOff(path)) return null;
   await new Promise((ok) => setTimeout(ok));   // the pane that draws it may be about to open it
   const open = (await openPdfs.get(path))?.();
   const here = net.online && !hub.url;
@@ -8472,42 +8793,264 @@ function oneCard(article, folder) {
   };
   sign();
   (async () => {
+    const p = one.path;
+    if (thumbOff(one.book || p)) return;   // its thumbnail hidden: the sign of its kind
     const cover = [folder, one.folder].map((f) => covers.get(f)).find(Boolean);
     if (await show(cover)) return;
-    const p = one.path;
-    if (one.book) await show(await bookCover(one.book));
+    if (one.book) { if (!(await show(await bookCover(one.book)))) { const u = await fileThumb(one.book); if (u) put(thumbImg(one.book, u)); } }
     else if (isImage(p)) await show(p);
-    else if (isVideo(p)) { if (playable(p)) put(videoThumb(p)); }
-    else if (isPdf(p)) { const c = await pdfThumb(p); if (c) put(c); }
+    else if (isVideo(p) && playable(p)) put(videoThumb(p));
+    else if (isPdf(p)) { const c = await pdfThumb(p).catch(() => null); if (c) put(c); else { const u = await fileThumb(p); if (u) put(thumbImg(p, u)); } }
+    else { const u = await fileThumb(p); if (u) put(thumbImg(p, u)); }
   })().catch(() => {});
   const h1 = article.querySelector('h1');
   if (h1) h1.before(card); else article.prepend(card);
   return true;
 }
 // The picture that stands for a folder. As an address (folderCoverUrl; for its line in the file list): its cover
-// (its own, else the nearest one inside it), else the first picture in it, else the cover of the first book or PDF
-// in it; '' if it has none. As something to put on a card (folderThumb): the same, with a video's first frame
+// (its own, else the nearest one inside it), else the first picture in it, else the artwork inside one of its first
+// sound files (embeddedArt), else the cover of the first book or PDF in it; '' if it has none. As something to put on a card (folderThumb): the same, with a video's first frame
 // coming before a book's cover. What is found is kept until the list of files changes.
 let folderCovers = new Map();
 function folderCoverUrl(root, books = true) {
   const key = (books ? 'b|' : 'p|') + root;
+  if (thumbOff(root + '/')) return Promise.resolve('');
   if (!folderCovers.has(key)) folderCovers.set(key, (async () => {
     const url = async (p) => (!p ? '' : smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p)));
     const cover = [...covers.keys()].filter((f) => f === root || f.startsWith(root + '/')).sort((a, b) => a.length - b.length)[0];
-    const inside = docs.filter((d) => d.path.startsWith(root + '/') && !gateOf(d.path));
-    const pic = (await url(covers.get(cover))) || (await url(inside.find((d) => isImage(d.path) && !isBookPage(d.path))?.path));
-    if (pic || !books) return pic;
+    const inside = docs.filter((d) => d.path.startsWith(root + '/') && !gateOf(d.path) && !thumbOff(d.path));   // nothing whose own thumbnail is hidden
+    let pic = (await url(covers.get(cover))) || (await url(inside.find((d) => isImage(d.path) && !isBookPage(d.path))?.path));
+    // An album with no picture beside its tracks: the artwork inside the first of them that has one (of the first few).
+    for (const t of pic ? [] : inside.filter((d) => isAudio(d.path)).slice(0, 3)) if ((pic = await embeddedArt(t.path))) break;
+    if (pic || !books) return pic || '';
     const book = inside.find((d) => isBookPage(d.path) || isPdf(d.path));
     return book ? coverUrl(coverKeyOf(book.path)) : '';
   })().catch(() => ''));
   return folderCovers.get(key);
 }
 async function folderThumb(root) {
+  if (thumbOff(root + '/')) return null;
   const img = (u) => { if (!u) return null; const i = el('img'); i.alt = ''; i.src = u; return i; };
   const pic = img(await folderCoverUrl(root, false));
   if (pic) return pic;
-  const video = docs.find((d) => d.path.startsWith(root + '/') && isVideo(d.path) && playable(d.path) && !gateOf(d.path));
+  const video = docs.find((d) => d.path.startsWith(root + '/') && isVideo(d.path) && playable(d.path) && !gateOf(d.path) && !thumbOff(d.path));
   return video ? videoThumb(video.path) : img(await folderCoverUrl(root));
+}
+// ---- thumbnails of files that are not pictures (js/thumbs.js; 12 November 2026, asked) ----
+// A sound file's is its album's picture or the artwork inside it; a markdown document's, an HTML page's and a source
+// file's is its first part drawn small as a page. Each is made from the copy on this device when there is one, so it is
+// there with the server off for whatever is kept; else from the server, reading only what it needs (a sound file's tag,
+// not its sound; a page's first 64 KB). Made once per visit, as a small JPEG; at most THUMBS_HELD are held, the oldest
+// let go first. '' when the file has none, or it cannot be had now (then asked again the next time it is wanted).
+const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isSource(path));
+const THUMBS_HELD = 240;
+const fileThumbs = new Map();   // path → Promise<{ url, own } or { folder }>: own, a picture made here (let go with it); folder, the album's picture (folderArt)
+// Any other file (a PDF or a book whose cover cannot be had, a video that cannot be played here, a file of links), and
+// any of these that has no thumbnail of its own or cannot be read now: the picture in its own folder (artOf), if there
+// is one (12 November 2026, asked). A picture is its own thumbnail. A thumbnail hidden (thumbOff): none.
+function fileThumb(path) {
+  if (!path || isImage(path) || isBookPage(path) || thumbOff(path)) return Promise.resolve('');
+  if (!thumbable(path)) return folderArt(folderOf(path));
+  let got = fileThumbs.get(path);
+  if (got) { fileThumbs.delete(path); fileThumbs.set(path, got); }   // the latest asked for are the last let go
+  else {
+    got = (isAudio(path) ? audioThumb(path) : pageThumb(path)).catch(() => null).then((t) => { if (!t) fileThumbs.delete(path); return t || { url: '' }; });
+    fileThumbs.set(path, got);
+    while (fileThumbs.size > THUMBS_HELD) {
+      const [old, was] = fileThumbs.entries().next().value;
+      fileThumbs.delete(old);
+      was.then((t) => { if (t.own) URL.revokeObjectURL(t.url); });
+    }
+  }
+  return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url || folderArt(folderOf(path))));   // an album's picture is asked of folderArt each time: it is held there
+}
+// What is known to have no thumbnail ({ url: '' } held), told apart from what could not be read now (null: asked again).
+const NONE = { url: '' };
+// A picture's bytes, drawn at most 480 pixels wide as a JPEG of its own.
+async function ownPicture(blob) {
+  const pic = await createImageBitmap(blob);
+  const w = Math.min(480, pic.width), c = el('canvas');
+  c.width = w;
+  c.height = Math.max(1, Math.round((pic.height * w) / pic.width));
+  c.getContext('2d').drawImage(pic, 0, 0, c.width, c.height);
+  pic.close?.();
+  const small = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+  c.width = c.height = 0;
+  return small ? URL.createObjectURL(small) : '';
+}
+// Bytes `start` to `end` of a file: from the copy on this device (a slice of it: the whole is never read for this), else
+// from the server by ranges (each answer is at most 4 MB: MAX_RANGE in hub.cpp; a server that sends the whole file
+// instead is read no further than asked). Null when neither can be had now. `size` is set once it is known.
+function byteReader(path) {
+  const r = { size: null };
+  let copy;
+  r.read = async (start, end) => {
+    if (copy === undefined) copy = onDevice(path) ? (await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)).catch(() => null))?.blob || null : null;
+    if (copy) { r.size = copy.size; return new Uint8Array(await copy.slice(start, end).arrayBuffer()); }
+    if (!net.online) throw unreachable({});
+    const parts = [];
+    let at = start;
+    while (at < end && (r.size == null || at < r.size)) {
+      const res = await call(rawUrl(path), { quiet: true, headers: { Range: `bytes=${at}-${end - 1}` } });
+      if (res.status === 416) break;   // past the end
+      if (!res.ok) throw new Error('the server answered ' + res.status);
+      const whole = res.status !== 206, total = /\/(\d+)$/.exec(res.headers.get('Content-Range') || '')?.[1];
+      if (total) r.size = Number(total); else if (whole) r.size = Number(res.headers.get('Content-Length')) || null;
+      const reader = res.body.getReader();
+      let skip = whole ? at : 0, got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        let v = value;
+        if (skip) { const n = Math.min(skip, v.length); v = v.subarray(n); skip -= n; }
+        if (v.length) { parts.push(v.subarray(0, end - at - got)); got += Math.min(v.length, end - at - got); }
+        if (at + got >= end) { reader.cancel().catch(() => {}); break; }
+      }
+      if (!got) break;   // the end of the file
+      at += got;
+      if (whole) break;
+    }
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  };
+  return r;
+}
+// The picture in a folder, for what is in it (an album's, for its tracks): the folder's cover, else the first picture right
+// beside them (in that folder itself, not one inside it or above it). Shared by everything there; '' if none, or none can be had now.
+const artOf = (folder) => covers.get(folder) || docs.find((d) => folderOf(d.path) === folder && isImage(d.path) && !isBookPage(d.path) && !gateOf(d.path) && !thumbOff(d.path))?.path || '';
+const folderArts = new Map();   // the picture's path → Promise<its small picture>; the last 48 asked for
+function folderArt(folder) {
+  const p = artOf(folder);
+  if (!p) return Promise.resolve('');
+  let got = folderArts.get(p);
+  if (got) { folderArts.delete(p); folderArts.set(p, got); return got.then((t) => t.u || ''); }
+  got = (async () => { const src = net.online ? await mediaSrc(p) : await keptUrl(p), u = await smallPicture(src); return { src, u }; })()
+    .catch(() => ({})).then((t) => { if (!t.u) folderArts.delete(p); return t; });
+  folderArts.set(p, got);
+  while (folderArts.size > 48) {
+    const [old, was] = folderArts.entries().next().value;
+    folderArts.delete(old);
+    was.then((t) => { if (t.u && t.u !== t.src) URL.revokeObjectURL(t.u); });   // one made here; the file's own address stays
+  }
+  return got.then((t) => t.u || '');
+}
+// A folder that is an album: beside its pictures, nothing but sound. There the folder's picture stands for every track
+// and the tracks are not read for their own; elsewhere (a folder of singles, a mix) a track's own artwork comes first.
+const isAlbum = (folder) => { const here = docs.filter((d) => folderOf(d.path) === folder && !isImage(d.path) && !isFront(d.path)); return here.length > 0 && here.every((d) => isAudio(d.path)); };
+async function audioThumb(path) {
+  const folder = folderOf(path);
+  if (isAlbum(folder) && (await folderArt(folder))) return { folder };
+  const url = await embeddedArt(path);
+  if (url) return { url, own: true };
+  if (await folderArt(folder)) return { folder };
+  return url === '' && net.online ? NONE : null;
+}
+// The artwork inside a sound file, as a small picture: '' if it has none; null if the file cannot be read now.
+async function embeddedArt(path) {
+  const r = byteReader(path);
+  let art;
+  try { art = await audioArt(r.read, r.size); } catch { return null; }
+  return art ? ownPicture(new Blob([art.bytes], { type: art.type })) : '';
+}
+// A document's first part drawn small (drawPage): a markdown document, an HTML page (parsed, nothing in it loaded or
+// run) or a source file, with the first picture it shows where it shows it, from this device's copy of it if the page
+// is read from there. At most the first 64 KB of the text is read.
+const PAGE_READ = 65536;
+async function pageThumb(path) {
+  let text = null;
+  if (onDevice(path)) {
+    const copy = await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)).catch(() => null);
+    text = copy?.text != null ? copy.text.slice(0, PAGE_READ) : copy?.blob ? await copy.blob.slice(0, PAGE_READ).text() : null;
+  }
+  if (text == null) {
+    if (!net.online) return null;
+    const r = byteReader(path);
+    text = new TextDecoder().decode(await r.read(0, PAGE_READ)).replace(/�$/, '');   // a character cut at the end
+  }
+  const blocks = isHtml(path) ? htmlPage(parsePage(path, text)) : /\.(md|markdown)$/i.test(path) ? markdownPage(text) : codePage(text);
+  if (!blocks.length) return NONE;
+  let pic = null;
+  const src = blocks.find((b) => b.k === 'img')?.src;
+  if (relOnly(src)) {
+    try {
+      const p = resolve(path, src.split('#')[0]), u = !isImage(p) ? '' : net.online && !hub.url ? await mediaSrc(p) : await keptUrl(p);
+      if (u) { pic = new Image(); pic.src = u; await pic.decode(); }
+    } catch { pic = null; }
+  }
+  const ext = /(?:\.([a-z0-9]+)|\/([A-Za-z]+))$/i.exec(path);
+  const c = drawPage(el('canvas'), blocks, pic, (ext?.[1] || ext?.[2] || '').toUpperCase());
+  const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.8));
+  c.width = c.height = 0;
+  return blob ? { url: URL.createObjectURL(blob), own: true } : null;
+}
+// A thumbnail as a picture to put in place of a sign: a page drawn small shows its top on a square card.
+// ---- thumbnails hidden, on every device (12 November 2026, asked) ----
+// Any thumbnail can be hidden from the menu on an item ("Hide its thumbnail"): a file's, a book's, a folder's. Hidden, it
+// shows the sign of its kind wherever it was, and nothing is fetched or drawn for it; "Show its thumbnail again" brings
+// it back. Kept on the hub with the settings (hub.json's "thumbsOff"; js/thumbs.js, validOff and mergeOff), so every
+// device has the same; and on this device, so it holds offline: a change made out of reach is sent when the hub answers
+// again (cameBack), merged by when each was last changed. Targets: a file's or a book's path, a folder's ending in "/".
+let thumbsOff = new Map();   // target → { target, ts, off }
+const thumbOff = (target) => !!target && thumbsOff.get(target)?.off === true;
+function loadThumbsOff() {
+  const root = config.root, mine = validOff(store.get('thumbsOff:' + root)), theirs = validOff(config.thumbsOff), due = store.get('thumbsOffDue:' + root);
+  const list = due && mine ? mergeOff(theirs || [], mine) : theirs || mine || [];
+  thumbsOff = new Map(list.map((x) => [x.target, x]));
+  store.set('thumbsOff:' + root, list);
+  if (due) sendThumbsOff();
+}
+async function sendThumbsOff() {
+  const root = config.root;
+  store.set('thumbsOffDue:' + root, true);
+  try {
+    const c = await api('/api/config', 'PUT', { thumbsOff: [...thumbsOff.values()] });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('thumbsOffDue:' + root, false);
+  } catch { /* still due: sent when the hub answers again, or when the reader next starts with it in reach */ }
+}
+// The settings were read again because hub.json changed (another device hid or brought one back): taken, if they differ.
+function thumbsOffChanged() {
+  if (store.get('thumbsOffDue:' + config.root)) return;
+  const theirs = validOff(config.thumbsOff) || [];
+  if (JSON.stringify(theirs) === JSON.stringify([...thumbsOff.values()])) return;
+  thumbsOff = new Map(theirs.map((x) => [x.target, x]));
+  store.set('thumbsOff:' + config.root, theirs);
+  thumbsRedraw();
+}
+function setThumbOff(target, off) {
+  thumbsOff.set(target, { target, ts: Date.now(), off });
+  store.set('thumbsOff:' + config.root, [...thumbsOff.values()]);
+  sendThumbsOff();
+  thumbsRedraw();
+}
+// Drawn again wherever thumbnails are shown: the file list, the player, the tabs' covers, and the pages of folders, the
+// Inbox, tags and collections (a document's own page has none).
+function thumbsRedraw() {
+  folderCovers = new Map();   // a folder's picture is chosen from what in it is not hidden
+  renderTree();
+  renderPlayers();
+  paintCoverBtn();
+  for (let i = 0; i < views.length; i++) {
+    const p = state.panes[i]?.active, d = p && docOf(p);
+    if (p && (isFront(p) || !d || d.gallery || d.made)) showDoc(i, null, true);
+  }
+}
+// The sign of a kind, where a thumbnail would be.
+function kindSign(kind) {
+  const i = el('i');
+  i.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[kind]}</svg>`;
+  return i;
+}
+function thumbImg(path, url) {
+  const img = el('img', isAudio(path) ? 'art' : 'page');
+  img.alt = '';
+  img.onerror = () => img.remove();
+  img.src = url;
+  return img;
 }
 // In the file list, the sign before a folder's or a book's name gives way to its picture, where it has one (a book
 // its cover, an album its artwork): fetched when the line comes into sight, one at a time (see coverSeen).
@@ -8577,7 +9120,7 @@ function folderCards(pane, kids) {
       play.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${PLAY_ICONS.play}</svg>`;
       play.title = songs.length === 1 ? 'Play it' : `Play these ${songs.length} tracks, one after another`;
       play.setAttribute('aria-label', play.title);
-      play.onclick = (e) => { e.stopPropagation(); queue = songs; saveQueue(); playTrack(songs[0]); renderPlayers(); };
+      play.onclick = (e) => { e.stopPropagation(); replaceQueue(songs); saveQueue(); playTrack(queue[0]); renderPlayers(); };
       t.append(play);
     }
     const go = (e) => {
@@ -8769,19 +9312,24 @@ function inboxBody(article, pane, folder) {
     t.tabIndex = 0;
     t.setAttribute('role', 'button');
     t.title = p + (isPending(p) ? '\nwaiting to be sent' : '');
-    if (isImage(p)) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
-    else if (isVideo(p) && playable(p)) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
+    const off = thumbOff(d.book || p);   // its thumbnail hidden: the sign of its kind, and nothing fetched for it
+    if (isImage(p) && !off) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
+    else if (isVideo(p) && playable(p) && !off) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
     else {
       const sign = el('i');
-      sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[booky ? 'docs' : isAudio(p) ? 'audio' : isVideo(p) ? 'video' : d.links ? 'pics' : 'notes']}</svg>`;
+      sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[booky ? 'docs' : isAudio(p) ? 'audio' : isVideo(p) ? 'video' : isImage(p) ? 'pics' : d.links ? 'pics' : 'notes']}</svg>`;
       t.append(sign);
-      if (booky) {
+      if (booky && !off) {
         t.fill = async () => {
           let pic = null;
           if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
-          else pic = await pdfThumb(p);
+          else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
+          if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }   // none of its own: the picture in its folder
           if (pic && t.isConnected) sign.replaceWith(pic);
         };
+        coverSeen.observe(t);
+      } else if (!off && !isImage(p)) {   // a sound file's artwork, a document's page drawn small, else the picture in its folder
+        t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
         coverSeen.observe(t);
       }
     }
@@ -8824,7 +9372,7 @@ function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + fold
   const nameOf = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
   const signOf = (d) => KIND_ICONS[d.book || isPdf(d.path) ? 'docs' : isImage(d.path) ? 'pics' : isVideo(d.path) ? 'video' : isAudio(d.path) ? 'audio' : d.links ? 'pics' : isSource(d.path) ? 'code' : 'notes'];
   const spread = new Set(files.map((d) => folderOf(fileOf(d)))).size > 1;
-  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path), pics = files.some(pictured);
+  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path) || thumbable(d.path) || !!artOf(folderOf(d.path)), pics = files.some(pictured);
   const table = el('table', 'files'), head = el('thead'), body = el('tbody'), hr = el('tr');
   const cols = [['', '', 'sign'], ...(pics ? [['', '', 'pic']] : []), ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['changed', 'Changed', 'when'], ['', '', 'dl']];
   cols.forEach(([by, label, cls]) => {
@@ -8885,17 +9433,19 @@ function bookKeep(d) {
   return b;
 }
 // A line's small picture: a picture itself (lazily), a video's first frame (videoThumb), a PDF's first page or a book's
-// cover (coverUrl: drawn once, small, for this visit, when the line comes into sight). Empty for anything else.
+// cover (coverUrl: drawn once, small, for this visit, when the line comes into sight), a sound file's artwork or a
+// document's page drawn small (fileThumb, likewise). Empty for anything else.
 function thumbCell(d) {
   const td = el('td', 'pic'), p = d.path;
+  if (thumbOff(d.book || p)) return td;   // its thumbnail hidden
   if (!d.book && isVideo(p) && playable(p)) { td.append(videoThumb(p)); return td; }
-  if (!d.book && !isPdf(p) && !isImage(p)) return td;
+  if (!d.book && !isPdf(p) && !isImage(p)) { td.fill = async () => { const u = await fileThumb(p); if (u && td.isConnected) td.append(thumbImg(p, u)); }; coverSeen.observe(td); return td; }
   const img = el('img');
   img.alt = '';
   img.loading = 'lazy';
   img.onerror = () => img.remove();
   if (isImage(p)) { pictureSrc(p).then((u) => { if (u) img.src = u; }); td.append(img); return td; }
-  td.fill = async () => { const u = await coverUrl(d.book || p); if (u && td.isConnected) { img.src = u; td.append(img); } };
+  td.fill = async () => { const u = (await coverUrl(d.book || p)) || (await fileThumb(d.book || p)); if (u && td.isConnected) { img.src = u; td.append(img); } };
   coverSeen.observe(td);
   return td;
 }
@@ -8965,6 +9515,8 @@ function itemActions(it) {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
       if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
       else if (net.online && !keeping) put('Keep the whole book on this device', () => keepAll(givenName(it.path).replace(/\.epub$/i, ''), missing, it.path));
+    } else if (pinned(it.path)) {
+      put('Always on this device: connection…', () => statusFlyout(phone.matches ? $('mMore') : pointRect(menuAt)));   // under the phone's ⋯, or where the menu was
     } else if (canKeep(it.path) && !gateOf(it.path) && !isPending(it.path)) {
       if (kept.has(it.path)) put('Remove from this device', () => dropCopy(it.path), true);
       else if (net.online) put('Keep on this device', () => keepCopy(it.path));
@@ -8972,6 +9524,7 @@ function itemActions(it) {
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
+    put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
     out.push(showHereAct(it));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
     else put('Put away on this device', () => putAside([it.path]));
@@ -8985,6 +9538,7 @@ function itemActions(it) {
     }
     put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
+    put(thumbOff(it.path + '/') ? 'Show its picture again' : 'Hide its picture (on every device)', () => setThumbOff(it.path + '/', !thumbOff(it.path + '/')));
     out.push(showHereAct(it));
     if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
     else put('Put away on this device', () => putAside([it.path + '/']));
@@ -11289,8 +11843,8 @@ pickName.addEventListener('keydown', (e) => { if (e.key === 'Enter') savePick();
 // until pressed, like them. Pressing a group lists what is in it, there.
 // A small picture for what a target names, before its name on a line under a tag (the file list, the search, the front
 // page's #fav and Tags, a tag's page; 25 October 2026, asked): a picture itself, a video's first frame, a PDF's first
-// page or a book's cover, a folder's picture from inside; anything else (a document, a note, a collection, a tag) the
-// sign of its kind. Fetched when the line comes into sight, one at a time (coverSeen), as the file list's covers are;
+// page or a book's cover, a folder's picture from inside, a sound file's artwork, a document's page drawn small
+// (fileThumb); anything else (a note, a collection, a tag) the sign of its kind. Fetched when the line comes into sight, one at a time (coverSeen), as the file list's covers are;
 // nothing of a locked folder.
 function targetThumb(target) {
   const box = el('span', 'tthumb'), kind = targetKind(target), path = targetPath(target);
@@ -11302,16 +11856,20 @@ function targetThumb(target) {
   const book = !docOf(path) && bookSet.has(path);
   if (kind === 'folder' || book) {
     sign(book ? 'docs' : 'mixed');
-    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? () => coverUrl(path) : () => folderThumb(path));
+    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? async () => (await coverUrl(path)) || fileThumb(path) : () => folderThumb(path));
     return box;
   }
   const d = docOf(path);
   if (!d || gateOf(path)) { sign('docs'); return box; }
-  if (isImage(path)) { sign('pics'); later(() => pictureSrc(path)); }
+  const own = async () => { const u = await fileThumb(path); return u ? thumbImg(path, u) : null; };   // its own, else its folder's picture
+  if (thumbOff(path)) sign(isImage(path) ? 'pics' : isVideo(path) ? 'video' : isAudio(path) ? 'audio' : 'docs');
+  else if (isImage(path)) { sign('pics'); later(() => pictureSrc(path)); }
   else if (isVideo(path) && playable(path)) box.replaceChildren(videoThumb(path));
-  else if (isPdf(path)) { sign('docs'); later(() => coverUrl(path)); }
-  else if (isAudio(path)) sign('audio');
-  else sign(/\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
+  else if (isPdf(path)) { sign('docs'); later(async () => (await coverUrl(path)) || own()); }
+  else {
+    sign(isAudio(path) ? 'audio' : isVideo(path) ? 'video' : /\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
+    later(own);
+  }
   return box;
 }
 // The buttons on a line of what is under a tag, in the file list, the search and the front page's #fav: for a file,
@@ -11435,7 +11993,7 @@ function tagBody(article, pane, tag) {
   const plays = g.items.map((x) => fileTarget(x.target)).filter((p) => p && (isAudio(p) || isVideo(p)));
   if (plays.length) {
     const play = el('button', 'qlink', 'add to the queue');
-    play.onclick = () => { queue = [...queue, ...plays.filter((p) => !queue.includes(p))]; saveQueue(); renderPlayers(); };
+    play.onclick = () => { enqueue(plays); saveQueue(); renderPlayers(); };
     foot.append(play);
   }
   if (foot.children.length) article.append(foot);
@@ -11849,7 +12407,7 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     }
     if (plays.length) {
       const play = el('button', 'qlink', 'add to the queue');
-      play.onclick = () => { queue = [...queue, ...plays.filter((p) => !queue.includes(p))]; saveQueue(); renderPlayers(); };
+      play.onclick = () => { enqueue(plays); saveQueue(); renderPlayers(); };
       foot.append(play);
     }
     // Deleting takes away what was put under it; a tag the files give themselves stays while they do.
@@ -13657,7 +14215,7 @@ async function applyChanges() {
   // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
   // what was being done there, a drag along a timeline among them (REVIEW.md 74).
   const settings = others.includes('hub.json') && rest() !== was;
-  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); alikeIdx = null; }
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); thumbsOffChanged(); alikeIdx = null; }
   if (others.every((f) => f === 'hub.json') && !settings) return;
   await loadDocs();
   if (editing) return;
@@ -13720,6 +14278,7 @@ $('moved').onclick = () => { location.href = '/'; };
   loadQueue();
   loadGroups();
   loadCollections();
+  loadThumbsOff();
   pendingFiles = store.get('pending:' + config.root) || [];
   kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
   if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();
