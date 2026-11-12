@@ -736,6 +736,10 @@
   /* the sidebar's footer, below the outline and outside its scrolling: the name, then one line of icons with the time at its end */
   #mini { flex: none; margin-left: -14px; padding: 6px 10px 6px 14px; border-top: 1px solid var(--rule); background: var(--shade); font-size: 12px; }
   #mini .pl-row { flex-wrap: nowrap; gap: 1px; margin: 0; }
+  #mini .mini-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  #mini .mini-head a { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #mini .mini-open { flex: none; width: 24px; height: 22px; padding: 0; border: 0; background: none; color: var(--muted); font: 15px/1 var(--head); cursor: pointer; }
+  #mini .mini-open:hover, #mini .mini-open:focus-visible { color: var(--accent); }
   #mini .pl-row .ic { width: 22px; height: 22px; padding: 4px; border: 0; margin: 0; }
   /* the queue in the sidebar: three rows deep, the rest by scrolling */
   #mini .mini-q { position: relative; max-height: 78px; overflow-y: auto; margin-top: 4px; }

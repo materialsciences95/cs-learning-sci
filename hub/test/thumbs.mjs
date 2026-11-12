@@ -3,7 +3,7 @@
 // picture runs across pages; a WAV with an "id3 " chunk), asking only for the pieces it needs; and a markdown
 // document and a source file as the blocks a small page is drawn from.
 //   node test/thumbs.mjs
-import { audioArt, id3Picture, markdownPage, codePage, pictureType } from '../js/thumbs.js';
+import { audioArt, id3Picture, markdownPage, codePage, pictureType, validOff, mergeOff } from '../js/thumbs.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 
@@ -103,6 +103,13 @@ check(bl.filter((b) => b.k === 'li').map((b) => b.t).join('|') === 'injective|su
 check(bl.some((b) => b.k === 'code' && b.t === 'int f(int x) { return x; }') && bl.at(-1).k === 'quote', 'markdown: code and a quote');
 check(markdownPage('x\n'.repeat(5000)).length < 5000 && markdownPage(('# h\n\n' + 'word '.repeat(100) + '\n\n').repeat(200)).length < 60, 'markdown: no more than fills a small page');
 check(codePage('a\n'.repeat(500))[0].t.split('\n').length === 60, 'source: its first lines');
+
+// Thumbnails hidden on one device and brought back on another: the later word on each target stands.
+const hub = [{ target: 'a.mp3', ts: 10, off: true }, { target: 'B/', ts: 5, off: true }];
+const phone = [{ target: 'a.mp3', ts: 20, off: false }, { target: 'B/', ts: 1, off: false }, { target: 'c.md', ts: 3, off: true }, { target: 'bad\u0007', ts: 1, off: true }, { target: 'd', off: 'yes' }];
+const m = Object.fromEntries(mergeOff(hub, phone).map((x) => [x.target, x.off]));
+check(m['a.mp3'] === false && m['B/'] === true && m['c.md'] === true && Object.keys(m).length === 3, `hidden thumbnails merged by when each was last changed (${JSON.stringify(m)})`);
+check(validOff(null) === null && validOff([{ target: 'x', off: true }])[0].ts === 0, 'hidden thumbnails: a list or nothing, a missing time as 0');
 
 console.log(`${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);

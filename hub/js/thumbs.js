@@ -320,3 +320,19 @@ export function drawPage(canvas, blocks, pic, label) {
   }
   return canvas;
 }
+
+// ---- thumbnails hidden, the same on every device ------------------------------------------------------------------
+// The hub keeps them in its settings (hub.json's "thumbsOff"; server-cpp/API.md): [{ target, ts, off }], where target
+// is a file's or a book's path or a folder's ending in "/", ts when it was last changed, off whether it is hidden. A
+// thumbnail brought back stays listed with off false, so that a device that hid it while out of reach and sends its list
+// later does not hide it again: of two entries for one target, the later is kept.
+export function validOff(list) {
+  if (!Array.isArray(list)) return null;
+  return list.filter((x) => x && typeof x.target === 'string' && x.target && x.target.length <= 1000 && !/[\u0000-\u001f\u007f]/.test(x.target) && typeof x.off === 'boolean')
+    .map((x) => ({ target: x.target, ts: typeof x.ts === 'number' && x.ts >= 0 ? x.ts : 0, off: x.off }));
+}
+export function mergeOff(...lists) {
+  const by = new Map();
+  for (const list of lists) for (const x of validOff(list) || []) { const had = by.get(x.target); if (!had || x.ts >= had.ts) by.set(x.target, x); }
+  return [...by.values()].slice(0, 5000);
+}

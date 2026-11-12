@@ -5,7 +5,7 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
-import { audioArt, markdownPage, htmlPage, codePage, drawPage } from './js/thumbs.js';
+import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -1527,6 +1527,7 @@ function setOnline(on) {
 async function cameBack() {
   await flush();
   if (!net.online) return;
+  if (store.get('thumbsOffDue:' + config.root)) sendThumbsOff();   // thumbnails hidden or brought back while out of reach
   // Started without the server: now it can say which device this is.
   if (!session) { try { const r = await call('/api/session', { quiet: true }); if (r.status === 401) return askToPair(); if (r.ok) session = await r.json(); } catch { return; } }
   await loadDocs();
@@ -6353,6 +6354,7 @@ async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
   // A track playing gives way to this one: with crossfade on, it fades out in an element of its own as this fades in.
   const fadeFrom = start && view.crossfade && music.path && !player.paused && !player.ended && player.currentTime > 0.2;
+  const fromSilence = start && (!music.path || player.paused || player.ended);   // nothing was playing (12 November 2026, asked)
   endFade();   // a fade still under way ends here: its old track stops
   if (fadeFrom) crossfadeFrom();
   else if (music.url) URL.revokeObjectURL(music.url);
@@ -6378,6 +6380,9 @@ async function playTrack(path, start = true) {
   }
   renderPlayers();
   if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
+  // Played from silence on a computer: the player opens in the right pane, beside what is being read, unless a pane
+  // shows it already. Not on a phone (one pane: it would cover what is read) or when the player is what is open.
+  if (fromSilence && !phone.matches && !state.panes.some((x) => isAudio(x?.active || ''))) openDoc(path, { pane: 0, side: true });
 }
 // Next, or previous. "Previous" first goes back to the start of the track; a
 // second press within three seconds goes to the track before.
@@ -6684,11 +6689,25 @@ function renderPlayers() {
     // The player opens to the right first, leaving what is being read where it is.
     // With the player already there, the next press opens it in the main pane.
     title.onclick = () => openDoc(music.path, isAudio(state.panes[1]?.active) ? { pane: 0 } : { pane: 0, side: true });
+    // Beside the name, the same two ways said plainly (12 November 2026, asked): ○ opens the player here, in the main
+    // pane; → in the right pane (not on a phone, which shows one pane).
+    const head = el('div', 'mini-head'), here = el('button', 'ic mini-open', '○');
+    here.title = 'Open the player here';
+    here.setAttribute('aria-label', here.title);
+    here.onclick = () => openDoc(music.path, { pane: 0 });
+    head.append(title, here);
+    if (!phone.matches) {
+      const side = el('button', 'ic mini-open', '→');
+      side.title = 'Open the player in the right pane';
+      side.setAttribute('aria-label', side.title);
+      side.onclick = () => openDoc(music.path, { pane: 0, side: true });
+      head.append(side);
+    }
     const row = transport(false);
     row.append(fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on
     if (canKeep(music.path)) row.append(keepBtn(music.path));   // what is playing, kept on this device
     row.append(el('span', 'pl-time', ''));
-    mini.replaceChildren(title, row);
+    mini.replaceChildren(head, row);
   }
   // The queue, under the small controls: three rows show at a time, the rest by scrolling.
   if (!mini.hidden && queue.length) {
@@ -7988,6 +8007,7 @@ const thumbSeen = new IntersectionObserver((all) => {
   }
 }, { rootMargin: '200px' });
 function videoThumb(path) {
+  if (thumbOff(path)) return kindSign('video');   // its thumbnail hidden (thumbOff): the sign of its kind
   const v = el('video');
   v.muted = true;
   v.playsInline = true;
@@ -8250,6 +8270,7 @@ const coverSeen = new IntersectionObserver((all) => {
 // The first picture a book shows (its cover, in most): looked for in its first pages. '' if it has none there.
 const bookCovers = new Map();
 async function bookCover(book) {
+  if (thumbOff(book)) return '';
   if (bookCovers.has(book)) return bookCovers.get(book);
   let found = '';
   for (const d of docs.filter((x) => inBook(book, x.path)).slice(0, 3)) {
@@ -8296,6 +8317,7 @@ async function smallPicture(src) {
   } catch { return blob ? URL.createObjectURL(blob) : src; }
 }
 function coverUrl(key) {
+  if (thumbOff(key)) return Promise.resolve('');
   if (!coverUrls.has(key)) coverUrls.set(key, (async () => {
     if (!isPdf(key)) { const p = await bookCover(key); return !p ? '' : smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p)); }
     const drawn = await pdfThumb(key);
@@ -8341,6 +8363,7 @@ const openPdfs = new Map();
 // is not opened a second time for it: its first page is drawn from the document the pane has open, so the start of
 // the file is not fetched and held twice.
 async function pdfThumb(path) {
+  if (thumbOff(path)) return null;
   await new Promise((ok) => setTimeout(ok));   // the pane that draws it may be about to open it
   const open = (await openPdfs.get(path))?.();
   const here = net.online && !hub.url;
@@ -8387,14 +8410,15 @@ function oneCard(article, folder) {
   };
   sign();
   (async () => {
+    const p = one.path;
+    if (thumbOff(one.book || p)) return;   // its thumbnail hidden: the sign of its kind
     const cover = [folder, one.folder].map((f) => covers.get(f)).find(Boolean);
     if (await show(cover)) return;
-    const p = one.path;
-    if (one.book) await show(await bookCover(one.book));
+    if (one.book) { if (!(await show(await bookCover(one.book)))) { const u = await fileThumb(one.book); if (u) put(thumbImg(one.book, u)); } }
     else if (isImage(p)) await show(p);
-    else if (isVideo(p)) { if (playable(p)) put(videoThumb(p)); }
-    else if (isPdf(p)) { const c = await pdfThumb(p); if (c) put(c); }
-    else if (thumbable(p)) { const u = await fileThumb(p); if (u) put(thumbImg(p, u)); }
+    else if (isVideo(p) && playable(p)) put(videoThumb(p));
+    else if (isPdf(p)) { const c = await pdfThumb(p).catch(() => null); if (c) put(c); else { const u = await fileThumb(p); if (u) put(thumbImg(p, u)); } }
+    else { const u = await fileThumb(p); if (u) put(thumbImg(p, u)); }
   })().catch(() => {});
   const h1 = article.querySelector('h1');
   if (h1) h1.before(card); else article.prepend(card);
@@ -8407,10 +8431,11 @@ function oneCard(article, folder) {
 let folderCovers = new Map();
 function folderCoverUrl(root, books = true) {
   const key = (books ? 'b|' : 'p|') + root;
+  if (thumbOff(root + '/')) return Promise.resolve('');
   if (!folderCovers.has(key)) folderCovers.set(key, (async () => {
     const url = async (p) => (!p ? '' : smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p)));
     const cover = [...covers.keys()].filter((f) => f === root || f.startsWith(root + '/')).sort((a, b) => a.length - b.length)[0];
-    const inside = docs.filter((d) => d.path.startsWith(root + '/') && !gateOf(d.path));
+    const inside = docs.filter((d) => d.path.startsWith(root + '/') && !gateOf(d.path) && !thumbOff(d.path));   // nothing whose own thumbnail is hidden
     let pic = (await url(covers.get(cover))) || (await url(inside.find((d) => isImage(d.path) && !isBookPage(d.path))?.path));
     // An album with no picture beside its tracks: the artwork inside the first of them that has one (of the first few).
     for (const t of pic ? [] : inside.filter((d) => isAudio(d.path)).slice(0, 3)) if ((pic = await embeddedArt(t.path))) break;
@@ -8421,10 +8446,11 @@ function folderCoverUrl(root, books = true) {
   return folderCovers.get(key);
 }
 async function folderThumb(root) {
+  if (thumbOff(root + '/')) return null;
   const img = (u) => { if (!u) return null; const i = el('img'); i.alt = ''; i.src = u; return i; };
   const pic = img(await folderCoverUrl(root, false));
   if (pic) return pic;
-  const video = docs.find((d) => d.path.startsWith(root + '/') && isVideo(d.path) && playable(d.path) && !gateOf(d.path));
+  const video = docs.find((d) => d.path.startsWith(root + '/') && isVideo(d.path) && playable(d.path) && !gateOf(d.path) && !thumbOff(d.path));
   return video ? videoThumb(video.path) : img(await folderCoverUrl(root));
 }
 // ---- thumbnails of files that are not pictures (js/thumbs.js; 12 November 2026, asked) ----
@@ -8436,8 +8462,12 @@ async function folderThumb(root) {
 const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isSource(path));
 const THUMBS_HELD = 240;
 const fileThumbs = new Map();   // path → Promise<{ url, own } or { folder }>: own, a picture made here (let go with it); folder, the album's picture (folderArt)
+// Any other file (a PDF or a book whose cover cannot be had, a video that cannot be played here, a file of links), and
+// any of these that has no thumbnail of its own or cannot be read now: the picture in its own folder (artOf), if there
+// is one (12 November 2026, asked). A picture is its own thumbnail. A thumbnail hidden (thumbOff): none.
 function fileThumb(path) {
-  if (!thumbable(path)) return Promise.resolve('');
+  if (!path || isImage(path) || isBookPage(path) || thumbOff(path)) return Promise.resolve('');
+  if (!thumbable(path)) return folderArt(folderOf(path));
   let got = fileThumbs.get(path);
   if (got) { fileThumbs.delete(path); fileThumbs.set(path, got); }   // the latest asked for are the last let go
   else {
@@ -8449,7 +8479,7 @@ function fileThumb(path) {
       was.then((t) => { if (t.own) URL.revokeObjectURL(t.url); });
     }
   }
-  return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url));   // an album's picture is asked of folderArt each time: it is held there
+  return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url || folderArt(folderOf(path))));   // an album's picture is asked of folderArt each time: it is held there
 }
 // What is known to have no thumbnail ({ url: '' } held), told apart from what could not be read now (null: asked again).
 const NONE = { url: '' };
@@ -8504,9 +8534,9 @@ function byteReader(path) {
   };
   return r;
 }
-// An album's picture, for its tracks: the folder's cover, else a picture right beside them, else the cover of the folder
-// above (an album in folders "CD1", "CD2"). Shared by every track there; '' if none, or none can be had now.
-const artOf = (folder) => covers.get(folder) || docs.find((d) => folderOf(d.path) === folder && isImage(d.path) && !isBookPage(d.path) && !gateOf(d.path))?.path || (folder && covers.get(folderOf(folder))) || '';
+// The picture in a folder, for what is in it (an album's, for its tracks): the folder's cover, else the first picture right
+// beside them (in that folder itself, not one inside it or above it). Shared by everything there; '' if none, or none can be had now.
+const artOf = (folder) => covers.get(folder) || docs.find((d) => folderOf(d.path) === folder && isImage(d.path) && !isBookPage(d.path) && !gateOf(d.path) && !thumbOff(d.path))?.path || '';
 const folderArts = new Map();   // the picture's path → Promise<its small picture>; the last 48 asked for
 function folderArt(folder) {
   const p = artOf(folder);
@@ -8573,6 +8603,65 @@ async function pageThumb(path) {
   return blob ? { url: URL.createObjectURL(blob), own: true } : null;
 }
 // A thumbnail as a picture to put in place of a sign: a page drawn small shows its top on a square card.
+// ---- thumbnails hidden, on every device (12 November 2026, asked) ----
+// Any thumbnail can be hidden from the menu on an item ("Hide its thumbnail"): a file's, a book's, a folder's. Hidden, it
+// shows the sign of its kind wherever it was, and nothing is fetched or drawn for it; "Show its thumbnail again" brings
+// it back. Kept on the hub with the settings (hub.json's "thumbsOff"; js/thumbs.js, validOff and mergeOff), so every
+// device has the same; and on this device, so it holds offline: a change made out of reach is sent when the hub answers
+// again (cameBack), merged by when each was last changed. Targets: a file's or a book's path, a folder's ending in "/".
+let thumbsOff = new Map();   // target → { target, ts, off }
+const thumbOff = (target) => !!target && thumbsOff.get(target)?.off === true;
+function loadThumbsOff() {
+  const root = config.root, mine = validOff(store.get('thumbsOff:' + root)), theirs = validOff(config.thumbsOff), due = store.get('thumbsOffDue:' + root);
+  const list = due && mine ? mergeOff(theirs || [], mine) : theirs || mine || [];
+  thumbsOff = new Map(list.map((x) => [x.target, x]));
+  store.set('thumbsOff:' + root, list);
+  if (due) sendThumbsOff();
+}
+async function sendThumbsOff() {
+  const root = config.root;
+  store.set('thumbsOffDue:' + root, true);
+  try {
+    const c = await api('/api/config', 'PUT', { thumbsOff: [...thumbsOff.values()] });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('thumbsOffDue:' + root, false);
+  } catch { /* still due: sent when the hub answers again, or when the reader next starts with it in reach */ }
+}
+// The settings were read again because hub.json changed (another device hid or brought one back): taken, if they differ.
+function thumbsOffChanged() {
+  if (store.get('thumbsOffDue:' + config.root)) return;
+  const theirs = validOff(config.thumbsOff) || [];
+  if (JSON.stringify(theirs) === JSON.stringify([...thumbsOff.values()])) return;
+  thumbsOff = new Map(theirs.map((x) => [x.target, x]));
+  store.set('thumbsOff:' + config.root, theirs);
+  thumbsRedraw();
+}
+function setThumbOff(target, off) {
+  thumbsOff.set(target, { target, ts: Date.now(), off });
+  store.set('thumbsOff:' + config.root, [...thumbsOff.values()]);
+  sendThumbsOff();
+  thumbsRedraw();
+}
+// Drawn again wherever thumbnails are shown: the file list, the player, the tabs' covers, and the pages of folders, the
+// Inbox, tags and collections (a document's own page has none).
+function thumbsRedraw() {
+  folderCovers = new Map();   // a folder's picture is chosen from what in it is not hidden
+  renderTree();
+  renderPlayers();
+  paintCoverBtn();
+  for (let i = 0; i < views.length; i++) {
+    const p = state.panes[i]?.active, d = p && docOf(p);
+    if (p && (isFront(p) || !d || d.gallery || d.made)) showDoc(i, null, true);
+  }
+}
+// The sign of a kind, where a thumbnail would be.
+function kindSign(kind) {
+  const i = el('i');
+  i.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[kind]}</svg>`;
+  return i;
+}
 function thumbImg(path, url) {
   const img = el('img', isAudio(path) ? 'art' : 'page');
   img.alt = '';
@@ -8840,21 +8929,23 @@ function inboxBody(article, pane, folder) {
     t.tabIndex = 0;
     t.setAttribute('role', 'button');
     t.title = p + (isPending(p) ? '\nwaiting to be sent' : '');
-    if (isImage(p)) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
-    else if (isVideo(p) && playable(p)) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
+    const off = thumbOff(d.book || p);   // its thumbnail hidden: the sign of its kind, and nothing fetched for it
+    if (isImage(p) && !off) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
+    else if (isVideo(p) && playable(p) && !off) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
     else {
       const sign = el('i');
-      sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[booky ? 'docs' : isAudio(p) ? 'audio' : isVideo(p) ? 'video' : d.links ? 'pics' : 'notes']}</svg>`;
+      sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[booky ? 'docs' : isAudio(p) ? 'audio' : isVideo(p) ? 'video' : isImage(p) ? 'pics' : d.links ? 'pics' : 'notes']}</svg>`;
       t.append(sign);
-      if (booky) {
+      if (booky && !off) {
         t.fill = async () => {
           let pic = null;
           if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
-          else pic = await pdfThumb(p);
+          else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
+          if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }   // none of its own: the picture in its folder
           if (pic && t.isConnected) sign.replaceWith(pic);
         };
         coverSeen.observe(t);
-      } else if (thumbable(p)) {   // a sound file's artwork, a document's page drawn small
+      } else if (!off && !isImage(p)) {   // a sound file's artwork, a document's page drawn small, else the picture in its folder
         t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
         coverSeen.observe(t);
       }
@@ -8898,7 +8989,7 @@ function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + fold
   const nameOf = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
   const signOf = (d) => KIND_ICONS[d.book || isPdf(d.path) ? 'docs' : isImage(d.path) ? 'pics' : isVideo(d.path) ? 'video' : isAudio(d.path) ? 'audio' : d.links ? 'pics' : isSource(d.path) ? 'code' : 'notes'];
   const spread = new Set(files.map((d) => folderOf(fileOf(d)))).size > 1;
-  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path) || thumbable(d.path), pics = files.some(pictured);
+  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path) || thumbable(d.path) || !!artOf(folderOf(d.path)), pics = files.some(pictured);
   const table = el('table', 'files'), head = el('thead'), body = el('tbody'), hr = el('tr');
   const cols = [['', '', 'sign'], ...(pics ? [['', '', 'pic']] : []), ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['changed', 'Changed', 'when'], ['', '', 'dl']];
   cols.forEach(([by, label, cls]) => {
@@ -8963,15 +9054,15 @@ function bookKeep(d) {
 // document's page drawn small (fileThumb, likewise). Empty for anything else.
 function thumbCell(d) {
   const td = el('td', 'pic'), p = d.path;
+  if (thumbOff(d.book || p)) return td;   // its thumbnail hidden
   if (!d.book && isVideo(p) && playable(p)) { td.append(videoThumb(p)); return td; }
-  if (!d.book && thumbable(p)) { td.fill = async () => { const u = await fileThumb(p); if (u && td.isConnected) td.append(thumbImg(p, u)); }; coverSeen.observe(td); return td; }
-  if (!d.book && !isPdf(p) && !isImage(p)) return td;
+  if (!d.book && !isPdf(p) && !isImage(p)) { td.fill = async () => { const u = await fileThumb(p); if (u && td.isConnected) td.append(thumbImg(p, u)); }; coverSeen.observe(td); return td; }
   const img = el('img');
   img.alt = '';
   img.loading = 'lazy';
   img.onerror = () => img.remove();
   if (isImage(p)) { pictureSrc(p).then((u) => { if (u) img.src = u; }); td.append(img); return td; }
-  td.fill = async () => { const u = await coverUrl(d.book || p); if (u && td.isConnected) { img.src = u; td.append(img); } };
+  td.fill = async () => { const u = (await coverUrl(d.book || p)) || (await fileThumb(d.book || p)); if (u && td.isConnected) { img.src = u; td.append(img); } };
   coverSeen.observe(td);
   return td;
 }
@@ -9048,6 +9139,7 @@ function itemActions(it) {
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
+    put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
     out.push(showHereAct(it));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
     else put('Put away on this device', () => putAside([it.path]));
@@ -9061,6 +9153,7 @@ function itemActions(it) {
     }
     put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
+    put(thumbOff(it.path + '/') ? 'Show its picture again' : 'Hide its picture (on every device)', () => setThumbOff(it.path + '/', !thumbOff(it.path + '/')));
     out.push(showHereAct(it));
     if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
     else put('Put away on this device', () => putAside([it.path + '/']));
@@ -11329,17 +11422,19 @@ function targetThumb(target) {
   const book = !docOf(path) && bookSet.has(path);
   if (kind === 'folder' || book) {
     sign(book ? 'docs' : 'mixed');
-    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? () => coverUrl(path) : () => folderThumb(path));
+    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? async () => (await coverUrl(path)) || fileThumb(path) : () => folderThumb(path));
     return box;
   }
   const d = docOf(path);
   if (!d || gateOf(path)) { sign('docs'); return box; }
-  if (isImage(path)) { sign('pics'); later(() => pictureSrc(path)); }
+  const own = async () => { const u = await fileThumb(path); return u ? thumbImg(path, u) : null; };   // its own, else its folder's picture
+  if (thumbOff(path)) sign(isImage(path) ? 'pics' : isVideo(path) ? 'video' : isAudio(path) ? 'audio' : 'docs');
+  else if (isImage(path)) { sign('pics'); later(() => pictureSrc(path)); }
   else if (isVideo(path) && playable(path)) box.replaceChildren(videoThumb(path));
-  else if (isPdf(path)) { sign('docs'); later(() => coverUrl(path)); }
+  else if (isPdf(path)) { sign('docs'); later(async () => (await coverUrl(path)) || own()); }
   else {
-    sign(isAudio(path) ? 'audio' : /\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
-    if (thumbable(path)) later(async () => { const u = await fileThumb(path); return u ? thumbImg(path, u) : null; });
+    sign(isAudio(path) ? 'audio' : isVideo(path) ? 'video' : /\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
+    later(own);
   }
   return box;
 }
@@ -13665,7 +13760,7 @@ async function applyChanges() {
   // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
   // what was being done there, a drag along a timeline among them (REVIEW.md 74).
   const settings = others.includes('hub.json') && rest() !== was;
-  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); alikeIdx = null; }
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); thumbsOffChanged(); alikeIdx = null; }
   if (others.every((f) => f === 'hub.json') && !settings) return;
   await loadDocs();
   if (editing) return;
@@ -13728,6 +13823,7 @@ $('moved').onclick = () => { location.href = '/'; };
   loadQueue();
   loadGroups();
   loadCollections();
+  loadThumbsOff();
   pendingFiles = store.get('pending:' + config.root) || [];
   kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
   if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();

@@ -3257,6 +3257,38 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "frontPics");
       cJSON_AddItemToObject(file.p, "frontPics", clean);
     }
+    // Thumbnails hidden (12 November 2026; TODO.md, "Thumbnails: the folder's picture, and hiding one"): the same on
+    // every device. Each { "target", "ts", "off" }: what it is a thumbnail of (a file's or a book's path, a folder's
+    // ending in "/"; text without control characters, up to 1000 bytes), when it was last changed, and whether it is
+    // hidden (false: brought back, kept so that a device that hid it while out of reach does not hide it again). A target
+    // seen twice keeps the later; up to 5000. The whole list is replaced; the server reads nothing in it beyond this.
+    const cJSON *off = cJSON_GetObjectItemCaseSensitive(body.p, "thumbsOff");
+    if (cJSON_IsArray(off)) {
+      std::map<string, std::pair<double, bool>> by;
+      std::vector<string> order;
+      const cJSON *o;
+      cJSON_ArrayForEach(o, off) {
+        const cJSON *target = cJSON_GetObjectItemCaseSensitive(o, "target"), *ts = cJSON_GetObjectItemCaseSensitive(o, "ts"), *hid = cJSON_GetObjectItemCaseSensitive(o, "off");
+        if (!cJSON_IsString(target) || !target->valuestring || !cJSON_IsBool(hid)) continue;
+        const string t = target->valuestring;
+        if (t.empty() || t.size() > 1000 || std::any_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; })) continue;
+        const double when = cJSON_IsNumber(ts) && ts->valuedouble >= 0 ? ts->valuedouble : 0;
+        auto at = by.find(t);
+        if (at == by.end()) { if (order.size() >= 5000) continue; order.push_back(t); by[t] = {when, cJSON_IsTrue(hid)}; }
+        else if (when >= at->second.first) at->second = {when, cJSON_IsTrue(hid)};
+      }
+      cJSON *clean = cJSON_CreateArray();
+      for (const string &t : order) {
+        cJSON *x = cJSON_CreateObject();
+        cJSON_AddStringToObject(x, "target", t.c_str());
+        cJSON_AddNumberToObject(x, "ts", by[t].first);
+        cJSON_AddBoolToObject(x, "off", by[t].second);
+        cJSON_AddItemToArray(clean, x);
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "thumbsOff");
+      if (order.empty()) cJSON_Delete(clean);   // none: the key goes, as it was before any was hidden
+      else cJSON_AddItemToObject(file.p, "thumbsOff", clean);
+    }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
     Json cfg(read_config());

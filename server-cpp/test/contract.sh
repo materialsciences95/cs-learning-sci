@@ -316,6 +316,9 @@ run() { # run <port> <root> <log>: the request script
   req "set alike"             body -X PUT "${J[@]}" -d '{"alike":{"same":[["a/1-doc.md","a/2-doc.md"],["only-one.md"],["x.md","bad\u0007"]],"apart":[["a/1-doc.md","b/page.html"]],"other":1}}' "$B/api/config"
   # The front page's pictures: up to five paths, kept in order; anything not plain text left out.
   req "set front pictures"    body -X PUT "${J[@]}" -d '{"frontPics":["p/1.png","p/2.jpg",3,"bad\u0007","p/3.png","p/4.png","p/5.png","p/6.png"]}' "$B/api/config"
+  # Thumbnails hidden: cleaned and bounded, the later of a target seen twice kept; an empty list takes the key away.
+  req "set thumbs off"        body -X PUT "${J[@]}" -d '{"thumbsOff":[{"target":"a/1-doc.md","ts":5,"off":true},{"target":"b/","ts":2,"off":false},{"target":"a/1-doc.md","ts":3,"off":false},{"target":"bad\u0007","ts":1,"off":true},{"target":"x.mp3","off":"yes"},{"ts":1,"off":true},{"target":"c.md","off":true}]}' "$B/api/config"
+  req "clear thumbs off"      body -X PUT "${J[@]}" -d '{"thumbsOff":[]}' "$B/api/config"
   req "edit front"            body -X PUT "${J[@]}" -d '{"markdown":"# Edited\n\nNew text."}' "$B/api/front"
   req "front after edit"      body "$B/api/doc?path=FRONTPAGE.md"
   req "folder front page"     body -X PUT "${J[@]}" -d '{"folder":"a","markdown":"# Folder A\n\nAbout this folder."}' "$B/api/front"
