@@ -8417,9 +8417,10 @@ function setCardSize(n) {
   clearTimeout(cardSaved);
   cardSaved = setTimeout(save, 400);
 }
-// The slider that sets it. One size holds for every page of cards, so every page of cards has the slider: a page
-// that would have none of its own (the front page's folders, a folder's cards) is given one over its first cards
-// (`auto`: it gives way, in the style sheet, while the page shows a slider of its own).
+// The slider that sets it. One size holds for every page of cards, and a page has one slider only: the one in the bar
+// over its list, beside the sort. A page with no such bar (the front page's folders alone, a folder's cards with nothing
+// listed under them) is given one over its first cards (`auto`); it gives way, in the style sheet, while the page has a
+// bar with a slider (`article:has(.listBar .cardSize)`, as the list is drawn again), so no page shows two (REVIEW.md 122).
 function sizeSlider(cls = '') {
   const wide = el('label', 'cardSize' + cls, 'size '), slide = el('input');
   slide.type = 'range'; slide.min = 70; slide.max = 420; slide.value = cardSize();
@@ -9205,11 +9206,15 @@ function inboxBody(article, pane, folder) {
     .sort((a, b) => when(b) - when(a)).slice(0, 150);   // the 150 latest, shown either way round
   if (!newest) items.reverse();
   article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first.`));
-  if (items.length > 1) { const bar = el('div', 'listBar'); bar.append(sortToggle('inbox', () => showDoc(pane, null, true))); article.append(bar); }
+  // One bar over the cards, staying in sight as they scroll: the order (when there is more than one) and the size of the cards.
+  const bar = el('div', 'listBar');
+  if (items.length > 1) bar.append(sortToggle('inbox', () => showDoc(pane, null, true)));
+  if (items.length) article.append(bar);
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   if (!items.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
-  const wide = sizeSlider(), grid = el('div', 'thumbs');
+  const grid = el('div', 'thumbs');
+  bar.append(sizeSlider());
   grid.style.setProperty('--card', cardSize() + 'px');
   for (const d of items) {
     const p = d.path, booky = !!d.book || isPdf(p), to = d.book ? bookTarget(d) : p, t = el('div', 'thumb ' + (booky ? 'book' : 'unit'));
@@ -9246,9 +9251,7 @@ function inboxBody(article, pane, folder) {
     t.onkeydown = (e) => { if (e.key === 'Enter' && e.target === t) go(e); };
     grid.append(t);
   }
-  const bar = el('div', 'listBar');   // the size of the cards stays in sight as they scroll
-  bar.append(wide);
-  article.append(bar, grid);
+  article.append(grid);
 }
 // A folder's page as a table (the "table" beside "gallery" or "list" over what it shows): a line for each file or book,
 // with the sign of its kind, a small picture of it where it has one (a picture, a video's first frame, a PDF's first

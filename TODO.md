@@ -1,5 +1,13 @@
 # Hub — to do
 
+## One card-size slider on a page (12 November 2026; `REVIEW.md` 122)
+
+Asked: "there are 3 card size sliders, one of them has a sort button, keep only that one".
+
+- [x] The inbox showed three: one put beside its sort (`barSlider`, through `ensureSlider`), one in a second bar of its own (`inboxBody`'s `wide`), and the one `ensureSlider` puts over any page's first cards (`.cardSize.auto`). A folder's page and the front page showed two (the bar's and the `auto` one). Now `inboxBody` makes one bar, the sort and the slider in it; `.cardSize.auto` is still put in (a page whose list has no bar, or one with no cards listed, keeps a slider), but the style sheet hides it while the page has a slider in a list bar (`article:has(.listBar .cardSize) .cardSize.auto`, in `hub/index.html`), so it follows the list being drawn again (gallery, table, another kind). One size still holds everywhere (`setCardSize` sets `--card` on every `.thumbs`), so the slider kept sizes the folders' cards as well as the list's. The gallery of a file of links keeps its own slider, inside its frame (a page apart).
+- [x] Checked: the browser check "folder as a table" has a new line (a folder's page, the inbox, the front page: at most one slider shown, beside the sort where there is one; moved, it sizes every gallery on the page), passing against the real `hubd` here (mbedTLS 3.6.2 built under `server-cpp/build/`). Before it, against a stand-in server outside the repository, as Chromium and an iPhone, the inbox and front page showed 3 and a folder 2; after, 1 each, also with the server's process stopped (pages from the service worker's copy).
+- [ ] Not checked: a real iPhone; Windows (no server change).
+
 ## Shuffle as a switch, and the queue cleared in one press (12 November 2026)
 
 Asked: an easy "clear the queue" button; shuffle seemed not to work as a toggle (it only shuffled again, with no off), so a way to turn it off, perhaps a dropdown flyout.

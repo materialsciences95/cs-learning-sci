@@ -877,6 +877,26 @@ const checks = [
     const asTable2 = await p.evaluate(() => !!document.querySelector('#panes .pane.active .listBar .cardSize'));
     await p.click('#panes .pane.active .viewAs button:has-text("list")');
     check(t, asList && asTable2, `on a page with cards, the bar over the list has the cards' size as a list and as a table (${JSON.stringify({ asList, asTable2 })})`);
+    // One slider on a page, the one in the bar beside the sort, and it sizes every card on the page (REVIEW.md 122).
+    const sliders = () => p.evaluate(() => {
+      const shown = [...document.querySelectorAll('#panes .pane.active .cardSize')].filter((s) => s.getClientRects().length);
+      const sorts = !!document.querySelector('#panes .pane.active .listBar :is(.sortDir, .sortSel)');   // a list of one has no sort
+      return { n: shown.length, sort: !sorts || !!shown[0]?.closest('.listBar')?.querySelector('.sortDir, .sortSel') };
+    });
+    const one = {};
+    for (const [name, at] of [['folder', 'trips/'], ['inbox', 'inbox/'], ['front', '']]) {
+      await open(p, at);
+      await until(p, () => document.querySelector('#panes .pane.active .thumbs')).catch(() => {});
+      await p.waitForTimeout(300);
+      one[name] = await sliders();
+    }
+    await open(p, 'trips/');
+    await until(p, () => document.querySelector('#panes .pane.active .listBar .cardSize'));
+    await p.evaluate(() => { const s = [...document.querySelectorAll('#panes .pane.active .cardSize input')].find((x) => x.getClientRects().length); s.value = 300; s.dispatchEvent(new Event('input')); });
+    const sized = await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .thumbs')].map((g) => g.style.getPropertyValue('--card')));
+    await p.evaluate(() => { const s = [...document.querySelectorAll('#panes .pane.active .cardSize input')].find((x) => x.getClientRects().length); s.value = 150; s.dispatchEvent(new Event('input')); });
+    check(t, Object.values(one).every((x) => x.n <= 1 && x.sort) && one.folder.n === 1 && sized.length && sized.every((v) => v === '300px'),
+      `one card-size slider on a page, beside the sort, sizing every gallery on it (${JSON.stringify({ one, sized })})`);
   }],
 
   // The main front page: "where you were", the recent annotations and #fav each fold, under a name with how many are
