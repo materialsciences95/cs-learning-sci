@@ -9193,62 +9193,135 @@ function showGallery(pane, path) {
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
 // The inbox's page: everything in it, at any depth and of any kind, and whatever else reached the hub in the last two
-// weeks, from any device (uploaded, or changed on the hub's own disk), as one run of cards, the latest first (what is
-// still waiting to be sent before all; at most 150). A picture or a video shows itself, a book or a PDF its cover, and
-// anything else the sign of its kind. Pressing a card opens it; a sound file plays.
+// weeks, from any device (uploaded, or changed on the hub's own disk), the latest first (what is still waiting to be
+// sent before all). A file on its own is a card: a picture or a video shows itself, a book or a PDF its cover, and
+// anything else the sign of its kind; pressing it opens it, a sound file plays. Files that came in a folder (an upload,
+// a folder made in the inbox) are one line for the folder instead, closed (inboxGroup): a folder of 300 photos is one
+// entry, not 300 cards. At most 150 entries, and 150 cards in a folder opened.
 const LATELY = 14 * 86400;   // seconds: what changed on the hub since then is new
+const INBOX_MAX = 150;
+const inboxOpen = new Set();   // the folders opened on the inbox's page, while the reader is open (kept over a re-draw)
+// The folder a file in the inbox's list came in: under inbox/, the folder at its first level; elsewhere, the folder
+// at the top of the workspace. '' for a file on its own (at the top of the inbox, or of the workspace).
+function inboxFolderOf(p) {
+  const parts = p.split('/');
+  if (parts[0] === INBOX) return parts.length > 2 ? INBOX + '/' + parts[1] : '';
+  return parts.length > 1 ? parts[0] : '';
+}
 function inboxBody(article, pane, folder) {
   const when = (d) => (d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
   const newest = sortFor('inbox').desc;
-  const items = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
-    .sort((a, b) => when(b) - when(a)).slice(0, 150);   // the 150 latest, shown either way round
-  if (!newest) items.reverse();
-  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first.`));
-  if (items.length > 1) { const bar = el('div', 'listBar'); bar.append(sortToggle('inbox', () => showDoc(pane, null, true))); article.append(bar); }
+  const all = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
+    .sort((a, b) => when(b) - when(a));
+  // Into entries: a file on its own, or a folder with two or more of the files in it (one alone stays a card).
+  const byFolder = new Map();
+  for (const d of all) { const f = inboxFolderOf(d.book || d.path); if (f) (byFolder.get(f) || byFolder.set(f, []).get(f)).push(d); }
+  const entries = [], placed = new Set();
+  for (const d of all) {
+    const f = inboxFolderOf(d.book || d.path), group = f && byFolder.get(f);
+    if (group && group.length > 1) { if (!placed.has(f)) { placed.add(f); entries.push({ folder: f, items: group }); } }
+    else entries.push({ item: d });
+  }
+  entries.splice(INBOX_MAX);   // the 150 latest, shown either way round
+  if (!newest) { entries.reverse(); for (const e of entries) if (e.items) e.items = [...e.items].reverse(); }
+  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What came in a folder is under the folder.`));
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
-  if (!items.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
-  const wide = sizeSlider(), grid = el('div', 'thumbs');
-  grid.style.setProperty('--card', cardSize() + 'px');
-  for (const d of items) {
-    const p = d.path, booky = !!d.book || isPdf(p), to = d.book ? bookTarget(d) : p, t = el('div', 'thumb ' + (booky ? 'book' : 'unit'));
-    t.dataset.path = to;
-    t.tabIndex = 0;
-    t.setAttribute('role', 'button');
-    t.title = p + (isPending(p) ? '\nwaiting to be sent' : '');
-    const off = thumbOff(d.book || p);   // its thumbnail hidden: the sign of its kind, and nothing fetched for it
-    if (isImage(p) && !off) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
-    else if (isVideo(p) && playable(p) && !off) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
-    else {
-      const sign = el('i');
-      sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[booky ? 'docs' : isAudio(p) ? 'audio' : isVideo(p) ? 'video' : isImage(p) ? 'pics' : d.links ? 'pics' : 'notes']}</svg>`;
-      t.append(sign);
-      if (booky && !off) {
-        t.fill = async () => {
-          let pic = null;
-          if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
-          else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
-          if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }   // none of its own: the picture in its folder
-          if (pic && t.isConnected) sign.replaceWith(pic);
-        };
-        coverSeen.observe(t);
-      } else if (!off && !isImage(p)) {   // a sound file's artwork, a document's page drawn small, else the picture in its folder
-        t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
-        coverSeen.observe(t);
-      }
-    }
-    t.append(el('b', '', d.book ? d.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop()));
-    if (booky) t.append(el('em', '', d.book ? 'EPUB' : 'PDF'));
-    if (!d.book && !isPending(p)) t.append(keepBtn(p));
-    const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
-    t.onclick = go;
-    t.onkeydown = (e) => { if (e.key === 'Enter' && e.target === t) go(e); };
-    grid.append(t);
+  if (!entries.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
+  // One bar over it all, staying in sight as it scrolls: the order, and the size of the cards (marked as the page's own
+  // slider, so ensureSlider adds no other before the first run of cards, which may be inside a folder opened).
+  const bar = el('div', 'listBar');
+  if (all.length > 1) bar.append(sortToggle('inbox', () => showDoc(pane, null, true)));
+  bar.append(sizeSlider(' auto'));
+  article.append(bar);
+  // Files on their own one after another share a run of cards; a folder breaks the run with its line.
+  let grid = null;
+  for (const e of entries) {
+    if (e.folder) { grid = null; article.append(inboxGroup(e.folder, e.items, pane, when)); continue; }
+    if (!grid) { grid = el('div', 'thumbs'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
+    grid.append(inboxCard(e.item, pane));
   }
-  const bar = el('div', 'listBar');   // the size of the cards stays in sight as they scroll
-  bar.append(wide);
-  article.append(bar, grid);
+}
+// A folder on the inbox's page: one line, closed, with the folder's picture (artOf) or sign, its name, how many of
+// its files are listed and when the latest came, and a button to its own page. Opened, its files as cards, made only
+// then (a large upload costs nothing until it is opened). Opened or closed is remembered while the reader is open.
+function inboxGroup(folder, items, pane, when) {
+  const det = el('details', 'inboxFolder'), sum = el('summary');
+  sum.dataset.folder = folder;   // the ⋯ menu of a folder
+  const pic = el('span', 'fpic'), art = artOf(folder);
+  pic.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z"/></svg>`;
+  if (art && !thumbOff(art)) {
+    const img = el('img'); img.alt = ''; img.loading = 'lazy';
+    img.onerror = () => img.remove();
+    (net.online ? mediaSrc(art) : keptUrl(art)).then((u) => { if (u) { img.src = u; pic.replaceChildren(img); } }).catch(() => {});
+  }
+  const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
+  const waiting = items.filter((d) => isPending(d.path)).length;
+  const name = folder.startsWith(INBOX + '/') ? givenName(folder) : lineName(folder);
+  const words = el('span', 'fwords');
+  words.append(el('b', '', name), el('small', '', `${items.length} file${items.length === 1 ? '' : 's'}` + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : '')));
+  sum.append(pic, words);
+  const page = pageOf(folder);
+  if (page) {
+    const go = el('button', 'fopen', 'open');
+    go.type = 'button';
+    go.title = 'Open the folder’s own page: everything in it';
+    go.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openDoc(page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }); };
+    sum.append(go);
+  }
+  det.append(sum);
+  const fill = () => {
+    if (det.querySelector('.thumbs')) return;
+    const grid = el('div', 'thumbs');
+    grid.style.setProperty('--card', cardSize() + 'px');
+    for (const d of items.slice(0, INBOX_MAX)) grid.append(inboxCard(d, pane, folder));
+    det.append(grid);
+    if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
+  };
+  if (inboxOpen.has(folder)) { det.open = true; fill(); }
+  det.ontoggle = () => { if (det.open) { inboxOpen.add(folder); fill(); } else inboxOpen.delete(folder); };
+  return det;
+}
+// A card of the inbox's page. `within`: the folder it is shown under, so its name is said from there.
+function inboxCard(d, pane, within = '') {
+  const p = d.path, booky = !!d.book || isPdf(p), to = d.book ? bookTarget(d) : p, t = el('div', 'thumb ' + (booky ? 'book' : 'unit'));
+  t.dataset.path = to;
+  t.tabIndex = 0;
+  t.setAttribute('role', 'button');
+  t.title = p + (isPending(p) ? '\nwaiting to be sent' : '');
+  const off = thumbOff(d.book || p);   // its thumbnail hidden: the sign of its kind, and nothing fetched for it
+  if (isImage(p) && !off) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
+  else if (isVideo(p) && playable(p) && !off) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
+  else {
+    const sign = el('i');
+    sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[booky ? 'docs' : isAudio(p) ? 'audio' : isVideo(p) ? 'video' : isImage(p) ? 'pics' : d.links ? 'pics' : 'notes']}</svg>`;
+    t.append(sign);
+    if (booky && !off) {
+      t.fill = async () => {
+        let pic = null;
+        if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
+        else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
+        if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }   // none of its own: the picture in its folder
+        if (pic && t.isConnected) sign.replaceWith(pic);
+      };
+      coverSeen.observe(t);
+    } else if (!off && !isImage(p)) {   // a sound file's artwork, a document's page drawn small, else the picture in its folder
+      t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
+      coverSeen.observe(t);
+    }
+  }
+  const name = d.book ? d.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop();
+  const b = el('b', '', name);
+  const sub = within ? folderOf(d.book || p).slice(within.length + 1) : '';   // deeper in the folder: where, under the name
+  if (sub) { b.textContent = ''; b.classList.add('two'); b.append(el('span', 'nm', name), el('small', '', sub)); }
+  t.append(b);
+  if (booky) t.append(el('em', '', d.book ? 'EPUB' : 'PDF'));
+  if (!d.book && !isPending(p)) t.append(keepBtn(p));
+  const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
+  t.onclick = go;
+  t.onkeydown = (e) => { if (e.key === 'Enter' && e.target === t) go(e); };
+  return t;
 }
 // A folder's page as a table (the "table" beside "gallery" or "list" over what it shows): a line for each file or book,
 // with the sign of its kind, a small picture of it where it has one (a picture, a video's first frame, a PDF's first

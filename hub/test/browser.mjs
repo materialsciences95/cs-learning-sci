@@ -2899,6 +2899,21 @@ const checks = [
     check(t, box[0] >= 0 && box[1] <= box[2], `on a phone, Tag… in ⋯ opens the box, inside the screen (${box})`);
     await api('/api/config', 'PUT', { tags: [] });
   }],
+  ['inbox folders', async (t) => {
+    // What came in a folder is one line for the folder on the inbox's page, closed; opened, its files as cards (12 November 2026).
+    const m = await page(t, PHONE);
+    await open(m, 'inbox/');
+    await until(m, () => document.querySelector('.pane.active details.inboxFolder > summary[data-folder="trips"]'));
+    const shut = await m.evaluate(() => { const d = document.querySelector('.pane.active summary[data-folder="trips"]').parentElement; return { open: d.open, cards: d.querySelectorAll('.thumb').length, words: d.querySelector('summary').textContent, loose: !!document.querySelector('.pane.active article > .thumbs .thumb[data-path^="trips/"]') }; });
+    const n = Number(/(\d+) files/.exec(shut.words)?.[1] || 0);
+    check(t, !shut.open && !shut.cards && !shut.loose && n >= 5, `a folder that reached the hub is one closed line, its files not shown (${JSON.stringify(shut)})`);
+    await m.click('.pane.active summary[data-folder="trips"] .fwords');
+    await until(m, () => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelector('.thumb[data-path="trips/notes.md"]'));
+    check(t, await m.evaluate((n) => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelectorAll('.thumb').length === n, n), 'opened, its files are cards under it, as many as its line says');
+    await m.click('.pane.active summary[data-folder="trips"] .fopen');
+    await until(m, () => document.querySelector('.pane.active h1')?.textContent && !/^Inbox$/.test(document.querySelector('.pane.active h1').textContent));
+    check(t, true, '“open” goes to the folder’s own page');
+  }],
   ['put away', async (t) => {
     // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.
     const p = await page(t);

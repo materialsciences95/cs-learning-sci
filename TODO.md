@@ -1,5 +1,15 @@
 # Hub — to do
 
+## The inbox groups what came in a folder (12 November 2026)
+
+Asked: "group folders together better on the inbox page, no need to show all the files in each folder uploaded by default if they were uploaded into folders". The inbox's page (`inboxBody` in `hub/app.js`) listed every file that reached the hub in the last two weeks as a card, so one folder uploaded flooded it.
+
+- [x] Files are grouped by the folder they came in (`inboxFolderOf`): under `inbox/`, its first-level folder; elsewhere, the folder at the top of the workspace. A folder with two or more of the files listed is one entry, a `<details class="inboxFolder">` line (`inboxGroup`), closed: the folder's picture (`artOf`, from the kept copy when offline) or a folder sign, its name, "N files · latest …" (or how many wait to be sent), "open" to its own page (`pageOf`), and the ⋯ menu of a folder (`data-folder`). A file on its own (at the top of the inbox or the workspace, or alone in its folder) stays a card; runs of them share a grid between the folder lines, in the page's order (latest first, or oldest with the sort).
+- [x] A folder's cards are made only when it is opened (nothing fetched for a closed one); at most 150 entries on the page, 150 cards in a folder, the rest on the folder's page. Which folders are open is remembered while the reader is open (`inboxOpen`), so a redraw keeps them.
+- [x] One bar over the page: the order and the size of the cards (marked `auto`, so `ensureSlider` adds no second slider, which would otherwise have landed inside an opened folder). The card itself is `inboxCard`, unchanged but for a file deeper in its folder naming the subfolder under its name.
+- [x] Checked in Chromium at a phone's size (iPhone 13) against a stand-in server (`hubd` could not be built in that session: the machine had mbedTLS 2.28 only): the lines closed, opened with their cards and pictures, "open" to the folder's page, and with the stand-in's process stopped, after a reload, the page drawn from the device with the folder's picture from the kept copy and a folder opened. A browser check, "inbox folders" in `test/browser.mjs` (phone-sized: `trips/` one closed line, opened its cards as many as the line says, "open" to its page), was written but **not yet run** against the real server: run `node hub/test/browser.mjs "inbox folders"` (or the whole suite) before merging; CI runs it on the joint pull request.
+- [ ] Not tried: Safari on a real iPhone; Windows (nothing system-specific here).
+
 ## Shuffle as a switch, and the queue cleared in one press (12 November 2026)
 
 Asked: an easy "clear the queue" button; shuffle seemed not to work as a toggle (it only shuffled again, with no off), so a way to turn it off, perhaps a dropdown flyout.
