@@ -299,7 +299,7 @@ static bool readable(const string &name) {
 }
 // Pictures, video, sound and PDFs are listed too; the reader shows them in a viewer.
 static bool is_media(const string &name) {
-  static const Strings media = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp4", ".m4v", ".mov", ".webm", ".ogv", ".mp3", ".m4a", ".wav", ".ogg"};
+  static const Strings media = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".mp4", ".m4v", ".mov", ".webm", ".ogv", ".mp3", ".m4a", ".wav", ".ogg", ".weba"};
   return std::find(media.begin(), media.end(), lower(ext_of(name))) != media.end();
 }
 // Text and JSON files are listed only when they hold web addresses: a file of saved links, shown as media cards.
@@ -316,7 +316,7 @@ static const char *mime_of(const string &name) {
       {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"}, {".gif", "image/gif"}, {".webp", "image/webp"},
       {".pdf", "application/pdf"}, {".wasm", "application/wasm"}, {".woff2", "font/woff2"}, {".mp4", "video/mp4"}, {".m4v", "video/mp4"},
       {".mov", "video/quicktime"}, {".webm", "video/webm"}, {".ogv", "video/ogg"}, {".mp3", "audio/mpeg"},
-      {".m4a", "audio/mp4"}, {".wav", "audio/wav"}, {".ogg", "audio/ogg"}};
+      {".m4a", "audio/mp4"}, {".wav", "audio/wav"}, {".ogg", "audio/ogg"}, {".weba", "audio/webm"}};
   string ext = lower(ext_of(name));
   for (const auto &t : types) if (ext == t.first) return t.second;
   return "text/plain";
