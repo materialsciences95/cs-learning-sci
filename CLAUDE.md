@@ -59,6 +59,7 @@ The hub is installed on the user's phone (an iPhone) as a home-screen web app an
 
 - Storage quota, eviction, and how the Cache API (the service worker's `hub-shell-v1`: the page, PDF.js, the engine) and IndexedDB (`local.js`: the kept copies) behave are first-class. Before blaming the device, look at what the browser reports (`navigator.storage.estimate()`, `persisted()` / `persist()`) and at the platform's own limits (Safari's per-site quota and its 7-day eviction of sites not persisted; Android Chrome's), and say which it was.
 - Never report a download as saved until it has been read back from this device's storage, and is openable without the server (a PDF also needs what draws it kept: `keepViewer` in `app.js`; a file of saved links its gallery: `keepCards`). Quota errors are shown in the UI with what the browser reports, never as a generic failure (`noteRefusal`; `REVIEW.md` 83).
+- The workspace's front page (`config.front`) is always kept on the device and cannot be removed from it; where its keep button was, a mark opens a flyout of the connection (online, the server, last connected): `pinned`, `statusFlyout` in `app.js` (`REVIEW.md` 121). Do not add a way to remove it.
 - Test such a change with the server's process stopped, not only with the browser's offline switch: `cd hub && npm run test:offline` (`hub/README.md`).
 - Open a pull request for review rather than pushing to `main`.
 

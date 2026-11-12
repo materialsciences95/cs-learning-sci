@@ -20,6 +20,15 @@ Asked: on a sound or video file's timeline, drag the end (and the start) of a ma
 - [x] Checked here: a page with the timeline alone (marks.js and the timeline's rules from `index.html`, no server) in Chromium: mouse drags of both ends, the half-second floor, the end onto the start making a moment, the tab pulled out, a press going there, arrow keys, the held stretch's end; and as an iPhone 13 with touch events (the grip 32 px tall; touch drags of both ends). `node extension/test/unit.mjs` and `node extension/build.mjs` as before.
 - [ ] **The browser check "moments", extended with the grips** (choose the 0:10–0:15 stretch; end to 0:18, start to 0:12, end onto the start: a moment, with the tab), **not run here**: this container could not build `hubd` (no mbedTLS 3, and downloading it was not allowed), as with the links work above. CI runs it on the joint pull request.
 - [ ] Not done: scrubbing the video's picture while an end is dragged (it would move what is playing); a real iPhone and Android; Safari and Firefox. Windows unaffected (no server change).
+## The front page always on the device, and a flyout of the connection (12 November 2026; `REVIEW.md` 121)
+
+Asked: the Learner-servr library page (the front page) not to be removable from the device, since the reader needs it offline; pressing where its keep button was to show a small flyout of online or offline, the connection to the server, and when it was last connected.
+
+- [x] `app.js`, "the front page stays on this device": `pinned`, `pinFront` (after each `loadDocs`), `dropCopy` leaves it, `pinBtn`/`pinMark` in place of its keep button (tab, file list, the line under its title) and of "Remove from this device" in its ⋯ menu; the line under the library's title no longer offers "remove the copies".
+- [x] `statusFlyout`: this device's network, the server (asked as it opens), last connected (`sawServer`, `lastSeen`, store key `hub:seen`), changes waiting, and the front page's copy read back; "check now"; styles `#statusFly` in `index.html`.
+- [x] `test/offline.mjs` part "pinned", as Chromium and as an iPhone, against the real `hubd` with its process stopped: 20 of 20.
+- [ ] On a real iPhone, installed on the home screen.
+- [ ] Perhaps: the dot in the phone's top bar opening the same flyout.
 
 ## Links between annotations built: one display for citations and backlinks (10 November 2026; `REVIEW.md` 119)
 
