@@ -814,10 +814,10 @@ const checks = [
     const want = { 'shelf/find/find.html': ['HTML', kb('shelf/find/find.html')], 'shelf/find/pages.pdf': ['PDF', kb('shelf/find/pages.pdf')] };
     check(t, offered === 'gallery:true table:false' && first.every((r) => want[r[0]]?.[0] === r[1] && want[r[0]]?.[1] === r[2] && r[3] && r[4] && /\d{4}/.test(r[5])),
       `"gallery" and "table" over a folder's listing; as a table, a line for each file: its sign, kind, size from the server, date and a download button (${offered}; ${JSON.stringify(first)})`);
-    // A small picture beside the sign where there is one: a PDF's first page; none for an HTML page.
+    // A small picture beside the sign: a PDF's first page; an HTML page's first part drawn small (since 12 November 2026: fileThumb).
     const pdfPic = await until(p, () => document.querySelector('table.files tr[data-path="shelf/find/pages.pdf"] td.pic img')?.naturalWidth > 0, null, 15000).then(() => true, () => false);
-    const htmlPic = await p.evaluate(() => document.querySelector('table.files tr[data-path="shelf/find/find.html"] td.pic')?.childElementCount);
-    check(t, pdfPic && htmlPic === 0, `a small picture beside the sign: a PDF's first page, nothing for an HTML page (${JSON.stringify({ pdfPic, htmlPic })})`);
+    const htmlPic = await until(p, () => document.querySelector('table.files tr[data-path="shelf/find/find.html"] td.pic img.page')?.naturalWidth > 0, null, 15000).then(() => true, () => false);
+    check(t, pdfPic && htmlPic, `a small picture beside the sign: a PDF's first page, an HTML page drawn small (${JSON.stringify({ pdfPic, htmlPic })})`);
     await p.click('table.files th.size button');
     const bySize = (await rows()).map((r) => r[0]);
     const bigger = statSync(join(ws, 'shelf/find/pages.pdf')).size > statSync(join(ws, 'shelf/find/find.html')).size ? 'shelf/find/pages.pdf' : 'shelf/find/find.html';
@@ -2148,17 +2148,18 @@ const checks = [
   }],
 
   ['tag thumbnails', async (t) => {
-    // Each line under a tag has a small picture: a picture itself, a folder's from inside, a PDF's first page, and the
-    // sign of its kind for a document; in the file list, the front page's #fav and the tag's page (asked).
+    // Each line under a tag has a small picture: a picture itself, a folder's from inside, a PDF's first page, and a
+    // document's first part drawn small (since 12 November 2026: fileThumb); in the file list, the front page's #fav and the tag's page (asked).
     await api('/api/config', 'PUT', { tags: [{ tag: 'fav', ts: 1, items: [{ label: 'Photo', target: 'trips/pictures/photo-1.png' }, { label: 'trips', target: 'trips/' }, { label: 'Fonts', target: 'fonts.pdf' }, { label: 'Attack', target: 'attack.md' }] }] });
     const p = await page(t);
     await open(p, 'styled.html');
     await pressTag(p, 'fav');
     const kinds = () => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((r) => { const b = r.querySelector('.tthumb'); const i = b?.querySelector('img, video'); return [r.dataset.target, !b ? 'none' : i ? (i.tagName === 'IMG' ? (i.naturalWidth > 0 ? 'picture' : 'loading') : 'video') : b.querySelector('svg') ? 'sign' : b.textContent]; }), '#tree .sect.group .kids .file');
-    await until(p, () => [...document.querySelectorAll('#tree .sect.group .kids .file .tthumb img')].filter((i) => i.naturalWidth > 0).length >= 3, null, 15000).catch(() => {});
+    await until(p, () => [...document.querySelectorAll('#tree .sect.group .kids .file .tthumb img')].filter((i) => i.naturalWidth > 0).length >= 4, null, 15000).catch(() => {});
     const got = await kinds();
-    const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'sign' };
-    check(t, got.length === 4 && got.every(([k, v]) => want[k] === v), `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document's sign (${JSON.stringify(got)})`);
+    const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'picture' };
+    const drawn = await p.evaluate(() => !!document.querySelector('#tree .sect.group .kids .file[data-target="attack.md"] .tthumb img.page'));
+    check(t, got.length === 4 && got.every(([k, v]) => want[k] === v) && drawn, `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document drawn small (${JSON.stringify(got)}, drawn: ${drawn})`);
     await open(p, 'tag:fav/');
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item .tthumb').length === 4);
     const big = await p.evaluate(() => Math.round(document.querySelector('.pane.active .tagList .item .tthumb').getBoundingClientRect().width));
