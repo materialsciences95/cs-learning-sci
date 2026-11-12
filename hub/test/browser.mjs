@@ -1847,7 +1847,7 @@ const checks = [
     await open(s, 'trips/pictures/');
     await until(s, () => document.querySelector('.thumb[data-path]'));
     await s.click('.tabs .seekB');
-    await s.click('#groupBtn');
+    await s.evaluate(() => document.getElementById('groupBtn').click());   // behind the list's one "+" since 12 November 2026
     await s.mouse.click(600, 500);
     await until(s, () => document.querySelector('.thumb[data-path] .pickBtn'));
     await s.click('.thumb[data-path] .pickBtn');
@@ -1864,9 +1864,13 @@ const checks = [
       seek.dispatchEvent(drop);
       return drop.defaultPrevented;
     });
+    // The dialog first (12 November 2026), listing what was dropped; pressed, it is added.
+    await until(s, () => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 1);
+    const asked = !existsSync(join(ws, 'inbox', 'dropped-on-search.md'));
+    await s.evaluate(() => document.querySelector('#gate button.main').click());
     let there = false;
     for (let i = 0; i < 30 && !there; i++) { await s.waitForTimeout(100); there = existsSync(join(ws, 'inbox', 'dropped-on-search.md')); }
-    check(t, took && there, 'with the search, files dragged over the reader open it, and dropped there they are added');
+    check(t, took && asked && there, 'with the search, files dragged over the reader open it, and dropped there they are listed in the dialog and added from it');
     // A note's link to a folder with no front page: its page (with the list, it is shown in the list instead).
     await api('/api/notes', 'POST', { doc: 'trips/notes.md', text: 'Pictures: [the trip](trips/pictures/)' });
     await open(s, 'trips/notes.md');
@@ -2699,7 +2703,7 @@ const checks = [
     // Measured inside the wait: the list is drawn once more as the hub's word of the changed tags comes back.
     const row = await (await until(p, () => { if (document.querySelectorAll('#tree .sect.group .kids .file').length !== 2) return null; const r = document.querySelector('#tree .sect.group .kids .file'), b = r.querySelector('.sideB'); return { arrow: b?.textContent, label: b?.getAttribute('aria-label'), name: r.querySelector('.name').getBoundingClientRect().width, all: r.getBoundingClientRect().width, side: b.getBoundingClientRect().width }; })).jsonValue();
     check(t, row.arrow === '\u2192' && /right|other pane/.test(row.label) && row.side <= 24, `open on right is a small arrow on a line under a tag (${JSON.stringify(row)})`);
-    await p.click('#groupBtn');
+    await p.evaluate(() => document.getElementById('groupBtn').click());
     await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file .pickBtn').length === 2);
     check(t, await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .kids .file .sideB')].every((b) => !b.offsetWidth)), 'while picking, the arrow gives its place to the +');
     await p.evaluate(() => { for (const b of document.querySelectorAll('#tree .sect.group .kids .file .pickBtn')) b.click(); });
@@ -2758,7 +2762,7 @@ const checks = [
     check(t, empty && !empty.items.length && await p.evaluate(() => document.querySelector('.pane.active article h1')?.textContent === '#fav'), 'taken out to the last, the tag and its page stay');
     // "add things…" on its page: picking straight into the tag.
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((b) => b.textContent === 'add things…').click());
-    await until(p, () => !document.getElementById('pickBar').hidden && /Press \+ on what goes under/.test(document.getElementById('pickBar').textContent) && document.querySelector('#pickBar input').value === 'fav');
+    await until(p, () => !document.getElementById('pickBar').hidden && /Press \+ on what goes under #fav/.test(document.getElementById('pickBar').textContent) && document.querySelector('#pickBar input').hidden);
     await until(p, () => document.querySelector('#tree .file[data-path="attack.md"] .pickBtn'));
     await p.click('#tree .file[data-path="attack.md"] .pickBtn');
     await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'add to it').click());
@@ -2957,6 +2961,66 @@ const checks = [
     check(t, true, 'a tag in a collection: what carries the tag, through the other collection, is listed, and no loop');
     await api('/api/config', 'PUT', { collections: [], tags: [] });
   }],
+  ['add under a tag', async (t) => {
+    // 12 November 2026: a tag has "+ Add…" as a collection has (a name typed, put under it at once), picking into it
+    // marks what is there already and takes a book's line, the pick bar is small, one "+" stands for the four buttons
+    // that add, and files added go through a dialog that can tag them.
+    await api('/api/config', 'PUT', { tags: [{ tag: 'alpha', ts: 1, items: [{ label: 'Attack', target: 'attack.md' }] }] });
+    const p = await page(t), tagOf = async (n) => (await api('/api/config')).tags.find((g) => g.tag === n);
+    const waitTag = async (n, ok) => { let g; for (let i = 0; i < 50; i++) { g = await tagOf(n); if (g && ok(g)) break; await p.waitForTimeout(100); } return g; };
+    await open(p, 'tag:alpha/');
+    await until(p, () => document.querySelector('.pane.active .collAddB'));
+    await p.click('.pane.active .collAddB');
+    await until(p, () => !document.getElementById('tagAsk').hidden && document.activeElement === document.querySelector('#tagAsk input'));
+    await p.keyboard.type('trips');
+    await until(p, () => document.querySelector('#tagAsk .tagSug'));
+    const offered = await p.evaluate(() => [...document.querySelectorAll('#tagAsk .tagSug')].map((b) => b.firstChild.textContent));
+    await p.keyboard.press('Enter');
+    const a1 = await waitTag('alpha', (g) => g.items.length === 2);
+    check(t, a1.items.some((it) => it.target === 'trips/') && !offered.some((o) => o.startsWith('#')), `“+ Add…” on a tag’s page: a name typed, Enter puts it under the tag; no tags are offered (${offered.join(', ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#tagAsk .qlink')].find((b) => /pick from the lists/.test(b.textContent)).click());
+    await until(p, () => !document.getElementById('pickBar').hidden && /goes under #alpha/.test(document.getElementById('pickBar').textContent));
+    const bar = await p.evaluate(() => ({ seen: [...document.querySelectorAll('#pickBar button, #pickBar input')].filter((b) => b.offsetWidth).map((b) => b.textContent || 'input'), tools: document.getElementById('treeTools').offsetWidth, off: [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'add to it').disabled }));
+    check(t, JSON.stringify(bar.seen) === JSON.stringify(['cancel', 'add to it']) && bar.off && !bar.tools, `picking into a tag: the bar is “cancel” and “add to it” (off until something is picked), no name asked, the list’s own buttons away (${JSON.stringify(bar)})`);
+    await p.evaluate(() => { for (const d of document.querySelectorAll('#tree details')) d.open = true; });
+    await until(p, () => document.querySelector('#tree .file[data-path="attack.md"] .pickBtn') && document.querySelector('#tree .file[data-book] .pickBtn'));
+    const had = await p.evaluate(() => { const b = document.querySelector('#tree .file[data-path="attack.md"] .pickBtn'); b.click(); return [b.textContent, b.classList.contains('has'), document.getElementById('pickBar').textContent.includes('picked')]; });
+    check(t, had[0] === '✓' && had[1] && !had[2], `what is under the tag already is ✓ from the start, and a press picks nothing (${had})`);
+    await p.evaluate(() => document.querySelector('#tree .file[data-book] .pickBtn').click());
+    await until(p, () => /1 picked · under #alpha/.test(document.getElementById('pickBar').textContent));
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].filter((b) => b.offsetWidth).map((b) => b.textContent).join()) === 'cancel,add to it,more…', '  once something is picked, “more…” is offered (a collection, kept here or not, put away)');
+    await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'add to it').click());
+    const a2 = await waitTag('alpha', (g) => g.items.length === 3);
+    check(t, a2.items.some((it) => it.target === 'cs-learning.epub'), `a book’s line has a “+” while picking, and the book goes under the tag (${a2.items.map((it) => it.target).join(', ')})`);
+    // One "+" in the list, with the four ways to add in its menu.
+    const tools = await p.evaluate(() => [...document.querySelectorAll('#treeTools button')].filter((b) => b.offsetWidth).map((b) => b.id));
+    await p.click('#newBtn');
+    const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, tools.join() === 'newBtn' && menu.join('|') === 'Add files…|Scan pages…|Upload a folder…|Make a tag…', `one “+” over the list, its menu the four ways to add (${tools}: ${menu.join(', ')})`);
+    await p.keyboard.press('Escape');
+    // Files added: the dialog, with tags; nothing is added until it says so.
+    await p.setInputFiles('#fileInput', [{ name: 'graph notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Graphs\n\nText.\n') }, { name: 'left out.md', mimeType: 'text/markdown', buffer: Buffer.from('# No\n') }]);
+    await until(p, () => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 2);
+    const before = (await api('/api/files?path=inbox')).some?.((f) => /graph notes/.test(f.path));
+    await p.evaluate(() => [...document.querySelectorAll('#gate .upFile')].find((r) => /left out/.test(r.textContent)).querySelector('button').click());
+    await p.evaluate(() => [...document.querySelectorAll('#gate .tags .tag')].find((b) => b.textContent === '#alpha').click());
+    await p.evaluate(() => { const i = document.querySelector('#gate .tagRow input'); i.value += ' graphs'; i.dispatchEvent(new Event('input')); });
+    const says = await p.evaluate(() => [document.querySelector('#gate p').textContent, document.querySelector('#gate button.main').textContent, document.querySelector('#gate .tagRow input').value]);
+    await p.click('#gate button.main');
+    const g1 = await waitTag('graphs', (g) => g.items.length === 1), a3 = await tagOf('alpha');
+    check(t, !before && /^One file/.test(says[0]) && says[1] === 'Add it' && says[2] === '#alpha graphs' && g1?.items[0]?.target === 'inbox/graph%20notes.md' && a3.items.some((it) => it.target === 'inbox/graph%20notes.md'), `files added open a dialog: one left out, a tag pressed and one typed, then it is added and under both (${says.join(' | ')})`);
+    await until(p, () => fetch('/api/files?path=inbox').then((r) => r.json()).then((l) => l.some((f) => f.path === 'inbox/graph notes.md') && !l.some((f) => /left out/.test(f.path))));
+    check(t, true, '  the one left out was not sent');
+    // From a tag: "files from this device…" opens the chooser with the tag written in.
+    await open(p, 'tag:graphs/');
+    await until(p, () => document.querySelector('.pane.active .collAddB'));
+    await p.click('.pane.active .collAddB');
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => [...document.querySelectorAll('#tagAsk .qlink')].find((b) => /files from this device/.test(b.textContent)).click())]);
+    await chooser.setFiles([{ name: 'second.md', mimeType: 'text/markdown', buffer: Buffer.from('# Second\n') }]);
+    await until(p, () => document.querySelector('#gate .tagRow input')?.value === '#graphs');
+    await p.click('#gate button.main');
+    check(t, (await waitTag('graphs', (g) => g.items.length === 2)).items.some((it) => it.target === 'inbox/second.md'), 'from a tag, “files from this device…” adds them with the tag written in');
+  }],
   ['tag lines are there', async (t) => {
     // REVIEW.md 115 and 116. A book under a tag, in a folder or at the top, and files whose names have spaces, #, %, ( ) and an
     // accent written the other way round (as a Mac writes it), were drawn crossed out ("gone") and would not open from the tag.
@@ -3022,8 +3086,8 @@ const checks = [
     check(t, kids.rows === 1 && kids.outs === 0 && /tagged so in the files themselves/.test(kids.foot) && !/delete tag/.test(kids.foot), `a tag only files give lists them with nothing to take out and no "delete tag": ${JSON.stringify(kids)}`);
     await p.evaluate(() => [...document.querySelectorAll('#tree .tag')].find((b) => b.textContent.startsWith('#eigen')).click());
     await until(p, () => document.querySelectorAll('#tree .sect.group .kids .file').length === 3);
-    const eigen = await p.evaluate(() => { const k = document.querySelector('#tree .sect.group .kids'); return { files: k.querySelectorAll('.file.from-file').length, own: k.querySelectorAll('.file[data-tag]').length, fileTagged: k.querySelectorAll('.file.from-file[data-tag]').length, drop: /delete tag/.test(k.querySelector('.group-foot').textContent) }; });
-    check(t, eigen.files === 2 && eigen.own === 1 && !eigen.fileTagged && eigen.drop, `a hub tag of the same name: its item and the two files (not marked to be taken out), and "delete tag" for what was put under it: ${JSON.stringify(eigen)}`);
+    const eigen = await p.evaluate(() => { const k = document.querySelector('#tree .sect.group .kids'); return { files: k.querySelectorAll('.file.from-file').length, own: k.querySelectorAll('.file[data-tag]').length, fileTagged: k.querySelectorAll('.file.from-file[data-tag]').length, drop: /delete tag/.test(k.querySelector('.group-foot').textContent), add: /\+ add…/.test(k.querySelector('.group-foot').textContent) }; });
+    check(t, eigen.files === 2 && eigen.own === 1 && !eigen.fileTagged && !eigen.drop && eigen.add, `a hub tag of the same name: its item and the two files (not marked to be taken out); its foot has "+ add…" and no "delete tag" (that is on its page): ${JSON.stringify(eigen)}`);
     // The tags' own pages: one only files give lists them with nothing to take out and only "add things…"; one of the hub's lists its item, then the files.
     await open(p, 'tag:linear-algebra/');
     await until(p, () => document.querySelector('.pane.active .tagList .item.from-file'));
