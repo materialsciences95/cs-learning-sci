@@ -1979,6 +1979,40 @@
     }
     :root[data-edges="soft"] .md table.wide tr { border-color: var(--faint); border-radius: 12px; overflow: hidden; }
   }
+  /* ---- a phone: fewer controls (12 November 2026; REVIEW.md 123) ------------------------------------------------
+     Lines: a line of a list is its name and its keep mark. "Open on the right", the pin and the download are in the
+     line's menu (a long press selects the line; "More" on the bar is that menu).
+     Sheets: the dialogs (#gate), the box that adds by name (#tagAsk) and the bar of what is selected (#pickBar) rise
+     from the foot of the screen, with a grip at the top; swiped down, they close (swipeDown in app.js).
+     Selecting: lines are tapped; the "+" of picking is a round mark at the line's end that the tap fills. */
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    :is(#tree, #found, .tagList, .latest, .accList) :is(.sideB, .dlB), #tree summary .pin { display: none !important; }
+    #gate { align-items: flex-end; padding: 0; }
+    #gate .card { width: 100%; max-height: calc(92dvh - var(--kb, 0px)); overflow-y: auto; overscroll-behavior: contain; margin-bottom: var(--kb, 0px); padding: 26px 18px calc(18px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); }
+    #gate .card.swipes::before, #tagAsk::before, body.selecting #pickBar::before { content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 2px; background: var(--rule); }
+    #gate button.x { top: 18px; }
+    #gate button.main { width: 100%; padding: 12px 18px; font-size: 16px; }
+    #gate .card > button:not(.main):not(.x):not(.link) { padding: 9px 14px; }
+    #tagAsk { left: 0 !important; right: 0; top: auto !important; bottom: var(--kb, 0px); width: 100%; max-height: calc(80dvh - var(--kb, 0px)); overflow-y: auto; padding: 22px 16px calc(14px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); }
+  }
+  body.selecting #pickBar { position: fixed; z-index: 34; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 20px 14px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); border-radius: 16px 16px 0 0; background: var(--paper); box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); font: 14px var(--head); color: var(--ink); }
+  body.selecting #pickBar[hidden] { display: none; }
+  body.selecting #pickBar :is(#pickHash, input, .tags, .pickMore, .qlink) { display: none; }
+  body.selecting #pickBar .pickTop { font-size: 14px; }
+  body.selecting #pickBar .pickTop button { padding: 6px 12px; }
+  #pickBar .selActs { display: none; }
+  body.selecting #pickBar:not([data-fixed]) .selActs { flex: 1 1 100%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  body.selecting #pickBar:not([data-fixed]) > button.main { display: none; }
+  body.selecting #pickBar .selActs button, body.selecting #pickBar > button.main { padding: 11px 6px; font-size: 14.5px; border-radius: 8px; }
+  body.selecting #pickBar > button.main { flex: 1 1 100%; }
+  body.selecting #pickBar button.main { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  body.selecting #pickBar button:disabled { opacity: .4; }
+  /* The mark at a line's end while selecting: empty, or filled once the line is tapped. The tap is the line's. */
+  body.selecting button.pickBtn { pointer-events: none; width: 22px; height: 22px; border-radius: 50%; border-color: var(--rule); color: transparent; background: none; }
+  body.selecting button.pickBtn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--paper); }
+  body.selecting :is(.file, .item, .hit, .accFile, .thumb, summary):has(> .pickBtn[aria-pressed="true"], .meta > .pickBtn[aria-pressed="true"]) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  body.selecting :is(#tree, #found, .tagList, .latest) .st { display: none; }
+  body.selecting #side { padding-bottom: 130px; }
 </style>
 </head>
 <body>
