@@ -1,5 +1,15 @@
 # Hub — to do
 
+## Shuffle as a switch, and the queue cleared in one press (12 November 2026)
+
+Asked: an easy "clear the queue" button; shuffle seemed not to work as a toggle (it only shuffled again, with no off), so a way to turn it off, perhaps a dropdown flyout.
+
+- [x] `hub/app.js`, the queue: `shuffled` and `unshuffled` (the order before shuffling) kept with the queue in `queue:<root>`; `shuffleQueue` turns it on (or shuffles again), `unshuffle` puts the order back (what was taken out left out, what was added since after it; a shuffle begun with nothing queued goes back to nothing queued). `enqueue` (what the track buttons, a tag's and a collection's "add to the queue" use) puts what is added somewhere random after what is playing while shuffled; `replaceQueue` (a folder's play button) shuffles the new queue if shuffle is on.
+- [x] The shuffle button (`shuffleBtn`, `.pl-shuf`, now in the sidebar's small player too) shows on with `aria-pressed` and its colour, and opens `#queueFly`: Off / On, "shuffle again" while on, "clear the queue (N)", and "undo" after a clear. Escape or a press elsewhere closes it; it is drawn again beside its button whenever the players are.
+- [x] "clear" beside the queue's heading in the player (`.qhead`) and beside "Up next · N" in the sidebar (`.mini-qh`), in place of the "clear the queue" link under the list; `clearQueue` keeps what it cleared (`cleared`) for "undo" until something is queued again (not kept over a reload).
+- [x] Checked here against a stand-in for `hubd` (a small Node server answering the calls the player uses; outside the repository; no mbedTLS 3 here, as above), in Chromium as a computer and as an iPhone 13: queued in order; on remembers the order and the button says so; added while shuffled; off restores it with the new one after; clear in the player and the sidebar; undo; shuffling with nothing queued and off again; on kept over a reload; the flyout inside a phone's screen, "undo" in it. The same stand-in was used to try the timeline grips (above) in the real reader: a fresh mark's tab pulled out to a stretch, written to the notes; its start moved; the note box showing the new time; on the phone, the held stretch dragged out by touch.
+- [ ] The browser check "shuffle and clear" (new) not run against the real server here; CI runs it on the joint pull request.
+
 ## The ends of a mark on a recording dragged, not played to (12 November 2026)
 
 Asked: on a sound or video file's timeline, drag the end (and the start) of a mark freely, without waiting for playback to reach it; it has to work by touch on a phone.

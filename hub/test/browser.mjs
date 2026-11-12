@@ -2201,6 +2201,42 @@ const checks = [
     await p.keyboard.press('Escape');
   }],
 
+  ['shuffle and clear', async (t) => {
+    // Shuffle is a switch in a flyout from its button (on, off back to the order before, shuffle again, clear), and the
+    // queue has a "clear" beside its heading, in the player and in the sidebar, that can be undone (12 November 2026).
+    const p = await page(t), a = 'media/quiet.wav', b = 'media/quiet2.wav';
+    await open(p, a);
+    await until(p, () => document.querySelector('.player .pl-shuf'));
+    const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes('queue:'))) || 'null'));
+    const queueIt = (path) => p.evaluate((x) => document.querySelector(`[data-q="${x}"]`)?.click(), path);
+    if (!(await p.evaluate(() => document.querySelector('[data-q="media/quiet2.wav"]')))) await p.getByText('show as a flat list').click();
+    await queueIt(b); await queueIt(a);
+    let q = await saved();
+    check(t, q?.list.join() === [b, a].join() && !q.shuffled, `queued in the order pressed (${JSON.stringify(q?.list)})`);
+    await p.click('.player .pl-shuf');
+    await until(p, () => !document.getElementById('queueFly').hidden);
+    await p.locator('#queueFly .seg button', { hasText: 'On' }).click();
+    q = await saved();
+    check(t, q.shuffled && q.unshuffled.join() === [b, a].join() && await p.getAttribute('.player .pl-shuf', 'aria-pressed') === 'true', 'shuffle on: the button says so, and the order before is kept');
+    check(t, await p.locator('#queueFly .item', { hasText: 'Shuffle again' }).isVisible(), '  the flyout stays, with "shuffle again"');
+    await p.locator('#queueFly .seg button', { hasText: 'Off' }).click();
+    q = await saved();
+    check(t, !q.shuffled && q.list.join() === [b, a].join(), `off puts the queue back in its order (${JSON.stringify(q.list)})`);
+    await p.keyboard.press('Escape');
+    await p.click('.player .qhead .qclear');
+    q = await saved();
+    check(t, q.list.length === 0 && await p.locator('.player .qnone .qclear', { hasText: 'undo' }).isVisible(), '"clear" beside the queue empties it, and offers undo');
+    await p.click('.player .qnone .qclear');
+    check(t, (await saved()).list.join() === [b, a].join(), '  undo puts it back');
+    await p.click('#mini .mini-qh .qclear');
+    check(t, (await saved()).list.length === 0, 'the sidebar\'s "clear" beside "Up next" too');
+    await p.click('#mini .pl-shuf');
+    await p.locator('#queueFly .seg button', { hasText: 'On' }).click();
+    const all = (await saved()).list.length;
+    await p.locator('#queueFly .seg button', { hasText: 'Off' }).click();
+    check(t, all >= 2 && (await saved()).list.length === 0, `shuffle with nothing queued queues every track (${all}); off goes back to none queued`);
+  }],
+
   ['crossfade', async (t) => {
     // With crossfade on, next (pressed in the middle of a track) fades the one playing out as the next fades in, two
     // playing at once for the length chosen, then one at full volume; near a track's end the next begins by itself;
