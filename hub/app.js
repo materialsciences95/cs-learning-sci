@@ -197,7 +197,7 @@ function hears(d) {
 }
 const isImage = (path) => /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
 const isVideo = (path) => /\.(mp4|m4v|mov|webm|ogv)$/i.test(path);
-const isAudio = (path) => /\.(mp3|m4a|wav|ogg)$/i.test(path);
+const isAudio = (path) => /\.(mp3|m4a|wav|ogg|weba)$/i.test(path);
 const isMedia = (path) => isImage(path) || isVideo(path) || isAudio(path);
 const isPdf = (path) => /\.pdf$/i.test(path);
 const isBinary = (path) => isMedia(path) || isPdf(path);   // kept on the device as the file itself, not as text
@@ -1186,6 +1186,45 @@ function nameBox(folder, onChange) {
   box.addEventListener('input', paint);
   return { wrap, says, name, paint };
 }
+// "Tags" in the upload dialogs (12 November 2026): what is uploaded can be put under tags as it is added, instead of
+// found again afterwards and tagged. Names are typed with a space between (a "#" before one is allowed and not
+// needed); the tags used lately are offered under the box as marks that write a name in, or take it out again. A name
+// not used yet makes the tag. `tags()`: the names, each once, written as a tag of that name already is.
+function tagField(preset = []) {
+  const wrap = el('label', 'tagRow', 'Tags '), box = el('input'), chips = el('div', 'tags');
+  box.type = 'text';
+  box.autocomplete = 'off';
+  box.spellcheck = false;
+  box.setAttribute('autocapitalize', 'off');
+  box.placeholder = 'none (names, a space between)';
+  box.title = 'Put what is added under these tags. Names with a space between; a new name makes the tag.';
+  box.value = preset.map((t) => '#' + t).join(' ');
+  wrap.append(box);
+  const typed = () => box.value.split(/[\s,]+/).map(tagName).filter(Boolean);
+  const tags = () => [...new Map(typed().map((t) => [t.toLowerCase(), groups.find((g) => g.tag.toLowerCase() === t.toLowerCase())?.tag || t])).values()];
+  const paint = () => {
+    const now = new Set(tags().map((t) => t.toLowerCase()));
+    const offered = [...new Set([FAV, ...recentGroups().map((g) => g.tag), ...preset])].slice(0, 8);
+    chips.replaceChildren(...offered.map((t) => {
+      const b = el('button', 'tag', '#' + t), on = now.has(t.toLowerCase());
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on);
+      b.title = on ? `Not under #${t} after all` : `Put under #${t} as well`;
+      b.onclick = () => { box.value = (on ? typed().filter((x) => x.toLowerCase() !== t.toLowerCase()) : [...typed(), t]).map((x) => '#' + x).join(' '); paint(); };
+      return b;
+    }));
+  };
+  box.addEventListener('input', paint);
+  paint();
+  return { els: [wrap, chips], tags };
+}
+// The folders that arrived, put under the tags asked for in the dialog. What was done, to say (or '').
+function tagFolders(tags, folders) {
+  const there = folders.filter((f) => allDocs.some((d) => d.path.startsWith(f + '/')));
+  if (!tags.length || !there.length) return '';
+  for (const t of tags) addToTag(t, there.map((f) => ({ label: refLabel(f.split('/').pop()) + '/', target: encPath(f) + '/' })));
+  return `Put under ${tags.map((t) => '#' + t).join(' ')}.`;
+}
 // The folder chosen is remembered for "update\u2026" under the name it goes by here.
 function pickedAs(from, to) { if (to !== from && picked.has(from)) { picked.set(to, picked.get(from)); picked.delete(from); } }
 // After a folder is picked: say what was found, and ask what of it to send (see chooseFiles) and where it should go.
@@ -1219,7 +1258,8 @@ async function offerUpload(files) {
   const front = () => (pick.value === '-' ? null : { from: tops.find((f) => f.rel === pick.value)?.file || null });
   const add = el('button', 'main', '');
   const as = nameBox(folder, (n) => { add.textContent = `Add to this workspace, as the folder “${n}”`; });
-  add.onclick = () => { const to = as.name(); pickedAs(folder, to); if (chosen.code.size) markCode([to]); runUpload(underName(ok, folder, to), null, to, front(), lock.checked); };
+  const tagged = tagField();
+  add.onclick = () => { const to = as.name(); pickedAs(folder, to); if (chosen.code.size) markCode([to]); runUpload(underName(ok, folder, to), null, to, front(), lock.checked, [], tagged.tags()); };
   const fresh = el('button', '', 'Open as its own workspace, in place of this one');
   fresh.title = 'Nothing is deleted: the current workspace stays on disk and in the workspace menu';
   fresh.onclick = () => runUpload(ok, as.name(), as.name(), front());
@@ -1232,7 +1272,7 @@ async function offerUpload(files) {
   lock.onchange = () => { fresh.disabled = lock.checked; fresh.title = lock.checked ? 'A lock is for a folder inside a workspace' : 'Nothing is deleted: the current workspace stays on disk and in the workspace menu'; };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
-  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, as.wrap, as.says, pick, lockWrap, add, fresh, anotherFolder(files), cancel, ...servedHint()), true);
+  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, as.wrap, as.says, pick, ...tagged.els, lockWrap, add, fresh, anotherFolder(files), cancel, ...servedHint()), true);
   as.paint();
   add.focus();
 }
@@ -1290,34 +1330,36 @@ async function offerUploads(files, folders) {
   const lockWrap = el('label', 'check'), lock = el('input');
   lock.type = 'checkbox';
   lockWrap.append(lock, ' Lock these folders: ask for a password before showing them');
+  const tagged = tagField();
   const add = el('button', 'main', `Add all ${folders.length} to this workspace`);
   add.onclick = () => {
     const fronts = new Map(folders.map((f) => [f, frontOfUpload(f)])), to = (f) => names.get(f).name();
     let all = ok;
     for (const f of folders) { all = underName(all, f, to(f)); pickedAs(f, to(f)); }
     if (chosen.code.size) markCode(folders.filter((f) => chosen.code.has(f)).map(to));
-    runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })));
+    runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })), tagged.tags());
   };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
   choose(controls.now());
-  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, lockWrap, add, anotherFolder(files), cancel, ...servedHint()), true);
+  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, ...tagged.els, lockWrap, add, anotherFolder(files), cancel, ...servedHint()), true);
   add.focus();
 }
 
 // Send the files one at a time. `workspace` set: they become a workspace of
 // their own (the top folder name is dropped); otherwise they join this one.
 // `more`: further folders among the files ({ folder, front } each), when several are uploaded at once.
-async function runUpload(files, workspace, folder, front, lock, more = []) {
+// `tags`: the tags the folders go under once they are here (the dialog's "Tags"; not for a workspace of its own).
+async function runUpload(files, workspace, folder, front, lock, more = [], tags = []) {
   uploading = true;
-  try { await sendUpload(files, workspace, folder, front, lock, more); } finally {
+  try { await sendUpload(files, workspace, folder, front, lock, more, tags); } finally {
     uploading = false;
     // What this upload changed is in the list it fetched at the end; anything else (notes) is still due.
     for (const f of changedFiles) if (!f.endsWith('notes.json')) changedFiles.delete(f);
     if (changedFiles.size && !changeTimer) changeTimer = setTimeout(applyChanges, 250);
   }
 }
-async function sendUpload(files, workspace, folder, front, lock, more) {
+async function sendUpload(files, workspace, folder, front, lock, more, tags = []) {
   const line = el('p');
   let box;
   showGate(more.length ? `Upload ${more.length + 1} folders` : `Upload “${folder}”`, (card) => { box = card; card.append(line); });
@@ -1367,6 +1409,8 @@ async function sendUpload(files, workspace, folder, front, lock, more) {
       if (one.front && !docOf(one.folder + '/FRONTPAGE.md')) { await api('/api/front', 'PUT', { markdown: await frontText(one.front, one.folder), folder: one.folder }); await loadDocs(); }
       if (lock && saved + skipped && !locks()[one.folder]) { await saveLocks({ ...locks(), [one.folder]: {} }); applyLocks(); renderTree(); }
     }
+    const put = tagFolders(tags, [folder, ...more.map((m) => m.folder)]);
+    if (put) done.before(el('p', 'sub', put));
     if (docOf(folder + '/FRONTPAGE.md')) openDoc(folder + '/FRONTPAGE.md');
     done.focus();
   }
@@ -3202,6 +3246,12 @@ async function renamePending(from, to, carry = true) {
     if (op.kind === 'set' && op.fields) { if (op.fields.doc === from) op.fields.doc = to; if ('text' in op.fields) op.fields.text = retext(op.fields.text); }
   }
   for (const n of notes) renote(n);
+  // Tagged as it was added: the tags are on this file, not on the hub's own of the old name.
+  if (taggedOnAdd.delete(from)) {
+    taggedOnAdd.add(to);
+    for (const g of groups) for (const it of g.items) if (it.target === encPath(from)) { it.target = encPath(to); it.label = refLabel(to.split('/').pop()); }
+    saveGroups();
+  }
   for (const x of pendingFiles) if (x.path === from) x.path = to;
   // The hub's own file under the old name (listed from serverDocs) stays as it is; the one added here is listed anew.
   allDocs = allDocs.filter((d) => d.path !== from || serverDocs.includes(d));
@@ -3250,15 +3300,15 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
-async function addFiles(fileList) {
+async function addFiles(fileList, tags = [], dir = 'inbox') {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos")
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
   for (const file of fileList) {
     const name = file.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim();
     if (!name) continue;
     if (file.size > limit) { left.push(`“${name}” is over ${mb(limit)}: put it in a folder and use "Upload a folder", which sends large files straight from the disk`); continue; }
-    let path = 'inbox/' + name;
-    for (let n = 2; docs.some((d) => d.path === path); n++) path = 'inbox/' + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
+    let path = dir + '/' + name;
+    for (let n = 2; docs.some((d) => d.path === path); n++) path = dir + '/' + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
     // Kept only once it reads back from this device's storage whole (idb.readable): a file the browser refused, or lost
     // part of, is said so, and for want of room with what the browser reports (noteRefusal), never as added.
     const room = await roomLeft();
@@ -3273,10 +3323,16 @@ async function addFiles(fileList) {
     pendingFiles.push({ path });
     added.push(path);
     outbox.push({ kind: 'file', path });
-    allDocs.push({ path, group: 'inbox', title: name, side: false, front: false });
+    allDocs.push({ path, group: dir, title: name, side: false, front: false });
     applyLocks();
   }
   if (left.length) { net.said = 'Not added: ' + left.join('; ') + '.'; setTimeout(() => { net.said = ''; renderNet(); }, 10000); }
+  // Under the tags asked for as they were added (the dialog's "Tags"), before they are sent: a file waiting to be sent
+  // is under its tag already, and one given another name on its way (renamePending) keeps it.
+  if (tags.length && added.length) {
+    for (const t of tags) addToTag(t, added.map((path) => ({ label: refLabel(path.split('/').pop()), target: encPath(path) })));
+    for (const path of added) taggedOnAdd.add(path);
+  }
   saveLocal();
   renderTree();
   renderNet();
@@ -3284,6 +3340,7 @@ async function addFiles(fileList) {
   renderTree();
   return added;
 }
+const taggedOnAdd = new Set();   // the files added here with tags, this visit (see addFiles, renamePending)
 async function discardPending(path) {
   // An edited scan waiting to replace the hub's: its note moves are taken back too, the notes put back as they were.
   const edit = outbox.find((op) => op.kind === 'file' && op.path === path && op.replace);
@@ -3303,8 +3360,20 @@ async function discardPending(path) {
   renderTree();
   renderNet();
 }
-$('addBtn').onclick = () => $('fileInput').click();
-$('fileInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; addOrScan(files); };
+// The file chooser, for "add files" and for a tag's "add files from this device…" (`tags`: written in the dialog's
+// "Tags" to begin with). What it gives goes to the dialog (offerFiles), with what the dialog held already when it was
+// "Add more files…" that asked.
+let fileAsk = { tags: [], had: [] };
+function pickFiles(tags = [], had = []) { fileAsk = { tags, had }; $('fileInput').click(); }
+$('addBtn').onclick = () => pickFiles();
+$('fileInput').onchange = (e) => {
+  const files = [...e.target.files], { tags, had } = fileAsk;
+  e.target.value = '';
+  fileAsk = { tags: [], had: [] };
+  const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+  addOrScan([...had, ...files.filter((f) => !had.some((h) => same(h, f)))], tags);
+};
+$('fileInput').addEventListener('cancel', () => { fileAsk = { tags: [], had: [] }; });
 // ---- scanning: photos of pages into one PDF ------------------------------------------------------------------------
 // Photos of printed or handwritten pages made into a PDF on this device (js/scan.js), with the words recognised on
 // them as its text layer, so it is selected, highlighted, found and noted like any PDF. Started from the scan button
@@ -3339,19 +3408,45 @@ async function keepOcr() {
   }
   return true;
 }
-// Files added (the add button, or dropped on the sidebar): when every one is a photo, they may be made into a PDF
-// instead of added as pictures. A mixed batch is added as it is, as before (the scan button takes photos alone).
-function addOrScan(files) {
-  if (!files.length || !files.every(isPhoto)) return addFiles(files);
-  const one = files.length === 1;
-  showGate(one ? 'A photo' : `${files.length} photos`, (c) => {
-    c.append(el('p', '', `Add ${one ? 'it as a picture, or make it' : 'them as pictures, or make them'} into a PDF, as a scanner would, with the words in ${one ? 'it' : 'them'} recognised so they can be selected, highlighted and noted?`));
-    const scan = el('button', 'main', one ? 'Make a PDF of it…' : `Make one PDF of the ${files.length}…`);
-    scan.onclick = () => openScan(files);
-    const plain = el('button', '', one ? 'Add as a picture' : 'Add as pictures');
-    plain.onclick = () => { closeGate(); addFiles(files); };
-    c.append(scan, plain);
-  }, true);
+// Files added (the add button, dropped on the sidebar, or asked for from a tag): a dialog first, as a folder has
+// (12 November 2026; before, they went to the inbox at once, and only photos were asked about). It lists them, each
+// with its size and "leave out"; says where they go; takes the tags to put them under (tagField); and adds them. When
+// every one is a photo it also offers one PDF of them, as a scanner would make (openScan, which takes the tags along).
+// A file over what the server takes is listed and said, and not added. `tags`: written in "Tags" to begin with.
+function addOrScan(files, tags = []) {
+  let list = files.filter((f) => f.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim());
+  if (!list.length) return;
+  const limit = Math.min(uploadLimit, 200 * 1024 * 1024), size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
+  const said = el('p'), rows = el('div', 'fly upFiles'), photoSays = el('p', 'sub'), tagged = tagField(tags);
+  const add = el('button', 'main', ''), scan = el('button', '', ''), more = el('button', '', 'Add more files…'), cancel = el('button', 'link', 'Cancel');
+  const ok = () => list.filter((f) => f.size <= limit);
+  const paint = () => {
+    const fits = ok(), big = list.length - fits.length, one = list.length === 1;
+    said.textContent = `${one ? 'One file' : `${list.length} files`}, ${size(list.reduce((n, f) => n + f.size, 0))}. ${one ? 'It goes' : 'They go'} in the inbox${net.online ? '' : ': kept on this device now, and sent when the hub is in reach'}.`
+      + (big ? ` ${big === 1 ? 'One is' : `${big} are`} over ${mb(limit)} and will not be added: put ${big === 1 ? 'it' : 'them'} in a folder and use “Upload a folder”, which sends large files straight from the disk.` : '');
+    rows.replaceChildren(...list.map((f) => {
+      const row = el('div', 'upFile' + (f.size > limit ? ' big' : '')), out = el('button', 'link', 'leave out');
+      out.type = 'button';
+      out.onclick = () => { list = list.filter((x) => x !== f); if (list.length) paint(); else closeGate(); };
+      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '')), ...(one ? [] : [out]));
+      return row;
+    }));
+    add.textContent = fits.length === 1 ? (one ? 'Add it' : 'Add the one that fits') : `Add ${fits.length} files`;
+    add.disabled = !fits.length;
+    const photos = fits.length > 0 && fits.length === list.length && fits.every(isPhoto);
+    scan.hidden = photoSays.hidden = !photos;
+    scan.textContent = one ? 'Make a PDF of it…' : `Make one PDF of the ${fits.length}…`;
+    photoSays.textContent = `${one ? 'A photo: it can be added as a picture, or made' : 'Photos: they can be added as pictures, or made'} into a PDF, as a scanner would, with the words in ${one ? 'it' : 'them'} recognised so they can be selected, highlighted and noted.`;
+    if (photos) add.textContent = one ? 'Add as a picture' : 'Add as pictures';
+  };
+  add.onclick = () => { const fits = ok(), t = tagged.tags(); closeGate(); addFiles(fits, t); };
+  scan.onclick = () => openScan(ok(), null, tagged.tags());
+  more.title = 'Choose more files to add together with these';
+  more.onclick = () => pickFiles(tagged.tags(), list);
+  cancel.onclick = closeGate;
+  showGate('Add files', (c) => c.append(said, rows, photoSays, ...tagged.els, add, scan, more, cancel), true);
+  paint();
+  add.focus();
 }
 // The scan: its pages in order, each with a small picture of how it will come out (tap it for a larger one), its own
 // turn, clean-up and whether its words are read; moved by dragging its grip or with ↑ ↓, or taken out. More from the
@@ -3363,7 +3458,7 @@ function addOrScan(files) {
 const CLEANS = [['none', 'As photographed'], ['scan', 'Scan'], ['bw', 'Black and white']];
 const CLEAN_SAYS = { none: 'colour, only made smaller', scan: 'greyscale, the paper made white', bw: 'black or white, the smallest file; pencil and pale ink can lose strokes' };
 const MAX_SCAN_PAGES = 200, PAGE_GUESS = 350 * 1024;   // a page made from a photo is usually 200–500 KB
-function openScan(first = [], edit = null) {
+function openScan(first = [], edit = null, tags = []) {
   const saved = store.get('scanDefaults') || {};
   const def = { clean: CLEANS.some(([v]) => v === saved.clean) ? saved.clean : 'scan', ocr: saved.ocr ?? true };
   let keep = edit?.scan.recipe ? edit.scan.recipe.keep !== false : saved.keep ?? true;
@@ -3613,7 +3708,7 @@ function openScan(first = [], edit = null) {
       return;
     }
     progress.textContent = `Keeping the PDF (${mb(file.size)}) on this device${net.online ? ' and sending it to the hub' : ''}…`;
-    const [path] = await addFiles([file]);
+    const [path] = await addFiles([file], tags);
     if (!path) return fail(`The PDF (${mb(file.size)}) was made but not kept: ${net.said || roomSaid || 'see the line over the file list'}.`);
     letGo();
     closeGate();
@@ -3632,6 +3727,162 @@ function openScan(first = [], edit = null) {
   paintOcr();
 }
 $('scanBtn').onclick = () => openScan();
+// ---- voice memos (12 November 2026, asked) ---------------------------------------------------------------------------
+// Recorded here with the browser's own recorder (MediaRecorder) in the format it makes (js/memo.js: MP4/AAC on an iPhone,
+// a Mac's Safari and Chrome or Edge since 126; Ogg/Opus in Firefox; WebM/Opus, saved as .weba, in an older Chrome), then
+// added as any file is (addFiles, to the folder "Voice memos"): kept on this device and read back whole before it is
+// said to be saved, sent when the hub is in reach, and then annotated as any sound file is (marks on its moments).
+// Limits (memoLimit): an hour at most; no more than half of what the browser reports this site may still store (a memo
+// waits here until sent, beside everything else kept); no more than the hub takes in one file. The recorder is stopped
+// by itself at the limit, and what was recorded is kept. Safety: the microphone is asked for only when Record is pressed,
+// let go (every track stopped, so the system's microphone light goes out) as soon as recording stops or the dialog goes,
+// and nothing recorded leaves this device except to the hub, as any added file. The browser allows it only on a secure
+// address (https at learner-servr.local, or localhost on the hub's own computer): elsewhere it is said, not tried.
+let memoMod = null;
+const memoLib = () => (memoMod ||= import('/js/memo.js').catch((e) => { memoMod = null; throw e; }));
+const MEMO_DIR = 'Voice memos';
+async function openMemo() {
+  let lib;
+  try { lib = await memoLib(); } catch { return showGate('Voice memo', (c) => c.append(el('p', '', 'The recorder could not be loaded: the hub is out of reach and this page was kept before it had one. Open the hub once with it in reach.')), true); }
+  const { pickFormat, extFor, memoLimit, stopAtBytes, memoName, clock, micRefusal, BITRATE } = lib;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let stream = null, rec = null, chunks = [], bytes = 0, started = 0, ranFor = 0, tick = 0, audio = null, meter = null, made = null, url = '', format = null, limit = null, why = '', saving = false;
+  const card = el('div', 'memo');
+  const status = el('p', 'sub'), time = el('div', 'memoTime', '0:00'), level = el('div', 'memoLevel'), bar = el('i');
+  level.append(bar);
+  const btns = el('div', 'memoBtns'), after = el('div', 'memoAfter');
+  after.hidden = true;
+  const recB = el('button', 'main', 'Record'), pauseB = el('button', '', 'Pause'), stopB = el('button', '', 'Stop'), closeB = el('button', '', 'Close');
+  pauseB.hidden = stopB.hidden = true;
+  btns.append(recB, pauseB, stopB, closeB);
+  const player = el('audio'), [nameWrap, nameIn] = field('Its name'), saveB = el('button', 'main', 'Save'), againB = el('button', '', 'Record again'), dropB = el('button', '', 'Discard');
+  player.controls = true;
+  player.preload = 'metadata';
+  const afterBtns = el('div', 'memoBtns');
+  afterBtns.append(saveB, againB, dropB);
+  after.append(player, nameWrap, afterBtns);
+  card.append(status, time, level, btns, after);
+  const say = (t) => { status.textContent = t; };
+  const size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
+  const elapsed = () => ranFor + (rec?.state === 'recording' ? (Date.now() - started) / 1000 : 0);
+  // The microphone let go: every track stopped (the system's light goes out), the meter's audio closed.
+  const letGo = () => { for (const t of stream?.getTracks() || []) t.stop(); stream = null; try { audio?.close(); } catch {} audio = meter = null; clearInterval(tick); tick = 0; };
+  const forget = () => { if (url) URL.revokeObjectURL(url); url = ''; made = null; chunks = []; bytes = 0; ranFor = 0; player.removeAttribute('src'); };
+  const close = () => { if (rec && rec.state !== 'inactive') return void stopB.click(); letGo(); forget(); closeGate(); };
+  closeB.onclick = close;
+  showGate('Voice memo', (c) => c.append(card), false);
+  // Where it may be recorded at all.
+  const secure = window.isSecureContext;
+  if (!secure || !navigator.mediaDevices?.getUserMedia) { recB.disabled = true; return say(micRefusal(null, { secure: false, ios, standalone: installed() })); }
+  if (typeof MediaRecorder === 'undefined' || !(format = pickFormat((t) => MediaRecorder.isTypeSupported(t)))) { recB.disabled = true; return say('This browser cannot record sound (it has no recorder for any format the hub keeps).'); }
+  // How long it may run, from what the browser reports.
+  const measure = async () => {
+    const room = await roomLeft();
+    limit = memoLimit({ room, upload: Math.min(uploadLimit, 200 * 1024 * 1024), bitrate: BITRATE });
+    const says = room == null ? 'the browser does not say how much room this site has' : `the browser reports ${mb(Math.max(0, room))} left for this site`;
+    why = limit.why === 'cap' ? `up to ${clock(limit.seconds)} a memo` : limit.why === 'room' ? `up to ${clock(limit.seconds)}: half the room left on this device (${says})` : `up to ${clock(limit.seconds)}: the most the hub takes in one file (${mb(uploadLimit)})`;
+    if (limit.seconds < 10) {
+      recB.disabled = true;
+      noteRefusal(new DOMException('no room', 'QuotaExceededError'), MEMO_DIR + '/memo');
+      return say(`There is no room on this device for a memo: ${says}. Remove copies kept on this device (settings › on this device) and try again.`), false;
+    }
+    say(`Ready: ${why}. Kept on this device, then sent to the hub's “${MEMO_DIR}”.`);
+    return true;
+  };
+  if (!(await measure())) return;
+  const draw = () => {
+    const s = elapsed();
+    time.textContent = clock(s) + ' / ' + clock(limit.seconds);
+    if (meter) { const d = new Uint8Array(meter.fftSize); meter.getByteTimeDomainData(d); let peak = 0; for (const v of d) peak = Math.max(peak, Math.abs(v - 128)); bar.style.width = Math.min(100, (peak / 128) * 160) + '%'; }
+    if (s >= limit.seconds || bytes >= stopAtBytes(limit)) { say(`Stopped at the limit (${why}).`); stopB.click(); }
+    if (!card.isConnected && rec?.state !== 'inactive') stopB.click();   // the dialog was replaced: what was recorded is kept, below
+  };
+  recB.onclick = async () => {
+    forget();
+    if (!(await measure())) return;
+    askDurable();   // the memo waits here until sent: ask the browser not to clear this site's storage
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { return say(micRefusal(e, { secure, ios, standalone: installed() })); }
+    try { rec = new MediaRecorder(stream, { mimeType: format.type, audioBitsPerSecond: BITRATE }); }
+    catch { try { rec = new MediaRecorder(stream); } catch (e) { letGo(); return say('The recorder would not start' + (e?.message ? ': ' + e.message : '.')); } }
+    try { audio = new AudioContext(); meter = audio.createAnalyser(); meter.fftSize = 512; audio.createMediaStreamSource(stream).connect(meter); } catch { meter = null; }
+    rec.ondataavailable = (e) => { if (e.data?.size) { chunks.push(e.data); bytes += e.data.size; } };
+    rec.onstop = async () => {
+      ranFor = elapsed();
+      letGo();
+      const type = rec.mimeType || format.type;
+      made = chunks.length ? new Blob(chunks, { type: type.split(';')[0] }) : null;
+      chunks = [];
+      rec = null;
+      recB.hidden = false; pauseB.hidden = stopB.hidden = true; closeB.hidden = false;
+      if (!made) { recB.textContent = 'Record'; return say('Nothing was recorded. ' + (status.textContent.startsWith('Stopped at') ? '' : 'Try again.')); }
+      format = { ...format, ext: extFor(type, format) };
+      url = URL.createObjectURL(made);
+      player.src = url;
+      nameIn.value = memoName(new Date(started || Date.now()), format.ext).replace(/\.[^.]+$/, '');
+      after.hidden = false;
+      recB.hidden = true;
+      if (!status.textContent.startsWith('Stopped at')) say(`${clock(ranFor)} recorded (${size(made.size)}). Listen to it, name it, and save it.`);
+      if (!card.isConnected) await save();   // the dialog went while recording: kept rather than lost
+    };
+    // The microphone taken away (a call on a phone, the system, the page sent to the background on an iPhone): stopped, kept.
+    for (const t of stream.getTracks()) t.onended = () => { if (rec?.state !== 'inactive') { say('The system took the microphone away: stopped, and what was recorded is kept.'); stopB.click(); } };
+    rec.start(1000);   // in pieces of a second, so the size is known as it grows
+    started = Date.now();
+    ranFor = 0;
+    tick = setInterval(draw, 200);
+    after.hidden = true;
+    recB.hidden = true; closeB.hidden = true; pauseB.hidden = stopB.hidden = false;
+    pauseB.textContent = 'Pause';
+    say(`Recording: ${why}.`);
+  };
+  pauseB.onclick = () => {
+    if (!rec) return;
+    if (rec.state === 'recording') { ranFor = elapsed(); rec.pause(); pauseB.textContent = 'Resume'; say('Paused.'); }
+    else if (rec.state === 'paused') { started = Date.now(); rec.resume(); pauseB.textContent = 'Pause'; say(`Recording: ${why}.`); }
+  };
+  stopB.onclick = () => { if (rec && rec.state !== 'inactive') { if (rec.state === 'recording') ranFor = elapsed(); started ||= Date.now(); rec.stop(); } };
+  againB.onclick = () => { after.hidden = true; recB.hidden = false; recB.textContent = 'Record'; recB.click(); };
+  dropB.onclick = () => { forget(); after.hidden = true; recB.hidden = false; recB.textContent = 'Record'; measure(); };
+  // Saved as any added file is: kept on this device, read back whole (addFiles), and only then said to be saved.
+  async function save() {
+    if (!made || saving) return;
+    saving = true;
+    saveB.disabled = true;
+    say('Saving on this device…');
+    const name = memoName(new Date(started || Date.now()), format.ext, nameIn.value);
+    // WebKit: the recorder's Blob is written as bytes, as keepSent does, so it reads back from IndexedDB.
+    const file = new File([WEBKIT ? await made.arrayBuffer() : made], name, { type: made.type || 'audio/mp4' });
+    const before = net.said;
+    const added = await addFiles([file], [], MEMO_DIR);
+    saving = false;
+    saveB.disabled = false;
+    if (!added.length) return say((net.said !== before && net.said) || 'It could not be kept on this device. It is still here: try Save again.');
+    const path = added[0], sent = !isPending(path);
+    forget();
+    const said = sent ? `Saved: “${name}”, kept on this device and sent to the hub.` : `Saved on this device: “${name}” (read back whole from its storage). It is sent to the hub when it is in reach.`;
+    if (!card.isConnected) { net.said = said; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 8000); return; }
+    // Said in the dialog itself (on a phone the line over the file list is out of sight), with where to go next.
+    after.hidden = true;
+    time.textContent = '';
+    level.hidden = true;
+    say(said);
+    const openB = el('button', 'main', 'Open it'), anotherB = el('button', '', 'Record another');
+    openB.onclick = () => { closeGate(); openDoc(path); };
+    anotherB.onclick = () => { done.remove(); level.hidden = false; btns.hidden = false; recB.hidden = false; recB.textContent = 'Record'; measure(); };
+    const done = el('div', 'memoBtns');
+    done.append(openB, anotherB);
+    btns.hidden = true;
+    const closeAfter = el('button', '', 'Close');
+    closeAfter.onclick = close;
+    done.append(closeAfter);
+    card.append(done);
+    openB.focus();
+  }
+  saveB.onclick = save;
+  onEnter(nameIn, save);
+}
+$('memoBtn').onclick = () => openMemo();
 
 // ---- editing a scan the hub made -------------------------------------------------------------------------------
 // A scan this hub made says so in its Info dictionary (makePdf's /Producer, as hex), within its first few KB: looked
@@ -9668,7 +9919,8 @@ function itemActions(it) {
     const keep = tagKeepAct(it.tag);
     if (keep) out.push(keep);
     put('Find what carries it', () => findTagged(it.tag));
-    put('Add things…', () => startPickInto(it.tag));
+    put('Add…', () => askAddTag(it.tag));
+    put('Pick things for it…', () => startPickInto(it.tag));
     if (g) put('Delete tag (nothing under it is removed)', () => { groups = groups.filter((x) => x !== g); saveGroups(); renderTree(); }, true);
   } else if (it.kind === 'note') {
     const n = notes.find((x) => x.id === it.id);
@@ -11051,7 +11303,7 @@ markdownKeys(input);
 // left of it here is what picking for a tag shares with it (paintRefs, REF_TARGETS).
 const ref = { on: false, at: 0, len: 0, n: 0, kind: '' };
 const REF_NOTE_TARGETS = '#found .hit[data-id], #notes .note[data-id], .latest .tick[data-id]';
-const REF_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .tagList .item[data-target], #found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
+const REF_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .tagList .item[data-target], #found .hit[data-path], #found .hit[data-id], #tree summary[data-folder], #tree summary[data-coll], .thumb.coll[data-path], #tree .file[data-path], #tree .file[data-book], .listing .item[data-path], .thumb[data-path], .track[data-path], #toc a, #notes .note[data-id], .latest .tick[data-id]';
 const REF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>';
 const refWatch = new MutationObserver(() => paintRefs());   // lists are redrawn while the buttons are showing
 // What an item on the page is, as a label and a target to open: a file, a heading, a note or highlight.
@@ -11071,6 +11323,10 @@ function refParts(node) {
   if (node.dataset.folder) return { label: label(node.dataset.folder.split('/').pop()) + '/', target: encPath(node.dataset.folder) + '/' };   // a folder: its path, ending in "/"
   // A collection (its line in the list, or its card): everything in it carries the tag (see tagIndex).
   if (node.dataset.coll || isCollPath(node.dataset.path)) { const id = node.dataset.coll || collIdOf(node.dataset.path); return collById(id) ? { label: label(collName(id)), target: 'collection:' + id } : null; }
+  // A book: its line in the list, or a card that opens a page of it. The book goes under the tag, as "Tag…" in its
+  // menu puts it, not the page its card happens to open (12 November 2026: its line had no "+" at all).
+  const inside = node.dataset.hash ? -1 : (node.dataset.path || '').search(/\.epub\//i), book = node.dataset.book || (inside > 0 && bookSet.has(node.dataset.path.slice(0, inside + 5)) ? node.dataset.path.slice(0, inside + 5) : '');
+  if (book) return { label: label(givenName(book).replace(/\.epub$/i, '')), target: encPath(book) };
   const path = node.dataset.path, d = docOf(path);
   return { label: label(d && !isMedia(path) ? (d.front ? config.title : d.title) : path.split('/').pop()), target: encPath(path) + (node.dataset.hash ? '#' + node.dataset.hash : '') };
 }
@@ -11125,7 +11381,7 @@ function endRefs() {
 // only: what is in #fav can be picked into others later, and stays in both. What is in it is listed on the main
 // front page, under the latest notes.
 let groups = [];
-const pick = { on: false, items: [], into: null };   // `into`: the collection the picked go in, instead of under a tag
+const pick = { on: false, items: [], into: null, tag: null };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
 const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); };
@@ -11749,6 +12005,7 @@ function paintHints() {
 function paintCount() {
   const n = pick.items.length, typed = tagName(pickName.value).toLowerCase(), joins = !pick.into && typed && groups.some((g) => g.tag.toLowerCase() === typed);
   pickCount.textContent = pick.into ? (n ? `${n} picked · into “${collName(pick.into)}”` : `Press + on what goes into “${collName(pick.into)}”`)
+    : pick.tag ? (n ? `${n} picked · under #${pick.tag}` : `Press + on what goes under #${pick.tag}`)
     : joins ? (n ? `${n} picked · under` : 'Press + on what goes under') : n ? `${n} picked · save as` : 'Press + on what belongs together · save as';
 }
 pickName.addEventListener('input', paintHints);
@@ -11767,40 +12024,83 @@ const pickAside = el('button', '', 'put away');
 pickAside.type = 'button';
 pickAside.title = 'Take everything picked out of the lists on this device, for a while (the hub keeps it; "Put away" in the settings brings it back)';
 pickAside.onclick = () => { if (!pick.items.length) return; putAside(pick.items.map((it) => { const k = targetKind(it.target), p = targetPath(it.target); return k === 'folder' ? p + '/' : k === 'file' ? p : ''; }).filter(Boolean)); endPick(); };
-pickBar.append(pickCount, pickHash, pickName, pickSave, pickInto, pickKeep, pickDrop, pickAside, pickStop, pickHints);
+// The bar is kept small (12 November 2026; it was nine controls in a panel a few fingers wide): what it is doing and
+// "cancel" on one line, the name and "save" (or "add to it") on the next, and the rest of what can be done with what is
+// picked behind "more…", offered once something is.
+const pickMore = el('div', 'pickMore'), pickMoreBtn = el('button', 'qlink', 'more…'), pickTop = el('div', 'pickTop');
+pickMore.hidden = true;
+pickMoreBtn.type = 'button';
+pickMoreBtn.title = 'What else can be done with what is picked: a collection, kept on this device or not, put away';
+pickMoreBtn.onclick = () => { pickMore.hidden = !pickMore.hidden; pickMoreBtn.setAttribute('aria-expanded', !pickMore.hidden); };
+pickMore.append(pickInto, pickKeep, pickDrop, pickAside);
+pickTop.append(pickCount, pickStop);
+pickBar.append(pickTop, pickHash, pickName, pickSave, pickMoreBtn, pickHints, pickMore);
 treeEl.before(pickBar);
 const groupBtn = el('button', 'ic', '#');
 groupBtn.id = 'groupBtn';
 groupBtn.title = 'Make a tag: pick items, then name it';
 groupBtn.setAttribute('aria-label', groupBtn.title);
 $('addBtn').before(groupBtn);
+// One "+" where there were four buttons (a tag, files, a scan, a folder; 12 November 2026): it opens a short menu of
+// them. The four stay in the page, out of sight, for what presses them from elsewhere. A voice memo (openMemo, the
+// microphone button, built the same day on another branch) is the menu's fifth way in.
+const newBtn = el('button', 'ic');
+newBtn.id = 'newBtn';
+newBtn.type = 'button';
+newBtn.innerHTML = $('addBtn').innerHTML;
+newBtn.title = 'Add: files, a scan, a voice memo, a folder, or a tag';
+newBtn.setAttribute('aria-label', newBtn.title);
+newBtn.setAttribute('aria-haspopup', 'menu');
+newBtn.onclick = () => {
+  const r = newBtn.getBoundingClientRect();
+  showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()]], r.left, r.bottom > innerHeight - 240 ? r.top - 210 : r.bottom + 4);
+};
+groupBtn.before(newBtn);
+// What is in the collection, or under the tag, that is being added to (pick.into, pick.tag) already.
+function pickedAlready(target) {
+  if (pick.into) return !!collById(pick.into)?.items.some((x) => x.target === target);
+  return !!pick.tag && !!groups.find((g) => g.tag === pick.tag)?.items.some((x) => x.target === target);
+}
+// A "+" while picking: ✓ once pressed (pressed again, it is let go). Adding to a tag or a collection there is, what is
+// there already is ✓ from the start, paler, and a press leaves it there: taking out is on the tag's own page, asked
+// twice (REVIEW.md 76, 77; 12 November 2026: these showed "+" like anything else, and adding them did nothing).
 function paintPick(b) {
-  const inIt = pick.items.some((x) => x.target === b.dataset.target);
+  const has = pickedAlready(b.dataset.target), inIt = has || pick.items.some((x) => x.target === b.dataset.target);
+  const where = pick.into ? `“${collName(pick.into)}”` : pick.tag ? '#' + pick.tag : '';
   b.textContent = inIt ? '✓' : '+';
+  b.classList.toggle('has', has);
   b.setAttribute('aria-pressed', inIt);
-  b.title = inIt ? 'Under the tag being made. Press to take it out.' : 'Put under the tag being made';
+  if (has) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+  b.title = has ? `${pick.into ? 'In' : 'Under'} ${where} already${pick.tag ? ' (its page takes things out)' : ''}`
+    : inIt ? `Picked for ${where || 'the tag being made'}. Press to let it go.` : where ? `Put ${pick.into ? 'in' : 'under'} ${where}` : 'Put under the tag being made';
   b.setAttribute('aria-label', b.title);
 }
 function paintPicks() {
   paintFav();
   const n = pick.items.length;
   paintCount();
-  pickName.hidden = pickHints.hidden = pickHash.hidden = !!pick.into;
-  if (pick.into) pickSave.textContent = 'add to it';
-  pickInto.hidden = !!pick.into;
+  const fixed = !!(pick.into || pick.tag);   // where they go is known: no name is asked
+  pickName.hidden = pickHash.hidden = fixed;
+  if (fixed) { pickHints.hidden = true; pickSave.textContent = 'add to it'; }
+  pickInto.hidden = fixed;
+  pickSave.disabled = !n;
+  pickMoreBtn.hidden = !n;
+  if (!n) { pickMore.hidden = true; pickMoreBtn.setAttribute('aria-expanded', 'false'); }
   for (const b of document.querySelectorAll('.pickBtn')) paintPick(b);
 }
 function togglePick(item) {
+  if (pickedAlready(item.target)) return;
   const at = pick.items.findIndex((x) => x.target === item.target);
   if (at >= 0) pick.items.splice(at, 1); else pick.items.push(item);
   paintPicks();
 }
 // The bar is where the list is, or in the search: brought into sight however the group was begun (the player's queue
 // begins one from its own page, with the list put away, or the search closed).
-function startPick(items = [], into = null) {
+function startPick(items = [], into = null, tag = null) {
   pick.on = true;
   pick.items = [...items];
   pick.into = into && collById(into) ? into : null;
+  pick.tag = !pick.into && tag ? tag : null;
   pickBar.hidden = false;
   if (seekOn()) { if (seekEl.hidden) seekNotices.append(pickBar); }   // over the page (see openSeek)
   else { if (!state.sideOpen) { setSideOpen(true); save(); } if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); }
@@ -11811,12 +12111,13 @@ function startPick(items = [], into = null) {
   paintRefs();
   paintPicks();
   watchItems();
-  if (items.length && !pick.into) pickName.focus();
+  if (items.length && !pick.into && !pick.tag) pickName.focus();
 }
 function endPick() {
   pick.on = false;
   pick.items = [];
   pick.into = null;
+  pick.tag = null;
   pickBar.hidden = true;
   watchItems();
   document.body.classList.remove('picking');
@@ -11826,7 +12127,7 @@ function endPick() {
 }
 function savePick() {
   if (pick.into) { const id = pick.into, n = putInCollection(id, pick.items.map((it) => it.target)); endPick(); if (!n) renderTree(); return; }
-  const tag = pickName.value.replace(/^#+/, '').trim().replace(/\s+/g, '-');
+  const tag = pick.tag || pickName.value.replace(/^#+/, '').trim().replace(/\s+/g, '-');
   if (!tag) { pickName.focus(); return; }
   if (!pick.items.length) return;
   // A name already in use: the items join that group.
@@ -11885,7 +12186,7 @@ function paintFav() {
   paintIdle();   // picking keeps the note box open
 }
 favBtn.onclick = () => {
-  if (pick.on) { pickName.value = FAV; savePick(); return; }   // while picking: what is picked goes in
+  if (pick.on) { pick.tag = null; pickName.value = FAV; savePick(); return; }   // while picking: what is picked goes in
   const item = favItem(), g = favGroup();
   if (!item) return;
   if (g?.items.some((x) => x.target === item.target)) { g.items = g.items.filter((x) => x.target !== item.target); if (!g.items.length) groups = groups.filter((x) => x !== g); }
@@ -11992,9 +12293,11 @@ function tagBody(article, pane, tag) {
   const sortKey = 'tag:' + g.tag, rule = sortFor(sortKey);
   const shown = sortTagItems(g.items.filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }), rule, g.items);
   const files = t.files.length ? ` ${t.files.length === 1 ? 'One more is' : `${t.files.length} more are`} tagged so in the file itself (its front matter), listed after them: it keeps the tag while the file does.` : '';
-  article.append(el('p', 'sub', !g.items.length && !t.files.length ? 'Nothing under it yet. “add things…” below picks what goes under it; “#” on the note box, or “Tag…” in any item’s menu, puts one thing there.'
-    : !g.items.length ? `${t.files.length} tagged so in ${t.files.length === 1 ? 'the file itself' : 'the files themselves'} (their front matter): they keep the tag while the files do. “add things…” puts more under it.`
+  article.append(el('p', 'sub', !g.items.length && !t.files.length ? 'Nothing under it yet. “+ Add…” puts things under it by name, from the lists, or as files from this device; “#” on the note box, or “Tag…” in any item’s menu, puts one thing there.'
+    : !g.items.length ? `${t.files.length} tagged so in ${t.files.length === 1 ? 'the file itself' : 'the files themselves'} (their front matter): they keep the tag while the files do. “+ Add…” puts more under it.`
     : `${g.items.length} under it${shown.length < g.items.length ? ` (${g.items.length - shown.length} in locked folders, not named)` : ''}, ${rule.by === 'added' && rule.desc ? 'the latest put here first' : 'in the order chosen below'}.${files}`));
+  // "+ Add…" first, where it is seen at once, as on a collection's page (askAddTag).
+  article.append(tagAddBtn(g.tag, 'collAddB', '+ Add\u2026'));
   // Their order, and the button that turns it round: kept for this tag on this device.
   if (shown.length > 1) { const bar = el('div', 'listBar'); bar.append(sortSelect(sortKey, () => showDoc(pane, null, true), ['added', 'name', 'kind', 'opened'])); article.append(bar); }
   const list = el('div', 'listing tagList');
@@ -12055,12 +12358,10 @@ function tagBody(article, pane, tag) {
   }
   if (foot.children.length) article.append(foot);
 }
-// Picking, straight into a tag: what is pressed + on goes under it when "add to it" is pressed.
+// Picking, straight into a tag: what is pressed + on goes under it when "add to it" is pressed. As into a collection,
+// its name is not asked again and what is under it already is marked (paintPick; 12 November 2026).
 function startPickInto(tag) {
-  startPick();
-  pickName.value = tag;
-  paintHints();
-  paintPicks();
+  startPick([], null, tag);
 }
 function tagActs(tag, pane) {
   const g = groups.find((x) => x.tag === tag);
@@ -12217,9 +12518,36 @@ function askAdd(id, at = null) {
     foot: [pick],
   }, at);
 }
+// The same for a tag (12 November 2026: a tag had only the picking, so "add" under a tag did not do what "+ Add…" on a
+// collection does): type the name of a file, a folder, a book or a collection, and a press or Enter puts it under the
+// tag at once. At its foot the two other ways: + on things anywhere (startPickInto), and files from this device, which
+// go to the inbox with the tag on them (pickFiles, the dialog's "Tags").
+function askAddTag(tag, at = null) {
+  const under = () => groups.find((g) => g.tag === tag)?.items || [], inIt = (target) => under().some((x) => x.target === target);
+  const pickB = el('button', 'qlink', 'pick from the lists…'), up = el('button', 'qlink', 'files from this device…');
+  pickB.title = `Press + on files, folders, headings, notes or collections anywhere in the reader; they go under #${tag}`;
+  pickB.onclick = () => { closeTagAsk(); startPickInto(tag); };
+  up.title = `Choose files on this device: they are added to the inbox and put under #${tag}`;
+  up.onclick = () => { closeTagAsk(); pickFiles([tag]); };
+  openAsk({
+    what: `Add under #${tag}`, label: 'Find what to add', sign: '+', placeholder: 'a file, folder, book or collection',
+    offer: (typed) => addables(typed, null, false).map((o) => ({ ...o, text: o.label, small: inIt(o.target) ? 'under it already' : o.where, in: inIt(o.target), inSays: `“${o.label}” is under #${tag} already.` })),
+    take: (o) => { addToTag(tag, [{ label: refLabel(o.label) + (o.kind === 'folder' ? '/' : ''), target: o.target }]); return `Put “${o.label}” under #${tag}.`; },
+    said: () => [`${under().length} under it.`],
+    foot: [(() => { const f = el('div', 'askFoot'); f.append(pickB, up); return f; })()],
+  }, at);
+}
+// The "+ Add…" button of a tag, wherever it is (its page, its list in the nav, the front page's box).
+function tagAddBtn(tag, cls, text) {
+  const b = el('button', cls, text);
+  b.type = 'button';
+  b.title = `Add a file, a folder, a book or a collection under #${tag}: type its name, pick from the lists, or add files from this device`;
+  b.onclick = (e) => { e.stopPropagation(); if (tagAsk.hidden) askAddTag(tag, b.getBoundingClientRect()); else closeTagAsk(); };
+  return b;
+}
 // What may be added to a collection, by a name typed: [{ label, target, where, kind }], ten at most, those whose name
 // begins with it first, then folders, collections, tags and files in that order. Nothing typed: what was opened lately.
-function addables(typed, id) {
+function addables(typed, id, withTags = true) {
   const low = typed.toLowerCase(), out = [];
   const docLine = (d) => ({ kind: 'file', label: isBinary(d.path) || isMedia(d.path) ? showName(d.path) : titleOf(d) || showName(d.path), target: encPath(d.path), where: folderOf(d.path).replace(/\//g, ' / ') || 'top level' });
   if (!low) {
@@ -12234,7 +12562,7 @@ function addables(typed, id) {
     out.push({ kind: book ? 'book' : 'folder', label: book ? givenName(f).replace(/\.epub$/i, '') : lineName(f), target: encPath(f) + (book ? '' : '/'), where: (book ? 'book' : 'folder') + (up ? ' in ' + up : '') });
   }
   for (const x of collections) if (x.id !== id && named(x.name)) out.push({ kind: 'collection', label: x.name, target: 'collection:' + x.id, where: 'collection' });
-  for (const g of recentGroups()) if (named(g.tag)) out.push({ kind: 'tag', label: '#' + g.tag, target: '#' + g.tag, where: `tag · ${g.items.length}` });
+  if (withTags) for (const g of recentGroups()) if (named(g.tag)) out.push({ kind: 'tag', label: '#' + g.tag, target: '#' + g.tag, where: `tag · ${g.items.length}` });
   let files = 0;
   for (const d of docs) {
     if (files >= 200) break;
@@ -12415,11 +12743,9 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     const plays = g.items.map((x) => { try { return x.target.includes('#') ? '' : decodeURIComponent(x.target); } catch { return ''; } }).filter((p) => p && (isAudio(p) || isVideo(p)) && docOf(p));
     const foot = el('div', 'group-foot');
     // Its page (where things are taken out from under it), and picking straight into it.
-    const page = el('button', 'qlink', 'its page'), more = el('button', 'qlink', 'add…');
+    const page = el('button', 'qlink', 'its page'), more = tagAddBtn(g.tag, 'qlink', '+ add…');
     page.title = `#${g.tag}'s page: what is under it, to open, download, keep or take out`;
     page.onclick = () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(g.tag)); };
-    more.title = `Press + on what goes under #${g.tag}, then “add to it”`;
-    more.onclick = () => startPickInto(g.tag);
     foot.append(page, more);
     // Everything under it kept on this device in one press (or the copies removed), as a folder's line offers.
     const keepIt = tagKeepAct(g.tag), h = tagHere(g.tag);
@@ -12448,10 +12774,7 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     }
     // Deleting takes away what was put under it; a tag the files give themselves stays while they do.
     if (t.group) {
-      const drop = el('button', 'qlink', 'delete tag');
-      if (t.files.length) drop.title = `What was put under it goes; the ${t.files.length} tagged so in the file itself keep the tag`;
-      drop.onclick = () => { if (drop.textContent === 'delete tag') return (drop.textContent = 'really delete?'); groups = groups.filter((x) => x !== g); saveGroups(); redraw(); };
-      foot.append(drop);
+      // ("delete tag" was here too until 12 November 2026: it is on the tag's page and in its menu, and the list is narrow.)
     } else foot.append(el('small', 'from-files', 'tagged so in the files themselves'));
     kids.append(foot);
     box.append(kids);
@@ -14086,9 +14409,8 @@ function renderLatest() {
       };
       const shown = [...g.items].reverse().filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } });
       listing.append(...shown.map((item) => row(item, shownLabel(item), g.tag)), ...(t.files || []).map((p) => row({ target: encPath(p) }, titleOf(docOf(p)))));
-      const page = el('button', 'qlink', `#${g.tag}'s page`), more = el('button', 'qlink', 'add…');
+      const page = el('button', 'qlink', `#${g.tag}'s page`), more = tagAddBtn(g.tag, 'qlink', '+ add…');
       page.onclick = () => openDoc(tagPath(g.tag));
-      more.onclick = () => startPickInto(g.tag);
       const foot = el('div', 'foot');
       foot.append(page, ' ', more);
       listing.append(foot);
