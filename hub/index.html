@@ -1186,6 +1186,27 @@
   /* tags (the code says groups): the bar while one is being made, and the tags at the top of the file list */
   #pickBar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 8px 8px 0; font-size: 12px; color: var(--muted); }
   #pickBar[hidden] { display: none; }
+  #pickBar .pickTop { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; }
+  #pickBar .pickTop span { flex: 1 1 auto; min-width: 0; }
+  #pickBar .pickMore { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px; }
+  #pickBar .pickMore[hidden], #pickBar [hidden] { display: none; }
+  #pickBar .qlink { margin: 0 0 0 auto; font-size: 12px; }
+  #pickBar button.main:disabled { opacity: .45; }
+  body.picking button.pickBtn.has { opacity: .45; cursor: default; }
+  /* While picking, what else adds or changes things steps back: the bar is the one place to finish or cancel. */
+  body.picking #treeTools, body.picking :is(#tree, #seekNow) .group-foot { display: none; }
+  /* One "+" stands for the four that add (app.js, newBtn). */
+  #treeTools > :is(#groupBtn, #addBtn, #scanBtn, #uploadBtn) { display: none; }
+  #seekNow .group-foot, #tagAsk .askFoot { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .upFiles { max-height: min(14rem, 35vh); overflow-y: auto; margin: 0 0 10px; border-top: 1px solid var(--rule); }
+  .upFile { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
+  .upFile .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .upFile small { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .upFile.big .nm { color: var(--muted); text-decoration: line-through; }
+  #gate .upFile button.link { flex: none; display: inline; padding: 0; font-size: 13px; }
+  #gate .tagRow + .tags { margin: -4px 0 10px; }
+  #gate .tags .tag { font-size: 12.5px; padding: 2px 9px; }
+  #gate .tags .tag[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   /* the latest searches, over the main front page's title */
   .searches { margin: 0 0 10px; font-family: var(--head); font-size: 14px; }
   .searches summary { cursor: pointer; color: var(--muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
@@ -1219,7 +1240,8 @@
   #tree .sect.group .file button { visibility: visible; font-size: 13px; }
   /* a line under a tag (tagLineButtons): kept here or not (○ ●), → open on the right; taken out on the tag's page */
   .sect.group .file { align-items: center; }
-  #tree .group-foot { display: flex; gap: 12px; padding-left: 4px; }
+  #tree .group-foot { display: flex; flex-wrap: wrap; gap: 0 12px; padding-left: 4px; }
+  .group-foot .qlink { white-space: nowrap; }
   .group-foot .from-files { color: var(--muted); font-size: 12px; align-self: center; }   /* a tag only files give themselves: nothing to delete */
   /* a file of saved links: one card, a list of its addresses on pointing at it, the media itself on pressing it */
   .linkcard { position: relative; border: 1px solid var(--rule); background: var(--shade); margin: 6px 0; }

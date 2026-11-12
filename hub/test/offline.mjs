@@ -331,6 +331,9 @@ async function addedOffline(name, userAgent) {
   };
   await start('README.md');
   await p.setInputFiles('#fileInput', Object.entries(files).map(([n, buffer]) => ({ name: n, mimeType: n.endsWith('.md') ? 'text/markdown' : n.endsWith('.pdf') ? 'application/pdf' : n.endsWith('.wav') ? 'audio/wav' : 'image/png', buffer })));
+  // The dialog that lists them first (12 November 2026): pressed, they are added.
+  await p.waitForFunction(() => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 5);
+  await p.evaluate(() => document.querySelector('#gate button.main').click());
   // What waits to be sent, as the reader keeps it (its "pending" list, in the store the page reads at start).
   const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
   for (let i = 0; i < 60 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
@@ -440,7 +443,7 @@ async function scanned(name, userAgent) {
   await stopHub();
   await start('README.md');
   await p.setInputFiles('#fileInput', asFiles('offline '));
-  await until(() => /2 photos/.test(document.querySelector('#gate h2')?.textContent || ''));
+  await until(() => document.querySelectorAll('#gate .upFile').length === 2 && /^Photos:/.test(document.querySelector('#gate p.sub')?.textContent || ''));   // the files dialog (12 November 2026), which says they are photos
   await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent.startsWith('Make one PDF')).click());
   await until(() => document.querySelectorAll('#gate ol.scanPages li').length === 2);
   await until(() => /Text recognition/.test(document.getElementById('gate').innerText)).catch(() => {});

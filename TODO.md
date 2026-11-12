@@ -1,5 +1,28 @@
 # Hub — to do
 
+## Adding under a tag, tags on upload, a dialog for files, fewer controls (12 November 2026; `REVIEW.md` 121)
+
+Asked: fix adding to a tag from the tag's list; tag on upload, from the upload dialog; a dialog for single files as folders have; then, on seeing it, that the flow works but is cluttered ("cancel or add again, two add buttons in the side nav, too much on such a narrow panel"), and that the search-only way of getting around be plainer still.
+
+- [x] A tag has "+ Add…" as a collection has (`askAddTag`, `tagAddBtn` in `app.js`): on its page (first, where a collection's is), in its list in the nav and in the front page's box ("+ add…"), and in its menu ("Add…"). A name typed, a press or Enter, and it is under the tag at once; at its foot "pick from the lists…" (the old way) and "files from this device…"
+- [x] Picking into a tag there is (`pick.tag`, `startPickInto`): no name asked again, as into a collection; what is under it already is ✓ from the start, paler, and a press leaves it there (`pickedAlready`, `paintPick`; the same now for a collection)
+- [x] Found on the way: a book's line in the file list had no "+" while picking, and a book's card put one page of the book under the tag. Both put the book there now (`REF_TARGETS`, `refParts`)
+- [x] The pick bar: what it is doing and "cancel" on one line, the name and "save" (or only "add to it") under it, and "add to a collection…", "keep on this device", "remove from this device", "put away" behind "more…", offered once something is picked. "save" is off until something is. While picking, the list's own add button and each tag's foot are out of sight: the bar is the one place to finish or cancel
+- [x] One "+" over the list (`newBtn`) where there were four buttons: its menu is "Add files…", "Scan pages…", "Upload a folder…", "Make a tag…". The four (`#groupBtn`, `#addBtn`, `#scanBtn`, `#uploadBtn`) stay in the page, not shown. With search to get around, the search's foot is "browse" and that "+"
+- [x] "delete tag" is gone from a tag's list in the nav (it is on the tag's page and in its menu); a tag's foot in the search is one line, not three
+- [x] Files added (the "+", dropped, or from a tag) open a dialog first (`addOrScan`): each with its size and "leave out", where they go, "Tags" (`tagField`: names typed, the tags used lately as marks), "Add more files…". Photos are offered as one PDF there, as before; the scan takes the tags along. A file over the server's limit is listed, said, and not added
+- [x] "Tags" in the folder dialogs too (one folder, several): the folders go under them once they arrive, and the result says so (`tagFolders`, `runUpload`'s `tags`)
+- [x] A file tagged as it is added is under its tag while it waits to be sent, and keeps it if it is given another name on the way (`taggedOnAdd`, `renamePending`): for this visit only; after a reload while it still waits, a rename would leave the tag on the old name
+- [x] Checked, on Linux against the real server (built here with mbedTLS 3.6.2): browser check "add under a tag" (11 steps, new); the whole browser suite, 70 of 70; `npm run test:offline` with the hub's process stopped, all passed; `test:collections`, `test:carry`, `test:scan`, `test:links`; `make test`. Checks brought up to the new controls: "both ways around" (a drop opens the dialog), "a tag's lines", "tags from files", the offline suite's two uses of "add files"
+- [ ] Not tried: on the iPhone itself (only Chromium at a phone's size); Windows; the folder dialogs' "Tags" have no browser check (a folder chooser cannot be driven there), only the files dialog's
+- [ ] A new tag typed in "Tags" is not among the marks under the box until it exists
+- [ ] Ideas for fewer controls on a phone, not built (asked as a brainstorm; the user to choose): see the pull request or the session's reply of 12 November
+
+### The engine since 0.8.0
+
+- [x] The two unticked lines under "Links between annotations built" below are done: the hub is on 0.8.0 (the lockfile, commit `3cca2d2`), and the suites above ran against the real server
+- [ ] The engine's 0.9.0 (11 November: `marginalia-engine/ocr` keeps words it found but could not read, as U+FFFD over their box) is out and the hub is not on it: `hub/package.json` says `^0.8.0`, which 0.9.0 is outside. Nothing the hub uses changed, as it does not use the engine's OCR yet (scanning still reads with Tesseract; "Scanning, next"). Move when that work begins: `#semver:^0.9.0`, `npm install`, commit the lockfile
+
 ## One card-size slider on a page (12 November 2026; `REVIEW.md` 122)
 
 Asked: "there are 3 card size sliders, one of them has a sort button, keep only that one".
@@ -94,8 +117,8 @@ Asked: the links plan of 22 October (below, "Links between annotations, across d
 - [x] `app.js`, "links between annotations": `linkCard` (the one display), `linkChip` (a link in a note: in the panel, opened in place; elsewhere followed), `backLine` ("↩ linked from N notes"), `followLink`, `backAlongLinks`, `paintWay` (the bar over the page), `showBacklinks` (the flyout's line). "making a link": `askLink` (from "//", `#linkBtn`, a note's "link"), `documentRows`, `writeLink`, `startLooking`/`endLooking` with `#lookBar`. The old "//" menu went; `ref` stays only for what picking for a tag shares.
 - [x] `sw.js` keeps `notes.js`, `picker.js`, `picker.css` and `js/links.js` with the page.
 - [x] Checks: browser "links between annotations" (computer and phone, 38 steps); `test/offline.mjs` "linked" (with the hub's process stopped, as a phone and as an iPhone, 14); "markdown in a note" and "both ways around" brought up to the new behaviour (a link in the panel opens in place; "//" opens the picker).
-- [ ] **Run against the real server.** The container this was built in could not build `hubd` (no mbedTLS 3; downloading it was not allowed there), so the browser and offline checks ran against a small stand-in for the server: the links checks, and the note-related ones, passed; the whole suite was run there too, and its failures compared with the code before the change (see the pull request). CI runs the real thing.
-- [ ] **Move to the engine's 0.8.0** once it is released (merging its branch to its `main` releases it): `hub/package.json` says `#semver:^0.8.0`; then `cd hub && npm install` and commit the lockfile. Until then the reader cannot start: it imports `picker.js`, which 0.7.x does not have.
+- [x] **Run against the real server** (12 November 2026, the section above). The container this was built in could not build `hubd` (no mbedTLS 3; downloading it was not allowed there), so the browser and offline checks ran against a small stand-in for the server: the links checks, and the note-related ones, passed; the whole suite was run there too, and its failures compared with the code before the change (see the pull request). CI runs the real thing.
+- [x] **Move to the engine's 0.8.0** (done, commit `3cca2d2`) once it is released (merging its branch to its `main` releases it): `hub/package.json` says `#semver:^0.8.0`; then `cd hub && npm install` and commit the lockfile. Until then the reader cannot start: it imports `picker.js`, which 0.7.x does not have.
 - [ ] Not done from the plan: the note box as the engine's `composer` (links as chips); a long press on a phone to open beside (a phone shows one document: a long press follows as a press does).
 
 ## The hub's name taken by another device, and who that device was (8 and 9 November 2026; `REVIEW.md` 117)
