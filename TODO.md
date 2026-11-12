@@ -1,5 +1,15 @@
 # Hub — to do
 
+## The front page always on the device, and a flyout of the connection (12 November 2026; `REVIEW.md` 121)
+
+Asked: the Learner-servr library page (the front page) not to be removable from the device, since the reader needs it offline; pressing where its keep button was to show a small flyout of online or offline, the connection to the server, and when it was last connected.
+
+- [x] `app.js`, "the front page stays on this device": `pinned`, `pinFront` (after each `loadDocs`), `dropCopy` leaves it, `pinBtn`/`pinMark` in place of its keep button (tab, file list, the line under its title) and of "Remove from this device" in its ⋯ menu; the line under the library's title no longer offers "remove the copies".
+- [x] `statusFlyout`: this device's network, the server (asked as it opens), last connected (`sawServer`, `lastSeen`, store key `hub:seen`), changes waiting, and the front page's copy read back; "check now"; styles `#statusFly` in `index.html`.
+- [x] `test/offline.mjs` part "pinned", as Chromium and as an iPhone, against the real `hubd` with its process stopped: 20 of 20.
+- [ ] On a real iPhone, installed on the home screen.
+- [ ] Perhaps: the dot in the phone's top bar opening the same flyout.
+
 ## Links between annotations built: one display for citations and backlinks (10 November 2026; `REVIEW.md` 119)
 
 Asked: the links plan of 22 October (below, "Links between annotations, across documents", a to e), with citations and backlinks sharing one display.

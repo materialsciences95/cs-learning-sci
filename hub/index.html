@@ -1211,6 +1211,23 @@
   .linksAsk .fly small { display: inline-block; width: 3.6em; color: var(--muted); }
   #itemMenu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #itemMenu[hidden] { display: none; }
+  /* The connection flyout: from the front page's mark, which stands where its keep button was (it always stays on this device). */
+  #statusFly { position: fixed; z-index: 41; width: min(300px, calc(100vw - 16px)); padding: 10px 12px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); font: 13px var(--head); }
+  #statusFly[hidden] { display: none; }
+  #statusFly .sfHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 14px; }
+  #statusFly .sfX { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 0 4px; min-width: 32px; min-height: 32px; cursor: pointer; }
+  #statusFly .sfRow { display: flex; gap: 10px; padding: 4px 0; border-top: 1px solid var(--rule); }
+  #statusFly .sfK { flex: none; width: 104px; color: var(--muted); }
+  #statusFly .sfV { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #statusFly .sfRow.ok .sfV::before, #statusFly .sfRow.warn .sfV::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
+  #statusFly .sfRow.warn .sfV::before { background: var(--warn); }
+  #statusFly .sfPin { margin: 8px 0 8px; color: var(--muted); line-height: 1.4; }
+  #statusFly .sfPin.warn { color: var(--ink); }
+  #statusFly .sfAgain { padding: 4px 12px; min-height: 32px; font: 13px var(--head); color: var(--accent); }
+  @media (max-width: 760px), (pointer: coarse) { #statusFly { font-size: 14px; } #statusFly .sfAgain { min-height: 40px; } }
+  .md .keepTop .pinB { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+  .pinB .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
+  body.offline .pinB .dot { background: var(--warn); }
   #itemMenu button { text-align: left; padding: 9px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
   @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
   #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -1694,6 +1711,7 @@
     .md .keepTop { display: flex; align-items: center; gap: 8px; margin: -6px 0 10px; font-size: 12px; }
     .md .keepTop > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .md .keepTop button { flex: none; min-height: 36px; }
+    .md .keepTop:has(> button:not(.pinB)) .pinB { min-width: 36px; justify-content: center; } .md .keepTop:has(> button:not(.pinB)) .pinT { display: none; }   /* beside "keep all", the mark alone */
     .listBar { padding: 3px 0; gap: 4px 10px; }
 
     /* icons and settings sized for a thumb */

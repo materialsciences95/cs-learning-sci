@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,room runs only those parts.
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,room runs only those parts.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -259,10 +259,11 @@ async function outOfRoom() {
     await q.click('#mFiles');
     await q.click('#settingsBtn');
     await q.locator('button', { hasText: 'keep all ' + what }).first().evaluate((x) => x.click());
+    // The front page is kept by itself (pinFront, REVIEW.md 121), so it may be the copy the line names: the last refused.
     const said = await q.waitForFunction(() => /no room left/.test(document.getElementById('net')?.innerText || '') && document.getElementById('net').innerText, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
     const line = await q.evaluate((w) => [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' ' + w + ' copied'))?.textContent || '', what);
     const brief = await q.evaluate(() => document.getElementById('netBrief').textContent);
-    check(/no room left to keep “(photo\.png|quiet\.wav)”/.test(said) && /^0 of 1/.test(line) && /No room left/.test(brief), `when ${how}: nothing counted as kept, the settings say there is no room, the line over the list too (${JSON.stringify({ said: said.split('\n').find((l) => /no room/.test(l)), line, brief })})`);
+    check(/no room left to keep “(photo\.png|quiet\.wav|FRONTPAGE\.md)”/.test(said) && /^0 of 1/.test(line) && /No room left/.test(brief), `when ${how}: nothing counted as kept, the settings say there is no room, the line over the list too (${JSON.stringify({ said: said.split('\n').find((l) => /no room/.test(l)), line, brief })})`);
     await c.close();
   }
 
@@ -695,6 +696,58 @@ async function linked(name, userAgent) {
   if (server.exitCode === null) await stopHub();
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
 }
+// The workspace's front page stays on this device (12 November 2026): copied without being asked, read back, offered
+// nowhere for removal, and its mark opens the connection's flyout, which says the server is reachable, then (the hub's
+// process stopped) that it is not and when it last answered; and the front page still opens.
+async function pinned(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const front = () => p.evaluate(async () => { const { store } = await import('/local.js'); return store.get('hub:config')?.front; });
+  const copied = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); const rec = await idb.get('docs', store.get('hub:config')?.root + '|' + path); return typeof rec?.text === 'string' && rec.text.length > 0; }, path);
+  const menu = async () => { await p.tap('#mMore'); await until(() => !document.getElementById('itemMenu').hidden, null, 5000); return p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent)); };
+  const fly = async (want) => { await until((w) => { const f = document.getElementById('statusFly'); const t = f?.innerText.replace(/\s+/g, ' ') || ''; return f && !f.hidden && new RegExp(w).test(t) && !/checking…/.test(t); }, want, 15000); return p.evaluate(() => document.getElementById('statusFly').innerText.replace(/\s+/g, ' ')); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    const path = await front();
+    check(!!path, `the workspace has a front page (${path})`);
+    await start(path);
+    let here = false;
+    for (let i = 0; i < 40 && !(here = await copied(path)); i++) await p.waitForTimeout(250);
+    check(here, 'the front page is copied to this device without being asked, and reads back');
+    const lines = await menu();
+    check(!lines.some((l) => /^Remove from this device/.test(l)) && lines.some((l) => /^Always on this device/.test(l)), `its ⋯ menu offers no removal, and says it stays (${lines.filter((l) => /device/.test(l)).join(' | ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /^Always on this device/.test(b.textContent)).click());
+    const on = await fly('Server connected');
+    check(/This device online/.test(on) && /Last connected now/.test(on) && /always stays on this device/.test(on), `pressed, a flyout says the device is online, the server connected, last connected now (${on})`);
+    const box = await p.evaluate(() => { const r = document.getElementById('statusFly').getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; });
+    check(box.l >= 0 && box.r <= 390 && box.t >= 0 && box.b <= 844, `and fits on the phone's screen (${JSON.stringify(box)})`);
+    await p.tap('#statusFly .sfX');
+    check(await p.evaluate(() => document.getElementById('statusFly').hidden), 'its × closes it');
+    // The line under the library's title: no "remove the copies", the mark instead.
+    const top = await p.evaluate(() => { const t = document.querySelector('#panes .pane.active .keepTop'); return { text: t?.innerText.replace(/\s+/g, ' ') || '', mark: !!t?.querySelector('.pinB') }; });
+    check(!/remove the copies/.test(top.text) && top.mark, `the line under its title has the connection's mark, not "remove the copies" (${top.text})`);
+    await stopHub();
+    await start(path);
+    await until(() => document.querySelector('#panes article h1'), null, 20000).then(() => check(true, 'with the hub\'s process stopped, the front page opens from this device'), () => check(false, 'with the hub\'s process stopped, the front page opens from this device'));
+    await p.tap('#panes .pane.active .keepTop .pinB');
+    const off = await fly('Server not reachable');
+    check(/Last connected (just now|a minute ago|\d+ minutes ago)/.test(off) && /always stays on this device/.test(off), `the flyout says the server is not reachable, and when it last answered (${off})`);
+    await p.tap('#statusFly .sfX');
+    const lines2 = await menu();
+    check(!lines2.some((l) => /^Remove from this device/.test(l)), 'with the hub off, its menu still offers no removal');
+  } catch (e) { check(false, 'the front page kept: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();   // stopped above: it ended by a signal
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -706,6 +759,8 @@ try {
   if (runs('added')) await addedOffline('[added offline, as an iPhone] ', IPHONE);
   if (runs('linked')) await linked('[links] ', null);
   if (runs('linked')) await linked('[links, as an iPhone] ', IPHONE);
+  if (runs('pinned')) await pinned('[front page kept] ', null);
+  if (runs('pinned')) await pinned('[front page kept, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';

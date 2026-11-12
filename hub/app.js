@@ -97,6 +97,7 @@ async function call(url, opts = {}) {
     const r = await fetch(hub.url + url, { ...(url === '/api/docs' ? { cache: 'no-cache' } : {}), ...opts, headers, signal: ctl.signal });
     clearTimeout(timer);
     setOnline(true);
+    sawServer();
     if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') invalidateStorage();
     if (r.status === 412 && r.headers.get('X-Hub-Workspace')) workspaceMoved();
     // 401: this device is not (or no longer) paired with the server.
@@ -1854,6 +1855,7 @@ async function showKept(order = 'folder') {
     let mine = false;
     for (const it of list) {
       for (const key of it.keys) {
+        if (it.root === config.root && pinned(key.slice(key.indexOf('|') + 1))) continue;   // the front page stays
         await idb.del('docs', key);
         if (it.root !== config.root) continue;
         mine = true;
@@ -1880,10 +1882,11 @@ async function showKept(order = 'folder') {
     };
   };
   const row = (it, showFolder) => {
-    const r = el('div', 'dev space'), name = el('span', '', it.label), out = el('button', '', 'remove');
+    const r = el('div', 'dev space'), name = el('span', '', it.label), stays = it.here && pinned(it.unit), out = el('button', '', stays ? 'always here' : 'remove');
     name.title = it.unit;
-    out.title = 'Remove this copy from the device. It stays on the server.';
-    twice(out, 'remove from device?', () => drop([it]));
+    out.title = stays ? 'The front page always stays on this device, so the reader opens without the server. Press for the connection.' : 'Remove this copy from the device. It stays on the server.';
+    if (stays) out.onclick = (e) => { e.stopPropagation(); e.preventDefault(); statusFlyout(out); };
+    else twice(out, 'remove from device?', () => drop([it]));
     r.append(name, el('small', '', showFolder ? it.folder || 'at the top' : it.book ? 'book' : ''), el('small', 'size', measuring && !it.size ? '…' : size(it.size)), out);
     if (it.bad) { r.classList.add('bad'); r.insertBefore(el('small', 'say', 'cannot be read: ' + it.bad), out); }
     const open = go(it);
@@ -2766,6 +2769,10 @@ function paintKeepTop(box) {
   b.title = h.all ? 'Remove the copies from this device (the files stay on the server)' : 'Copy everything in it to this device, to open without the server';
   b.disabled = h.busy || (!h.all && (!net.online || !!keeping));
   b.onclick = () => { if (!h.all) keepFolder(folder); else secondPress(b, 'press again to remove', () => dropFolder(folder)); };
+  // The workspace's own front page (the library) stays on this device: its line has no "remove the copies" (copies are
+  // removed one by one, by folder, or under "everything on this device…" in the settings), and ends in the connection's
+  // mark instead, which opens the flyout (pinned, below).
+  if (!folder) { box.replaceChildren(el('span', '', says + ' '), ...(h.all ? [] : [b]), pinBtn(config.front, true)); box.classList.toggle('kept', h.all); return; }
   box.replaceChildren(el('span', '', says + ' '), b);
   box.classList.toggle('kept', h.all);
   if (getting.has(folder)) paintGot(folder);
@@ -2857,13 +2864,152 @@ function paintKeepBtn(b) {
 }
 const paintKeepBtns = () => document.querySelectorAll('button[data-keep]').forEach(paintKeepBtn);
 function keepBtn(path) {
+  if (pinned(path)) return pinBtn(path);
   const b = el('button', 'ic keepB');
   b.dataset.keep = path;
   paintKeepBtn(b);
   b.onclick = (e) => { e.stopPropagation(); b.disabled = true; if (kept.has(path)) dropCopy(path); else keepCopy(path); };
   return b;
 }
+// ---- the front page stays on this device (12 November 2026) ----------------------------------------------------------
+// The workspace's own front page (config.front: what the title in the header opens, and what the reader opens on) is
+// the way around the reader with the server out of reach, so its copy is not one to remove. It is kept whenever the
+// server is in reach and this device has none (pinFront, after each list of documents), dropCopy and the list of
+// copies leave it be, and where its keep mark was (its tab, its line in the list, the ⋯ menu, the line under the
+// library's title) a mark says it stays here, and pressed opens a small flyout of the connection (statusFlyout): this
+// device's network, the server, and when the server last answered (sawServer). REVIEW.md 121.
+const pinned = (path) => !!path && path === config.front && !!docOf(path) && canKeep(path) && !isPending(path) && !gateOf(path);
+let pinning = false;
+async function pinFront() {
+  const p = config.front;
+  if (!net.online || pinning || !pinned(p)) return;
+  pinning = true;
+  try {
+    if (!kept.has(p)) await keepCopy(p);   // read back before it counts as kept; a refusal is said as any other (noteRefusal)
+    else { const rec = await idb.get('docs', keyOf(p)).catch(() => null); if (rec?.text != null) await keepParts(p, rec.text); }   // its pictures and styles, any missing
+  } finally { pinning = false; }
+}
+// When the server last answered this device (for the hub being looked at), kept on the device so it outlives a reload.
+// Written at most every half minute: every request goes through call().
+function seenAll() { return (net.seen ??= store.get('hub:seen') || {}); }
+const lastSeen = () => seenAll()[hub.url || ''] || 0;
+function sawServer() {
+  const now = Date.now(), at = hub.url || '';
+  seenAll()[at] = now;
+  if (now - (net.seenWrote?.[at] || 0) > 30000) { (net.seenWrote ??= {})[at] = now; store.set('hub:seen', net.seen); }
+}
+const pointRect = (p) => ({ left: p?.x ?? 8, right: p?.x ?? 8, top: p?.y ?? 8, bottom: p?.y ?? 8 });
+// The mark in place of a keep button. `wide`: with words, for the line under the library's title.
+function pinBtn(path, wide = false) {
+  const b = el('button', wide ? 'pinB' : 'ic keepB kept pinB');
+  b.type = 'button';
+  if (wide) { b.append(el('span', 'dot'), el('span', 'pinT', 'always here')); b.title = 'The front page always stays on this device. Press for the connection.'; b.setAttribute('aria-label', b.title); }
+  else setIcon(b, 'kept', 'Always on this device, so the reader opens without the server. Press for the connection.');
+  b.setAttribute('aria-haspopup', 'dialog');
+  b.onclick = (e) => { e.stopPropagation(); e.preventDefault(); statusFlyout(b); };
+  return b;
+}
+function pinMark() {
+  const st = el('button', 'st kept pin', '●');
+  st.type = 'button';
+  st.title = 'Always on this device, so the reader opens without the server. Press for the connection.';
+  st.setAttribute('aria-label', st.title);
+  st.setAttribute('aria-haspopup', 'dialog');
+  st.onclick = (e) => { e.stopPropagation(); e.preventDefault(); statusFlyout(st); };
+  return st;
+}
+// How long ago, in words, with the time itself.
+function agoSaid(t) {
+  if (!t) return 'never, on this device';
+  const s = Math.round((Date.now() - t) / 1000), when = new Date(t), today = when.toDateString() === new Date().toDateString();
+  const at = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + (today ? '' : ', ' + when.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }));
+  const ago = s < 45 ? 'just now' : s < 90 ? 'a minute ago' : s < 3600 ? `${Math.round(s / 60)} minutes ago` : s < 5400 ? 'an hour ago' : s < 86400 ? `${Math.round(s / 3600)} hours ago` : s < 172800 ? 'yesterday' : `${Math.round(s / 86400)} days ago`;
+  return `${ago} (${at})`;
+}
+// The flyout: under (or, with no room, over) what was pressed, inside the screen. One at a time; a press elsewhere,
+// Escape or the × closes it. It asks the server once as it opens (`probe`, as the look for it while out of reach does),
+// so what it says is now, and reads the front page's copy back from this device before saying it is there.
+const statusEl = el('div', 'statusFly');
+statusEl.id = 'statusFly';
+statusEl.hidden = true;
+statusEl.setAttribute('role', 'dialog');
+statusEl.setAttribute('aria-label', 'Connection');
+document.body.append(statusEl);
+let statusFrom = null, statusAsk = 0;
+function closeStatus() { if (statusEl.hidden) return; statusEl.hidden = true; statusEl.replaceChildren(); const f = statusFrom; statusFrom = null; if (f?.isConnected) f.focus({ preventScroll: true }); }
+document.addEventListener('pointerdown', (e) => { if (!statusEl.hidden && !statusEl.contains(e.target) && e.target !== statusFrom && !statusFrom?.contains(e.target)) closeStatus(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !statusEl.hidden) { e.preventDefault(); closeStatus(); } });
+addEventListener('resize', () => closeStatus());
+async function statusFlyout(from) {
+  if (!statusEl.hidden && statusFrom === from) return closeStatus();
+  statusFrom = from instanceof Element ? from : null;
+  const ask = ++statusAsk, server = hub.url ? hub.name || new URL(hub.url).host : location.host;
+  const look = { checking: true, copy: null };
+  const line = (label, value, cls = '') => { const r = el('div', 'sfRow ' + cls); r.append(el('span', 'sfK', label), el('span', 'sfV', value)); return r; };
+  const draw = () => {
+    if (ask !== statusAsk) return;
+    const name = docOf(config.front) ? (config.title || titleOf(docOf(config.front))) : 'The front page';
+    const x = el('button', 'sfX', '×');
+    x.type = 'button';
+    x.title = 'Close';
+    x.setAttribute('aria-label', 'Close');
+    x.onclick = () => closeStatus();
+    const head = el('div', 'sfHead');
+    head.append(el('b', '', 'Connection'), x);
+    const dev = navigator.onLine ? 'online' : 'offline (no network)';
+    const srv = look.checking ? 'checking…' : net.online ? 'connected' : 'not reachable';
+    const rows = [
+      head,
+      line('This device', dev, navigator.onLine ? 'ok' : 'warn'),
+      line('Server', srv + ' · ' + server, look.checking ? '' : net.online ? 'ok' : 'warn'),
+      line('Last connected', net.online && !look.checking ? 'now' : agoSaid(lastSeen())),
+    ];
+    if (outbox.length) rows.push(line('Waiting to send', `${outbox.length} change${outbox.length > 1 ? 's' : ''}`, 'warn'));
+    const c = look.copy;
+    rows.push(el('p', 'sfPin ' + (c?.ok ? 'ok' : c ? 'warn' : ''), !c ? `${name} always stays on this device…`
+      : c.ok ? `${name} always stays on this device, so the reader opens without the server (copy from ${agoSaid(c.ts).replace(/ \(.*\)$/, '')}). It cannot be removed.`
+      : c.why ? `${name} should stay on this device, but its copy cannot be read: ${c.why}. ${net.online ? 'It is being copied again.' : 'It will be copied again when the server is in reach.'}`
+      : `${name} is not on this device yet: ${net.online ? 'it is being copied now.' : 'it will be copied the next time the server is in reach.'}`));
+    const again = el('button', 'sfAgain', look.checking ? 'checking…' : 'check now');
+    again.type = 'button';
+    again.disabled = look.checking;
+    again.onclick = () => check();
+    rows.push(again);
+    statusEl.replaceChildren(...rows);
+  };
+  const place = () => {
+    const r = statusFrom?.isConnected ? statusFrom.getBoundingClientRect() : from && !(from instanceof Element) ? from : { left: 8, right: 8, top: 56, bottom: 56 };
+    const w = statusEl.offsetWidth, h = statusEl.offsetHeight, gap = 6;
+    const below = r.bottom + gap + h <= innerHeight - 8 || r.top - gap - h < 8;
+    statusEl.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+    statusEl.style.top = Math.max(8, Math.min(below ? r.bottom + gap : r.top - gap - h, innerHeight - h - 8)) + 'px';
+  };
+  const readCopy = async () => {
+    const p = config.front;
+    if (!pinned(p)) return (look.copy = null);
+    const rec = kept.has(p) ? await idb.get('docs', keyOf(p)).catch(() => null) : null;
+    const why = rec ? await unreadable(keyOf(p)) : '';
+    look.copy = { ok: !!rec && !why, why, ts: rec?.ts || 0 };
+  };
+  const check = async () => {
+    look.checking = true;
+    draw(); place();
+    await call('/api/config', { cache: 'no-store', probe: true, quiet: true, wait: 4000 }).catch(() => {});
+    if (net.online) await pinFront();
+    await readCopy();
+    look.checking = false;
+    if (ask !== statusAsk || statusEl.hidden) return;
+    draw(); place();
+  };
+  closeItemMenu();
+  await readCopy();
+  statusEl.hidden = false;
+  draw(); place();
+  statusEl.querySelector('.sfAgain')?.focus({ preventScroll: true });
+  check();
+}
 async function dropCopy(path) {
+  if (pinned(path)) return;   // the front page stays (pinned, below)
   await idb.del('docs', keyOf(path));
   if (docOf(path)?.links && !hub.url) await dropCards(path);
   if (isHtml(path) && !hub.url) await dropPage(path);
@@ -4089,6 +4235,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   renderTree();
   renderNet();
   renderPlayers();
+  pinFront();   // behind the list: the front page's copy, if this device has none yet
 }
 
 // ---- only what is on this device ---------------------------------------------------------
@@ -5022,6 +5169,7 @@ function plusBtn(target) {
 // (●; pressed, the copy is removed) or on the server only (○; pressed, a copy is kept). Null for what cannot be kept.
 // `after`: what to draw again once it has changed, besides the file list (which keepCopy and dropCopy draw).
 function keepMark(path, after) {
+  if (pinned(path)) return pinMark();
   if (!isPending(path) && !canKeep(path)) return null;
   const pend = isPending(path), here = kept.has(path);
   const st = el('button', 'st ' + (pend ? 'wait' : here ? 'kept' : ''), pend ? '↑' : here ? '●' : '○');
@@ -8870,6 +9018,8 @@ function itemActions(it) {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
       if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
       else if (net.online && !keeping) put('Keep the whole book on this device', () => keepAll(givenName(it.path).replace(/\.epub$/i, ''), missing, it.path));
+    } else if (pinned(it.path)) {
+      put('Always on this device: connection…', () => statusFlyout(phone.matches ? $('mMore') : pointRect(menuAt)));   // under the phone's ⋯, or where the menu was
     } else if (canKeep(it.path) && !gateOf(it.path) && !isPending(it.path)) {
       if (kept.has(it.path)) put('Remove from this device', () => dropCopy(it.path), true);
       else if (net.online) put('Keep on this device', () => keepCopy(it.path));
