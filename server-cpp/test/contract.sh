@@ -319,6 +319,10 @@ run() { # run <port> <root> <log>: the request script
   # Thumbnails hidden: cleaned and bounded, the later of a target seen twice kept; an empty list takes the key away.
   req "set thumbs off"        body -X PUT "${J[@]}" -d '{"thumbsOff":[{"target":"a/1-doc.md","ts":5,"off":true},{"target":"b/","ts":2,"off":false},{"target":"a/1-doc.md","ts":3,"off":false},{"target":"bad\u0007","ts":1,"off":true},{"target":"x.mp3","off":"yes"},{"ts":1,"off":true},{"target":"c.md","off":true}]}' "$B/api/config"
   req "clear thumbs off"      body -X PUT "${J[@]}" -d '{"thumbsOff":[]}' "$B/api/config"
+  # A folder's picture chosen: cleaned and bounded (a folder ends in "/", a pick is "", "*" or a file inside it), the later
+  # of a folder seen twice kept; an empty list takes the key away.
+  req "set folder pics"       body -X PUT "${J[@]}" -d '{"folderPics":[{"folder":"a/","pick":"a/1-doc.md","ts":5},{"folder":"b/","pick":"*","ts":2},{"folder":"a/","pick":"","ts":3},{"folder":"c/","pick":"d/x.png","ts":1},{"folder":"c","pick":"","ts":1},{"folder":"e/","pick":"e/sub/","ts":1},{"folder":"bad\u0007/","pick":"","ts":1},{"folder":"f/","pick":7},{"folder":"g/","pick":""}]}' "$B/api/config"
+  req "clear folder pics"     body -X PUT "${J[@]}" -d '{"folderPics":[]}' "$B/api/config"
   req "edit front"            body -X PUT "${J[@]}" -d '{"markdown":"# Edited\n\nNew text."}' "$B/api/front"
   req "front after edit"      body "$B/api/doc?path=FRONTPAGE.md"
   req "folder front page"     body -X PUT "${J[@]}" -d '{"folder":"a","markdown":"# Folder A\n\nAbout this folder."}' "$B/api/front"

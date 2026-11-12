@@ -5,7 +5,7 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
-import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff } from './js/thumbs.js';
+import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -1573,6 +1573,7 @@ async function cameBack() {
   await flush();
   if (!net.online) return;
   if (store.get('thumbsOffDue:' + config.root)) sendThumbsOff();   // thumbnails hidden or brought back while out of reach
+  if (store.get('folderPicsDue:' + config.root)) sendFolderPicks();   // a folder's picture chosen while out of reach
   // Started without the server: now it can say which device this is.
   if (!session) { try { const r = await call('/api/session', { quiet: true }); if (r.status === 401) return askToPair(); if (r.ok) session = await r.json(); } catch { return; } }
   await loadDocs();
@@ -4827,8 +4828,9 @@ function renderTree() {
           continue;
         }
       }
-      const det = el('details'), sum = el('summary', '', label);
-      sum.prepend(kindIcon(kindOf(prefix + name)));
+      const det = el('details'), sum = el('summary', '', label), fsign = kindIcon(kindOf(prefix + name));
+      sum.prepend(fsign);
+      if (!gateOf(frontOf(prefix + name))) coverInto(fsign, () => folderCoverUrl(prefix + name));   // its picture, where it has one (folderCoverUrl); its sign otherwise
       det.open = state.opened.includes(prefix + name);   // folders start closed, and finding opens none: what matches is listed under the find box
       sum.dataset.folder = prefix + name;
       paintQuick(sum);
@@ -5057,7 +5059,7 @@ function consoleLine() {
 function leafRow(folder, path, media, label, says) {
   const det = el('details', 'leaf'), sum = el('summary', '', label || folder.split('/').pop()), sign = kindIcon(kindOf(folder));
   sum.prepend(sign);
-  if (['docs', 'audio', 'mixed', 'pics'].includes(kindOf(folder))) coverInto(sign, () => folderCoverUrl(folder));   // books, albums, and whatever else has a picture to show
+  coverInto(sign, () => folderCoverUrl(folder));   // books, albums, and whatever else has a picture to show (code and notes too, since 12 November 2026: a page drawn small)
   sum.dataset.folder = folder;
   sum.dataset.path = path;
   sum.setAttribute('role', 'button');
@@ -8530,9 +8532,10 @@ function setCardSize(n) {
   clearTimeout(cardSaved);
   cardSaved = setTimeout(save, 400);
 }
-// The slider that sets it. One size holds for every page of cards, so every page of cards has the slider: a page
-// that would have none of its own (the front page's folders, a folder's cards) is given one over its first cards
-// (`auto`: it gives way, in the style sheet, while the page shows a slider of its own).
+// The slider that sets it. One size holds for every page of cards, and a page has one slider only: the one in the bar
+// over its list, beside the sort. A page with no such bar (the front page's folders alone, a folder's cards with nothing
+// listed under them) is given one over its first cards (`auto`); it gives way, in the style sheet, while the page has a
+// bar with a slider (`article:has(.listBar .cardSize)`, as the list is drawn again), so no page shows two (REVIEW.md 122).
 function sizeSlider(cls = '') {
   const wide = el('label', 'cardSize' + cls, 'size '), slide = el('input');
   slide.type = 'range'; slide.min = 70; slide.max = 420; slide.value = cardSize();
@@ -8830,25 +8833,49 @@ function oneCard(article, folder) {
 // sound files (embeddedArt), else the cover of the first book or PDF in it; '' if it has none. As something to put on a card (folderThumb): the same, with a video's first frame
 // coming before a book's cover. What is found is kept until the list of files changes.
 let folderCovers = new Map();
+const pageCovers = new Set();   // the folders' pictures that are a page drawn small: shown from their top, as a page's own thumbnail is
 function folderCoverUrl(root, books = true) {
   const key = (books ? 'b|' : 'p|') + root;
   if (thumbOff(root + '/')) return Promise.resolve('');
   if (!folderCovers.has(key)) folderCovers.set(key, (async () => {
     const url = async (p) => (!p ? '' : smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p)));
+    // Chosen on its menu (chooseFolderPicture): that file's picture, else, shuffled, one of its pictures at random.
+    const pick = folderPick(root);
+    if (pick === '*') {
+      const pool = [...pickable(root).filter(isImage), ...[...covers.entries()].filter(([f]) => f === root || f.startsWith(root + '/')).map(([, c]) => c)]
+        .filter((p) => !isBookPage(p) && (net.online || onDevice(p)));
+      const one = pickOne([...new Set(pool)]);
+      const got = one && (await url(one));
+      if (got) return got;
+    } else if (pick && isPicked(root, pick)) {
+      const got = await pickedUrl(pick);
+      if (got) return got;
+    }
     const cover = [...covers.keys()].filter((f) => f === root || f.startsWith(root + '/')).sort((a, b) => a.length - b.length)[0];
     const inside = docs.filter((d) => d.path.startsWith(root + '/') && !gateOf(d.path) && !thumbOff(d.path));   // nothing whose own thumbnail is hidden
-    let pic = (await url(covers.get(cover))) || (await url(inside.find((d) => isImage(d.path) && !isBookPage(d.path))?.path));
+    // Out of reach, a picture kept on this device before one that is not (which cannot be shown now).
+    const firstPic = (net.online ? inside : inside.filter((d) => onDevice(d.path))).find((d) => isImage(d.path) && !isBookPage(d.path));
+    let pic = (await url(covers.get(cover))) || (await url(firstPic?.path));
     // An album with no picture beside its tracks: the artwork inside the first of them that has one (of the first few).
     for (const t of pic ? [] : inside.filter((d) => isAudio(d.path)).slice(0, 3)) if ((pic = await embeddedArt(t.path))) break;
     if (pic || !books) return pic || '';
-    const book = inside.find((d) => isBookPage(d.path) || isPdf(d.path));
-    return book ? coverUrl(coverKeyOf(book.path)) : '';
+    // A book's or a PDF's cover: the first of the first three that has one (a PDF that will not open, or one out of
+    // reach and not kept here, gives way to the next, where it used to leave the folder with its sign).
+    const keys = [...new Set(inside.filter((d) => isBookPage(d.path) || isPdf(d.path)).map((d) => coverKeyOf(d.path)))].slice(0, 3);
+    for (const k of keys) if ((pic = await coverUrl(k))) return pic;
+    // Nothing in it with a picture of its own (a folder of notes, of code, of web pages): the first of its documents
+    // drawn small, as its own thumbnail is (fileThumb), so it has a picture rather than the sign of its kind (asked,
+    // 12 November 2026: "certain folders still just show icons"). Out of reach, only from what is kept here.
+    for (const d of inside.filter((x) => thumbable(x.path) && !isAudio(x.path) && (net.online || onDevice(x.path))).slice(0, 3)) if ((pic = await fileThumb(d.path))) { pageCovers.add(pic); return pic; }
+    return '';
   })().catch(() => ''));
   return folderCovers.get(key);
 }
 async function folderThumb(root) {
   if (thumbOff(root + '/')) return null;
-  const img = (u) => { if (!u) return null; const i = el('img'); i.alt = ''; i.src = u; return i; };
+  const img = (u) => { if (!u) return null; const i = el('img', pageCovers.has(u) ? 'page' : ''); i.alt = ''; i.src = u; return i; };
+  const pick = folderPick(root);
+  if (pick && pick !== '*' && isVideo(pick) && isPicked(root, pick) && playable(pick)) return videoThumb(pick);   // a chosen video: its first frame
   const pic = img(await folderCoverUrl(root, false));
   if (pic) return pic;
   const video = docs.find((d) => d.path.startsWith(root + '/') && isVideo(d.path) && playable(d.path) && !gateOf(d.path) && !thumbOff(d.path));
@@ -9044,6 +9071,102 @@ function setThumbOff(target, off) {
   store.set('thumbsOff:' + config.root, [...thumbsOff.values()]);
   sendThumbsOff();
   thumbsRedraw();
+}
+// ---- a folder's picture, chosen (12 November 2026, asked) ----
+// "Choose its picture…" on a folder's menu: what stands for it on its card and its line, the same on every device. Left
+// to the reader (pick ""), it is what folderCoverUrl finds (its cover, the first picture in it, …; the sign of a folder
+// when there is none). Chosen, it is one file in it: a picture as it is, a video's first frame, a PDF's first page, a
+// book's cover, or the thumbnail fileThumb makes (a song's artwork, a page drawn small). Shuffled (pick "*"), it is one
+// of its pictures at random, a different one each visit (chosen again when the list of files changes; out of reach,
+// only from those kept on this device). Kept on the hub with the settings (hub.json's "folderPics"; js/thumbs.js,
+// validPicks and mergePicks) and on this device, so a choice made out of reach holds and is sent when the hub answers.
+let folderPicks = new Map();   // folder ("a/b/") → { folder, pick, ts }
+const folderPick = (root) => folderPicks.get(root + '/')?.pick || '';
+function loadFolderPicks() {
+  const root = config.root, mine = validPicks(store.get('folderPics:' + root)), theirs = validPicks(config.folderPics), due = store.get('folderPicsDue:' + root);
+  const list = due && mine ? mergePicks(theirs || [], mine) : theirs || mine || [];
+  folderPicks = new Map(list.map((x) => [x.folder, x]));
+  store.set('folderPics:' + root, list);
+  if (due) sendFolderPicks();
+}
+async function sendFolderPicks() {
+  const root = config.root;
+  store.set('folderPicsDue:' + root, true);
+  try {
+    const c = await api('/api/config', 'PUT', { folderPics: [...folderPicks.values()] });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('folderPicsDue:' + root, false);
+  } catch { /* still due: sent when the hub answers again */ }
+}
+function folderPicksChanged() {
+  if (store.get('folderPicsDue:' + config.root)) return;
+  const theirs = validPicks(config.folderPics) || [];
+  if (JSON.stringify(theirs) === JSON.stringify([...folderPicks.values()])) return;
+  folderPicks = new Map(theirs.map((x) => [x.folder, x]));
+  store.set('folderPics:' + config.root, theirs);
+  thumbsRedraw();
+}
+function setFolderPick(root, pick) {
+  folderPicks.set(root + '/', { folder: root + '/', pick, ts: Date.now() });
+  store.set('folderPics:' + config.root, [...folderPicks.values()]);
+  sendFolderPicks();
+  thumbsRedraw();
+}
+// What in a folder may stand for it: its pictures first, then anything else with a thumbnail (a book once, by its cover).
+const PICKS_SHOWN = 120;
+function pickable(root) {
+  const seen = new Set(), pics = [], other = [];
+  for (const d of docs) {
+    if (!d.path.startsWith(root + '/') || gateOf(d.path) || thumbOff(d.path)) continue;
+    const p = isBookPage(d.path) ? coverKeyOf(d.path) : d.path;
+    if (!p || seen.has(p)) continue;
+    seen.add(p);
+    if (isImage(p)) pics.push(p);
+    else if (isBookPage(d.path) || isPdf(p) || (isVideo(p) && playable(p)) || thumbable(p)) other.push(p);
+  }
+  return [...pics, ...other];
+}
+const isPicked = (root, p) => docs.some((d) => d.path === p || (isBookPage(d.path) && coverKeyOf(d.path) === p)) && p.startsWith(root + '/') && !gateOf(p) && !thumbOff(p);
+// The chosen file's picture, as an address: '' if it has none here (a video's frame is not an address: folderThumb draws it).
+async function pickedUrl(p) {
+  if (isImage(p)) return smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p));
+  if (coverKeyOf(p) || /\.epub$/i.test(p)) return coverUrl(p);
+  if (isVideo(p)) return '';
+  return fileThumb(p);
+}
+function chooseFolderPicture(root) {
+  showGate(`The picture for “${lineName(root)}”`, (c) => {
+    const now = folderPick(root), choices = pickable(root);
+    c.append(el('p', 'sub', 'What stands for this folder on its card and in the file list, on every device.'));
+    const row = el('div', 'pickWays');
+    for (const [pick, label] of [['', 'Found by the hub'], ['*', 'A different one each visit']]) {
+      const b = el('button', now === pick ? 'main' : '', label);
+      b.setAttribute('aria-pressed', String(now === pick));
+      b.onclick = () => { setFolderPick(root, pick); closeGate(); };
+      row.append(b);
+    }
+    c.append(row);
+    if (!choices.length) { c.append(el('p', 'sub', 'There is nothing in it with a picture to choose.')); return; }
+    c.append(el('p', 'sub', choices.length > PICKS_SHOWN ? `Or choose one (the first ${PICKS_SHOWN} of ${choices.length}):` : 'Or choose one:'));
+    const grid = el('div', 'thumbs pickGrid');
+    for (const p of choices.slice(0, PICKS_SHOWN)) {
+      const t = el('button', 'thumb' + (p === now ? ' on' : '')), sign = kindSign(isImage(p) ? 'pics' : isVideo(p) ? 'video' : isAudio(p) ? 'audio' : 'docs'), name = el('b');
+      name.append(el('span', 'nm', isMedia(p) ? showName(p) : givenName(p)));
+      t.title = p.slice(root.length + 1);
+      t.setAttribute('aria-pressed', String(p === now));
+      t.append(sign, name);
+      t.onclick = () => { setFolderPick(root, p); closeGate(); };
+      t.fill = async () => {
+        const pic = isVideo(p) ? videoThumb(p) : await pickedUrl(p).then((u) => (!u ? null : isImage(p) || coverKeyOf(p) || /\.epub$/i.test(p) ? Object.assign(el('img'), { alt: '', src: u }) : thumbImg(p, u))).catch(() => null);   // a picture or a cover fills the card; a page drawn small shows its top
+        if (pic && t.isConnected) sign.replaceWith(pic);
+      };
+      coverSeen.observe(t);
+      grid.append(t);
+    }
+    c.append(grid);
+  }, true);
 }
 // Drawn again wherever thumbnails are shown: the file list, the player, the tabs' covers, and the pages of folders, the
 // Inbox, tags and collections (a document's own page has none).
@@ -9306,62 +9429,141 @@ function showGallery(pane, path) {
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
 // The inbox's page: everything in it, at any depth and of any kind, and whatever else reached the hub in the last two
-// weeks, from any device (uploaded, or changed on the hub's own disk), as one run of cards, the latest first (what is
-// still waiting to be sent before all; at most 150). A picture or a video shows itself, a book or a PDF its cover, and
-// anything else the sign of its kind. Pressing a card opens it; a sound file plays.
+// weeks, from any device (uploaded, or changed on the hub's own disk), the latest first (what is still waiting to be
+// sent before all). A file on its own is a card: a picture or a video shows itself, a book or a PDF its cover, and
+// anything else the sign of its kind; pressing it opens it, a sound file plays. Files that came in a folder (an upload,
+// a folder made in the inbox) are one line for the folder instead, closed (inboxGroup): a folder of 300 photos is one
+// entry, not 300 cards. At most 150 entries, and 150 cards in a folder opened.
 const LATELY = 14 * 86400;   // seconds: what changed on the hub since then is new
+const INBOX_MAX = 150;
+const inboxOpen = new Set();   // the folders opened on the inbox's page, while the reader is open (kept over a re-draw)
+// The folder a file in the inbox's list came in: under inbox/, the folder at its first level; elsewhere, the folder
+// at the top of the workspace. '' for a file on its own (at the top of the inbox, or of the workspace).
+function inboxFolderOf(p) {
+  const parts = p.split('/');
+  if (parts[0] === INBOX) return parts.length > 2 ? INBOX + '/' + parts[1] : '';
+  return parts.length > 1 ? parts[0] : '';
+}
 function inboxBody(article, pane, folder) {
   const when = (d) => (d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
   const newest = sortFor('inbox').desc;
-  const items = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
-    .sort((a, b) => when(b) - when(a)).slice(0, 150);   // the 150 latest, shown either way round
-  if (!newest) items.reverse();
-  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first.`));
-  if (items.length > 1) { const bar = el('div', 'listBar'); bar.append(sortToggle('inbox', () => showDoc(pane, null, true))); article.append(bar); }
+  const all = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
+    .sort((a, b) => when(b) - when(a));
+  // Into entries: a file on its own, or a folder with two or more of the files in it (one alone stays a card).
+  const byFolder = new Map();
+  for (const d of all) { const f = inboxFolderOf(d.book || d.path); if (f) (byFolder.get(f) || byFolder.set(f, []).get(f)).push(d); }
+  const entries = [], placed = new Set();
+  for (const d of all) {
+    const f = inboxFolderOf(d.book || d.path), group = f && byFolder.get(f);
+    if (group && group.length > 1) { if (!placed.has(f)) { placed.add(f); entries.push({ folder: f, items: group }); } }
+    else entries.push({ item: d });
+  }
+  entries.splice(INBOX_MAX);   // the 150 latest, shown either way round
+  if (!newest) { entries.reverse(); for (const e of entries) if (e.items) e.items = [...e.items].reverse(); }
+  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What came in a folder is under the folder.`));
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
-  if (!items.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
-  const wide = sizeSlider(), grid = el('div', 'thumbs');
-  grid.style.setProperty('--card', cardSize() + 'px');
-  for (const d of items) {
-    const p = d.path, booky = !!d.book || isPdf(p), to = d.book ? bookTarget(d) : p, t = el('div', 'thumb ' + (booky ? 'book' : 'unit'));
-    t.dataset.path = to;
-    t.tabIndex = 0;
-    t.setAttribute('role', 'button');
-    t.title = p + (isPending(p) ? '\nwaiting to be sent' : '');
-    const off = thumbOff(d.book || p);   // its thumbnail hidden: the sign of its kind, and nothing fetched for it
-    if (isImage(p) && !off) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
-    else if (isVideo(p) && playable(p) && !off) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
-    else {
-      const sign = el('i');
-      sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[booky ? 'docs' : isAudio(p) ? 'audio' : isVideo(p) ? 'video' : isImage(p) ? 'pics' : d.links ? 'pics' : 'notes']}</svg>`;
-      t.append(sign);
-      if (booky && !off) {
-        t.fill = async () => {
-          let pic = null;
-          if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
-          else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
-          if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }   // none of its own: the picture in its folder
-          if (pic && t.isConnected) sign.replaceWith(pic);
-        };
-        coverSeen.observe(t);
-      } else if (!off && !isImage(p)) {   // a sound file's artwork, a document's page drawn small, else the picture in its folder
-        t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
-        coverSeen.observe(t);
-      }
-    }
-    t.append(el('b', '', d.book ? d.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop()));
-    if (booky) t.append(el('em', '', d.book ? 'EPUB' : 'PDF'));
-    if (!d.book && !isPending(p)) t.append(keepBtn(p));
-    const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
-    t.onclick = go;
-    t.onkeydown = (e) => { if (e.key === 'Enter' && e.target === t) go(e); };
-    grid.append(t);
+  if (!entries.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
+  // One bar over it all, staying in sight as it scrolls: the order, and the size of the cards (marked as the page's own
+  // slider, so ensureSlider adds no other before the first run of cards, which may be inside a folder opened).
+  const bar = el('div', 'listBar');
+  if (all.length > 1) bar.append(sortToggle('inbox', () => showDoc(pane, null, true)));
+  bar.append(sizeSlider(' auto'));
+  article.append(bar);
+  // Files on their own one after another share a run of cards; a folder breaks the run with its line.
+  let grid = null;
+  for (const e of entries) {
+    if (e.folder) { grid = null; article.append(inboxGroup(e.folder, e.items, pane, when)); continue; }
+    if (!grid) { grid = el('div', 'thumbs'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
+    grid.append(inboxCard(e.item, pane));
   }
-  const bar = el('div', 'listBar');   // the size of the cards stays in sight as they scroll
-  bar.append(wide);
-  article.append(bar, grid);
+}
+// A folder on the inbox's page: one line, closed, with the folder's picture (artOf) or sign, its name, how many of
+// its files are listed and when the latest came, and a button to its own page. Opened, its files as cards, made only
+// then (a large upload costs nothing until it is opened). Opened or closed is remembered while the reader is open.
+function inboxGroup(folder, items, pane, when) {
+  const det = el('details', 'inboxFolder'), sum = el('summary');
+  sum.dataset.folder = folder;   // the ⋯ menu of a folder
+  const pic = el('span', 'fpic'), art = artOf(folder);
+  pic.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z"/></svg>`;
+  const show = (u) => { if (!u) return false; const img = el('img', pageCovers.has(u) ? 'page' : ''); img.alt = ''; img.onerror = () => img.remove(); img.src = u; pic.replaceChildren(img); return true; };
+  // The picture right in the folder (artOf), else whatever stands for the folder elsewhere (folderCoverUrl: a picture
+  // deeper in it, a song's artwork, a book's or PDF's cover, a document drawn small), so a folder that came with no
+  // picture at its top no longer shows only the sign.
+  // Looked for once the line comes into sight (coverSeen), as the file list's are.
+  pic.fill = async () => {
+    if (thumbOff(folder + '/') || !pic.isConnected) return;
+    if (art && !thumbOff(art) && show(await (net.online ? mediaSrc(art) : keptUrl(art)).catch(() => ''))) return;
+    show(await folderCoverUrl(folder));
+  };
+  coverSeen.observe(pic);
+  const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
+  const waiting = items.filter((d) => isPending(d.path)).length;
+  const name = folder.startsWith(INBOX + '/') ? givenName(folder) : lineName(folder);
+  const words = el('span', 'fwords');
+  words.append(el('b', '', name), el('small', '', `${items.length} file${items.length === 1 ? '' : 's'}` + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : '')));
+  sum.append(pic, words);
+  const page = pageOf(folder);
+  if (page) {
+    const go = el('button', 'fopen', 'open');
+    go.type = 'button';
+    go.title = 'Open the folder’s own page: everything in it';
+    go.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openDoc(page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }); };
+    sum.append(go);
+  }
+  det.append(sum);
+  const fill = () => {
+    if (det.querySelector('.thumbs')) return;
+    const grid = el('div', 'thumbs');
+    grid.style.setProperty('--card', cardSize() + 'px');
+    for (const d of items.slice(0, INBOX_MAX)) grid.append(inboxCard(d, pane, folder));
+    det.append(grid);
+    if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
+  };
+  if (inboxOpen.has(folder)) { det.open = true; fill(); }
+  det.ontoggle = () => { if (det.open) { inboxOpen.add(folder); fill(); } else inboxOpen.delete(folder); };
+  return det;
+}
+// A card of the inbox's page. `within`: the folder it is shown under, so its name is said from there.
+function inboxCard(d, pane, within = '') {
+  const p = d.path, booky = !!d.book || isPdf(p), to = d.book ? bookTarget(d) : p, t = el('div', 'thumb ' + (booky ? 'book' : 'unit'));
+  t.dataset.path = to;
+  t.tabIndex = 0;
+  t.setAttribute('role', 'button');
+  t.title = p + (isPending(p) ? '\nwaiting to be sent' : '');
+  const off = thumbOff(d.book || p);   // its thumbnail hidden: the sign of its kind, and nothing fetched for it
+  if (isImage(p) && !off) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
+  else if (isVideo(p) && playable(p) && !off) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
+  else {
+    const sign = el('i');
+    sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[booky ? 'docs' : isAudio(p) ? 'audio' : isVideo(p) ? 'video' : isImage(p) ? 'pics' : d.links ? 'pics' : 'notes']}</svg>`;
+    t.append(sign);
+    if (booky && !off) {
+      t.fill = async () => {
+        let pic = null;
+        if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
+        else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
+        if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }   // none of its own: the picture in its folder
+        if (pic && t.isConnected) sign.replaceWith(pic);
+      };
+      coverSeen.observe(t);
+    } else if (!off && !isImage(p)) {   // a sound file's artwork, a document's page drawn small, else the picture in its folder
+      t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
+      coverSeen.observe(t);
+    }
+  }
+  const name = d.book ? d.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop();
+  const b = el('b', '', name);
+  const sub = within ? folderOf(d.book || p).slice(within.length + 1) : '';   // deeper in the folder: where, under the name
+  if (sub) { b.textContent = ''; b.classList.add('two'); b.append(el('span', 'nm', name), el('small', '', sub)); }
+  t.append(b);
+  if (booky) t.append(el('em', '', d.book ? 'EPUB' : 'PDF'));
+  if (!d.book && !isPending(p)) t.append(keepBtn(p));
+  const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
+  t.onclick = go;
+  t.onkeydown = (e) => { if (e.key === 'Enter' && e.target === t) go(e); };
+  return t;
 }
 // A folder's page as a table (the "table" beside "gallery" or "list" over what it shows): a line for each file or book,
 // with the sign of its kind, a small picture of it where it has one (a picture, a video's first frame, a PDF's first
@@ -9559,6 +9761,7 @@ function itemActions(it) {
     put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
     put(thumbOff(it.path + '/') ? 'Show its picture again' : 'Hide its picture (on every device)', () => setThumbOff(it.path + '/', !thumbOff(it.path + '/')));
+    if (!thumbOff(it.path + '/') && !gateOf(frontOf(it.path))) put('Choose its picture…', () => chooseFolderPicture(it.path));
     out.push(showHereAct(it));
     if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
     else put('Put away on this device', () => putAside([it.path + '/']));
@@ -12344,7 +12547,9 @@ const byShown = (a, b) => givenName(a).localeCompare(givenName(b), undefined, { 
 function accFolder(pane, f) {
   const t = tally.get(f), locked = !!gateOf(frontOf(f));
   const n = t ? t.files.filter((p) => !isFront(p)).length + t.books.size + t.kids.size : 0;
-  const [d, sum] = accLine('f:' + f, kindIcon(kindOf(f)), lineName(f), locked ? 'locked' : n ? String(n) : '', (e) => { const page = pageOf(f); if (page) openDoc(page, { pane, side: aside(e) }); }, (body) => {
+  const fsign = kindIcon(kindOf(f));
+  if (!locked) coverInto(fsign, () => folderCoverUrl(f));   // its picture, where it has one; its sign otherwise
+  const [d, sum] = accLine('f:' + f, fsign, lineName(f), locked ? 'locked' : n ? String(n) : '', (e) => { const page = pageOf(f); if (page) openDoc(page, { pane, side: aside(e) }); }, (body) => {
     if (locked) return body.append(el('p', 'sub', 'Locked: its page asks for the password.'));
     accInside(pane, body, f);
   });
@@ -14316,7 +14521,7 @@ async function applyChanges() {
   // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
   // what was being done there, a drag along a timeline among them (REVIEW.md 74).
   const settings = others.includes('hub.json') && rest() !== was;
-  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); thumbsOffChanged(); alikeIdx = null; }
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); thumbsOffChanged(); folderPicksChanged(); alikeIdx = null; }
   if (others.every((f) => f === 'hub.json') && !settings) return;
   await loadDocs();
   if (editing) return;
@@ -14380,6 +14585,7 @@ $('moved').onclick = () => { location.href = '/'; };
   loadGroups();
   loadCollections();
   loadThumbsOff();
+  loadFolderPicks();
   pendingFiles = store.get('pending:' + config.root) || [];
   kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
   if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();

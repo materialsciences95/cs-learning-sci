@@ -3,7 +3,7 @@
 // picture runs across pages; a WAV with an "id3 " chunk), asking only for the pieces it needs; and a markdown
 // document and a source file as the blocks a small page is drawn from.
 //   node test/thumbs.mjs
-import { audioArt, id3Picture, markdownPage, codePage, pictureType, validOff, mergeOff } from '../js/thumbs.js';
+import { audioArt, id3Picture, markdownPage, codePage, pictureType, validOff, mergeOff, validPicks, mergePicks, pickOne } from '../js/thumbs.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 
@@ -110,6 +110,15 @@ const phone = [{ target: 'a.mp3', ts: 20, off: false }, { target: 'B/', ts: 1, o
 const m = Object.fromEntries(mergeOff(hub, phone).map((x) => [x.target, x.off]));
 check(m['a.mp3'] === false && m['B/'] === true && m['c.md'] === true && Object.keys(m).length === 3, `hidden thumbnails merged by when each was last changed (${JSON.stringify(m)})`);
 check(validOff(null) === null && validOff([{ target: 'x', off: true }])[0].ts === 0, 'hidden thumbnails: a list or nothing, a missing time as 0');
+
+// A folder's picture chosen on one device and changed on another: the later word on each folder stands; a pick outside
+// its folder, a folder without its "/", is left out, as the server leaves it out.
+const hubPicks = [{ folder: 'a/', pick: 'a/x.png', ts: 10 }, { folder: 'b/', pick: '*', ts: 5 }];
+const phonePicks = [{ folder: 'a/', pick: '', ts: 20 }, { folder: 'b/', pick: 'b/y.jpg', ts: 1 }, { folder: 'c/', pick: 'd/z.png', ts: 30 }, { folder: 'e', pick: '' }, { folder: 'f/', pick: 'f/g/' }, { folder: 'h/', pick: 'h/i.mp3' }];
+const mp = Object.fromEntries(mergePicks(hubPicks, phonePicks).map((x) => [x.folder, x.pick]));
+check(mp['a/'] === '' && mp['b/'] === '*' && mp['h/'] === 'h/i.mp3' && Object.keys(mp).length === 3, `folder pictures merged by when each was last changed (${JSON.stringify(mp)})`);
+check(validPicks('x') === null && validPicks([{ folder: 'a/', pick: '*' }])[0].ts === 0, 'folder pictures: a list or nothing, a missing time as 0');
+check(pickOne([], 0.5) === undefined && pickOne(['a', 'b', 'c'], 0) === 'a' && pickOne(['a', 'b', 'c'], 0.999) === 'c' && pickOne(['a', 'b'], 1) === 'b', 'a picture at random: each of them, never past the end');
 
 console.log(`${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);
