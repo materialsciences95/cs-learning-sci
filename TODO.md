@@ -9,6 +9,7 @@ Asked: an easy "clear the queue" button; shuffle seemed not to work as a toggle 
 - [x] "clear" beside the queue's heading in the player (`.qhead`) and beside "Up next · N" in the sidebar (`.mini-qh`), in place of the "clear the queue" link under the list; `clearQueue` keeps what it cleared (`cleared`) for "undo" until something is queued again (not kept over a reload).
 - [x] Checked here against a stand-in for `hubd` (a small Node server answering the calls the player uses; outside the repository; no mbedTLS 3 here, as above), in Chromium as a computer and as an iPhone 13: queued in order; on remembers the order and the button says so; added while shuffled; off restores it with the new one after; clear in the player and the sidebar; undo; shuffling with nothing queued and off again; on kept over a reload; the flyout inside a phone's screen, "undo" in it. The same stand-in was used to try the timeline grips (above) in the real reader: a fresh mark's tab pulled out to a stretch, written to the notes; its start moved; the note box showing the new time; on the phone, the held stretch dragged out by touch.
 - [ ] The browser check "shuffle and clear" (new) not run against the real server here; CI runs it on the joint pull request.
+- [x] CI on the joint pull request (#42) failed "both ways around": it pressed the old shuffle button by its title ("Queue every track…") to fill the queue; it now turns shuffle on from the button's flyout. "moments" with the grips passed there.
 
 ## The ends of a mark on a recording dragged, not played to (12 November 2026)
 

@@ -1900,8 +1900,11 @@ const checks = [
     check(t, (await s.evaluate(() => document.querySelector('.pane.active .tab.active')?.title)) === 'trips/pictures/', 'with the search, a note\'s link to a folder opens the folder\'s page');
     // The player's queue, "save as a tag…", with the search closed: the bar to name it comes out over the page.
     await open(s, 'media/quiet.wav');
-    await until(s, () => [...document.querySelectorAll('.pane button')].some((b) => (b.title || '').startsWith('Queue every track')));
-    await s.evaluate(() => [...document.querySelectorAll('.pane button')].find((b) => (b.title || '').startsWith('Queue every track')).click());
+    // Shuffle on, with nothing queued, queues every track (its switch is in the shuffle button's flyout since 12 November 2026).
+    await until(s, () => document.querySelector('.pane .player .pl-shuf'));
+    await s.evaluate(() => document.querySelector('.pane .player .pl-shuf').click());
+    await until(s, () => !document.getElementById('queueFly').hidden);
+    await s.evaluate(() => [...document.querySelectorAll('#queueFly .seg button')].find((b) => b.textContent === 'On').click());
     await until(s, () => [...document.querySelectorAll('.pane .player .qlink')].some((b) => b.textContent.startsWith('save as a tag')));
     await s.evaluate(() => [...document.querySelectorAll('.pane .player .qlink')].find((b) => b.textContent.startsWith('save as a tag')).click());
     check(t, await shown(s, '#pickBar') && await s.evaluate(() => !!document.activeElement?.closest('#pickBar')), 'with the search closed, the queue\'s "save as a tag…" brings out the bar to name it');
