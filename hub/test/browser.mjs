@@ -2222,7 +2222,10 @@ const checks = [
     for (let i = 0; i < 40 && !made.length; i++) { made = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith('check memo.')) : []; if (!made.length) await p.waitForTimeout(250); }
     check(t, made.length === 1 && /\.(m4a|ogg|weba)$/.test(made[0]) && statSync(join(dir, made[0])).size > 1000, `on the hub, in "Voice memos", as sound (${made.join()})`);
     await p.click('#gate .memo button:has-text("Open it")');
-    await until(p, () => document.querySelector('.pane.active audio, #player audio, audio'));
+    // The player is the reader's own (showPlayer: a "player" box with its clock; the sound in an Audio of its own, not in
+    // the page), so it is looked for by that, with the memo's name in it. Before 12 November 2026's joint pull request
+    // this waited for an <audio> on the page, which is the dialog's alone and goes with it: it failed on CI every time.
+    await until(p, () => document.querySelector('#panes .player .pl-time') && /check memo/.test(document.getElementById('panes').innerText));
     check(t, true, 'and opened, to be listened to and marked');
     rmSync(dir, { recursive: true, force: true });
   }],
