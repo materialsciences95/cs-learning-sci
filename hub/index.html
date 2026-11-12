@@ -736,6 +736,10 @@
   /* the sidebar's footer, below the outline and outside its scrolling: the name, then one line of icons with the time at its end */
   #mini { flex: none; margin-left: -14px; padding: 6px 10px 6px 14px; border-top: 1px solid var(--rule); background: var(--shade); font-size: 12px; }
   #mini .pl-row { flex-wrap: nowrap; gap: 1px; margin: 0; }
+  #mini .mini-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  #mini .mini-head a { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #mini .mini-open { flex: none; width: 24px; height: 22px; padding: 0; border: 0; background: none; color: var(--muted); font: 15px/1 var(--head); cursor: pointer; }
+  #mini .mini-open:hover, #mini .mini-open:focus-visible { color: var(--accent); }
   #mini .pl-row .ic { width: 22px; height: 22px; padding: 4px; border: 0; margin: 0; }
   /* the queue in the sidebar: three rows deep, the rest by scrolling */
   #mini .mini-q { position: relative; max-height: 78px; overflow-y: auto; margin-top: 4px; }
@@ -863,12 +867,22 @@
   .tl-pin { position: absolute; top: 2px; min-width: 12px; height: 20px; padding: 0 2px; transform: translateX(-50%); border: 1px solid rgba(0, 0, 0, .35); border-radius: 6px; background: var(--c, var(--accent)); color: #1d1b16; font: 600 var(--fs-xs)/18px var(--head); text-align: center; }
   .tl-pin:not(.said) { top: 5px; height: 14px; line-height: 12px; opacity: .85; }   /* a mark with nothing written: smaller */
   .tl-pin.on { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 1; }
+  /* The grips at the ends of the mark chosen (or the moment held): a post at each end, wider to the finger than to the
+     eye; a moment's end grip is a tab just after it ("out"), to pull it out into a stretch. Its time shows while dragged. */
+  .tl-grip { position: absolute; top: 0; width: 6px; height: 24px; margin-left: -3px; z-index: 2; border-radius: 3px; background: var(--c, var(--accent)); box-shadow: 0 0 0 1.5px var(--ink); cursor: ew-resize; touch-action: none; }
+  .tl-grip[hidden] { display: none; }
+  .tl-grip::before { content: ''; position: absolute; inset: -4px -9px; }
+  .tl-grip.out { top: 6px; height: 12px; width: 10px; margin-left: -5px; border-radius: 0 6px 6px 0; opacity: .9; }
+  .tl-grip.out::before { inset: -10px -8px; }
+  .tl-grip::after { content: attr(data-t); position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); padding: 1px 5px; border-radius: 4px; background: var(--ink); color: var(--paper); font: 600 var(--fs-xs)/1.4 var(--head); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; opacity: 0; }
+  .tl-grip.dragging::after, .tl-grip:focus-visible::after { opacity: 1; }
+  .tl-grip:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
   .tl-row { display: flex; gap: 10px; align-items: baseline; margin-top: 2px; min-width: 0; }
   .tl-mark, .tl-end { flex: none; font-variant-numeric: tabular-nums; }
   .tl-end[hidden] { display: none; }
   .tl-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
   .tl-now button { max-width: 100%; border: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-align: left; }
-  @media (pointer: coarse) { .tl-bar { height: 32px; } .tl-bar::before, .tl-done { top: 14px; } .tl-band { top: 11px; } .tl-pick { top: 6px; height: 20px; } .tl-pin { top: 3px; min-width: 18px; height: 26px; line-height: 24px; } .tl-pin:not(.said) { top: 7px; height: 18px; line-height: 16px; } }
+  @media (pointer: coarse) { .tl-bar { height: 32px; } .tl-bar::before, .tl-done { top: 14px; } .tl-band { top: 11px; } .tl-pick { top: 6px; height: 20px; } .tl-pin { top: 3px; min-width: 18px; height: 26px; line-height: 24px; } .tl-pin:not(.said) { top: 7px; height: 18px; line-height: 16px; } .tl-grip { width: 8px; height: 32px; margin-left: -4px; } .tl-grip::before { inset: -6px -14px; } .tl-grip.out { top: 8px; height: 16px; width: 14px; margin-left: -7px; } .tl-grip.out::before { inset: -10px -12px; } }
   /* timeline: end */
   .md img { cursor: zoom-in; }
   /* the one thing a folder holds, on the folder's page: a card at the side of the title, pressed to open it */
@@ -1211,6 +1225,23 @@
   .linksAsk .fly small { display: inline-block; width: 3.6em; color: var(--muted); }
   #itemMenu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #itemMenu[hidden] { display: none; }
+  /* The connection flyout: from the front page's mark, which stands where its keep button was (it always stays on this device). */
+  #statusFly { position: fixed; z-index: 41; width: min(300px, calc(100vw - 16px)); padding: 10px 12px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); font: 13px var(--head); }
+  #statusFly[hidden] { display: none; }
+  #statusFly .sfHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 14px; }
+  #statusFly .sfX { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 0 4px; min-width: 32px; min-height: 32px; cursor: pointer; }
+  #statusFly .sfRow { display: flex; gap: 10px; padding: 4px 0; border-top: 1px solid var(--rule); }
+  #statusFly .sfK { flex: none; width: 104px; color: var(--muted); }
+  #statusFly .sfV { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #statusFly .sfRow.ok .sfV::before, #statusFly .sfRow.warn .sfV::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
+  #statusFly .sfRow.warn .sfV::before { background: var(--warn); }
+  #statusFly .sfPin { margin: 8px 0 8px; color: var(--muted); line-height: 1.4; }
+  #statusFly .sfPin.warn { color: var(--ink); }
+  #statusFly .sfAgain { padding: 4px 12px; min-height: 32px; font: 13px var(--head); color: var(--accent); }
+  @media (max-width: 760px), (pointer: coarse) { #statusFly { font-size: 14px; } #statusFly .sfAgain { min-height: 40px; } }
+  .md .keepTop .pinB { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+  .pinB .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
+  body.offline .pinB .dot { background: var(--warn); }
   #itemMenu button { text-align: left; padding: 9px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
   @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
   #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -1496,6 +1527,24 @@
   /* the crossfade's length, in a flyout over its switch (showFadeFly) */
   #fadeFly { position: fixed; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 12px var(--head); }
   #fadeFly[hidden] { display: none; }
+  /* Shuffle and the queue: the shuffle button shows whether it is on; its flyout has the switch, "shuffle again", "clear" */
+  .pl-shuf[aria-pressed="true"] { color: var(--accent2); }
+  #queueFly { position: fixed; z-index: 40; display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 200px; padding: 8px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 13px var(--head); }
+  #queueFly[hidden] { display: none; }
+  #queueFly .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 4px 4px; }
+  #queueFly .what { font-weight: 600; }
+  #queueFly .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+  #queueFly .seg button { min-width: 44px; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; }
+  #queueFly .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  #queueFly .item { min-height: 34px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: left; }
+  #queueFly .item:hover:not(:disabled), #queueFly .item:focus-visible { background: var(--shade); }
+  #queueFly .item.danger:not(:disabled) { color: var(--accent); }
+  #queueFly .item:disabled { color: var(--muted); cursor: default; }
+  .qhead { display: flex; align-items: baseline; gap: 10px; }
+  .qclear { margin-left: auto; padding: 2px 8px; border: 1px solid var(--rule); border-radius: 6px; background: none; color: var(--accent); font: 12px var(--head); text-transform: none; letter-spacing: 0; }
+  .qnone .qclear { margin-left: 0; }
+  .mini-qh { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--muted); font: 12px var(--head); }
+  @media (pointer: coarse) { .qclear { min-height: 32px; padding: 4px 12px; } #queueFly .seg button { min-height: 38px; } #queueFly .item { min-height: 42px; } }
   #fadeFly input { width: 120px; accent-color: var(--accent); }
   #fadeFly .what { font-weight: 600; }
   #fadeFly .said { min-width: 3ch; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -1532,6 +1581,9 @@
   .tthumb { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; overflow: hidden; border-radius: 4px; background: var(--shade); color: var(--muted); }
   .tthumb img, .tthumb video { width: 100%; height: 100%; object-fit: cover; }
   .tthumb svg { width: 62%; height: 62%; }
+  /* A document's page drawn small (fileThumb in app.js) shows its top where a card or a cell crops it. */
+  :is(.thumb, table.files .pic, .tthumb, .md .onecard .pic) img.page { object-position: top; }
+  .player img.nowArt { display: block; width: min(100%, 220px); aspect-ratio: 1; object-fit: cover; margin: 0 0 12px; border: 1px solid var(--rule); border-radius: 6px; }
   .tthumb.hash { font: 700 13px var(--head); }
   .tagList .item .tthumb { width: 40px; height: 40px; border-radius: 6px; }
   .tick.tagged .tthumb { width: 24px; height: 24px; }
@@ -1694,6 +1746,7 @@
     .md .keepTop { display: flex; align-items: center; gap: 8px; margin: -6px 0 10px; font-size: 12px; }
     .md .keepTop > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .md .keepTop button { flex: none; min-height: 36px; }
+    .md .keepTop:has(> button:not(.pinB)) .pinB { min-width: 36px; justify-content: center; } .md .keepTop:has(> button:not(.pinB)) .pinT { display: none; }   /* beside "keep all", the mark alone */
     .listBar { padding: 3px 0; gap: 4px 10px; }
 
     /* icons and settings sized for a thumb */
