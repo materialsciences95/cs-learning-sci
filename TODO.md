@@ -1,5 +1,16 @@
 # Hub — to do
 
+## The ends of a mark on a recording dragged, not played to (12 November 2026)
+
+Asked: on a sound or video file's timeline, drag the end (and the start) of a mark freely, without waiting for playback to reach it; it has to work by touch on a phone.
+
+- [x] `hub/js/marks.js`: the mark chosen, or the moment or stretch held for the next note, has two grips (`.tl-grip.start`, `.tl-grip.end`; `placeGrips`, `moved`, `commit`). Dragging one moves that end anywhere (pointer events with capture, so mouse, pen and finger alike; the grips stay on the page while the rest is drawn again, so the one under the finger keeps it); its time shows above it while it moves. A stretch is at least half a second: the start stops there, and an end dragged nearer its start than that drops the end (a moment again). A moment's end grip is a tab 16 px after it (`.out`), pulled out to make a stretch. A press without a drag goes to that end. Each grip is a `role="slider"` with its time as `aria-valuetext`; arrow keys move it a second, Shift ten. New options, all optional: `retime(n, span)`, `rehold(span)`, `adjustable(n)`; without `retime` (the browser extension's overlay, which carries a copy of the file) there are no grips, so the extension is as it was.
+- [x] `hub/app.js`: `retime` writes the new `media` (keeping `src`) and `headingText` through the outbox, as "end at" does, so it works with the hub out of reach and is sent later; `rehold` moves the held moment; grips only on a mark with no quote (as "end at").
+- [x] `hub/index.html`: the grips' rules, inside the timeline's rules (so the extension's build copies them, unused there): wider to a finger than to the eye (an invisible margin, 8 × 32 px drawn on a touch screen).
+- [x] Checked here: a page with the timeline alone (marks.js and the timeline's rules from `index.html`, no server) in Chromium: mouse drags of both ends, the half-second floor, the end onto the start making a moment, the tab pulled out, a press going there, arrow keys, the held stretch's end; and as an iPhone 13 with touch events (the grip 32 px tall; touch drags of both ends). `node extension/test/unit.mjs` and `node extension/build.mjs` as before.
+- [ ] **The browser check "moments", extended with the grips** (choose the 0:10–0:15 stretch; end to 0:18, start to 0:12, end onto the start: a moment, with the tab), **not run here**: this container could not build `hubd` (no mbedTLS 3, and downloading it was not allowed), as with the links work above. CI runs it on the joint pull request.
+- [ ] Not done: scrubbing the video's picture while an end is dragged (it would move what is playing); a real iPhone and Android; Safari and Firefox. Windows unaffected (no server change).
+
 ## Links between annotations built: one display for citations and backlinks (10 November 2026; `REVIEW.md` 119)
 
 Asked: the links plan of 22 October (below, "Links between annotations, across documents", a to e), with citations and backlinks sharing one display.

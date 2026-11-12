@@ -6719,7 +6719,8 @@ function tickPlayers() {
 // its highlight type, and the note being passed beside it as it plays. Pressing a pin goes there and brings up the
 // swatches, as pressing a highlight does; "mark" (or M) is on where it is playing; dragging along the timeline is on
 // that stretch, as selecting words is in a document; "end at" makes the moment the note box is on (or the mark chosen)
-// run on to where it is playing. Pins nearer than a pin's width are drawn as one, with a count.
+// run on to where it is playing. Pins nearer than a pin's width are drawn as one, with a count. The mark chosen (or the
+// moment held for the next note) has a grip at each end, to drag either end anywhere without playing to it (`retime`).
 // What is playing a file: the video kept alive, or the music player; null if neither has it.
 const mediaFor = (path) => (bg && bg.path === path ? bg.el : music.path && music.path === path ? player : null);
 const lengthOf = (path) => { const m = mediaFor(path); return m && Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 0; };
@@ -6758,6 +6759,9 @@ function marksRail(path) {
     choose: (n, rect) => selectHighlight(n.id, rect),
     show: (n) => showNote(n.id),
     endAt: () => endAt(path),
+    retime: (n, span) => retime(n, span),
+    rehold: (span) => { if (pendingTime?.path === path) { pendingTime = { path, ...span }; renderContext(); paintRails(); } },
+    adjustable: (n) => !n.quote,
     markTitle: 'Mark where it is playing (M): a highlight on this moment, or a note',
   });
   rail.root.dataset.path = path;
@@ -6790,6 +6794,13 @@ function endAt(path) {
   const end = ms(m.currentTime);
   if (!from.id) { pendingTime.end = end; return void renderContext(); }
   noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end, ...(from.src ? { src: from.src } : {}) }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);   // where it is on the web, if it came from there, stays
+}
+// A grip of a mark's timeline was dragged: the mark is on that moment or stretch now (`span`: { t, end }, no `end` a
+// moment). Where it is on the web, if it came from there, stays.
+function retime(n, span) {
+  const media = { ...span, ...(n.media?.src ? { src: n.media.src } : {}) };
+  noteOp({ kind: 'set', id: n.id, fields: { media, headingText: atLabel(span) } }).then(() => { renderContext(); paintRails(); });
+  paintRails();
 }
 // The pins and bands on every timeline shown, from the notes as they are now; and what moves as it plays. A timeline is
 // put on the page in the same step it is made (nothing draws in between), so one that is not on the page has left it.

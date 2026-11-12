@@ -863,12 +863,22 @@
   .tl-pin { position: absolute; top: 2px; min-width: 12px; height: 20px; padding: 0 2px; transform: translateX(-50%); border: 1px solid rgba(0, 0, 0, .35); border-radius: 6px; background: var(--c, var(--accent)); color: #1d1b16; font: 600 var(--fs-xs)/18px var(--head); text-align: center; }
   .tl-pin:not(.said) { top: 5px; height: 14px; line-height: 12px; opacity: .85; }   /* a mark with nothing written: smaller */
   .tl-pin.on { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 1; }
+  /* The grips at the ends of the mark chosen (or the moment held): a post at each end, wider to the finger than to the
+     eye; a moment's end grip is a tab just after it ("out"), to pull it out into a stretch. Its time shows while dragged. */
+  .tl-grip { position: absolute; top: 0; width: 6px; height: 24px; margin-left: -3px; z-index: 2; border-radius: 3px; background: var(--c, var(--accent)); box-shadow: 0 0 0 1.5px var(--ink); cursor: ew-resize; touch-action: none; }
+  .tl-grip[hidden] { display: none; }
+  .tl-grip::before { content: ''; position: absolute; inset: -4px -9px; }
+  .tl-grip.out { top: 6px; height: 12px; width: 10px; margin-left: -5px; border-radius: 0 6px 6px 0; opacity: .9; }
+  .tl-grip.out::before { inset: -10px -8px; }
+  .tl-grip::after { content: attr(data-t); position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); padding: 1px 5px; border-radius: 4px; background: var(--ink); color: var(--paper); font: 600 var(--fs-xs)/1.4 var(--head); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; opacity: 0; }
+  .tl-grip.dragging::after, .tl-grip:focus-visible::after { opacity: 1; }
+  .tl-grip:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
   .tl-row { display: flex; gap: 10px; align-items: baseline; margin-top: 2px; min-width: 0; }
   .tl-mark, .tl-end { flex: none; font-variant-numeric: tabular-nums; }
   .tl-end[hidden] { display: none; }
   .tl-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
   .tl-now button { max-width: 100%; border: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; text-align: left; }
-  @media (pointer: coarse) { .tl-bar { height: 32px; } .tl-bar::before, .tl-done { top: 14px; } .tl-band { top: 11px; } .tl-pick { top: 6px; height: 20px; } .tl-pin { top: 3px; min-width: 18px; height: 26px; line-height: 24px; } .tl-pin:not(.said) { top: 7px; height: 18px; line-height: 16px; } }
+  @media (pointer: coarse) { .tl-bar { height: 32px; } .tl-bar::before, .tl-done { top: 14px; } .tl-band { top: 11px; } .tl-pick { top: 6px; height: 20px; } .tl-pin { top: 3px; min-width: 18px; height: 26px; line-height: 24px; } .tl-pin:not(.said) { top: 7px; height: 18px; line-height: 16px; } .tl-grip { width: 8px; height: 32px; margin-left: -4px; } .tl-grip::before { inset: -6px -14px; } .tl-grip.out { top: 8px; height: 16px; width: 14px; margin-left: -7px; } .tl-grip.out::before { inset: -10px -12px; } }
   /* timeline: end */
   .md img { cursor: zoom-in; }
   /* the one thing a folder holds, on the folder's page: a card at the side of the title, pressed to open it */

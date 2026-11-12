@@ -1406,6 +1406,30 @@ const checks = [
     await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"] .at`).click(), stretch.id);
     await until(p, () => document.querySelector('.player .tl-now')?.textContent.includes('All of this stretch'));
     check(t, true, 'its time in the notes plays from there, and the timeline names the note being passed');
+    // The ends of the mark chosen are dragged anywhere, without playing to them (12 November 2026).
+    const grip = async (which, toFrac) => {
+      const g = await p.locator(`.player .tl-grip.${which}`).boundingBox(), b = await bar.boundingBox();
+      await p.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(b.x + b.width * toFrac, g.y + g.height / 2, { steps: 8 });
+      await p.mouse.up();
+    };
+    const span = async () => { await p.waitForTimeout(150); for (let i = 0; i < 40; i++) { const n = onDisk().find((x) => x.id === stretch.id); if (n && n.headingText !== was) return n; await p.waitForTimeout(100); } return onDisk().find((x) => x.id === stretch.id); };
+    let was = stretch.headingText;
+    await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"] .at`).click(), stretch.id);
+    await p.evaluate((id) => { const pins = [...document.querySelectorAll('.player .tl-pin')]; pins.find((x) => /0:10/.test(x.getAttribute('aria-label')))?.click(); }, stretch.id);
+    await until(p, () => !document.querySelector('.player .tl-grip.end')?.hidden);
+    await grip('end', 0.9);
+    let moved = await span();
+    check(t, Math.abs(moved.media.t - 10) < 0.3 && Math.abs(moved.media.end - 18) < 0.4 && moved.headingText === '0:10–0:18', `dragging the end grip moves the stretch's end, not played to (${JSON.stringify(moved.media)} ${moved.headingText})`);
+    was = moved.headingText;
+    await grip('start', 0.6);
+    moved = await span();
+    check(t, Math.abs(moved.media.t - 12) < 0.4 && Math.abs(moved.media.end - 18) < 0.4, `and the start grip its start (${JSON.stringify(moved.media)})`);
+    was = moved.headingText;
+    await grip('end', 0.6);
+    moved = await span();
+    check(t, !(moved.media.end > moved.media.t) && moved.headingText === '0:12' && await p.evaluate(() => document.querySelector('.player .tl-grip.end').classList.contains('out')), `the end dragged onto the start makes it a moment again, with a tab to pull it out (${JSON.stringify(moved.media)})`);
     if (!existsSync(join(ws, 'media', 'clip.webm'))) return void t.done.push('skip  a video\'s timeline (no ffmpeg to make one)');
     await open(p, 'media/clip.webm');
     await until(p, () => document.querySelector('.viewer .tl')?.dur > 0, null, 10000);
