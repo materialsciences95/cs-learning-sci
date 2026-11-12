@@ -5,6 +5,7 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
+import { audioArt, markdownPage, htmlPage, codePage, drawPage } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -2449,6 +2450,9 @@ async function keepCopy(path, quiet) {
       if (gallery !== true) { await idb.del('docs', key); throw gallery; }
     }
     kept.add(path);
+    // A track's album picture comes with it (artOf: the folder's cover or the picture beside it), so that its thumbnail
+    // and the player's artwork are there with the server off. Kept as any file is; the track is kept whether or not it is.
+    if (isAudio(path)) { const art = artOf(folderOf(path)); if (art && !kept.has(art) && !gateOf(art)) keepCopy(art, true); }
     askDurable();
     stored = true;
     if (roomSaid) { roomSaid = ''; renderNet(); }   // room was found after all
@@ -6367,7 +6371,11 @@ async function playTrack(path, start = true) {
     save();
     for (const sum of treeEl.querySelectorAll('summary[data-folder]')) paintQuick(sum);
   }
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: path.split('/').pop(), album: path.split('/').slice(0, -1).join(' / ') });
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: path.split('/').pop(), album: path.split('/').slice(0, -1).join(' / ') });
+    // The artwork on the lock screen and in the system's controls: the track's thumbnail, once it is had.
+    fileThumb(path).then((u) => { if (u && music.path === path && navigator.mediaSession.metadata) navigator.mediaSession.metadata.artwork = [{ src: new URL(u, location.href).href, sizes: '480x480', type: 'image/jpeg' }]; });
+  }
   renderPlayers();
   if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
 }
@@ -6614,6 +6622,8 @@ function renderPlayers() {
   const name = music.path ? music.path.split('/').pop() : 'Nothing playing', dir = music.path ? music.path.split('/').slice(0, -1).join(' / ') || 'top level' : '';
   for (const box of document.querySelectorAll('.player')) {
     box.replaceChildren(el('div', 'now', name), el('div', 'where', dir), transport(true));
+    const playing = music.path;   // its artwork (fileThumb), over its name, once it is had
+    if (playing) fileThumb(playing).then((u) => { if (u && box.isConnected && music.path === playing && !box.querySelector('img.nowArt')) { const a = thumbImg(playing, u); a.classList.add('nowArt'); box.prepend(a); } });
     if (music.path) box.append(marksRail(music.path));
     // The queue, under the controls: what plays next, in order.
     box.append(el('h5', '', 'Queue' + (queue.length ? ' · ' + queue.length : '')));
@@ -8384,14 +8394,15 @@ function oneCard(article, folder) {
     else if (isImage(p)) await show(p);
     else if (isVideo(p)) { if (playable(p)) put(videoThumb(p)); }
     else if (isPdf(p)) { const c = await pdfThumb(p); if (c) put(c); }
+    else if (thumbable(p)) { const u = await fileThumb(p); if (u) put(thumbImg(p, u)); }
   })().catch(() => {});
   const h1 = article.querySelector('h1');
   if (h1) h1.before(card); else article.prepend(card);
   return true;
 }
 // The picture that stands for a folder. As an address (folderCoverUrl; for its line in the file list): its cover
-// (its own, else the nearest one inside it), else the first picture in it, else the cover of the first book or PDF
-// in it; '' if it has none. As something to put on a card (folderThumb): the same, with a video's first frame
+// (its own, else the nearest one inside it), else the first picture in it, else the artwork inside one of its first
+// sound files (embeddedArt), else the cover of the first book or PDF in it; '' if it has none. As something to put on a card (folderThumb): the same, with a video's first frame
 // coming before a book's cover. What is found is kept until the list of files changes.
 let folderCovers = new Map();
 function folderCoverUrl(root, books = true) {
@@ -8400,8 +8411,10 @@ function folderCoverUrl(root, books = true) {
     const url = async (p) => (!p ? '' : smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p)));
     const cover = [...covers.keys()].filter((f) => f === root || f.startsWith(root + '/')).sort((a, b) => a.length - b.length)[0];
     const inside = docs.filter((d) => d.path.startsWith(root + '/') && !gateOf(d.path));
-    const pic = (await url(covers.get(cover))) || (await url(inside.find((d) => isImage(d.path) && !isBookPage(d.path))?.path));
-    if (pic || !books) return pic;
+    let pic = (await url(covers.get(cover))) || (await url(inside.find((d) => isImage(d.path) && !isBookPage(d.path))?.path));
+    // An album with no picture beside its tracks: the artwork inside the first of them that has one (of the first few).
+    for (const t of pic ? [] : inside.filter((d) => isAudio(d.path)).slice(0, 3)) if ((pic = await embeddedArt(t.path))) break;
+    if (pic || !books) return pic || '';
     const book = inside.find((d) => isBookPage(d.path) || isPdf(d.path));
     return book ? coverUrl(coverKeyOf(book.path)) : '';
   })().catch(() => ''));
@@ -8413,6 +8426,159 @@ async function folderThumb(root) {
   if (pic) return pic;
   const video = docs.find((d) => d.path.startsWith(root + '/') && isVideo(d.path) && playable(d.path) && !gateOf(d.path));
   return video ? videoThumb(video.path) : img(await folderCoverUrl(root));
+}
+// ---- thumbnails of files that are not pictures (js/thumbs.js; 12 November 2026, asked) ----
+// A sound file's is its album's picture or the artwork inside it; a markdown document's, an HTML page's and a source
+// file's is its first part drawn small as a page. Each is made from the copy on this device when there is one, so it is
+// there with the server off for whatever is kept; else from the server, reading only what it needs (a sound file's tag,
+// not its sound; a page's first 64 KB). Made once per visit, as a small JPEG; at most THUMBS_HELD are held, the oldest
+// let go first. '' when the file has none, or it cannot be had now (then asked again the next time it is wanted).
+const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isSource(path));
+const THUMBS_HELD = 240;
+const fileThumbs = new Map();   // path → Promise<{ url, own } or { folder }>: own, a picture made here (let go with it); folder, the album's picture (folderArt)
+function fileThumb(path) {
+  if (!thumbable(path)) return Promise.resolve('');
+  let got = fileThumbs.get(path);
+  if (got) { fileThumbs.delete(path); fileThumbs.set(path, got); }   // the latest asked for are the last let go
+  else {
+    got = (isAudio(path) ? audioThumb(path) : pageThumb(path)).catch(() => null).then((t) => { if (!t) fileThumbs.delete(path); return t || { url: '' }; });
+    fileThumbs.set(path, got);
+    while (fileThumbs.size > THUMBS_HELD) {
+      const [old, was] = fileThumbs.entries().next().value;
+      fileThumbs.delete(old);
+      was.then((t) => { if (t.own) URL.revokeObjectURL(t.url); });
+    }
+  }
+  return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url));   // an album's picture is asked of folderArt each time: it is held there
+}
+// What is known to have no thumbnail ({ url: '' } held), told apart from what could not be read now (null: asked again).
+const NONE = { url: '' };
+// A picture's bytes, drawn at most 480 pixels wide as a JPEG of its own.
+async function ownPicture(blob) {
+  const pic = await createImageBitmap(blob);
+  const w = Math.min(480, pic.width), c = el('canvas');
+  c.width = w;
+  c.height = Math.max(1, Math.round((pic.height * w) / pic.width));
+  c.getContext('2d').drawImage(pic, 0, 0, c.width, c.height);
+  pic.close?.();
+  const small = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+  c.width = c.height = 0;
+  return small ? URL.createObjectURL(small) : '';
+}
+// Bytes `start` to `end` of a file: from the copy on this device (a slice of it: the whole is never read for this), else
+// from the server by ranges (each answer is at most 4 MB: MAX_RANGE in hub.cpp; a server that sends the whole file
+// instead is read no further than asked). Null when neither can be had now. `size` is set once it is known.
+function byteReader(path) {
+  const r = { size: null };
+  let copy;
+  r.read = async (start, end) => {
+    if (copy === undefined) copy = onDevice(path) ? (await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)).catch(() => null))?.blob || null : null;
+    if (copy) { r.size = copy.size; return new Uint8Array(await copy.slice(start, end).arrayBuffer()); }
+    if (!net.online) throw unreachable({});
+    const parts = [];
+    let at = start;
+    while (at < end && (r.size == null || at < r.size)) {
+      const res = await call(rawUrl(path), { quiet: true, headers: { Range: `bytes=${at}-${end - 1}` } });
+      if (res.status === 416) break;   // past the end
+      if (!res.ok) throw new Error('the server answered ' + res.status);
+      const whole = res.status !== 206, total = /\/(\d+)$/.exec(res.headers.get('Content-Range') || '')?.[1];
+      if (total) r.size = Number(total); else if (whole) r.size = Number(res.headers.get('Content-Length')) || null;
+      const reader = res.body.getReader();
+      let skip = whole ? at : 0, got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        let v = value;
+        if (skip) { const n = Math.min(skip, v.length); v = v.subarray(n); skip -= n; }
+        if (v.length) { parts.push(v.subarray(0, end - at - got)); got += Math.min(v.length, end - at - got); }
+        if (at + got >= end) { reader.cancel().catch(() => {}); break; }
+      }
+      if (!got) break;   // the end of the file
+      at += got;
+      if (whole) break;
+    }
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  };
+  return r;
+}
+// An album's picture, for its tracks: the folder's cover, else a picture right beside them, else the cover of the folder
+// above (an album in folders "CD1", "CD2"). Shared by every track there; '' if none, or none can be had now.
+const artOf = (folder) => covers.get(folder) || docs.find((d) => folderOf(d.path) === folder && isImage(d.path) && !isBookPage(d.path) && !gateOf(d.path))?.path || (folder && covers.get(folderOf(folder))) || '';
+const folderArts = new Map();   // the picture's path → Promise<its small picture>; the last 48 asked for
+function folderArt(folder) {
+  const p = artOf(folder);
+  if (!p) return Promise.resolve('');
+  let got = folderArts.get(p);
+  if (got) { folderArts.delete(p); folderArts.set(p, got); return got.then((t) => t.u || ''); }
+  got = (async () => { const src = net.online ? await mediaSrc(p) : await keptUrl(p), u = await smallPicture(src); return { src, u }; })()
+    .catch(() => ({})).then((t) => { if (!t.u) folderArts.delete(p); return t; });
+  folderArts.set(p, got);
+  while (folderArts.size > 48) {
+    const [old, was] = folderArts.entries().next().value;
+    folderArts.delete(old);
+    was.then((t) => { if (t.u && t.u !== t.src) URL.revokeObjectURL(t.u); });   // one made here; the file's own address stays
+  }
+  return got.then((t) => t.u || '');
+}
+// A folder that is an album: beside its pictures, nothing but sound. There the folder's picture stands for every track
+// and the tracks are not read for their own; elsewhere (a folder of singles, a mix) a track's own artwork comes first.
+const isAlbum = (folder) => { const here = docs.filter((d) => folderOf(d.path) === folder && !isImage(d.path) && !isFront(d.path)); return here.length > 0 && here.every((d) => isAudio(d.path)); };
+async function audioThumb(path) {
+  const folder = folderOf(path);
+  if (isAlbum(folder) && (await folderArt(folder))) return { folder };
+  const url = await embeddedArt(path);
+  if (url) return { url, own: true };
+  if (await folderArt(folder)) return { folder };
+  return url === '' && net.online ? NONE : null;
+}
+// The artwork inside a sound file, as a small picture: '' if it has none; null if the file cannot be read now.
+async function embeddedArt(path) {
+  const r = byteReader(path);
+  let art;
+  try { art = await audioArt(r.read, r.size); } catch { return null; }
+  return art ? ownPicture(new Blob([art.bytes], { type: art.type })) : '';
+}
+// A document's first part drawn small (drawPage): a markdown document, an HTML page (parsed, nothing in it loaded or
+// run) or a source file, with the first picture it shows where it shows it, from this device's copy of it if the page
+// is read from there. At most the first 64 KB of the text is read.
+const PAGE_READ = 65536;
+async function pageThumb(path) {
+  let text = null;
+  if (onDevice(path)) {
+    const copy = await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)).catch(() => null);
+    text = copy?.text != null ? copy.text.slice(0, PAGE_READ) : copy?.blob ? await copy.blob.slice(0, PAGE_READ).text() : null;
+  }
+  if (text == null) {
+    if (!net.online) return null;
+    const r = byteReader(path);
+    text = new TextDecoder().decode(await r.read(0, PAGE_READ)).replace(/�$/, '');   // a character cut at the end
+  }
+  const blocks = isHtml(path) ? htmlPage(parsePage(path, text)) : /\.(md|markdown)$/i.test(path) ? markdownPage(text) : codePage(text);
+  if (!blocks.length) return NONE;
+  let pic = null;
+  const src = blocks.find((b) => b.k === 'img')?.src;
+  if (relOnly(src)) {
+    try {
+      const p = resolve(path, src.split('#')[0]), u = !isImage(p) ? '' : net.online && !hub.url ? await mediaSrc(p) : await keptUrl(p);
+      if (u) { pic = new Image(); pic.src = u; await pic.decode(); }
+    } catch { pic = null; }
+  }
+  const ext = /(?:\.([a-z0-9]+)|\/([A-Za-z]+))$/i.exec(path);
+  const c = drawPage(el('canvas'), blocks, pic, (ext?.[1] || ext?.[2] || '').toUpperCase());
+  const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.8));
+  c.width = c.height = 0;
+  return blob ? { url: URL.createObjectURL(blob), own: true } : null;
+}
+// A thumbnail as a picture to put in place of a sign: a page drawn small shows its top on a square card.
+function thumbImg(path, url) {
+  const img = el('img', isAudio(path) ? 'art' : 'page');
+  img.alt = '';
+  img.onerror = () => img.remove();
+  img.src = url;
+  return img;
 }
 // In the file list, the sign before a folder's or a book's name gives way to its picture, where it has one (a book
 // its cover, an album its artwork): fetched when the line comes into sight, one at a time (see coverSeen).
@@ -8688,6 +8854,9 @@ function inboxBody(article, pane, folder) {
           if (pic && t.isConnected) sign.replaceWith(pic);
         };
         coverSeen.observe(t);
+      } else if (thumbable(p)) {   // a sound file's artwork, a document's page drawn small
+        t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
+        coverSeen.observe(t);
       }
     }
     t.append(el('b', '', d.book ? d.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop()));
@@ -8729,7 +8898,7 @@ function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + fold
   const nameOf = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
   const signOf = (d) => KIND_ICONS[d.book || isPdf(d.path) ? 'docs' : isImage(d.path) ? 'pics' : isVideo(d.path) ? 'video' : isAudio(d.path) ? 'audio' : d.links ? 'pics' : isSource(d.path) ? 'code' : 'notes'];
   const spread = new Set(files.map((d) => folderOf(fileOf(d)))).size > 1;
-  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path), pics = files.some(pictured);
+  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path) || thumbable(d.path), pics = files.some(pictured);
   const table = el('table', 'files'), head = el('thead'), body = el('tbody'), hr = el('tr');
   const cols = [['', '', 'sign'], ...(pics ? [['', '', 'pic']] : []), ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['changed', 'Changed', 'when'], ['', '', 'dl']];
   cols.forEach(([by, label, cls]) => {
@@ -8790,10 +8959,12 @@ function bookKeep(d) {
   return b;
 }
 // A line's small picture: a picture itself (lazily), a video's first frame (videoThumb), a PDF's first page or a book's
-// cover (coverUrl: drawn once, small, for this visit, when the line comes into sight). Empty for anything else.
+// cover (coverUrl: drawn once, small, for this visit, when the line comes into sight), a sound file's artwork or a
+// document's page drawn small (fileThumb, likewise). Empty for anything else.
 function thumbCell(d) {
   const td = el('td', 'pic'), p = d.path;
   if (!d.book && isVideo(p) && playable(p)) { td.append(videoThumb(p)); return td; }
+  if (!d.book && thumbable(p)) { td.fill = async () => { const u = await fileThumb(p); if (u && td.isConnected) td.append(thumbImg(p, u)); }; coverSeen.observe(td); return td; }
   if (!d.book && !isPdf(p) && !isImage(p)) return td;
   const img = el('img');
   img.alt = '';
@@ -11145,8 +11316,8 @@ pickName.addEventListener('keydown', (e) => { if (e.key === 'Enter') savePick();
 // until pressed, like them. Pressing a group lists what is in it, there.
 // A small picture for what a target names, before its name on a line under a tag (the file list, the search, the front
 // page's #fav and Tags, a tag's page; 25 October 2026, asked): a picture itself, a video's first frame, a PDF's first
-// page or a book's cover, a folder's picture from inside; anything else (a document, a note, a collection, a tag) the
-// sign of its kind. Fetched when the line comes into sight, one at a time (coverSeen), as the file list's covers are;
+// page or a book's cover, a folder's picture from inside, a sound file's artwork, a document's page drawn small
+// (fileThumb); anything else (a note, a collection, a tag) the sign of its kind. Fetched when the line comes into sight, one at a time (coverSeen), as the file list's covers are;
 // nothing of a locked folder.
 function targetThumb(target) {
   const box = el('span', 'tthumb'), kind = targetKind(target), path = targetPath(target);
@@ -11166,8 +11337,10 @@ function targetThumb(target) {
   if (isImage(path)) { sign('pics'); later(() => pictureSrc(path)); }
   else if (isVideo(path) && playable(path)) box.replaceChildren(videoThumb(path));
   else if (isPdf(path)) { sign('docs'); later(() => coverUrl(path)); }
-  else if (isAudio(path)) sign('audio');
-  else sign(/\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
+  else {
+    sign(isAudio(path) ? 'audio' : /\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
+    if (thumbable(path)) later(async () => { const u = await fileThumb(path); return u ? thumbImg(path, u) : null; });
+  }
   return box;
 }
 // The buttons on a line of what is under a tag, in the file list, the search and the front page's #fav: for a file,
