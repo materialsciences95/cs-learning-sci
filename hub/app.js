@@ -5,7 +5,7 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
-import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne } from './js/thumbs.js';
+import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -4226,6 +4226,7 @@ function applyLocks() {
   realIdx = null;
   units = new Map();
   folderCovers = new Map();
+  collCovers = new Map();
   const inside = (f) => tally.get(f) || tally.set(f, { files: [], books: new Set(), kids: new Set() }).get(f);
   for (const d of docs) {
     const at = d.path.search(/\.epub\//i), item = at >= 0 ? d.path.slice(0, at + 5) : d.path, f = folderOf(item);
@@ -9292,6 +9293,43 @@ async function pickedUrl(p) {
   if (isVideo(p)) return '';
   return fileThumb(p);
 }
+// ---- a collection's picture (13 November 2026, asked: "need thumbnails for those, just thumbnails of whatever docs are
+// in them, shuffled") ----
+// What is in a collection (its items, folders and tags opened out to their documents, and the collections in it), in
+// random order (randomOrder, js/thumbs.js): the first that has a picture stands for it (pickedUrl: a picture, a PDF's first page, a
+// book's cover, a page drawn small, a song's artwork). Chosen once a visit, again when the list of files or the
+// collections change. Out of reach, only from what is kept on this device. A collection with nothing that has a
+// picture keeps its sign. At most COLL_TRIES are tried, so a large collection costs no more than a small one.
+const COLL_TRIES = 8;
+let collCovers = new Map();   // id -> Promise of an address, or ''
+function collDocs(id, seen = new Set()) {
+  if (seen.has(id)) return [];
+  seen.add(id);
+  const out = [...expandTarget('collection:' + id)];
+  for (const k of collectionTree(collections).kids.get(id) || []) out.push(...collDocs(k.id, seen));
+  return out;
+}
+function collCoverUrl(id) {
+  if (gateOf(collPath(id))) return Promise.resolve('');
+  if (!collCovers.has(id)) collCovers.set(id, (async () => {
+    const seen = new Set(), list = [];
+    for (const p of collDocs(id)) {
+      const k = isBookPage(p) ? coverKeyOf(p) : p;
+      if (!k || seen.has(k) || gateOf(p) || thumbOff(k) || isVideo(k)) continue;
+      seen.add(k);
+      if (!net.online && !onDevice(p)) continue;
+      if (isImage(k) || isPdf(k) || isBookPage(p) || thumbable(k)) list.push(k);
+    }
+    for (const k of randomOrder(list).slice(0, COLL_TRIES)) {
+      const u = await pickedUrl(k).catch(() => '');
+      if (!u) continue;
+      if (thumbable(k) && !isAudio(k)) pageCovers.add(u);   // a page drawn small: shown from its top
+      return u;
+    }
+    return '';
+  })().catch(() => ''));
+  return collCovers.get(id);
+}
 function chooseFolderPicture(root) {
   showGate(`The picture for “${lineName(root)}”`, (c) => {
     const now = folderPick(root), choices = pickable(root);
@@ -9328,6 +9366,7 @@ function chooseFolderPicture(root) {
 // Inbox, tags and collections (a document's own page has none).
 function thumbsRedraw() {
   folderCovers = new Map();   // a folder's picture is chosen from what in it is not hidden
+  collCovers = new Map();
   renderTree();
   renderPlayers();
   paintCoverBtn();
@@ -11586,6 +11625,7 @@ function collectionsChanged() {
 }
 // Draw again whatever shows the collections: the list, the library on the front page, and any collection's page that is open.
 function refreshCollections() {
+  collCovers = new Map();   // what is in them changed: their pictures chosen again
   renderTree();
   for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (docOf(p)?.front || isCollPath(p)) showDoc(i, null, true); }
 }
@@ -11688,6 +11728,17 @@ function collectionCards(pane, list) {
     card.setAttribute('role', 'button');
     card.title = `${c.name} · ${n} item${n === 1 ? '' : 's'}`;
     card.append(sign, label);
+    // Its picture, once the card is in sight: one of its documents', shuffled (collCoverUrl); its sign until then, or if none.
+    card.fill = async () => {
+      const u = await collCoverUrl(c.id);
+      if (!u || !card.isConnected || !sign.isConnected) return;
+      const img = el('img', pageCovers.has(u) ? 'page' : '');
+      img.alt = '';
+      img.onerror = () => img.replaceWith(sign);
+      img.src = u;
+      sign.replaceWith(img);
+    };
+    coverSeen.observe(card);
     const go = (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey });
     card.onclick = go;
     card.onkeydown = (e) => { if (e.key === 'Enter' && e.target === card) go(e); };
@@ -11802,8 +11853,9 @@ function drawCollections(section, draw, root, counts) {
     return row;
   };
   const drawColl = (c, into) => {
-    const d = el('details'), s = el('summary', '', c.name), k = el('div', 'kids'), n = c.items.length + (t.kids.get(c.id) || []).length;
-    s.prepend(kindIcon('coll'));
+    const d = el('details'), s = el('summary', '', c.name), k = el('div', 'kids'), n = c.items.length + (t.kids.get(c.id) || []).length, csign = kindIcon('coll');
+    s.prepend(csign);
+    coverInto(csign, () => collCoverUrl(c.id));   // its picture, where something in it has one (collCoverUrl)
     s.dataset.name = c.name;
     s.dataset.coll = c.id;
     s.append(el('small', '', ' · ' + n));
@@ -12295,7 +12347,7 @@ function targetThumb(target) {
   const sign = (k) => { box.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[k]}</svg>`; };
   const later = (find) => { box.fill = async () => { const got = await find(); if (!got || !box.isConnected) return; if (typeof got === 'string') { const i = el('img'); i.alt = ''; i.onerror = () => i.remove(); i.src = got; box.replaceChildren(i); } else box.replaceChildren(got); }; coverSeen.observe(box); };
   if (kind === 'tag') { box.textContent = '#'; box.classList.add('hash'); return box; }
-  if (kind === 'collection') { sign('coll'); return box; }
+  if (kind === 'collection') { sign('coll'); later(() => collCoverUrl(collIdOf(target))); return box; }
   if (kind === 'note') { sign('notes'); return box; }
   const book = !docOf(path) && bookSet.has(path);
   if (kind === 'folder' || book) {
@@ -12755,7 +12807,9 @@ function accBook(pane, b) {
 }
 function accColl(pane, c, seen) {
   const kids = collectionTree(collections).kids.get(c.id) || [], n = c.items.length + kids.length;
-  const [d, sum] = accLine('c:' + c.id, svgSign(KIND_ICONS.coll), c.name, n ? String(n) : '', (e) => openDoc(collPath(c.id), { pane, side: aside(e) }), (body) => collInside(pane, body, c.id, new Set([...seen, c.id]), false));
+  const csign = svgSign(KIND_ICONS.coll);
+  coverInto(csign, () => collCoverUrl(c.id));
+  const [d, sum] = accLine('c:' + c.id, csign, c.name, n ? String(n) : '', (e) => openDoc(collPath(c.id), { pane, side: aside(e) }), (body) => collInside(pane, body, c.id, new Set([...seen, c.id]), false));
   sum.dataset.coll = c.id;
   return d;
 }

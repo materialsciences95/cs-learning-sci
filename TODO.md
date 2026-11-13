@@ -1,6 +1,6 @@
 # Hub — to do
 
-## A phone: lines pared down, sheets at the foot, selecting (12 November 2026; `REVIEW.md` 125)
+u## A phone: lines pared down, sheets at the foot, selecting (12 November 2026; `REVIEW.md` 125)
 
 Asked, from a list of ideas for fewer controls on a phone: a long press for everything on a line; sheets from the foot of the screen instead of the side drawer for the flows; a select mode instead of a "+" on every line.
 
@@ -13,6 +13,14 @@ Asked, from a list of ideas for fewer controls on a phone: a long press for ever
 - [ ] The item menu itself is still a menu where the finger is, not a sheet; "⋯" on a line (`itemDots`) is as it was
 - [ ] A folder's line on a collection's page keeps its "›" (open its page); a file table's download button (a folder's page) is as it was
 - [ ] Not built from the same list: search as the phone's first screen; search-only made plainer still; one row for the header
+## A collection's picture: one of its documents', shuffled (13 November 2026)
+
+Asked: "Realized what I was looking at was collections folders - need thumbnails for those, just thumbnails of whatever docs are in them, shuffled ig". Before this every collection showed the sign of a collection (a folder with a star) wherever it was drawn, whatever it held.
+
+- [x] `collCoverUrl(id)` in `hub/app.js`: what is in the collection (`collDocs`: its items opened out to their documents by `expandTarget`, folders, books and tags included, and the collections inside it), each book once by its cover, in random order (`randomOrder` in `js/thumbs.js`, 2 more checks in `test/thumbs.mjs`); the first of at most 8 that has a picture stands for it (`pickedUrl`: a picture, a PDF's first page, a book's cover, a page drawn small, a song's artwork; videos left out). Chosen once a visit, again when the list of files, the collections or a hidden thumbnail change (`collCovers` emptied with `folderCovers`, and in `refreshCollections`). Out of reach, only from what is kept on this device; nothing from a locked folder or a hidden thumbnail. A collection with nothing that has a picture keeps its sign.
+- [x] Shown on a collection's card (the front page's library, `collectionCards`), its line in the file list (`drawCollections`), its line on a collection's page (`accColl`), and its line under a tag (`targetThumb`), each looked for once in sight (`coverSeen`). A page drawn small is shown from its top (`pageCovers`).
+- [x] Checked in Chromium against a stand-in for the server (`hubd` cannot be built in that container): five collections (a folder of notes, a picture and a source file, with a collection inside; a folder of pictures; one empty; one with one note): over six visits the mixed one showed a page, a purple and a red picture, the pictures one all four of its pictures, the empty one its sign; the file list's and the collection page's lines had pictures. With the server's process stopped, the collections whose documents were kept had pictures from those copies and one with nothing kept had its sign; no script errors.
+- [ ] Not checked: a real iPhone; no browser check of its own in `test/browser.mjs` yet. No way to choose a collection's picture (a folder's can be: "Choose its picture…"); not asked.
 
 ## Voice memos (planned 12 November 2026; the engine's half built, 0.10.0 to 0.10.2; nothing here yet)
 
