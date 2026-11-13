@@ -11,7 +11,7 @@
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -166,7 +166,8 @@ async function launch() {
   if (process.env.HUB_TEST_BROWSER) tries.push({ executablePath: process.env.HUB_TEST_BROWSER });
   tries.push({ channel: 'chrome' }, { channel: 'msedge' }, {});
   for (const t of tries) {
-    try { return await chromium.launch({ headless: true, ...t }); } catch { /* the next */ }
+    // A microphone of the browser's own (a tone), allowed without asking: for the voice memo's check.
+    try { return await chromium.launch({ headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'], ...t }); } catch { /* the next */ }
   }
   throw new Error('no browser found: install Chrome, or name one with HUB_TEST_BROWSER=<path>');
 }
@@ -2200,6 +2201,38 @@ const checks = [
     await api('/api/config', 'PUT', { tags: [] });
   }],
 
+  ['voice memo', async (t) => {
+    // Recorded with the browser's microphone (a fake one here), listened to, named and saved (12 November 2026, asked):
+    // said to be saved only once kept on this device and read back, and then on the hub in "Voice memos", as sound.
+    const p = await page(t, { ...COMPUTER, permissions: ['microphone'] });
+    await open(p, 'styled.html');
+    await p.click('#newBtn');   // the microphone button is one of the "+" menu's ways in (since the joint pull request of 12 November 2026)
+    await p.click('#itemMenu button:has-text("Record a voice memo")');
+    await until(p, () => /Ready: up to/.test(document.querySelector('#gate .memo p.sub')?.textContent || ''));
+    check(t, true, 'the dialog says how long a memo may be, from the room the browser reports');
+    await p.click('#gate .memo .memoBtns button:has-text("Record")');
+    await until(p, () => /Recording/.test(document.querySelector('#gate .memo p.sub').textContent));
+    await p.waitForTimeout(2200);
+    await p.click('#gate .memo .memoBtns button:has-text("Stop")');
+    await until(p, () => document.querySelector('#gate .memo audio')?.src);
+    const secs = await p.evaluate(async () => { const a = document.querySelector('#gate .memo audio'); if (!(a.duration > 0) || a.duration === Infinity) await new Promise((ok) => { a.onloadedmetadata = ok; setTimeout(ok, 3000); }); return a.duration; });
+    check(t, secs > 1 && secs < 10 || secs === Infinity, `recorded, and plays here before it is saved (${secs} s)`);
+    await p.fill('#gate .memo input', 'check memo');
+    await p.click('#gate .memo button:has-text("Save")');
+    await until(p, () => /^Saved/.test(document.querySelector('#gate .memo p.sub')?.textContent || ''), null, 15000);
+    const dir = join(ws, 'Voice memos');
+    let made = [];
+    for (let i = 0; i < 40 && !made.length; i++) { made = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith('check memo.')) : []; if (!made.length) await p.waitForTimeout(250); }
+    check(t, made.length === 1 && /\.(m4a|ogg|weba)$/.test(made[0]) && statSync(join(dir, made[0])).size > 1000, `on the hub, in "Voice memos", as sound (${made.join()})`);
+    await p.click('#gate .memo button:has-text("Open it")');
+    // The player is the reader's own (showPlayer: a "player" box with its clock; the sound in an Audio of its own, not in
+    // the page), so it is looked for by that, with the memo's name in it. Before 12 November 2026's joint pull request
+    // this waited for an <audio> on the page, which is the dialog's alone and goes with it: it failed on CI every time.
+    await until(p, () => document.querySelector('#panes .player .pl-time') && /check memo/.test(document.getElementById('panes').innerText));
+    check(t, true, 'and opened, to be listened to and marked');
+    rmSync(dir, { recursive: true, force: true });
+  }],
+
   ['list width and one #', async (t) => {
     // The list's edge dragged on a computer: wider, to 360 px at most, never narrower than its own 250, kept; on a phone
     // no edge. The note box has one button for tags, "#", whose box offers #fav first.
@@ -3100,7 +3133,7 @@ const checks = [
     const tools = await p.evaluate(() => [...document.querySelectorAll('#treeTools button')].filter((b) => b.offsetWidth).map((b) => b.id));
     await p.click('#newBtn');
     const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
-    check(t, tools.join() === 'newBtn' && menu.join('|') === 'Add files…|Scan pages…|Upload a folder…|Make a tag…', `one “+” over the list, its menu the four ways to add (${tools}: ${menu.join(', ')})`);
+    check(t, tools.join() === 'newBtn' && menu.join('|') === 'Add files…|Scan pages…|Record a voice memo…|Upload a folder…|Make a tag…', `one “+” over the list, its menu the five ways to add (${tools}: ${menu.join(', ')})`);
     await p.keyboard.press('Escape');
     // Files added: the dialog, with tags; nothing is added until it says so.
     await p.setInputFiles('#fileInput', [{ name: 'graph notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Graphs\n\nText.\n') }, { name: 'left out.md', mimeType: 'text/markdown', buffer: Buffer.from('# No\n') }]);
@@ -3126,7 +3159,7 @@ const checks = [
     check(t, (await waitTag('graphs', (g) => g.items.length === 2)).items.some((it) => it.target === 'inbox/second.md'), 'from a tag, “files from this device…” adds them with the tag written in');
   }],
   ['a phone: lines, sheets, selecting', async (t) => {
-    // 12 November 2026 (REVIEW.md 124): on a phone a line is its name and its keep mark; a long press selects it and a
+    // 12 November 2026 (REVIEW.md 125): on a phone a line is its name and its keep mark; a long press selects it and a
     // tap selects more; the bar of what is selected, the box that adds by name and the dialogs are sheets at the foot
     // of the screen, closed by a swipe down.
     await api('/api/config', 'PUT', { tags: [{ tag: 'alpha', ts: 1, items: [{ label: 'Attack', target: 'attack.md' }] }] });

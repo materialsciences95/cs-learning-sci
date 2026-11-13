@@ -197,7 +197,7 @@ function hears(d) {
 }
 const isImage = (path) => /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
 const isVideo = (path) => /\.(mp4|m4v|mov|webm|ogv)$/i.test(path);
-const isAudio = (path) => /\.(mp3|m4a|wav|ogg)$/i.test(path);
+const isAudio = (path) => /\.(mp3|m4a|wav|ogg|weba)$/i.test(path);
 const isMedia = (path) => isImage(path) || isVideo(path) || isAudio(path);
 const isPdf = (path) => /\.pdf$/i.test(path);
 const isBinary = (path) => isMedia(path) || isPdf(path);   // kept on the device as the file itself, not as text
@@ -3318,15 +3318,15 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
-async function addFiles(fileList, tags = []) {
+async function addFiles(fileList, tags = [], dir = 'inbox') {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos")
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
   for (const file of fileList) {
     const name = file.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim();
     if (!name) continue;
     if (file.size > limit) { left.push(`“${name}” is over ${mb(limit)}: put it in a folder and use "Upload a folder", which sends large files straight from the disk`); continue; }
-    let path = 'inbox/' + name;
-    for (let n = 2; docs.some((d) => d.path === path); n++) path = 'inbox/' + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
+    let path = dir + '/' + name;
+    for (let n = 2; docs.some((d) => d.path === path); n++) path = dir + '/' + name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
     // Kept only once it reads back from this device's storage whole (idb.readable): a file the browser refused, or lost
     // part of, is said so, and for want of room with what the browser reports (noteRefusal), never as added.
     const room = await roomLeft();
@@ -3341,7 +3341,7 @@ async function addFiles(fileList, tags = []) {
     pendingFiles.push({ path });
     added.push(path);
     outbox.push({ kind: 'file', path });
-    allDocs.push({ path, group: 'inbox', title: name, side: false, front: false });
+    allDocs.push({ path, group: dir, title: name, side: false, front: false });
     applyLocks();
   }
   if (left.length) { net.said = 'Not added: ' + left.join('; ') + '.'; setTimeout(() => { net.said = ''; renderNet(); }, 10000); }
@@ -3745,6 +3745,162 @@ function openScan(first = [], edit = null, tags = []) {
   paintOcr();
 }
 $('scanBtn').onclick = () => openScan();
+// ---- voice memos (12 November 2026, asked) ---------------------------------------------------------------------------
+// Recorded here with the browser's own recorder (MediaRecorder) in the format it makes (js/memo.js: MP4/AAC on an iPhone,
+// a Mac's Safari and Chrome or Edge since 126; Ogg/Opus in Firefox; WebM/Opus, saved as .weba, in an older Chrome), then
+// added as any file is (addFiles, to the folder "Voice memos"): kept on this device and read back whole before it is
+// said to be saved, sent when the hub is in reach, and then annotated as any sound file is (marks on its moments).
+// Limits (memoLimit): an hour at most; no more than half of what the browser reports this site may still store (a memo
+// waits here until sent, beside everything else kept); no more than the hub takes in one file. The recorder is stopped
+// by itself at the limit, and what was recorded is kept. Safety: the microphone is asked for only when Record is pressed,
+// let go (every track stopped, so the system's microphone light goes out) as soon as recording stops or the dialog goes,
+// and nothing recorded leaves this device except to the hub, as any added file. The browser allows it only on a secure
+// address (https at learner-servr.local, or localhost on the hub's own computer): elsewhere it is said, not tried.
+let memoMod = null;
+const memoLib = () => (memoMod ||= import('/js/memo.js').catch((e) => { memoMod = null; throw e; }));
+const MEMO_DIR = 'Voice memos';
+async function openMemo() {
+  let lib;
+  try { lib = await memoLib(); } catch { return showGate('Voice memo', (c) => c.append(el('p', '', 'The recorder could not be loaded: the hub is out of reach and this page was kept before it had one. Open the hub once with it in reach.')), true); }
+  const { pickFormat, extFor, memoLimit, stopAtBytes, memoName, clock, micRefusal, BITRATE } = lib;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let stream = null, rec = null, chunks = [], bytes = 0, started = 0, ranFor = 0, tick = 0, audio = null, meter = null, made = null, url = '', format = null, limit = null, why = '', saving = false;
+  const card = el('div', 'memo');
+  const status = el('p', 'sub'), time = el('div', 'memoTime', '0:00'), level = el('div', 'memoLevel'), bar = el('i');
+  level.append(bar);
+  const btns = el('div', 'memoBtns'), after = el('div', 'memoAfter');
+  after.hidden = true;
+  const recB = el('button', 'main', 'Record'), pauseB = el('button', '', 'Pause'), stopB = el('button', '', 'Stop'), closeB = el('button', '', 'Close');
+  pauseB.hidden = stopB.hidden = true;
+  btns.append(recB, pauseB, stopB, closeB);
+  const player = el('audio'), [nameWrap, nameIn] = field('Its name'), saveB = el('button', 'main', 'Save'), againB = el('button', '', 'Record again'), dropB = el('button', '', 'Discard');
+  player.controls = true;
+  player.preload = 'metadata';
+  const afterBtns = el('div', 'memoBtns');
+  afterBtns.append(saveB, againB, dropB);
+  after.append(player, nameWrap, afterBtns);
+  card.append(status, time, level, btns, after);
+  const say = (t) => { status.textContent = t; };
+  const size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
+  const elapsed = () => ranFor + (rec?.state === 'recording' ? (Date.now() - started) / 1000 : 0);
+  // The microphone let go: every track stopped (the system's light goes out), the meter's audio closed.
+  const letGo = () => { for (const t of stream?.getTracks() || []) t.stop(); stream = null; try { audio?.close(); } catch {} audio = meter = null; clearInterval(tick); tick = 0; };
+  const forget = () => { if (url) URL.revokeObjectURL(url); url = ''; made = null; chunks = []; bytes = 0; ranFor = 0; player.removeAttribute('src'); };
+  const close = () => { if (rec && rec.state !== 'inactive') return void stopB.click(); letGo(); forget(); closeGate(); };
+  closeB.onclick = close;
+  showGate('Voice memo', (c) => c.append(card), false);
+  // Where it may be recorded at all.
+  const secure = window.isSecureContext;
+  if (!secure || !navigator.mediaDevices?.getUserMedia) { recB.disabled = true; return say(micRefusal(null, { secure: false, ios, standalone: installed() })); }
+  if (typeof MediaRecorder === 'undefined' || !(format = pickFormat((t) => MediaRecorder.isTypeSupported(t)))) { recB.disabled = true; return say('This browser cannot record sound (it has no recorder for any format the hub keeps).'); }
+  // How long it may run, from what the browser reports.
+  const measure = async () => {
+    const room = await roomLeft();
+    limit = memoLimit({ room, upload: Math.min(uploadLimit, 200 * 1024 * 1024), bitrate: BITRATE });
+    const says = room == null ? 'the browser does not say how much room this site has' : `the browser reports ${mb(Math.max(0, room))} left for this site`;
+    why = limit.why === 'cap' ? `up to ${clock(limit.seconds)} a memo` : limit.why === 'room' ? `up to ${clock(limit.seconds)}: half the room left on this device (${says})` : `up to ${clock(limit.seconds)}: the most the hub takes in one file (${mb(uploadLimit)})`;
+    if (limit.seconds < 10) {
+      recB.disabled = true;
+      noteRefusal(new DOMException('no room', 'QuotaExceededError'), MEMO_DIR + '/memo');
+      return say(`There is no room on this device for a memo: ${says}. Remove copies kept on this device (settings › on this device) and try again.`), false;
+    }
+    say(`Ready: ${why}. Kept on this device, then sent to the hub's “${MEMO_DIR}”.`);
+    return true;
+  };
+  if (!(await measure())) return;
+  const draw = () => {
+    const s = elapsed();
+    time.textContent = clock(s) + ' / ' + clock(limit.seconds);
+    if (meter) { const d = new Uint8Array(meter.fftSize); meter.getByteTimeDomainData(d); let peak = 0; for (const v of d) peak = Math.max(peak, Math.abs(v - 128)); bar.style.width = Math.min(100, (peak / 128) * 160) + '%'; }
+    if (s >= limit.seconds || bytes >= stopAtBytes(limit)) { say(`Stopped at the limit (${why}).`); stopB.click(); }
+    if (!card.isConnected && rec?.state !== 'inactive') stopB.click();   // the dialog was replaced: what was recorded is kept, below
+  };
+  recB.onclick = async () => {
+    forget();
+    if (!(await measure())) return;
+    askDurable();   // the memo waits here until sent: ask the browser not to clear this site's storage
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { return say(micRefusal(e, { secure, ios, standalone: installed() })); }
+    try { rec = new MediaRecorder(stream, { mimeType: format.type, audioBitsPerSecond: BITRATE }); }
+    catch { try { rec = new MediaRecorder(stream); } catch (e) { letGo(); return say('The recorder would not start' + (e?.message ? ': ' + e.message : '.')); } }
+    try { audio = new AudioContext(); meter = audio.createAnalyser(); meter.fftSize = 512; audio.createMediaStreamSource(stream).connect(meter); } catch { meter = null; }
+    rec.ondataavailable = (e) => { if (e.data?.size) { chunks.push(e.data); bytes += e.data.size; } };
+    rec.onstop = async () => {
+      ranFor = elapsed();
+      letGo();
+      const type = rec.mimeType || format.type;
+      made = chunks.length ? new Blob(chunks, { type: type.split(';')[0] }) : null;
+      chunks = [];
+      rec = null;
+      recB.hidden = false; pauseB.hidden = stopB.hidden = true; closeB.hidden = false;
+      if (!made) { recB.textContent = 'Record'; return say('Nothing was recorded. ' + (status.textContent.startsWith('Stopped at') ? '' : 'Try again.')); }
+      format = { ...format, ext: extFor(type, format) };
+      url = URL.createObjectURL(made);
+      player.src = url;
+      nameIn.value = memoName(new Date(started || Date.now()), format.ext).replace(/\.[^.]+$/, '');
+      after.hidden = false;
+      recB.hidden = true;
+      if (!status.textContent.startsWith('Stopped at')) say(`${clock(ranFor)} recorded (${size(made.size)}). Listen to it, name it, and save it.`);
+      if (!card.isConnected) await save();   // the dialog went while recording: kept rather than lost
+    };
+    // The microphone taken away (a call on a phone, the system, the page sent to the background on an iPhone): stopped, kept.
+    for (const t of stream.getTracks()) t.onended = () => { if (rec?.state !== 'inactive') { say('The system took the microphone away: stopped, and what was recorded is kept.'); stopB.click(); } };
+    rec.start(1000);   // in pieces of a second, so the size is known as it grows
+    started = Date.now();
+    ranFor = 0;
+    tick = setInterval(draw, 200);
+    after.hidden = true;
+    recB.hidden = true; closeB.hidden = true; pauseB.hidden = stopB.hidden = false;
+    pauseB.textContent = 'Pause';
+    say(`Recording: ${why}.`);
+  };
+  pauseB.onclick = () => {
+    if (!rec) return;
+    if (rec.state === 'recording') { ranFor = elapsed(); rec.pause(); pauseB.textContent = 'Resume'; say('Paused.'); }
+    else if (rec.state === 'paused') { started = Date.now(); rec.resume(); pauseB.textContent = 'Pause'; say(`Recording: ${why}.`); }
+  };
+  stopB.onclick = () => { if (rec && rec.state !== 'inactive') { if (rec.state === 'recording') ranFor = elapsed(); started ||= Date.now(); rec.stop(); } };
+  againB.onclick = () => { after.hidden = true; recB.hidden = false; recB.textContent = 'Record'; recB.click(); };
+  dropB.onclick = () => { forget(); after.hidden = true; recB.hidden = false; recB.textContent = 'Record'; measure(); };
+  // Saved as any added file is: kept on this device, read back whole (addFiles), and only then said to be saved.
+  async function save() {
+    if (!made || saving) return;
+    saving = true;
+    saveB.disabled = true;
+    say('Saving on this device…');
+    const name = memoName(new Date(started || Date.now()), format.ext, nameIn.value);
+    // WebKit: the recorder's Blob is written as bytes, as keepSent does, so it reads back from IndexedDB.
+    const file = new File([WEBKIT ? await made.arrayBuffer() : made], name, { type: made.type || 'audio/mp4' });
+    const before = net.said;
+    const added = await addFiles([file], [], MEMO_DIR);
+    saving = false;
+    saveB.disabled = false;
+    if (!added.length) return say((net.said !== before && net.said) || 'It could not be kept on this device. It is still here: try Save again.');
+    const path = added[0], sent = !isPending(path);
+    forget();
+    const said = sent ? `Saved: “${name}”, kept on this device and sent to the hub.` : `Saved on this device: “${name}” (read back whole from its storage). It is sent to the hub when it is in reach.`;
+    if (!card.isConnected) { net.said = said; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 8000); return; }
+    // Said in the dialog itself (on a phone the line over the file list is out of sight), with where to go next.
+    after.hidden = true;
+    time.textContent = '';
+    level.hidden = true;
+    say(said);
+    const openB = el('button', 'main', 'Open it'), anotherB = el('button', '', 'Record another');
+    openB.onclick = () => { closeGate(); openDoc(path); };
+    anotherB.onclick = () => { done.remove(); level.hidden = false; btns.hidden = false; recB.hidden = false; recB.textContent = 'Record'; measure(); };
+    const done = el('div', 'memoBtns');
+    done.append(openB, anotherB);
+    btns.hidden = true;
+    const closeAfter = el('button', '', 'Close');
+    closeAfter.onclick = close;
+    done.append(closeAfter);
+    card.append(done);
+    openB.focus();
+  }
+  saveB.onclick = save;
+  onEnter(nameIn, save);
+}
+$('memoBtn').onclick = () => openMemo();
 
 // ---- editing a scan the hub made -------------------------------------------------------------------------------
 // A scan this hub made says so in its Info dictionary (makePdf's /Producer, as hex), within its first few KB: looked
@@ -11962,17 +12118,18 @@ groupBtn.title = 'Make a tag: pick items, then name it';
 groupBtn.setAttribute('aria-label', groupBtn.title);
 $('addBtn').before(groupBtn);
 // One "+" where there were four buttons (a tag, files, a scan, a folder; 12 November 2026): it opens a short menu of
-// them. The four stay in the page, out of sight, for what presses them from elsewhere.
+// them. The four stay in the page, out of sight, for what presses them from elsewhere. A voice memo (openMemo, the
+// microphone button, built the same day on another branch) is the menu's fifth way in.
 const newBtn = el('button', 'ic');
 newBtn.id = 'newBtn';
 newBtn.type = 'button';
 newBtn.innerHTML = $('addBtn').innerHTML;
-newBtn.title = 'Add: files, a scan, a folder, or a tag';
+newBtn.title = 'Add: files, a scan, a voice memo, a folder, or a tag';
 newBtn.setAttribute('aria-label', newBtn.title);
 newBtn.setAttribute('aria-haspopup', 'menu');
 newBtn.onclick = () => {
   const r = newBtn.getBoundingClientRect();
-  showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()]], r.left, r.bottom > innerHeight - 200 ? r.top - 170 : r.bottom + 4);
+  showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()]], r.left, r.bottom > innerHeight - 240 ? r.top - 210 : r.bottom + 4);
 };
 groupBtn.before(newBtn);
 // What is in the collection, or under the tag, that is being added to (pick.into, pick.tag) already.

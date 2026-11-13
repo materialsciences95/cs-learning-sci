@@ -1034,6 +1034,14 @@
   details.inboxFolder > p.sub { margin: 0 8px 8px; }
   .thumb b.two .nm { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
   .thumb b.two small { display: block; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A voice memo's dialog (openMemo in app.js): the time, a level meter, the buttons; after, the player and its name. */
+  .memo .memoTime { font: 600 32px/1.2 var(--head); font-variant-numeric: tabular-nums; margin: 6px 0; }
+  .memo .memoLevel { height: 6px; border-radius: 3px; background: var(--shade); overflow: hidden; margin: 0 0 14px; }
+  .memo .memoLevel i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+  .memo .memoBtns { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .memo .memoBtns button { min-height: 44px; min-width: 88px; }
+  .memo audio { width: 100%; margin: 8px 0; }
+  .memo [hidden] { display: none !important; }
   /* Choosing a folder's picture (chooseFolderPicture in app.js): the two ways, then what is in it, the chosen one marked. */
   .pickWays { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
   #gate .card:has(.pickGrid) { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
@@ -1195,8 +1203,8 @@
   body.picking button.pickBtn.has { opacity: .45; cursor: default; }
   /* While picking, what else adds or changes things steps back: the bar is the one place to finish or cancel. */
   body.picking #treeTools, body.picking :is(#tree, #seekNow) .group-foot { display: none; }
-  /* One "+" stands for the four that add (app.js, newBtn). */
-  #treeTools > :is(#groupBtn, #addBtn, #scanBtn, #uploadBtn) { display: none; }
+  /* One "+" stands for the five that add (app.js, newBtn). */
+  #treeTools > :is(#groupBtn, #addBtn, #scanBtn, #memoBtn, #uploadBtn) { display: none; }
   #seekNow .group-foot, #tagAsk .askFoot { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .upFiles { max-height: min(14rem, 35vh); overflow-y: auto; margin: 0 0 10px; border-top: 1px solid var(--rule); }
   .upFile { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--rule); font-size: 14px; }
@@ -2007,7 +2015,7 @@
     }
     :root[data-edges="soft"] .md table.wide tr { border-color: var(--faint); border-radius: 12px; overflow: hidden; }
   }
-  /* ---- a phone: fewer controls (12 November 2026; REVIEW.md 123) ------------------------------------------------
+  /* ---- a phone: fewer controls (12 November 2026; REVIEW.md 125) ------------------------------------------------
      Lines: a line of a list is its name and its keep mark. "Open on the right", the pin and the download are in the
      line's menu (a long press selects the line; "More" on the bar is that menu).
      Sheets: the dialogs (#gate), the box that adds by name (#tagAsk) and the bar of what is selected (#pickBar) rise
@@ -2069,7 +2077,7 @@
     <button id="netBrief" hidden title="Open the settings for the details"></button>
     <select id="hubSel" title="Which hub to look at" hidden></select>
     <select id="workspace" title="Workspace" hidden></select>
-    <span id="treeTools"><button id="addBtn" class="ic" aria-label="Add files" title="Add files from this device. If the server is out of reach they are held here and sent later."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="scanBtn" class="ic" aria-label="Scan pages" title="Scan pages: photograph printed or handwritten pages (or choose photos) and make them one PDF, with the words recognised so they can be highlighted and noted. Works with the hub out of reach."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/></svg></button><button id="uploadBtn" class="ic" aria-label="Upload a folder" title="Bring a folder from your computer into the hub. For several at once, drop them on the sidebar (on the search, with search to get around), or press “add another folder…” after choosing the first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5"/></svg></button></span><input id="fileInput" type="file" multiple hidden><input id="folderInput" type="file" webkitdirectory multiple hidden>
+    <span id="treeTools"><button id="addBtn" class="ic" aria-label="Add files" title="Add files from this device. If the server is out of reach they are held here and sent later."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="scanBtn" class="ic" aria-label="Scan pages" title="Scan pages: photograph printed or handwritten pages (or choose photos) and make them one PDF, with the words recognised so they can be highlighted and noted. Works with the hub out of reach."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 9h8M8 12h8M8 15h5"/></svg></button><button id="memoBtn" class="ic" aria-label="Record a voice memo" title="Record a voice memo with this device’s microphone. Kept on this device, then sent to the hub’s “Voice memos”; works with the hub out of reach."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><button id="uploadBtn" class="ic" aria-label="Upload a folder" title="Bring a folder from your computer into the hub. For several at once, drop them on the sidebar (on the search, with search to get around), or press “add another folder…” after choosing the first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/><path d="M12 17v-6M9.5 13.5L12 11l2.5 2.5"/></svg></button></span><input id="fileInput" type="file" multiple hidden><input id="folderInput" type="file" webkitdirectory multiple hidden>
     <button id="fresh" hidden title="The reader itself has changed since this page was kept on this device">A newer version of the reader is ready. Reload</button>
     <button id="moved" hidden title="The hub has another workspace open now"></button>
     <button id="keptOnly" hidden title="The lists are showing only what is kept on this device. Press to show everything."></button>
