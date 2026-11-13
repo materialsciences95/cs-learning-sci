@@ -3323,6 +3323,95 @@ static http::Response answer(http::Request &req) {
       if (order.empty()) cJSON_Delete(clean);
       else cJSON_AddItemToObject(file.p, "folderPics", clean);
     }
+    // The sheets (13 November 2026; TODO.md, "Sheets: highlights and notes brought together"): pages of the reader that
+    // bring together the highlights and notes a rule finds, the same on every device. Each { "id", "name", "ts", "rule",
+    // "group", "curated", "items", "hidden" }: an id (1 to 40 letters, digits, _ or -), a name (text without control
+    // characters, up to 100 bytes), when it was last changed, and its rule: "types" (highlight type ids), "kinds" (of
+    // "note", "highlight", "open", "answered"), "where" (targets as a collection's items are: a file, a folder ending in
+    // "/", "#tag", "collection:<id>"; up to 1000 bytes), up to 50 of each; "days" (the last so many, 1 to 36500) or
+    // "since" (a time); "words" (text, up to 200 bytes). "group" is how its page is laid out ("doc", "type" or "date").
+    // A curated sheet ("curated": true) also has "items", in the user's order, each { "id" } (a note's) or
+    // { "heading" } (text, up to 200 bytes), and "hidden" (notes' ids). Up to 200 sheets, 20,000 items and hidden ids in
+    // all. An id seen twice keeps the first. The whole list is replaced; the server reads nothing in it beyond this:
+    // which notes a rule finds is the reader's to work out.
+    const cJSON *sheets = cJSON_GetObjectItemCaseSensitive(body.p, "sheets");
+    if (cJSON_IsArray(sheets)) {
+      const auto plain = [](const cJSON *v, size_t most) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= most && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
+      };
+      const auto is_id = [](const cJSON *v) {
+        if (!cJSON_IsString(v) || !v->valuestring) return false;
+        const string t = v->valuestring;
+        return !t.empty() && t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
+      };
+      cJSON *clean = cJSON_CreateArray();
+      std::set<string> ids;
+      int kept = 0, all_items = 0;
+      const cJSON *s;
+      cJSON_ArrayForEach(s, sheets) {
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(s, "id"), *name = cJSON_GetObjectItemCaseSensitive(s, "name"), *ts = cJSON_GetObjectItemCaseSensitive(s, "ts");
+        const cJSON *rule = cJSON_GetObjectItemCaseSensitive(s, "rule"), *group = cJSON_GetObjectItemCaseSensitive(s, "group");
+        if (kept >= 200 || !is_id(id) || !plain(name, 100) || ids.count(id->valuestring)) continue;
+        ids.insert(id->valuestring);
+        cJSON *o = cJSON_CreateObject(), *r = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "id", id->valuestring);
+        cJSON_AddStringToObject(o, "name", name->valuestring);
+        if (cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
+        if (cJSON_IsObject(rule)) {
+          const cJSON *v;
+          for (const char *key : {"types", "kinds", "where"}) {
+            const cJSON *list = cJSON_GetObjectItemCaseSensitive(rule, key);
+            if (!cJSON_IsArray(list)) continue;
+            cJSON *out = cJSON_CreateArray();
+            int n = 0;
+            cJSON_ArrayForEach(v, list) {
+              if (n >= 50) break;
+              const string k = key;
+              bool ok = k == "types" ? is_id(v) : k == "where" ? plain(v, 1000) : cJSON_IsString(v) && v->valuestring && (!strcmp(v->valuestring, "note") || !strcmp(v->valuestring, "highlight") || !strcmp(v->valuestring, "open") || !strcmp(v->valuestring, "answered"));
+              if (!ok) continue;
+              cJSON_AddItemToArray(out, cJSON_CreateString(v->valuestring));
+              n++;
+            }
+            if (n) cJSON_AddItemToObject(r, key, out); else cJSON_Delete(out);
+          }
+          const cJSON *days = cJSON_GetObjectItemCaseSensitive(rule, "days"), *since = cJSON_GetObjectItemCaseSensitive(rule, "since"), *words = cJSON_GetObjectItemCaseSensitive(rule, "words");
+          if (cJSON_IsNumber(days) && days->valuedouble >= 1 && days->valuedouble <= 36500) cJSON_AddNumberToObject(r, "days", static_cast<double>(static_cast<long>(days->valuedouble)));
+          else if (cJSON_IsNumber(since) && since->valuedouble >= 0) cJSON_AddNumberToObject(r, "since", since->valuedouble);
+          if (plain(words, 200)) cJSON_AddStringToObject(r, "words", words->valuestring);
+        }
+        cJSON_AddItemToObject(o, "rule", r);
+        const string lay = cJSON_IsString(group) && group->valuestring ? group->valuestring : "";
+        cJSON_AddStringToObject(o, "group", lay == "type" || lay == "date" ? lay.c_str() : "doc");
+        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "curated"))) {
+          cJSON_AddBoolToObject(o, "curated", true);
+          cJSON *items = cJSON_CreateArray(), *hidden = cJSON_CreateArray();
+          const cJSON *list = cJSON_GetObjectItemCaseSensitive(s, "items"), *it;
+          if (cJSON_IsArray(list)) cJSON_ArrayForEach(it, list) {
+            const cJSON *nid = cJSON_GetObjectItemCaseSensitive(it, "id"), *head = cJSON_GetObjectItemCaseSensitive(it, "heading");
+            if (all_items >= 20000 || (!is_id(nid) && !plain(head, 200))) continue;
+            cJSON *x = cJSON_CreateObject();
+            if (is_id(nid)) cJSON_AddStringToObject(x, "id", nid->valuestring); else cJSON_AddStringToObject(x, "heading", head->valuestring);
+            cJSON_AddItemToArray(items, x);
+            all_items++;
+          }
+          list = cJSON_GetObjectItemCaseSensitive(s, "hidden");
+          if (cJSON_IsArray(list)) cJSON_ArrayForEach(it, list) {
+            if (all_items >= 20000 || !is_id(it)) continue;
+            cJSON_AddItemToArray(hidden, cJSON_CreateString(it->valuestring));
+            all_items++;
+          }
+          cJSON_AddItemToObject(o, "items", items);
+          cJSON_AddItemToObject(o, "hidden", hidden);
+        }
+        cJSON_AddItemToArray(clean, o);
+        kept++;
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "sheets");
+      if (!kept) cJSON_Delete(clean);   // none: the key goes, as it was before any was made
+      else cJSON_AddItemToObject(file.p, "sheets", clean);
+    }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
     Json cfg(read_config());

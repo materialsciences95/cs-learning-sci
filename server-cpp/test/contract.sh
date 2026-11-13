@@ -323,6 +323,9 @@ run() { # run <port> <root> <log>: the request script
   # of a folder seen twice kept; an empty list takes the key away.
   req "set folder pics"       body -X PUT "${J[@]}" -d '{"folderPics":[{"folder":"a/","pick":"a/1-doc.md","ts":5},{"folder":"b/","pick":"*","ts":2},{"folder":"a/","pick":"","ts":3},{"folder":"c/","pick":"d/x.png","ts":1},{"folder":"c","pick":"","ts":1},{"folder":"e/","pick":"e/sub/","ts":1},{"folder":"bad\u0007/","pick":"","ts":1},{"folder":"f/","pick":7},{"folder":"g/","pick":""}]}' "$B/api/config"
   req "clear folder pics"     body -X PUT "${J[@]}" -d '{"folderPics":[]}' "$B/api/config"
+  req "set sheets"            body -X PUT "${J[@]}" -d '{"sheets":[{"id":"s1","name":"Questions","ts":7,"rule":{"types":["question","bad id!"],"kinds":["open","nonsense","note"],"where":["a/","#t1","collection:c1","bad\u0007"],"days":30.7,"since":5,"words":"proof","other":1},"group":"type","items":[{"id":"ignored-when-live"}]},{"id":"s2","name":"Picked","rule":{"since":12,"days":0},"group":"sideways","curated":true,"items":[{"heading":"First"},{"id":"note-1"},{"id":"bad id!"},{"nothing":1}],"hidden":["note-2","bad id!",7]},{"id":"s3","name":"No rule"},{"id":"s1","name":"Twice","rule":{}},{"id":"bad id!","name":"Bad id","rule":{}},{"id":"s4","name":"","rule":{}}]}' "$B/api/config"
+  req "sheets kept"           body "$B/api/config"
+  req "clear sheets"          body -X PUT "${J[@]}" -d '{"sheets":[]}' "$B/api/config"
   req "edit front"            body -X PUT "${J[@]}" -d '{"markdown":"# Edited\n\nNew text."}' "$B/api/front"
   req "front after edit"      body "$B/api/doc?path=FRONTPAGE.md"
   req "folder front page"     body -X PUT "${J[@]}" -d '{"folder":"a","markdown":"# Folder A\n\nAbout this folder."}' "$B/api/front"

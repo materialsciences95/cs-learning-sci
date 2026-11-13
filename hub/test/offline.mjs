@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,room runs only those parts.
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,room runs only those parts.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -751,6 +751,70 @@ async function pinned(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();   // stopped above: it ended by a signal
 }
+// Sheets with the hub's process stopped (13 November 2026): the documents a sheet draws from are kept through its own
+// line, each read back from this device before the sheet says so; then, the hub stopped, the sheet opens from what
+// this device holds (the notes and the settings are its copies), a passage pressed opens its kept document at the
+// highlight with the way back, and a sheet made with the hub off is kept here and sent once the hub answers.
+async function sheetsOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const A = 'README.md', B = 'discrete-math/sources/1-functions-and-proofs.md';
+  const onB = await json('/api/notes', 'POST', { doc: B, quote: 'It assumes you know nothing about discrete math.', text: 'a note on the second' });
+  await json('/api/notes', 'POST', { doc: A, quote: 'A series of self-contained, runnable C lessons.', text: '' });
+  const before = (await fetch(base + '/api/config').then((r) => r.json())).sheets || [];
+  await json('/api/config', 'PUT', { sheets: [...before, { id: 'sOff', name: 'Kept sheet', ts: Date.now(), rule: {}, group: 'doc' }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const copied = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); const rec = await idb.get('docs', store.get('hub:config')?.root + '|' + path); return typeof rec?.text === 'string' && rec.text.length > 0; }, path);
+  const SHEET = 'sheet:sOff/';
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await start(SHEET);
+    await until(() => document.querySelectorAll('#panes article.sheetPage .sheetRow').length === 2);
+    const line0 = await p.evaluate(() => document.querySelector('#panes .sheetKeep').textContent);
+    check(/of the 2 documents it draws from/.test(line0) && !(await copied(B)), `the sheet says how many of its documents are on this device before any is kept (${line0})`);
+    await p.evaluate(() => document.querySelector('#panes .sheetKeep button').click());
+    await until(() => /Every document it draws from is on this device \(2\)/.test(document.querySelector('#panes .sheetKeep')?.textContent || ''), null, 60000);
+    check(await copied(A) && await copied(B), 'its line keeps them, and says so only once both read back from this device\'s storage');
+    await p.waitForTimeout(1000);
+    await stopHub();
+    // The hub's process stopped: the sheet from this device's notes and settings.
+    await start(SHEET);
+    await until(() => document.querySelectorAll('#panes article.sheetPage .sheetRow').length === 2, null, 20000);
+    const off = await p.evaluate(() => ({ title: document.querySelector('#panes article.sheetPage h1').textContent, quotes: [...document.querySelectorAll('#panes .sheetRow .quote')].map((q) => [q.textContent, q.disabled]), text: document.querySelector('#panes .sheetRow .sheetText')?.textContent.trim() }));
+    check(off.title === 'Kept sheet' && off.quotes.length === 2 && off.quotes.every((q) => !q[1]) && off.text === 'a note on the second', `with the hub off the sheet opens from this device, its passages there to press (${JSON.stringify(off)})`);
+    await p.evaluate((id) => document.querySelector(`#panes .sheetRow[data-id="${id}"] .quote`).click(), onB.id);
+    await until((id) => document.querySelector(`#panes .pane.active mark[data-note="${id}"]`), onB.id, 20000);
+    check(await p.evaluate(() => /back to/.test(document.querySelector('#panes .pane.active .wayBar .wayBack')?.textContent || '')), 'a passage pressed with the hub off opens its kept document at the highlight, with the way back');
+    await p.tap('#panes .pane.active .wayBar .wayBack');
+    await until(() => document.querySelector('#panes .pane.active article.sheetPage'), null, 20000);
+    check(true, 'and the way back returns to the sheet, still off');
+    // A sheet made with the hub off: kept on this device, due to be sent.
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .editFront button')].find((b) => /another like it/.test(b.textContent)).click());
+    await until(() => document.querySelector('#gate .card.sheetAsk input'));
+    await p.fill('#gate .card.sheetAsk input', 'Made offline');
+    await p.evaluate(() => document.querySelector('#gate button.main').click());
+    await until(() => document.querySelector('#panes .pane.active article.sheetPage h1')?.textContent === 'Made offline', null, 20000);
+    const here = await p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { names: (store.get('sheets:' + root) || []).map((s) => s.name), due: store.get('sheetsDue:' + root) }; });
+    check(here.names.includes('Made offline') && here.due === true, `a sheet made with the hub off opens, is kept on this device and is due to be sent (${JSON.stringify(here)})`);
+    await startHub();
+    await start(SHEET);   // the reader started with the hub in reach sends what is due
+    let onHub = [];
+    for (let i = 0; i < 120 && !onHub.includes('Made offline'); i++) { await p.waitForTimeout(250); onHub = ((await fetch(base + '/api/config').then((r) => r.json())).sheets || []).map((s) => s.name); }
+    check(onHub.includes('Made offline') && onHub.includes('Kept sheet'), `once the hub is back, the sheet made offline is on it, beside the one it had (${onHub})`);
+  } catch (e) { check(false, 'sheets with the hub off: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -764,6 +828,8 @@ try {
   if (runs('linked')) await linked('[links, as an iPhone] ', IPHONE);
   if (runs('pinned')) await pinned('[front page kept] ', null);
   if (runs('pinned')) await pinned('[front page kept, as an iPhone] ', IPHONE);
+  if (runs('sheets')) await sheetsOff('[sheets] ', null);
+  if (runs('sheets')) await sheetsOff('[sheets, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';
