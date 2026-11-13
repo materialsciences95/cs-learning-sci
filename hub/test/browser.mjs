@@ -2815,6 +2815,74 @@ const checks = [
     check(t, menu[0] === 'Open its page' && await m.evaluate((c) => document.querySelector(c)?.getAttribute('aria-expanded'), chip) === was, `  a long press on a chip opens its menu, and lifting the finger leaves its list as it was (${was})`);
     await api('/api/config', 'PUT', { tags: [] });
   }],
+  ['a tag’s list scrolls by itself', async (t) => {
+    // A tag pressed, in the file list and in the front page's Tags box: the marks go onto one line scrolled sideways
+    // (the one pressed in sight), and what is under it is a list of its own, scrolled by itself and no taller than its
+    // limit, its foot under it; where it was scrolled to outlasts a redraw (a line kept draws the list again). And the
+    // "Collections" line of the file list has a menu on a right click.
+    const mds = readdirSync(ws, { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).filter((f) => f.endsWith('.md') && !f.startsWith('Focus Aid') && !f.startsWith('notes/')).slice(0, 30);
+    const many = Array.from({ length: 24 }, (_, i) => ({ tag: 'extra' + String(i).padStart(2, '0'), ts: i + 2, items: [{ label: 'Attack', target: 'attack.md' }] }));
+    await api('/api/config', 'PUT', { tags: [...many, { tag: 'zlong', ts: 1, items: mds.map((f) => ({ label: f, target: f.split('/').map(encodeURIComponent).join('/') })) }] });
+    for (const [name, opts] of [['a computer', COMPUTER], ['a phone', PHONE]]) {
+      const p = await page(t, opts);
+      await open(p, 'styled.html');
+      if (opts === PHONE) await p.click('#mFiles');
+      await openTagFolds(p);
+      const cloud = await p.evaluate(() => { const b = document.querySelector('#tree .sect.group .tags'); return { wraps: getComputedStyle(b).flexWrap, one: b.classList.contains('one-row') }; });
+      check(t, cloud.wraps === 'wrap' && !cloud.one, `${name}: no tag pressed, the marks wrap as before`);
+      await pressTag(p, 'zlong');
+      await until(p, () => document.querySelectorAll('#tree .tag-open .tag-items .file').length >= 20);
+      await p.waitForTimeout(150);
+      const nav = () => p.evaluate(() => {
+        const bar = document.querySelector('#tree .sect.group .tags.one-row'), mark = bar?.querySelector('.tag[aria-expanded="true"]'), list = document.querySelector('#tree .tag-open .tag-items'), foot = document.querySelector('#tree .tag-open > .group-foot');
+        if (!bar || !mark || !list || !foot) return null;
+        const a = bar.getBoundingClientRect(), m = mark.getBoundingClientRect(), l = list.getBoundingClientRect(), tops = new Set([...bar.children].map((c) => Math.round(c.getBoundingClientRect().top)));
+        return { lines: tops.size, sideways: bar.scrollWidth > bar.clientWidth, seen: m.left >= a.left - 1 && m.right <= a.right + 1, scrolls: list.scrollHeight > list.clientHeight + 20, tall: l.height, limit: Math.min(21 * 16, innerHeight * 0.45) + 3, footUnder: foot.getBoundingClientRect().top >= l.bottom - 1, footIn: list.contains(foot), top: list.scrollTop };
+      });
+      let n = await nav();
+      check(t, n && n.lines === 1 && n.sideways && n.seen, `${name}: a tag pressed, the marks are one line scrolled sideways with the one pressed in sight`);
+      check(t, n && n.scrolls && n.tall <= n.limit && n.footUnder && !n.footIn, `${name}: what is under it is a list of its own, scrolled by itself, its foot under it (${Math.round(n?.tall)}px)`);
+      // Scrolled down, then a line kept (which draws the list again): it is where it was.
+      await p.evaluate(() => { const l = document.querySelector('#tree .tag-open .tag-items'); l.scrollTop = 200; l.dispatchEvent(new Event('scroll')); });
+      await p.evaluate(() => { const l = document.querySelector('#tree .tag-open .tag-items'); l.dataset.old = '1'; [...l.querySelectorAll('.file .st')].find((b) => { const r = b.getBoundingClientRect(), q = l.getBoundingClientRect(); return r.top > q.top && r.bottom < q.bottom; }).click(); });
+      await until(p, () => { const l = document.querySelector('#tree .tag-open .tag-items'); return l && !l.dataset.old && l.scrollTop > 150; }).catch(() => {});
+      await until(p, () => Math.abs((document.querySelector('#tree .tag-open .tag-items')?.scrollTop ?? 0) - 200) < 30, null, 3000).catch(() => {});
+      n = await nav();
+      check(t, n && Math.abs(n.top - 200) < 30, `${name}: the list is where it was scrolled to after a line is kept (${n?.top})`);
+      // Another tag pressed: its list from the top, and its mark in sight.
+      await pressTag(p, 'extra20');
+      await p.waitForTimeout(150);
+      n = await nav();
+      check(t, n && n.seen && n.top === 0 && !n.scrolls, `${name}: another tag pressed is in sight on the line, its short list not scrolled`);
+      await pressTag(p, 'zlong');
+      // The front page's box.
+      await open(p, (await api('/api/config')).front);
+      await until(p, () => document.querySelector('.latest.tagbox summary'));
+      if (!(await p.evaluate(() => document.querySelector('.latest.tagbox details')?.open))) await p.click('.latest.tagbox summary');
+      await until(p, () => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]'));
+      await p.evaluate(() => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').click());
+      await until(p, () => document.querySelectorAll('.latest.tagbox .tag-items .tick').length >= 20);
+      await p.waitForTimeout(150);
+      const f = await p.evaluate(() => {
+        const box = document.querySelector('.latest.tagbox'), bar = box.querySelector('.chips.one-row'), mark = bar?.querySelector('[aria-pressed="true"]'), list = box.querySelector('.tag-items'), foot = box.querySelector('.listing > .foot');
+        if (!bar || !mark || !list || !foot) return null;
+        const a = bar.getBoundingClientRect(), m = mark.getBoundingClientRect(), l = list.getBoundingClientRect();
+        return { lines: new Set([...bar.children].map((c) => Math.round(c.getBoundingClientRect().top))).size, seen: m.left >= a.left - 1 && m.right <= a.right + 1, scrolls: list.scrollHeight > list.clientHeight + 20, tall: l.height, limit: Math.min(19 * 16, innerHeight * 0.4) + 3, footUnder: foot.getBoundingClientRect().top >= l.bottom - 1, boxScrolls: box.scrollHeight > box.clientHeight + 1 && getComputedStyle(box).overflowY !== 'visible' };
+      });
+      check(t, f && f.lines === 1 && f.seen && f.scrolls && f.tall <= f.limit && f.footUnder && !f.boxScrolls, `${name}: the front page’s Tags box the same: one line of marks, the list scrolled by itself, the box not scrolled as a whole (${JSON.stringify(f)})`);
+      await p.evaluate(() => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').click());
+      await until(p, () => !document.querySelector('.latest.tagbox .chips.one-row') && document.querySelector('.latest.tagbox .chips'));
+      if (opts !== COMPUTER) continue;
+      // The "Collections" line: a right click gives the reader's menu, not the browser's.
+      await until(p, () => document.querySelector('#tree summary[data-colls]'));
+      const stopped = await p.evaluate(() => { const e = document.querySelector('#tree summary[data-colls]'), r = e.getBoundingClientRect(); return !e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 6 })); });
+      const lines = await p.evaluate(() => document.getElementById('itemMenu').hidden ? [] : [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+      check(t, stopped && lines[0] === 'New collection…' && lines.length >= 2, `the Collections line has a menu on a right click (${lines.join(', ')})`);
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')][0].click());
+      await until(p, () => !document.getElementById('gate').hidden);
+      check(t, await p.evaluate(() => document.getElementById('itemMenu').hidden && !!document.querySelector('#gate input')), '  “New collection…” asks for its name');
+    }
+  }],
   ['picking from a tag', async (t) => {
     // What is under a tag in the file list can be picked into a new one: the line's "open on right" is a small arrow at
     // its end, and while picking the "+" takes its place (REVIEW.md 75).

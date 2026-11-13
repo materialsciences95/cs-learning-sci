@@ -1,6 +1,6 @@
 # Hub — to do
 
-u## A phone: lines pared down, sheets at the foot, selecting (12 November 2026; `REVIEW.md` 125)
+uu## A phone: lines pared down, sheets at the foot, selecting (12 November 2026; `REVIEW.md` 125)
 
 Asked, from a list of ideas for fewer controls on a phone: a long press for everything on a line; sheets from the foot of the screen instead of the side drawer for the flows; a select mode instead of a "+" on every line.
 
@@ -13,6 +13,18 @@ Asked, from a list of ideas for fewer controls on a phone: a long press for ever
 - [ ] The item menu itself is still a menu where the finger is, not a sheet; "⋯" on a line (`itemDots`) is as it was
 - [ ] A folder's line on a collection's page keeps its "›" (open its page); a file table's download button (a folder's page) is as it was
 - [ ] Not built from the same list: search as the phone's first screen; search-only made plainer still; one row for the header
+## A tag's list scrolled by itself; a menu on the "Collections" line (13 November 2026)
+
+Asked: "Need a solution for the tags dropdowns in nav and on home page. It expands and shows the tabs, then if you click a tab, expands more with scrollbar to show the items that have the tag: the list of items should be a separate item within the tag component there, scrollable separately? Or if you have a better UI solution that would be good. Also I cant right click the collections header in nav on desktop". Before this a tag pressed left the cloud of marks as it was (a box of its own, scrolled, up to 12rem) and put the whole list under it, as long as it was: in the file list the list pushed everything else down, and on the front page the Tags box (40vh, scrolled as a whole) held the marks' scroller inside its own.
+
+- [x] A tag pressed (`drawGroups` for the file list and the search, `renderLatest` for the front page's Tags box; `hub/app.js`): the marks go onto **one line, scrolled sideways** (`.one-row`), the one pressed brought into sight (`showMark`), and what is under it is **a list of its own** (`.tag-items`: at most 21rem or 45% of the window's height in the list, 19rem or 40% on the front page, `overscroll-behavior: contain`), with its foot ("its page", "+ add…", keep all of it) held **under** the list, not at its end. So one thing scrolls up and down at a time, and pressing another tag is still one press. Chosen over two boxes one above the other each scrolled up and down (what was asked first): on a phone a finger moving down would be in one or the other with little to tell them apart. No tag pressed: the marks wrap as before.
+- [x] The front page's Tags box no longer scrolls as a whole (`.latest.tagbox`): its marks and its list each do.
+- [x] Both are drawn again on every change (a line kept, a file added), so where each was scrolled to is put back (`holdTagScroll`, `tagScrolls`: by place, `nav`, `seek` or `front`, and tag; forgotten when a tag is pressed). Without it keeping the tenth line showed the first again.
+- [x] The "Collections" line of the file list has a menu (a right click; a long press on a phone): "New collection…", show or put away the collections, "Close every collection" (`data-colls`, `itemOf`'s kind `collections`, `itemActions`). It had none, being no item, so a right click gave the browser's own menu. The ⋯ that follows the pointer is not shown over it: its + is there.
+- [x] Checked in Chromium, a computer and a phone's size, against `hubd` built in the container: `test/browser.mjs`, "a tag’s list scrolls by itself" (14 checks: one line of marks with the pressed one in sight, the list no taller than its limit and scrolled by itself, its foot under it, its place kept after a line is kept, another tag pressed, the front page's box, the Collections menu and its "New collection…"). The whole browser suite (74 checks) and `npm run test:offline` (the server's process stopped) pass with it. No server change.
+- [x] Building `hubd` in a cloud container (Ubuntu's mbedTLS is 2.28, and a release's tarball may not be fetched there): `nix --extra-experimental-features "nix-command flakes" build nixpkgs#mbedtls --print-out-paths` gives mbedTLS 3.6; then `make MBEDTLS=<that path> LDLIBS="<path>/lib/libmbedtls.a <path>/lib/libmbedx509.a <path>/lib/libmbedcrypto.a" hubd` (the static libraries: the shared ones want nix's own libc).
+- [ ] Not checked: a real iPhone (the sideways line under a finger, and the list's scrolling handing over to the drawer's at its ends), Safari, Windows.
+
 ## A collection's picture: one of its documents', shuffled (13 November 2026)
 
 Asked: "Realized what I was looking at was collections folders - need thumbnails for those, just thumbnails of whatever docs are in them, shuffled ig". Before this every collection showed the sign of a collection (a folder with a star) wherever it was drawn, whatever it held.

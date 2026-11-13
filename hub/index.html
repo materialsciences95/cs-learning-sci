@@ -1235,6 +1235,17 @@
   .tags { display: flex; flex-wrap: wrap; gap: 4px 5px; }
   /* Every chip cloud stays bounded, including search, pickers and the front page. */
   .tags, .chips { max-height: min(12rem, 35vh); overflow-y: auto; min-width: 0; overscroll-behavior-y: contain; }
+  /* A tag pressed (holdTagScroll in app.js): the marks on one line, scrolled sideways, and what is under the tag a list
+     of its own beneath them, scrolled by itself, with its foot under it. One thing to scroll up and down at a time. */
+  :is(.tags, .chips).one-row, .latest.tagbox .chips.one-row { flex-wrap: nowrap; max-height: none; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  :is(.tags, .chips).one-row > * { flex: none; }
+  .tag-items { max-height: min(21rem, 45vh); overflow-y: auto; min-width: 0; overscroll-behavior-y: contain; scrollbar-width: thin; border-block: 1px solid var(--rule); }
+  .tag-items[hidden] { display: none; }
+  .tag-open { margin-top: 2px; }
+  .tag-open > .group-foot { padding-top: 3px; }
+  /* the front page's Tags box does not scroll as a whole: its marks and its list each do */
+  .latest.tagbox { max-height: none; overflow: visible; }
+  .latest.tagbox .tag-items { max-height: min(19rem, 40vh); margin-top: 4px; }
   .nav-tags { min-width: 0; }
   .nav-tags > summary { cursor: pointer; padding: 5px 0; font: 13px/1.5 var(--head); }
   .tags[hidden] { display: none; }
