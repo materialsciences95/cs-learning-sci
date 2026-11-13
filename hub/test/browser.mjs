@@ -826,7 +826,7 @@ const checks = [
         img: (box.querySelector('img')?.getAttribute('src') || '').slice(0, 22), link: box.querySelector('a')?.getAttribute('href') || '',
         replies: [...box.querySelectorAll(':scope > div')].slice(1).map((x) => x.textContent.trim()), indent: [...box.querySelectorAll(':scope > div')].slice(1).every((x) => parseFloat(x.style.marginLeft) > 0) };
     }, html);
-    check(t, asked === 'rich' && look.em === '“without listing them”' && /Why\|this\|works/.test(look.strong) && look.img === 'data:image/png;base64,'
+    check(t, asked === 'rich' && look.em === '“without listing them”' && /^Why \|this\| works\|/.test(look.strong) && look.img === 'data:image/png;base64,'
       && look.link === base + '/?doc=' + encodeURIComponent('trips/notes.md') && look.replies.join('|') === '↳ copied reply|↳ copied reply to the reply' && look.indent && !html.includes('not under it'),
       `rich text by default: the highlight in italics in quotes, the note in bold, its picture inside, the link to the hub, every reply under it set in, nothing else (${JSON.stringify(look)})`);
     check(t, rich['text/plain']?.startsWith('*“without listing them”*\n\n**Why** **this** **works**') && rich['text/plain'].includes('↳ **copied reply to the reply**'),

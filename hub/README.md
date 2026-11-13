@@ -16,7 +16,7 @@ npm run cert:new-authority                # replace the authority; every device 
 npm run suite:computer -- thinkpad <dir>  # a certificate for another of your computers, to serve as thinkpad.learner-servr.local: four files into a new folder, for that computer's hub folder (suite.mjs; ../SUITE.html, ../CERTIFICATES.md). Needs openssl; changes nothing in this hub's own folder; on a Mac it asks Apple's trust evaluation (the one an iPhone uses) first, and writes nothing if that refuses
 npm run build        npm test             # build the server; run its checks
 npm run test:browser                      # the reader in a browser: 70 checks on a hub of its own (needs the server built, and Chrome, Edge or Chromium)
-npm run test:offline                      # kept on a phone, then opened with the server STOPPED: every kind of file; files added with it stopped, opened, then sent when it is back; and a browser out of room says so (needs the server built and a Chromium)
+npm run test:offline                      # kept on a phone, then opened with the server STOPPED: every kind of file; a note copied with its picture inside the copy; files added with it stopped, opened, then sent when it is back; and a browser out of room says so (needs the server built and a Chromium)
 npm run test:anchors                      # the document engine's text anchors, as installed, against its cases; and that the reader keeps no copy
 npm run evaluate                          # the evaluation's measurements (EVALUATION.md): screenshots, axe (if installed), targets, contrast of every theme, start-up, hostile notes; a report under server-cpp/build/evaluation/
 npm run test:collections                  # the collections' helpers (hub/js/collections.js) on their own, in Node

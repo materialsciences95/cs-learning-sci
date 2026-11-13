@@ -105,6 +105,9 @@ async function run(name, userAgent, roomToo) {
   await startHub();
   await fetch(base + '/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: [{ tag: 'reading', ts: 1, items: [{ target: 'kept/paper.pdf' }] }] }) });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  // A note with a picture in it, to be copied with the server off ("copy" under a note: hub/js/copy.js).
+  const copied = await (await fetch(base + '/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc: 'README.md', text: 'copied offline ![a photo](kept/photo.png)' }) })).json();
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
   const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
@@ -191,6 +194,16 @@ async function run(name, userAgent, roomToo) {
     } catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
   };
   await opens('README.md', () => document.querySelector('#panes article h1, #panes article h2'), 'a kept markdown document opens');
+  // "copy" under a note, with the server off: the note in bold, and its picture inside the copy, read from this device.
+  {
+    const sel = `#notes .note[data-id="${copied.id}"] > .meta button.copyNote`;
+    const got = await until((q) => document.querySelector(q), sel).then(async () => {
+      await p.evaluate((q) => document.querySelector(q).click(), sel);
+      await until((q) => /copied/.test(document.querySelector(q).textContent), sel);
+      return p.evaluate(async (q) => { const [item] = await navigator.clipboard.read(); const html = await (await item.getType('text/html')).text(); const box = document.createElement('div'); box.innerHTML = html; return { said: document.querySelector(q).textContent, strong: box.querySelector('strong')?.textContent, img: (box.querySelector('img')?.getAttribute('src') || '').slice(0, 22) }; }, sel);
+    }).catch((e) => ({ error: String(e).slice(0, 200) }));
+    check(got.said === 'copied' && /copied offline/.test(got.strong || '') && got.img === 'data:image/png;base64,', `a note is copied with the server off, its picture inside the copy from this device (${JSON.stringify(got)})`);
+  }
   // "Show on this device" (the item menu), with the server off: a kept file is handed over from this device's storage
   // (this browser has no share sheet for files, so as a download, whose bytes are compared with the file); a folder is
   // greyed out, with its reason. The server is out of reach, so the page does not know it is on the hub's computer.
