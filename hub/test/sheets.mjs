@@ -1,0 +1,85 @@
+// The sheets' helpers (hub/js/sheets.js) on their own, in Node: what is a sheet and what is not, the merge of two
+// lists made apart, what a rule finds (each part, and all of them), a carried note shown once, and the three layouts.
+//   node test/sheets.mjs
+import { validSheets, validRule, merge, threads, matches, matching, grouped, ruleLine, newId, sheetPath, isSheetPath, sheetIdOf, ID } from '../js/sheets.js';
+
+let n = 0, bad = 0;
+const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Validity.
+const raw = [
+  { id: 's1', name: 'Q', ts: 3, rule: { types: ['question', 'bad id!', 'question'], kinds: ['highlight', 'nonsense'], where: ['a/', '', 7], days: 30.7, since: 5, words: '  proof  ', other: 1 }, group: 'type', items: [{ id: 'x' }], extra: true },
+  { id: 's2', name: 'Picked', rule: { since: 12, days: 0 }, group: 'sideways', curated: true, items: [{ heading: 'First' }, { id: 'note-1' }, { id: 'bad id!' }, null], hidden: ['note-2', 'bad id!', 7] },
+  { id: 'bad id', name: 'B', rule: {} }, { id: 's3', name: '', rule: {} }, { id: 's1', name: 'Twice' }, null, { id: 's4', name: 'No rule' },
+];
+const v = validSheets(raw);
+check(same(v.map((s) => s.id), ['s1', 's2', 's4']), 'valid: a bad id, no name, an id seen twice and a null are left out: ' + v.map((s) => s.id));
+check(same(v[0], { id: 's1', name: 'Q', ts: 3, rule: { types: ['question'], kinds: ['highlight'], where: ['a/'], days: 30, words: 'proof' }, group: 'type' }), 'valid: a live sheet keeps its rule cleaned, days before since, and no items: ' + JSON.stringify(v[0]));
+check(same(v[1], { id: 's2', name: 'Picked', rule: { since: 12 }, group: 'doc', curated: true, items: [{ heading: 'First' }, { id: 'note-1' }], hidden: ['note-2'] }), 'valid: a curated sheet keeps its items and hidden ids, an unknown layout is by document: ' + JSON.stringify(v[1]));
+check(same(v[2].rule, {}) && v[2].group === 'doc', 'valid: no rule is the empty rule');
+check(validSheets('no') === null && validSheets(undefined) === null, 'valid: not a list is null');
+check(same(validRule(null), {}) && same(validRule({ days: 99999 }), {}), 'a rule: nothing from nothing, days out of range left out');
+check(ID.test(newId()) && newId() !== newId() && newId().startsWith('s'), 'an id is short, allowed, and new each time');
+check(sheetPath('s1') === 'sheet:s1/' && isSheetPath('sheet:s1/') && !isSheetPath('sheet:s1') && !isSheetPath('collection:s1/') && sheetIdOf('sheet:s1/') === 's1' && sheetIdOf('x/') === '', 'a sheet\'s page, and the id in it');
+
+// Merge: the later one whole; one side's own kept; nothing given is changed.
+const a = [{ id: 'm', name: 'Old', ts: 1, rule: { types: ['q'] }, group: 'doc' }, { id: 'onlyA', name: 'A', rule: {}, group: 'doc' }];
+const b = [{ id: 'm', name: 'New', ts: 2, rule: { words: 'x' }, group: 'date' }, { id: 'onlyB', name: 'B', rule: {}, group: 'doc' }];
+const m = merge(a, b);
+check(m.length === 3 && m[0].name === 'New' && same(m[0].rule, { words: 'x' }) && m[2].id === 'onlyB', 'merge: the later sheet whole, each side\'s own kept');
+check(merge(b, a)[0].name === 'New' && a[0].name === 'Old', 'merge: the later wins whichever order, and what was given is left alone');
+
+// The notes: two documents, three types, a thread, a carried copy, a moment of a recording.
+const day = 86400000, now = Date.parse('2026-11-13T12:00:00Z'), at = (d) => new Date(now - d * day).toISOString();
+const notes = [
+  { id: 'n-q1', doc: 'maths/1.md', type: 'question', quote: 'injective', text: 'Why one to one?', status: 'open', ts: at(40), headingText: '4.1 Injective' },
+  { id: 'n-r1', doc: 'maths/1.md', replyTo: 'n-q1', text: 'because of the Proof below', status: 'open', ts: at(2) },
+  { id: 'n-r2', doc: 'maths/1.md', replyTo: 'n-r1', text: 'a reply to the reply', status: 'open', ts: at(1) },
+  { id: 'n-h1', doc: 'maths/1.md', type: 'important', quote: 'surjective means onto', text: '', status: 'highlight', ts: at(20) },
+  { id: 'n-a1', doc: 'c/pointers.md', type: 'question', quote: 'a pointer is an address', text: 'Of what?', status: 'answered', reply: 'Of an object.', ts: at(10) },
+  { id: 'n-u1', doc: 'c/pointers.md', type: 'unclear', quote: 'décalage', text: '', status: 'highlight', ts: at(5) },
+  { id: 'n-old', doc: 'maths/1.md', type: 'question', quote: 'bijective', text: 'Both?', status: 'open', ts: at(30) },
+  { id: 'n-new', doc: 'maths/1-v2.md', type: 'question', quote: 'bijective', text: 'Both?', status: 'open', ts: at(3), from: { id: 'n-old', doc: 'maths/1.md', at: at(3) }, placed: 'exact' },
+  { id: 'n-m1', doc: 'talks/a.mp3', text: 'listen again', status: 'open', ts: at(8), media: { t: 12 } },
+  { id: 'n-lone', doc: 'c/pointers.md', replyTo: 'gone', text: 'a reply whose note was removed', status: 'open', ts: at(6) },
+];
+const th = threads(notes);
+check(th.tops.length === 8 && same(th.under.get('n-q1').map((x) => x.id), ['n-r1', 'n-r2']) && th.tops.some((x) => x.id === 'n-lone'), 'threads: replies however deep under their note, oldest first; a reply to a removed note on its own');
+
+const inFolder = (f) => (doc) => doc.startsWith(f);
+const ids = (rule, ctx = {}) => matching({ rule }, notes, { now, inWhere: () => true, ...ctx }).map((r) => r.note.id);
+check(same(ids({}), ['n-q1', 'n-h1', 'n-a1', 'n-m1', 'n-lone', 'n-u1', 'n-new']), 'no rule: every top note, oldest first, the carried one once (its copy): ' + ids({}));
+check(same(ids({ types: ['question'] }), ['n-q1', 'n-a1', 'n-new']), 'types: only those: ' + ids({ types: ['question'] }));
+check(same(ids({ types: ['question', 'unclear'] }), ['n-q1', 'n-a1', 'n-u1', 'n-new']), 'types: any one of them is enough');
+check(same(ids({ kinds: ['highlight'] }), ['n-h1', 'n-u1']), 'kinds: bare highlights: ' + ids({ kinds: ['highlight'] }));
+check(same(validRule({ kinds: ['open', 'answered'] }), {}) && same(ids(validRule({ kinds: ['answered'] })), ids({})), 'kinds: only the two; another is no kind, and narrows nothing once cleaned');
+check(same(ids({ kinds: ['note'] }), ['n-q1', 'n-a1', 'n-m1', 'n-lone', 'n-new']), 'kinds: with a note (a moment of a recording too)');
+check(same(ids({ where: ['c/'] }, { inWhere: inFolder('c/') }), ['n-a1', 'n-lone', 'n-u1']), 'where: only those documents');
+check(same(ids({ where: ['maths/1.md'] }, { inWhere: (d) => d === 'maths/1.md' }), ['n-q1', 'n-old', 'n-h1']), 'where: the original of a carried note is shown where its copy is not among the found: ' + ids({ where: ['x'] }, { inWhere: (d) => d === 'maths/1.md' }));
+check(same(ids({ days: 7 }), ['n-q1', 'n-lone', 'n-u1', 'n-new']), 'days: the last week, and an old note with a reply written since: ' + ids({ days: 7 }));
+check(same(ids({ since: now - 15 * day }), ['n-q1', 'n-a1', 'n-m1', 'n-lone', 'n-u1', 'n-new']), 'since: from a time on');
+check(same(ids({ words: 'PROOF' }), ['n-q1']) && same(ids({ words: 'decalage' }), ['n-u1']) && same(ids({ words: 'injective one' }), ['n-q1']) && same(ids({ words: 'object' }), []), 'words: in a reply, whatever the case or the accents, every word asked for; an old answer left on a note is not looked in');
+check(same(ids({ types: ['question'], kinds: ['note'], where: ['maths/'], days: 7 }, { inWhere: inFolder('maths/') }), ['n-q1', 'n-new']), 'all the parts hold together');
+check(matching({ rule: {} }, notes, { now, inWhere: () => true })[0].replies.length === 2, 'a found note comes with its replies');
+check(matches({ kinds: ['highlight'] }, { quote: 'x', text: '  ' }, [], {}) && !matches({ kinds: ['highlight'] }, { text: '' }, [], {}), 'a bare highlight is words (or a moment) with nothing written');
+
+// The layouts.
+const rows = matching({ rule: {} }, notes, { now, inWhere: () => true });
+const ctx = { docOrder: ['c/pointers.md', 'maths/1.md'], docTitle: (p) => 'T:' + p, types: ['important', 'question', 'unclear'], typeName: (t) => t.toUpperCase(), dayLabel: (ms) => new Date(ms).toISOString().slice(0, 10) };
+const byDoc = grouped(rows, 'doc', ctx);
+check(same(byDoc.map((g) => g.key), ['c/pointers.md', 'maths/1.md', 'maths/1-v2.md', 'talks/a.mp3']) && byDoc[0].label === 'T:c/pointers.md' && same(byDoc[0].rows.map((r) => r.note.id), ['n-a1', 'n-lone', 'n-u1']), 'by document: in the list\'s order, the rest by name after, each oldest first: ' + byDoc.map((g) => g.key));
+const byType = grouped(rows, 'type', ctx);
+check(same(byType.map((g) => g.label), ['IMPORTANT', 'QUESTION', 'UNCLEAR', 'No type']) && byType[3].rows.length === 2, 'by type: in the types\' order, those with none last: ' + byType.map((g) => g.label));
+const byDate = grouped(rows, 'date', ctx);
+check(byDate.length === 7 && byDate[0].rows[0].note.id === 'n-new' && byDate[6].rows[0].note.id === 'n-q1', 'by date: a day each, the latest first');
+check(grouped([], 'doc', ctx).length === 0, 'nothing found, nothing laid out');
+
+// A rule in a line.
+const names = { typeName: (t) => t[0].toUpperCase() + t.slice(1), whereName: (t) => t.replace(/\/$/, ''), dateLabel: () => '1 Nov' };
+check(ruleLine({}, names) === 'every highlight and note', 'a line: the empty rule');
+check(ruleLine({ types: ['question', 'unclear'], kinds: ['note'], where: ['maths/', '#exam'], days: 30, words: 'proof' }, names) === 'Question, Unclear · with a note · in maths, #exam · the last 30 days · “proof”', 'a line: every part: ' + ruleLine({ types: ['question', 'unclear'], kinds: ['note'], where: ['maths/', '#exam'], days: 30, words: 'proof' }, names));
+check(ruleLine({ since: 5 }, names) === 'since 1 Nov' && ruleLine({ days: 1 }, names) === 'the last day', 'a line: since a day, and one day');
+
+console.log(bad ? `${bad} of ${n} FAILED` : `PASS: ${n} checks (sheets)`);
+process.exit(bad ? 1 : 0);

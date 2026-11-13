@@ -803,6 +803,49 @@ const checks = [
     check(t, look.weights.join() === '400' && JSON.stringify(look.re) === JSON.stringify([['↳ a reply', 22], ['↳ a reply to the reply', 22]]), `exported as a web page: the notes not bold, each reply (a reply to a reply too) one step in (${JSON.stringify(look)})`);
   }],
 
+  // "copy" under a note (13 November 2026): the note and every reply under it, as rich text by default (the highlight in
+  // italics in quotes, the note in bold, its picture inside the copy, a link to a document pointed at the hub) with the
+  // Markdown beside it; "copy as Markdown" at the top of the notes copies the Markdown alone, and is kept on the device.
+  ['copy a note', async (t) => {
+    const d = 'discrete-math/lessons/6-counting.md';
+    const top = await api('/api/notes', 'POST', { doc: d, quote: 'without listing them', text: 'Why **this** works\n\n![a photo](trips/pictures/photo-1.png) and [the trip](trips/notes.md)' });
+    const re1 = await api('/api/notes', 'POST', { doc: d, replyTo: top.id, text: 'copied reply' });
+    await api('/api/notes', 'POST', { doc: d, replyTo: re1.id, text: 'copied reply to the reply' });
+    await api('/api/notes', 'POST', { doc: d, text: 'not under it' });
+    const p = await page(t);
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    await open(p, d);
+    const btn = (id) => `#notes .note[data-id="${id}"] > .meta button.copyNote`;
+    await until(p, (sel) => document.querySelector(sel), btn(top.id));
+    const asked = await p.evaluate(() => document.querySelector('#notes select.copyAs')?.value);
+    await p.click(btn(top.id));
+    await until(p, (sel) => document.querySelector(sel).textContent === 'copied', btn(top.id), 15000);
+    const clip = () => p.evaluate(async () => { const [item] = await navigator.clipboard.read(); const out = { types: [...item.types] }; for (const ty of item.types) out[ty] = await (await item.getType(ty)).text(); return out; });
+    const rich = await clip(), html = rich['text/html'] || '';
+    const look = await p.evaluate((h) => {
+      const box = document.createElement('div');
+      box.innerHTML = h;
+      return { em: box.querySelector('em')?.textContent, strong: [...box.querySelectorAll('strong')].map((b) => b.textContent).join('|'),
+        img: (box.querySelector('img')?.getAttribute('src') || '').slice(0, 22), link: box.querySelector('a')?.getAttribute('href') || '',
+        replies: [...box.querySelectorAll(':scope > div')].slice(1).map((x) => x.textContent.trim()), indent: [...box.querySelectorAll(':scope > div')].slice(1).every((x) => parseFloat(x.style.marginLeft) > 0) };
+    }, html);
+    check(t, asked === 'rich' && look.em === '“without listing them”' && /^Why \|this\| works\|/.test(look.strong) && look.img === 'data:image/png;base64,'
+      && look.link === base + '/?doc=' + encodeURIComponent('trips/notes.md') && look.replies.join('|') === '↳ copied reply|↳ copied reply to the reply' && look.indent && !html.includes('not under it'),
+      `rich text by default: the highlight in italics in quotes, the note in bold, its picture inside, the link to the hub, every reply under it set in, nothing else (${JSON.stringify(look)})`);
+    check(t, rich['text/plain']?.startsWith('*“without listing them”*\n\n**Why** **this** **works**') && rich['text/plain'].includes('↳ **copied reply to the reply**'),
+      `the Markdown beside it, for a place that takes plain text (${JSON.stringify(rich['text/plain'])})`);
+    await p.selectOption('#notes select.copyAs', 'md');
+    await until(p, (sel) => document.querySelector(sel), btn(re1.id));
+    await p.click(btn(re1.id));
+    await until(p, (sel) => document.querySelector(sel).textContent === 'copied', btn(re1.id));
+    const md = await clip();
+    await p.reload();
+    await until(p, () => document.querySelector('#notes select.copyAs'));
+    const kept = await p.evaluate(() => document.querySelector('#notes select.copyAs').value);
+    check(t, md['text/plain'] === '**copied reply**\n\n↳ **copied reply to the reply**\n' && !md['text/html'] && kept === 'md',
+      `"copy as Markdown": a reply and the reply under it, as Markdown alone; the choice kept on reloading (${JSON.stringify({ md, kept })})`);
+  }],
+
   // A folder's page as a table: the switch over its listing; a line for each file with its kind, its size from the
   // server, when it changed and a download button; the headings sort it; the choice kept for the folder.
   ['folder as a table', async (t) => {
@@ -2679,6 +2722,97 @@ const checks = [
     check(t, true, 'most notes first');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['sheets', async (t) => {
+    // Sheets (13 November 2026; TODO.md, "Sheets: highlights and notes brought together"): a section of the list, a
+    // sheet made from its dialog, its page (what its rule finds, laid out three ways), a press on a passage going to
+    // it in its document with the way back, a note made since arriving by itself, the sheet on the hub and on a phone.
+    const cfg0 = await api('/api/config'), kinds = cfg0.highlights.map((h) => h.id), [tA, tB] = kinds;
+    // Two documents of its own, in a folder of their own: the sheet looks there, whatever notes other checks left elsewhere.
+    const a = 'sheetdocs/top.md', b = 'sheetdocs/trip.md', n0 = (await api('/api/notes')).length;
+    await fetch(base + '/api/upload?path=' + encodeURIComponent(a), { method: 'POST', body: '# top\n\nSome text to read in the first.\n' });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent(b), { method: 'POST', body: '# Trip notes\n\nWhere we went.\n' });
+    const q1 = await api('/api/notes', 'POST', { doc: a, quote: 'Some text to read', text: 'why is this **here**?', type: tA });
+    await api('/api/notes', 'POST', { doc: a, replyTo: q1.id, text: 'a reply under it' });
+    await api('/api/notes', 'POST', { doc: b, quote: 'Where we went', text: '', type: tA });
+    await api('/api/notes', 'POST', { doc: b, quote: 'Trip notes', text: 'of the other type', type: tB });
+    const p = await page(t);
+    await p.goto(base + '/');
+    await until(p, () => document.querySelector('#tree summary[data-name="Sheets"]'));
+    check(t, await p.evaluate(() => { const s = document.querySelector('#tree summary[data-name="Sheets"]'); return !!s.querySelector('button.plus') && !document.querySelector('#tree summary[data-name="Live"]'); }), 'the list has a Sheets section with its “+”, there before any sheet is made, and no kinds under it yet');
+    // The dialog: a name, one highlight type pressed; how many it finds is said as the rule is made.
+    await p.evaluate(() => document.querySelector('#tree summary[data-name="Sheets"] button.plus').click());
+    await until(p, () => document.querySelector('#gate .card.sheetAsk input'));
+    await p.fill('#gate .card.sheetAsk input', 'First type');
+    // A place found by its name; then a type pressed.
+    await p.fill('#gate .sheetPart input[aria-label="Find a place by its name"]', 'sheetdoc');
+    await until(p, () => /sheetdocs/.test(document.querySelector('#gate .sheetSug')?.textContent || ''));
+    await p.click('#gate .sheetSug');
+    const placed = await p.evaluate(() => ({ said: document.querySelector('#gate .sheetFound').textContent, chips: [...document.querySelectorAll('#gate .sheetPart .sheetChips')].at(-1).textContent }));
+    check(t, /^3 /.test(placed.said) && /sheetdocs/.test(placed.chips), `a place typed is offered by its name, and the dialog says how many the rule finds now (“${placed.said}”, ${placed.chips})`);
+    await p.evaluate(() => document.querySelector('#gate .sheetChips .tag').click());
+    const one = await p.evaluate(() => ({ said: document.querySelector('#gate .sheetFound').textContent, pressed: document.querySelector('#gate .sheetChips .tag').getAttribute('aria-pressed') }));
+    check(t, /^2 /.test(one.said) && one.pressed === 'true', `and again as a type is pressed (“${one.said}”)`);
+    await p.click('#gate button.main');
+    await until(p, () => document.querySelector('.pane.active article.sheetPage h1')?.textContent === 'First type');
+    let cfg;
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).sheets?.length; i++) await p.waitForTimeout(100);
+    const made = cfg.sheets?.[0];
+    check(t, made?.name === 'First type' && JSON.stringify(made.rule) === JSON.stringify({ types: [tA], where: ['sheetdocs/'] }) && made.group === 'doc' && !made.curated, `made, its page opens and it is on the hub with its rule (${JSON.stringify(made)})`);
+    const sp = 'sheet:' + made.id + '/';
+    const shown = await p.evaluate(() => ({
+      groups: [...document.querySelectorAll('.pane.active .sheetGroup > h2')].map((h) => h.textContent),
+      rows: [...document.querySelectorAll('.pane.active .sheetRow')].map((r) => ({ q: r.querySelector('.quote')?.textContent || '', style: r.querySelector('.quote') && getComputedStyle(r.querySelector('.quote')).fontStyle, bold: r.querySelector('.sheetText') && getComputedStyle(r.querySelector('.sheetText')).fontWeight, strong: !!r.querySelector('.sheetText strong'), reply: r.querySelector('.sheetReply')?.textContent || '' })),
+      rule: document.querySelector('.pane.active .sheetRule').textContent, count: document.querySelector('.pane.active .sheetCount').textContent,
+      nav: [...document.querySelectorAll('#tree summary[data-name="Live"] ~ .kids .file')].map((r) => r.textContent),
+    }));
+    check(t, shown.groups.length === 2 && shown.rows.length === 2 && shown.rows[0].q === 'Some text to read' && shown.rows[0].style === 'italic' && Number(shown.rows[0].bold) >= 600 && shown.rows[0].strong && /a reply under it/.test(shown.rows[0].reply) && shown.rows[1].q === 'Where we went' && /2 passages/.test(shown.count),
+      `its page: a part for each document, each passage’s words in italics, what was written in bold as markdown, the reply under it; the other type is not there (${JSON.stringify(shown)})`);
+    check(t, shown.nav.length === 1 && /^First type2$/.test(shown.nav[0]), `the list has it under “Live”, with how many it finds (${shown.nav})`);
+    // Laid out by type, and by date: kept on the hub.
+    await p.click('.pane.active .sheetBar button[data-lay="type"]');
+    await until(p, () => document.querySelectorAll('.pane.active .sheetGroup').length === 1 && document.querySelector('.pane.active .sheetBar button[data-lay="type"]').getAttribute('aria-pressed') === 'true');
+    for (let i = 0; i < 40 && (cfg = await api('/api/config')).sheets[0].group !== 'type'; i++) await p.waitForTimeout(100);
+    check(t, cfg.sheets[0].group === 'type' && await p.evaluate(() => /top/i.test(document.querySelector('.pane.active .sheetRow .meta').textContent)), 'laid out by type: one part, each passage says its document, and the layout is kept on the hub');
+    // A press on a passage's words: its document, the highlight, the way back to the sheet.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .sheetRow .quote')].find((x) => x.textContent === 'Where we went').click());
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Trip notes' && document.querySelector('#notes .note.linkedTo'));
+    check(t, await p.evaluate(() => !!document.querySelector('.pane.active mark[data-note]')), 'a press on a passage goes to it in its document, its note marked in the panel');
+    await p.evaluate(() => document.querySelector('#notes .wayBack, .wayBack')?.click());
+    const back = await until(p, () => document.querySelector('.pane.active article.sheetPage h1')?.textContent === 'First type', null, 4000).then(() => true, () => false);
+    check(t, back, 'and the way back comes to the sheet again');
+    // A highlight made since (on another device, through the hub) is on the sheet without a reload.
+    if (!back) await open(p, sp);
+    await api('/api/notes', 'POST', { doc: b, quote: 'Trip', text: 'made since', type: tA });
+    await until(p, () => document.querySelectorAll('.pane.active .sheetRow').length === 3, null, 15000);
+    check(t, true, 'a note made elsewhere since is on the open sheet by itself');
+    // Its rule changed: only those with a note.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((x) => /change what it finds/.test(x.textContent)).click());
+    await until(p, () => document.querySelector('#gate .card.sheetAsk'));
+    await p.evaluate(() => [...document.querySelectorAll('#gate .sheetChips .tag')].find((x) => x.textContent === 'with a note').click());
+    await p.click('#gate button.main');
+    await until(p, () => document.querySelectorAll('.pane.active .sheetRow').length === 2 && /with a note/.test(document.querySelector('.pane.active .sheetRule').textContent));
+    check(t, true, '“change what it finds…” narrows it, and its page says the rule in a line');
+    // A sheet made on another device reaches this one; one arranged by hand is under "Curated".
+    await api('/api/config', 'PUT', { sheets: [...(await api('/api/config')).sheets, { id: 'sElse', name: 'From elsewhere', ts: Date.now(), rule: { words: 'other type', where: ['sheetdocs/'] }, group: 'doc' }, { id: 'sCur', name: 'By hand', ts: Date.now(), rule: {}, group: 'doc', curated: true, items: [], hidden: [] }] });
+    await until(p, () => document.querySelector('#tree .file[data-path="sheet:sElse/"]') && document.querySelector('#tree summary[data-name="Curated"] ~ .kids .file[data-path="sheet:sCur/"]'), null, 15000);
+    check(t, await p.evaluate(() => /1$/.test(document.querySelector('#tree .file[data-path="sheet:sElse/"]').textContent)), 'a sheet made on another device shows in the list without a reload, with its count; a curated one under “Curated”');
+    // On a phone: the page inside the screen, a passage a full touch target, the dialog inside the screen.
+    const m = await page(t, PHONE);
+    await open(m, sp);
+    await until(m, () => document.querySelector('article.sheetPage .sheetRow .quote'));
+    const ph = await m.evaluate(() => { const q = document.querySelector('article.sheetPage .sheetRow .quote').getBoundingClientRect(), a = document.querySelector('article.sheetPage'); return { h: q.height, right: q.right, wide: document.documentElement.scrollWidth, over: a.scrollWidth > a.clientWidth + 1 }; });
+    check(t, ph.h >= 44 && ph.right <= 390 && ph.wide <= 390 && !ph.over, `on a phone the sheet is inside the screen and a passage is at least 44 px to press (${JSON.stringify(ph)})`);
+    await m.evaluate(() => [...document.querySelectorAll('article.sheetPage .editFront button')].find((x) => /change what it finds/.test(x.textContent)).click());
+    await until(m, () => document.querySelector('#gate .card.sheetAsk'));
+    const dlg = await m.evaluate(() => { const c = document.querySelector('#gate .card.sheetAsk').getBoundingClientRect(); return { left: c.left, right: c.right, top: c.top, bottom: c.bottom }; });
+    check(t, dlg.left >= 0 && dlg.right <= 390 && dlg.top >= 0 && dlg.bottom <= 844, `and its dialog is inside the screen (${JSON.stringify(dlg)})`);
+    // Deleted: asked twice, gone from the hub; the notes are where they were.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((x) => x.textContent === 'delete sheet').click());
+    check(t, await p.evaluate(() => /really delete/.test([...document.querySelectorAll('.pane.active .editFront button')].at(-1).textContent)), 'deleting asks again first');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].at(-1).click());
+    for (let i = 0; i < 40 && (cfg = await api('/api/config')).sheets?.some((s) => s.id === made.id); i++) await p.waitForTimeout(100);
+    check(t, !cfg.sheets.some((s) => s.id === made.id) && (await api('/api/notes')).length === n0 + 5, 'deleted, it is gone from the hub and every highlight and note is where it was');
+  }],
   ['item menu', async (t) => {
     // The same few actions wherever a thing is seen: from the context menu on a computer, a long press on a phone.
     const p = await page(t);
@@ -3540,12 +3674,16 @@ const checks = [
     await until(p, () => {
       if (document.querySelector('.devboxHost .db-area')) return true;
       const now = Date.now();
-      if (now - (window.__consolePressed || 0) > 1500) { window.__consolePressed = now; [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].find((x) => x.offsetParent)?.click(); }
+      const shown = (q) => [...document.querySelectorAll(q)].find((x) => x.offsetParent), line = shown('#tree summary[data-path="devbox:console"]');
+      // The list drawn again with the Code section closed takes the line away (seen 13 November 2026: after 15 s the
+      // page had no console line at all, `line: []` in what the failure says): the section is opened again, as above.
+      if (!line) { const code = shown('#tree summary[data-name="Code"]'); if (code && !code.parentElement.open) code.click(); return false; }
+      if (now - (window.__consolePressed || 0) > 1500) { window.__consolePressed = now; line.click(); }
       return false;
     }, null, 15000).catch(async (e) => {
       // What the page shows instead (seen on CI 1 November 2026, two runs in four, not reproduced elsewhere): said, then failed.
       const seen = await p.evaluate(async () => ({ tab: document.querySelector('.pane.active .tab.active')?.textContent, body: document.querySelector('.pane.active')?.innerText.slice(0, 300),
-        manifest: await fetch('/vendor/devbox/manifest.json').then((r) => r.status + ' ' + r.statusText, (x) => String(x)), sheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href) })).catch((x) => String(x));
+        dbg: { gate: document.getElementById('gate')?.hidden, body: document.body.className, line: [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].map((x) => [!!x.offsetParent, x.className, typeof x.onclick]), tabs: [...document.querySelectorAll('.tab')].map((x) => x.textContent), search: location.search, pick: document.getElementById('pickBar')?.hidden }, manifest: await fetch('/vendor/devbox/manifest.json').then((r) => r.status + ' ' + r.statusText, (x) => String(x)), sheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href) })).catch((x) => String(x));
       throw new Error(e.message + ' — the page: ' + JSON.stringify(seen));
     });
     check(t, /Console/.test(await p.evaluate(() => document.querySelector('.pane.active .tab.active')?.textContent || '')), 'it opens in a tab of its own');

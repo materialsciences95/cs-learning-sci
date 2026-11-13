@@ -5,8 +5,10 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
+import { copySet, copyMarkdown, writeRich } from './js/copy.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
+import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
 // (sw.js keeps both), so this page never pairs one version's files with another's. Its text anchors and its highlights
@@ -3125,6 +3127,7 @@ async function noteOp(op) {
   saveLocal();
   renderNotes();
   renderTree();
+  refreshSheets(true);   // a sheet that is open shows the change
   renderNet();
   await flush();
 }
@@ -4264,6 +4267,8 @@ function applyLocks() {
   docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
   // Each collection's page (see collectionBody).
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
+  // Each sheet's page (see sheetBody).
+  for (const x of sheets) docMap.set(sheetPath(x.id), { path: sheetPath(x.id), title: x.name, gallery: 'sheet', side: false, front: false });
   fileTagIdx = tagIdx = null;   // the tags files give themselves are the list's (see fileTagged), so before the tags' pages
   registerTags();
   collMembers = new Map();
@@ -4826,13 +4831,14 @@ const KIND_ICONS = {
   notes: '<path d="M6 2h9l5 5v15H6zM15 2v5h5M9 12h8M9 16h8M9 8h3"/>',
   pin: '<path d="M9 3h6l-1 7 3 3H7l3-3zM12 13v8"/>',
   inbox: '<path d="M3 13l3-9h12l3 9v7H3zM3 13h5l1 3h6l1-3h5"/>',
+  sheet: '<path d="M5 3h14v18H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   coll: '<path d="M3 7h6l2 2h10v11H3zM3 7V4h6l2 2"/><path d="M12 11.5l1.1 2.3 2.5.3-1.8 1.7.5 2.5-2.3-1.2-2.3 1.2.5-2.5-1.8-1.7 2.5-.3z"/>',
 };
 // Notes: a folder where more than this share of what is in it, its folders' contents counted too, is markdown.
 const NOTES_SHARE = 0.5;
 const CODE_SHARE = 0.5;   // Code: a folder where more than this share is source files (see isSource)
 const CATS = [['notes', 'Notes'], ['code', 'Code'], ['mixed', 'Mixed'], ['audio', 'Audio'], ['video', 'Video'], ['pics', 'Image/video galleries'], ['docs', 'Books and documents']];
-const KIND_SAYS = { notes: 'Notes: mostly markdown', code: 'Code: a codebase',  mixed: 'A mix of kinds', audio: 'Sound', video: 'Video', pics: 'Pictures, and galleries of saved links', docs: 'Books and documents', inbox: 'What was added, the latest first' };
+const KIND_SAYS = { notes: 'Notes: mostly markdown', code: 'Code: a codebase',  mixed: 'A mix of kinds', audio: 'Sound', video: 'Video', pics: 'Pictures, and galleries of saved links', docs: 'Books and documents', inbox: 'What was added, the latest first', sheet: 'Sheets: highlights and notes from anywhere, brought together' };
 let folderBits = new Map();   // folder -> what is inside it: 1 sound, 2 video, 4 documents, 8 pictures, 16 files of saved links
 let folderCount = new Map();   // folder -> [how many things are inside it (a book is one), how many of them markdown]
 function countKinds() {
@@ -5038,6 +5044,7 @@ function renderTree() {
   }
   if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
   drawCollections(section, draw, root, counts);
+  drawSheets(section);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
   if (!uploadsShown() && !finding) {
     const u = unfiled(), n = u.folders.length + u.files.length;
@@ -9585,12 +9592,13 @@ async function showConsole(pane) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : lineName(folder)));
   scroller.append(article);
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
   // The folder's own page is whatever the folder is (see folderBody); its music page lists every sound file in it.
   if (kind === 'collection') collectionBody(article, pane, collIdOf(path));
+  else if (kind === 'sheet') sheetBody(article, pane, sheetIdOf(path));
   else if (kind === 'tag') tagBody(article, pane, tagOfPath(path));
   else if (kind === 'inbox') inboxBody(article, pane, folder);
   else if (path.endsWith('/')) folderBody(article, pane, folder, ['one', 'set', 'folder'].includes(kind) ? null : kind);
@@ -9604,12 +9612,13 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection' || kind === 'tag') addCollectionCrumbs(article, pane, kind === 'tag' ? null : collIdOf(path)); else addCrumbs(article, pane, folder, path);
+  if (kind === 'collection' || kind === 'tag' || kind === 'sheet') addCollectionCrumbs(article, pane, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, folder, path);
   // A collection's page has what is done to it under it, as a folder's has; so has a tag's.
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); article.append(acts); }
   if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); article.append(acts); }
+  if (kind === 'sheet') { const acts = el('div', 'editFront'); acts.append(...sheetActs(sheetIdOf(path))); article.append(acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag') {
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet') {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
@@ -9619,7 +9628,7 @@ function showGallery(pane, path) {
     article.append(acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag') { addLockTop(article, folder); addKeepTop(article, folder); }
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
@@ -9895,6 +9904,7 @@ function itemOf(node) {
 function itemFromPath(path) {
   if (!path) return null;
   if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path) };
+  if (isSheetPath(path)) return sheetById(sheetIdOf(path)) ? { kind: 'sheet', id: sheetIdOf(path) } : null;
   if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6) };
   if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1) };
   const at = path.search(/\.epub\//i);
@@ -9971,6 +9981,15 @@ function itemActions(it) {
     put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
     put('Rename…', () => showGate(`Rename “${c.name}”`, (card) => { const [w, name] = field('Its name'), go = el('button', 'main', 'Rename'); name.value = c.name; go.onclick = () => { renameCollection(it.id, name.value); closeGate(); }; onEnter(name, () => go.click()); card.append(w, go); }, true));
     put('Delete collection (nothing in it is removed)', () => { const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(it.id); if (activeDoc() === collPath(it.id) && up && docOf(up)) openDoc(up); }, true);
+  } else if (it.kind === 'sheet') {
+    const s = sheetById(it.id), h = sheetHere(it.id);
+    if (!s) return out;
+    put('Open', () => openDoc(sheetPath(it.id)));
+    newTab('Open in a new tab', sheetPath(it.id));
+    put('Change what it finds…', () => askSheet(it.id));
+    put('Another like it…', () => askSheet(null, s.rule));
+    if (h.missing.length && net.online && !keeping) put(`Keep the documents it draws from on this device (${h.missing.length})`, () => keepSheet(it.id));
+    put('Delete sheet (no highlight or note is removed)', () => { const was = activeDoc() === sheetPath(it.id); deleteSheet(it.id); if (was && config.front && docOf(config.front)) openDoc(config.front); }, true);
   } else if (it.kind === 'collections') {
     // The "Collections" line of the file list had no menu, so a right click on it gave the browser's own (13 November 2026).
     const det = it.el.parentNode, any = [...det.querySelectorAll(':scope > .kids details')];
@@ -11183,7 +11202,7 @@ function renderContext() {
     x.type = 'button';
     x.title = 'Stop replying';
     x.onclick = () => { replyTo = null; renderContext(); };
-    const said = (to.text || to.reply || to.quote || '').replace(/\s+/g, ' ').trim();
+    const said = (to.text || to.quote || '').replace(/\s+/g, ' ').trim();
     c.append('Replying to ', x, el('b', '', '“' + (said.length > 80 ? said.slice(0, 80) + '…' : said) + '”'));
   } else if (hl) {
     const x = el('button', '', '×');
@@ -11332,12 +11351,13 @@ async function loadNotes({ quiet = false } = {}) {
       seeStamps(notes);
       saveLocal();
       if (quiet && notesShown(got) === shown) return;
-      if (quiet && panelShown() === panel) { renderLatest(); renderTree(); return; }
+      if (quiet && panelShown() === panel) { renderLatest(); renderTree(); refreshSheets(true); return; }
     }
     catch (e) { notes = store.get('notes:' + config.root) || notes; if (e.refused) { net.said = 'Notes shown are this device\'s copy: ' + e.message + '.'; renderNet(); } }
   }
   renderNotes();
   renderTree();
+  refreshSheets(true);
 }
 
 $('composer').onsubmit = async (e) => {
@@ -11924,6 +11944,342 @@ function drawCollections(section, draw, root, counts) {
 }
 // The section of the list a folder at the top is in: the starter collection's, when the starter material is one; else
 // its own line's, or its kind's.
+
+// ---- sheets: highlights and notes from any number of documents, brought together ------------------------------------
+// (TODO.md, "Sheets: highlights and notes brought together"; js/sheets.js has the part that needs no page.) A sheet is
+// a rule (highlight types, kinds, places, a time, words) and what it shows is worked out from the notes each time it is
+// drawn: a reference, never a copy, so a note edited is edited on every sheet. Kept on the hub as the collections are
+// (hub.json's "sheets", the same on every device), with a copy on this device for when the hub is out of reach; a
+// change made then is sent once it answers ("sheetsDue") and merged with the hub's (the later of each sheet).
+// A sheet's page is at sheetPath(id) (made up, as a collection's is). Arranging a sheet by hand (pin, hide, order,
+// headings: "curated") is the plan's second step; its shape is kept and sent already, and nothing here arranges yet.
+let sheets = [];
+const sheetById = (id) => sheets.find((s) => s.id === id);
+function loadSheets() {
+  const root = config.root, mine = validSheets(store.get('sheets:' + root)), theirs = validSheets(config.sheets), due = store.get('sheetsDue:' + root);
+  sheets = due && mine ? mergeSheets(theirs || [], mine) : theirs || mine || [];
+  store.set('sheets:' + root, sheets);
+  if (due) sendSheets();
+}
+async function sendSheets() {
+  const root = config.root;
+  store.set('sheetsDue:' + root, true);
+  try {
+    const c = await api('/api/config', 'PUT', { sheets });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('sheetsDue:' + root, false);
+  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
+}
+function saveSheets() {
+  store.set('sheets:' + config.root, sheets);
+  sendSheets();
+  applyLocks();   // a sheet's page is registered there
+  refreshSheets();
+}
+// The settings were read again because hub.json changed (on another device, perhaps): the sheets, if they differ.
+function sheetsChanged() {
+  if (store.get('sheetsDue:' + config.root)) return;
+  const theirs = validSheets(config.sheets) || [];
+  if (JSON.stringify(theirs) === JSON.stringify(sheets)) return;
+  sheets = theirs;
+  store.set('sheets:' + config.root, sheets);
+  applyLocks();
+  refreshSheets();
+}
+// Draw again whatever shows the sheets: the list, and any sheet's page that is open (`pagesOnly`: the notes changed,
+// the list of sheets did not).
+function refreshSheets(pagesOnly = false) {
+  if (!pagesOnly) renderTree();
+  for (let i = 0; i < views.length; i++) if (isSheetPath(state.panes[i]?.active)) showDoc(i, null, true);
+}
+// What a rule finds now: [{ note, replies }], oldest first (js/sheets.js, matching). Notes on what is locked are left out.
+function sheetRows(sheet) {
+  const where = sheet.rule.where?.length ? new Set(sheet.rule.where.flatMap((t) => expandTarget(t))) : null;
+  return sheetMatching(sheet, notes.filter((n) => !gateOf(n.doc)), { now: Date.now(), inWhere: (doc) => where.has(doc) || [...where].some((p) => bookSet.has(p) && inBook(p, doc)) });
+}
+const sheetNames = {
+  typeName: (id) => types().find((t) => t.id === id)?.name || id,
+  whereName: (t) => targetLabel(t),
+  dateLabel: (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }),
+};
+function makeSheet(name, rule) {
+  const s = { id: newSheetId(), name: name.trim().slice(0, 100), ts: Date.now(), rule: validRule(rule), group: 'doc' };
+  sheets = [...sheets, s];
+  saveSheets();
+  return s;
+}
+function changeSheet(id, fields) {
+  const s = sheetById(id);
+  if (!s) return;
+  if (fields.name?.trim()) s.name = fields.name.trim().slice(0, 100);
+  if (fields.rule) s.rule = validRule(fields.rule);
+  if (fields.group) s.group = fields.group;
+  s.ts = Date.now();
+  saveSheets();
+}
+// Takes the sheet out of the list, and nothing else: the highlights and notes it showed are where they were.
+function deleteSheet(id) {
+  sheets = sheets.filter((s) => s.id !== id);
+  saveSheets();
+}
+// The documents a sheet draws from, as a tag's are counted for keeping (tagHere): those that can be kept, those not
+// here yet. A page of a book counts as its page; going to a note needs its document on this device.
+function sheetHere(id) {
+  const s = sheetById(id), paths = new Set(s ? sheetRows(s).map((r) => r.note.doc) : []);
+  const items = docs.filter((d) => paths.has(d.path) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
+  const missing = items.filter((d) => !kept.has(d.path));
+  return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, busy: keeping?.label === 'sheet:' + id };
+}
+async function keepSheet(id) {
+  const { missing } = sheetHere(id);
+  if (missing.length) await keepAll('sheet:' + id, missing);   // each counts only once read back from this device (keepCopy)
+  refreshSheets();
+}
+// "New sheet" and "change what it finds…": its name and its rule, each part optional, with how many it finds now said
+// as the rule is made. `id`: the sheet being changed; `from`: a rule to start from.
+function askSheet(id = null, from = null) {
+  const s = id ? sheetById(id) : null;
+  if (id && !s) return;
+  const rule = structuredClone(s?.rule || from || {});
+  rule.types = rule.types || []; rule.kinds = rule.kinds || []; rule.where = rule.where || [];
+  showGate(s ? `“${s.name}”: what it finds` : 'A new sheet', (card) => {
+    card.classList.add('sheetAsk');
+    const [nameWrap, name] = field('Its name'), found = el('p', 'sub sheetFound'), go = el('button', 'main', s ? 'Save' : 'Make it');
+    name.value = s?.name || '';
+    name.maxLength = 100;
+    const count = () => { const n = sheetRows({ rule: validRule(rule) }).length; found.textContent = n ? `${n} ${n === 1 ? 'highlight or note' : 'highlights and notes'} now. It fills itself as more are made.` : 'Nothing yet: it fills itself as highlights and notes are made.'; };
+    const chips = (label, list, all, paint) => {
+      const row = el('div', 'tags sheetChips');
+      for (const [value, text, colour] of all) {
+        const b = el('button', 'tag', text);
+        b.type = 'button';
+        if (colour) { b.style.borderLeft = `10px solid ${colour}`; }
+        const draw = () => b.setAttribute('aria-pressed', list.includes(value));
+        b.onclick = () => { if (list.includes(value)) list.splice(list.indexOf(value), 1); else list.push(value); draw(); paint?.(); count(); };
+        draw();
+        row.append(b);
+      }
+      const wrap = el('div', 'sheetPart');
+      wrap.append(el('h5', '', label), row);
+      return wrap;
+    };
+    // Where: the places chosen as chips (a press takes one out), and a box that finds a place by its name (addables).
+    const whereWrap = el('div', 'sheetPart'), whereRow = el('div', 'tags sheetChips'), whereBox = el('input'), sugs = el('div', 'sheetSugs');
+    whereBox.placeholder = 'a document, folder, tag or collection';
+    whereBox.setAttribute('aria-label', 'Find a place by its name');
+    whereBox.autocomplete = 'off';
+    const drawWhere = () => {
+      whereRow.replaceChildren(...rule.where.map((t) => { const b = el('button', 'tag', targetLabel(t) + ' ×'); b.type = 'button'; b.title = 'Take this place out'; b.onclick = () => { rule.where.splice(rule.where.indexOf(t), 1); drawWhere(); count(); }; return b; }));
+      if (!rule.where.length) whereRow.append(el('small', 'sub', 'everywhere'));
+    };
+    const drawSugs = () => {
+      const typed = whereBox.value.trim();
+      sugs.replaceChildren(...(typed ? addables(typed, null) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 8).map((o) => {
+        const b = el('button', 'sheetSug', o.label);
+        b.type = 'button';
+        b.append(el('small', '', o.where || ''));
+        b.onclick = () => { rule.where.push(o.target); whereBox.value = ''; drawSugs(); drawWhere(); count(); whereBox.focus(); };
+        return b;
+      }));
+    };
+    whereBox.oninput = drawSugs;
+    onEnter(whereBox, () => sugs.querySelector('button')?.click());
+    whereWrap.append(el('h5', '', 'Where'), whereRow, whereBox, sugs);
+    // When: any time, the last so many days, or since a day.
+    const whenWrap = el('div', 'sheetPart'), whenSel = el('select'), sinceBox = el('input');
+    sinceBox.type = 'date';
+    sinceBox.setAttribute('aria-label', 'Since this day');
+    whenSel.setAttribute('aria-label', 'When');
+    for (const [v, t] of [['', 'any time'], ['7', 'the last 7 days'], ['30', 'the last 30 days'], ['90', 'the last 90 days'], ['365', 'the last year'], ['since', 'since a day…']]) whenSel.append(new Option(t, v));
+    const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+    if (rule.days && ![7, 30, 90, 365].includes(rule.days)) whenSel.append(new Option(`the last ${rule.days} days`, String(rule.days)));
+    whenSel.value = rule.days ? String(rule.days) : rule.since ? 'since' : '';
+    if (rule.since) sinceBox.value = day(rule.since);
+    const readWhen = () => {
+      delete rule.days; delete rule.since;
+      sinceBox.hidden = whenSel.value !== 'since';
+      if (whenSel.value === 'since') { const t = sinceBox.value ? new Date(sinceBox.value + 'T00:00:00').getTime() : 0; if (t > 0) rule.since = t; }
+      else if (whenSel.value) rule.days = Number(whenSel.value);
+      count();
+    };
+    whenSel.onchange = sinceBox.onchange = readWhen;
+    sinceBox.hidden = whenSel.value !== 'since';
+    whenWrap.append(el('h5', '', 'When'), whenSel, sinceBox);
+    const [wordsWrap, words] = field('Words in the passage or the note');
+    words.value = rule.words || '';
+    words.maxLength = 200;
+    words.oninput = () => { rule.words = words.value; count(); };
+    go.onclick = () => {
+      if (!name.value.trim()) { name.focus(); return; }
+      closeGate();
+      if (s) changeSheet(id, { name: name.value, rule });
+      else openDoc(sheetPath(makeSheet(name.value, rule).id));
+    };
+    onEnter(name, () => go.click());
+    onEnter(words, () => go.click());
+    card.append(nameWrap);
+    if (types().length) card.append(chips('Highlight types', rule.types, types().map((t) => [t.id, t.name, t.color])));
+    card.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights']]), whereWrap, whenWrap, wordsWrap, found, go);
+    drawWhere();
+    count();
+  }, true);
+}
+// A sheet's page: what it finds in a line, how it is laid out (by document, by type, by date), then each passage: its
+// words in italics on its colour, what was written on it in bold, the user's own replies one step in, and where it is. Nothing answers a note: a sheet
+// only shows what the user made (CLAUDE.md, "Notes"). A press on
+// the words goes to them in their document (followLink: the way back comes here again).
+function sheetBody(article, pane, id) {
+  const s = sheetById(id);
+  if (!s) { article.append(el('p', 'say', 'This sheet is gone.')); return; }
+  const rows = sheetRows(s), all = rows.flatMap((r) => [r.note, ...r.replies]);
+  article.classList.add('sheetPage');
+  article.append(el('p', 'sub sheetRule', sheetRuleLine(s.rule, sheetNames)));
+  const bar = el('div', 'listBar sheetBar'), lay = el('div', 'viewAs');
+  lay.setAttribute('role', 'group');
+  lay.setAttribute('aria-label', 'Laid out by');
+  for (const [v, t] of [['doc', 'by document'], ['type', 'by type'], ['date', 'by date']]) {
+    const b = el('button', '', t);
+    b.type = 'button';
+    b.dataset.lay = v;
+    b.setAttribute('aria-pressed', s.group === v);
+    b.onclick = () => { if (s.group !== v) changeSheet(id, { group: v }); };
+    lay.append(b);
+  }
+  bar.append(lay, el('small', 'sub sheetCount', `${rows.length} ${rows.length === 1 ? 'passage' : 'passages'}`));
+  if (rows.length) {
+    const out = el('select', 'exportNotes');
+    out.title = 'Save what this sheet shows, oldest first, with the colour legend on top';
+    out.setAttribute('aria-label', 'Export this sheet');
+    for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)'], ['md', 'as Markdown (.md)']]) out.append(new Option(t, v));
+    out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(all, f, s.name); };
+    bar.append(out);
+  }
+  article.append(bar);
+  // Keeping what it draws from: the sheet itself is on this device as the notes are; going to a passage needs its document.
+  const h = sheetHere(id);
+  if (h.items.length) {
+    const line = el('p', 'sub sheetKeep');
+    if (h.busy) line.textContent = `keeping… ${keeping.done} of ${keeping.total}`;
+    else if (h.all) line.textContent = `Every document it draws from is on this device (${h.items.length}).`;
+    else {
+      line.textContent = `${h.here} of the ${h.items.length} ${h.items.length === 1 ? 'document' : 'documents'} it draws from ${h.here === 1 ? 'is' : 'are'} on this device. `;
+      if (net.online && !keeping) { const b = el('button', 'qlink', `keep the ${h.missing.length === 1 ? 'other' : h.here ? 'rest' : 'documents'} here (${h.missing.length})`); b.onclick = () => keepSheet(id); line.append(b); }
+      else if (!net.online) line.append('The hub is out of reach: those not here cannot be opened until it answers.');
+    }
+    article.append(line);
+  }
+  if (!rows.length) { article.append(el('p', 'sub', 'Nothing found yet. It fills itself as highlights and notes are made; “change what it finds…” below widens it.')); return; }
+  const docTitle = (p) => { const d = docOf(p); return d ? (isBinary(p) || isMedia(p) ? showName(p) : titleOf(d) || showName(p)) : p.split('/').pop() + ' (not on the hub now)'; };
+  const ctx = { docOrder: docs.map((d) => d.path), docTitle, types: types().map((t) => t.id), typeName: sheetNames.typeName,
+    dayLabel: (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }) };
+  const go = (n, e) => followLink(n.id, { side: !!e && (e.metaKey || e.ctrlKey || e.altKey) });
+  for (const g of sheetGrouped(rows, s.group, ctx)) {
+    const sec = el('section', 'sheetGroup'), head = el('h2', '', g.label);
+    head.append(el('small', '', ' · ' + g.rows.length));
+    if (s.group === 'doc' && docOf(g.key)) {
+      head.classList.add('goes');
+      head.tabIndex = 0;
+      head.setAttribute('role', 'link');
+      head.title = 'Open this document';
+      head.onclick = (e) => openDoc(g.key, { pane, side: e.metaKey || e.ctrlKey || e.altKey });
+      head.onkeydown = (e) => { if (e.key === 'Enter') openDoc(g.key, { pane }); };
+    } else if (s.group === 'type' && g.key) head.style.borderLeft = `10px solid ${typeOf(g.key).color}`;
+    sec.append(head);
+    for (const { note: n, replies } of g.rows) {
+      const row = el('div', 'sheetRow'), there = !!docOf(n.doc), reach = there && (net.online || kept.has(n.doc));
+      row.dataset.id = n.id;
+      if (n.quote || timed(n)) {
+        const q = el('button', 'quote', timed(n) ? '▶ ' + atLabel(n.media) + (n.quote ? '  ' + n.quote : '') : n.quote);
+        q.type = 'button';
+        if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
+        q.title = !there ? 'Its document is not on the hub now' : reach ? 'Go to this passage' : 'Its document is not on this device, and the hub is out of reach';
+        q.disabled = !reach;
+        q.onclick = (e) => go(n, e);
+        row.append(q);
+      }
+      if (n.text) { const t = noteText(n.text, { at: n.id, chain: [n.id] }); t.classList.add('sheetText'); row.append(t); }
+      for (const r of replies) {
+        if (!r.text) continue;
+        const d = el('div', 'sheetReply');
+        d.append(noteText(r.text, { at: r.id, chain: [r.id] }));
+        row.append(d);
+      }
+      const meta = el('div', 'meta');
+      meta.append(new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+      if (n.type && s.group !== 'type') meta.append(' · ', typeOf(n.type).name);
+      if (n.headingText && !timed(n)) meta.append(' · ', n.headingText);
+      if (s.group !== 'doc') meta.append(' · ', docTitle(n.doc));
+      if (n.from) meta.append(' · carried from another version');
+      if (reach && !n.quote && !timed(n)) { const b = el('button', 'qlink', 'go to it'); b.onclick = (e) => go(n, e); meta.append(' · ', b); }
+      if (there && !reach) meta.append(' · not on this device');
+      row.append(meta);
+      sec.append(row);
+    }
+    article.append(sec);
+  }
+}
+// What is done to a sheet, under its page.
+function sheetActs(id) {
+  const s = sheetById(id);
+  if (!s) return [];
+  const change = el('button', '', 'change what it finds…'), copy = el('button', '', 'another like it…'), drop = el('button', '', 'delete sheet');
+  change.title = 'Its name, and the highlight types, kinds, places, time and words it looks for';
+  change.onclick = () => askSheet(id);
+  copy.title = 'A new sheet that starts from this one\'s rule';
+  copy.onclick = () => askSheet(null, s.rule);
+  drop.title = 'Take this sheet out of the list. The highlights and notes it shows stay where they are.';
+  drop.onclick = () => { if (drop.textContent === 'delete sheet') return (drop.textContent = 'really delete? (no highlight or note is removed)'); deleteSheet(id); if (config.front && docOf(config.front)) openDoc(config.front); };
+  return [change, copy, drop];
+}
+// The sheets, in the file list: one section, always there (its "+" is how the first is made), and under it the kinds of
+// sheet as lines that open out: "Live" (filled by a rule) and, once there is one, "Curated" (arranged by hand).
+function drawSheets(section) {
+  if (finding) return;
+  const det = el('details'), sum = el('summary', '', 'Sheets'), kids = el('div', 'kids'), add = el('button', 'plus', '+');
+  sum.dataset.name = 'Sheets';
+  sum.prepend(kindIcon('sheet'));
+  if (sheets.length) sum.append(el('small', '', ' · ' + sheets.length));
+  add.title = 'Make a new sheet';
+  add.setAttribute('aria-label', add.title);
+  add.onclick = (e) => { e.preventDefault(); e.stopPropagation(); askSheet(); };
+  sum.append(add);
+  holdOpen(det, ':sheets');
+  det.append(sum, kids);
+  const kind = (key, label, title, list) => {
+    const d = el('details'), s2 = el('summary', '', label), k = el('div', 'kids');
+    s2.dataset.name = label;
+    s2.title = title;
+    s2.append(el('small', '', ' · ' + list.length));
+    if (!state.opened.includes(':sheets:' + key + ':shut') && !state.opened.includes(':sheets:' + key)) state.opened.push(':sheets:' + key);   // open the first time
+    holdOpen(d, ':sheets:' + key);
+    d.addEventListener('toggle', () => { state.opened = state.opened.filter((p) => p !== ':sheets:' + key + ':shut'); if (!d.open) state.opened.push(':sheets:' + key + ':shut'); save(); });
+    for (const s of list) {
+      const row = el('div', 'file'), n = sheetRows(s).length;
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.dataset.path = sheetPath(s.id);
+      row.dataset.name = s.name;
+      row.title = sheetRuleLine(s.rule, sheetNames);
+      row.append(el('span', 'name', s.name), el('small', '', String(n)));
+      if (state.panes.some((p) => p.tabs.includes(sheetPath(s.id)))) row.classList.add('open');
+      if (activeDoc() === sheetPath(s.id)) row.classList.add('active');
+      row.onclick = (e) => { away(); openDoc(sheetPath(s.id), { side: e.metaKey || e.ctrlKey || e.altKey }); };
+      row.onkeydown = (e) => { if (e.key === 'Enter') row.click(); };
+      k.append(row);
+    }
+    d.append(s2, k);
+    const sec = el('div', 'sect up');
+    sec.append(d);
+    kids.append(sec);
+  };
+  const live = sheets.filter((s) => !s.curated), curated = sheets.filter((s) => s.curated);
+  if (!sheets.length) { const none = el('button', 'qlink', 'Highlights and notes from anywhere, on one page. Make the first…'); none.onclick = () => askSheet(); kids.append(none); }
+  if (live.length) kind('live', 'Live', 'Filled by a rule: each shows whatever its rule finds now', live);
+  if (curated.length) kind('curated', 'Curated', 'Arranged by hand', curated);
+  section(' cat sheets').append(det);
+}
 
 // ---- the uploads shown or hidden (this device's choice, like the text size) --------------------------------------
 // Shown, the file list and the library have the uploads under their kinds below the collections, as they always had.
@@ -12847,10 +13203,22 @@ document.addEventListener('pointerdown', (e) => { if (!tagAsk.hidden && !tagAsk.
 // there is one thing to scroll up and down, not a cloud of marks and then a list growing under it. Both are drawn
 // again on every change (a line kept, a file added), so where each was scrolled to is put back (`tagScrolls`, by
 // where it is and its tag; forgotten when another tag is pressed): otherwise keeping the tenth line would show the first.
-const tagScrolls = new Map();
+// Only the list now drawn for a key is listened to: the one it replaced, emptied or taken out of the page, can still
+// send a last "scroll" (back at 0) before the new one's place is put back, and that 0 would be what is put back.
+const tagScrolls = new Map(), tagScrollNode = new Map();
 function holdTagScroll(node, key, axis, first = null) {
-  node.addEventListener('scroll', () => tagScrolls.set(key, node[axis]), { passive: true });
-  requestAnimationFrame(() => { if (!node.isConnected) return; if (tagScrolls.has(key)) node[axis] = tagScrolls.get(key); else first?.(); });
+  // Only the reader's own scrolling is kept: not what a list says as it is taken out of the page (emptied, it goes back
+  // to its top and says so), nor what putting it back says when the list is not yet as long as it was. Either would
+  // be kept as "the top", and the next drawing would start there (seen as a check that failed in some runs only).
+  // And only the list that is there now answers for its place (the other thread's guard, kept with this one).
+  tagScrollNode.set(key, node);
+  let ready = false;
+  node.addEventListener('scroll', () => { if (ready && tagScrollNode.get(key) === node && node.isConnected) tagScrolls.set(key, node[axis]); }, { passive: true });
+  requestAnimationFrame(() => {
+    if (!node.isConnected) return;
+    if (tagScrolls.has(key)) node[axis] = tagScrolls.get(key); else first?.();
+    requestAnimationFrame(() => { ready = true; });   // after the frame in which that scroll is reported
+  });
 }
 // The mark pressed, brought into the line where it was out of it.
 function showMark(bar, mark) {
@@ -14081,12 +14449,12 @@ function bracketLanes(rows, mid) {
   }
   return edges.map((e) => ({ ...e, y1: mid(e.a), y2: mid(e.b) }));
 }
-async function exportNotes(mine, format = 'png') {
+async function exportNotes(mine, format = 'png', named = '') {   // `named`: what it is called when it is not one document's (a sheet)
   const doc = activeDoc();
   const who = prompt('Name of the annotator, shown on the export:', store.get('annotator') || '');
   if (who === null) return;
   store.set('annotator', who.trim());
-  const d = docOf(doc), title = d ? titleOf(d) : doc;
+  const d = docOf(doc), title = named || (d ? titleOf(d) : doc);
   const rows = await exportRows(mine);
   const legend = [];
   for (const r of rows) if (r.t && !legend.includes(r.t)) legend.push(r.t);
@@ -14301,6 +14669,81 @@ ${script}
 }
 
 
+// ---- copying a note (13 November 2026, asked) ----------------------------------------------------------------------
+// "copy" under a note puts it on the clipboard with every reply under it (js/copy.js says what is copied and how). Rich
+// text by default: the highlight in italics in quotes, the note in bold as the panel draws it, its pictures inside the
+// copy (read from this device's copy where there is one, so it works with the hub out of reach), links pointed at the
+// hub; the clipboard holds the Markdown beside it for a place that takes plain text. "copy as Markdown" (the notes
+// panel's line at the top, kept on this device) copies the Markdown alone.
+const copyAs = () => (store.get('copyAs') === 'md' ? 'md' : 'rich');
+// Where a link in a copied note opens from elsewhere: a document or a heading in one by the reader's ?doc= address, a
+// note by its document's (at its heading), a picture by the file on the hub.
+function copyUrl(target, picture) {
+  const id = annId(target);
+  if (id) {
+    const n = notes.find((x) => x.id === id);
+    return n && !gateOf(n.doc) ? new URL('/?doc=' + encodeURIComponent(n.doc) + (n.heading ? '#' + n.heading : ''), location.href).href : '';
+  }
+  const cut = target.indexOf('#');
+  let path;
+  try { path = decodeURIComponent(cut < 0 ? target : target.slice(0, cut)).replace(/^\.?\//, ''); } catch { return ''; }
+  if (!path || gateOf(path)) return '';
+  if (picture) return new URL(rawUrl(path), location.href).href;
+  return docOf(realPath(path)) ? new URL('/?doc=' + encodeURIComponent(realPath(path)) + (cut < 0 ? '' : target.slice(cut)), location.href).href : '';
+}
+const copyMoment = (n) => (timed(n) ? '▶ ' + atLabel(n.media) : '');
+// A picture as data, to go inside the copy: at most 1600 pixels a side; PNG where the file may be clear or drawn, else JPEG.
+async function pictureData(path) {
+  if (!isImage(path)) return null;
+  const c = await previewOf(path, 1600, 1600);
+  return c ? c.toDataURL(/\.jpe?g$/i.test(path) ? 'image/jpeg' : 'image/png', 0.9) : null;
+}
+async function copyNote(n, mine, btn) {
+  const list = copySet(n, mine), md = copyAs() === 'md';
+  const markdown = copyMarkdown(list, { url: copyUrl, moment: copyMoment });
+  const said = (ok, why = '') => {
+    btn.textContent = ok ? 'copied' : 'not copied';
+    btn.classList.toggle('bad', !ok);
+    if (why) btn.title = why;
+    clearTimeout(btn.done);
+    btn.done = setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('bad'); }, ok ? 1600 : 5000);
+  };
+  // The page's own copy (document.execCommand), for a browser without the clipboard's write: what is given is put on the
+  // clipboard as it is, so the pictures there are the hub's addresses, not the pictures.
+  const byCommand = (html) => {
+    let done = false;
+    const put = (e) => { e.preventDefault(); if (html) e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', markdown); done = true; };
+    document.addEventListener('copy', put, { once: true });
+    try { document.execCommand('copy'); } catch { /* says nothing: done stays false */ }
+    document.removeEventListener('copy', put);
+    return done;
+  };
+  const box = el('div');
+  if (!md) writeRich(box, list, { html: noteTextHtml, url: copyUrl, moment: copyMoment });
+  const plainHtml = md ? '' : box.innerHTML;
+  const clip = navigator.clipboard;
+  try {
+    if (md && clip?.writeText) await clip.writeText(markdown);
+    else if (!md && clip?.write && window.ClipboardItem) {
+      // The pictures are read while the clipboard waits (a promise in the item keeps the press's permission on Safari).
+      const html = (async () => {
+        for (const img of box.querySelectorAll('img[data-path]')) {
+          const p = notePath(img.dataset.path), data = p && await pictureData(p);
+          if (data) img.src = data;
+          img.removeAttribute('data-path');
+        }
+        return new Blob(['<meta charset="utf-8">' + box.innerHTML], { type: 'text/html' });
+      })();
+      await clip.write([new ClipboardItem({ 'text/html': html, 'text/plain': new Blob([markdown], { type: 'text/plain' }) })]);
+    } else if (!byCommand(plainHtml)) throw new Error('This browser gave no way to copy.');
+    said(true);
+  } catch (e) {
+    // Refused (no permission, the page not in front): the page's own copy, which needs no permission, before giving up.
+    if (byCommand(plainHtml)) said(true, 'Copied without the pictures inside it (their addresses on the hub instead): ' + (e?.message || e));
+    else said(false, 'The browser did not let this be copied: ' + (e?.message || e));
+  }
+}
+
 // Which highlight a note is on, for the notes panel to put the notes on one highlight together: its words and where
 // they are (its anchor, or the engine's on a PDF or a book's page), or its moment of a recording. null for a note on
 // nothing in particular.
@@ -14335,7 +14778,14 @@ function renderNotes(rehighlight = true) {
     out.setAttribute('aria-label', 'Export the highlights and notes');
     for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)'], ['md', 'as Markdown (.md)']]) out.append(new Option(t, v));
     out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(mine, f); };
-    head.append(out);   // on the heading's line, at its end, however wide the panel is
+    // How the copy button under each note copies: rich text (the default) or Markdown; kept on this device.
+    const as = el('select', 'copyAs');
+    as.title = 'What "copy" under a note puts on the clipboard: rich text (the highlight in italics, in quotes; the note in bold; its pictures and links) or Markdown. Kept on this device';
+    as.setAttribute('aria-label', 'Copy notes as');
+    for (const [v, t] of [['rich', 'copy as rich text'], ['md', 'copy as Markdown']]) as.append(new Option(t, v));
+    as.value = copyAs();
+    as.onchange = () => { store.set('copyAs', as.value); renderNotes(false); };
+    head.append(as, out);   // on the heading's line, at its end, however wide the panel is
   }
   const carry = carryLines(doc);
   if (carry) notesEl.append(carry);
@@ -14421,7 +14871,10 @@ function renderNotes(rehighlight = true) {
       const link = el('button', '', 'link');
       link.title = 'Add a link to another highlight or note, in any document, at the end of this one';
       link.onclick = () => askLink({ into: n.id });
-      meta.append(edit, answer, link, del);
+      const copy = el('button', 'copyNote', 'copy'), under = n === top ? (threads.get(top.id) || []).length : 0;   // a reply's own, counted when pressed
+      copy.title = `Copy ${n.quote ? 'the highlight and ' : ''}this note${under ? ` with the ${under} ${under === 1 ? 'reply' : 'replies'} under it` : n === top ? '' : ' with any reply under it'}, as ${copyAs() === 'md' ? 'Markdown' : 'rich text'} (chosen at the top of the notes)`;
+      copy.onclick = () => copyNote(n, mine, copy);
+      meta.append(edit, answer, link, copy, del);
       if (looking) {   // a link is being picked for a note written elsewhere: this one can be it
         const here = el('button', 'linkHere', 'link here');
         here.title = 'Put a link to this in the note you were writing';
@@ -14431,18 +14884,6 @@ function renderNotes(rehighlight = true) {
       div.append(meta);
       const back = backLine(n);
       if (back) div.append(back);
-
-      if (n.reply) {
-        const r = el('div', 'reply');
-        r.replaceChildren(safeHtml(n.reply));
-        if (n.replyDoc) {
-          const a = el('a', '', 'Read the full write-up →');
-          a.href = '#';
-          a.onclick = (e) => { e.preventDefault(); const [f, h] = n.replyDoc.split('#'); openDoc(f, { hash: h, side: true }); };
-          r.append(a);
-        }
-        div.append(r);
-      }
       notesEl.append(div);
     }
   }
@@ -14775,7 +15216,7 @@ async function applyChanges() {
   // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
   // what was being done there, a drag along a timeline among them (REVIEW.md 74).
   const settings = others.includes('hub.json') && rest() !== was;
-  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); thumbsOffChanged(); folderPicksChanged(); alikeIdx = null; }
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); alikeIdx = null; }
   if (others.every((f) => f === 'hub.json') && !settings) return;
   await loadDocs();
   if (editing) return;
@@ -14838,6 +15279,7 @@ $('moved').onclick = () => { location.href = '/'; };
   loadQueue();
   loadGroups();
   loadCollections();
+  loadSheets();
   loadThumbsOff();
   loadFolderPicks();
   pendingFiles = store.get('pending:' + config.root) || [];
