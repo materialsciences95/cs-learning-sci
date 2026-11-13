@@ -9981,7 +9981,9 @@ document.addEventListener('click', (e) => {
 // thing is selected. While selecting, a long press selects one more, a folder too. Anything else (a tab, a tag's mark, a
 // note) keeps its menu. False when the line is not one of those.
 function pressSelects(node) {
-  const line = node.closest?.(REF_TARGETS);
+  // (The list may have been drawn again while the finger was down: the line pressed is then out of the page, and the
+  // one that stands for the same thing is looked for.)
+  const line = node.isConnected ? node.closest?.(REF_TARGETS) : [...document.querySelectorAll(REF_TARGETS)].find((x) => sameItem(node, x));
   if (!line || line.matches(REF_NOTE_TARGETS) || line.matches('#toc a')) return false;
   const item = refParts(line);
   if (!item) return false;
