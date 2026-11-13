@@ -13203,13 +13203,17 @@ document.addEventListener('pointerdown', (e) => { if (!tagAsk.hidden && !tagAsk.
 // there is one thing to scroll up and down, not a cloud of marks and then a list growing under it. Both are drawn
 // again on every change (a line kept, a file added), so where each was scrolled to is put back (`tagScrolls`, by
 // where it is and its tag; forgotten when another tag is pressed): otherwise keeping the tenth line would show the first.
-const tagScrolls = new Map();
+// Only the list now drawn for a key is listened to: the one it replaced, emptied or taken out of the page, can still
+// send a last "scroll" (back at 0) before the new one's place is put back, and that 0 would be what is put back.
+const tagScrolls = new Map(), tagScrollNode = new Map();
 function holdTagScroll(node, key, axis, first = null) {
   // Only the reader's own scrolling is kept: not what a list says as it is taken out of the page (emptied, it goes back
   // to its top and says so), nor what putting it back says when the list is not yet as long as it was. Either would
   // be kept as "the top", and the next drawing would start there (seen as a check that failed in some runs only).
+  // And only the list that is there now answers for its place (the other thread's guard, kept with this one).
+  tagScrollNode.set(key, node);
   let ready = false;
-  node.addEventListener('scroll', () => { if (ready && node.isConnected) tagScrolls.set(key, node[axis]); }, { passive: true });
+  node.addEventListener('scroll', () => { if (ready && tagScrollNode.get(key) === node && node.isConnected) tagScrolls.set(key, node[axis]); }, { passive: true });
   requestAnimationFrame(() => {
     if (!node.isConnected) return;
     if (tagScrolls.has(key)) node[axis] = tagScrolls.get(key); else first?.();
