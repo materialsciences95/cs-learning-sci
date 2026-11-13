@@ -1235,6 +1235,17 @@
   .tags { display: flex; flex-wrap: wrap; gap: 4px 5px; }
   /* Every chip cloud stays bounded, including search, pickers and the front page. */
   .tags, .chips { max-height: min(12rem, 35vh); overflow-y: auto; min-width: 0; overscroll-behavior-y: contain; }
+  /* A tag pressed (holdTagScroll in app.js): the marks on one line, scrolled sideways, and what is under the tag a list
+     of its own beneath them, scrolled by itself, with its foot under it. One thing to scroll up and down at a time. */
+  :is(.tags, .chips).one-row, .latest.tagbox .chips.one-row { flex-wrap: nowrap; max-height: none; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  :is(.tags, .chips).one-row > * { flex: none; }
+  .tag-items { max-height: min(21rem, 45vh); overflow-y: auto; min-width: 0; overscroll-behavior-y: contain; scrollbar-width: thin; border-block: 1px solid var(--rule); }
+  .tag-items[hidden] { display: none; }
+  .tag-open { margin-top: 2px; }
+  .tag-open > .group-foot { padding-top: 3px; }
+  /* the front page's Tags box does not scroll as a whole: its marks and its list each do */
+  .latest.tagbox { max-height: none; overflow: visible; }
+  .latest.tagbox .tag-items { max-height: min(19rem, 40vh); margin-top: 4px; }
   .nav-tags { min-width: 0; }
   .nav-tags > summary { cursor: pointer; padding: 5px 0; font: 13px/1.5 var(--head); }
   .tags[hidden] { display: none; }
@@ -1494,12 +1505,13 @@
   #gallery .viewbar button[hidden] { display: none; }
   #gallery .stage { background: transparent; }
   #notes .notesHead { display: flex; margin: -4px 0 6px; }
+  #notes .copyAs { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--muted); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
+  #notes .copyAs + .exportNotes { margin-left: 12px; width: 6em; }   /* as wide as "export…", not as its longest choice: the two fit beside the × on a narrow panel */
+  .note .meta button.copyNote.bad { color: var(--danger, #b3261e); }
   #notes .exportNotes { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
   .note .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
   .note .meta button { border: 0; padding: 0; margin-left: 8px; color: var(--accent); font-size: 12px; }
   #sheetGrip { display: none; }   /* the notes' handle, a sheet on a phone held upright only */
-  .note .reply { background: var(--reply); padding: 8px 10px; margin-top: 8px; font-family: var(--body); font-size: 15px; }
-  .note .reply p { margin: 0 0 .5em; }
 
   /* composer: along the bottom, like talking to the open document */
   /* The note box is a card that floats over the foot of the page, as in the document engine's own reader: the page is not
@@ -1691,7 +1703,6 @@
   .sheetRow .sheetText p { margin: 0 0 4px; }
   .sheetRow .sheetReply { margin: 4px 0 0 30px; padding-left: 10px; border-left: 2px solid var(--rule); }
   .sheetRow .sheetReply p { margin: 0 0 4px; }
-  .sheetRow > .reply { margin-left: 14px; }
   .sheetRow .meta { margin: 4px 0 0 14px; font: var(--fs-xs) var(--head); color: var(--muted); }
   #gate .card.sheetAsk { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
   .sheetAsk .sheetPart { margin: 12px 0 0; }

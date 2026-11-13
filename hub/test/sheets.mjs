@@ -9,13 +9,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Validity.
 const raw = [
-  { id: 's1', name: 'Q', ts: 3, rule: { types: ['question', 'bad id!', 'question'], kinds: ['open', 'nonsense'], where: ['a/', '', 7], days: 30.7, since: 5, words: '  proof  ', other: 1 }, group: 'type', items: [{ id: 'x' }], extra: true },
+  { id: 's1', name: 'Q', ts: 3, rule: { types: ['question', 'bad id!', 'question'], kinds: ['highlight', 'nonsense'], where: ['a/', '', 7], days: 30.7, since: 5, words: '  proof  ', other: 1 }, group: 'type', items: [{ id: 'x' }], extra: true },
   { id: 's2', name: 'Picked', rule: { since: 12, days: 0 }, group: 'sideways', curated: true, items: [{ heading: 'First' }, { id: 'note-1' }, { id: 'bad id!' }, null], hidden: ['note-2', 'bad id!', 7] },
   { id: 'bad id', name: 'B', rule: {} }, { id: 's3', name: '', rule: {} }, { id: 's1', name: 'Twice' }, null, { id: 's4', name: 'No rule' },
 ];
 const v = validSheets(raw);
 check(same(v.map((s) => s.id), ['s1', 's2', 's4']), 'valid: a bad id, no name, an id seen twice and a null are left out: ' + v.map((s) => s.id));
-check(same(v[0], { id: 's1', name: 'Q', ts: 3, rule: { types: ['question'], kinds: ['open'], where: ['a/'], days: 30, words: 'proof' }, group: 'type' }), 'valid: a live sheet keeps its rule cleaned, days before since, and no items: ' + JSON.stringify(v[0]));
+check(same(v[0], { id: 's1', name: 'Q', ts: 3, rule: { types: ['question'], kinds: ['highlight'], where: ['a/'], days: 30, words: 'proof' }, group: 'type' }), 'valid: a live sheet keeps its rule cleaned, days before since, and no items: ' + JSON.stringify(v[0]));
 check(same(v[1], { id: 's2', name: 'Picked', rule: { since: 12 }, group: 'doc', curated: true, items: [{ heading: 'First' }, { id: 'note-1' }], hidden: ['note-2'] }), 'valid: a curated sheet keeps its items and hidden ids, an unknown layout is by document: ' + JSON.stringify(v[1]));
 check(same(v[2].rule, {}) && v[2].group === 'doc', 'valid: no rule is the empty rule');
 check(validSheets('no') === null && validSheets(undefined) === null, 'valid: not a list is null');
@@ -53,14 +53,14 @@ check(same(ids({}), ['n-q1', 'n-h1', 'n-a1', 'n-m1', 'n-lone', 'n-u1', 'n-new'])
 check(same(ids({ types: ['question'] }), ['n-q1', 'n-a1', 'n-new']), 'types: only those: ' + ids({ types: ['question'] }));
 check(same(ids({ types: ['question', 'unclear'] }), ['n-q1', 'n-a1', 'n-u1', 'n-new']), 'types: any one of them is enough');
 check(same(ids({ kinds: ['highlight'] }), ['n-h1', 'n-u1']), 'kinds: bare highlights: ' + ids({ kinds: ['highlight'] }));
-check(same(ids({ kinds: ['answered'] }), ['n-a1']) && same(ids({ kinds: ['open'] }), ['n-q1', 'n-m1', 'n-lone', 'n-new']), 'kinds: answered, and open');
+check(same(validRule({ kinds: ['open', 'answered'] }), {}) && same(ids(validRule({ kinds: ['answered'] })), ids({})), 'kinds: only the two; another is no kind, and narrows nothing once cleaned');
 check(same(ids({ kinds: ['note'] }), ['n-q1', 'n-a1', 'n-m1', 'n-lone', 'n-new']), 'kinds: with a note (a moment of a recording too)');
 check(same(ids({ where: ['c/'] }, { inWhere: inFolder('c/') }), ['n-a1', 'n-lone', 'n-u1']), 'where: only those documents');
 check(same(ids({ where: ['maths/1.md'] }, { inWhere: (d) => d === 'maths/1.md' }), ['n-q1', 'n-old', 'n-h1']), 'where: the original of a carried note is shown where its copy is not among the found: ' + ids({ where: ['x'] }, { inWhere: (d) => d === 'maths/1.md' }));
 check(same(ids({ days: 7 }), ['n-q1', 'n-lone', 'n-u1', 'n-new']), 'days: the last week, and an old note with a reply written since: ' + ids({ days: 7 }));
 check(same(ids({ since: now - 15 * day }), ['n-q1', 'n-a1', 'n-m1', 'n-lone', 'n-u1', 'n-new']), 'since: from a time on');
-check(same(ids({ words: 'PROOF' }), ['n-q1']) && same(ids({ words: 'decalage' }), ['n-u1']) && same(ids({ words: 'injective one' }), ['n-q1']) && same(ids({ words: 'object' }), ['n-a1']), 'words: in a reply, whatever the case or the accents, every word asked for, in the answer too');
-check(same(ids({ types: ['question'], kinds: ['open'], where: ['maths/'], days: 7 }, { inWhere: inFolder('maths/') }), ['n-q1', 'n-new']), 'all the parts hold together');
+check(same(ids({ words: 'PROOF' }), ['n-q1']) && same(ids({ words: 'decalage' }), ['n-u1']) && same(ids({ words: 'injective one' }), ['n-q1']) && same(ids({ words: 'object' }), []), 'words: in a reply, whatever the case or the accents, every word asked for; an old answer left on a note is not looked in');
+check(same(ids({ types: ['question'], kinds: ['note'], where: ['maths/'], days: 7 }, { inWhere: inFolder('maths/') }), ['n-q1', 'n-new']), 'all the parts hold together');
 check(matching({ rule: {} }, notes, { now, inWhere: () => true })[0].replies.length === 2, 'a found note comes with its replies');
 check(matches({ kinds: ['highlight'] }, { quote: 'x', text: '  ' }, [], {}) && !matches({ kinds: ['highlight'] }, { text: '' }, [], {}), 'a bare highlight is words (or a moment) with nothing written');
 
@@ -78,7 +78,7 @@ check(grouped([], 'doc', ctx).length === 0, 'nothing found, nothing laid out');
 // A rule in a line.
 const names = { typeName: (t) => t[0].toUpperCase() + t.slice(1), whereName: (t) => t.replace(/\/$/, ''), dateLabel: () => '1 Nov' };
 check(ruleLine({}, names) === 'every highlight and note', 'a line: the empty rule');
-check(ruleLine({ types: ['question', 'unclear'], kinds: ['open'], where: ['maths/', '#exam'], days: 30, words: 'proof' }, names) === 'Question, Unclear · open · in maths, #exam · the last 30 days · “proof”', 'a line: every part: ' + ruleLine({ types: ['question', 'unclear'], kinds: ['open'], where: ['maths/', '#exam'], days: 30, words: 'proof' }, names));
+check(ruleLine({ types: ['question', 'unclear'], kinds: ['note'], where: ['maths/', '#exam'], days: 30, words: 'proof' }, names) === 'Question, Unclear · with a note · in maths, #exam · the last 30 days · “proof”', 'a line: every part: ' + ruleLine({ types: ['question', 'unclear'], kinds: ['note'], where: ['maths/', '#exam'], days: 30, words: 'proof' }, names));
 check(ruleLine({ since: 5 }, names) === 'since 1 Nov' && ruleLine({ days: 1 }, names) === 'the last day', 'a line: since a day, and one day');
 
 console.log(bad ? `${bad} of ${n} FAILED` : `PASS: ${n} checks (sheets)`);

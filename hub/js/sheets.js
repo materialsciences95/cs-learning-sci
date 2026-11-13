@@ -1,7 +1,7 @@
 // Sheets: pages that bring together highlights and notes from any number of documents (TODO.md, "Sheets: highlights
 // and notes brought together"), kept on the hub as hub.json's "sheets" (server-cpp/API.md, "Settings"), the same on
 // every device. Each is { id, name, ts, rule, group, curated?, items?, hidden? }:
-//   rule   what it finds: { types: [highlight type ids], kinds: ['note' | 'highlight' | 'open' | 'answered'],
+//   rule   what it finds: { types: [highlight type ids], kinds: ['note' | 'highlight'],
 //          where: [targets, as a collection's items are], days: the last so many | since: a time (ms), words: text }.
 //          Every part is optional; a part left out does not narrow. Within a part any one is enough; the parts all hold.
 //   group  how its page is laid out: 'doc', 'type' or 'date'.
@@ -14,7 +14,7 @@
 // caller's to say, so these can be checked in Node (test/sheets.mjs) and used by the reader (app.js) alike.
 
 export const ID = /^[A-Za-z0-9_-]{1,40}$/;
-export const KINDS = ['note', 'highlight', 'open', 'answered'];
+export const KINDS = ['note', 'highlight'];   // with something written, or a bare highlight
 export const GROUPS = ['doc', 'type', 'date'];
 
 const texts = (list, ok, most = 50) => (Array.isArray(list) ? [...new Set(list.filter((x) => typeof x === 'string' && x && ok(x)))].slice(0, most) : []);
@@ -85,14 +85,14 @@ export function threads(notes) {
 export function matches(rule, n, replies, ctx) {
   if (rule.types?.length && !rule.types.includes(n.type || '')) return false;
   if (rule.kinds?.length) {
-    const has = { note: !!(n.text || '').trim(), highlight: !(n.text || '').trim() && !!(n.quote || n.media), open: n.status === 'open', answered: n.status === 'answered' || !!n.reply };
+    const has = { note: !!(n.text || '').trim(), highlight: !(n.text || '').trim() && !!(n.quote || n.media) };
     if (!rule.kinds.some((k) => has[k])) return false;
   }
   if (rule.where?.length && !ctx.inWhere(n.doc)) return false;
   const from = rule.days ? (ctx.now ?? Date.now()) - rule.days * 86400000 : rule.since || 0;
   if (from && Math.max(when(n), ...replies.map(when)) < from) return false;   // a reply written since brings its note in
   if (rule.words) {
-    const all = fold([n.quote, n.text, n.reply, n.headingText, ...replies.flatMap((r) => [r.text, r.reply])].join(' '));
+    const all = fold([n.quote, n.text, n.headingText, ...replies.map((r) => r.text)].join(' '));
     if (!fold(rule.words).split(' ').every((w) => all.includes(w))) return false;
   }
   return true;
@@ -132,7 +132,7 @@ export function grouped(rows, by, ctx) {
 // A rule said in a line, for under a sheet's title and beside its name: "Question, Unclear · notes · in maths, #exam ·
 // the last 30 days · “proof”". `ctx.typeName(id)`, `ctx.whereName(target)`, `ctx.dateLabel(ms)`.
 export function ruleLine(rule, ctx) {
-  const parts = [], kindName = { note: 'with a note', highlight: 'bare highlights', open: 'open', answered: 'answered' };
+  const parts = [], kindName = { note: 'with a note', highlight: 'bare highlights' };
   if (rule.types?.length) parts.push(rule.types.map(ctx.typeName).join(', '));
   if (rule.kinds?.length) parts.push(rule.kinds.map((k) => kindName[k]).join(', '));
   if (rule.where?.length) parts.push('in ' + rule.where.map(ctx.whereName).join(', '));

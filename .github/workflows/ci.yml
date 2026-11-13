@@ -63,6 +63,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/memo.mjs
       - name: Sheets (hub/js/sheets.js), what a rule finds and how it is laid out
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/sheets.mjs
+      - name: Copying a note (hub/js/copy.js)
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/copy.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: Build the server

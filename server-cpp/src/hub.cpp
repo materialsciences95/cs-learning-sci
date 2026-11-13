@@ -3327,7 +3327,7 @@ static http::Response answer(http::Request &req) {
     // bring together the highlights and notes a rule finds, the same on every device. Each { "id", "name", "ts", "rule",
     // "group", "curated", "items", "hidden" }: an id (1 to 40 letters, digits, _ or -), a name (text without control
     // characters, up to 100 bytes), when it was last changed, and its rule: "types" (highlight type ids), "kinds" (of
-    // "note", "highlight", "open", "answered"), "where" (targets as a collection's items are: a file, a folder ending in
+    // "note", "highlight"), "where" (targets as a collection's items are: a file, a folder ending in
     // "/", "#tag", "collection:<id>"; up to 1000 bytes), up to 50 of each; "days" (the last so many, 1 to 36500) or
     // "since" (a time); "words" (text, up to 200 bytes). "group" is how its page is laid out ("doc", "type" or "date").
     // A curated sheet ("curated": true) also has "items", in the user's order, each { "id" } (a note's) or
@@ -3369,7 +3369,7 @@ static http::Response answer(http::Request &req) {
             cJSON_ArrayForEach(v, list) {
               if (n >= 50) break;
               const string k = key;
-              bool ok = k == "types" ? is_id(v) : k == "where" ? plain(v, 1000) : cJSON_IsString(v) && v->valuestring && (!strcmp(v->valuestring, "note") || !strcmp(v->valuestring, "highlight") || !strcmp(v->valuestring, "open") || !strcmp(v->valuestring, "answered"));
+              bool ok = k == "types" ? is_id(v) : k == "where" ? plain(v, 1000) : cJSON_IsString(v) && v->valuestring && (!strcmp(v->valuestring, "note") || !strcmp(v->valuestring, "highlight"));
               if (!ok) continue;
               cJSON_AddItemToArray(out, cJSON_CreateString(v->valuestring));
               n++;

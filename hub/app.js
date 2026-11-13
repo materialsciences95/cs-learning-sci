@@ -5,6 +5,7 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
+import { copySet, copyMarkdown, writeRich } from './js/copy.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
@@ -9863,13 +9864,14 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
   if (!e) return null;
   if (e.dataset.chip) return { kind: 'tag', tag: e.dataset.chip, el: e };   // a tag's chip
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
+  if (e.dataset.colls) return { kind: 'collections', el: e };   // the file list's "Collections" line, over them all
   if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
   if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
   if (e.dataset.target) {   // a line under a tag: what it was put there as
@@ -9968,6 +9970,15 @@ function itemActions(it) {
     put('Another like it…', () => askSheet(null, s.rule));
     if (h.missing.length && net.online && !keeping) put(`Keep the documents it draws from on this device (${h.missing.length})`, () => keepSheet(it.id));
     put('Delete sheet (no highlight or note is removed)', () => { const was = activeDoc() === sheetPath(it.id); deleteSheet(it.id); if (was && config.front && docOf(config.front)) openDoc(config.front); }, true);
+  } else if (it.kind === 'collections') {
+    // The "Collections" line of the file list had no menu, so a right click on it gave the browser's own (13 November 2026).
+    const det = it.el.parentNode, any = [...det.querySelectorAll(':scope > .kids details')];
+    put('New collection…', () => askNewCollection(null));
+    if (!det.open) put('Show the collections', () => { det.open = true; });
+    else {
+      put('Put the collections away', () => { det.open = false; });
+      if (any.some((d) => d.open)) put('Close every collection', () => { for (const d of any) d.open = false; });
+    }
   } else if (it.kind === 'tag') {
     const g = groups.find((x) => x.tag === it.tag);
     put('Open its page', () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); });
@@ -10114,7 +10125,7 @@ document.addEventListener('pointerover', (e) => {
   if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target) && !(itemDots.parentNode === dotsFor && dotsFor.contains(e.target))) hideDots(); return; }
   const it = itemOf(e.target);
   // Off every item (or the item redrawn away), the ⋯ goes: left where it was, it would lie over whatever is there now.
-  if (!it) { if (e.target !== itemDots && dotsFor) hideDots(); return; }
+  if (!it || it.kind === 'collections') { if (e.target !== itemDots && dotsFor) hideDots(); return; }   // (the "Collections" line has its + there, and its menu on a right click)
   if (it.el === dotsFor) return;
   dotsFor = it.el;
   itemDots.hidden = false;
@@ -11143,7 +11154,7 @@ function renderContext() {
     x.type = 'button';
     x.title = 'Stop replying';
     x.onclick = () => { replyTo = null; renderContext(); };
-    const said = (to.text || to.reply || to.quote || '').replace(/\s+/g, ' ').trim();
+    const said = (to.text || to.quote || '').replace(/\s+/g, ' ').trim();
     c.append('Replying to ', x, el('b', '', '“' + (said.length > 80 ? said.slice(0, 80) + '…' : said) + '”'));
   } else if (hl) {
     const x = el('button', '', '×');
@@ -11805,6 +11816,7 @@ function drawCollections(section, draw, root, counts) {
   const t = collectionTree(collections);
   const det = el('details'), sum = el('summary', '', 'Collections'), kids = el('div', 'kids'), add = el('button', 'plus', '+');
   sum.dataset.name = 'Collections';
+  sum.dataset.colls = '1';   // its menu (a right click, a long press): a new collection (itemOf)
   sum.prepend(kindIcon('coll'));
   sum.append(el('small', '', ' · ' + collections.length));
   add.title = 'Make a new collection';
@@ -12061,13 +12073,14 @@ function askSheet(id = null, from = null) {
     onEnter(words, () => go.click());
     card.append(nameWrap);
     if (types().length) card.append(chips('Highlight types', rule.types, types().map((t) => [t.id, t.name, t.color])));
-    card.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights'], ['open', 'open'], ['answered', 'answered']]), whereWrap, whenWrap, wordsWrap, found, go);
+    card.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights']]), whereWrap, whenWrap, wordsWrap, found, go);
     drawWhere();
     count();
   }, true);
 }
 // A sheet's page: what it finds in a line, how it is laid out (by document, by type, by date), then each passage: its
-// words in italics on its colour, what was written on it in bold, the replies one step in, and where it is. A press on
+// words in italics on its colour, what was written on it in bold, the user's own replies one step in, and where it is. Nothing answers a note: a sheet
+// only shows what the user made (CLAUDE.md, "Notes"). A press on
 // the words goes to them in their document (followLink: the way back comes here again).
 function sheetBody(article, pane, id) {
   const s = sheetById(id);
@@ -12139,12 +12152,10 @@ function sheetBody(article, pane, id) {
         row.append(q);
       }
       if (n.text) { const t = noteText(n.text, { at: n.id, chain: [n.id] }); t.classList.add('sheetText'); row.append(t); }
-      if (n.reply) { const r = el('div', 'reply'); r.replaceChildren(safeHtml(n.reply)); row.append(r); }
       for (const r of replies) {
-        if (!r.text && !r.reply) continue;
+        if (!r.text) continue;
         const d = el('div', 'sheetReply');
-        if (r.text) d.append(noteText(r.text, { at: r.id, chain: [r.id] }));
-        if (r.reply) { const a = el('div', 'reply'); a.replaceChildren(safeHtml(r.reply)); d.append(a); }
+        d.append(noteText(r.text, { at: r.id, chain: [r.id] }));
         row.append(d);
       }
       const meta = el('div', 'meta');
@@ -13084,6 +13095,22 @@ function collInside(pane, body, id, seen, top) {
   if (!top && !body.children.length) body.append(el('p', 'sub', 'Nothing in it.'));
 }
 document.addEventListener('pointerdown', (e) => { if (!tagAsk.hidden && !tagAsk.contains(e.target) && e.target !== tagBtn) closeTagAsk(); }, true);
+// A tag that is open (13 November 2026): its marks run on one line that is scrolled sideways, and what is under it is
+// a list of its own beneath them, scrolled by itself, with its foot ("its page", "+ add…") held under the list. So
+// there is one thing to scroll up and down, not a cloud of marks and then a list growing under it. Both are drawn
+// again on every change (a line kept, a file added), so where each was scrolled to is put back (`tagScrolls`, by
+// where it is and its tag; forgotten when another tag is pressed): otherwise keeping the tenth line would show the first.
+const tagScrolls = new Map();
+function holdTagScroll(node, key, axis, first = null) {
+  node.addEventListener('scroll', () => tagScrolls.set(key, node[axis]), { passive: true });
+  requestAnimationFrame(() => { if (!node.isConnected) return; if (tagScrolls.has(key)) node[axis] = tagScrolls.get(key); else first?.(); });
+}
+// The mark pressed, brought into the line where it was out of it.
+function showMark(bar, mark) {
+  const a = bar.getBoundingClientRect(), b = mark.getBoundingClientRect();
+  if (b.left < a.left || b.right > a.right) bar.scrollLeft += b.left - a.left - 8;
+}
+function forgetTagScrolls(where) { for (const k of [...tagScrolls.keys()]) if (k.startsWith(where + '|')) tagScrolls.delete(k); }
 // The groups, at the top of the file list.
 // `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
 function drawGroups(section, redraw = renderTree, subset = null) {
@@ -13109,6 +13136,7 @@ function drawGroups(section, redraw = renderTree, subset = null) {
   // What is in a group is listed only once its mark is pressed, under the marks; pressing it again, or another, puts the list away.
   // A tag that files give themselves (fileTagged) lists them after what was put under it, with no × (the file says so).
   const box = section(' group'), bar = el('div', 'tags'), open = state.groupsOpen || [];
+  const where = redraw === renderTree ? 'nav' : 'seek';
   box.append(bar);
   for (const t of every) {
     const g = t.group || t, n = tagCount(t), on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
@@ -13116,10 +13144,15 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     mark.dataset.chip = g.tag;   // its menu: its page, keep all of it on this device, … (itemOf)
     mark.setAttribute('aria-expanded', on);
     mark.title = on ? 'Put the list of what is under this tag away' : `List the ${n} under this tag`;
-    mark.onclick = () => { state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
+    mark.onclick = () => { forgetTagScrolls(where); state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
     bar.append(mark);
     if (!on) continue;
-    const kids = el('div', 'kids');
+    bar.classList.add('one-row');
+    holdTagScroll(bar, `${where}|marks|${g.tag}`, 'scrollLeft', () => showMark(bar, mark));
+    const kids = el('div', 'tag-items'), open1 = el('div', 'kids tag-open');
+    kids.setAttribute('role', 'group');
+    kids.setAttribute('aria-label', `What is under #${g.tag}`);
+    holdTagScroll(kids, `${where}|items|${g.tag}`, 'scrollTop');
     for (const item of g.items) {
       // What is in a locked folder is not named while the folder is locked; it is still in the group.
       let inFolder = '';
@@ -13186,8 +13219,9 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     if (t.group) {
       // ("delete tag" was here too until 12 November 2026: it is on the tag's page and in its menu, and the list is narrow.)
     } else foot.append(el('small', 'from-files', 'tagged so in the files themselves'));
-    kids.append(foot);
-    box.append(kids);
+    if (!kids.children.length) kids.hidden = true;
+    open1.append(kids, foot);
+    box.append(open1);
   }
 }
 
@@ -14520,6 +14554,81 @@ ${script}
 }
 
 
+// ---- copying a note (13 November 2026, asked) ----------------------------------------------------------------------
+// "copy" under a note puts it on the clipboard with every reply under it (js/copy.js says what is copied and how). Rich
+// text by default: the highlight in italics in quotes, the note in bold as the panel draws it, its pictures inside the
+// copy (read from this device's copy where there is one, so it works with the hub out of reach), links pointed at the
+// hub; the clipboard holds the Markdown beside it for a place that takes plain text. "copy as Markdown" (the notes
+// panel's line at the top, kept on this device) copies the Markdown alone.
+const copyAs = () => (store.get('copyAs') === 'md' ? 'md' : 'rich');
+// Where a link in a copied note opens from elsewhere: a document or a heading in one by the reader's ?doc= address, a
+// note by its document's (at its heading), a picture by the file on the hub.
+function copyUrl(target, picture) {
+  const id = annId(target);
+  if (id) {
+    const n = notes.find((x) => x.id === id);
+    return n && !gateOf(n.doc) ? new URL('/?doc=' + encodeURIComponent(n.doc) + (n.heading ? '#' + n.heading : ''), location.href).href : '';
+  }
+  const cut = target.indexOf('#');
+  let path;
+  try { path = decodeURIComponent(cut < 0 ? target : target.slice(0, cut)).replace(/^\.?\//, ''); } catch { return ''; }
+  if (!path || gateOf(path)) return '';
+  if (picture) return new URL(rawUrl(path), location.href).href;
+  return docOf(realPath(path)) ? new URL('/?doc=' + encodeURIComponent(realPath(path)) + (cut < 0 ? '' : target.slice(cut)), location.href).href : '';
+}
+const copyMoment = (n) => (timed(n) ? '▶ ' + atLabel(n.media) : '');
+// A picture as data, to go inside the copy: at most 1600 pixels a side; PNG where the file may be clear or drawn, else JPEG.
+async function pictureData(path) {
+  if (!isImage(path)) return null;
+  const c = await previewOf(path, 1600, 1600);
+  return c ? c.toDataURL(/\.jpe?g$/i.test(path) ? 'image/jpeg' : 'image/png', 0.9) : null;
+}
+async function copyNote(n, mine, btn) {
+  const list = copySet(n, mine), md = copyAs() === 'md';
+  const markdown = copyMarkdown(list, { url: copyUrl, moment: copyMoment });
+  const said = (ok, why = '') => {
+    btn.textContent = ok ? 'copied' : 'not copied';
+    btn.classList.toggle('bad', !ok);
+    if (why) btn.title = why;
+    clearTimeout(btn.done);
+    btn.done = setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('bad'); }, ok ? 1600 : 5000);
+  };
+  // The page's own copy (document.execCommand), for a browser without the clipboard's write: what is given is put on the
+  // clipboard as it is, so the pictures there are the hub's addresses, not the pictures.
+  const byCommand = (html) => {
+    let done = false;
+    const put = (e) => { e.preventDefault(); if (html) e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', markdown); done = true; };
+    document.addEventListener('copy', put, { once: true });
+    try { document.execCommand('copy'); } catch { /* says nothing: done stays false */ }
+    document.removeEventListener('copy', put);
+    return done;
+  };
+  const box = el('div');
+  if (!md) writeRich(box, list, { html: noteTextHtml, url: copyUrl, moment: copyMoment });
+  const plainHtml = md ? '' : box.innerHTML;
+  const clip = navigator.clipboard;
+  try {
+    if (md && clip?.writeText) await clip.writeText(markdown);
+    else if (!md && clip?.write && window.ClipboardItem) {
+      // The pictures are read while the clipboard waits (a promise in the item keeps the press's permission on Safari).
+      const html = (async () => {
+        for (const img of box.querySelectorAll('img[data-path]')) {
+          const p = notePath(img.dataset.path), data = p && await pictureData(p);
+          if (data) img.src = data;
+          img.removeAttribute('data-path');
+        }
+        return new Blob(['<meta charset="utf-8">' + box.innerHTML], { type: 'text/html' });
+      })();
+      await clip.write([new ClipboardItem({ 'text/html': html, 'text/plain': new Blob([markdown], { type: 'text/plain' }) })]);
+    } else if (!byCommand(plainHtml)) throw new Error('This browser gave no way to copy.');
+    said(true);
+  } catch (e) {
+    // Refused (no permission, the page not in front): the page's own copy, which needs no permission, before giving up.
+    if (byCommand(plainHtml)) said(true, 'Copied without the pictures inside it (their addresses on the hub instead): ' + (e?.message || e));
+    else said(false, 'The browser did not let this be copied: ' + (e?.message || e));
+  }
+}
+
 // Which highlight a note is on, for the notes panel to put the notes on one highlight together: its words and where
 // they are (its anchor, or the engine's on a PDF or a book's page), or its moment of a recording. null for a note on
 // nothing in particular.
@@ -14554,7 +14663,14 @@ function renderNotes(rehighlight = true) {
     out.setAttribute('aria-label', 'Export the highlights and notes');
     for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)'], ['md', 'as Markdown (.md)']]) out.append(new Option(t, v));
     out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(mine, f); };
-    head.append(out);   // on the heading's line, at its end, however wide the panel is
+    // How the copy button under each note copies: rich text (the default) or Markdown; kept on this device.
+    const as = el('select', 'copyAs');
+    as.title = 'What "copy" under a note puts on the clipboard: rich text (the highlight in italics, in quotes; the note in bold; its pictures and links) or Markdown. Kept on this device';
+    as.setAttribute('aria-label', 'Copy notes as');
+    for (const [v, t] of [['rich', 'copy as rich text'], ['md', 'copy as Markdown']]) as.append(new Option(t, v));
+    as.value = copyAs();
+    as.onchange = () => { store.set('copyAs', as.value); renderNotes(false); };
+    head.append(as, out);   // on the heading's line, at its end, however wide the panel is
   }
   const carry = carryLines(doc);
   if (carry) notesEl.append(carry);
@@ -14640,7 +14756,10 @@ function renderNotes(rehighlight = true) {
       const link = el('button', '', 'link');
       link.title = 'Add a link to another highlight or note, in any document, at the end of this one';
       link.onclick = () => askLink({ into: n.id });
-      meta.append(edit, answer, link, del);
+      const copy = el('button', 'copyNote', 'copy'), under = n === top ? (threads.get(top.id) || []).length : 0;   // a reply's own, counted when pressed
+      copy.title = `Copy ${n.quote ? 'the highlight and ' : ''}this note${under ? ` with the ${under} ${under === 1 ? 'reply' : 'replies'} under it` : n === top ? '' : ' with any reply under it'}, as ${copyAs() === 'md' ? 'Markdown' : 'rich text'} (chosen at the top of the notes)`;
+      copy.onclick = () => copyNote(n, mine, copy);
+      meta.append(edit, answer, link, copy, del);
       if (looking) {   // a link is being picked for a note written elsewhere: this one can be it
         const here = el('button', 'linkHere', 'link here');
         here.title = 'Put a link to this in the note you were writing';
@@ -14650,18 +14769,6 @@ function renderNotes(rehighlight = true) {
       div.append(meta);
       const back = backLine(n);
       if (back) div.append(back);
-
-      if (n.reply) {
-        const r = el('div', 'reply');
-        r.replaceChildren(safeHtml(n.reply));
-        if (n.replyDoc) {
-          const a = el('a', '', 'Read the full write-up →');
-          a.href = '#';
-          a.onclick = (e) => { e.preventDefault(); const [f, h] = n.replyDoc.split('#'); openDoc(f, { hash: h, side: true }); };
-          r.append(a);
-        }
-        div.append(r);
-      }
       notesEl.append(div);
     }
   }
@@ -14801,12 +14908,18 @@ function renderLatest() {
       c.dataset.tag = t.tag;
       c.setAttribute('aria-pressed', t.tag === open);
       c.append(el('small', '', ' ' + tagCount(t)));
-      c.onclick = () => { state.frontTag = t.tag === open ? null : t.tag; save(); renderLatest(); };
+      c.onclick = () => { forgetTagScrolls('front'); state.frontTag = t.tag === open ? null : t.tag; save(); renderLatest(); };
       chips.append(c);
     }
     const t = marks.find((x) => x.tag === open);
     if (t) {
-      const g = t.group || t;
+      const g = t.group || t, items = el('div', 'tag-items'), pressed = [...chips.children].find((c) => c.dataset.tag === open);
+      // As in the file list (holdTagScroll): the marks on one line, the list under them scrolled by itself, its foot under it.
+      chips.classList.add('one-row');
+      holdTagScroll(chips, `front|marks|${g.tag}`, 'scrollLeft', () => showMark(chips, pressed));
+      items.setAttribute('role', 'group');
+      items.setAttribute('aria-label', `What is under #${g.tag}`);
+      holdTagScroll(items, `front|items|${g.tag}`, 'scrollTop');
       const row = (item, label, tag) => {
         const r = el('div', 'tick tagged'), acts = el('span', 'acts');
         r.tabIndex = 0;
@@ -14818,7 +14931,8 @@ function renderLatest() {
         return r;
       };
       const shown = [...g.items].reverse().filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } });
-      listing.append(...shown.map((item) => row(item, shownLabel(item), g.tag)), ...(t.files || []).map((p) => row({ target: encPath(p) }, titleOf(docOf(p)))));
+      items.append(...shown.map((item) => row(item, shownLabel(item), g.tag)), ...(t.files || []).map((p) => row({ target: encPath(p) }, titleOf(docOf(p)))));
+      if (items.children.length) listing.append(items);
       const page = el('button', 'qlink', `#${g.tag}'s page`), more = tagAddBtn(g.tag, 'qlink', '+ add…');
       page.onclick = () => openDoc(tagPath(g.tag));
       const foot = el('div', 'foot');
