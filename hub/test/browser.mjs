@@ -433,6 +433,9 @@ const checks = [
     await until(m, () => document.querySelector('.pane.active .tab.active'));
     check(t, await m.evaluate(() => !document.querySelector('.tabs > button.split')?.getClientRects().length), 'on a phone the tab bar has no "open on right"');
     await m.evaluate(() => { const e = document.querySelector('#tree .file[data-path="c-lessons-project/dyn_array.c"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 10 })); });
+    // A long press selects the line (12 November 2026); its menu is "More" on the bar at the foot.
+    await until(m, () => document.body.classList.contains('selecting') && /1 selected/.test(document.getElementById('pickBar').textContent));
+    await m.evaluate(() => [...document.querySelectorAll('#pickBar .selActs button')].find((b) => b.textContent === 'More').click());
     await until(m, () => !document.getElementById('itemMenu').hidden);
     const menu = await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
     check(t, menu.includes('Open in a new tab') && !menu.some((l) => /beside/.test(l)), `  and a file's menu offers a new tab, not "Open beside" (${menu.join(' · ')})`);
@@ -2745,13 +2748,15 @@ const checks = [
     await until(p, () => document.querySelector('#tree .file[data-path="attack.md"] .st.kept') && document.querySelector('#tree .file[data-path="fonts.pdf"] .st.kept'), null, 15000);
     check(t, true, 'everything picked is kept on this device from the bar');
     await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'cancel').click());
-    // A phone: a long press on a card opens the menu, with room for a finger.
+    // A phone: a long press on a line selects it, and "More" on the bar is its menu, with room for a finger.
     const m = await page(t, PHONE);
     await open(m, 'collection:c1/');
     await until(m, () => document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'));
     await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 20 })); });
+    await until(m, () => document.body.classList.contains('selecting') && /1 selected/.test(document.getElementById('pickBar').textContent));
+    await m.evaluate(() => [...document.querySelectorAll('#pickBar .selActs button')].find((b) => b.textContent === 'More').click());
     await until(m, () => !document.getElementById('itemMenu').hidden);
-    check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone opens the menu, its lines 40 px or taller');
+    check(t, (await m.evaluate(() => document.querySelector('#itemMenu button').getBoundingClientRect().height)) >= 40, 'a long press on a phone selects the line, and “More” opens its menu, its lines 40 px or taller');
     check(t, await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'); return getComputedStyle(e).userSelect === 'none' && getComputedStyle(e.querySelector('*') || e).userSelect === 'none'; }), '  and the press selects none of its text (no iOS selection or callout over it)');
     const mWas = (await tabsOf(m))[0];
     await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open its page in a new tab').click());
@@ -3220,6 +3225,83 @@ const checks = [
     await until(p, () => document.querySelector('#gate .tagRow input')?.value === '#graphs');
     await p.click('#gate button.main');
     check(t, (await waitTag('graphs', (g) => g.items.length === 2)).items.some((it) => it.target === 'inbox/second.md'), 'from a tag, “files from this device…” adds them with the tag written in');
+  }],
+  ['a phone: lines, sheets, selecting', async (t) => {
+    // 12 November 2026 (REVIEW.md 125): on a phone a line is its name and its keep mark; a long press selects it and a
+    // tap selects more; the bar of what is selected, the box that adds by name and the dialogs are sheets at the foot
+    // of the screen, closed by a swipe down.
+    await api('/api/config', 'PUT', { tags: [{ tag: 'alpha', ts: 1, items: [{ label: 'Attack', target: 'attack.md' }] }] });
+    const m = await page(t, PHONE), tagOf = async (n) => (await api('/api/config')).tags.find((g) => g.tag === n);
+    const waitTag = async (n, ok) => { let g; for (let i = 0; i < 50; i++) { g = await tagOf(n); if (g && ok(g)) break; await m.waitForTimeout(100); } return g; };
+    const hold = (sel) => m.evaluate((q) => { const e = [...document.querySelectorAll(q)].find((x) => x.offsetWidth), r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 8, pointerType: 'touch', pointerId: 1 }; e.dispatchEvent(new PointerEvent('pointerdown', at)); return new Promise((ok) => setTimeout(() => { e.dispatchEvent(new PointerEvent('pointerup', at)); e.dispatchEvent(new MouseEvent('click', at)); ok(); }, 650)); }, sel);
+    const press = (sel) => m.evaluate((q) => [...document.querySelectorAll(q)].find((x) => x.offsetWidth).click(), sel);
+    const swipe = (sel, by) => m.evaluate(([q, dy]) => { const e = document.querySelector(q), r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 6; const ev = (type, yy) => e.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [new Touch({ identifier: 1, target: e, clientX: x, clientY: yy })], changedTouches: [new Touch({ identifier: 1, target: e, clientX: x, clientY: yy })] })); ev('touchstart', y); ev('touchmove', y + dy / 2); ev('touchmove', y + dy); ev('touchend', y + dy); }, [sel, by]);
+    await open(m, 'styled.html');
+    await m.evaluate(() => document.getElementById('groupBtn').click());   // the drawer, with the list
+    await press('#pickBar .pickTop button');
+    await m.evaluate(() => { for (const d of document.querySelectorAll('#tree details')) d.open = true; });
+    await until(m, () => [...document.querySelectorAll('#tree .file[data-path="attack.md"]')].some((x) => x.offsetWidth));
+    await m.waitForTimeout(600);   // the list settled (it is drawn again as the reader starts)
+    const line = await m.evaluate(() => { const r = [...document.querySelectorAll('#tree .file[data-path="attack.md"]')].find((x) => x.offsetWidth), f = [...document.querySelectorAll('#tree summary[data-folder]')].find((x) => x.offsetWidth); return [...r.querySelectorAll('button, a'), ...f.querySelectorAll('button, a')].filter((b) => b.offsetWidth).map((b) => b.className.split(' ')[0]); });
+    check(t, line.every((c) => c === 'st'), `a line of the list is its name and its keep mark: no →, pin, + or download (${line.join(',') || 'none'})`);
+    // A long press selects; the bar is a sheet at the foot with four things to do.
+    await hold('#tree .file[data-path="attack.md"]');
+    await until(m, () => document.body.classList.contains('selecting') && /1 selected/.test(document.getElementById('pickBar').textContent));
+    const bar = await m.evaluate(() => { const b = document.getElementById('pickBar'), r = b.getBoundingClientRect(); return { foot: Math.round(innerHeight - r.bottom), wide: Math.round(r.width), acts: [...b.querySelectorAll('button')].filter((x) => x.offsetWidth).map((x) => x.textContent), menu: !document.getElementById('itemMenu').hidden, tall: Math.min(...[...b.querySelectorAll('.selActs button')].map((x) => x.getBoundingClientRect().height)) }; });
+    check(t, bar.foot === 0 && bar.wide === 390 && bar.acts.join() === 'cancel,Tag,Collection,Keep,More' && !bar.menu && bar.tall >= 40, `a long press selects the line: a sheet at the foot, “Tag, Collection, Keep, More”, each 40 px or taller, and no menu (${JSON.stringify(bar)})`);
+    check(t, await m.evaluate(() => new URLSearchParams(location.search).get('doc') === 'styled.html'), '  the finger lifted does not open it');
+    await press('#tree .file[data-path="fonts.pdf"]');
+    await until(m, () => /2 selected/.test(document.getElementById('pickBar').textContent));
+    await press('#tree .file[data-path="fonts.pdf"]');
+    await until(m, () => /1 selected/.test(document.getElementById('pickBar').textContent));
+    await press('#tree .file[data-path="fonts.pdf"]');
+    await hold('#tree summary[data-folder="trips"]');
+    await until(m, () => /3 selected/.test(document.getElementById('pickBar').textContent));
+    check(t, await m.evaluate(() => new URLSearchParams(location.search).get('doc') === 'styled.html'), 'a tap selects one more and lets it go again; a long press selects a folder; nothing is opened by it');
+    // "Tag": the box is a sheet too; a tag pressed, all three are under it and the selecting ends.
+    await press('#pickBar .selActs button');
+    await until(m, () => !document.getElementById('tagAsk').hidden && document.querySelector('#tagAsk .tagSug'));
+    const ask = await m.evaluate(() => { const r = document.getElementById('tagAsk').getBoundingClientRect(); return [Math.round(innerHeight - r.bottom), Math.round(r.width)]; });
+    await m.evaluate(() => [...document.querySelectorAll('#tagAsk .tagSug')].find((b) => b.firstChild.textContent === '#alpha').click());
+    const a1 = await waitTag('alpha', (g) => g.items.length === 3);
+    await until(m, () => !document.body.classList.contains('selecting') && document.getElementById('tagAsk').hidden && document.getElementById('pickBar').hidden);
+    check(t, ask.join() === '0,390' && ['attack.md', 'fonts.pdf', 'trips/'].every((x) => a1.items.some((it) => it.target === x)), `“Tag” opens the tag box as a sheet at the foot; a tag pressed, all that was selected is under it and the selecting ends (${a1.items.map((it) => it.target).join(', ')})`);
+    // A swipe down closes a sheet; a short one does not.
+    await hold('#tree .file[data-path="attack.md"]');
+    await until(m, () => document.body.classList.contains('selecting'));
+    await swipe('#pickBar', 30);
+    const stays = await m.evaluate(() => document.body.classList.contains('selecting'));
+    await swipe('#pickBar', 140);
+    await until(m, () => !document.body.classList.contains('selecting') && document.getElementById('pickBar').hidden);
+    check(t, stays, 'the bar swiped down 140 px closes and the selecting ends; 30 px, and it stays');
+    await m.setInputFiles('#fileInput', [{ name: 'swiped.md', mimeType: 'text/markdown', buffer: Buffer.from('# S\n') }]);
+    await until(m, () => !document.getElementById('gate').hidden && document.querySelector('#gate .upFile'));
+    const card = await m.evaluate(() => { const r = document.querySelector('#gate .card').getBoundingClientRect(), b = document.querySelector('#gate button.main').getBoundingClientRect(); return [Math.round(innerHeight - r.bottom), Math.round(r.width), Math.round(b.width) > 300]; });
+    await swipe('#gate .card', 140);
+    await until(m, () => document.getElementById('gate').hidden);
+    await m.waitForTimeout(400);
+    check(t, card.join() === '0,390,true' && !existsSync(join(ws, 'inbox', 'swiped.md')), `the files dialog is a sheet at the foot with one wide button; swiped down it closes and nothing is added (${card})`);
+    // Adding to a tag there is: the sheet is the one button.
+    await m.evaluate(() => { for (const d of document.querySelectorAll('#tree details.nav-tags')) d.open = true; });
+    await pressTag(m, 'alpha');
+    await press('#tree .group-foot .qlink:nth-child(2)');
+    await until(m, () => !document.getElementById('tagAsk').hidden);
+    await m.evaluate(() => [...document.querySelectorAll('#tagAsk .qlink')].find((b) => /pick from the lists/.test(b.textContent)).click());
+    await until(m, () => document.body.classList.contains('selecting') && /Tap what goes under #alpha/.test(document.getElementById('pickBar').textContent));
+    const into = await m.evaluate(() => [...document.querySelectorAll('#pickBar button')].filter((x) => x.offsetWidth).map((x) => x.textContent + (x.disabled ? ' (off)' : '')));
+    await m.evaluate(() => { for (const d of document.querySelectorAll('#tree details')) d.open = true; });
+    await until(m, () => [...document.querySelectorAll('#tree .file[data-path="styled.html"]')].some((x) => x.offsetWidth));
+    await press('#tree .file[data-path="styled.html"]');
+    await until(m, () => /1 picked · under #alpha/.test(document.getElementById('pickBar').textContent));
+    await press('#pickBar > button.main');
+    const a2 = await waitTag('alpha', (g) => g.items.length === 4);
+    check(t, into.join() === 'cancel,add to it (off)' && a2.items.some((it) => it.target === 'styled.html'), `adding to a tag: the sheet is “cancel” and “add to it”; a line tapped, then it, and it is under the tag (${into.join()})`);
+    // A computer is as it was: a + on each line, the bar over the list.
+    const p = await page(t);
+    await open(p, 'styled.html');
+    await p.evaluate(() => document.getElementById('groupBtn').click());
+    await until(p, () => document.querySelector('#tree .pickBtn'));
+    check(t, await p.evaluate(() => !document.body.classList.contains('selecting') && document.getElementById('pickBar').parentNode.id === 'side' && getComputedStyle(document.querySelector('#tree .pickBtn')).pointerEvents !== 'none'), 'on a computer picking is as it was: “+” on each line, the bar over the list');
   }],
   ['tag lines are there', async (t) => {
     // REVIEW.md 115 and 116. A book under a tag, in a folder or at the top, and files whose names have spaces, #, %, ( ) and an

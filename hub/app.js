@@ -615,7 +615,7 @@ if (view.inputH) input.style.height = view.inputH + 'px';
 new ResizeObserver(() => { const c = $('composer'), h = c.offsetHeight; $('work').style.setProperty('--note-room', (h ? h + parseFloat(getComputedStyle(c).bottom || 0) + 8 : 0) + 'px'); requestAnimationFrame(() => passageInSight()); }).observe($('composer'));
 // A phone's keyboard covers the foot of the page without making the page shorter (iOS): the note box is lifted by as much.
 if (window.visualViewport) {
-  const lift = () => { $('composer').style.setProperty('--kb', Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px'); requestAnimationFrame(passageInSight); };
+  const lift = () => { const kb = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px'; $('composer').style.setProperty('--kb', kb); document.documentElement.style.setProperty('--kb', kb); requestAnimationFrame(passageInSight); };   // the note box, and the sheets that rise from the foot of a phone's screen
   visualViewport.addEventListener('resize', lift);
   visualViewport.addEventListener('scroll', lift);
 }
@@ -1660,12 +1660,30 @@ function showGate(title, build, canClose) {
   const card = el('div', 'card');
   card.append(el('h2', '', title));
   build(card);
-  if (canClose) { const x = el('button', 'x', 'close'); x.onclick = closeGate; card.append(x); }
+  if (canClose) { const x = el('button', 'x', 'close'); x.onclick = closeGate; card.append(x); swipeDown(card, closeGate); card.classList.add('swipes'); }
   gate.replaceChildren(card);
   gate.hidden = false;
   card.querySelector('input, button')?.focus();
 }
 function closeGate() { gate.hidden = true; gate.replaceChildren(); }
+// On a phone the dialogs, the box that adds by name and the bar of what is selected are sheets that rise from the foot
+// of the screen, where a thumb is (12 November 2026; index.html, "sheets"). A sheet is swiped down to close it: the
+// finger takes it along, and let go 80 px down or more it closes; less, and it goes back. Not from a box of text, nor
+// while something inside it is scrolled down (the swipe scrolls that back first). `when`: whether it is a sheet now.
+function swipeDown(box, close, when = () => phone.matches) {
+  let y0 = null, dy = 0;
+  box.addEventListener('touchstart', (e) => {
+    y0 = null;
+    if (!when() || e.touches.length !== 1 || e.target.closest('input, textarea, select')) return;
+    for (let n = e.target; n && n.nodeType === 1; n = n.parentNode) { if (n.scrollTop > 0) return; if (n === box) break; }
+    y0 = e.touches[0].clientY;
+    dy = 0;
+  }, { passive: true });
+  box.addEventListener('touchmove', (e) => { if (y0 == null) return; dy = e.touches[0].clientY - y0; box.style.transform = dy > 0 ? `translateY(${dy}px)` : ''; }, { passive: true });
+  const end = () => { if (y0 == null) return; y0 = null; box.style.transform = ''; if (dy > 80) close(); };
+  box.addEventListener('touchend', end);
+  box.addEventListener('touchcancel', end);
+}
 function field(label, type = 'text') {
   const wrap = el('label', '', label), box = el('input');
   box.type = type;
@@ -5576,7 +5594,7 @@ function applySeek() {
 // open, and over the page while it is closed: the things to pick are on the page too, and pressing there closes it.
 function openSeek() {
   if (!seekOn()) return;
-  seekNow.before($('pickBar'));
+  if (!pick.sel) seekNow.before($('pickBar'));
   seekEl.hidden = false;
   document.body.classList.add('seeking');
   drawNow();
@@ -5595,7 +5613,7 @@ function closeSeek() {
   document.body.classList.remove('seeking', 'm-add');
   adding = false;   // the tab bar's + asked for a tab of its own; closed without a choice, that is dropped
   if (seekEl.contains(document.activeElement)) document.activeElement.blur();
-  if (seekOn() && !$('pickBar').hidden) seekNotices.append($('pickBar'));   // see openSeek
+  if (seekOn() && !$('pickBar').hidden && !pick.sel) seekNotices.append($('pickBar'));   // see openSeek
 }
 // What the search shows before anything is typed.
 function drawNow() {
@@ -9934,6 +9952,8 @@ function itemActions(it) {
       if (h.all) put('Remove the copies from this device', () => dropFolder(it.path), true);
       else if (net.online && !keeping) put(h.here ? 'Keep the rest on this device' : 'Keep all of it on this device', () => keepFolder(it.path));
     }
+    // Pinned or not: its mark on the line is not shown on a phone, where a line is its name and little else.
+    { const on = (state.pinned || []).includes(it.path); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => { state.pinned = on ? state.pinned.filter((f) => f !== it.path) : [...(state.pinned || []), it.path]; save(); renderTree(); }); }
     put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
     put(thumbOff(it.path + '/') ? 'Show its picture again' : 'Hide its picture (on every device)', () => setThumbOff(it.path + '/', !thumbOff(it.path + '/')));
@@ -10138,7 +10158,7 @@ document.addEventListener('pointerdown', (e) => {
   pressed = null;
   if (!it) return;
   pressAt = { x: e.clientX, y: e.clientY };
-  pressTimer = setTimeout(() => { pressTimer = 0; const sel = getSelection(); if (sel.anchorNode && it.el.contains(sel.anchorNode)) sel.removeAllRanges(); pressed = it.el; showItemMenu(it, e.clientX, e.clientY); }, 500);   // a selection the browser made anyway goes
+  pressTimer = setTimeout(() => { pressTimer = 0; const sel = getSelection(); if (sel.anchorNode && it.el.contains(sel.anchorNode)) sel.removeAllRanges(); pressed = it.el; if (!pressSelects(it.el)) showItemMenu(it, e.clientX, e.clientY); }, 500);   // a selection the browser made anyway goes
 }, { passive: true });
 document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 8) { clearTimeout(pressTimer); pressTimer = 0; } }, { passive: true });
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });
@@ -10146,7 +10166,35 @@ for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, (
 // The list may be drawn again while the finger is down (a list arriving, a copy kept): the item lifted from is then a new
 // element standing for the same thing, and its click is caught too.
 const sameItem = (a, b) => !!a && !!b && !a.isConnected && a.tagName === b.tagName && a.className === b.className && JSON.stringify({ ...a.dataset }) === JSON.stringify({ ...b.dataset });
-document.addEventListener('click', (e) => { if (pressed && (pressed.contains(e.target) || sameItem(pressed, e.target.closest?.(ITEM_TARGETS)))) { e.preventDefault(); e.stopPropagation(); } pressed = null; }, { capture: true });
+document.addEventListener('click', (e) => {
+  const lifted = pressed && (pressed.contains(e.target) || sameItem(pressed, e.target.closest?.(ITEM_TARGETS)));
+  pressed = null;
+  if (lifted) { e.preventDefault(); e.stopPropagation(); return; }
+  // Selecting (a phone): a tap on a line selects it, or lets it go. A folder's line still opens and closes on a tap (a
+  // long press selects it), and a button on a line (its keep mark) still does what it does.
+  if (!pick.on || !pick.sel || e.target.closest?.('#pickBar, #itemMenu, #tagAsk, #gate')) return;
+  const node = e.target.closest?.(REF_TARGETS), inner = e.target.closest?.('button, a, input');
+  if (!node || node.tagName === 'SUMMARY' || (inner && inner !== node && node.contains(inner) && !inner.classList.contains('pickBtn'))) return;
+  const item = refParts(node);
+  if (!item) return;
+  e.preventDefault();
+  e.stopPropagation();
+  togglePick(item);
+}, { capture: true });
+// A long press on a line that can be selected (a file, a book, a folder, a collection, a line under a tag, a card)
+// selects it and begins selecting, where it used to open the line's menu: that menu is "More" on the bar now, while one
+// thing is selected. While selecting, a long press selects one more, a folder too. Anything else (a tab, a tag's mark, a
+// note) keeps its menu. False when the line is not one of those.
+function pressSelects(node) {
+  // (The list may have been drawn again while the finger was down: the line pressed is then out of the page, and the
+  // one that stands for the same thing is looked for.)
+  const line = node.isConnected ? node.closest?.(REF_TARGETS) : [...document.querySelectorAll(REF_TARGETS)].find((x) => sameItem(node, x));
+  if (!line || line.matches(REF_NOTE_TARGETS) || line.matches('#toc a')) return false;
+  const item = refParts(line);
+  if (!item) return false;
+  if (pick.on) togglePick(item); else startPick([item], null, null, true);
+  return true;
+}
 document.addEventListener('pointerdown', (e) => { if (!itemMenu.hidden && !itemMenu.contains(e.target)) closeItemMenu(); }, { capture: true });
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !itemMenu.hidden) { closeItemMenu(); e.stopPropagation(); } }, { capture: true });   // before the reader's own Escape, which may stop there
 for (const ev of ['wheel', 'touchmove']) addEventListener(ev, closeItemMenu, { capture: true, passive: true });   // the user scrolling, not a page drawn again and scrolled back to where it was
@@ -11430,7 +11478,7 @@ function endRefs() {
 // only: what is in #fav can be picked into others later, and stays in both. What is in it is listed on the main
 // front page, under the latest notes.
 let groups = [];
-const pick = { on: false, items: [], into: null, tag: null };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked
+const pick = { on: false, items: [], into: null, tag: null, sel: false };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked; `sel`: selecting, on a phone or a touch screen (lines are tapped, the bar is a sheet at the foot)
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
 const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); };
@@ -12067,14 +12115,17 @@ function paintHints() {
 // What the bar says before the name: how many are picked, and where they go (a collection, a tag there is, a new one).
 function paintCount() {
   const n = pick.items.length, typed = tagName(pickName.value).toLowerCase(), joins = !pick.into && typed && groups.some((g) => g.tag.toLowerCase() === typed);
-  pickCount.textContent = pick.into ? (n ? `${n} picked · into “${collName(pick.into)}”` : `Press + on what goes into “${collName(pick.into)}”`)
-    : pick.tag ? (n ? `${n} picked · under #${pick.tag}` : `Press + on what goes under #${pick.tag}`)
+  pickCount.textContent = pick.into ? (n ? `${n} picked · into “${collName(pick.into)}”` : `${pick.sel ? 'Tap' : 'Press + on'} what goes into “${collName(pick.into)}”`)
+    : pick.tag ? (n ? `${n} picked · under #${pick.tag}` : `${pick.sel ? 'Tap' : 'Press + on'} what goes under #${pick.tag}`)
+    : pick.sel ? (n ? `${n} selected` : 'Tap what to select; press and hold for a folder')
     : joins ? (n ? `${n} picked · under` : 'Press + on what goes under') : n ? `${n} picked · save as` : 'Press + on what belongs together · save as';
 }
 pickName.addEventListener('input', paintHints);
 // Most recently made or added to, first. (A group from before this was kept has no time: those follow, the last made first.)
 const recentGroups = () => groups.map((g, i) => [g, i]).sort(([a, i], [b, j]) => (b.ts || 0) - (a.ts || 0) || j - i).map(([g]) => g);
-const pickHash = el('b', '', '#'), pickInto = el('button', '', 'add to a collection…'), pickKeep = el('button', '', 'keep on this device'), pickDrop = el('button', '', 'remove from this device');
+const pickHash = el('b', '', '#');
+pickHash.id = 'pickHash';
+const pickInto = el('button', '', 'add to a collection…'), pickKeep = el('button', '', 'keep on this device'), pickDrop = el('button', '', 'remove from this device');
 pickKeep.type = pickDrop.type = 'button';
 pickKeep.title = 'Keep every file and folder picked on this device';
 pickDrop.title = 'Remove the copies of every file and folder picked from this device (they stay on the hub)';
@@ -12097,7 +12148,32 @@ pickMoreBtn.title = 'What else can be done with what is picked: a collection, ke
 pickMoreBtn.onclick = () => { pickMore.hidden = !pickMore.hidden; pickMoreBtn.setAttribute('aria-expanded', !pickMore.hidden); };
 pickMore.append(pickInto, pickKeep, pickDrop, pickAside);
 pickTop.append(pickCount, pickStop);
-pickBar.append(pickTop, pickHash, pickName, pickSave, pickMoreBtn, pickHints, pickMore);
+// Selecting (a phone): the bar is a sheet at the foot of the screen with four things to do with what is selected, Tag,
+// Collection, Keep and More (the line's own menu while one thing is selected; for several, the copies removed or put
+// away). Adding to a tag or a collection there is, it is the one button, "add to it".
+const selActs = el('div', 'selActs'), selTag = el('button', 'main', 'Tag'), selColl = el('button', '', 'Collection'), selKeep = el('button', '', 'Keep'), selMore = el('button', '', 'More');
+for (const b of [selTag, selColl, selKeep, selMore]) b.type = 'button';
+selTag.title = 'Put what is selected under a tag';
+selColl.title = 'Put what is selected in a collection';
+selKeep.title = 'Keep every file and folder selected on this device';
+selMore.title = 'What else can be done with what is selected';
+selTag.onclick = () => { if (pick.items.length) askTagMany(selTag.getBoundingClientRect()); };
+selColl.onclick = () => pickInto.onclick();
+selKeep.onclick = async () => { if (!pick.items.length) return; const n = pick.items.length; selKeep.disabled = true; await keepPicked(true); endPick(); net.said = `Keeping ${n === 1 ? 'it' : `the ${n}`} on this device.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); };
+selMore.onclick = () => {
+  if (!pick.items.length) return;
+  const then = (go) => go && (() => { go(); if (pick.on) endPick(); });
+  // One thing: its own menu, as a long press used to open (found from its line, wherever that is on the page).
+  const line = pick.items.length === 1 && [...document.querySelectorAll('.pickBtn')].find((b) => b.dataset.target === pick.items[0].target)?.closest(ITEM_TARGETS), it = line && itemOf(line);
+  const own = it ? itemActions(it).filter(([label]) => !/^(Tag…|Add to a collection…|Keep on this device|Keep all of it on this device)$/.test(label)) : [];
+  const acts = own.length ? own : [['Remove the copies from this device', () => keepPicked(false)], ['Put away on this device', () => pickAside.onclick()]];
+  const r = pickBar.getBoundingClientRect();
+  showMenu(acts.map(([label, go, ask, why]) => [label, then(go), ask, why]), r.right - 240, 8);
+  itemMenu.style.top = Math.max(8, r.top - itemMenu.offsetHeight - 6) + 'px';   // over the bar, not on it
+};
+selActs.append(selTag, selColl, selKeep, selMore);
+pickBar.append(pickTop, pickHash, pickName, pickSave, pickMoreBtn, selActs, pickHints, pickMore);
+swipeDown(pickBar, () => endPick(), () => pick.sel);
 treeEl.before(pickBar);
 const groupBtn = el('button', 'ic', '#');
 groupBtn.id = 'groupBtn';
@@ -12147,6 +12223,8 @@ function paintPicks() {
   if (fixed) { pickHints.hidden = true; pickSave.textContent = 'add to it'; }
   pickInto.hidden = fixed;
   pickSave.disabled = !n;
+  pickBar.toggleAttribute('data-fixed', fixed);
+  for (const b of [selTag, selColl, selKeep, selMore]) b.disabled = !n;
   pickMoreBtn.hidden = !n;
   if (!n) { pickMore.hidden = true; pickMoreBtn.setAttribute('aria-expanded', 'false'); }
   for (const b of document.querySelectorAll('.pickBtn')) paintPick(b);
@@ -12159,13 +12237,18 @@ function togglePick(item) {
 }
 // The bar is where the list is, or in the search: brought into sight however the group was begun (the player's queue
 // begins one from its own page, with the list put away, or the search closed).
-function startPick(items = [], into = null, tag = null) {
+// `here`: begun from a line (a long press): nothing is opened or moved, the bar comes up where the user is.
+function startPick(items = [], into = null, tag = null, here = false) {
   pick.on = true;
+  pick.sel = phone.matches || touch.matches;
+  document.body.classList.toggle('selecting', pick.sel);
   pick.items = [...items];
   pick.into = into && collById(into) ? into : null;
   pick.tag = !pick.into && tag ? tag : null;
   pickBar.hidden = false;
-  if (seekOn()) { if (seekEl.hidden) seekNotices.append(pickBar); }   // over the page (see openSeek)
+  if (pick.sel) document.body.append(pickBar);   // a sheet at the foot of the screen, over whatever is open
+  if (here) { /* where the user is */ }
+  else if (seekOn()) { if (pick.sel) openSeek(); else if (seekEl.hidden) seekNotices.append(pickBar); }   // over the page (see openSeek)
   else { if (!state.sideOpen) { setSideOpen(true); save(); } if (phone.matches && !document.body.classList.contains('m-side')) drawer('side'); }
   pickName.value = '';
   paintHints();
@@ -12181,6 +12264,7 @@ function endPick() {
   pick.items = [];
   pick.into = null;
   pick.tag = null;
+  if (pick.sel) { pick.sel = false; document.body.classList.remove('selecting'); pickBar.style.transform = ''; if (seekOn()) seekNow.before(pickBar); else treeEl.before(pickBar); if (!itemMenu.hidden) closeItemMenu(); }
   pickBar.hidden = true;
   watchItems();
   document.body.classList.remove('picking');
@@ -12478,6 +12562,7 @@ function renameTag(tag, typed) {
 // it is under already is said, and is not taken out from here (that is on the tag's page).
 const tagAsk = el('div');
 tagAsk.id = 'tagAsk';
+swipeDown(tagAsk, () => closeTagAsk());
 tagAsk.hidden = true;
 tagAsk.setAttribute('role', 'dialog');
 tagAsk.setAttribute('aria-label', 'Put under a tag');
@@ -12561,6 +12646,24 @@ function askTag(item, at = null) {
       const now = groups.filter(inTag);
       return now.length ? ['Under ', ...now.flatMap((g, i) => { const a = el('button', 'qlink', '#' + g.tag); a.title = `#${g.tag}'s page`; a.onclick = () => { closeTagAsk(); openDoc(tagPath(g.tag)); }; return i ? [' ', a] : [a]; })] : ['Under no tag yet.'];
     },
+  }, at);
+}
+// "Tag" on the bar of what is selected: the same box, for all of them at once. A tag chosen, they go under it and the
+// selecting ends.
+function askTagMany(at = null) {
+  const items = [...pick.items], n = items.length;
+  if (!n) return;
+  openAsk({
+    what: n === 1 ? 'Tag: ' + (items[0].label || targetLabel(items[0].target)) : `Tag the ${n} selected`, label: 'Tag name', sign: '#', placeholder: 'tag name',
+    offer: (raw) => {
+      const typed = tagName(raw), low = typed.toLowerCase();
+      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => g.tag.toLowerCase().includes(low));
+      const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8).map((g) => ({ tag: g.tag, text: '#' + g.tag, small: String(g.items.length) }));
+      if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
+      return out;
+    },
+    take: (o) => { addToTag(o.tag, items); endPick(); setTimeout(closeTagAsk, 0); net.said = `${n === 1 ? 'Put' : `${n} put`} under #${o.tag}.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); return ''; },
+    said: () => [],
   }, at);
 }
 // "+ Add…" on a collection's page: type the name of a file, a folder, a book, a tag or another collection; what has it
