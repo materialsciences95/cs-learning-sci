@@ -3486,7 +3486,7 @@ const checks = [
     }, null, 15000).catch(async (e) => {
       // What the page shows instead (seen on CI 1 November 2026, two runs in four, not reproduced elsewhere): said, then failed.
       const seen = await p.evaluate(async () => ({ tab: document.querySelector('.pane.active .tab.active')?.textContent, body: document.querySelector('.pane.active')?.innerText.slice(0, 300),
-        manifest: await fetch('/vendor/devbox/manifest.json').then((r) => r.status + ' ' + r.statusText, (x) => String(x)), sheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href) })).catch((x) => String(x));
+        dbg: { gate: document.getElementById('gate')?.hidden, body: document.body.className, line: [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].map((x) => [!!x.offsetParent, x.className, typeof x.onclick]), tabs: [...document.querySelectorAll('.tab')].map((x) => x.textContent), search: location.search, pick: document.getElementById('pickBar')?.hidden }, manifest: await fetch('/vendor/devbox/manifest.json').then((r) => r.status + ' ' + r.statusText, (x) => String(x)), sheets: [...document.querySelectorAll('link[rel="stylesheet"]')].map((l) => l.href) })).catch((x) => String(x));
       throw new Error(e.message + ' — the page: ' + JSON.stringify(seen));
     });
     check(t, /Console/.test(await p.evaluate(() => document.querySelector('.pane.active .tab.active')?.textContent || '')), 'it opens in a tab of its own');
