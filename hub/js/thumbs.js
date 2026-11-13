@@ -355,3 +355,10 @@ export function mergePicks(...lists) {
 }
 // One of `list` at random: `rand` a number in [0, 1) (Math.random, or a fixed one in a test).
 export const pickOne = (list, rand = Math.random()) => (list.length ? list[Math.min(list.length - 1, Math.floor(rand * list.length))] : undefined);
+// A copy of `list` in random order (Fisher–Yates): a collection's picture is the first of its documents, so shuffled (randomOrder),
+// that has one (13 November 2026, asked). `rand` gives numbers in [0, 1): Math.random, or a fixed run in a test.
+export function randomOrder(list, rand = Math.random) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.min(i, Math.floor(rand() * (i + 1))); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
