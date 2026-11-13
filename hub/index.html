@@ -1494,6 +1494,9 @@
   #gallery .viewbar button[hidden] { display: none; }
   #gallery .stage { background: transparent; }
   #notes .notesHead { display: flex; margin: -4px 0 6px; }
+  #notes .copyAs { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--muted); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
+  #notes .copyAs + .exportNotes { margin-left: 14px; }
+  .note .meta button.copyNote.bad { color: var(--danger, #b3261e); }
   #notes .exportNotes { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
   .note .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
   .note .meta button { border: 0; padding: 0; margin-left: 8px; color: var(--accent); font-size: 12px; }

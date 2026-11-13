@@ -800,6 +800,49 @@ const checks = [
     check(t, look.weights.join() === '400' && JSON.stringify(look.re) === JSON.stringify([['↳ a reply', 22], ['↳ a reply to the reply', 22]]), `exported as a web page: the notes not bold, each reply (a reply to a reply too) one step in (${JSON.stringify(look)})`);
   }],
 
+  // "copy" under a note (13 November 2026): the note and every reply under it, as rich text by default (the highlight in
+  // italics in quotes, the note in bold, its picture inside the copy, a link to a document pointed at the hub) with the
+  // Markdown beside it; "copy as Markdown" at the top of the notes copies the Markdown alone, and is kept on the device.
+  ['copy a note', async (t) => {
+    const d = 'discrete-math/lessons/6-counting.md';
+    const top = await api('/api/notes', 'POST', { doc: d, quote: 'without listing them', text: 'Why **this** works\n\n![a photo](trips/pictures/photo-1.png) and [the trip](trips/notes.md)' });
+    const re1 = await api('/api/notes', 'POST', { doc: d, replyTo: top.id, text: 'copied reply' });
+    await api('/api/notes', 'POST', { doc: d, replyTo: re1.id, text: 'copied reply to the reply' });
+    await api('/api/notes', 'POST', { doc: d, text: 'not under it' });
+    const p = await page(t);
+    await p.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+    await open(p, d);
+    const btn = (id) => `#notes .note[data-id="${id}"] > .meta button.copyNote`;
+    await until(p, (sel) => document.querySelector(sel), btn(top.id));
+    const asked = await p.evaluate(() => document.querySelector('#notes select.copyAs')?.value);
+    await p.click(btn(top.id));
+    await until(p, (sel) => document.querySelector(sel).textContent === 'copied', btn(top.id), 15000);
+    const clip = () => p.evaluate(async () => { const [item] = await navigator.clipboard.read(); const out = { types: [...item.types] }; for (const ty of item.types) out[ty] = await (await item.getType(ty)).text(); return out; });
+    const rich = await clip(), html = rich['text/html'] || '';
+    const look = await p.evaluate((h) => {
+      const box = document.createElement('div');
+      box.innerHTML = h;
+      return { em: box.querySelector('em')?.textContent, strong: [...box.querySelectorAll('strong')].map((b) => b.textContent).join('|'),
+        img: (box.querySelector('img')?.getAttribute('src') || '').slice(0, 22), link: box.querySelector('a')?.getAttribute('href') || '',
+        replies: [...box.querySelectorAll(':scope > div')].slice(1).map((x) => x.textContent.trim()), indent: [...box.querySelectorAll(':scope > div')].slice(1).every((x) => parseFloat(x.style.marginLeft) > 0) };
+    }, html);
+    check(t, asked === 'rich' && look.em === '“without listing them”' && /Why\|this\|works/.test(look.strong) && look.img === 'data:image/png;base64,'
+      && look.link === base + '/?doc=' + encodeURIComponent('trips/notes.md') && look.replies.join('|') === '↳ copied reply|↳ copied reply to the reply' && look.indent && !html.includes('not under it'),
+      `rich text by default: the highlight in italics in quotes, the note in bold, its picture inside, the link to the hub, every reply under it set in, nothing else (${JSON.stringify(look)})`);
+    check(t, rich['text/plain']?.startsWith('*“without listing them”*\n\n**Why** **this** **works**') && rich['text/plain'].includes('↳ **copied reply to the reply**'),
+      `the Markdown beside it, for a place that takes plain text (${JSON.stringify(rich['text/plain'])})`);
+    await p.selectOption('#notes select.copyAs', 'md');
+    await until(p, (sel) => document.querySelector(sel), btn(re1.id));
+    await p.click(btn(re1.id));
+    await until(p, (sel) => document.querySelector(sel).textContent === 'copied', btn(re1.id));
+    const md = await clip();
+    await p.reload();
+    await until(p, () => document.querySelector('#notes select.copyAs'));
+    const kept = await p.evaluate(() => document.querySelector('#notes select.copyAs').value);
+    check(t, md['text/plain'] === '**copied reply**\n\n↳ **copied reply to the reply**\n' && !md['text/html'] && kept === 'md',
+      `"copy as Markdown": a reply and the reply under it, as Markdown alone; the choice kept on reloading (${JSON.stringify({ md, kept })})`);
+  }],
+
   // A folder's page as a table: the switch over its listing; a line for each file with its kind, its size from the
   // server, when it changed and a download button; the headings sort it; the choice kept for the folder.
   ['folder as a table', async (t) => {

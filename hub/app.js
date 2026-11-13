@@ -5,6 +5,7 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
+import { copySet, copyMarkdown, writeRich } from './js/copy.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 
@@ -14110,6 +14111,81 @@ ${script}
 }
 
 
+// ---- copying a note (13 November 2026, asked) ----------------------------------------------------------------------
+// "copy" under a note puts it on the clipboard with every reply under it (js/copy.js says what is copied and how). Rich
+// text by default: the highlight in italics in quotes, the note in bold as the panel draws it, its pictures inside the
+// copy (read from this device's copy where there is one, so it works with the hub out of reach), links pointed at the
+// hub; the clipboard holds the Markdown beside it for a place that takes plain text. "copy as Markdown" (the notes
+// panel's line at the top, kept on this device) copies the Markdown alone.
+const copyAs = () => (store.get('copyAs') === 'md' ? 'md' : 'rich');
+// Where a link in a copied note opens from elsewhere: a document or a heading in one by the reader's ?doc= address, a
+// note by its document's (at its heading), a picture by the file on the hub.
+function copyUrl(target, picture) {
+  const id = annId(target);
+  if (id) {
+    const n = notes.find((x) => x.id === id);
+    return n && !gateOf(n.doc) ? new URL('/?doc=' + encodeURIComponent(n.doc) + (n.heading ? '#' + n.heading : ''), location.href).href : '';
+  }
+  const cut = target.indexOf('#');
+  let path;
+  try { path = decodeURIComponent(cut < 0 ? target : target.slice(0, cut)).replace(/^\.?\//, ''); } catch { return ''; }
+  if (!path || gateOf(path)) return '';
+  if (picture) return new URL(rawUrl(path), location.href).href;
+  return docOf(realPath(path)) ? new URL('/?doc=' + encodeURIComponent(realPath(path)) + (cut < 0 ? '' : target.slice(cut)), location.href).href : '';
+}
+const copyMoment = (n) => (timed(n) ? '▶ ' + atLabel(n.media) : '');
+// A picture as data, to go inside the copy: at most 1600 pixels a side; PNG where the file may be clear or drawn, else JPEG.
+async function pictureData(path) {
+  if (!isImage(path)) return null;
+  const c = await previewOf(path, 1600, 1600);
+  return c ? c.toDataURL(/\.jpe?g$/i.test(path) ? 'image/jpeg' : 'image/png', 0.9) : null;
+}
+async function copyNote(n, mine, btn) {
+  const list = copySet(n, mine), md = copyAs() === 'md';
+  const markdown = copyMarkdown(list, { url: copyUrl, moment: copyMoment });
+  const said = (ok, why = '') => {
+    btn.textContent = ok ? 'copied' : 'not copied';
+    btn.classList.toggle('bad', !ok);
+    if (why) btn.title = why;
+    clearTimeout(btn.done);
+    btn.done = setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('bad'); }, ok ? 1600 : 5000);
+  };
+  // The page's own copy (document.execCommand), for a browser without the clipboard's write: what is given is put on the
+  // clipboard as it is, so the pictures there are the hub's addresses, not the pictures.
+  const byCommand = (html) => {
+    let done = false;
+    const put = (e) => { e.preventDefault(); if (html) e.clipboardData.setData('text/html', html); e.clipboardData.setData('text/plain', markdown); done = true; };
+    document.addEventListener('copy', put, { once: true });
+    try { document.execCommand('copy'); } catch { /* says nothing: done stays false */ }
+    document.removeEventListener('copy', put);
+    return done;
+  };
+  const box = el('div');
+  if (!md) writeRich(box, list, { html: noteTextHtml, url: copyUrl, moment: copyMoment });
+  const plainHtml = md ? '' : box.innerHTML;
+  const clip = navigator.clipboard;
+  try {
+    if (md && clip?.writeText) await clip.writeText(markdown);
+    else if (!md && clip?.write && window.ClipboardItem) {
+      // The pictures are read while the clipboard waits (a promise in the item keeps the press's permission on Safari).
+      const html = (async () => {
+        for (const img of box.querySelectorAll('img[data-path]')) {
+          const p = notePath(img.dataset.path), data = p && await pictureData(p);
+          if (data) img.src = data;
+          img.removeAttribute('data-path');
+        }
+        return new Blob(['<meta charset="utf-8">' + box.innerHTML], { type: 'text/html' });
+      })();
+      await clip.write([new ClipboardItem({ 'text/html': html, 'text/plain': new Blob([markdown], { type: 'text/plain' }) })]);
+    } else if (!byCommand(plainHtml)) throw new Error('This browser gave no way to copy.');
+    said(true);
+  } catch (e) {
+    // Refused (no permission, the page not in front): the page's own copy, which needs no permission, before giving up.
+    if (byCommand(plainHtml)) said(true, 'Copied without the pictures inside it (their addresses on the hub instead): ' + (e?.message || e));
+    else said(false, 'The browser did not let this be copied: ' + (e?.message || e));
+  }
+}
+
 // Which highlight a note is on, for the notes panel to put the notes on one highlight together: its words and where
 // they are (its anchor, or the engine's on a PDF or a book's page), or its moment of a recording. null for a note on
 // nothing in particular.
@@ -14144,7 +14220,14 @@ function renderNotes(rehighlight = true) {
     out.setAttribute('aria-label', 'Export the highlights and notes');
     for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)'], ['md', 'as Markdown (.md)']]) out.append(new Option(t, v));
     out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(mine, f); };
-    head.append(out);   // on the heading's line, at its end, however wide the panel is
+    // How the copy button under each note copies: rich text (the default) or Markdown; kept on this device.
+    const as = el('select', 'copyAs');
+    as.title = 'What "copy" under a note puts on the clipboard: rich text (the highlight in italics, in quotes; the note in bold; its pictures and links) or Markdown. Kept on this device';
+    as.setAttribute('aria-label', 'Copy notes as');
+    for (const [v, t] of [['rich', 'copy as rich text'], ['md', 'copy as Markdown']]) as.append(new Option(t, v));
+    as.value = copyAs();
+    as.onchange = () => { store.set('copyAs', as.value); renderNotes(false); };
+    head.append(as, out);   // on the heading's line, at its end, however wide the panel is
   }
   const carry = carryLines(doc);
   if (carry) notesEl.append(carry);
@@ -14230,7 +14313,10 @@ function renderNotes(rehighlight = true) {
       const link = el('button', '', 'link');
       link.title = 'Add a link to another highlight or note, in any document, at the end of this one';
       link.onclick = () => askLink({ into: n.id });
-      meta.append(edit, answer, link, del);
+      const copy = el('button', 'copyNote', 'copy'), under = n === top ? (threads.get(top.id) || []).length : 0;   // a reply's own, counted when pressed
+      copy.title = `Copy ${n.quote ? 'the highlight and ' : ''}this note${under ? ` with the ${under} ${under === 1 ? 'reply' : 'replies'} under it` : n === top ? '' : ' with any reply under it'}, as ${copyAs() === 'md' ? 'Markdown' : 'rich text'} (chosen at the top of the notes)`;
+      copy.onclick = () => copyNote(n, mine, copy);
+      meta.append(edit, answer, link, copy, del);
       if (looking) {   // a link is being picked for a note written elsewhere: this one can be it
         const here = el('button', 'linkHere', 'link here');
         here.title = 'Put a link to this in the note you were writing';
