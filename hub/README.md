@@ -26,6 +26,7 @@ npm run test:scan                         # photos into a PDF with its words (hu
 npm run test:links                        # links between annotations (hub/js/links.js), with the engine's grammar and backlinks as installed, in Node
 npm run test:thumbs                       # thumbnails (hub/js/thumbs.js): artwork read out of MP3, M4A, Ogg and WAV files made in the test, by the pieces it needs; markdown and source as a small page's blocks; hidden thumbnails and folders' chosen pictures merged across devices, a picture at random, a collection's documents in random order, in Node
 npm run test:memo                         # voice memos (hub/js/memo.js): the format each browser records (MP4/AAC on Safari, Ogg/Opus on Firefox, WebM/Opus as .weba in an older Chrome), how long a memo may be (an hour; half the room the browser reports; the hub's upload limit), its name, and what is said when the microphone is refused, per platform
+#   the browser suite's "a memo in a note": the engine's recorder on the note box's microphone and the flyout's (Chromium's stand-in microphone), the memo kept in Voice memos/ and played in the note, the Permissions-Policy header
 npm run test:carry                        # where a note goes in another version of its document (hub/js/carry.js), on the engine's anchors
 npm run engine                            # the document engine: installed, locked, and the releases its repository has
 npm run engine:update                     # move to the newest release in package.json's range; then commit package-lock.json
