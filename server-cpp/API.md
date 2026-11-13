@@ -287,7 +287,7 @@ The one exception is a reader that was loaded from another hub and is paired wit
 
 With no device paired yet and the server reachable from the network (or `--pair-local`), a first code is printed on the terminal at start-up.
 
-**5. What a browser may do with each answer.** Every answer carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin` (but `cross-origin` on `/api/trust`, whose answer is public, so the trust page opened over `http://` may ask the `https://` address whether the connection can be made), and a `Content-Security-Policy`:
+**5. What a browser may do with each answer.** Every answer carries `Permissions-Policy` (13 November 2026: `microphone=(self)` on the reader's page, `/`, and `microphone=()` on everything else: voice memos are the page's alone), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cross-Origin-Resource-Policy: same-origin` (but `cross-origin` on `/api/trust`, whose answer is public, so the trust page opened over `http://` may ask the `https://` address whether the connection can be made), and a `Content-Security-Policy`:
 
 The page's own files (the page, its scripts, the manifest and icons) carry an `ETag` and `Cache-Control: no-cache`: a browser may keep them, and a request with `If-None-Match` for a file that has not changed is answered `304` with no body and the same headers. The page's own tag (`/`) also changes when the list of other hubs does, since its policy names them: a device that kept the page is then told a newer one is ready. Everything else is `Cache-Control: no-store`.
 

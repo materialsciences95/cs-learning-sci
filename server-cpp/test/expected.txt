@@ -48,6 +48,7 @@ content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'
 content-type: text/html; charset=utf-8
 cross-origin-opener-policy: same-origin
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=(self)
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 x-frame-options: deny
@@ -59,6 +60,7 @@ content-length: 74
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/html; charset=utf-8
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: <html><head><title> A Page </title></head><body><h1>Hi</h1></body></html>
@@ -69,6 +71,7 @@ content-length: 66
 content-security-policy: sandbox allow-scripts allow-downloads allow-popups allow-modals allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; connect-src https:; frame-src https:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/html; charset=utf-8
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: <html><body><script>document.title = "ran"</script></body></html>
@@ -79,6 +82,7 @@ content-length: 89
 content-security-policy: sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; script-src 'sha256-sfm30xwvvdlyz0et2yyeezf9r2mwm/+82ad9ufra1og='; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/html; charset=utf-8
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: <html><body><SCRIPT type="module">
@@ -90,6 +94,7 @@ content-length: 52
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/html; charset=utf-8
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: <html><body><script>
@@ -101,6 +106,7 @@ content-length: 71
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: image/svg+xml
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: <svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>
@@ -110,6 +116,7 @@ content-length: 19
 content-security-policy: default-src 'none'; sandbox; frame-ancestors 'none'
 content-type: text/plain; charset=utf-8
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: # First
@@ -146,6 +153,7 @@ content-length: 20
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: 0123456789abcdefghij
@@ -157,6 +165,7 @@ content-range: bytes 2-5/20
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: 2345
@@ -168,6 +177,7 @@ content-range: bytes 15-19/20
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: fghij
@@ -179,6 +189,7 @@ content-range: bytes 16-19/20
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: ghij
@@ -190,6 +201,7 @@ content-range: bytes 10-19/20
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: abcdefghij
@@ -201,6 +213,7 @@ content-range: bytes */20
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: 
@@ -211,6 +224,7 @@ content-length: 20
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: video/mp4
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: 0123456789abcdefghij
@@ -222,6 +236,7 @@ content-range: bytes 0-6/19
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/plain; charset=utf-8
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: # First
@@ -548,6 +563,7 @@ content-length: 26815
 content-security-policy: sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'nonce-N'; img-src https: data:; media-src https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/html; charset=utf-8
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>saved.json</title><style>:root{--paper:#fdfcf7;--shade:#f4f1e8;--ink:#1d1b16;--muted:#6f6a5f;--rule:#ddd8ca;--accent:#8c2f1b;--card:150px}
@@ -871,6 +887,7 @@ content-length: 35320
 content-security-policy: sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'nonce-N'; img-src https: data:; media-src https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: text/html; charset=utf-8
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>items.json</title><style>:root{--paper:#101010;--shade:#f4f1e8;--ink:#eeeeee;--muted:#6f6a5f;--rule:#ddd8ca;--accent:#8c2f1b;--card:420px}
@@ -1224,6 +1241,7 @@ content-length: 306
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: application/xhtml+xml
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: <?xml version="1.0" encoding="utf-8"?>
@@ -1238,6 +1256,7 @@ content-length: 23
 content-security-policy: sandbox allow-same-origin allow-scripts; default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 content-type: image/png
 cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
 referrer-policy: no-referrer
 x-content-type-options: nosniff
 body: not really a png either

@@ -17,7 +17,7 @@ const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/co
 // kept with the page itself; the rest (the engine, its workers, the selection on a PDF's pages) when first used.
 const MANIFEST = '/vendor/marginalia/manifest.json';
 const ENGINE = '/vendor/marginalia/';
-const AT_START = ['anchor.js', 'html.js', 'flyout.js', 'flyout.css', 'markdown.js', 'notes.js', 'picker.js', 'picker.css'];   // notes.js, picker.*: links between annotations (0.8.0)
+const AT_START = ['anchor.js', 'html.js', 'flyout.js', 'flyout.css', 'markdown.js', 'notes.js', 'picker.js', 'picker.css', 'record.js'];   // notes.js, picker.*: links between annotations (0.8.0)
 // What a PDF is drawn with: kept as well, so a PDF kept on the device opens without the server. The reader installs
 // without them if they cannot be had (a server from before it had them); they are then kept the first time one is drawn.
 const LATER = ['/vendor/pdf.mjs', '/vendor/pdf.worker.mjs'];

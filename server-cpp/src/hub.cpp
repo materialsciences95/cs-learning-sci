@@ -4052,6 +4052,10 @@ static http::Response route(http::Request &req) {
   }
   else if (r.extra.find("Content-Security-Policy") == string::npos && r.type != "application/pdf") r.extra += CSP_DATA;
   r.extra += req.path == "/api/trust" ? COMMON_HEADERS_TRUST : COMMON_HEADERS;
+  // The microphone (voice memos) is the reader's own page's and no one else's: not a frame's, not a file's opened in a
+  // tab of its own. A second lock: a file from the folder runs no script on this origin anyway (CSP_RAW), and a
+  // scripted page is a stranger to it (csp_player, CSP_APP). Safari does not read this header; the others do.
+  r.extra += page && req.path == "/" ? "Permissions-Policy: microphone=(self)\r\n" : "Permissions-Policy: microphone=()\r\n";
   // A reader loaded from another hub may read the answer (see cross_site, above).
   if (cross_site(req) && plain_origin(req.header("origin"))) r.extra += "Access-Control-Allow-Origin: " + req.header("origin") + "\r\nAccess-Control-Expose-Headers: X-Hub-Workspace\r\nVary: Origin\r\n";
   // A page file the browser already has: say so, and send nothing. Done last,

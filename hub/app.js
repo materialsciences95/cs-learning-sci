@@ -33,6 +33,11 @@ document.head.append(Object.assign(document.createElement('link'), { rel: 'style
 const { backlinks: backlinksOf } = await import(MG + 'notes.js');
 const { Picker } = await import(MG + 'picker.js');
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: MG + 'picker.css' }));
+// And its voice memo recorder (0.10.0): the microphone, held only while a memo is made, within limits; its button is the
+// reader's own, in the note box, and the flyout's microphone starts the same one ("a voice memo in a note", below).
+// Fail-soft: a page whose recorder could not be had (a copy kept on the device before record.js was, opened with the hub
+// out of reach) still opens and reads; it only has no microphone (memoCannot, below, says 'unsupported').
+const recordLib = await import(MG + 'record.js').catch(() => null);
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -13800,6 +13805,14 @@ function notePicture(src, alt, opts = {}) {
     return a;
   }
   const path = notePath(src);
+  if (path && isAudio(path)) {
+    // A voice memo (or any sound file): played where it is, not in the gallery. Nothing is fetched until it is played.
+    const sound = el('audio', 'noteSound');
+    Object.assign(sound, { controls: true, preload: 'none', title: alt || path.split('/').pop() });
+    sound.onclick = (e) => e.stopPropagation();
+    pictureSrc(path).then((u) => { if (u) sound.src = u; });
+    return sound;
+  }
   const pic = el(path && isVideo(path) ? 'video' : 'img', 'notePic');
   if (pic.tagName === 'VIDEO') { pic.muted = true; pic.preload = 'metadata'; pic.playsInline = true; } else { pic.alt = alt || ''; pic.loading = 'lazy'; }
   pic.title = (alt ? alt + ' · ' : '') + 'Open in the gallery of this document\'s pictures';
@@ -13843,11 +13856,15 @@ async function notePictures(files, word = 'pasted') {
   const paths = await addFiles(named);
   if (kept.length && paths.length) { net.said = kept.join(' '); renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
   if (!paths.length) return true;
+  putInNote(paths);
+  return true;
+}
+// Files of the workspace written into the note box where the caret is, as ![name](path): pictures, videos, memos.
+function putInNote(paths) {
   const put = paths.map((p) => `![${p.split('/').pop().replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](${encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29')})`).join('\n');
   input.focus();
   if (!document.execCommand('insertText', false, put)) { input.setRangeText(put, input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
   paintNotePics();
-  return true;
 }
 // A picture made fit to keep with a note: redrawn on this device as a JPEG at most PHOTO_EDGE pixels on its long side,
 // turned as the camera held it. That turns a HEIC (an iPhone's own format, which only Apple's browsers show) into
@@ -13981,6 +13998,54 @@ function cropPhoto(pic, w, h, name) {
 // named, Safari would hand over the HEIC itself rather than the JPEG it makes of a photo from the library.
 $('photoBtn').onclick = () => $('photoInput').click();
 $('photoInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) notePictures(files, 'photo'); };
+// ---- a voice memo in a note (13 November 2026, asked: "in the small flyout when you select text … and in the text inputs")
+// The note box's microphone, beside the photo button: a press records, the next stops and keeps. The recorder is the
+// engine's (marginalia-engine/record: it asks for the microphone only from that press, lets it go the moment the memo
+// ends, and ends it when the page is hidden); the button and what becomes of the memo are the reader's. The memo is
+// added as any file is (addFiles, to "Voice memos": kept on this device, read back whole, sent when the hub is in
+// reach) and written into the note as ![its name](its path), which a note shows as a player (notePicture). The
+// flyout's microphone over a selection or a highlight starts the same recorder (fly, below), with the note box on that
+// passage. Limits: an hour; no more than half of what the browser says this site may still store, nor more than the
+// hub takes in one file (the dialog's own rule, js/memo.js); reached, the memo ends and is kept, and why is said.
+// What is said when the microphone is refused is the dialog's too (micRefusal).
+const memoSay = (text, ms = 12000) => { net.said = text; renderNet(); setTimeout(() => { if (net.said === text) { net.said = ''; renderNet(); } }, ms); };
+const memoCannot = recordLib ? recordLib.cannotRecord() : { code: 'unsupported' };
+const noteMemo = recordLib && recordLib.recordControl({
+  limits: { seconds: 3600, bytes: 200 * 1024 * 1024, keepFree: 0 },
+  bitsPerSecond: 64000,
+  room: async () => { const room = await roomLeft(), top = Math.min(uploadLimit, 200 * 1024 * 1024); return room == null ? top : Math.min(Math.max(0, room) / 2, top); },
+  on: {
+    async done(memo) {
+      if (!memo.blob?.size) return memoSay('Nothing was recorded.');
+      const { memoName } = await memoLib();
+      const ext = memo.ext === 'webm' ? 'weba' : memo.ext;   // a WebM of sound alone: the hub lists ".weba" as sound, ".webm" as video
+      const file = new File([memo.blob], memoName(new Date(memo.started), ext), { type: memo.type.split(';')[0] });
+      const paths = await addFiles([file], [], MEMO_DIR);   // not kept: addFiles has said why
+      if (!paths.length) return;
+      putInNote(paths);
+      const why = { time: 'it reached an hour', bytes: 'it reached the largest file the hub takes', room: 'this device has little room left (or it reached the largest file the hub takes)', hidden: 'the page was hidden', ended: 'the microphone went away', refused: 'it could not be kept' }[memo.why];
+      if (why) memoSay(`The memo was ended and kept (${clockOf(memo.seconds)}): ${why}.`);
+    },
+    async error(e) {
+      if (e.code === 'no-room') {
+        noteRefusal(new DOMException('no room', 'QuotaExceededError'), MEMO_DIR + '/memo');
+        const room = await roomLeft();
+        return memoSay(`There is no room on this device for a memo${room != null ? ` (the browser reports ${mb(Math.max(0, room))} left)` : ''}. Remove copies kept on this device (settings › on this device) and try again.`);
+      }
+      if (e.code === 'unsupported') return memoSay('This browser cannot record sound.');
+      if (e.code === 'gesture') return;   // not from a press: nothing to say
+      let words = 'The microphone could not be started' + (e.message ? ': ' + e.message : '.');
+      try {
+        const { micRefusal } = await memoLib();
+        const name = { denied: 'NotAllowedError', policy: 'SecurityError', 'no-mic': 'NotFoundError', busy: 'NotReadableError' }[e.code] || '';
+        words = micRefusal({ name, message: e.message }, { secure: e.code !== 'insecure', ios: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), standalone: installed() });
+      } catch { /* the plain words stand */ }
+      memoSay(words, 20000);
+    },
+  },
+}, { button: $('noteMemoBtn'), time: $('noteMemoTime') }, { start: 'Record a voice memo into this note', stop: 'Stop, and put the memo in the note' });
+const clockOf = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+if (memoCannot?.code === 'unsupported') $('noteMemoBtn').hidden = true;   // a browser with no recorder: no button (and none in the flyout)
 // What a paste holds as pictures: files (a picture copied in a browser, a screenshot, a photo on a phone), as the
 // clipboard lists them or as its items, and pictures written into copied HTML as data. A picture copied from a web page
 // with no file behind it (only its address) is left to the browser: the reader shows pictures from the hub alone.
@@ -14028,7 +14093,7 @@ function docGallery(doc = notesDoc()) {
     for (const m of t.matchAll(NOTE_PICTURE)) {
       if (/^https?:/i.test(m[2])) continue;
       const path = notePath(m[2]);
-      if (path) add({ key: 'p:' + path, path, kind: isVideo(path) ? 'video' : 'image', alt: m[1] });
+      if (path && !isAudio(path)) add({ key: 'p:' + path, path, kind: isVideo(path) ? 'video' : 'image', alt: m[1] });   // a memo is sound: not the gallery's
     }
   }
   return out;
@@ -14220,6 +14285,17 @@ const fly = new Flyout({ element: $('flyout'), actions: {
   // while a link is being picked for a note written elsewhere (startLooking).
   links: (id) => showBacklinks(id),
   linkHere: (id) => endLooking(id),
+  // The microphone: a voice memo on the words selected, or on the highlight. The recorder starts in this press (a
+  // browser, and the recorder, take a recording to start from one); then the note box is on the passage, as for "note"
+  // (a fresh selection is highlighted first; over a highlight a new note is begun, unless one is being written
+  // already: the memo then goes into that one). It is seen, and stopped, at the note box's microphone.
+  ...(memoCannot?.code === 'unsupported' ? {} : { record: async () => {
+    const hl = flyHl;
+    noteMemo.recorder.start();
+    if (!hl) await highlightSelection(curType().id);
+    else if (!editingNote && !replyTo) return startAnnotation(hl);
+    input.focus();
+  } }),
 } });
 // What the flyout is placed against for words selected: on a touch screen the end of the selection, where the finger
 // left the last handle, so that it goes beside the words (the engine's `side`, its default there) and iOS's own Copy and

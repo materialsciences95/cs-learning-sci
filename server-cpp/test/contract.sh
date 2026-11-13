@@ -133,7 +133,7 @@ run() { # run <port> <root> <log>: the request script
   hreq() { # like req, but also shows the headers that matter for partial downloads
     local label="$1"; shift
     echo "## $label"
-    curl -s -m 5 -b "$JAR" -D - -o "$WORK/body" "$@" | tr -d '\r' | grep -iE '^(HTTP/|content-range|accept-ranges|content-type|content-length|content-security-policy|x-content-type-options|x-frame-options|referrer-policy|cross-origin-)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/' | tr 'A-Z' 'a-z' | sort | { if [ "$label" = "page headers" ]; then grep -v '^content-length'; else cat; fi; }
+    curl -s -m 5 -b "$JAR" -D - -o "$WORK/body" "$@" | tr -d '\r' | grep -iE '^(HTTP/|content-range|accept-ranges|content-type|content-length|content-security-policy|x-content-type-options|x-frame-options|referrer-policy|permissions-policy|cross-origin-)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/' | tr 'A-Z' 'a-z' | sort | { if [ "$label" = "page headers" ]; then grep -v '^content-length'; else cat; fi; }
     # The page itself changes whenever the reader does: its headers are the contract, not its text.
     if [ "$label" = "page headers" ]; then echo "body: (the page)"; else echo "body: $(cat "$WORK/body")"; fi
   }

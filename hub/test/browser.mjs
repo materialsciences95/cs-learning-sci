@@ -2276,6 +2276,71 @@ const checks = [
     rmSync(dir, { recursive: true, force: true });
   }],
 
+  ['a memo in a note', async (t) => {
+    // The engine's recorder (marginalia-engine/record) on the reader's own buttons (13 November 2026, asked: "in the
+    // small flyout when you select text … and in the text inputs"): the flyout's microphone over words selected, and the
+    // note box's; the memo kept as a file in "Voice memos", written into the note, and played there; the microphone let
+    // go when the memo ends; and the page alone allowed it (Permissions-Policy).
+    const head = async (path) => (await (await fetch(base + path)).headers.get('permissions-policy'));
+    check(t, (await head('/')) === 'microphone=(self)' && (await head('/app.js')) === 'microphone=()' && (await head('/api/doc?path=c-lessons-project/README.md')) === 'microphone=()', 'the server allows the microphone to the reader\'s page and to nothing else it serves');
+    const p = await page(t, { ...COMPUTER, permissions: ['microphone'] });
+    await p.addInitScript(() => {
+      window.mics = [];
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (c) => { const s = await real(c); window.mics.push(s); return s; };
+      window.micsLive = () => window.mics.flatMap((m) => m.getTracks()).filter((x) => x.readyState === 'live').length;
+    });
+    await open(p, 'c-lessons-project/README.md');
+    const dir = join(ws, 'Voice memos');
+    rmSync(dir, { recursive: true, force: true });
+    const words = await selectWords(p, 8);
+    await p.evaluate(() => document.querySelector('#panes .pane.active article').dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));   // the mouse let go: the flyout comes
+    await p.waitForSelector('#flyout .mg-fl-record svg');
+    check(t, (await p.getAttribute('#flyout .mg-fl-record', 'aria-label')) === 'Voice memo', 'the flyout over words selected has a microphone');
+    await p.click('#flyout .mg-fl-record');
+    await until(p, () => document.getElementById('noteMemoBtn').dataset.mgRecord === 'recording');
+    await until(p, () => /^0:0[1-9]/.test(document.getElementById('noteMemoTime').textContent), null, 6000);
+    const during = await p.evaluate(() => ({ live: micsLive(), pressed: document.getElementById('noteMemoBtn').getAttribute('aria-pressed'), shown: document.getElementById('noteMemoBtn').getBoundingClientRect().width > 0, focus: document.activeElement?.id, ctx: document.getElementById('context').textContent }));
+    check(t, during.live === 1 && during.pressed === 'true' && during.shown && during.focus === 'input' && during.ctx.includes(words), `pressed, it records at once, with the note box on those words and its microphone showing the time (${JSON.stringify(during)})`);
+    await p.click('#noteMemoBtn');
+    await until(p, () => /\]\(Voice%20memos\/Voice%20memo%20[^)]+\.(m4a|ogg|weba)\)/.test(document.getElementById('input').value), null, 15000);
+    const after = await p.evaluate(() => ({ live: micsLive(), state: document.getElementById('noteMemoBtn').dataset.mgRecord, time: document.getElementById('noteMemoTime').textContent, under: !!document.querySelector('#notePics audio.noteSound') }));
+    check(t, after.live === 0 && after.state === 'idle' && after.time === '' && after.under, `pressed again: the microphone is let go, and the memo is written into the note and shown under the box as a player (${JSON.stringify(after)})`);
+    await p.press('#input', 'Control+Enter');
+    let made = [];
+    for (let i = 0; i < 60 && !made.length; i++) { made = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith('Voice memo ')) : []; if (!made.length) await p.waitForTimeout(250); }
+    check(t, made.length === 1 && statSync(join(dir, made[0])).size > 1000, `the memo is on the hub, in "Voice memos" (${made.join()})`);
+    let note = null;
+    for (let i = 0; i < 40 && !note; i++) { note = notesOnDisk().find((n) => /Voice%20memos\//.test(n.text || '')); if (!note) await p.waitForTimeout(250); }
+    check(t, !!note && note.quote.replace(/\s+/g, ' ').includes(words), `the note is on those words and holds the memo (${note?.text})`);
+    await until(p, () => [...document.querySelectorAll('#notes audio.noteSound, #right audio.noteSound, .note audio.noteSound')].some((x) => x.src), null, 10000);
+    const plays = await p.evaluate(async () => {
+      const a = [...document.querySelectorAll('audio.noteSound')].find((x) => x.src && !x.closest('#notePics'));
+      a.preload = 'metadata'; a.load();
+      await new Promise((ok) => { a.onloadedmetadata = ok; a.onerror = ok; setTimeout(ok, 5000); });
+      return { ready: a.readyState, err: a.error?.code ?? null, gallery: !!document.querySelector('#gallery:not([hidden]), .gallery.open') };
+    });
+    check(t, plays.ready >= 1 && plays.err === null, `in the note it is a player that loads the memo (${JSON.stringify(plays)})`);
+    // The note box's own microphone, on a note being written: the same, without the flyout.
+    await selectWords(p, 9);
+    await p.evaluate(() => document.querySelector('#panes .pane.active article').dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));   // the mouse let go: the flyout comes
+    await p.click('#flyout .mg-fl-word:has-text("note")');
+    await p.fill('#input', 'Said aloud: ');
+    await p.click('#noteMemoBtn');
+    await until(p, () => document.getElementById('noteMemoBtn').dataset.mgRecord === 'recording');
+    await p.waitForTimeout(1300);
+    await p.click('#noteMemoBtn');
+    await until(p, () => /^Said aloud: !\[Voice memo [^\]]+\]\(Voice%20memos\//.test(document.getElementById('input').value), null, 15000);
+    check(t, (await p.evaluate(() => micsLive())) === 0, 'the note box\'s microphone: a memo into the note being written, after what was typed; the microphone let go');
+    // Refused: said in words, nothing recorded, the button at rest.
+    await p.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); }; });
+    await p.click('#noteMemoBtn');
+    await until(p, () => /microphone was not allowed/i.test(document.body.innerText), null, 8000);
+    check(t, (await p.getAttribute('#noteMemoBtn', 'data-mg-record')) === 'idle', 'the microphone refused: said so, with where to allow it; nothing recorded');
+    await p.fill('#input', '');
+    rmSync(dir, { recursive: true, force: true });
+  }],
+
   ['list width and one #', async (t) => {
     // The list's edge dragged on a computer: wider, to 360 px at most, never narrower than its own 250, kept; on a phone
     // no edge. The note box has one button for tags, "#", whose box offers #fav first.

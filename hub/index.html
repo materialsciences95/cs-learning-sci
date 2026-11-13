@@ -1533,6 +1533,18 @@
   #photoBtn { flex: none; width: 30px; height: 30px; padding: 4px; border: 0; color: var(--muted); }
   #photoBtn svg { display: block; width: 100%; height: 100%; }
   #photoBtn:hover, #photoBtn:focus-visible { color: var(--accent); }
+  /* The note box's microphone (a voice memo into the note): as the photo button; red while the microphone is on, and
+     as large as the voice is loud (the engine sets --mg-record-level on it); the time beside it. */
+  #noteMemoBtn { flex: none; width: 30px; height: 30px; padding: 4px; border: 0; color: var(--muted); }
+  #noteMemoBtn svg { display: block; width: 100%; height: 100%; transform: scale(calc(1 + var(--mg-record-level, 0) * .3)); }
+  #noteMemoBtn:hover, #noteMemoBtn:focus-visible { color: var(--accent); }
+  #noteMemoBtn[hidden] { display: none; }
+  #noteMemoBtn:is([data-mg-record="recording"], [data-mg-record="paused"], [data-mg-record="finishing"]) { color: var(--bad); }
+  #noteMemoBtn[data-mg-record="asking"] { cursor: progress; }
+  #noteMemoTime { flex: none; align-self: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--bad); }
+  #noteMemoTime:empty { display: none; }
+  /* A memo in a note: a player, as wide as the note. */
+  .noteSound { display: block; width: 100%; max-width: 320px; height: 36px; margin: 4px 0; }
   /* the crop step of the photo button (cropPhoto in app.js): over everything, dark like the gallery */
   #cropBox { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #121214; color: #eee; }
   #cropBox .cropStage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px 16px; }
@@ -1748,7 +1760,7 @@
   #composer.idle { padding-top: 6px; padding-bottom: 6px; }
   #composer.idle .inner { display: flex; align-items: center; gap: 6px; }
   #composer.idle #ctxRow { display: contents; }
-  #composer.idle :is(#grip, #context, #send, #photoBtn) { display: none; }
+  #composer.idle :is(#grip, #context, #send, #photoBtn, #noteMemoBtn:not([aria-pressed="true"]), #noteMemoTime:empty) { display: none; }
   #composer.idle #input { order: 1; flex: 1; min-width: 0; height: 36px !important; padding-top: 7px; padding-bottom: 7px; border-radius: 18px; }
   #composer.idle #favBtn { order: 2; }
   #composer.idle #tagBtn { order: 3; }
@@ -2146,7 +2158,7 @@
     <form id="composer">
       <div class="inner">
         <button type="button" id="grip" aria-label="Make the note box taller or shorter" title="Drag up to make the note box taller, or press to switch between small and tall"></button>
-        <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><button type="button" id="photoBtn" aria-label="Add a photo" title="Add a photo: from the library, the camera or your files. It is made a JPEG of at most 2048 pixels, kept on this device and sent with the note's pictures."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><input id="photoInput" type="file" accept="image/*" multiple hidden><button type="submit" id="send" title="Save the note">Save note</button></div>
+        <div id="ctxRow"><button type="button" id="bare" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="out" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="in" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button><div id="context"></div><button type="button" id="photoBtn" aria-label="Add a photo" title="Add a photo: from the library, the camera or your files. It is made a JPEG of at most 2048 pixels, kept on this device and sent with the note's pictures."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button><input id="photoInput" type="file" accept="image/*" multiple hidden><button type="button" id="noteMemoBtn" title="Record a voice memo into this note: press to start, press again to stop. The microphone is on only while it records."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/></svg></button><span id="noteMemoTime" aria-live="off"></span><button type="submit" id="send" title="Save the note">Save note</button></div>
         <textarea id="input" placeholder="Select words, then write a note or a question…  (Ctrl+Enter or ⌘+Enter to save; // to link to a highlight or note in any document, a document or a web page)"></textarea>
       </div>
     </form>
