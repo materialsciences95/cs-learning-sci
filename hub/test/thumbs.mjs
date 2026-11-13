@@ -3,7 +3,7 @@
 // picture runs across pages; a WAV with an "id3 " chunk), asking only for the pieces it needs; and a markdown
 // document and a source file as the blocks a small page is drawn from.
 //   node test/thumbs.mjs
-import { audioArt, id3Picture, markdownPage, codePage, pictureType, validOff, mergeOff, validPicks, mergePicks, pickOne } from '../js/thumbs.js';
+import { audioArt, id3Picture, markdownPage, codePage, pictureType, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from '../js/thumbs.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 
@@ -119,6 +119,13 @@ const mp = Object.fromEntries(mergePicks(hubPicks, phonePicks).map((x) => [x.fol
 check(mp['a/'] === '' && mp['b/'] === '*' && mp['h/'] === 'h/i.mp3' && Object.keys(mp).length === 3, `folder pictures merged by when each was last changed (${JSON.stringify(mp)})`);
 check(validPicks('x') === null && validPicks([{ folder: 'a/', pick: '*' }])[0].ts === 0, 'folder pictures: a list or nothing, a missing time as 0');
 check(pickOne([], 0.5) === undefined && pickOne(['a', 'b', 'c'], 0) === 'a' && pickOne(['a', 'b', 'c'], 0.999) === 'c' && pickOne(['a', 'b'], 1) === 'b', 'a picture at random: each of them, never past the end');
+
+// A collection's documents in random order: every one once, the list given left as it was, each order possible.
+const items = ['a', 'b', 'c', 'd'], firsts = new Set();
+let allSame = true;
+for (let i = 0; i < 200; i++) { const s = randomOrder(items); if ([...s].sort().join() !== 'a,b,c,d') allSame = false; firsts.add(s[0]); }
+check(allSame && items.join() === 'a,b,c,d' && firsts.size === 4, `randomOrder: each once, the original untouched, any first (${[...firsts].join('')})`);
+check(randomOrder([]).length === 0 && randomOrder(['x'], () => 0.999)[0] === 'x' && randomOrder(['a', 'b'], () => 1).length === 2, 'randomOrder: nothing, one, and a random number of 1 kept in bounds');
 
 console.log(`${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);
