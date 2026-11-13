@@ -134,7 +134,6 @@ The server answers this computer only unless started with `HOST=0.0.0.0`. Then i
   FRONTPAGE.md      landing page: its first `# Heading` is the title, the rest is the description
   hub.json          settings
   sources/          what you are reading — any folder names work
-  responses/        write-ups Claude produces in answer to your notes
   references.md     log of everything cited
   notes/notes.json  your notes (written by the reader; don't hand-edit while it is open)
   CLAUDE.md         instructions for Claude in this folder
@@ -158,7 +157,7 @@ All front pages are editable in the reader with "edit front page". They are the 
 ```json
 {
   "title": "Discrete Maths",
-  "side": ["references.md", "responses/"],
+  "side": ["references.md"],
   "ignore": ["CLAUDE.md"]
 }
 ```
@@ -183,8 +182,7 @@ All front pages are editable in the reader with "edit front page". They are the 
 ```json
 { "id": "…", "doc": "sources/file.md", "heading": "slug", "headingText": "Heading",
   "quote": "pinned text span or empty", "type": "highlight type id or empty", "text": "the note, empty for a bare highlight",
-  "ts": "ISO time", "status": "highlight | open | answered",
-  "reply": "markdown, optional", "replyDoc": "responses/file.md#slug, optional" }
+  "ts": "ISO time", "status": "highlight | open" }
 ```
 
 A reply written in the reader is a note of its own with `"replyTo": "<id of the note it answers>"`. Notes changed from the reader carry `"stamps": { "text", "type", "place" }`, when each part was last changed (`server-cpp/API.md`, "Stamps"); a note written by hand needs neither.

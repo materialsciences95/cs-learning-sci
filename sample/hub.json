@@ -1,8 +1,7 @@
 {
   "title": "Learner-servr",
   "side": [
-    "references.md",
-    "responses/"
+    "references.md"
   ],
   "ignore": [
     "CLAUDE.md"
@@ -11,7 +10,6 @@
     "c-lessons-project/",
     "discrete-math/",
     "docs/",
-    "responses/",
     "challenge_phase_guide.md",
     "cs-learning.epub",
     "hi.c",

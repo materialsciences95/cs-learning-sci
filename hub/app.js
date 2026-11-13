@@ -11087,7 +11087,7 @@ function renderContext() {
     x.type = 'button';
     x.title = 'Stop replying';
     x.onclick = () => { replyTo = null; renderContext(); };
-    const said = (to.text || to.reply || to.quote || '').replace(/\s+/g, ' ').trim();
+    const said = (to.text || to.quote || '').replace(/\s+/g, ' ').trim();
     c.append('Replying to ', x, el('b', '', '“' + (said.length > 80 ? said.slice(0, 80) + '…' : said) + '”'));
   } else if (hl) {
     const x = el('button', '', '×');
@@ -14326,18 +14326,6 @@ function renderNotes(rehighlight = true) {
       div.append(meta);
       const back = backLine(n);
       if (back) div.append(back);
-
-      if (n.reply) {
-        const r = el('div', 'reply');
-        r.replaceChildren(safeHtml(n.reply));
-        if (n.replyDoc) {
-          const a = el('a', '', 'Read the full write-up →');
-          a.href = '#';
-          a.onclick = (e) => { e.preventDefault(); const [f, h] = n.replyDoc.split('#'); openDoc(f, { hash: h, side: true }); };
-          r.append(a);
-        }
-        div.append(r);
-      }
       notesEl.append(div);
     }
   }

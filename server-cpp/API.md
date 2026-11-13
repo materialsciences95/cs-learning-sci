@@ -145,7 +145,7 @@ Stored in `notes/notes.json`. Before each write, what the file held is kept besi
   "ts": "2026-10-03T04:30:15.022Z", "status": "highlight | open | answered" }
 ```
 
-A note may also carry `replyTo` (the id of the note it answers: a reply written in the reader) and `stamps` (`{ "text", "type", "place" }`: when each of those parts was last changed, see below). Claude's own answers to a note are `reply`, `replyDoc` and `replyTs`, written into the file, not sent through these requests.
+A note may also carry `replyTo` (the id of the note it answers: a reply written in the reader) and `stamps` (`{ "text", "type", "place" }`: when each of those parts was last changed, see below). An old notes file may hold `reply`, `replyDoc` and `replyTs` on a note (answers once written into the file by a Claude session, on request; ended 13 November 2026): the server keeps whatever a note carries, the reader no longer shows them, and nothing writes them.
 
 **Stamps.** The page sends `at` with each new note and each change: a hybrid logical clock, `"0001760000000000-0002-k3x9a1"` (16 digits of milliseconds, 4 of a counter, then 1 to 16 lowercase letters and digits naming the device). The device takes the later of its own clock and the latest stamp it has seen on the notes, so stamps compare as text in the order the changes were made, even from a device whose clock is behind. A malformed `at` is ignored.
 
