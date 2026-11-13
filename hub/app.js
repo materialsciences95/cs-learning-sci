@@ -9855,13 +9855,14 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
   if (!e) return null;
   if (e.dataset.chip) return { kind: 'tag', tag: e.dataset.chip, el: e };   // a tag's chip
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
+  if (e.dataset.colls) return { kind: 'collections', el: e };   // the file list's "Collections" line, over them all
   if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
   if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
   if (e.dataset.target) {   // a line under a tag: what it was put there as
@@ -9950,6 +9951,15 @@ function itemActions(it) {
     put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
     put('Rename…', () => showGate(`Rename “${c.name}”`, (card) => { const [w, name] = field('Its name'), go = el('button', 'main', 'Rename'); name.value = c.name; go.onclick = () => { renameCollection(it.id, name.value); closeGate(); }; onEnter(name, () => go.click()); card.append(w, go); }, true));
     put('Delete collection (nothing in it is removed)', () => { const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(it.id); if (activeDoc() === collPath(it.id) && up && docOf(up)) openDoc(up); }, true);
+  } else if (it.kind === 'collections') {
+    // The "Collections" line of the file list had no menu, so a right click on it gave the browser's own (13 November 2026).
+    const det = it.el.parentNode, any = [...det.querySelectorAll(':scope > .kids details')];
+    put('New collection…', () => askNewCollection(null));
+    if (!det.open) put('Show the collections', () => { det.open = true; });
+    else {
+      put('Put the collections away', () => { det.open = false; });
+      if (any.some((d) => d.open)) put('Close every collection', () => { for (const d of any) d.open = false; });
+    }
   } else if (it.kind === 'tag') {
     const g = groups.find((x) => x.tag === it.tag);
     put('Open its page', () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); });
@@ -10096,7 +10106,7 @@ document.addEventListener('pointerover', (e) => {
   if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target) && !(itemDots.parentNode === dotsFor && dotsFor.contains(e.target))) hideDots(); return; }
   const it = itemOf(e.target);
   // Off every item (or the item redrawn away), the ⋯ goes: left where it was, it would lie over whatever is there now.
-  if (!it) { if (e.target !== itemDots && dotsFor) hideDots(); return; }
+  if (!it || it.kind === 'collections') { if (e.target !== itemDots && dotsFor) hideDots(); return; }   // (the "Collections" line has its + there, and its menu on a right click)
   if (it.el === dotsFor) return;
   dotsFor = it.el;
   itemDots.hidden = false;
@@ -11786,6 +11796,7 @@ function drawCollections(section, draw, root, counts) {
   const t = collectionTree(collections);
   const det = el('details'), sum = el('summary', '', 'Collections'), kids = el('div', 'kids'), add = el('button', 'plus', '+');
   sum.dataset.name = 'Collections';
+  sum.dataset.colls = '1';   // its menu (a right click, a long press): a new collection (itemOf)
   sum.prepend(kindIcon('coll'));
   sum.append(el('small', '', ' · ' + collections.length));
   add.title = 'Make a new collection';
@@ -12728,6 +12739,22 @@ function collInside(pane, body, id, seen, top) {
   if (!top && !body.children.length) body.append(el('p', 'sub', 'Nothing in it.'));
 }
 document.addEventListener('pointerdown', (e) => { if (!tagAsk.hidden && !tagAsk.contains(e.target) && e.target !== tagBtn) closeTagAsk(); }, true);
+// A tag that is open (13 November 2026): its marks run on one line that is scrolled sideways, and what is under it is
+// a list of its own beneath them, scrolled by itself, with its foot ("its page", "+ add…") held under the list. So
+// there is one thing to scroll up and down, not a cloud of marks and then a list growing under it. Both are drawn
+// again on every change (a line kept, a file added), so where each was scrolled to is put back (`tagScrolls`, by
+// where it is and its tag; forgotten when another tag is pressed): otherwise keeping the tenth line would show the first.
+const tagScrolls = new Map();
+function holdTagScroll(node, key, axis, first = null) {
+  node.addEventListener('scroll', () => tagScrolls.set(key, node[axis]), { passive: true });
+  requestAnimationFrame(() => { if (!node.isConnected) return; if (tagScrolls.has(key)) node[axis] = tagScrolls.get(key); else first?.(); });
+}
+// The mark pressed, brought into the line where it was out of it.
+function showMark(bar, mark) {
+  const a = bar.getBoundingClientRect(), b = mark.getBoundingClientRect();
+  if (b.left < a.left || b.right > a.right) bar.scrollLeft += b.left - a.left - 8;
+}
+function forgetTagScrolls(where) { for (const k of [...tagScrolls.keys()]) if (k.startsWith(where + '|')) tagScrolls.delete(k); }
 // The groups, at the top of the file list.
 // `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
 function drawGroups(section, redraw = renderTree, subset = null) {
@@ -12753,6 +12780,7 @@ function drawGroups(section, redraw = renderTree, subset = null) {
   // What is in a group is listed only once its mark is pressed, under the marks; pressing it again, or another, puts the list away.
   // A tag that files give themselves (fileTagged) lists them after what was put under it, with no × (the file says so).
   const box = section(' group'), bar = el('div', 'tags'), open = state.groupsOpen || [];
+  const where = redraw === renderTree ? 'nav' : 'seek';
   box.append(bar);
   for (const t of every) {
     const g = t.group || t, n = tagCount(t), on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
@@ -12760,10 +12788,15 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     mark.dataset.chip = g.tag;   // its menu: its page, keep all of it on this device, … (itemOf)
     mark.setAttribute('aria-expanded', on);
     mark.title = on ? 'Put the list of what is under this tag away' : `List the ${n} under this tag`;
-    mark.onclick = () => { state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
+    mark.onclick = () => { forgetTagScrolls(where); state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
     bar.append(mark);
     if (!on) continue;
-    const kids = el('div', 'kids');
+    bar.classList.add('one-row');
+    holdTagScroll(bar, `${where}|marks|${g.tag}`, 'scrollLeft', () => showMark(bar, mark));
+    const kids = el('div', 'tag-items'), open1 = el('div', 'kids tag-open');
+    kids.setAttribute('role', 'group');
+    kids.setAttribute('aria-label', `What is under #${g.tag}`);
+    holdTagScroll(kids, `${where}|items|${g.tag}`, 'scrollTop');
     for (const item of g.items) {
       // What is in a locked folder is not named while the folder is locked; it is still in the group.
       let inFolder = '';
@@ -12830,8 +12863,9 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     if (t.group) {
       // ("delete tag" was here too until 12 November 2026: it is on the tag's page and in its menu, and the list is narrow.)
     } else foot.append(el('small', 'from-files', 'tagged so in the files themselves'));
-    kids.append(foot);
-    box.append(kids);
+    if (!kids.children.length) kids.hidden = true;
+    open1.append(kids, foot);
+    box.append(open1);
   }
 }
 
@@ -14445,12 +14479,18 @@ function renderLatest() {
       c.dataset.tag = t.tag;
       c.setAttribute('aria-pressed', t.tag === open);
       c.append(el('small', '', ' ' + tagCount(t)));
-      c.onclick = () => { state.frontTag = t.tag === open ? null : t.tag; save(); renderLatest(); };
+      c.onclick = () => { forgetTagScrolls('front'); state.frontTag = t.tag === open ? null : t.tag; save(); renderLatest(); };
       chips.append(c);
     }
     const t = marks.find((x) => x.tag === open);
     if (t) {
-      const g = t.group || t;
+      const g = t.group || t, items = el('div', 'tag-items'), pressed = [...chips.children].find((c) => c.dataset.tag === open);
+      // As in the file list (holdTagScroll): the marks on one line, the list under them scrolled by itself, its foot under it.
+      chips.classList.add('one-row');
+      holdTagScroll(chips, `front|marks|${g.tag}`, 'scrollLeft', () => showMark(chips, pressed));
+      items.setAttribute('role', 'group');
+      items.setAttribute('aria-label', `What is under #${g.tag}`);
+      holdTagScroll(items, `front|items|${g.tag}`, 'scrollTop');
       const row = (item, label, tag) => {
         const r = el('div', 'tick tagged'), acts = el('span', 'acts');
         r.tabIndex = 0;
@@ -14462,7 +14502,8 @@ function renderLatest() {
         return r;
       };
       const shown = [...g.items].reverse().filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } });
-      listing.append(...shown.map((item) => row(item, shownLabel(item), g.tag)), ...(t.files || []).map((p) => row({ target: encPath(p) }, titleOf(docOf(p)))));
+      items.append(...shown.map((item) => row(item, shownLabel(item), g.tag)), ...(t.files || []).map((p) => row({ target: encPath(p) }, titleOf(docOf(p)))));
+      if (items.children.length) listing.append(items);
       const page = el('button', 'qlink', `#${g.tag}'s page`), more = tagAddBtn(g.tag, 'qlink', '+ add…');
       page.onclick = () => openDoc(tagPath(g.tag));
       const foot = el('div', 'foot');
