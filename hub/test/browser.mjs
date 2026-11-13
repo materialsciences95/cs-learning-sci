@@ -3592,7 +3592,11 @@ const checks = [
     await until(p, () => {
       if (document.querySelector('.devboxHost .db-area')) return true;
       const now = Date.now();
-      if (now - (window.__consolePressed || 0) > 1500) { window.__consolePressed = now; [...document.querySelectorAll('#tree summary[data-path="devbox:console"]')].find((x) => x.offsetParent)?.click(); }
+      const shown = (q) => [...document.querySelectorAll(q)].find((x) => x.offsetParent), line = shown('#tree summary[data-path="devbox:console"]');
+      // The list drawn again with the Code section closed takes the line away (seen 13 November 2026: after 15 s the
+      // page had no console line at all, `line: []` in what the failure says): the section is opened again, as above.
+      if (!line) { const code = shown('#tree summary[data-name="Code"]'); if (code && !code.parentElement.open) code.click(); return false; }
+      if (now - (window.__consolePressed || 0) > 1500) { window.__consolePressed = now; line.click(); }
       return false;
     }, null, 15000).catch(async (e) => {
       // What the page shows instead (seen on CI 1 November 2026, two runs in four, not reproduced elsewhere): said, then failed.
