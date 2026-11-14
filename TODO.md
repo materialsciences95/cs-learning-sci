@@ -1,6 +1,6 @@
 # Hub — to do
 
-## A file does not take its folder's picture (14 November 2026; `REVIEW.md` 133)
+## A file does not take its folder's picture (14 November 2026; `REVIEW.md` 134)
 
 Asked: "Single files uploaded shouldnt take on their folders' thumbnail photos, since that would mean a random single photo in the home page, and it just picks the same one for everything - this ones a charli xcx album cover so even research articles i add look like theyre a song from that album". This takes back "a file with no thumbnail of its own takes the picture in its own folder" (12 November 2026, below), for everything but an album's tracks.
 
@@ -10,7 +10,7 @@ Asked: "Single files uploaded shouldnt take on their folders' thumbnail photos, 
 - [x] Unchanged: a folder's own picture (`folderCoverUrl`, `artOf` on the Inbox's folder line, a chosen or shuffled one), a collection's, an album's tracks, and keeping a track keeping its album's picture (`keepCopy`).
 - [x] Checked on Linux in Chromium against the real `hubd` (built in the container with mbedTLS 3.6.2 from source): a new browser check, "a file does not take its folder's picture" (phone-sized Inbox: in `inbox/album/` both tracks have the cover; in `inbox/mixbox/`, beside a picture, a PDF that will not open and a sound file with no artwork keep their signs and a note is drawn small; the folder's line keeps its picture; the same under a tag), which fails on the code before; the whole browser suite, 80 of 80; `npm run test:thumbs`, 29 of 29; and `npm run test:offline` with a new line (the server's process stopped: in `kept/`, from the copies on the device, the sound file beside a picture keeps its sign and the folder's line its picture), all passed, as a computer and as an iPhone's user agent. No server change.
 - [x] Joined with "The front page's folders and collections as panels" (below) in one pull request, as asked for threads working at once: on the two together, the browser suite 81 of 81, `npm run test:offline` all passed, `npm run test:thumbs` 29 of 29.
-- [x] `main` merged in after "One scale, three buttons" (`REVIEW.md` 132) went in: only the docs conflicted (both kept; this finding renumbered 133). Run again on the result: `npm run test:scale`, the browser suite 81 of 81, `npm run test:offline` all passed, `npm run test:thumbs` 29 of 29.
+- [x] `main` merged in after "One scale, three buttons" (`REVIEW.md` 132) went in: only the docs conflicted (both kept; this finding renumbered 133, and 134 when the hold menus, `REVIEW.md` 133, went in before it, merged the same way). Run again on the result: `npm run test:scale`, the browser suite 81 of 81, `npm run test:offline` all passed, `npm run test:thumbs` 29 of 29.
 - [ ] Not checked: a real iPhone, Safari, Windows.
 
 ## The front page's folders and collections as panels that open where they are (14 November 2026)
@@ -26,6 +26,20 @@ Asked: "I like the expandable horizontal folder panels on the inbox page, there 
 - [ ] Not seen on the iPhone itself, nor in Safari: Chromium at a phone's size only.
 - [ ] Left as they were, to decide after using this: the tags (their box over the title already opens a tag in place); a folder's own page, a collection's and a tag's (cards or lines, and lines that open out in `accList`); "Show the folders as cards" in a phone's ⋯ now has nothing to change in the library itself.
 - [ ] A panel inside a panel (a folder's folders opening in place too) was not done: the small cards go to the folder's page.
+
+## Open first in every menu; a long press is the menu again; "Tags, Collections…" (14 November 2026; `REVIEW.md` 133)
+
+Asked: "When doing tap and hold on nav items, folders etc, open (its page) should be one of the first most prominent options", and then: "Make it back to a context menu, the from bottom panel is better just for tagging or adding to multiple collections, if you select that in the initial context menu. That should be like an organize panel".
+
+- [x] "Open" is the first line of every item's menu where the item has a page of its own (`openOf`, `itemActions` in `hub/app.js`): a file, a book (the page a tap would open), a folder (`pageOf`), a collection, a sheet, a tag, a note (the note in its document; it said "Go to it"). A file and a book had no such line; a folder and a tag said "Open its page", and their other lines are now "Open in a new tab" and "Open beside" like everyone's. It is drawn heavier with a rule under it (`#itemMenu button.main` in `index.html`; no new size). A tab's menu still begins with "Close this tab", "Open" after it. The page's own ⋯ on a phone (`pageMenu`) leaves "Open" out as before.
+- [x] A long press on a touch screen opens the menu again (the `pointerdown` timer; it selected the line from 12 November, `REVIEW.md` 125). While the sheet is up a long press still selects one more, a folder too.
+- [x] "Tags, Collections…" (`showItemMenu`): on a touch screen, a line that can be selected (`pickLine`) has this one line where "Tag…" and "Add to a collection…" were. It brings the sheet at the foot with that line selected (`startPick(…, here)`), which reads "Organize · n selected". "Tag" and "Collection" there leave it up and say what was done (`didPick`: "· under #alpha", "· in “Maths”"; "cancel" becomes "done"), so one selection goes under several tags and into several collections. "Keep" is no longer a button on it: "More" there is now what can be done with several at once (keep on this device, with the hub in reach; remove the copies; put away), and no longer the line's own menu. A computer is as it was: "Tag…" and "Add to a collection…" in the menu, "+" on each line while picking, and a pick ends when it is saved.
+- [x] What has no line to select (a tab, a tag's chip, the page's ⋯) keeps "Tag…" and "Add to a collection…".
+- [x] Checked, in Chromium (a computer's size and a phone's, 390×844): `npm run test:browser`, whole, before the checks were rewritten: only the four that pressed the old controls failed ("to the other side", "item menu", "keep a tag", "a phone: lines, sheets, selecting"); rewritten for the new ones, those four pass ("Open" first and heavier on a computer; a long press on a phone opens the menu with nothing selected; "Tags, Collections…" brings the sheet; a tag and then two collections with the sheet staying; "done"). `npm run test:offline`: all passed. By hand with the hub's process stopped, the reader opened from what the phone kept: a long press on a folder's card gives the menu, and "Open" opens its page.
+- [x] The menu's line is "Tags, Collections…" (asked the same day: "Change Organize… to Tags, Collections…"; it was "Organize…" for a few minutes). The sheet it brings still reads "Organize · n selected".
+- [ ] Not checked: the iPhone itself (Chromium at 390×844 only); Windows (no server code changed).
+- [ ] Left: the sheet after "Tags, Collections…" still has no way to take a thing out of a tag or a collection; that is on the tag's or the collection's page.
+
 
 ## Gestalt review of the whole reader (14 November 2026; `REVIEW.md` 131, 132)
 

@@ -10139,9 +10139,28 @@ itemDots.setAttribute('aria-label', itemDots.title);
 document.body.append(itemDots);
 let dotsFor = null;   // the element the ⋯ is over
 function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); }
-// The menu's lines for an item: [label, what it does, (asks again first)].
+// "Open" (14 November 2026, asked: "open (its page) should be one of the first most prominent options"): what opening an
+// item does, its own page in the pane where the reader is, as a tap on its line would. Every menu of an item that has a
+// page begins with it (itemActions), drawn as the menu's main line (showMenu), and a phone's selecting bar offers it as
+// its first button while one thing is selected (paintPicks). null for what has no page of its own.
+function openOf(it) {
+  if (!it) return null;
+  if (it.kind === 'file' || it.kind === 'book') {
+    const to = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
+    return to ? () => openDoc(to) : null;
+  }
+  if (it.kind === 'folder') { const page = pageOf(it.path); return page ? () => openDoc(page) : null; }
+  if (it.kind === 'collection') return collById(it.id) ? () => openDoc(collPath(it.id)) : null;
+  if (it.kind === 'sheet') return sheetById(it.id) ? () => openDoc(sheetPath(it.id)) : null;
+  if (it.kind === 'tag') return () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); };
+  if (it.kind === 'note') return notes.some((x) => x.id === it.id) ? () => showNote(it.id) : null;
+  return null;
+}
+const OPEN = 'Open', ORGANIZED = /^(Tag…|Add to a collection…)$/;   // the two lines "Tags, Collections…" stands for on a phone
+// The menu's lines for an item: [label, what it does, (asks again first)]. The first is "Open", where it has a page.
 function itemActions(it) {
   const out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
+  { const go = openOf(it); if (go) put(OPEN, go); }
   const target = (p) => encPath(p);
   // "in a new tab": a tab of its own in the middle pane, after the ones there, what is open left open (as after the tab
   // bar's +); each such press another tab. Not offered for what has a tab already, which openDoc would only go to.
@@ -10170,7 +10189,7 @@ function itemActions(it) {
     else put('Put away on this device', () => putAside([it.path]));
   } else if (it.kind === 'folder') {
     const page = pageOf(it.path);
-    if (page) { put('Open its page', () => openDoc(page)); newTab('Open its page in a new tab', page); }
+    if (page) newTab('Open in a new tab', page);
     const h = folderHere(it.path);
     if (h.items.length) {
       if (h.all) put('Remove the copies from this device', () => dropFolder(it.path), true);
@@ -10188,7 +10207,6 @@ function itemActions(it) {
   } else if (it.kind === 'collection') {
     const c = collById(it.id);
     if (!c) return out;
-    put('Open', () => openDoc(collPath(it.id)));
     newTab('Open in a new tab', collPath(it.id));
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
@@ -10198,7 +10216,6 @@ function itemActions(it) {
   } else if (it.kind === 'sheet') {
     const s = sheetById(it.id), h = sheetHere(it.id);
     if (!s) return out;
-    put('Open', () => openDoc(sheetPath(it.id)));
     newTab('Open in a new tab', sheetPath(it.id));
     put('Change what it finds…', () => askSheet(it.id));
     put('Another like it…', () => askSheet(null, s.rule));
@@ -10215,9 +10232,8 @@ function itemActions(it) {
     }
   } else if (it.kind === 'tag') {
     const g = groups.find((x) => x.tag === it.tag);
-    put('Open its page', () => { if (seekOn() && !seekEl.hidden) closeSeek(); openDoc(tagPath(it.tag)); });
-    newTab('Open its page in a new tab', tagPath(it.tag));
-    if (!phone.matches) put('Open its page beside', () => openDoc(tagPath(it.tag), { side: true }));
+    newTab('Open in a new tab', tagPath(it.tag));
+    if (!phone.matches) put('Open beside', () => openDoc(tagPath(it.tag), { side: true }));
     const keep = tagKeepAct(it.tag);
     if (keep) out.push(keep);
     put('Find what carries it', () => findTagged(it.tag));
@@ -10227,7 +10243,6 @@ function itemActions(it) {
   } else if (it.kind === 'note') {
     const n = notes.find((x) => x.id === it.id);
     if (!n) return out;
-    put('Go to it', () => showNote(it.id));
     put('Tag…', () => askTag({ label: refLabel(n.text || n.quote) || 'note', target: `${target(n.doc)}#note:${n.id}` }));
     put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => openDoc(collPath(c.id))));
   }
@@ -10314,7 +10329,15 @@ function sayHere(text) {
 function showItemMenu(it, x, y) {
   const acts = itemActions(it), tag = it.el?.dataset.tag, target = it.el?.dataset.target;
   const tabPane = it.el?.matches('.tab[title]') ? views.findIndex((v) => v.tabsEl.contains(it.el)) : -1;
-  if (tabPane >= 0) acts.unshift(['Close this tab', () => closeTab(tabPane, it.el.title)]);   // a tab's own ×, which the ⋯ covered
+  if (tabPane >= 0) acts.unshift(['Close this tab', () => closeTab(tabPane, it.el.title)]);   // a tab's own ×, which the ⋯ covered: first, before "Open" (it is open)
+  // Where the fingers do the work (a phone, a tablet), tagging and collections are one line, "Tags, Collections…": the sheet at
+  // the foot, this line selected in it, more added by a tap, and put under tags and in collections until it is closed.
+  const item = (phone.matches || touch.matches) && !pick.on && it.el ? pickLine(it.el) : null;
+  if (item) {
+    const at = acts.findIndex(([label]) => ORGANIZED.test(label));
+    if (at >= 0) acts.splice(at, 0, ['Tags, Collections…', () => startPick([item], null, null, true)]);
+    for (let i = acts.length - 1; i >= 0; i--) if (ORGANIZED.test(acts[i][0])) acts.splice(i, 1);
+  }
   if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
 }
@@ -10322,8 +10345,8 @@ function showItemMenu(it, x, y) {
 function showMenu(acts, x, y) {
   if (!acts.length) return;
   menuAt = { x, y };
-  itemMenu.replaceChildren(...acts.map(([label, go, ask, why]) => {
-    const b = el('button', '', label);
+  itemMenu.replaceChildren(...acts.map(([label, go, ask, why], i) => {
+    const b = el('button', i === 0 && label === OPEN ? 'main' : '', label);   // "Open", first, stands out
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     // A line that cannot be done here is greyed out with its reason under it, rather than left out or failing silently.
@@ -10391,7 +10414,7 @@ document.addEventListener('pointerdown', (e) => {
   pressed = null;
   if (!it) return;
   pressAt = { x: e.clientX, y: e.clientY };
-  pressTimer = setTimeout(() => { pressTimer = 0; const sel = getSelection(); if (sel.anchorNode && it.el.contains(sel.anchorNode)) sel.removeAllRanges(); pressed = it.el; if (!pressSelects(it.el)) showItemMenu(it, e.clientX, e.clientY); }, 500);   // a selection the browser made anyway goes
+  pressTimer = setTimeout(() => { pressTimer = 0; const sel = getSelection(); if (sel.anchorNode && it.el.contains(sel.anchorNode)) sel.removeAllRanges(); pressed = it.el; if (!(pick.on && pressSelects(it.el))) showItemMenu(it, e.clientX, e.clientY); }, 500);   // a selection the browser made anyway goes
 }, { passive: true });
 document.addEventListener('pointermove', (e) => { if (pressTimer && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 8) { clearTimeout(pressTimer); pressTimer = 0; } }, { passive: true });
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { clearTimeout(pressTimer); pressTimer = 0; }, { passive: true });
@@ -10414,16 +10437,21 @@ document.addEventListener('click', (e) => {
   e.stopPropagation();
   togglePick(item);
 }, { capture: true });
-// A long press on a line that can be selected (a file, a book, a folder, a collection, a line under a tag, a card)
-// selects it and begins selecting, where it used to open the line's menu: that menu is "More" on the bar now, while one
-// thing is selected. While selecting, a long press selects one more, a folder too. Anything else (a tab, a tag's mark, a
-// note) keeps its menu. False when the line is not one of those.
+// A long press opens the item's menu, "Open" first (14 November 2026, asked: "Make it back to a context menu, the from
+// bottom panel is better just for tagging or adding to multiple collections, if you select that in the initial context
+// menu. That should be like an organize panel"). From 12 to 14 November it selected the line and brought the sheet at
+// the foot instead, the menu behind its "More". Now that sheet is "Tags, Collections…" in the menu (showItemMenu), for a line
+// that can be selected (a file, a book, a folder, a collection, a line under a tag, a card): it begins with that line
+// selected. While it is up, a long press selects one more, a folder too, and anything else (a tab, a tag's mark, a
+// note) keeps its menu: false when the line is not one of those.
+// (The list may have been drawn again while the finger was down: the line pressed is then out of the page, and the one
+// that stands for the same thing is looked for.)
+function pickLine(node) {
+  const line = node?.isConnected ? node.closest?.(REF_TARGETS) : [...document.querySelectorAll(REF_TARGETS)].find((x) => sameItem(node, x));
+  return !line || line.matches(REF_NOTE_TARGETS) || line.matches('#toc a') ? null : refParts(line);
+}
 function pressSelects(node) {
-  // (The list may have been drawn again while the finger was down: the line pressed is then out of the page, and the
-  // one that stands for the same thing is looked for.)
-  const line = node.isConnected ? node.closest?.(REF_TARGETS) : [...document.querySelectorAll(REF_TARGETS)].find((x) => sameItem(node, x));
-  if (!line || line.matches(REF_NOTE_TARGETS) || line.matches('#toc a')) return false;
-  const item = refParts(line);
+  const item = pickLine(node);
   if (!item) return false;
   if (pick.on) togglePick(item); else startPick([item], null, null, true);
   return true;
@@ -12688,7 +12716,7 @@ function paintCount() {
   const n = pick.items.length, typed = tagName(pickName.value).toLowerCase(), joins = !pick.into && typed && groups.some((g) => g.tag.toLowerCase() === typed);
   pickCount.textContent = pick.into ? (n ? `${n} picked · into “${collName(pick.into)}”` : `${pick.sel ? 'Tap' : 'Press + on'} what goes into “${collName(pick.into)}”`)
     : pick.tag ? (n ? `${n} picked · under #${pick.tag}` : `${pick.sel ? 'Tap' : 'Press + on'} what goes under #${pick.tag}`)
-    : pick.sel ? (n ? `${n} selected` : 'Tap what to select; press and hold for a folder')
+    : pick.sel ? (n ? `Organize · ${n} selected${pick.did ? ' · ' + pick.did : ''}` : 'Tap what to select; press and hold for a folder')
     : joins ? (n ? `${n} picked · under` : 'Press + on what goes under') : n ? `${n} picked · save as` : 'Press + on what belongs together · save as';
 }
 pickName.addEventListener('input', paintHints);
@@ -12704,7 +12732,9 @@ pickKeep.onclick = () => { if (pick.items.length) keepPicked(true); };
 pickDrop.onclick = () => { if (pick.items.length) keepPicked(false); };
 pickInto.type = 'button';
 pickInto.title = 'Put what is picked in a collection instead';
-pickInto.onclick = () => { if (!pick.items.length) return; chooseCollection(pick.items.map((it) => it.target), () => endPick()); };
+// (Organizing on a phone, the sheet stays for the next tag or collection, and says what was done; elsewhere it ends.)
+pickInto.onclick = () => { if (!pick.items.length) return; chooseCollection(pick.items.map((it) => it.target), (c) => { if (pick.sel) didPick(`in “${c?.name || 'the collection'}”`); else endPick(); }); };
+function didPick(what) { pick.did = what; pickStop.textContent = 'done'; paintCount(); }
 const pickAside = el('button', '', 'put away');
 pickAside.type = 'button';
 pickAside.title = 'Take everything picked out of the lists on this device, for a while (the hub keeps it; "Put away" in the settings brings it back)';
@@ -12719,30 +12749,28 @@ pickMoreBtn.title = 'What else can be done with what is picked: a collection, ke
 pickMoreBtn.onclick = () => { pickMore.hidden = !pickMore.hidden; pickMoreBtn.setAttribute('aria-expanded', !pickMore.hidden); };
 pickMore.append(pickInto, pickKeep, pickDrop, pickAside);
 pickTop.append(pickCount, pickStop);
-// Selecting (a phone): the bar is a sheet at the foot of the screen with four things to do with what is selected, Tag,
-// Collection, Keep and More (the line's own menu while one thing is selected; for several, the copies removed or put
-// away). Adding to a tag or a collection there is, it is the one button, "add to it".
-const selActs = el('div', 'selActs'), selTag = el('button', 'main', 'Tag'), selColl = el('button', '', 'Collection'), selKeep = el('button', '', 'Keep'), selMore = el('button', '', 'More');
-for (const b of [selTag, selColl, selKeep, selMore]) b.type = 'button';
+// Organizing (a phone; "Tags, Collections…" in a line's menu): the bar is a sheet at the foot of the screen for putting what is
+// selected under tags and in collections, as many as wanted: it stays up after each, saying what was done, until "done"
+// or a swipe down. "More" is the rest that can be done with several at once: kept on this device, the copies removed,
+// put away. (Until 14 November 2026 a long press brought it, with "Keep" a button of its own and "More" the line's menu.)
+// Adding to a tag or a collection there is, it is the one button, "add to it".
+const selActs = el('div', 'selActs'), selTag = el('button', 'main', 'Tag'), selColl = el('button', 'main', 'Collection'), selMore = el('button', '', 'More');
+for (const b of [selTag, selColl, selMore]) b.type = 'button';
 selTag.title = 'Put what is selected under a tag';
 selColl.title = 'Put what is selected in a collection';
-selKeep.title = 'Keep every file and folder selected on this device';
-selMore.title = 'What else can be done with what is selected';
+selMore.title = 'What else can be done with what is selected: kept on this device or not, put away';
 selTag.onclick = () => { if (pick.items.length) askTagMany(selTag.getBoundingClientRect()); };
 selColl.onclick = () => pickInto.onclick();
-selKeep.onclick = async () => { if (!pick.items.length) return; const n = pick.items.length; selKeep.disabled = true; await keepPicked(true); endPick(); net.said = `Keeping ${n === 1 ? 'it' : `the ${n}`} on this device.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); };
 selMore.onclick = () => {
   if (!pick.items.length) return;
-  const then = (go) => go && (() => { go(); if (pick.on) endPick(); });
-  // One thing: its own menu, as a long press used to open (found from its line, wherever that is on the page).
-  const line = pick.items.length === 1 && [...document.querySelectorAll('.pickBtn')].find((b) => b.dataset.target === pick.items[0].target)?.closest(ITEM_TARGETS), it = line && itemOf(line);
-  const own = it ? itemActions(it).filter(([label]) => !/^(Tag…|Add to a collection…|Keep on this device|Keep all of it on this device)$/.test(label)) : [];
-  const acts = own.length ? own : [['Remove the copies from this device', () => keepPicked(false)], ['Put away on this device', () => pickAside.onclick()]];
+  const n = pick.items.length, then = (go) => async () => { await go(); if (pick.on) endPick(); };
+  const acts = [['Remove the copies from this device', then(() => keepPicked(false))], ['Put away on this device', () => pickAside.onclick()]];
+  if (net.online) acts.unshift(['Keep on this device', then(async () => { await keepPicked(true); net.said = `Keeping ${n === 1 ? 'it' : `the ${n}`} on this device.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); })]);
   const r = pickBar.getBoundingClientRect();
-  showMenu(acts.map(([label, go, ask, why]) => [label, then(go), ask, why]), r.right - 240, 8);
+  showMenu(acts, r.right - 240, 8);
   itemMenu.style.top = Math.max(8, r.top - itemMenu.offsetHeight - 6) + 'px';   // over the bar, not on it
 };
-selActs.append(selTag, selColl, selKeep, selMore);
+selActs.append(selTag, selColl, selMore);
 pickBar.append(pickTop, pickHash, pickName, pickSave, pickMoreBtn, selActs, pickHints, pickMore);
 swipeDown(pickBar, () => endPick(), () => pick.sel);
 treeEl.before(pickBar);
@@ -12795,7 +12823,7 @@ function paintPicks() {
   pickInto.hidden = fixed;
   pickSave.disabled = !n;
   pickBar.toggleAttribute('data-fixed', fixed);
-  for (const b of [selTag, selColl, selKeep, selMore]) b.disabled = !n;
+  for (const b of [selTag, selColl, selMore]) b.disabled = !n;
   pickMoreBtn.hidden = !n;
   if (!n) { pickMore.hidden = true; pickMoreBtn.setAttribute('aria-expanded', 'false'); }
   for (const b of document.querySelectorAll('.pickBtn')) paintPick(b);
@@ -12804,6 +12832,7 @@ function togglePick(item) {
   if (pickedAlready(item.target)) return;
   const at = pick.items.findIndex((x) => x.target === item.target);
   if (at >= 0) pick.items.splice(at, 1); else pick.items.push(item);
+  pick.did = '';
   paintPicks();
 }
 // The bar is where the list is, or in the search: brought into sight however the group was begun (the player's queue
@@ -12814,6 +12843,8 @@ function startPick(items = [], into = null, tag = null, here = false) {
   pick.sel = phone.matches || touch.matches;
   document.body.classList.toggle('selecting', pick.sel);
   pick.items = [...items];
+  pick.did = '';
+  pickStop.textContent = 'cancel';
   pick.into = into && collById(into) ? into : null;
   pick.tag = !pick.into && tag ? tag : null;
   pickBar.hidden = false;
@@ -13233,7 +13264,7 @@ function askTagMany(at = null) {
       if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
       return out;
     },
-    take: (o) => { addToTag(o.tag, items); endPick(); setTimeout(closeTagAsk, 0); net.said = `${n === 1 ? 'Put' : `${n} put`} under #${o.tag}.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); return ''; },
+    take: (o) => { addToTag(o.tag, items); if (pick.sel && !pick.into && !pick.tag) didPick(`under #${o.tag}`); else endPick(); setTimeout(closeTagAsk, 0); net.said = `${n === 1 ? 'Put' : `${n} put`} under #${o.tag}.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); return ''; },
     said: () => [],
   }, at);
 }
