@@ -403,7 +403,7 @@
   #settings[hidden] { display: none; }
   /* Open, the settings have the sidebar to themselves: the search, the file list and the outline step aside until the gear
      is pressed again. They used to share it, the settings cut off at 60% with the search drawn straight under the cut, which
-     read as one thing lying over another (REVIEW.md 130). The player's line (#mini) and the notices stay. */
+     read as one thing lying over another (REVIEW.md 131). The player's line (#mini) and the notices stay. */
   #side > #settings:not([hidden]) { flex: 1 1 auto; min-height: 0; max-height: none; margin-bottom: 0; }
   #side:has(> #settings:not([hidden])) > :is(#findWrap, #found, #pickBar, #tree, #tocLabel, #toc) { display: none; }
   #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: var(--bad); font-size: 12.5px; }
@@ -753,7 +753,7 @@
   .pl-row .ic { width: 34px; height: 34px; padding: 7px; border: 1px solid var(--rule); color: inherit; }
   /* the sidebar's footer, below the outline and outside its scrolling: the name, then one line of icons with the time at its end */
   #mini { flex: none; margin-left: -14px; padding: 6px 10px 6px 14px; border-top: 1px solid var(--rule); background: var(--shade); font-size: 12px; }
-  #mini .pl-row { flex-wrap: wrap; gap: 1px; margin: 0; }   /* the time goes to a line of its own when the buttons fill the width, not past the edge (REVIEW.md 130) */
+  #mini .pl-row { flex-wrap: wrap; gap: 1px; margin: 0; }   /* the time goes to a line of its own when the buttons fill the width, not past the edge (REVIEW.md 131) */
   #mini .mini-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
   #mini .mini-head a { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #mini .mini-open { flex: none; width: 24px; height: 22px; padding: 0; border: 0; background: none; color: var(--muted); font: 15px/1 var(--head); cursor: pointer; }
@@ -986,8 +986,8 @@
   /* The pages of a scan (openScan in app.js): a picture of each as it will come out, in order, each with its grip (drag
      to move), ↑ ↓ ✕, and its own turn, clean-up and "words"; a tap on the picture shows it larger (.scanLook). */
   #gate ol.scanPages { list-style: none; margin: 8px 0; padding: 0; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; }
-  #gate ol.scanPages li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--rule); background: var(--paper); }
-  #gate ol.scanPages li:first-child { border-top: 0; }
+  #gate ol.scanPages li { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 8px 8px 2px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); }
+  #gate ol.scanPages li:last-child { margin-bottom: 0; }
   #gate ol.scanPages li.dragging { position: relative; z-index: 1; box-shadow: 0 4px 14px rgba(0, 0, 0, .2); outline: 1px solid var(--accent); }
   #gate ol.scanPages li.bad img { opacity: .4; }
   /* A square box, so a picture turned a quarter (a CSS rotation of the browser's own <img>) stays inside it. */
@@ -1006,9 +1006,35 @@
   #gate .scanDefaults > span { color: var(--muted); }
   #gate .scanDefaults select { display: inline-block; width: auto; margin: 0; }
   #gate .scanDefaults label.check { margin: 0; font-size: 13px; }
+  /* The dialog's parts (the pages, adding one, every page, the document): a heading each, and a line between them. */
+  #gate .scanPart { margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--rule); }
+  #gate h2 + .scanPart, #gate p + .scanPart { border-top: 0; padding-top: 0; }
+  #gate .scanPart:first-of-type { border-top: 0; padding-top: 0; margin-top: 8px; }
+  /* "Every page": a box of its own, a shade darker than the dialog and round, so it is not taken for one page's. */
+  #gate .scanPart.scanAll { padding: 10px 12px 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--shade); }
+  #gate .scanPart.scanAll + .scanPart { border-top: 0; }
+  #gate .scanPart.scanAll label.check { margin-bottom: 0; }
+  #gate .scanPart.scanAll .scanDefaults + .scanDefaults { margin-top: 8px; flex-wrap: nowrap; gap: 8px; }
+  #gate .scanPart.scanAll .scanDefaults + .scanDefaults { align-items: stretch; }
+  #gate .scanPart.scanAll .scanDefaults + .scanDefaults button:not(.x):not(.link) { flex: 1 1 0; min-width: 0; margin: 0; padding-left: 4px; padding-right: 4px; font-size: 13px; white-space: nowrap; }
+  #gate .scanPart.scanAll .scanDefaults + .scanDefaults + label.check { margin-top: 10px; }
+  /* The two ways to add a page, of a size, right under the pages; what explains, smaller than what acts. */
+  #gate .scanAdd { display: flex; gap: 8px; margin: 8px 0 0; }
+  #gate .scanAdd button { flex: 1 1 0; margin: 0; }
+  #gate .scanFine { font-size: 12px; line-height: 1.45; }
+  #gate .scanPart > p.scanFine { margin: 8px 0 0; }
+  #gate .scanHead { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  #gate .scanPart ol.scanPages { margin-top: 0; }
+  #gate .scanPart > p.sub { margin-bottom: 0; }
+  #gate .scanPart .scanDefaults:first-of-type { margin-top: 0; }
   #gate .scanLook { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; background: var(--paper); overflow-y: auto; }
   #gate .scanBig { flex: none; width: min(100%, 70vh); aspect-ratio: 1; overflow: hidden; border: 1px solid var(--rule); background: var(--rule); }
   #gate .scanLook .scanCtl { justify-content: center; }
+  /* After a photo from the camera: what comes next, large enough for a thumb ("Scan next page", "Finish document"). */
+  #gate .scanNext { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 100%; }
+  #gate .scanNext button { flex: 1 1 auto; margin: 0; min-height: 44px; }
+  #gate .scanNext button.main { flex-basis: 100%; }
+  #gate .scanStep p.sub { margin: 0; text-align: center; }
   #gate button:disabled { opacity: .45; cursor: default; }
   /* front page: what is in here, by kind */
   .browse { margin-top: 1.6em; font-family: var(--head); }
@@ -1488,7 +1514,7 @@
   /* a reply, under the note it answers */
   .note.samePassage { border-top: 0; padding-top: 2px; }   /* one more note on the highlight above: same level, under its words */
   .note.replyNote { margin-left: 22px; padding-left: 10px; border-top: 0; border-left: 2px solid var(--rule); }
-  /* One left edge (REVIEW.md 130): a highlight's words, what is written and the line under it all start where the words
+  /* One left edge (REVIEW.md 131): a highlight's words, what is written and the line under it all start where the words
      do, 11px in (the colour bar's 3px and its 8px), the bar alone standing out to the left; a note on nothing starts there too. */
   .note:not(.replyNote) > :not(.quote):not(.at) { margin-left: 11px; }
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
