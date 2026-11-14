@@ -1,5 +1,19 @@
 # Hub — to do
 
+## The front page's folders and collections as panels that open where they are (14 November 2026)
+
+Asked: "I like the expandable horizontal folder panels on the inbox page, there should be those on the home page, and be more common in the home page in general".
+
+- [x] One panel for both pages: `foldPanel` in `hub/app.js` (a `details.inboxFolder`: the class and its styles are the inbox's, kept so the two cannot drift): a line with a picture or sign, a name, a line under it, "open" to the thing's own page, any buttons handed over, and what `fill` draws when it is first opened. `inboxGroup` is now built on it and draws what it drew.
+- [x] The library on the main front page (`addLibrary`) is panels, not cards: every folder at the top of the workspace under its heading (`folderPanel`: its kind's sign until its picture comes, `saysCount`, keep and play in the line as its card had, the ⋯ menu by `data-folder`), and every collection at the top (`collectionPanel`; `data-path` its page). Opened: a folder's folders (as small cards that go in), then its own files and books; a collection's collections, folders, files and books, and its tags as marks under them. The cards are the inbox's (`inboxCard`) in an `innerGrid`, so they are smaller than a page's own (the section below). At most 150 cards (`INBOX_MAX`), the rest said to be on its page. A locked folder opens to a line saying so, nothing of what it holds. What is put away on this device is left out, as elsewhere.
+- [x] Opened or closed is remembered while the reader is open (`homeOpen`), as the inbox's is: back from a file opened out of a panel, the panel is still open. Not kept over a reload.
+- [x] `folderCards` and `collectionCards` take a run of cards to add to (`into`), so a panel's folders and collections are the same cards as anywhere.
+- [x] The library always has the size slider now (for the cards inside a panel); on a phone it is hidden as before unless "cards" was chosen.
+- [x] Checked in Chromium (Playwright) against the real `hubd` (built here with mbedTLS 3.6.2 from source), at a phone's size and a computer's: `node hub/test/browser.mjs "front page panels"` (closed lines the width of the screen and no card made; a folder and a collection opened; remembered after leaving the page; "open"), the whole browser suite, and `npm run test:offline` (in "front page kept", with the hub's process stopped a folder's panel opens to its cards, also under an iPhone's name).
+- [ ] Not seen on the iPhone itself, nor in Safari: Chromium at a phone's size only.
+- [ ] Left as they were, to decide after using this: the tags (their box over the title already opens a tag in place); a folder's own page, a collection's and a tag's (cards or lines, and lines that open out in `accList`); "Show the folders as cards" in a phone's ⋯ now has nothing to change in the library itself.
+- [ ] A panel inside a panel (a folder's folders opening in place too) was not done: the small cards go to the folder's page.
+
 ## Gestalt review of the whole reader (14 November 2026; `REVIEW.md` 131)
 
 Asked: "Evaluate how gestalt principles can be used in the ui app wide, desktop and phone", against eight (proximity, similarity, closure, continuity, symmetry, figure/ground, common fate, visual hierarchy). The review was done on a scratch copy at 1440 px and at a phone's size in Chromium (not the iPhone; not dark mode, the other themes, PDF or book pages, focus mode, or the scan dialog, which its own thread is reworking). Then asked: "Yes lets go" to the first fixes. Its findings, in the order to do them:

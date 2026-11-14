@@ -1008,9 +1008,9 @@ const checks = [
       });
       await p.setViewportSize({ width: 1300, height: 900 });
       check(t, flow.cols === 2 && flow.under && flow.fits && flow.wide > 760, `on a computer the boxes fill two columns over the title, and the library is wider than a text (${JSON.stringify(flow)})`);
-      // A folder's card: its name, then its count on a line of its own under it.
-      const card = await p.evaluate(() => { const b = document.querySelector('.library .thumb.unit b'), nm = b?.querySelector('.nm'), sm = b?.querySelector('small'); return nm && sm ? { below: sm.getBoundingClientRect().top >= nm.getBoundingClientRect().bottom - 1, count: sm.textContent, name: nm.textContent } : null; });
-      check(t, card?.below && /\d/.test(card.count), `a folder's card: its count on a line of its own under the name (${JSON.stringify(card)})`);
+      // A folder's line in the library: its name, then its count on a line of its own under it.
+      const card = await p.evaluate(() => { const b = document.querySelector('.library details.inboxFolder .fwords'), nm = b?.querySelector('b'), sm = b?.querySelector('small'); return nm && sm ? { below: sm.getBoundingClientRect().top >= nm.getBoundingClientRect().bottom - 1, count: sm.textContent, name: nm.textContent } : null; });
+      check(t, card?.below && /\d/.test(card.count), `a folder's line: its count on a line of its own under the name (${JSON.stringify(card)})`);
       const ph = await page(t, PHONE);
       await home(ph);
       await until(ph, () => document.querySelector('.latest:not([hidden]) summary'));
@@ -3315,6 +3315,44 @@ const checks = [
     await m.click('.pane.active summary[data-folder="trips"] .fopen');
     await until(m, () => document.querySelector('.pane.active h1')?.textContent && !/^Inbox$/.test(document.querySelector('.pane.active h1').textContent));
     check(t, true, '“open” goes to the folder’s own page');
+  }],
+  ['front page panels', async (t) => {
+    // The front page's folders and collections are panels that open where they are, as the inbox's folders (14 November
+    // 2026, asked): closed, one line and no card made; opened, what is in it as cards smaller than a page's own; "open"
+    // goes to its page; opened is remembered when the page is drawn again.
+    await api('/api/config', 'PUT', { collections: [{ id: 'panelc', name: 'Panel set', ts: 1, items: [{ target: 'trips/', ts: 1 }, { target: 'trips/notes.md', ts: 2 }, { target: '#panelmark', ts: 3 }] }] });
+    const m = await page(t, PHONE);
+    await m.goto(base + '/');
+    const line = (f) => `.pane.active .library summary[data-folder="${f}"]`;
+    await until(m, (q) => document.querySelector(q), line('trips'));
+    const shut = await m.evaluate((q) => { const d = document.querySelector(q).parentElement, lib = document.querySelector('.pane.active .library'); return { open: d.open, cards: lib.querySelectorAll('.thumb').length, lines: lib.querySelectorAll('details.inboxFolder').length, words: d.querySelector('.fwords').textContent, w: Math.round(d.getBoundingClientRect().width), h: Math.round(d.getBoundingClientRect().height) }; }, line('trips'));
+    check(t, !shut.open && !shut.cards && shut.lines >= 3 && /\d/.test(shut.words) && shut.w > 300 && shut.h < 80, `the library's folders are closed lines the width of the screen, no card made (${JSON.stringify(shut)})`);
+    await m.click(line('trips') + ' .fwords');
+    await until(m, (q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb[data-path="trips/notes.md"]'), line('trips'));
+    const inside = await m.evaluate((q) => { const d = document.querySelector(q).parentElement; return { folder: !!d.querySelector('.thumbs.inner .thumb[data-path="trips/pictures/"], .thumbs.inner .thumb[data-folder="trips/pictures"]'), n: d.querySelectorAll('.thumb').length, deep: !!d.querySelector('.thumb[data-path^="trips/pictures/photo"]'), w: Math.round(d.querySelector('.thumb').getBoundingClientRect().width) }; }, line('trips'));
+    check(t, inside.folder && inside.n === 2 && !inside.deep && inside.w < 170, `opened, the folder inside it and its own file are small cards, nothing deeper (${JSON.stringify(inside)})`);
+    // A collection: its folder and its file as cards, its tag as a mark.
+    const coll = '.pane.active .library summary[data-path="collection:panelc/"]';
+    await m.click(coll + ' .fwords');
+    await until(m, (q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb'), coll);
+    const cin = await m.evaluate((q) => { const d = document.querySelector(q).parentElement; return { n: d.querySelectorAll('.thumb').length, file: !!d.querySelector('.thumb[data-path="trips/notes.md"]'), tag: d.querySelector('.tags .tag')?.textContent }; }, coll);
+    check(t, cin.n === 2 && cin.file && cin.tag === '#panelmark', `a collection opens the same way: its folder and file as cards, its tag a mark (${JSON.stringify(cin)})`);
+    // Drawn again, both are still open; closed, a line again.
+    await m.reload();
+    await until(m, (q) => document.querySelector(q), line('trips'));
+    const again = await m.evaluate((q) => document.querySelector(q).parentElement.open, line('trips'));
+    await m.click(line('trips') + ' .fwords');
+    await until(m, (q) => document.querySelector(q).parentElement.open, line('trips'));
+    await m.click(line('trips') + ' ~ .thumbs .thumb[data-path="trips/notes.md"]');   // into a file in it, and back
+    await until(m, () => /Trip notes/.test(document.querySelector('.pane.active h1')?.textContent || ''));
+    await m.click("#mBack");
+    await until(m, (q) => document.querySelector(q), line('trips'));
+    const kept = await m.evaluate((q) => document.querySelector(q).parentElement.open, line('trips'));
+    check(t, !again && kept, `opened is remembered while the reader is open (after leaving the page: ${kept}), not over a reload (${again})`);
+    await m.click(line('trips') + ' .fopen');
+    await until(m, () => /trips|Trip/i.test(document.querySelector('.pane.active h1')?.textContent || '') );
+    check(t, true, '“open” goes to the folder’s own page');
+    await api('/api/config', 'PUT', { collections: [] });
   }],
   ['put away', async (t) => {
     // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.

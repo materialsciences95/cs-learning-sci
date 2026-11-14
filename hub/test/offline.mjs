@@ -805,6 +805,12 @@ async function pinned(name, userAgent) {
     const off = await fly('Server not reachable');
     check(/Last connected (just now|a minute ago|\d+ minutes ago)/.test(off) && /always stays on this device/.test(off), `the flyout says the server is not reachable, and when it last answered (${off})`);
     await p.tap('#statusFly .sfX');
+    // Its folders are panels that open where they are (14 November 2026): with the hub stopped, one still opens to its cards.
+    const panel = '#panes .pane.active .library summary[data-folder="kept"]';
+    await until((q) => document.querySelector(q), panel);
+    await p.tap(panel + ' .fwords');
+    await until((q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb[data-path="kept/paper.pdf"]'), panel).then(() => check(true, 'with the hub off, a folder on the front page opens where it is, its files as cards'), () => check(false, 'with the hub off, a folder on the front page opens where it is, its files as cards'));
+    await p.tap(panel + ' .fwords');
     const lines2 = await menu();
     check(!lines2.some((l) => /^Remove from this device/.test(l)), 'with the hub off, its menu still offers no removal');
   } catch (e) { check(false, 'the front page kept: ' + e.message.split('\n')[0]); }
