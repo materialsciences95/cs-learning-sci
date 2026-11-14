@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,room runs only those parts.
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,room runs only those parts (the contents button is in `kept`).
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -254,6 +254,43 @@ async function run(name, userAgent, roomToo) {
   await p.press('.devboxHost .db-area', 'Enter').catch(() => {});
   await until(() => /\[1, 4, 9\]/.test([...document.querySelectorAll('.devboxHost .db-result')].pop()?.textContent || ''), null, 15000)
     .then(() => check(true, 'and runs what is typed, on this device'), () => check(false, 'and runs what is typed, on this device'));
+  // The contents button (pageOutline in app.js), with the server off: on every kind of page it says what the page is,
+  // sums it up and lists where one can go, from what is drawn and what this device holds.
+  {
+    const outline = async (path, ready) => {
+      await p.goto(base + '/?doc=' + encodeURIComponent(path));
+      await until(ready, null, 20000).catch(() => {});
+      await p.waitForTimeout(300);
+      await p.evaluate(() => { if (document.getElementById('dial').hidden) document.getElementById('tocBtn').click(); });
+      return p.evaluate(() => ({ kind: document.getElementById('tocBtn').dataset.kind, says: document.querySelector('#dial .dialWords small')?.textContent || '', lines: [...document.querySelectorAll('#dial .d')].map((d) => d.firstChild.textContent), here: document.querySelector('#dial .d.sel')?.firstChild.textContent || '' }));
+    };
+    const drawn = () => document.querySelector('#panes article h1');
+    for (const [path, ready, kind, want, what] of [
+      ['FRONTPAGE.md', drawn, 'home', (o) => o.lines.includes('kept') && /documents/.test(o.says), 'the front page: its sections and its folders, and how much of it is on this device'],
+      ['kept/', drawn, 'folder', (o) => o.lines.includes('photo') && o.lines.includes('Documents') && /on this device/i.test(o.says), 'a folder: what is in it, by kind, and that it is on this device'],
+      ['inbox/', drawn, 'inbox', (o) => o.lines[0] === 'Inbox' && o.lines.length > 1, 'the inbox: what came, by folder'],
+      ['tag:reading/', drawn, 'tag', (o) => o.lines.includes('paper.pdf'), 'a tag: what is under it'],
+      ['README.md', () => document.querySelector('#panes article h2'), 'doc', (o) => o.lines.length > 1 && /headings/.test(o.says) && /% through/.test(o.says), 'a document: its headings, how many, and how far in'],
+      ['kept/paper.pdf', () => /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), 'pdf', (o) => o.lines.length === 3 && o.here === 'Page 1' && /page 1 of 3/.test(o.says), 'a PDF: its pages, at the one being read'],
+      ['kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'picture', (o) => o.here === 'photo.png' && o.lines.includes('paper.pdf') && /in its folder/.test(o.says), 'a picture: what is beside it in its folder'],
+      ['kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'audio', (o) => o.lines.includes('All tracks') && /0:03/.test(o.says), 'the player: the track it has, and every track by folder'],
+      [bookPage, () => document.querySelector('#panes iframe'), 'book', (o) => o.lines.length > 1 && /part \d+ of \d+/.test(o.says), 'a book: its parts'],
+    ]) {
+      const o = await outline(path, ready).catch((e) => ({ error: String(e).slice(0, 120) }));
+      check(o.kind === kind && want(o), `the contents button with the server off, on ${what} (${JSON.stringify({ ...o, lines: (o.lines || []).slice(0, 6) })})`);
+    }
+    // The settings: in their drawer over the page, the button lists their sections and goes to one.
+    await p.goto(base + '/?doc=' + encodeURIComponent('README.md'));
+    await until(() => document.querySelector('#panes article h1'));
+    await p.click('#mFiles');
+    await p.evaluate(() => { if (document.getElementById('settings').hidden) document.getElementById('settingsBtn').click(); });
+    await until(() => document.getElementById('tocBtn').dataset.kind === 'settings').catch(() => {});
+    await p.tap('#tocBtn');
+    const set = await p.evaluate(() => ({ kind: document.getElementById('tocBtn').dataset.kind, lines: [...document.querySelectorAll('#dial .d')].map((d) => d.textContent), says: document.querySelector('#dial .dialWords small')?.textContent }));
+    check(set.kind === 'settings' && set.lines.includes('This device') && /out of reach/.test(set.says || ''), `the contents button over the settings lists their sections, and says the hub is out of reach (${JSON.stringify(set)})`);
+    await p.evaluate(() => { document.getElementById('tocBtn').click(); document.getElementById('settingsBtn').click(); });
+    await p.evaluate(() => document.body.classList.contains('m-side') && document.getElementById('mFiles').click());
+  }
   // A file does not take its folder's picture (14 November 2026): `kept/` has one picture among other things, and from
   // the copies on this device its sound file, with no artwork of its own, keeps the sign of its kind; the folder's
   // line keeps the picture.

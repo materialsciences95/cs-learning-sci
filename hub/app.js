@@ -684,6 +684,7 @@ function setSettingsOpen(open) {
   $('settingsBtn').setAttribute('aria-expanded', open);
   $('seekGear')?.setAttribute('aria-expanded', open);   // the search's own, when getting around by search
   if (open) { storageAt = 0; renderPrivacy(); }
+  paintTocBtn();   // on a phone the contents button is the settings' while they are up
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
 $('netBrief').onclick = () => setSettingsOpen(true);
@@ -1496,6 +1497,7 @@ function drawer(name) {
   // The bar's buttons say which drawer is out: pressed again, it goes.
   $('mFiles').setAttribute('aria-pressed', document.body.classList.contains('m-side'));
   $('mNotes').setAttribute('aria-pressed', document.body.classList.contains('m-right'));
+  paintTocBtn();
 }
 function addTab() { drawer(null); adding = true; drawer('side'); }
 // The notes' handle, at the top of the sheet they are on a phone held upright (the style sheet shows it only there):
@@ -11255,7 +11257,19 @@ function renderOutline() {
     if (!tocEl.querySelector('.active')) tocEl.querySelector('.here')?.scrollIntoView({ block: 'nearest' });
     return;
   }
-  for (const h of v.heads) heading(h, 'l' + h.tagName[1]);
+  // A page the reader drew (a front page with what is under it, a folder's, a collection's, the inbox) and one with no
+  // headings of its own (a picture, the player): what pageOutline finds to go to on it, as the contents button lists it.
+  const drawn = !!of && (!!of.gallery || isFront(of.path));
+  if (!drawn) for (const h of v.heads) heading(h, 'l' + h.tagName[1]);
+  if (drawn || !v.heads.length) {
+    for (const l of fitOutline(pageOutline()).lines) {
+      const a = el('a', 'l' + l.level + (l.here ? ' here' : ''), l.text);
+      if (l.small) a.append(el('small', 'tocPg', l.small));
+      a.href = '#';
+      a.onclick = (e) => { e.preventDefault(); l.go(); away(); };
+      tocEl.append(a);
+    }
+  }
   markOutline();
 }
 function markOutline() {
@@ -11264,71 +11278,297 @@ function markOutline() {
   tocEl.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
 }
 
+// ---- the outline of any page -------------------------------------------------------
+// What the contents button and the sidebar's outline say of the page in a pane, whatever kind it is (14 November 2026,
+// asked: it knew a document's headings, a PDF's pages and a book's chapters, and said "No headings in this document"
+// of everything else). One shape for all of them: `sign` (the button's drawing), `what` (the kind, in a word),
+// `title`, `says` (a line or two that sum the page up), `lines` (where one can go: `level` 1 to 3, `text`, `small`,
+// `go`, `here` for the one the reader is at), `top` and `end` where the page scrolls, and `none`, said when there are
+// no lines. Worked out when asked for, from what is drawn and what this device holds: nothing is fetched for it, so it
+// is the same with the hub out of reach.
+const OUTLINE_MAX = 200;   // lines: a folder of thousands is not a list of thousands
+const OUTLINE_SIGNS = {
+  doc: '<path d="M3 5h3M9 5h12M3 12h3M9 12h9M3 19h3M9 19h6"/>',
+  home: '<path d="M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5"/>',
+  folder: '<path d="M3 6h6l2 2h10v11H3z"/><path d="M7 12h10M7 15.5h6"/>',
+  tag: '<path d="M9 3L7 21M17 3l-2 18M4 9h17M3 15h17"/>',
+  settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  lock: '<path d="M6 11h12v10H6zM8.5 11V7.5a3.5 3.5 0 017 0V11"/>',
+  book: KIND_ICONS.docs, pdf: KIND_ICONS.notes, audio: KIND_ICONS.audio, video: KIND_ICONS.video, picture: KIND_ICONS.pics,
+  collection: KIND_ICONS.coll, sheet: KIND_ICONS.sheet, inbox: KIND_ICONS.inbox, code: KIND_ICONS.code, links: KIND_ICONS.pics,
+};
+const countOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+// The settings, when they are what is in front: on a phone their drawer covers the page, so the button is theirs.
+const settingsUp = () => phone.matches && document.body.classList.contains('m-side') && !$('settings').hidden;
+// Which kind of page is in a pane, and the word for it: what the button is drawn as, and what pageOutline goes by.
+function outlineKind(pane = state.active) {
+  const path = state.panes[pane]?.active || '', of = path ? docOf(path) : null, g = of?.gallery;
+  if (settingsUp()) return ['settings', 'settings'];
+  if (!path) return ['doc', 'document'];
+  if (gateOf(path)) return ['lock', 'locked folder'];
+  if (path === CONSOLE) return ['code', 'console'];
+  if (isFront(path) && !folderOf(path)) return ['home', 'front page'];
+  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'inbox') return [g, g];
+  if (g === 'music') return ['audio', 'music'];
+  if (g || isFront(path)) return ['folder', 'folder'];
+  if (isAudio(path)) return ['audio', 'sound'];
+  if (isPdf(path)) return ['pdf', 'PDF'];
+  if (isVideo(path)) return ['video', 'video'];
+  if (isImage(path)) return ['picture', 'picture'];
+  if (isBookPage(path)) return ['book', 'book'];
+  if (of?.links) return ['links', 'saved links'];
+  if (isHtml(path) && !asCode(path)) return ['doc', 'page'];
+  return /\.(md|markdown|txt)$/i.test(path) ? ['doc', 'document'] : ['code', 'file'];
+}
+// The name a card, a line or a panel of a page shows, and the small words beside it (a count, where it is).
+function outlineName(n) {
+  const at = n.tagName === 'DETAILS' ? n.querySelector(':scope > summary') : n;
+  if (!at) return ['', ''];
+  const nm = at.querySelector('.nm') || (/^H\d$/.test(n.tagName) ? null : at.querySelector('b'));
+  const small = (at.querySelector('small:not(.where)')?.textContent || '').replace(/^[\s·]+/, '').trim();
+  let text = nm ? [...nm.childNodes].filter((x) => x.nodeType === 3 || !x.matches?.('small')).map((x) => x.textContent).join('') : '';
+  if (!text.trim()) text = [...at.childNodes].filter((x) => x.nodeType === 3 || (x.nodeType === 1 && !x.matches('small, button, a, svg, canvas, img, input, select, label, i, em, .kind, .fpic, .tthumb, .dot'))).map((x) => x.textContent).join(' ');
+  if (!text.trim()) text = n.dataset.label || (n.dataset.target || n.dataset.path || '').split('/').filter(Boolean).pop() || '';   // a line with no words of its own: what it stands for
+  return [text.replace(/\s+/g, ' ').trim().slice(0, 120), small.slice(0, 40)];
+}
+// The places of a page the reader drew (a front page, a folder's, a collection's, a tag's, a sheet's, the inbox, the
+// player): its headings, its panels (opened where they are when gone to), a folder's kinds (its tiles: pressed, as on
+// the page) and the cards and lines in sight. What is in a
+// panel that is shut is not drawn, so it is not listed: opening the panel is how it comes.
+function landmarks(root, scroller) {
+  const out = [], top = scroller.getBoundingClientRect().top;
+  let here = null;
+  for (const n of root.querySelectorAll('h1, h2, h3, h4, h5, details.inboxFolder, details.acc, details.mtree, .latest > details, button.tile, .thumb, .item, .track')) {
+    if (!n.getClientRects().length || n.closest('.sheetRow, .latest > details > :not(summary)')) continue;
+    const head = /^H\d$/.test(n.tagName), panel = n.tagName === 'DETAILS', tile = n.matches('button.tile'), inside = !!n.parentElement.closest('details.inboxFolder, details.acc, details.mtree');
+    const [text, small] = outlineName(n);
+    if (!text) continue;
+    const line = { level: head ? (n.tagName === 'H3' ? 2 : 1) : inside ? 3 : 2, text, small, node: n,
+      go: () => { if (!n.isConnected) return; if (tile) return void n.click(); if (panel && !n.open) n.open = true; if (head || panel) n.scrollIntoView({ block: 'start' }); else flash(n); } };
+    out.push(line);
+    if (n.getBoundingClientRect().top - top < 48) here = line;
+  }
+  const cur = out.find((l) => l.node.matches('.track.cur'));
+  if (cur || here) (cur || here).here = true;
+  return out;
+}
+// The moments of a sound or video file that carry a note or a mark, in order: each goes to its moment.
+function momentLines(path) {
+  return notes.filter((n) => n.doc === path && timed(n)).sort((a, b) => a.media.t - b.media.t)
+    .map((n) => ({ level: 2, text: (n.text || n.quote || 'marked').replace(/\s+/g, ' ').trim().slice(0, 80), small: clockOf(n.media.t), go: () => seekMedia(path, n.media.t, false) }));
+}
+// What is beside a file in its folder, for a page with nothing inside it to go to (a picture, a video, a file of saved
+// links): the folder first (its page), then the files, this one marked. Around this one, when there are very many.
+function besideLines(path, pane) {
+  const folder = folderOf(path), all = docs.filter((d) => !d.gallery && !d.front && !isBookPage(d.path) && folderOf(d.path) === folder && inView(d) && !gateOf(d.path));
+  if (all.length < 2) return [];
+  const at = all.findIndex((d) => d.path === path), from = Math.max(0, Math.min(at - 80, all.length - 160));
+  const lines = [{ level: 1, text: 'In ' + (folder ? lineName(folder) : config.title), small: countOf(all.length, 'file'), go: () => { const to = folder ? (docOf(frontOf(folder)) ? frontOf(folder) : folder + '/') : config.front; if (to && docOf(to)) openDoc(to, { pane }); } }];
+  for (const d of all.slice(from, from + 160)) lines.push({ level: 2, text: d.title || givenName(d.path), here: d.path === path, go: () => { if (d.path !== path) openDoc(d.path, { pane }); } });
+  return lines;
+}
+function pageOutline(pane = state.active) {
+  const v = views[pane], path = state.panes[pane]?.active || '', of = path ? docOf(path) : null;
+  const [kind, what] = outlineKind(pane);
+  const o = { kind, sign: OUTLINE_SIGNS[kind], what, title: of ? (of.front && !folderOf(path) ? config.title : of.title) || givenName(path.replace(/\/$/, '')) : '', says: [], lines: [], none: 'No headings in this document.', top: null, end: null };
+  if (kind === 'settings') {
+    o.title = 'Settings';
+    o.says.push(net.online ? 'the hub is in reach' : 'the hub is out of reach');
+    for (const l of $('settings').querySelectorAll('.label')) if (l.getClientRects().length) o.lines.push({ level: 1, text: l.textContent.trim(), go: () => l.scrollIntoView({ block: 'start' }) });
+    return o;
+  }
+  if (!v || !path) { o.none = 'Nothing is open.'; return o; }
+  if (kind === 'lock') { o.says.push('opened with its password'); o.none = 'Locked: nothing in it is named until it is opened.'; return o; }
+  const scrolls = (s) => { o.top = () => { s.scrollTop = 0; }; o.end = () => { s.scrollTop = s.scrollHeight; }; };
+  const through = (at, room) => { if (room > 40) o.says.push(Math.round(Math.min(1, Math.max(0, at / room)) * 100) + '% through'); };
+  if (path === CONSOLE) { o.says.push('small programs, run on this device'); o.none = 'The console has no contents.'; return o; }
+  // A page the reader drew: a front page with what is under it, a folder, a collection, a tag, a sheet, the inbox.
+  if ((of?.gallery || isFront(path)) && v.scroller) {
+    const g = of?.gallery, art = v.scroller.querySelector('article');
+    o.title ||= art?.querySelector('h1')?.textContent.trim() || '';
+    o.lines = landmarks(v.scroller, v.scroller);
+    // What the page itself says of how much is here and how much of it is on this device.
+    for (const say of [art?.querySelector('.sheetCount'), art?.querySelector('.keepTop > span'), g === 'tag' ? art?.querySelector('p.sub') : null, g === 'sheet' ? art?.querySelector('.sheetKeep') : null]) {
+      const t = say?.getClientRects().length ? [...say.childNodes].filter((x) => x.nodeType === 3 || !x.matches?.('button, select, a')).map((x) => x.textContent).join('').replace(/^[○◐●\s]+/, '').trim() : '';
+      if (t) o.says.push(t.length > 90 ? t.slice(0, 88) + '…' : t);
+    }
+    if (!o.says.length) { const panels = o.lines.filter((l) => l.node.tagName === 'DETAILS').length, things = o.lines.filter((l) => l.node.matches('.thumb, .item')).length; if (panels) o.says.push(countOf(panels, g === 'inbox' ? 'folder' : 'group')); if (things) o.says.push(countOf(things, 'item')); }
+    o.none = 'Nothing here yet.';
+    scrolls(v.scroller);
+    return o;
+  }
+  // The player: the moments noted on the track it has, then its queue and every track, by folder.
+  if (isAudio(path)) {
+    const now = music.path && docOf(music.path) ? music.path : path, box = v.body.querySelector('.player');
+    o.title = docOf(now)?.title || givenName(now);
+    const time = box?.querySelector('.pl-time')?.textContent.trim();
+    if (time) o.says.push(time);
+    if (music.path) o.says.push(player.paused ? 'paused' : 'playing');
+    const moments = momentLines(now);
+    if (moments.length) o.lines.push({ level: 1, text: 'Moments noted', small: String(moments.length), go: () => {} }, ...moments);
+    if (box) o.lines.push(...landmarks(box, v.body));
+    o.none = 'Nothing to go to on this track.';
+    return o;
+  }
+  if (isPdf(path)) {
+    const nav = v.pdfNav;
+    if (nav?.path !== path) { o.none = 'Its pages are being read…'; o.lines = besideLines(path, pane); return o; }
+    const now = nav.current(), starts = new Map();
+    for (const x of nav.sections) if (!starts.has(x.page)) starts.set(x.page, x.title);
+    o.says.push(`page ${now} of ${nav.pages}`);
+    if (nav.sections.length) o.says.push(countOf(nav.sections.length, 'section'));
+    for (let n = 1; n <= nav.pages; n++) o.lines.push({ level: starts.has(n) ? 1 : 2, text: 'Page ' + n + (starts.has(n) ? ' · ' + starts.get(n) : ''), here: n === now, go: () => nav.go(n) });
+    o.top = () => nav.go(1);
+    o.end = () => nav.go(nav.pages);
+    return o;
+  }
+  if (isMedia(path)) {
+    const size = v.body.querySelector('.viewbar > span')?.textContent.split('·')[1]?.trim();
+    if (size) o.says.push(size);
+    const moments = isVideo(path) ? momentLines(path) : [];
+    if (moments.length) o.lines.push({ level: 1, text: 'Moments noted', small: String(moments.length), go: () => {} }, ...moments);
+    const beside = besideLines(path, pane);
+    if (beside.length) o.says.push(`${beside.findIndex((l) => l.here)} of ${beside.length - 1} in its folder`);
+    o.lines.push(...beside);
+    o.none = 'Alone in its folder.';
+    return o;
+  }
+  // A page of a book: the book's, every page by name, with this page's own headings under it (one step in; a heading
+  // that only repeats the page's name is left out).
+  if (isBookPage(path)) {
+    const book = path.slice(0, path.search(/\.epub\//i) + 5), pages = docs.filter((d) => inBook(book, d.path) && inView(d));
+    o.title = givenName(book).replace(/\.epub$/i, '');
+    const at = pages.findIndex((d) => d.path === path);
+    o.says.push(`part ${at + 1} of ${pages.length}`);
+    for (const d of pages) {
+      o.lines.push({ level: 1, text: pageTitle(d), here: d.path === path, go: () => { if (d.path !== path) openDoc(d.path, { pane }); else (v.article || v.surface)?.scrollIntoView(); } });   // the page being read: back to its top
+      if (d.path !== path) continue;
+      for (const h of v.heads) {
+        if (h.textContent.trim() === d.title.trim()) continue;
+        o.lines.push({ level: Math.min(3, Number(h.tagName[1]) + 1), text: h.textContent, here: h === v.cur, go: () => h.scrollIntoView() });
+        if (h === v.cur) o.lines.find((l) => l.here).here = false;
+      }
+    }
+    return o;
+  }
+  // A document, a web page, a source file: its headings, how long it is and how far in the reader is.
+  for (const h of v.heads) o.lines.push({ level: Number(h.tagName[1]), text: h.textContent, here: h === v.cur, go: () => h.scrollIntoView() });
+  if (v.heads.length) o.says.push(countOf(v.heads.length, 'heading'));
+  if (v.surface) {
+    const words = (v.surface.textContent.match(/\S+/g) || []).length;
+    if (words > 60) o.says.push(`about ${Math.max(1, Math.round(words / 220))} min to read`);
+  }
+  if (v.scroller) { scrolls(v.scroller); through(v.scroller.scrollTop, v.scroller.scrollHeight - v.scroller.clientHeight); }
+  else if (v.frame && v.surface) {
+    try {
+      const w = v.frame.contentWindow, root = v.surface.ownerDocument.documentElement;
+      o.top = () => w.scrollTo(0, 0);
+      o.end = () => w.scrollTo(0, root.scrollHeight);
+      through(w.scrollY, root.scrollHeight - w.innerHeight);
+    } catch { /* a page the reader cannot reach into */ }
+  }
+  // Nothing inside it to go to (no heading, or its title alone): what is beside it in its folder, after it.
+  if (o.lines.length < 2) { o.lines.push(...besideLines(path, pane).map((l) => (o.lines.length && l.here ? { ...l, here: false } : l))); o.none = 'No headings in this document, and nothing beside it in its folder.'; }
+  return o;
+}
+// At most OUTLINE_MAX lines: the cards and lines inside panels go first, then what is over; `says` tells how many.
+function fitOutline(o) {
+  if (o.lines.length <= OUTLINE_MAX) return o;
+  const all = o.lines.length;
+  let lines = o.lines.filter((l) => l.level < 3 || l.here);
+  if (lines.length > OUTLINE_MAX) { const at = Math.max(0, lines.findIndex((l) => l.here)), from = Math.max(0, Math.min(at - OUTLINE_MAX / 2, lines.length - OUTLINE_MAX)); lines = lines.slice(from, from + OUTLINE_MAX); }
+  o.says.push(`${lines.length} of ${all} places listed`);
+  o.lines = lines;
+  return o;
+}
+
 // ---- contents dial ----------------------------------------------------------------
-// Scroll the list: the heading nearest its centre is selected (and drawn big).
-// Tap the selected heading to go there; tap another to bring it to the centre.
+// The button over the page, and what it opens: what the page is and a line or two that sum it up (pageOutline), "top"
+// and "end" where it scrolls, then the list. Scroll the list: the line nearest its centre is selected (and drawn big).
+// Tap the selected line to go there; tap another to bring it to the centre.
 const dial = $('dial'), tocBtn = $('tocBtn');
-function closeDial() { dial.hidden = true; tocBtn.setAttribute('aria-expanded', 'false'); }
+const svgOf = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+function closeDial() { dial.hidden = true; tocBtn.setAttribute('aria-expanded', 'false'); document.body.classList.remove('dialOpen'); }
+// The button is drawn as the kind of page it is the contents of, and says so.
+let tocKind = '';
+function paintTocBtn() {
+  const [kind, what] = outlineKind();
+  document.body.classList.toggle('settingsUp', kind === 'settings');
+  if (kind + what === tocKind) return;
+  if (!dial.hidden) closeDial();   // it was another page's
+  tocKind = kind + what;
+  tocBtn.dataset.kind = kind;
+  tocBtn.innerHTML = kind === 'doc' ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true">' + OUTLINE_SIGNS.doc + '</svg>' : svgOf(OUTLINE_SIGNS[kind]);
+  const says = kind === 'settings' ? 'The settings, by section' : kind === 'home' ? 'Contents of the front page' : kind === 'inbox' ? 'Contents of the inbox' : kind === 'audio' && what === 'music' ? 'Contents of this folder’s music' : kind === 'links' ? 'Contents of this file of saved links' : 'Contents of this ' + what;
+  tocBtn.title = says;
+  tocBtn.setAttribute('aria-label', says);
+  $('mHead').title = says;
+}
 function markDial() {
-  const box = dial.getBoundingClientRect(), mid = box.top + box.height / 2;
+  const list = dial.querySelector('.dialList');
+  if (!list) return;
+  const box = list.getBoundingClientRect(), mid = box.top + box.height / 2;
   let best = null, gap = Infinity;
-  for (const d of dial.querySelectorAll('.d')) {
+  for (const d of list.querySelectorAll('.d')) {
     const r = d.getBoundingClientRect(), g = Math.abs(r.top + r.height / 2 - mid);
     if (g < gap) { gap = g; best = d; }
   }
-  for (const d of dial.querySelectorAll('.d')) d.classList.toggle('sel', d === best);
+  for (const d of list.querySelectorAll('.d')) d.classList.toggle('sel', d === best);
 }
 function openDial() {
-  const v = views[state.active], of = docOf(activeDoc());
+  const o = fitOutline(pageOutline());
   dial.innerHTML = '';
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // What the page is, in a line or two, over the list.
+  const head = el('div', 'dialHead'), sign = el('span', 'dialSign'), words = el('div', 'dialWords');
+  sign.innerHTML = svgOf(o.sign);
+  words.append(el('b', '', o.title || o.what), el('small', '', [o.what, ...o.says].join(' · ')));
+  head.append(sign, words);
+  if (o.top || o.end) {
+    const ends = el('div', 'dialEnds');
+    for (const [name, fn, says] of [['top', o.top, 'To the top of this ' + o.what], ['end', o.end, 'To the end of this ' + o.what]]) {
+      if (!fn) continue;
+      const b = el('button', 'quiet', name);
+      b.type = 'button';
+      b.title = says;
+      b.onclick = () => { fn(); closeDial(); };
+      ends.append(b);
+    }
+    head.append(ends);
+  }
+  const list = el('div', 'dialList');
+  list.addEventListener('scroll', markDial, { passive: true });
+  dial.append(head, list);
   // A line of the dial: pressed while it is the one selected, it goes there; otherwise it comes to the centre.
-  const line = (cls, text, go) => {
-    const d = el('div', 'd ' + cls, text);
+  let at = null;
+  for (const l of o.lines) {
+    const d = el('div', 'd l' + l.level, l.text);
+    if (l.small) d.append(el('small', '', l.small));
     d.tabIndex = 0;
     d.setAttribute('role', 'button');
-    d.onclick = () => {
-      if (d.classList.contains('sel')) { go(); closeDial(); }
+    const press = () => {
+      if (d.classList.contains('sel')) { l.go(); closeDial(); }
       else d.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
     };
-    dial.append(d);
-    return d;
-  };
-  let at = null;
-  // A page of a book: as in the outline, the dial is the book's, every page by name, with this page's own headings
-  // under it (one step in; a heading that only repeats the page's name is left out).
-  if (v && of && isBookPage(of.path)) {
-    const book = of.path.slice(0, of.path.search(/\.epub\//i) + 5);
-    for (const d of docs) {
-      if (!inBook(book, d.path) || !inView(d)) continue;
-      const page = line('l1', pageTitle(d), () => { if (d !== of) openDoc(d.path); else (v.article || v.surface)?.scrollIntoView(); });   // the page being read: back to its top
-      if (d !== of) continue;
-      at = page;
-      for (const h of v.heads) {
-        if (h.textContent.trim() === d.title.trim()) continue;
-        const mine = line('l' + Math.min(3, Number(h.tagName[1]) + 1), h.textContent, () => h.scrollIntoView());
-        if (h === v.cur) at = mine;
-      }
-    }
-  } else if (v?.pdfNav && of && v.pdfNav.path === of.path) {
-    // A PDF: every page, named by the section that starts on it, at the page being read.
-    const nav = v.pdfNav, now = nav.current(), starts = new Map();
-    for (const x of nav.sections) if (!starts.has(x.page)) starts.set(x.page, x.title);
-    for (let n = 1; n <= nav.pages; n++) {
-      const mine = line(starts.has(n) ? 'l1' : 'l2', 'Page ' + n + (starts.has(n) ? ' · ' + starts.get(n) : ''), () => nav.go(n));
-      if (n === now) at = mine;
-    }
-  } else if (v) for (const h of v.heads) { const mine = line('l' + h.tagName[1], h.textContent, () => h.scrollIntoView()); if (h === v.cur) at = mine; }
-  if (!dial.children.length) dial.append(el('div', 'none', 'No headings in this document.'));
+    d.onclick = press;
+    d.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); press(); } };
+    list.append(d);
+    if (l.here) at = d;
+  }
+  if (!o.lines.length) { list.classList.add('bare'); list.append(el('div', 'none', o.none)); }
   dial.hidden = false;
+  document.body.classList.add('dialOpen');
   tocBtn.setAttribute('aria-expanded', 'true');
-  at?.scrollIntoView({ block: 'center', behavior: 'auto' });
+  // The first and the last line can come to the middle: the list is padded by half its own height.
+  if (o.lines.length) list.style.setProperty('--dial-pad', Math.max(0, list.clientHeight / 2 - 13) + 'px');
+  (at || list.querySelector('.d'))?.scrollIntoView({ block: 'center', behavior: 'auto' });
   markDial();
 }
 tocBtn.onclick = () => (dial.hidden ? openDial() : closeDial());
-dial.addEventListener('scroll', markDial, { passive: true });
 document.addEventListener('pointerdown', (e) => { if (!dial.hidden && !e.target.closest('#dial, #tocBtn')) closeDial(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dial.hidden) { closeDial(); tocBtn.focus(); } });
+// A panel opened or shut on a page changes what there is to go to: the sidebar's outline follows.
+$('panes').addEventListener('toggle', perFrame(() => { const of = docOf(activeDoc()); if (of && (of.gallery || isFront(of.path))) renderOutline(); }), true);
 
 // Everything outside the panes that depends on which document has focus.
 let focused = null;   // the pane and document chrome() last drew for
@@ -11364,6 +11604,7 @@ function chrome({ notes: withNotes = true } = {}) {
     closeDial();
   }
   renderOutline();
+  paintTocBtn();
   renderContext();
   if (withNotes || moved) renderNotes(false);
   paintWay();   // the way back along links followed, over the page now in front
