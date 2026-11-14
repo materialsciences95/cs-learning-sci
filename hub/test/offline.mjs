@@ -155,9 +155,12 @@ async function run(name, userAgent, roomToo) {
 
   // The page with a trusted player, with the server in reach: drawn, a stranger to the reader; the other, not run, and
   // both named by their files (their <title> is the same).
+  // The frame's words once they say what is wanted. A page not yet drawn gives its script's source as its words (innerText
+  // of what is not rendered is its textContent), so the player's line is looked for at the start, where the source is not
+  // (14 November 2026: CI read the source once and failed "runs it, as a stranger").
   const pageFrame = async (want) => { for (let i = 0; i < 40; i++) { const f = p.frames().find((x) => x.url().includes('/raw/kept/')); const t = f && await f.evaluate(() => document.body?.innerText || '').catch(() => ''); if (t && want.test(t)) return { t, origin: await f.evaluate(() => origin).catch(() => '?') }; await p.waitForTimeout(250); } return null; };
   await p.goto(base + '/?doc=' + encodeURIComponent('kept/song.html'));
-  let song = await pageFrame(/Drawn by its player/);
+  let song = await pageFrame(/^\s*Drawn by its player/);
   check(!!song && /at null$/.test(song.t.trim()) && song.origin === 'null', `a page holding a trusted script runs it, as a stranger (${song?.t.trim()})`);
   check((await p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join('|'))).includes('song'), 'and is named by its file, its <title> being another page\'s too');
   await p.goto(base + '/?doc=' + encodeURIComponent('kept/other.html'));
@@ -239,7 +242,7 @@ async function run(name, userAgent, roomToo) {
   const g = await galleryFrame();
   check(!!g && /A saved picture/.test(g.t) && g.origin === 'null', `and its gallery opens from this device, its cards named, the page still a stranger to the reader (origin ${g?.origin})`);
   await p.goto(base + '/?doc=' + encodeURIComponent('kept/song.html'));
-  song = await pageFrame(/Drawn by its player/);
+  song = await pageFrame(/^\s*Drawn by its player/);
   check(!!song && song.origin === 'null', `a kept page with a trusted player runs with the server off, still a stranger (${song?.t.trim()})`);
   await opens('kept/gauntlet.html', () => { const d = document.querySelector('#panes iframe')?.contentDocument; return d?.body && document.querySelector('#panes .pageLook') && getComputedStyle(d.body).backgroundColor === 'rgb(21, 21, 20)'; }, 'a kept Gauntlet page opens with the server off, styled, in the look chosen (Classic, dark)');
   const off = await gauntlet();
