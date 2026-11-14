@@ -3600,8 +3600,10 @@ function openScan(first = [], edit = null, tags = []) {
   const turnAll = el('button', '', 'Turn every page ↻');
   turnAll.title = 'Every page a quarter to the right: for a run of photos taken sideways';
   turnAll.onclick = () => { for (const pg of pages) pg.turn = (pg.turn + 90) % 360; moved.textContent = 'Every page turned a quarter to the right.'; paint(); };
-  const defLabel = el('span', '', 'New pages: ');
-  defs.append(defLabel, defClean, ' ', defOcr.w, ' ', toAll, ' ', turnAll);
+  const defLabel = el('span', '', 'A new page starts as');
+  const allRow = el('div', 'scanDefaults');
+  defs.append(defLabel, defClean, ' ', defOcr.w);
+  allRow.append(toAll, ' ', turnAll);
   const keepBox = box('Keep the photos as taken, so the clean-up can be changed later (about twice the size)', keep, 'Each photo, made smaller but not turned or cleaned up, goes into the PDF beside its page. "Edit scan" can then make a page lighter or in colour again; without it a page can only be cleaned up more.');
   keepBox.c.onchange = () => { keep = keepBox.c.checked; paint(); };
   const make = el('button', 'main', edit ? 'Save the changes' : 'Make the PDF');
@@ -3805,7 +3807,11 @@ function openScan(first = [], edit = null, tags = []) {
     gateBox = c;
     if (edit && !edit.scan.recipe) c.append(el('p', 'sub', 'This scan was made before scans kept their photos as taken: its pages can be moved, taken out, turned and added to, and cleaned up more, but not less.'));
     else if (edit && edit.scan.pages.some((p) => !p.original)) c.append(el('p', 'sub', 'Some pages were made without their photos as taken: those can be cleaned up more, not less.'));
-    c.append(list, moved, says, shot, ' ', pick, defs, keepBox.w, nameWrap, ocrSays, make, progress, cancel);
+    // In parts, each under its own heading with a line over it (14 November 2026, asked: the controls of one page and
+    // those of every page ran together as a heap of buttons): the pages, each with its own controls; adding one; what
+    // goes for every page; the document.
+    const part = (head, ...kids) => { const s = el('section', 'scanPart'); s.append(el('div', 'scanHead', head), ...kids); return s; };
+    c.append(part('Pages', list, moved, says), part('Add a page', shot, ' ', pick), part('Every page', defs, allRow, keepBox.w), part('The document', nameWrap, ocrSays), make, progress, cancel);
   }, true);
   paint();
   paintOcr();

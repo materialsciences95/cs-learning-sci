@@ -1001,6 +1001,14 @@
   #gate .scanDefaults > span { color: var(--muted); }
   #gate .scanDefaults select { display: inline-block; width: auto; margin: 0; }
   #gate .scanDefaults label.check { margin: 0; font-size: 13px; }
+  /* The dialog's parts (the pages, adding one, every page, the document): a heading each, and a line between them. */
+  #gate .scanPart { margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--rule); }
+  #gate h2 + .scanPart, #gate p + .scanPart { border-top: 0; padding-top: 0; }
+  #gate .scanPart:first-of-type { border-top: 0; padding-top: 0; margin-top: 8px; }
+  #gate .scanHead { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  #gate .scanPart ol.scanPages { margin-top: 0; }
+  #gate .scanPart > p.sub { margin-bottom: 0; }
+  #gate .scanPart .scanDefaults:first-of-type { margin-top: 0; }
   #gate .scanLook { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; background: var(--paper); overflow-y: auto; }
   #gate .scanBig { flex: none; width: min(100%, 70vh); aspect-ratio: 1; overflow: hidden; border: 1px solid var(--rule); background: var(--rule); }
   #gate .scanLook .scanCtl { justify-content: center; }
