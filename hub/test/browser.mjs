@@ -2449,7 +2449,8 @@ const checks = [
     await open(p, a);
     await until(p, () => document.querySelector('.player .pl-shuf'));
     const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes('queue:'))) || 'null'));
-    const queueIt = (path) => p.evaluate((x) => document.querySelector(`[data-q="${x}"]`)?.click(), path);
+    // The queue button is one button with a menu (14 November 2026): "Play next" or "Add last".
+    const queueIt = async (path) => { await p.evaluate((x) => document.querySelector(`[data-q="${x}"]`)?.click(), path); await until(p, () => !document.getElementById('trackFly').hidden); await p.locator('#trackFly .item', { hasText: 'Add last' }).click(); };
     if (!(await p.evaluate(() => document.querySelector('[data-q="media/quiet2.wav"]')))) await p.getByText('show as a flat list').click();
     await queueIt(b); await queueIt(a);
     let q = await saved();

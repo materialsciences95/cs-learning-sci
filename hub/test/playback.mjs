@@ -109,8 +109,21 @@ async function run(name, iphone) {
   await start(A);
   await until(() => document.querySelector('.pane.active .player .pl-play'));
   if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .player [data-q="${x}"]`), B))) await p.getByText('show as a flat list').first().click();
-  for (const t of [A, B, C]) await p.evaluate((x) => document.querySelector(`.pane.active .player [data-q="${x}"]`).click(), t);
-  check((await saved('queue:'))?.list.join() === [A, B, C].join(), 'queued in the order pressed, with the server off');
+  // A menu under a button of a track's line: its lines as { t, off }, and one of them pressed.
+  const menu = async (sel) => { await p.evaluate((q) => document.querySelector(q).click(), sel); await until(() => !document.getElementById('trackFly').hidden); return p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].map((b) => ({ t: b.textContent, off: b.disabled }))); };
+  const pick = (what) => p.evaluate((w) => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === w).click(), what);
+  const qBtn = (path) => `.pane.active .player [data-q="${path}"]`;
+  // The queue button is one button with a menu: "Play next" or "Add last".
+  const offered = await menu(qBtn(A));
+  check(offered.map((x) => x.t).join() === 'Play next,Add last', `the queue button of a track opens a menu: play next, or add last (${offered.map((x) => x.t).join()})`);
+  await pick('Add last');
+  check(await p.evaluate(() => document.getElementById('trackFly').hidden), '  which closes as one is chosen');
+  for (const t of [B, C]) { await menu(qBtn(t)); await pick('Add last'); }
+  check((await saved('queue:'))?.list.join() === [A, B, C].join(), '"add last" queues in the order pressed, with the server off');
+  const fitsMenu = async () => p.evaluate(() => { const r = document.getElementById('trackFly').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; });
+  const queued = await menu(qBtn(B));
+  check(queued.map((x) => x.t).join() === 'Play next,Take out of the queue' && await fitsMenu(), `for a track in the queue: play next, or take it out; on the screen (${queued.map((x) => x.t).join()})`);
+  await p.keyboard.press('Escape');
   check(await p.evaluate(() => !!document.querySelector('#mini .pl-fade')) === !iphone, iphone ? 'no crossfade is offered where a page cannot set the volume' : 'crossfade is offered where the volume can be set');
 
   // Play: the button says so in the same turn as the press, not when the first sound comes.
@@ -122,11 +135,28 @@ async function run(name, iphone) {
   const made = n.made;   // the sound elements made by now (the player's, and the one the volume is tried on): no more are to be
 
   // "Play next": the last of the queue put straight after what is playing; then that line says so and is not pressable.
-  const nextBtn = (path) => `.pane.active .player .track[data-path="${path}"] .mvs button[data-icon="playnext"]`;
-  check(await p.evaluate((q) => { const b = document.querySelector(q); return !!b && b.disabled; }, nextBtn(A)) && await p.evaluate((q) => document.querySelector(q)?.disabled === true, nextBtn(B)), '"play next" is on each line of the queue: off for what is playing and for what is next already');
-  await p.evaluate((q) => document.querySelector(q).click(), nextBtn(C));
+  // A line of the queue: one up, one down, and a ⋯ whose menu has play next, to the top, to the bottom.
+  const line = (path) => `.pane.active .player .qhead ~ .track[data-path="${path}"]`, more = (path) => line(path) + ' .mvs button.more';
+  const onLine = await p.evaluate((q) => [...document.querySelectorAll(q + ' .mvs button')].map((b) => b.dataset.icon).join(), line(B));
+  check(onLine === 'up,down,more', `a line of the queue has one up, one down and a menu (${onLine})`);
+  let m = await menu(more(A));
+  check(m.map((x) => x.t + (x.off ? ' (off)' : '')).join() === 'Play next (off),To the top of the queue (off),To the bottom of the queue', `its menu: play next, to the top, to the bottom; off where they would change nothing (${m.map((x) => x.t + (x.off ? ' (off)' : '')).join()})`);
+  await p.keyboard.press('Escape');
+  m = await menu(more(B));
+  check(m[0].off && await fitsMenu(), '  "play next" is off for what is next already; the menu is on the screen');
+  await p.keyboard.press('Escape');
+  await menu(more(C));
+  await pick('Play next');
   check((await saved('queue:')).list.join() === [A, C, B].join(), `"play next" puts a track straight after what is playing (${(await saved('queue:')).list.join()})`);
-  check(await p.evaluate((q) => document.querySelector(q)?.disabled === true, nextBtn(C)), '  and it then says it plays next');
+  await menu(more(B));
+  await pick('To the top of the queue');
+  check((await saved('queue:')).list.join() === [B, A, C].join(), `"to the top" from the menu (${(await saved('queue:')).list.join()})`);
+  await menu(more(B));
+  await pick('To the bottom of the queue');
+  check((await saved('queue:')).list.join() === [A, C, B].join(), `"to the bottom" from the menu (${(await saved('queue:')).list.join()})`);
+  await p.evaluate((q) => document.querySelector(q + ' .mvs button[data-icon="up"]').click(), line(B));
+  await p.evaluate((q) => document.querySelector(q + ' .mvs button[data-icon="down"]').click(), line(B));
+  check((await saved('queue:')).list.join() === [A, C, B].join(), 'up and down move a line one place');
 
   // The speed: its button says what it is; the slider in its flyout changes the element, and it is kept.
   check(await p.textContent('.pane.active .player .pl-speed') === '1×', 'the speed\'s button says 1× to begin with');

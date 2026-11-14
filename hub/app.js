@@ -6931,7 +6931,7 @@ const PLAY_ICONS = {
   queue: '<path d="M3 6h12v2H3zM3 11h12v2H3zM3 16h8v2H3zM17 13h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/>',
   queued: '<path d="M3 6h12v2H3zM3 11h12v2H3zM3 16h8v2H3z"/>' + line('M14 17.5l2.5 2.5 5-5'),
   remove: line('M6 6l12 12M18 6L6 18'),
-  playnext: '<path d="M3 4.5v9l7-4.5z"/>' + line('M13 9h8M3 17h18M17.5 5.5 21 9l-3.5 3.5'),   // play, then the rest of the list
+  more: '<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>',
   up: '<path d="M12 7l7 9H5z"/>',
   down: '<path d="M12 17l-7-9h14z"/>',
   top: '<path d="M5 4h14v2.5H5zM12 9l7 9H5z"/>',
@@ -6950,11 +6950,42 @@ function setIcon(b, name, label) {
   if (label) { b.title = label; b.setAttribute('aria-label', label); }
 }
 function iconBtn(name, label, cls) { const b = el('button', 'ic' + (cls ? ' ' + cls : '')); setIcon(b, name, label); return b; }
-// The button that adds a sound or video file to the queue, or takes it out.
+// A small menu under a button of a track's line (14 November 2026, asked): the queue button's ("Play next", "Add
+// last" or "Take out of the queue") and, on a line of the queue, the ⋯'s ("Play next", "To the top", "To the bottom").
+// One for the whole page; a press elsewhere, Escape, a second press on its button, or the players drawn again, closes it.
+const trackFly = el('div');
+trackFly.id = 'trackFly';
+trackFly.hidden = true;
+trackFly.setAttribute('role', 'menu');
+document.body.append(trackFly);
+let trackFlyFor = null;   // the button it is open under
+function closeTrackFly() { trackFly.hidden = true; trackFly.replaceChildren(); trackFlyFor?.setAttribute('aria-expanded', 'false'); trackFlyFor = null; }
+function showTrackFly(anchor, items) {
+  if (trackFlyFor === anchor) return closeTrackFly();
+  closeTrackFly();
+  for (const [label, go, off] of items) {
+    const b = el('button', 'item', label);
+    b.setAttribute('role', 'menuitem');
+    b.disabled = !!off;
+    b.onclick = (e) => { e.stopPropagation(); closeTrackFly(); go(); };
+    trackFly.append(b);
+  }
+  trackFlyFor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
+  trackFly.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = trackFly.offsetWidth, h = trackFly.offsetHeight;
+  trackFly.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  trackFly.style.top = (r.bottom + h + 14 > innerHeight && r.top > h + 14 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  trackFly.querySelector('.item:not(:disabled)')?.focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!trackFly.hidden && !trackFly.contains(e.target) && !trackFlyFor?.contains(e.target)) closeTrackFly(); }, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !trackFly.hidden) { const b = trackFlyFor; closeTrackFly(); b?.focus?.(); } });
+// The queue button of a sound or video file: one button, its menu "Play next" (straight after what is playing) or
+// "Add last"; for a file in the queue already, "Play next" or "Take out of the queue".
 // Every one on the page is kept in step with the queue by paintQueueBtns().
 function paintQueueBtn(b) {
   const inQ = queue.includes(b.dataset.q);
-  setIcon(b, inQ ? 'queued' : 'queue', inQ ? 'In the queue. Press to take it out.' : 'Add to the queue');
+  setIcon(b, inQ ? 'queued' : 'queue', inQ ? 'In the queue. Press to play it next, or to take it out.' : 'Add to the queue: next, or last');
   b.classList.toggle('on', inQ);
 }
 const paintQueueBtns = () => document.querySelectorAll('button[data-q]').forEach(paintQueueBtn);
@@ -6995,7 +7026,12 @@ function queueBtn(path) {
   const b = el('button', 'ic q');
   b.dataset.q = path;
   paintQueueBtn(b);
-  b.onclick = (e) => { e.stopPropagation(); toggleQueue(path); };
+  b.setAttribute('aria-haspopup', 'menu');
+  b.onclick = (e) => {
+    e.stopPropagation();
+    const first = ['Play next', () => playNext(path), nowPath() === path || isNext(path)];
+    showTrackFly(b, [first, queue.includes(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
+  };
   return b;
 }
 function skipButtons(media) {
@@ -7419,15 +7455,19 @@ function queueRows(where) {
     row.setAttribute('role', 'button');
     row.append(el('span', '', showName(p)));
     if (where) row.append(isVideo(p) ? el('small', '', 'video') : pathLabel(p.split('/').slice(0, -1).join(' / ') || 'top level'));
-    // Its place in the queue: to the top, one up, one down, to the bottom.
+    // Its place in the queue: one up, one down; the rest (play next, to the top, to the bottom) in the ⋯'s menu.
     const moves = el('div', 'mvs'), first = p === queue[0], last = p === queue[queue.length - 1];
     const now = p === nowPath();
-    for (const [icon, label, to, off] of [['playnext', now ? 'This is playing' : isNext(p) ? 'This plays next' : 'Play next: straight after what is playing', 'next', now || isNext(p)], ['top', 'To the top of the queue', 'top', first], ['up', 'One place up', -1, first], ['down', 'One place down', 1, last], ['bottom', 'To the bottom of the queue', 'bottom', last]]) {
+    for (const [icon, label, to, off] of [['up', 'One place up', -1, first], ['down', 'One place down', 1, last]]) {
       const b = iconBtn(icon, label, 'q mv');
       b.disabled = off;
-      b.onclick = (e) => { e.stopPropagation(); if (to === 'next') playNext(p); else moveQueue(p, to); };
+      b.onclick = (e) => { e.stopPropagation(); moveQueue(p, to); };
       moves.append(b);
     }
+    const more = iconBtn('more', 'Play next, to the top, to the bottom', 'q mv more');
+    more.setAttribute('aria-haspopup', 'menu');
+    more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, [['Play next', () => playNext(p), now || isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), first], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), last]]); };
+    moves.append(more);
     row.append(moves);
     const out = iconBtn('remove', 'Take out of the queue', 'q');
     out.onclick = (e) => { e.stopPropagation(); toggleQueue(p); };
@@ -7500,6 +7540,7 @@ function paintMusicBtn() {
 }
 const miniQ = { now: null, top: 0 };   // the sidebar's queue: what was playing when it was last drawn, and how far it was scrolled
 function renderPlayers() {
+  closeTrackFly();   // its button is about to be drawn again
   const name = music.path ? music.path.split('/').pop() : 'Nothing playing', dir = music.path ? music.path.split('/').slice(0, -1).join(' / ') || 'top level' : '';
   for (const box of document.querySelectorAll('.player')) {
     box.replaceChildren(el('div', 'now', name), el('div', 'where', dir), transport(true));
