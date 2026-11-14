@@ -474,9 +474,54 @@ async function scanned(name, userAgent) {
     check(true, 'with the hub off, after a reload, the scanned PDF opens and its recognised words are its text');
   } catch { check(false, 'with the hub off, after a reload, the scanned PDF opens and its recognised words are its text  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
 
+  // Page after page, still with the hub off (14 November 2026): a photo from "Take a photo" is shown by itself with
+  // "Scan next page" and "Finish document"; a second is taken, taken again ("Retake"), and the document finished: one
+  // PDF of the two, as photographed (the default now, whatever an older scan left as the clean-up kept), under the name
+  // the dialog gave it, held here, opened from here.
+  await start('README.md');
+  await p.evaluate(async () => { const { store } = await import('/local.js'); store.set('scanDefaults', { clean: 'scan', ocr: true, keep: true }); });
+  await p.evaluate(() => document.getElementById('scanBtn').click());
+  await until(() => /Scan pages/.test(document.querySelector('#gate h2')?.textContent || ''));
+  const defClean = await p.evaluate(() => document.querySelector('#gate .scanDefaults select')?.value);
+  check(defClean === 'none', `a new page starts as photographed, whatever a scan made before left as its clean-up (${defClean})`);
+  const gateBtn = (t) => p.evaluate((l) => [...document.querySelectorAll('#gate button')].find((x) => x.textContent === l && !x.disabled).click(), t);
+  const shoot = async (button, file) => { const [fc] = await Promise.all([p.waitForEvent('filechooser'), gateBtn(button)]); await fc.setFiles([file]); return fc; };
+  const stepSays = () => p.evaluate(() => document.querySelector('#gate .scanStep .nm')?.textContent || '');
+  const fc1 = await shoot('Take a photo', asFiles('step ')[0]);
+  await until(() => document.querySelector('#gate .scanStep'));
+  check(!fc1.isMultiple() && (await stepSays()) === 'Page 1 of 1', `a photo taken is shown by itself, one at a time (${await stepSays()})`);
+  const offered = await p.evaluate(() => [...document.querySelectorAll('#gate .scanStep button')].map((x) => x.textContent).filter((t) => /page|document|Retake/i.test(t)));
+  check(['Scan next page', 'Finish document', 'Retake'].every((t) => offered.includes(t)), `with “Scan next page”, “Finish document” and “Retake” under it (${offered.join(', ')})`);
+  await shoot('Scan next page', asFiles('step ')[0]);
+  await until(() => /Page 2 of 2/.test(document.querySelector('#gate .scanStep .nm')?.textContent || ''));
+  check(true, '“Scan next page” takes the second, shown as page 2 of 2');
+  await shoot('Retake', asFiles('step ')[1]);
+  await until(() => /step 2\.jpg/.test(document.querySelector('#gate ol.scanPages li:nth-child(2) .nm')?.textContent || ''));
+  check((await stepSays()) === 'Page 2 of 2' && (await p.evaluate(() => document.querySelectorAll('#gate ol.scanPages li').length)) === 2, `“Retake” puts a new photo in that page's place: still two pages (${await stepSays()})`);
+  const stepName = await p.evaluate(() => document.querySelector('#gate label input[type=text]')?.value || '');
+  await gateBtn('Finish document');
+  const stepPath = `inbox/${stepName}.pdf`;
+  for (let i = 0; i < 240 && !(await waiting()).includes(stepPath); i++) await p.waitForTimeout(250);
+  check(/^Scan \d{4}-/.test(stepName) && (await waiting()).includes(stepPath), `with the hub off, “Finish document” makes one PDF, held on this device to be sent (${(await waiting()).join(', ')})`);
+  const stepSaid = await p.evaluate(() => document.getElementById('net')?.innerText || '');
+  check(/Scanned “Scan [^”]*\.pdf”: 2 pages, .*words recognised/.test(stepSaid), `and the reader says it has two pages (${JSON.stringify(stepSaid.replace(/\s+/g, ' ').slice(0, 160))})`);
+  try {
+    await p.goto(base + '/?doc=' + encodeURIComponent(stepPath));
+    await until(() => document.querySelectorAll('.pdfpage').length === 2 && /hash table/i.test(document.querySelector('.pdftext')?.textContent || ''), null, 30000);
+    check(true, 'with the hub off, after a reload, it opens from this device: two pages, the first one\'s words its text');
+  } catch { check(false, 'with the hub off, after a reload, it opens from this device: two pages, the first one\'s words its text'); }
+
   // The hub back: the PDF is sent by itself, the words in it as they were made here.
   await startHub();
   for (let i = 0; i < 160 && !onHub('Offline scan.pdf'); i++) await p.waitForTimeout(250);
+  for (let i = 0; i < 160 && !onHub(stepName + '.pdf'); i++) await p.waitForTimeout(250);
+  const stepHub = onHub(stepName + '.pdf') ? await pdfWords(join(ws, 'inbox', stepName + '.pdf')) : { n: 0, text: '' };
+  const stepMade = stepHub.n ? await p.evaluate(async (pth) => {
+    const { readScan } = await import('/js/scan.js'), sc = await readScan(await (await fetch('/raw/' + pth.split('/').map(encodeURIComponent).join('/'))).blob());
+    return sc ? sc.pages.map((x) => ({ clean: x.clean, own: x.original === x.jpeg })) : null;
+  }, stepPath).catch(() => null) : null;
+  check(stepHub.n === 2 && /hash table/i.test(stepHub.text) && /next free slot/i.test(stepHub.text), `once the hub is back, the document scanned page after page is on it, the retaken page its second (${stepHub.n} pages)`);
+  check(stepMade?.length === 2 && stepMade.every((x) => x.clean === 'none' && x.own), `its pages as photographed, each its own photo as taken, not held twice (${JSON.stringify(stepMade)})`);
   const offline = onHub('Offline scan.pdf') ? await pdfWords(join(ws, 'inbox', 'Offline scan.pdf')) : { n: 0, text: '' };
   check(offline.n === 2 && /next free slot/i.test(offline.text), `once the hub is back, the PDF scanned offline is on it, with its words (${offline.n} pages)`);
   await ctx.close();
@@ -553,7 +598,9 @@ async function editedScan(name, userAgent) {
   await chooser.setFiles([asFile(0), asFile(1), asFile(2)]);
   await until(() => document.querySelectorAll('#gate ol.scanPages li').length === 3);
   await click('Turn page 1 a quarter to the right');
-  await p.selectOption('#gate select[aria-label="Clean-up of page 2"]', 'none');
+  const cleans = await p.evaluate(() => [...document.querySelectorAll('#gate ol.scanPages select')].map((x) => x.value));
+  check(cleans.join() === 'none,none,none', `each page starts as photographed (${cleans.join()})`);
+  await p.selectOption('#gate select[aria-label="Clean-up of page 3"]', 'scan');   // page 2 is left as photographed
   const keepOn = await p.evaluate(() => [...document.querySelectorAll('#gate label.check')].find((l) => /photos as taken/.test(l.textContent))?.querySelector('input').checked);
   check(keepOn === true, '"Keep the photos as taken" is on by default');
   // The small pictures are the photos themselves, shown by the browser (nothing decoded by the page: an iPhone ended

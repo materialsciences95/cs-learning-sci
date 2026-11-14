@@ -3490,7 +3490,8 @@ function addOrScan(files, tags = []) {
   paint();
   add.focus();
 }
-// The scan: its pages in order, each with a small picture of how it will come out (tap it for a larger one), its own
+// The scan: its pages in order (a photo from the camera is first shown by itself, with "Scan next page" and "Finish
+// document": `step`), each with a small picture of how it will come out (tap it for a larger one), its own
 // turn, clean-up and whether its words are read; moved by dragging its grip or with ↑ ↓, or taken out. More from the
 // camera or the photos; the settings a page added starts with ("set every page to this" gives them to all); whether
 // to keep the photos as taken (so a later edit can change a page's clean-up); its name; then made. `edit`, { path,
@@ -3502,10 +3503,13 @@ const CLEAN_SAYS = { none: 'colour, only made smaller', scan: 'greyscale, the pa
 const MAX_SCAN_PAGES = 200, PAGE_GUESS = 350 * 1024;   // a page made from a photo is usually 200–500 KB
 function openScan(first = [], edit = null, tags = []) {
   const saved = store.get('scanDefaults') || {};
-  const def = { clean: CLEANS.some(([v]) => v === saved.clean) ? saved.clean : 'scan', ocr: saved.ocr ?? true };
+  // A new page starts as photographed (14 November 2026, asked; before, as a "Scan": greyscale, the paper made white).
+  // The clean-up kept from a scan made before then (no `v`) was that old default as often as a choice, so it is passed
+  // over; one chosen since is kept as before.
+  const def = { clean: saved.v === 2 && CLEANS.some(([v]) => v === saved.clean) ? saved.clean : 'none', ocr: saved.ocr ?? true };
   let keep = edit?.scan.recipe ? edit.scan.recipe.keep !== false : saved.keep ?? true;
   const pages = [];
-  let seq = 0, closed = false, busy = false, gateBox = null;
+  let seq = 0, closed = false, busy = false, gateBox = null, stepBox = null;
   const add = (photo) => pages.push({ id: ++seq, photo, turn: 0, clean: def.clean, ocr: def.ocr });
   if (edit) for (const p of edit.scan.pages) pages.push({ id: ++seq, made: p, turn: p.turn, clean: p.clean, ocr: p.ocr });
   for (const f of first) add(f);
@@ -3539,16 +3543,19 @@ function openScan(first = [], edit = null, tags = []) {
   // Anything that goes wrong in the dialog is said in it, not lost.
   const said = (what, e) => { progress.textContent = `${what}: ${e?.name || 'Error'}: ${e?.message || e}`; };
 
-  const picker = (camera) => {
+  // `again`: the page a photo from the camera takes the place of ("Retake"); it stays as it is if none is taken.
+  const picker = (camera, again = null) => {
     const i = el('input');
     i.type = 'file'; i.accept = 'image/*'; i.hidden = true;
     if (camera) i.capture = 'environment'; else i.multiple = true;
     i.onchange = () => {
       try {
         const all = [...(i.files || [])], photos = all.filter(isPhoto);
-        for (const f of photos) add(f);
+        if (again && photos.length && pages.includes(again)) { drop(again); again.photo = photos[0]; again.turn = 0; }
+        else for (const f of photos) add(f);
         i.remove();
         paint();
+        if (camera && photos.length) step(again && pages.includes(again) ? again : pages[pages.length - 1]);
         if (all.length > photos.length) progress.textContent = `${all.length - photos.length} of the files chosen ${all.length - photos.length === 1 ? 'is not a photo this' : 'are not photos this'} browser can read (${all.filter((f) => !isPhoto(f)).map((f) => `${f.name || 'a file'}${f.type ? ', ' + f.type : ''}`).join('; ')}).`;
         list.lastElementChild?.scrollIntoView({ block: 'nearest' });
       } catch (e) { said('The photos chosen could not be listed', e); }
@@ -3637,6 +3644,41 @@ function openScan(first = [], edit = null, tags = []) {
     gateBox.append(wrap);
     show();
     done.focus();
+  };
+  // Page after page (14 November 2026, asked): a photo taken with the camera is shown large, with its own turn, clean-up
+  // and "words", and what comes next under it: "Scan next page" opens the camera again, and so on until "Finish
+  // document", which makes the one PDF of every page (what "Make the PDF" does in the list); "Retake" photographs this
+  // page again; "All pages…" goes to the list, where pages are moved and the document named. The pages are only held as
+  // the photos chosen (Files) until the PDF is made, as in the list: nothing is decoded here.
+  const step = (pg) => {
+    stepBox?.remove();
+    const wrap = el('div', 'scanLook scanStep'), frame = el('div', 'scanBig'), img = el('img'), row = el('div', 'scanCtl'), btns = el('div', 'scanNext'), sub = el('p', 'sub');
+    const next = el('button', 'main', 'Scan next page'), finish = el('button', '', edit ? 'Save the changes' : 'Finish document'), again = el('button', '', 'Retake'), all = el('button', 'link', 'All pages…');
+    img.alt = 'the page just photographed, about as it will come out';
+    frame.append(img);
+    next.title = 'Photograph the next page: it is added after this one';
+    finish.title = edit ? 'Save the scan with its pages as they are now' : 'Make one PDF of every page photographed';
+    again.title = 'Photograph this page again, in place of this photo';
+    all.title = 'Every page in order: move them, take one out, name the document';
+    const show = () => {
+      const i = pages.indexOf(pg), full = pages.length >= MAX_SCAN_PAGES;
+      row.replaceChildren(el('span', 'nm', `Page ${i + 1} of ${pages.length}`), ...controls(pg, i, show));
+      showPage(img, pg);
+      next.disabled = full;
+      sub.textContent = make.disabled ? says.textContent : full ? `A scan is at most ${MAX_SCAN_PAGES} pages.` : '';
+      sub.hidden = !sub.textContent;
+    };
+    const shut = () => { wrap.remove(); if (stepBox === wrap) stepBox = null; };
+    next.onclick = () => picker(true);
+    again.onclick = () => picker(true, pg);
+    all.onclick = shut;
+    finish.onclick = () => { shut(); if (!make.disabled) make.click(); };   // not to be made (too large, too many): the list says why
+    btns.append(next, finish, again);
+    wrap.append(frame, row, btns, sub, all);
+    gateBox.append(wrap);
+    stepBox = wrap;
+    show();
+    next.focus();
   };
   // Dragging a page's grip moves the row with the finger (or the mouse); the others make room. Let go to drop it.
   const drag = (grip, li, pg) => {
@@ -3731,7 +3773,7 @@ function openScan(first = [], edit = null, tags = []) {
     let r;
     try { r = await lib.scanToPdf(items, { title, keep, status: (t) => { progress.textContent = t; } }); }
     catch (e) { return fail(`The PDF was not made: ${e?.message || e}.`); }
-    if (!edit) store.set('scanDefaults', { clean: def.clean, ocr: def.ocr, keep });
+    if (!edit) store.set('scanDefaults', { v: 2, clean: def.clean, ocr: def.ocr, keep });
     if (asked && !canRead) r.ocrError ||= ocrWhy;
     const words = r.words ? `${r.words} words recognised${r.confidence != null ? `, ${r.confidence}% confidence` : ''}${r.confidence != null && r.confidence < 70 ? ': low, as for handwriting, so the words may be wrong in places' : ''}` : 'no words recognised';
     const why = r.ocrError ? ` (some pages without their words: ${r.ocrError})` : '';

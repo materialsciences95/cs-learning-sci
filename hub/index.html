@@ -1004,6 +1004,11 @@
   #gate .scanLook { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; background: var(--paper); overflow-y: auto; }
   #gate .scanBig { flex: none; width: min(100%, 70vh); aspect-ratio: 1; overflow: hidden; border: 1px solid var(--rule); background: var(--rule); }
   #gate .scanLook .scanCtl { justify-content: center; }
+  /* After a photo from the camera: what comes next, large enough for a thumb ("Scan next page", "Finish document"). */
+  #gate .scanNext { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 100%; }
+  #gate .scanNext button { flex: 1 1 auto; margin: 0; min-height: 44px; }
+  #gate .scanNext button.main { flex-basis: 100%; }
+  #gate .scanStep p.sub { margin: 0; text-align: center; }
   #gate button:disabled { opacity: .45; cursor: default; }
   /* front page: what is in here, by kind */
   .browse { margin-top: 1.6em; font-family: var(--head); }
