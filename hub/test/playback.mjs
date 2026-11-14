@@ -31,7 +31,17 @@ function silence(seconds) {
   b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36, 'latin1'); b.writeUInt32LE(n, 40);
   return b;
 }
-const A = 'tunes/a.wav', B = 'tunes/b.wav', C = 'tunes/c.wav';
+const A = 'tunes/a.wav', B = 'tunes/b.wav', C = 'tunes/c.wav', ART = 'mix/art.mp3';
+// A sound file with artwork inside it: an ID3 v2.3 tag whose APIC frame is a small PNG, then bytes that are no sound
+// (it is never played here: its picture is what is looked at).
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAEUlEQVR4nGOw6TmBFTEMpAQA4JFLAUrew4UAAAAASUVORK5CYII=', 'base64');
+function withArt() {
+  const d = Buffer.concat([Buffer.from([0]), Buffer.from('image/png\0', 'latin1'), Buffer.from([3]), Buffer.from('cover\0', 'latin1'), PNG]);
+  const size = Buffer.alloc(4); size.writeUInt32BE(d.length);
+  const frame = Buffer.concat([Buffer.from('APIC', 'latin1'), size, Buffer.from([0, 0]), d]), n = frame.length;
+  const safe = Buffer.from([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127]);
+  return Buffer.concat([Buffer.from('ID3', 'latin1'), Buffer.from([3, 0, 0]), safe, frame, Buffer.alloc(2000, 0x55)]);
+}
 function fresh() {
   rmSync(work, { recursive: true, force: true });
   mkdirSync(join(ws, 'tunes'), { recursive: true });
@@ -39,6 +49,12 @@ function fresh() {
   mkdirSync(join(ws, 'notes'), { recursive: true });
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
   for (const t of [A, B, C]) writeFileSync(join(ws, t), silence(30));
+  // The tracks' folder is an album with a front page: a cover the page shows, and another picture beside the tracks.
+  writeFileSync(join(ws, 'tunes', 'FRONTPAGE.md'), '# Tunes\n\nThree quiet tracks.\n\n![the cover](cover.png)\n');
+  writeFileSync(join(ws, 'tunes', 'cover.png'), PNG);
+  writeFileSync(join(ws, 'tunes', 'back.png'), PNG);
+  mkdirSync(join(ws, 'mix'), { recursive: true });
+  writeFileSync(join(ws, ART), withArt());
 }
 
 let server;
@@ -100,17 +116,53 @@ async function run(name, iphone) {
   await p.click('#mFiles');
   await p.click('#settingsBtn');
   await p.locator('button', { hasText: 'keep all music files' }).first().evaluate((x) => x.click());
-  await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' music files copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === '3' && m[2] === '3'; }, null, 60000);
-  check(true, 'three tracks are kept on this device');
+  await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' music files copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === '4' && m[2] === '4'; }, null, 60000);
+  check(true, 'the tracks are kept on this device');
+  // A kept track's artwork is kept with it: a small picture beside the copies, read back, not a copy of any file.
+  const arts = () => p.evaluate(() => new Promise((ok) => { const open = indexedDB.open('hub'); open.onerror = () => ok(null); open.onsuccess = () => { const all = open.result.transaction('docs').objectStore('docs').getAll(); all.onsuccess = async () => { const out = []; for (const r of all.result) if (String(r.key).startsWith('art ')) out.push({ key: decodeURIComponent(r.key), size: r.blob?.size || 0, type: r.blob?.type || '', read: r.blob ? (await r.blob.arrayBuffer().catch(() => null))?.byteLength || 0 : 0 }); open.result.close(); ok(out); }; all.onerror = () => ok(null); }; }));
+  let had = null;
+  for (let i = 0; i < 40; i++) { had = await arts(); if (had?.length) break; await p.waitForTimeout(250); }
+  check(had?.length === 1 && had[0].key.endsWith('\n' + ART) && had[0].size > 0 && had[0].read === had[0].size && had[0].type === 'image/jpeg', `the artwork inside a track is kept with it as it is kept, and read back (${JSON.stringify(had)})`);
+  // And what comes with a track: its folder's front page and pictures, kept without being asked for.
+  const copies = () => p.evaluate(() => new Promise((ok) => { const open = indexedDB.open('hub'); open.onerror = () => ok([]); open.onsuccess = () => { const keys = open.result.transaction('docs').objectStore('docs').getAllKeys(); keys.onsuccess = () => { open.result.close(); ok(keys.result.map(String).filter((k) => !k.startsWith('art ')).map((k) => k.slice(k.indexOf('|') + 1))); }; }; }));
+  const wanted = ['tunes/FRONTPAGE.md', 'tunes/cover.png', 'tunes/back.png'];
+  let here = [];
+  for (let i = 0; i < 60; i++) { here = await copies(); if (wanted.every((w) => here.includes(w))) break; await p.waitForTimeout(250); }
+  check(wanted.every((w) => here.includes(w)), `keeping a track keeps its folder's front page and pictures too (${wanted.filter((w) => here.includes(w)).join(', ') || 'none'})`);
   await p.waitForTimeout(1000);
   await stopHub();
+  // With the server stopped: that front page opens from the device, its picture shown.
+  await start('tunes/FRONTPAGE.md');
+  await until(() => { const i = document.querySelector('#panes .pane.active article img'); return i && i.complete && i.naturalWidth > 0; }, null, 15000)
+    .then(() => check(true, '  and with the server off the front page opens from this device, its picture shown'), async () => check(false, '  and with the server off the front page opens from this device, its picture shown [' + (await p.evaluate(() => document.getElementById('panes').innerText.slice(0, 120)).catch(() => '')).replace(/\s+/g, ' ') + ']'));
 
   // With the server's process stopped: the player, its queue in the order pressed.
   await start(A);
   await until(() => document.querySelector('.pane.active .player .pl-play'));
   if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .player [data-q="${x}"]`), B))) await p.getByText('show as a flat list').first().click();
+  // A line of the queue shows its track's artwork, from this device with the server off; a track with none, an empty square.
+  const qLine = (path) => `.pane.active .player .track[data-path="${path}"]:has(.mvs)`;   // a line of the queue, not of "All tracks"
+  const queueArt = async (path) => { await p.evaluate((x) => document.querySelector(`.pane.active .player [data-q="${x}"]`).click(), path); await until(() => !document.getElementById('trackFly').hidden); await p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === 'Add last').click()); };
+  await queueArt(ART);
+  await queueArt(A);
+  await until((q) => document.querySelector(q + ' .qart img')?.naturalWidth > 0, qLine(A), 10000).then(() => check(true, 'a track of an album shows the album\'s picture on its line of the queue, with the server off'), () => check(false, 'a track of an album shows the album\'s picture on its line of the queue, with the server off'));
+  await p.evaluate((q) => document.querySelector(q + ' > button.q[data-icon="remove"]').click(), qLine(A));
+  await until((q) => !document.querySelector(q), qLine(A));
+  await until((q) => { const i = document.querySelector(q + ' .qart img'); return i && i.complete && i.naturalWidth > 0; }, qLine(ART), 10000)
+    .then(async () => check(await p.evaluate((q) => document.querySelector(q + ' .qart img').src.startsWith('blob:'), qLine(ART)), 'a line of the queue shows its track\'s artwork, from this device with the server off'), () => check(false, 'a line of the queue shows its track\'s artwork, from this device with the server off'));
+  // Its artwork lost (as for a track kept before this was made): made again from the copy, behind the start, with the server off.
+  await p.evaluate(() => new Promise((ok) => { const open = indexedDB.open('hub'); open.onsuccess = () => { const tx = open.result.transaction('docs', 'readwrite'), st = tx.objectStore('docs'), keys = st.getAllKeys(); keys.onsuccess = () => { for (const k of keys.result) if (String(k).startsWith('art ')) st.delete(k); }; tx.oncomplete = () => { open.result.close(); ok(); }; }; }));
+  await start(A);
+  had = null;
+  for (let i = 0; i < 60; i++) { had = await arts(); if (had?.length) break; await p.waitForTimeout(250); }
+  check(had?.length === 1 && had[0].read > 0, `a kept track with no artwork kept has it made from its copy after the start, with the server off (${JSON.stringify(had?.map((x) => x.size))})`);
+  await until(() => document.querySelector('.pane.active .player .pl-play'));
+  await until((q) => document.querySelector(q + ' .qart img')?.naturalWidth > 0, qLine(ART), 10000).then(() => check(true, '  and the line shows it again'), () => check(false, '  and the line shows it again'));
+  await p.evaluate((q) => document.querySelector(q + ' > button.q[data-icon="remove"]').click(), qLine(ART));
+  await until((q) => !document.querySelector(q), qLine(ART));
   // A menu under a button of a track's line: its lines as { t, off }, and one of them pressed.
-  const menu = async (sel) => { await p.evaluate((q) => document.querySelector(q).click(), sel); await until(() => !document.getElementById('trackFly').hidden); return p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].map((b) => ({ t: b.textContent, off: b.disabled }))); };
+  const menu = async (sel) => { await p.evaluate((q) => { const b = document.querySelector(q); b.scrollIntoView({ block: 'center' }); b.click(); }, sel);   // in sight first, as a finger finds it
+  await until(() => !document.getElementById('trackFly').hidden); return p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].map((b) => ({ t: b.textContent, off: b.disabled }))); };
   const pick = (what) => p.evaluate((w) => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === w).click(), what);
   const qBtn = (path) => `.pane.active .player [data-q="${path}"]`;
   // The queue button is one button with a menu: "Play next" or "Add last".

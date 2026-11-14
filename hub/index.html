@@ -753,6 +753,10 @@
   .track small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
   .track small + small { flex: none; }
   .track small { color: var(--muted); font-size: 12px; font-weight: 400; }   /* the folder beside a name: small and quiet, so the name has the line */
+  .track .qart { flex: none; align-self: center; width: 28px; height: 28px; border-radius: var(--r-xs); background: var(--shade); overflow: hidden; }
+  .track .qart img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .track.cur .qart { background: var(--rule); }
+  #mini .track .qart { width: 20px; height: 20px; }
   .track > .q { margin-left: auto; }   /* at the line's end when no folder is beside the name */
   .track .st { border: 0; padding: 0 4px; font-size: 12px; color: var(--muted); }
   .track .st.kept { color: var(--ok); }

@@ -2512,6 +2512,28 @@ async function bodyOf(r, path, binary) {
 // read back from this device's storage whole, and, for a PDF, once what draws it is kept as well: so nothing is said to
 // be here that will not open with the server off. The answer: true when kept; 'room' when the browser has no room left
 // for it (nothing more is worth trying until room is made); false for any other failure (said in the settings).
+// What comes with a track kept on this device (14 November 2026, asked: "if an audio track is saved, save its front
+// page and its images automatically also"), so that its thumbnail, the player's artwork and its folder's page are there
+// with the server off: the picture that stands for its folder (artOf: the cover, or the first picture beside it); its
+// folder's front page, which brings the pictures it shows as any kept document does (keepParts); and, in an album (a
+// folder of nothing but sound beside its pictures), the other pictures right in it, COMPANY_PICS at most: a folder of
+// many things with one recording in it (the inbox) does not bring its pictures. Not taken away with the track: other
+// tracks of the folder share them; they are removed as any copy is.
+const COMPANY_PICS = 24;
+function trackCompany(path) {
+  const folder = folderOf(path), out = [], art = artOf(folder);
+  if (art) out.push(art);
+  if (folder) {
+    if (docOf(frontOf(folder))) out.push(frontOf(folder));
+    if (isAlbum(folder)) out.push(...docs.filter((d) => folderOf(d.path) === folder && isImage(d.path) && !isBookPage(d.path)).slice(0, COMPANY_PICS).map((d) => d.path));
+  }
+  return [...new Set(out)].filter((p) => !kept.has(p) && !gateOf(p) && !isPending(p) && canKeep(p) && !bringing.has(p));
+}
+const bringing = new Set();   // being fetched for a track: a whole album kept at once asks for each once
+function bringWith(path) {
+  if (!net.online) return [];
+  return trackCompany(path).map((p) => { bringing.add(p); return keepCopy(p, true).catch(() => {}).finally(() => bringing.delete(p)); });
+}
 async function keepCopy(path, quiet) {
   let stored = false;
   setGot(path, 0.03);   // a sliver at once: it has been asked for
@@ -2540,9 +2562,14 @@ async function keepCopy(path, quiet) {
       if (gallery !== true) { await idb.del('docs', key); throw gallery; }
     }
     kept.add(path);
-    // A track's album picture comes with it (artOf: the folder's cover or the picture beside it), so that its thumbnail
-    // and the player's artwork are there with the server off. Kept as any file is; the track is kept whether or not it is.
-    if (isAudio(path)) { const art = artOf(folderOf(path)); if (art && !kept.has(art) && !gateOf(art)) keepCopy(art, true); }
+    // What a track brings with it (trackCompany): its album's picture, its folder's front page with the pictures that
+    // page shows, and an album's other pictures. Kept as any file is; the track is kept whether or not they are.
+    if (isAudio(path)) {
+      bringWith(path);
+      // Its own artwork too, as a small picture beside it (keepArt): asked for again now that the track is here.
+      fileThumbs.delete(path);
+      if (!thumbOff(path)) fileThumb(path).then(() => renderPlayers()).catch(() => {});
+    }
     askDurable();
     stored = true;
     if (roomSaid) { roomSaid = ''; renderNet(); }   // room was found after all
@@ -3102,6 +3129,7 @@ async function statusFlyout(from) {
 async function dropCopy(path) {
   if (pinned(path)) return;   // the front page stays (pinned, below)
   await idb.del('docs', keyOf(path));
+  if (isAudio(path)) await dropArt(path);
   if (docOf(path)?.links && !hub.url) await dropCards(path);
   if (isHtml(path) && !hub.url) await dropPage(path);
   kept.delete(path);
@@ -7447,6 +7475,20 @@ function showPlayer(pane, path) {
   // Opening the page does not start anything. With nothing loaded yet, this track is made ready, paused.
   if (!music.path) playTrack(path, false); else renderPlayers();
 }
+// The picture at the start of a line of the queue (14 November 2026, asked): a track's artwork (fileThumb: its
+// album's picture, or the artwork inside it), small; until it is had, and for a file with none, an empty square of the
+// same size, so the names stand in one line. Asked for as the line comes into sight (coverSeen), and what was had is
+// put back at once when the players are drawn again (`artHad`), so the pictures do not blink at every change of track.
+const artHad = new Map();   // path → its thumbnail's address, as last had
+function queueArt(path) {
+  const box = el('i', 'qart');
+  const show = (u) => { const img = el('img'); img.alt = ''; img.onerror = () => { img.remove(); if (artHad.get(path) === u) artHad.delete(path); }; img.src = u; box.replaceChildren(img); };
+  if (!isAudio(path) || thumbOff(path)) return box;
+  if (artHad.has(path)) show(artHad.get(path));
+  box.fill = async () => { const u = await fileThumb(path); if (u) { artHad.set(path, u); if (box.isConnected && box.querySelector('img')?.src !== u) show(u); } else artHad.delete(path); };
+  coverSeen.observe(box);
+  return box;
+}
 // The rows of the queue, in order. `where` adds the folder beside each name (the player has room for it; the sidebar does not).
 function queueRows(where) {
   const rows = [];
@@ -7457,7 +7499,7 @@ function queueRows(where) {
     row.dataset.path = p;
     row.tabIndex = 0;
     row.setAttribute('role', 'button');
-    row.append(el('span', '', showName(p)));
+    row.append(queueArt(p), el('span', '', showName(p)));
     if (where) row.append(isVideo(p) ? el('small', '', 'video') : pathLabel(p.split('/').slice(0, -1).join(' / ') || 'top level'));
     // Its place in the queue: one up, one down; the rest (play next, to the top, to the bottom) in the ⋯'s menu.
     const moves = el('div', 'mvs'), first = p === queue[0], last = p === queue[queue.length - 1];
@@ -9493,7 +9535,7 @@ function fileThumb(path) {
 // What is known to have no thumbnail ({ url: '' } held), told apart from what could not be read now (null: asked again).
 const NONE = { url: '' };
 // A picture's bytes, drawn at most 480 pixels wide as a JPEG of its own.
-async function ownPicture(blob) {
+async function smallOf(blob) {
   const pic = await createImageBitmap(blob);
   const w = Math.min(480, pic.width), c = el('canvas');
   c.width = w;
@@ -9502,7 +9544,7 @@ async function ownPicture(blob) {
   pic.close?.();
   const small = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
   c.width = c.height = 0;
-  return small ? URL.createObjectURL(small) : '';
+  return small || null;
 }
 // Bytes `start` to `end` of a file: from the copy on this device (a slice of it: the whole is never read for this), else
 // from the server by ranges (each answer is at most 4 MB: MAX_RANGE in hub.cpp; a server that sends the whole file
@@ -9568,16 +9610,68 @@ const isAlbum = (folder) => { const here = docs.filter((d) => folderOf(d.path) =
 async function audioThumb(path) {
   const folder = folderOf(path);
   if (isAlbum(folder) && (await folderArt(folder))) return { folder };
+  // A track kept on this device: its artwork as it was kept with it (keepArt), with nothing read from the track.
+  if (kept.has(path)) { const had = await keptArt(path); if (had) return { url: had, own: true }; }
   const url = await embeddedArt(path);
   if (url) return { url, own: true };   // not an album (a mix, an inbox): its own artwork or none, never a picture that happens to be beside it
   return url === '' && net.online ? NONE : null;
 }
 // The artwork inside a sound file, as a small picture: '' if it has none; null if the file cannot be read now.
+// For a track kept on this device the small picture is kept beside it as it is made (keepArt).
 async function embeddedArt(path) {
   const r = byteReader(path);
   let art;
   try { art = await audioArt(r.read, r.size); } catch { return null; }
-  return art ? ownPicture(new Blob([art.bytes], { type: art.type })) : '';
+  if (!art) return '';
+  const small = await smallOf(new Blob([art.bytes], { type: art.type })).catch(() => null);
+  if (!small) return '';
+  if (kept.has(path)) await keepArt(path, small);
+  return URL.createObjectURL(small);
+}
+// A kept track's artwork, kept with it (14 November 2026, asked: "more reliably show and auto download thumbnails for
+// audio / music saved to a device on the phone"). The artwork inside a track was read out of the track at every visit,
+// and on an iPhone a slice of a kept file is not always readable; and a track kept before 12 November had not brought
+// its album's picture. So: as a track is kept (keepCopy), and for every track kept already (catchUpArt, behind the
+// start), the small picture made from the artwork inside it is stored beside the copies ("docs", under a key no path
+// has: `art ` and the workspace and path, percent-written, so it is no file's copy, is not listed as one, and is
+// encrypted when the copies are), read back before it is counted, and shown from there; the album's picture of a track
+// in an album is kept as the file it is, as before. Let go with the track's copy (dropCopy), and by catchUpArt for a
+// track no longer kept. At most 480 pixels wide, a JPEG: some tens of KB a track.
+const artKey = (path) => 'art ' + encodeURIComponent(config.root + '\n' + path);
+async function keepArt(path, small) {
+  const key = artKey(path);
+  try {
+    if (!(await idb.put('docs', { key, blob: small, ts: Date.now() }))) return false;
+    if (!(await idb.readable('docs', key, { size: small.size }))) { await idb.del('docs', key); return false; }
+    return true;
+  } catch { return false; }
+}
+async function keptArt(path) {
+  try {
+    const rec = await idb.get('docs', artKey(path));
+    if (!rec?.blob) return '';
+    // On WebKit a Blob from IndexedDB is given an address only as a copy of its bytes (see keptBlob).
+    return URL.createObjectURL(WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type || 'image/jpeg' }) : rec.blob);
+  } catch { return ''; }
+}
+const dropArt = (path) => idb.del('docs', artKey(path)).catch(() => {});
+// Behind the start: every track kept here has its artwork kept (made from its copy, so with the server off too), its
+// album's picture kept as a file when the server is in reach, and artwork left from a track no longer kept is let go.
+// One track at a time; a track with no artwork inside it costs a read of its tag each start, and no more.
+async function catchUpArt() {
+  const keys = (await idb.keys('docs').catch(() => null)) || [], mine = 'art ' + encodeURIComponent(config.root + '\n');
+  const have = new Set(keys.filter((k) => k.startsWith(mine)));
+  for (const k of have) { let p = ''; try { p = decodeURIComponent(k.slice(4)).split('\n')[1] || ''; } catch {} if (!kept.has(p)) await idb.del('docs', k).catch(() => {}); }
+  let made = 0;
+  for (const p of [...kept]) {
+    if (!isAudio(p) || !docOf(p) || gateOf(p) || thumbOff(p)) continue;
+    const folder = folderOf(p), art = artOf(folder);
+    if (net.online) await Promise.all(bringWith(p));   // its album's picture, its folder's front page and pictures (trackCompany)
+    if (have.has(artKey(p)) || (isAlbum(folder) && art && kept.has(art))) continue;
+    const u = await embeddedArt(p).catch(() => null);   // keeps it (keepArt) if there is one
+    if (u) { URL.revokeObjectURL(u); made++; fileThumbs.delete(p); }
+  }
+  if (made) renderPlayers();
 }
 // A document's first part drawn small (drawPage): a markdown document, an HTML page (parsed, nothing in it loaded or
 // run) or a source file, with the first picture it shows where it shows it, from this device's copy of it if the page
@@ -16161,6 +16255,7 @@ $('moved').onclick = () => { location.href = '/'; };
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
   if (net.online && [...kept, ...pendingFiles.map((f) => f.path)].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
+  setTimeout(() => catchUpArt().catch(() => {}), 6000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
   try { notes = outbox.some((op) => op.kind !== 'file') ? store.get('notes:' + config.root) || [] : (await early.notes) || await api('/api/notes'); seeStamps(notes); saveLocal(); }
   catch { notes = store.get('notes:' + config.root) || []; }
