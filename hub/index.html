@@ -401,6 +401,11 @@
   /* settings: text, connection and this device, shown by the gear */
   #settings { flex: none; max-height: 60%; overflow-y: auto; margin-bottom: 8px; }
   #settings[hidden] { display: none; }
+  /* Open, the settings have the sidebar to themselves: the search, the file list and the outline step aside until the gear
+     is pressed again. They used to share it, the settings cut off at 60% with the search drawn straight under the cut, which
+     read as one thing lying over another (REVIEW.md 130). The player's line (#mini) and the notices stay. */
+  #side > #settings:not([hidden]) { flex: 1 1 auto; min-height: 0; max-height: none; margin-bottom: 0; }
+  #side:has(> #settings:not([hidden])) > :is(#findWrap, #found, #pickBar, #tree, #tocLabel, #toc) { display: none; }
   #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: var(--bad); font-size: 12.5px; }
   #netBrief[hidden], #settings:not([hidden]) ~ #netBrief { display: none; }
   /* Make a tag, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
@@ -748,7 +753,7 @@
   .pl-row .ic { width: 34px; height: 34px; padding: 7px; border: 1px solid var(--rule); color: inherit; }
   /* the sidebar's footer, below the outline and outside its scrolling: the name, then one line of icons with the time at its end */
   #mini { flex: none; margin-left: -14px; padding: 6px 10px 6px 14px; border-top: 1px solid var(--rule); background: var(--shade); font-size: 12px; }
-  #mini .pl-row { flex-wrap: nowrap; gap: 1px; margin: 0; }
+  #mini .pl-row { flex-wrap: wrap; gap: 1px; margin: 0; }   /* the time goes to a line of its own when the buttons fill the width, not past the edge (REVIEW.md 130) */
   #mini .mini-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
   #mini .mini-head a { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #mini .mini-open { flex: none; width: 24px; height: 22px; padding: 0; border: 0; background: none; color: var(--muted); font: 15px/1 var(--head); cursor: pointer; }
@@ -1483,9 +1488,9 @@
   /* a reply, under the note it answers */
   .note.samePassage { border-top: 0; padding-top: 2px; }   /* one more note on the highlight above: same level, under its words */
   .note.replyNote { margin-left: 22px; padding-left: 10px; border-top: 0; border-left: 2px solid var(--rule); }
-  /* The words a note is on stand out to the left, a touch larger, and what is written goes in under them (the replies,
-     above, further in again). A note on nothing in particular stays at the left. */
-  .note.onWords > :not(.quote):not(.at) { margin-left: 22px; }
+  /* One left edge (REVIEW.md 130): a highlight's words, what is written and the line under it all start where the words
+     do, 11px in (the colour bar's 3px and its 8px), the bar alone standing out to the left; a note on nothing starts there too. */
+  .note:not(.replyNote) > :not(.quote):not(.at) { margin-left: 11px; }
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
   .note .quote { font-family: var(--body); font-size: 16px; font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; }
   .note .at { display: block; border: 0; border-left: 3px solid var(--mark); padding: 0 0 0 8px; margin-bottom: 6px; color: var(--accent); font-variant-numeric: tabular-nums; }   /* the moment of a sound or video file it is on */
@@ -1531,8 +1536,17 @@
   #notes .copyAs + .exportNotes { margin-left: 12px; width: 6em; }   /* as wide as "export…", not as its longest choice: the two fit beside the × on a narrow panel */
   .note .meta button.copyNote.bad { color: var(--danger, #b3261e); }
   #notes .exportNotes { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
-  .note .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
-  .note .meta button { border: 0; padding: 0; margin-left: 8px; color: var(--accent); font-size: 12px; }
+  .note .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .note .meta .when { flex: 1 1 auto; min-width: 0; }
+  .note .meta :is(.acts, .more) { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 10px; margin-left: auto; }
+  .note .meta .more { flex-basis: 100%; }
+  .note .meta .more[hidden] { display: none; }
+  /* Quiet until wanted: the notes are what the panel is for, so its buttons are the muted grey of the date, the accent on
+     hover, focus and while open; delete alone in the colour of what is not undone. */
+  .note .meta button { border: 0; padding: 0; margin: 0; background: none; color: var(--muted); font-size: 12px; }
+  .note .meta button:is(:hover, :focus-visible, [aria-expanded="true"], .linkHere), .note .meta .when a { color: var(--accent); }
+  .note .meta button.moreBtn { min-width: 24px; min-height: 24px; font-weight: 700; letter-spacing: 1px; }   /* 24 px to press, as every control (REVIEW.md 70) */
+  .note .meta button.del, .note .meta button.del:hover { color: var(--bad); }
   #sheetGrip { display: none; }   /* the notes' handle, a sheet on a phone held upright only */
 
   /* composer: along the bottom, like talking to the open document */
@@ -1908,7 +1922,7 @@
     #sideTools .setGroup { gap: 6px; }
     /* The settings on a phone (REVIEW.md 70): every control 44 px tall. The panes mode is offered here too since
        14 November 2026: the file list and the notes are drawers at the left and the right, so "sides and middle" means
-       on a phone what it means on a computer (REVIEW.md 128). */
+       on a phone what it means on a computer (REVIEW.md 130). */
     #sideTools .setGroup > :is(button, select), #sideTools .setSize button { min-height: 44px; font-size: 14px; }
     #sideTools .setSize span { font-size: 14px; }
     #net, #privacy, #hubsBox, #net button, #privacy button, #hubsBox button, #netBrief { font-size: 13.5px; }
@@ -1998,7 +2012,9 @@
     #right { flex-direction: column; }
     #right #rightClose { position: absolute; top: 0; left: 6px; z-index: 5; margin: 0; }   /* on the handle's line, not a line of its own */
     #sheetGrip { height: 38px; padding-top: 16px; }
-    .note .meta button { min-height: 36px; padding: 0 6px; margin-left: 4px; font-size: 14px; }
+    .note .meta button { min-height: 36px; padding: 0 6px; margin: 0; font-size: 14px; }
+    .note .meta .when { align-self: center; }
+    .note .meta button.moreBtn { min-width: 40px; }
   }
 
   /* ---- Soft edges (settings: "soft edges"). The same colours, in any theme, with rounded corners and controls that

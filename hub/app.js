@@ -14957,21 +14957,25 @@ function renderNotes(rehighlight = true) {
       const fromMark = carriedMark(n);
       if (fromMark) div.append(fromMark);
 
-      const meta = el('div', 'meta');
+      // The line under a note (REVIEW.md 130): when and what it is at the start, what can be done with it at the end, and
+      // the two acts seldom wanted or not undone (link, delete) behind "more", so the line does not wrap and delete does
+      // not look like copy. Every button is still inside .meta.
+      const meta = el('div', 'meta'), when = el('span', 'when'), acts = el('span', 'acts'), more = el('span', 'more');
+      const metaRow = meta;
       // On a passage with more than one note, each says its time as well as its day, so their order can be read.
-      meta.append(new Date(n.ts).toLocaleString(undefined, shared ? { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { day: 'numeric', month: 'short' }));
-      if (n.replyTo) meta.append(' · ', byId.has(n.replyTo) ? 'reply' : 'reply to a note that was removed');
-      if (n.type) meta.append(' · ', typeOf(n.type).name);
+      when.append(new Date(n.ts).toLocaleString(undefined, shared ? { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' } : { day: 'numeric', month: 'short' }));
+      if (n.replyTo) when.append(' · ', byId.has(n.replyTo) ? 'reply' : 'reply to a note that was removed');
+      if (n.type) when.append(' · ', typeOf(n.type).name);
       if (n.headingText && !timed(n)) {   // a moment's heading is its time, on the button above
         const where = el('a', '', n.headingText);
         where.href = '#' + n.heading;
         where.onclick = (e) => { e.preventDefault(); seekNote(n); };
-        meta.append(' · ', where);
+        when.append(' · ', where);
       }
       if (pendingQuote) {
         const attach = el('button', '', n.quote ? 'move to selection' : 'attach selection');
         attach.onclick = async () => { await noteOp({ kind: 'set', id: n.id, fields: { quote: pendingQuote, ...(await pendingPlace()) } }); pendingQuote = ''; dropPendingMg(); renderContext(); loadNotes(); };
-        meta.append(attach);
+        acts.append(attach);
       }
       const edit = el('button', '', 'edit');
       edit.title = n.quote ? 'Change what is written on this highlight' : 'Change this note';
@@ -14989,12 +14993,21 @@ function renderNotes(rehighlight = true) {
       const copy = el('button', 'copyNote', 'copy'), under = n === top ? (threads.get(top.id) || []).length : 0;   // a reply's own, counted when pressed
       copy.title = `Copy ${n.quote ? 'the highlight and ' : ''}this note${under ? ` with the ${under} ${under === 1 ? 'reply' : 'replies'} under it` : n === top ? '' : ' with any reply under it'}, as ${copyAs() === 'md' ? 'Markdown' : 'rich text'} (chosen at the top of the notes)`;
       copy.onclick = () => copyNote(n, mine, copy);
-      meta.append(edit, answer, link, copy, del);
+      del.className = 'del';
+      const moreBtn = el('button', 'moreBtn', '⋯');
+      moreBtn.title = 'More: link, delete';
+      moreBtn.setAttribute('aria-label', 'More: link, delete');
+      moreBtn.setAttribute('aria-expanded', 'false');
+      more.hidden = true;
+      moreBtn.onclick = () => { more.hidden = !more.hidden; moreBtn.setAttribute('aria-expanded', String(!more.hidden)); if (more.hidden) del.textContent = 'delete'; };
+      acts.append(answer, edit, copy, moreBtn);
+      more.append(link, del);
+      metaRow.append(when, acts, more);
       if (looking) {   // a link is being picked for a note written elsewhere: this one can be it
         const here = el('button', 'linkHere', 'link here');
         here.title = 'Put a link to this in the note you were writing';
         here.onclick = () => endLooking(n.id);
-        meta.append(here);
+        acts.prepend(here);
       }
       div.append(meta);
       const back = backLine(n);
