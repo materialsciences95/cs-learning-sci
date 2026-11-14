@@ -1,5 +1,22 @@
 # Hub — to do
 
+## Gestalt review of the whole reader (14 November 2026; `REVIEW.md` 131)
+
+Asked: "Evaluate how gestalt principles can be used in the ui app wide, desktop and phone", against eight (proximity, similarity, closure, continuity, symmetry, figure/ground, common fate, visual hierarchy). The review was done on a scratch copy at 1440 px and at a phone's size in Chromium (not the iPhone; not dark mode, the other themes, PDF or book pages, focus mode, or the scan dialog, which its own thread is reworking). Then asked: "Yes lets go" to the first fixes. Its findings, in the order to do them:
+
+- [x] Settings drawn under their own cut: open, they have the sidebar to themselves (`REVIEW.md` 131).
+- [x] The note card: when, then reply, edit, copy, "⋯"; link and delete behind "⋯"; buttons quiet until wanted (`REVIEW.md` 131). The step in under a highlight's words stays: one left edge was tried and taken back, asked.
+- [x] The switches of each settings group together in one shaded box with no border (`.setSwitches`), asked after seeing the first fixes.
+- [x] The side player's time past the sidebar's edge: its row wraps.
+- [x] "The note box hides the end of a page": not so, room is kept (`--note-room`). Nothing to do.
+- [ ] One button system and one meaning for red. At least eight looks for a button now (the player's squares, the sheet's pill switch, outlined rectangles, red text, a red pill, a dashed pill, a red box, the browser's own menus); red is a link, an act, the current file and a warning ("not found in this document as it is now"). Three kinds (primary filled, secondary outlined with `--r-ctl`, quiet text); menus in place of the browser's (`export…`, `copy as…`); warnings a look of their own; what is not undone (`remove folder…`) apart from the rest.
+- [ ] One scale under it: `index.html` has 44 spacing values, 32 text sizes and a dozen corner radii, the `--r-*` tokens used in under a third of places. A spacing scale (4, 8, 12, 16, 24, 32), about six text sizes, the tokens everywhere.
+- [ ] The sidebar: its head in two clusters (the name and its dot; the view's buttons, a gap, ×) so the name is not cut to "Lear…"; the "+" on the workspace's line; "Tags (2)" written as the other sections are ("TAGS · 2"); the list in labelled parts with rules between (Inbox, Collections, Tags, Sheets; the files; Code, Audio); "Show 9 more" on the indent of what it shows.
+- [ ] The home page: its title first (it is halfway down, under the cards, the dashed "+ pictures" above everything); a card that is cut short fades and says how many more (on a phone "Recent annotations" cuts a quote mid-line).
+- [ ] The player: the transport centred on a larger play (previous, −10, play, +10, next), shuffle, repeat and download apart.
+- [ ] A phone's top bar: find into "⋯" (it is there already), so the title has the room.
+- [ ] Smaller: a folder's acts beside its title, not at the page's foot; a folder card's label under its picture, not over it; a darker veil behind a dialog; one content column for the home page and the reader; a sheet's group heading above its notes in weight; in a folder's own page the list's "sources" line wrapped onto three (to be looked at: perhaps a fault, not a style).
+- [ ] Motion (common fate), last: a note and its highlight pulsing together; a sheet's items moving to their new groups; honour `prefers-reduced-motion`.
 ## Scanning: as photographed by default, and page after page (14 November 2026; `REVIEW.md` 130)
 
 Asked: "For the scan flow, default value should be as photographed- also larger thing, if its possible id like there to be a multi photo scan flow, like scan next after confirming a photo, until you press finish doc or whatever". The dialog could already hold many pages ("Take another photo" in its list); what was missing was a way through it one page at a time, with the next step under the thumb.

@@ -688,6 +688,28 @@ const checks = [
       return { quote: q && getComputedStyle(q).fontSize, italic: q && getComputedStyle(q).fontStyle, text: tx && getComputedStyle(tx).fontSize, under: tx && q && tx.getBoundingClientRect().left - q.getBoundingClientRect().left };
     });
     check(t, look.quote === '16px' && look.italic === 'italic' && look.text === '15px' && look.under >= 20, `in the notes, the words a touch larger and italic at the left, what is written in under them (${JSON.stringify(look)})`);
+    // The line under a note (REVIEW.md 131): when at its start; reply, edit, copy and "more" at its end, together on a line
+    // (under the when where that is long);
+    // link and delete behind "more", delete in the colour of what is not undone.
+    const line = await p.evaluate(() => {
+      const n = [...document.querySelectorAll('#notes .note.onWords')].find((x) => x.querySelector('.notePic')), m = n.querySelector(':scope > .meta'), shown = (e) => !!e.getClientRects().length;
+      const acts = [...m.querySelectorAll('.acts button')], more = m.querySelector('.more'), del = more.querySelector('.del'), before = { more: shown(more), del: shown(del) };
+      const ys = acts.map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+      m.querySelector('.moreBtn').click();
+      const out = { names: acts.map((x) => x.textContent).join(' '), oneLine: Math.max(...ys) - Math.min(...ys) < 6, ys, before, after: { more: shown(more), del: shown(del), names: [...more.querySelectorAll('button')].map((x) => x.textContent).join(' ') }, left: Math.round(m.querySelector('.when').getBoundingClientRect().left - n.querySelector('.text').getBoundingClientRect().left),
+        quiet: getComputedStyle(acts[0]).color === getComputedStyle(m).color, danger: getComputedStyle(del).color !== getComputedStyle(acts[0]).color, open: m.querySelector('.moreBtn').getAttribute('aria-expanded') };
+      m.querySelector('.moreBtn').click();
+      return { ...out, shut: !shown(more) };
+    });
+    check(t, line.names === 'reply edit copy ⋯' && line.oneLine && !line.before.more && !line.before.del && line.after.more && line.after.del && line.after.names === 'link delete' && line.left === 0 && line.quiet && line.danger && line.open === 'true' && line.shut,
+      `under a note: when and where, then reply, edit, copy and more together on one line, quiet; link and delete only behind "more", delete in its own colour (${JSON.stringify(line)})`);
+    // Open, the settings have the sidebar to themselves; shut, the search, the list and the outline are back.
+    const side = async () => p.evaluate(() => Object.fromEntries(['settings', 'findWrap', 'tree', 'toc'].map((id) => [id, !!document.getElementById(id).getClientRects().length])));
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    const sOpen = await side(), fits = await p.evaluate(() => { const s = document.getElementById('settings').getBoundingClientRect(), n = document.getElementById('side').getBoundingClientRect(); return s.bottom <= n.bottom + 1 && s.height > n.height * 0.6; });
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    const sShut = await side();
+    check(t, sOpen.settings && !sOpen.findWrap && !sOpen.tree && !sOpen.toc && fits && !sShut.settings && sShut.findWrap && sShut.tree, `open, the settings have the sidebar to themselves, nothing drawn under their cut; shut, the search and the list are back (${JSON.stringify(sOpen)}, ${JSON.stringify(sShut)}, ${fits})`);
   }],
 
   // What is written in the note box is not thrown away without asking (Escape, ×, editing another note), and only when

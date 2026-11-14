@@ -359,13 +359,16 @@
   #sideTools { margin: 0 10px 4px 0; }
   #sideTools > .label:first-child { border-top: 0; padding-top: 0; }
   #sideTools .setGroup { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 8px; padding-bottom: 10px; }
-  #sideTools .setGroup > :is(button, select) { margin: 0 !important; min-width: 0; font-size: 13px; }
+  #sideTools .setGroup :is(.setSwitches > button, select) { margin: 0 !important; min-width: 0; font-size: 13px; }
   #sideTools .setGroup > select { grid-column: 1 / -1; width: 100%; min-height: 28px; padding: 3px 6px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); }
   #sideTools .setGroup > select[hidden] { display: none; }
-  #sideTools .setGroup > button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 4px 2px 2px; border-color: transparent; background: none; color: inherit; text-align: left; line-height: 1.2; }
-  #sideTools .setGroup > button:hover { color: var(--accent); }
-  #sideTools .setGroup > button[aria-pressed]::before { content: ''; flex: none; display: grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 3px; box-sizing: border-box; font: 700 11px/1 system-ui, sans-serif; }
-  #sideTools .setGroup > button[aria-pressed="true"]::before { content: '✓'; border-color: var(--ink); background: var(--ink); color: var(--paper); }
+  /* The switches of a group stand together (asked 14 November 2026: "closer together... in a container borderless together"):
+     one shaded box with no border, each switch as wide as its words, side by side where they fit, no gap between their lines. */
+  #sideTools .setSwitches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; padding: 4px 8px; border-radius: var(--r-ctl, 0); background: var(--shade); }
+  #sideTools .setSwitches > button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 4px 2px 2px; border-color: transparent; background: none; color: inherit; text-align: left; line-height: 1.2; }
+  #sideTools .setSwitches > button:hover { color: var(--accent); }
+  #sideTools .setSwitches > button[aria-pressed]::before { content: ''; flex: none; display: grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 3px; box-sizing: border-box; font: 700 11px/1 system-ui, sans-serif; }
+  #sideTools .setSwitches > button[aria-pressed="true"]::before { content: '✓'; border-color: var(--ink); background: var(--ink); color: var(--paper); }
   /* the text size: A−, the size now, A+, as one control on a line of its own */
   #sideTools .setSize { grid-column: 1 / -1; display: flex; align-items: stretch; }
   #sideTools .setSize button { flex: none; min-width: 44px; min-height: 28px; margin: 0 !important; font-size: 13px; }
@@ -401,6 +404,11 @@
   /* settings: text, connection and this device, shown by the gear */
   #settings { flex: none; max-height: 60%; overflow-y: auto; margin-bottom: 8px; }
   #settings[hidden] { display: none; }
+  /* Open, the settings have the sidebar to themselves: the search, the file list and the outline step aside until the gear
+     is pressed again. They used to share it, the settings cut off at 60% with the search drawn straight under the cut, which
+     read as one thing lying over another (REVIEW.md 131). The player's line (#mini) and the notices stay. */
+  #side > #settings:not([hidden]) { flex: 1 1 auto; min-height: 0; max-height: none; margin-bottom: 0; }
+  #side:has(> #settings:not([hidden])) > :is(#findWrap, #found, #pickBar, #tree, #tocLabel, #toc) { display: none; }
   #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: var(--bad); font-size: 12.5px; }
   #netBrief[hidden], #settings:not([hidden]) ~ #netBrief { display: none; }
   /* Make a tag, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
@@ -748,7 +756,7 @@
   .pl-row .ic { width: 34px; height: 34px; padding: 7px; border: 1px solid var(--rule); color: inherit; }
   /* the sidebar's footer, below the outline and outside its scrolling: the name, then one line of icons with the time at its end */
   #mini { flex: none; margin-left: -14px; padding: 6px 10px 6px 14px; border-top: 1px solid var(--rule); background: var(--shade); font-size: 12px; }
-  #mini .pl-row { flex-wrap: nowrap; gap: 1px; margin: 0; }
+  #mini .pl-row { flex-wrap: wrap; gap: 1px; margin: 0; }   /* the time goes to a line of its own when the buttons fill the width, not past the edge (REVIEW.md 131) */
   #mini .mini-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
   #mini .mini-head a { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #mini .mini-open { flex: none; width: 24px; height: 22px; padding: 0; border: 0; background: none; color: var(--muted); font: 15px/1 var(--head); cursor: pointer; }
@@ -1510,7 +1518,8 @@
   .note.samePassage { border-top: 0; padding-top: 2px; }   /* one more note on the highlight above: same level, under its words */
   .note.replyNote { margin-left: 22px; padding-left: 10px; border-top: 0; border-left: 2px solid var(--rule); }
   /* The words a note is on stand out to the left, a touch larger, and what is written goes in under them (the replies,
-     above, further in again). A note on nothing in particular stays at the left. */
+     above, further in again). A note on nothing in particular stays at the left. (One edge for all three was tried on
+     14 November 2026 and taken back the same day, asked: the step in is what tells the words from the note.) */
   .note.onWords > :not(.quote):not(.at) { margin-left: 22px; }
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
   .note .quote { font-family: var(--body); font-size: 16px; font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; }
@@ -1557,8 +1566,17 @@
   #notes .copyAs + .exportNotes { margin-left: 12px; width: 6em; }   /* as wide as "export…", not as its longest choice: the two fit beside the × on a narrow panel */
   .note .meta button.copyNote.bad { color: var(--danger, #b3261e); }
   #notes .exportNotes { flex: none; margin-left: auto; border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; font-family: inherit; letter-spacing: 0; text-transform: none; cursor: pointer; }
-  .note .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
-  .note .meta button { border: 0; padding: 0; margin-left: 8px; color: var(--accent); font-size: 12px; }
+  .note .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .note .meta .when { flex: 1 1 auto; min-width: 0; }
+  .note .meta :is(.acts, .more) { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 10px; margin-left: auto; }
+  .note .meta .more { flex-basis: 100%; }
+  .note .meta .more[hidden] { display: none; }
+  /* Quiet until wanted: the notes are what the panel is for, so its buttons are the muted grey of the date, the accent on
+     hover, focus and while open; delete alone in the colour of what is not undone. */
+  .note .meta button { border: 0; padding: 0; margin: 0; background: none; color: var(--muted); font-size: 12px; }
+  .note .meta button:is(:hover, :focus-visible, [aria-expanded="true"], .linkHere), .note .meta .when a { color: var(--accent); }
+  .note .meta button.moreBtn { min-width: 24px; min-height: 24px; font-weight: 700; letter-spacing: 1px; }   /* 24 px to press, as every control (REVIEW.md 70) */
+  .note .meta button.del, .note .meta button.del:hover { color: var(--bad); }
   #sheetGrip { display: none; }   /* the notes' handle, a sheet on a phone held upright only */
 
   /* composer: along the bottom, like talking to the open document */
@@ -1934,8 +1952,9 @@
     #sideTools .setGroup { gap: 6px; }
     /* The settings on a phone (REVIEW.md 70): every control 44 px tall. The panes mode is offered here too since
        14 November 2026: the file list and the notes are drawers at the left and the right, so "sides and middle" means
-       on a phone what it means on a computer (REVIEW.md 128). */
-    #sideTools .setGroup > :is(button, select), #sideTools .setSize button { min-height: 44px; font-size: 14px; }
+       on a phone what it means on a computer (REVIEW.md 130). */
+    #sideTools .setGroup :is(.setSwitches > button, select), #sideTools .setSize button { min-height: 44px; font-size: 14px; }
+    #sideTools .setSwitches { padding: 0 8px; }   /* the lines are 44 px to press already: no more room round them */
     #sideTools .setSize span { font-size: 14px; }
     #net, #privacy, #hubsBox, #net button, #privacy button, #hubsBox button, #netBrief { font-size: 13.5px; }
     #gate { padding: 5vh 12px; }
@@ -2024,7 +2043,9 @@
     #right { flex-direction: column; }
     #right #rightClose { position: absolute; top: 0; left: 6px; z-index: 5; margin: 0; }   /* on the handle's line, not a line of its own */
     #sheetGrip { height: 38px; padding-top: 16px; }
-    .note .meta button { min-height: 36px; padding: 0 6px; margin-left: 4px; font-size: 14px; }
+    .note .meta button { min-height: 36px; padding: 0 6px; margin: 0; font-size: 14px; }
+    .note .meta .when { align-self: center; }
+    .note .meta button.moreBtn { min-width: 40px; }
   }
 
   /* ---- Soft edges (settings: "soft edges"). The same colours, in any theme, with rounded corners and controls that
@@ -2224,11 +2245,11 @@
     <div id="settings" hidden>
       <div id="sideTools">
         <div class="label">Look</div>
-        <div class="setGroup"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option></optgroup></select><select id="themeMode" title="Whether the panes share the reader's theme. Sides and middle: the left and right panes take one theme, the middle (the document being read) the one above. Each its own: the left, the middle and the right a theme each"><option value="one">Panes: one theme</option><option value="sides">Panes: sides and middle</option><option value="each">Panes: each its own</option></select><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button></div>
+        <div class="setGroup"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option></optgroup></select><select id="themeMode" title="Whether the panes share the reader's theme. Sides and middle: the left and right panes take one theme, the middle (the document being read) the one above. Each its own: the left, the middle and the right a theme each"><option value="one">Panes: one theme</option><option value="sides">Panes: sides and middle</option><option value="each">Panes: each its own</option></select><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><div class="setSwitches" role="group"><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button></div></div>
         <div class="label">Text</div>
-        <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div>
+        <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
         <div class="label">Getting around</div>
-        <div class="setGroup"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button></div>
+        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button></div></div>
       </div>
       <div class="label">Connection</div>
       <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>
