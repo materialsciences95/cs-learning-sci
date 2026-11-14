@@ -1060,8 +1060,20 @@ const checks = [
     // The settings.
     await m.click('#mFiles');
     await m.click('#settingsBtn');
-    const settings = await m.evaluate(() => ({ panes: ['themeOne', 'themeSide', 'themeMiddle', 'themeRight'].map((id) => getComputedStyle(document.getElementById(id)).display), small: [...document.querySelectorAll('#sideTools :is(button, select)')].filter((b) => b.offsetWidth && b.getBoundingClientRect().height < 43).length }));
-    check(t, settings.panes.every((d) => d === 'none') && settings.small === 0, `the settings: no pane themes, every control 44 px (${JSON.stringify(settings)})`);
+    const settings = await m.evaluate(() => ({ mode: getComputedStyle(document.getElementById('themeMode')).display, panes: ['themeSide', 'themeMiddle', 'themeRight'].map((id) => getComputedStyle(document.getElementById(id)).display), small: [...document.querySelectorAll('#sideTools :is(button, select)')].filter((b) => b.offsetWidth && b.getBoundingClientRect().height < 43).length }));
+    check(t, settings.mode !== 'none' && settings.panes.every((d) => d === 'none') && settings.small === 0, `the settings: the panes menu, no pane menus while there is one theme, every control 44 px (${JSON.stringify(settings)})`);
+    // Sides and middle (14 November 2026): the drawers at the left and the right one theme, the page another.
+    const sides = await m.evaluate(() => {
+      const mode = document.getElementById('themeMode'), side = document.getElementById('themeSide');
+      mode.value = 'sides'; mode.dispatchEvent(new Event('change'));
+      side.value = 'panel-midnight'; side.dispatchEvent(new Event('change'));
+      const shown = ['themeSide', 'themeMiddle', 'themeRight'].map((id) => !document.getElementById(id).hidden), label = side.options[side.selectedIndex].text;
+      const themes = ['side', 'work', 'right'].map((id) => document.getElementById(id).dataset.theme || '');
+      mode.value = 'one'; mode.dispatchEvent(new Event('change'));
+      return { shown, label, themes, after: ['side', 'work', 'right'].map((id) => document.getElementById(id).dataset.theme || '') };
+    });
+    check(t, sides.shown.join() === 'true,false,false' && sides.label === 'Sides: Midnight' && sides.themes.join() === 'panel-midnight,,panel-midnight' && sides.after.join() === ',,',
+      `sides and middle: one menu, "Sides: …", the file list and the notes take it and the page does not; one theme again puts it back (${JSON.stringify(sides)})`);
     await m.evaluate(() => document.getElementById('backdrop').click());
     // The notes, a sheet.
     await m.click('#mNotes');
@@ -2076,10 +2088,10 @@ const checks = [
     const aids = await p.evaluate(() => { const a = document.querySelector('.pane .md a'); return { on: document.documentElement.dataset.contrast, link: a ? getComputedStyle(a).textDecorationLine : 'underline' }; });
     check(t, aids.on === 'high' && aids.link === 'underline', `and links are underlined (${JSON.stringify(aids)})`);
     // A pane with a theme of its own: its colours are pushed apart too.
-    await p.evaluate(() => { document.getElementById('themeOne').click(); const s = document.getElementById('themeRight'); s.value = 'dim'; s.dispatchEvent(new Event('change')); });
+    await p.evaluate(() => { const mode = document.getElementById('themeMode'); mode.value = 'each'; mode.dispatchEvent(new Event('change')); const s = document.getElementById('themeRight'); s.value = 'dim'; s.dispatchEvent(new Event('change')); });
     const right = await measure('right');
     check(t, !bars('dim (right pane)', right).length, `a pane with a theme of its own (Dim on the right) meets them too (ink ${right.ink.toFixed(1)}, muted ${right.muted.toFixed(1)})`);
-    await p.evaluate(() => { const s = document.getElementById('themeRight'); s.value = ''; s.dispatchEvent(new Event('change')); document.getElementById('themeOne').click(); });
+    await p.evaluate(() => { const s = document.getElementById('themeRight'); s.value = ''; s.dispatchEvent(new Event('change')); const mode = document.getElementById('themeMode'); mode.value = 'one'; mode.dispatchEvent(new Event('change')); });
     await p.reload();
     await until(p, () => document.querySelector('.pane .md h1'));
     const kept = await p.evaluate(() => ({ on: document.documentElement.dataset.contrast, pressed: document.getElementById('contrastToggle').getAttribute('aria-pressed'), theme: document.documentElement.dataset.theme }));
@@ -2098,6 +2110,32 @@ const checks = [
     await o.waitForTimeout(1600);
     const look = (await api('/api/config')).look || {};
     if (look.contrast) await api('/api/config', 'PUT', { look: { ...look, contrast: false } });
+  }],
+  ['soft edges', async (t) => {
+    // "soft edges" in the settings (9 October 2026; gone over on 14 November 2026 for what had been added since): a
+    // thing that floats has the round edge and no shadow, an icon button's pressed block is round, and on a phone a
+    // sheet from the foot is round at the top only, with no outline of stitches around it.
+    const look = (p, sel) => p.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return null; const c = getComputedStyle(e); return { tl: c.borderTopLeftRadius, bl: c.borderBottomLeftRadius, shadow: c.boxShadow, outline: c.outlineStyle }; }, sel);
+    const soft = async (p) => { await p.goto(base + '/'); await until(p, () => document.querySelector('#tree .file, #tree summary')); await p.evaluate(() => document.getElementById('softToggle').click()); };
+    const p = await page(t);
+    await soft(p);
+    check(t, await p.evaluate(() => document.documentElement.dataset.edges === 'soft' && document.getElementById('softToggle').getAttribute('aria-pressed') === 'true'), '"soft edges" in the settings turns it on');
+    await p.click('#newBtn');
+    await until(p, () => document.getElementById('itemMenu'));
+    const menu = await look(p, '#itemMenu'), plus = await look(p, '#newBtn');
+    check(t, menu.tl === '14px' && menu.shadow === 'none' && plus.tl === '10px', `the "+" menu has the round edge and no shadow, and the "+" itself a round corner (${JSON.stringify({ menu, plus })})`);
+    await p.keyboard.press('Escape');
+    await p.reload(); await until(p, () => document.querySelector('#tree .file, #tree summary'));
+    check(t, await p.evaluate(() => document.documentElement.dataset.edges === 'soft'), 'it is kept over a reload');
+    const ph = await page(t, PHONE);
+    await soft(ph);
+    await ph.click('#mFiles'); await ph.click('#newBtn');
+    await ph.locator('#itemMenu button', { hasText: 'Scan' }).click();
+    await until(ph, () => document.querySelector('#gate .card'));
+    const sheet = await look(ph, '#gate .card');
+    check(t, sheet.tl === '18px' && sheet.bl === '0px' && sheet.shadow === 'none' && sheet.outline === 'none', `on a phone a dialog is a sheet round at the top only, with no shadow and no outline (${JSON.stringify(sheet)})`);
+    const notes = await look(ph, '#right');
+    check(t, notes.tl === '18px' && notes.bl === '0px' && notes.shadow === 'none', `and the notes' sheet the same (${JSON.stringify(notes)})`);
   }],
 
   ['redraws', async (t) => {
@@ -3239,6 +3277,19 @@ const checks = [
     await m.click('.pane.active summary[data-folder="trips"] .fwords');
     await until(m, () => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelector('.thumb[data-path="trips/notes.md"]'));
     check(t, await m.evaluate((n) => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelectorAll('.thumb').length === n, n), 'opened, its files are cards under it, as many as its line says');
+    // Its cards are smaller than the page's own would be in the same width, and by more when the slider is moved down (14 November 2026).
+    const sizes = (v) => m.evaluate((v) => {
+      const s = document.querySelector('.pane.active .listBar .cardSize input');
+      s.value = v; s.dispatchEvent(new Event('input'));
+      return new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const g = document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelector('.thumbs.inner'), w = g.clientWidth - 16;
+        const cols = Math.max(1, Math.floor((w + 8) / (v + 8))), theirs = (w - 8 * (cols - 1)) / cols, mine = g.querySelector('.thumb').getBoundingClientRect().width;
+        ok({ v, theirs: Math.round(theirs), mine: Math.round(mine), ratio: mine / theirs });
+      })));
+    }, v);
+    const big = await sizes(150), small = await sizes(70);
+    await sizes(150);   // as it was, for what follows
+    check(t, big.mine < big.theirs && small.mine < small.theirs && small.ratio < big.ratio, `an opened folder's cards are smaller than the page's own, more so with the slider down (${JSON.stringify([big, small])})`);
     await m.click('.pane.active summary[data-folder="trips"] .fopen');
     await until(m, () => document.querySelector('.pane.active h1')?.textContent && !/^Inbox$/.test(document.querySelector('.pane.active h1').textContent));
     check(t, true, '“open” goes to the folder’s own page');

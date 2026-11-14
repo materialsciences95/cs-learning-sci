@@ -230,14 +230,14 @@ const resolve = (base, rel) => decodeURIComponent(new URL(rel, 'http://x/' + bas
 // the server has. So the look outlasts a browser that forgets it. `fresh` notes, before anything is written,
 // which of them this device has not chosen; what it has chosen is never overruled by the server.
 const fresh = { theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null, contrast: store.get('contrast') == null,
-  panes: store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null };
+  panes: store.get('themeMode') == null && store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null };
 let lookReady = false, lookTimer = 0;   // nothing is sent while the reader is starting: nothing has been chosen yet
 function pushLook() {
   if (!lookReady) return;
   clearTimeout(lookTimer);
   lookTimer = setTimeout(() => {
     if (!net.online || hub.url) return;
-    const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeOne: oneTheme,
+    const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeMode,
       themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast };
     api('/api/config', 'PUT', { look }).catch(() => {});
   }, 1200);
@@ -251,7 +251,8 @@ function adoptLook() {
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
     if (fresh.panes) {
       for (const [id] of paneThemes) if (look[id] === HC_FROM) { $(id).value = 'plain'; store.set(id, 'plain'); setContrast(true); } else if (typeof look[id] === 'string' && [...$(id).options].some((o) => o.value === look[id])) { $(id).value = look[id]; store.set(id, look[id]); }
-      if (typeof look.themeOne === 'boolean') { oneTheme = look.themeOne; store.set('themeOne', oneTheme); }
+      const m = PANE_MODES.includes(look.themeMode) ? look.themeMode : typeof look.themeOne === 'boolean' ? (look.themeOne ? 'one' : 'each') : null;   // themeOne: as sent before 14 November 2026
+      if (m) { themeMode = m; store.set('themeMode', m); }
       applyPaneThemes();
     }
     if (fresh.view) {
@@ -551,30 +552,44 @@ function setTheme(t, keep = true) {
 $('theme').onchange = () => setTheme($('theme').value);
 setTheme({ focus: 'sun-sound' }[store.get('theme')] || store.get('theme') || 'plain', !fresh.theme);   // "Focus Aid" was renamed
 // The left pane (files and outline), the middle (the document being read, its tabs, the note box and the search)
-// and the right pane (the side document and notes) can each have a theme of their own; '' means the same as the
-// reader. "one theme" switches that off: while it is pressed the whole reader has the one theme and the three pane
-// menus are out of use. What they were set to is kept, and comes back when it is released.
+// and the right pane (the side document and notes) can have themes of their own; '' means the same as the reader.
+// The panes menu (#themeMode) says how:
+//   one    the whole reader has the one theme (the menu above it); the pane menus are hidden.
+//   sides  the left and right panes take one theme (#themeSide, "Sides: …"), the middle the reader's: the drawers of a
+//          phone one way, what is being read another (asked 14 November 2026).
+//   each   the left, the middle and the right a theme each (the three menus).
+// What each menu was set to is kept while it is hidden, and comes back with its mode. Until 14 November 2026 this was
+// a button, "one theme", kept as 'themeOne' (true: one; false: each); that is read once and replaced.
+const PANE_MODES = ['one', 'sides', 'each'];
 const paneThemes = [['themeSide', 'side', 'Left'], ['themeMiddle', 'work', 'Middle'], ['themeRight', 'right', 'Right']];
-let oneTheme = store.get('themeOne') ?? !paneThemes.some(([id]) => store.get(id));   // on, unless a pane already had a theme of its own
+let themeMode = PANE_MODES.includes(store.get('themeMode')) ? store.get('themeMode')
+  : (store.get('themeOne') ?? !paneThemes.some(([id]) => store.get(id))) ? 'one' : 'each';   // one, unless a pane already had a theme of its own
+// The menu's first word: what it colours in the mode in use.
+const paneLabel = (id) => id === 'themeSide' && themeMode === 'sides' ? 'Sides' : paneThemes.find(([i]) => i === id)[2];
 function applyPaneThemes() {
-  $('themeOne').setAttribute('aria-pressed', oneTheme);
+  $('themeMode').value = themeMode;
   for (const [id, target] of paneThemes) {
-    const sel = $(id), t = oneTheme ? '' : sel.value;
-    sel.disabled = oneTheme;
+    const sel = $(id), used = themeMode === 'each' || (themeMode === 'sides' && id === 'themeSide');
+    const from = themeMode === 'sides' && id === 'themeRight' ? $('themeSide') : sel;   // the right pane follows the left
+    const t = themeMode === 'one' || (themeMode === 'sides' && id === 'themeMiddle') ? '' : from.value;
+    sel.hidden = !used;
+    if (id === 'themeSide') sel.title = themeMode === 'sides' ? 'Theme of the left and right panes (files and outline; the side document and notes). The middle has the one above' : 'Theme of the left pane (files and outline)';
+    const name = paneLabel(id);
+    for (const o of sel.options) o.text = name + ': ' + (o.value ? $('theme').querySelector(`option[value="${o.value}"]`).text : 'same');
     if (t) $(target).dataset.theme = t; else delete $(target).dataset.theme;
   }
   applyContrast();
   dressBooks();
   pushLook();
 }
-for (const [id, , name] of paneThemes) {
+for (const [id] of paneThemes) {
   const sel = $(id);
-  sel.append(new Option(name + ': same', ''), ...[...$('theme').options].map((o) => new Option(name + ': ' + o.text, o.value)));
+  sel.append(new Option('', ''), ...[...$('theme').options].map((o) => new Option('', o.value)));
   sel.value = store.get(id) === HC_FROM ? (store.set(id, 'plain'), setContrast(true), 'plain') : store.get(id) || '';   // the old High contrast theme, as for the reader's
   if (sel.selectedIndex < 0) sel.value = '';
   sel.onchange = () => { store.set(id, sel.value); applyPaneThemes(); };
 }
-$('themeOne').onclick = () => { oneTheme = !oneTheme; store.set('themeOne', oneTheme); applyPaneThemes(); };
+$('themeMode').onchange = () => { themeMode = $('themeMode').value; store.set('themeMode', themeMode); store.set('themeOne', null); applyPaneThemes(); };
 applyPaneThemes();
 
 // Reading aids: text size, roomier spacing, and a focus mode that fades
@@ -583,6 +598,7 @@ applyPaneThemes();
 const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, ...(store.get('view') || {}) };
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
+  $('fsNow').textContent = view.fs + ' px';
   document.documentElement.dataset.edges = view.soft ? 'soft' : 'square';
   $('softToggle').setAttribute('aria-pressed', view.soft);
   document.body.classList.toggle('roomy', view.roomy);
@@ -8697,9 +8713,32 @@ function setCardSize(n) {
   if (!(n >= 70 && n <= 420)) return;
   state.cardSize = Math.round(n);
   for (const g of document.querySelectorAll('.thumbs')) g.style.setProperty('--card', state.cardSize + 'px');
+  for (const g of document.querySelectorAll('.thumbs.inner')) innerColumns(g);
   for (const s of document.querySelectorAll('.cardSize input')) if (s !== document.activeElement) s.value = state.cardSize;   // every slider says the one size
   clearTimeout(cardSaved);
   cardSaved = setTimeout(save, 400);
+}
+// Cards inside something opened out on a page (a folder's files on the inbox's page; a run of cards under its folder's
+// heading when a list is grouped by folder) are smaller than the page's own, and by more the smaller the slider sets
+// them (14 November 2026). Their width is aimed at .85 × size − 20px (about 56% of a card at the slider's least, 72% at
+// 150px, 80% at its most; never under 40px), and they always come in more columns than the page's own cards would in
+// the same width, so on a phone, where the page's cards stretch to fill one or two columns, these are still smaller.
+// Set from the grid's own width (one ResizeObserver for them all) and again when the slider moves. The style sheet's
+// `.thumbs.inner` is the same aim without the count, for the moment before this runs.
+const innerSeen = new ResizeObserver((all) => { for (const e of all) innerColumns(e.target); });
+function innerColumns(grid) {
+  const w = grid.clientWidth - (parseFloat(getComputedStyle(grid).paddingLeft) || 0) - (parseFloat(getComputedStyle(grid).paddingRight) || 0);
+  if (!(w > 0)) return;
+  const size = cardSize(), aim = Math.max(40, size * 0.85 - 20);
+  const theirs = Math.max(1, Math.floor((w + 8) / (size + 8)));   // how many columns the page's own cards take here (gap 8px)
+  const n = Math.max(theirs + 1, Math.floor((w + 6) / (aim + 6)));   // gap 6px inside
+  if (grid.style.columns !== `auto ${n}`) grid.style.columns = `auto ${n}`;
+}
+function innerGrid() {
+  const grid = el('div', 'thumbs inner');
+  grid.style.setProperty('--card', cardSize() + 'px');
+  innerSeen.observe(grid);
+  return grid;
 }
 // The slider that sets it. One size holds for every page of cards, and a page has one slider only: the one in the bar
 // over its list, beside the sort. A page with no such bar (the front page's folders alone, a folder's cards with nothing
@@ -9724,8 +9763,7 @@ function inboxGroup(folder, items, pane, when) {
   det.append(sum);
   const fill = () => {
     if (det.querySelector('.thumbs')) return;
-    const grid = el('div', 'thumbs');
-    grid.style.setProperty('--card', cardSize() + 'px');
+    const grid = innerGrid();   // inside the folder opened out: smaller than the page's own cards
     for (const d of items.slice(0, INBOX_MAX)) grid.append(inboxCard(d, pane, folder));
     det.append(grid);
     if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
@@ -10705,11 +10743,12 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
       if (grouped) {
         const by = new Map();
         for (const d of items) by.set(whereOf(d), [...(by.get(whereOf(d)) || []), d]);
-        for (const [where, group] of by) { listing.append(el('h5', '', where)); thumbGrid(group); }
+        for (const [where, group] of by) { listing.append(el('h5', '', where)); thumbGrid(group, true); }
       } else thumbGrid(items);
     };
-    const thumbGrid = (items) => {
-      const grid = el('div', 'thumbs');
+    // `inner`: a run of cards under its folder's heading (grouped by folder), smaller than the page's own (.thumbs.inner).
+    const thumbGrid = (items, inner = false) => {
+      const grid = inner ? innerGrid() : el('div', 'thumbs');
       grid.style.setProperty('--card', cardSize() + 'px');
       for (const d of items) {
         const t = el('div', 'thumb');
