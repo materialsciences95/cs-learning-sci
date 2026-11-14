@@ -332,6 +332,55 @@ async function run(name, userAgent, roomToo) {
     await p.evaluate(() => { document.getElementById('tocBtn').click(); document.getElementById('settingsBtn').click(); });
     await p.evaluate(() => document.body.classList.contains('m-side') && document.getElementById('mFiles').click());
   }
+  // Timestamps (hub/js/stamps.js; app.js, "timestamps"), with the server off: made where the track is playing, named,
+  // listed with one press to go to each, written out, put under a tag as an entry of its own, and still there after a
+  // reload. They wait on this device and reach the hub when it answers (checked below, once it is back).
+  {
+    const track = async () => { await p.goto(base + '/?doc=' + encodeURIComponent('kept/quiet.wav')); await until(() => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), null, 20000).catch(() => {}); };
+    const seek = (s) => p.evaluate((s) => { const k = document.querySelector('.player .pl-seek'); k.value = (s / 3) * 1000; k.dispatchEvent(new Event('input')); }, s);
+    const list = () => p.evaluate(() => ({ btn: document.querySelector('.stampsB')?.textContent, up: !document.getElementById('stampFly').hidden, lines: [...document.querySelectorAll('#stampFly .sline')].map((l) => l.innerText.replace(/\s+/g, ' ').trim()), time: document.querySelector('.player .pl-time')?.textContent }));
+    await track();
+    for (const [s, name] of [[0, 'Start'], [2, 'Near the end']]) {
+      await seek(s);
+      await p.locator('.stampRow .stampAdd').tap();
+      await until(() => document.activeElement?.matches('#stampFly .sName'), null, 5000).catch(() => {});
+      await p.keyboard.type(name);
+      await p.keyboard.press('Enter');
+    }
+    let l = await list();
+    check(l.up && l.btn === 'timestamps · 2' && l.lines.join('|') === '0:00 Start|0:02 Near the end', `timestamps made and named with the server off are listed in the order they come (${JSON.stringify(l)})`);
+    await p.locator('#stampFly .sline', { hasText: 'Start' }).tap();
+    await until(() => /^0:0[01] /.test(document.querySelector('.player .pl-time')?.textContent || ''), null, 5000).catch(() => {});
+    l = await list();
+    check(/^0:0[01] /.test(l.time) && l.up, `one press on a line goes to its moment, the list left up (${l.time})`);
+    await p.locator('#stampFly .sFoot button').tap();
+    await p.locator('#itemMenu button', { hasText: 'Copy as text' }).tap();
+    const text = await p.evaluate(() => navigator.clipboard.readText()).catch((e) => String(e));
+    check(text === '0:00 Start\n0:02 Near the end\n', `"Export…" copies them as lines of text (${JSON.stringify(text)})`);
+    await p.locator('#stampFly .sFoot button').tap();
+    const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 10000 }).catch(() => null), p.locator('#itemMenu button', { hasText: 'CSV' }).tap()]);
+    const csv = dl && readFileSync(await dl.path(), 'utf8');
+    check(!!dl && dl.suggestedFilename() === 'quiet timestamps.csv' && /^time,seconds,end_seconds,label,kind\r\n0:00,0,,Start,timestamp\r\n0:02,[\d.]+,,Near the end,timestamp\r\n$/.test(csv), `and saves them as a table, made on this device (${dl?.suggestedFilename()}: ${JSON.stringify(csv)})`);
+    // A line's menu (a long press on a phone): under a tag, as itself.
+    await p.locator('#stampFly .sline', { hasText: 'Near the end' }).dispatchEvent('contextmenu', { clientX: 100, clientY: 500, bubbles: true });
+    const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(['Rename…', 'Tag…', 'Add to a collection…', 'Delete timestamp'].every((x) => menu.includes(x)), `a line's menu names it, tags it, puts it in a collection and deletes it (${menu.join(', ')})`);
+    await p.locator('#itemMenu button', { hasText: 'Tag…' }).tap();
+    await until(() => !document.getElementById('tagAsk').hidden, null, 5000).catch(() => {});
+    await p.keyboard.type('moments');
+    await p.keyboard.press('Enter');
+    await until(() => /Put under #moments/.test(document.getElementById('tagAsk').innerText), null, 5000).catch(() => {});
+    await p.goto(base + '/?doc=' + encodeURIComponent('tag:moments/'));
+    await until(() => document.querySelector('.pane.active .tagList .item[data-target]'), null, 15000).catch(() => {});
+    const under = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item[data-target]')].map((x) => x.innerText.replace(/\s+/g, ' ').trim() + ' → ' + x.dataset.target));
+    check(under.length === 1 && /▶ 0:02 Near the end/.test(under[0]) && /^.*kept\/quiet\.wav#note:/.test(under[0]), `the timestamp is under the tag as an entry of its own, after a reload with the server off (${under.join(' | ')})`);
+    await track();
+    await p.locator('.stampRow .stampsB').tap();
+    l = await list();
+    check(l.btn === 'timestamps · 2' && l.lines.length === 2, `and both are still on the track after that reload (${JSON.stringify(l)})`);
+    const o = await p.evaluate(() => { document.getElementById('stampFly').querySelector('.x').click(); document.getElementById('tocBtn').click(); const r = [...document.querySelectorAll('#dial .d')].map((d) => d.firstChild.textContent); document.getElementById('tocBtn').click(); return r; });
+    check(o.includes('Timestamps and notes') && o.includes('Start') && o.includes('Near the end'), `the contents button lists the same moments (${o.slice(0, 5).join(', ')})`);
+  }
   // A file does not take its folder's picture (14 November 2026): `kept/` has one picture among other things, and from
   // the copies on this device its sound file, with no artwork of its own, keeps the sign of its kind; the folder's
   // line keeps the picture.
@@ -345,6 +394,15 @@ async function run(name, userAgent, roomToo) {
   await p.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
   const borrowed = await p.evaluate(() => { const c = document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]'); return { card: !!c, sign: !!c?.querySelector('svg'), img: !!c?.querySelector('img'), folder: document.querySelector('.pane.active summary[data-folder="kept"] .fpic img')?.naturalWidth > 0 }; });
   check(borrowed.card && borrowed.sign && !borrowed.img && borrowed.folder, `a sound file beside a picture keeps the sign of its kind, and the folder its picture (${JSON.stringify(borrowed)})`);
+  // The hub back: the timestamps made while it was off reach it, as timestamps.
+  await startHub();
+  await p.goto(base + '/?doc=' + encodeURIComponent('kept/quiet.wav'));
+  let sent = [];
+  for (let i = 0; i < 60 && sent.length < 2; i++) { await p.waitForTimeout(250); try { sent = JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8')).filter((n) => n.doc === 'kept/quiet.wav' && n.media?.stamp === true); } catch { /* being written */ } }
+  check(sent.length === 2 && sent.map((n) => n.text).sort().join('|') === 'Near the end|Start', `the timestamps made with the hub off are sent to it once it answers, as timestamps (${JSON.stringify(sent.map((n) => [n.text, n.media]))})`);
+  for (const n of sent) await fetch(base + '/api/notes/' + n.id, { method: 'DELETE' });   // the next run starts with none
+  await fetch(base + '/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: [{ tag: 'reading', ts: 1, items: [{ target: 'kept/paper.pdf' }] }] }) });
+  await stopHub();
   await ctx.close();
 }
 async function outOfRoom() {

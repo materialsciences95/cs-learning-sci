@@ -1770,6 +1770,41 @@
   .qclear { margin-left: auto; padding: 2px 8px; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: none; color: var(--accent); font: 12px var(--head); text-transform: none; letter-spacing: 0; }
   .qnone .qclear { margin-left: 0; }
   .mini-qh { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--muted); font: 12px var(--head); }
+  /* Timestamps (js/stamps.js; app.js, "timestamps"): the two buttons under the player's timeline, and the list they
+     open: beside its button on a computer, a sheet at the foot on a phone. A line is a time and a name; the one being
+     played is marked as the track in the queue is. */
+  .stampRow { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .stampRow button { padding: 6px 12px; font: 13px var(--head); }
+  .stampRow .stampsB[aria-expanded="true"] { background: var(--shade); }
+  #stampFly { position: fixed; z-index: 39; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 520px); padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 14px var(--head); }
+  #stampFly[hidden] { display: none; }
+  #stampFly .sHead { display: flex; align-items: flex-start; gap: 8px; }
+  #stampFly .sWords { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #stampFly .sWords small { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stampFly .x { flex: none; min-width: 32px; min-height: 32px; padding: 0 8px; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; }
+  #stampFly .seg { display: flex; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
+  #stampFly .seg button { flex: 1; min-height: 30px; padding: 2px 8px; border: 0; border-radius: 0; background: none; color: var(--ink); font: 13px var(--head); }
+  #stampFly .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  #stampFly .sAdd { padding: 8px 12px; font: 600 14px var(--head); font-variant-numeric: tabular-nums; }
+  #stampFly .sList { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 1px; }
+  #stampFly .sList .sub { margin: 4px 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  #stampFly .sline { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border-radius: var(--r-ctl); cursor: pointer; }
+  #stampFly .sline:hover, #stampFly .sline:focus-visible { background: var(--shade); }
+  #stampFly .sline.cur { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #stampFly .sline .t { flex: none; min-width: 5ch; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  #stampFly .sline.cur .t { color: var(--accent); }
+  #stampFly .sline .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stampFly .sline.stamp .nm { font-weight: 600; }
+  #stampFly .sline .nm.none { color: var(--muted); font-weight: 400; font-style: italic; }
+  #stampFly .sline .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--rule); }
+  #stampFly .sName { flex: 1; min-width: 0; padding: 6px 8px; font: 16px var(--head); }   /* 16px: an iPhone does not zoom the page in on a box of text this size */
+  #stampFly .sFoot { display: flex; align-items: center; gap: 10px; }
+  #stampFly .sFoot small { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-xs); }
+  @media (pointer: coarse) { .stampRow button { min-height: 40px; padding: 8px 14px; font-size: 14px; } #stampFly .sline { min-height: 46px; } #stampFly .seg button { min-height: 38px; } #stampFly .sAdd { min-height: 44px; } #stampFly .sFoot button { min-height: 40px; } }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    #stampFly { left: 0 !important; right: 0; top: auto !important; bottom: var(--kb, 0px); width: 100%; max-height: calc(62dvh - var(--kb, 0px)); padding: 24px 16px calc(14px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: var(--r-panel) var(--r-panel) 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); }
+    #stampFly::before { content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 4px; translate: -50% 0; border-radius: var(--r-xs); background: var(--rule); }
+  }
   @media (pointer: coarse) { .qclear { min-height: 32px; padding: 4px 12px; } :is(#queueFly, #trackFly) .seg button { min-height: 38px; } :is(#queueFly, #trackFly) .item { min-height: 42px; } }
   #fadeFly input { width: 120px; accent-color: var(--accent); }
   #fadeFly .what { font-weight: 600; }
@@ -2237,7 +2272,7 @@
   /* ---- 14 November 2026: what was added to the reader after 9 October and had kept its square or shadowed look.
      Things that float (a line's menu, the connection, the box that adds by name, the player's two flyouts, the
      chooser, the search over the page): the burnished edge of the highlight menu, and no shadow. ---- */
-  :root[data-edges="soft"] :is(#itemMenu, #statusFly, #tagAsk, #fadeFly, #speedFly, #queueFly, #trackFly, .otherChooser, #seek:not(.full)) {
+  :root[data-edges="soft"] :is(#itemMenu, #statusFly, #tagAsk, #fadeFly, #speedFly, #queueFly, #trackFly, #stampFly, .otherChooser, #seek:not(.full)) {
     border: 1.5px solid transparent; border-radius: var(--r-card); box-shadow: none;
     background: linear-gradient(var(--paper), var(--paper)) padding-box, var(--burnish);
   }
@@ -2266,7 +2301,7 @@
     :root[data-edges="soft"] .md table.wide tr { border-color: var(--faint); border-radius: var(--r-box); overflow: hidden; }
     /* Sheets that rise from the foot of the screen (dialogs, the box that adds by name, the bar of what is selected):
        round at the top only, the seam along the top as the note box has it. No stitches: the grip is there. */
-    :root[data-edges="soft"] :is(#gate .card, #tagAsk, body.selecting #pickBar) {
+    :root[data-edges="soft"] :is(#gate .card, #tagAsk, #stampFly, body.selecting #pickBar) {
       border: 0; border-radius: var(--r-panel) var(--r-panel) 0 0; outline: 0; box-shadow: none;
       background: var(--paper) linear-gradient(to bottom, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px) no-repeat;
     }

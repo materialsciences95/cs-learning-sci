@@ -2093,6 +2093,7 @@ static cJSON *clean_media(const cJSON *in) {
   const string src = str_of(in, "src");
   if (starts_with(src, "https://") && src.size() > 8 && src.size() <= 2000 && std::all_of(src.begin(), src.end(), [](unsigned char c) { return c > 0x20 && c < 0x7f; }))
     cJSON_AddStringToObject(m, "src", src.c_str());
+  if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(in, "stamp"))) cJSON_AddTrueToObject(m, "stamp");   // a timestamp: a named point of the file, its name the note's text (hub/js/stamps.js)
   return m;
 }
 

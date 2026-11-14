@@ -2,6 +2,7 @@
 // server's content policy only lets scripts from this server run.
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
+import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
@@ -3180,6 +3181,7 @@ async function noteOp(op) {
   renderTree();
   refreshSheets(true);   // a sheet that is open shows the change
   renderNet();
+  stampsChanged();
   await flush();
 }
 // Send waiting changes in the order they were made. A change leaves the
@@ -7595,7 +7597,7 @@ function renderPlayers() {
     box.replaceChildren(el('div', 'now', name), el('div', 'where', dir), transport(true));
     const playing = music.path;   // its artwork (fileThumb), over its name, once it is had
     if (playing) fileThumb(playing).then((u) => { if (u && box.isConnected && music.path === playing && !box.querySelector('img.nowArt')) { const a = thumbImg(playing, u); a.classList.add('nowArt'); box.prepend(a); } });
-    if (music.path) box.append(marksRail(music.path));
+    if (music.path) box.append(marksRail(music.path), stampRow(music.path));
     // The queue, under the controls: what plays next, in order.
     const qHead = el('h5', 'qhead', 'Queue' + (queue.length ? ' · ' + queue.length : '') + (shuffled ? ' · shuffled' : ''));
     if (queue.length) qHead.append(clearQBtn());
@@ -7697,6 +7699,7 @@ function renderPlayers() {
     miniQ.top = list.scrollTop;
   }
   if (!mini.hidden && !queue.length && cleared) { const head = el('div', 'mini-qh', 'Queue cleared. '); head.append(undoQBtn()); mini.append(head); }
+  if (!stampFly.hidden && stampAt !== music.path && !stampNaming) { if (music.path && docOf(music.path)) showStampFly(music.path); else closeStampFly(); }   // the list is the playing track's
   if (!queueFly.hidden) { const b = document.querySelector(queueFlyAt); if (b) showQueueFly(b); else closeQueueFly(); }
   paintQueueBtns();
   markPlaying();
@@ -7729,6 +7732,7 @@ function tickPlayers() {
   for (const t of document.querySelectorAll('.pl-time:not(.v-time)')) t.textContent = clock(player.currentTime) + ' / ' + clock(player.duration);
   for (const b of document.querySelectorAll('.v-play')) setIcon(b, bg && !bg.el.paused ? 'pause' : 'play', bg && !bg.el.paused ? 'Pause' : 'Play');
   for (const t of document.querySelectorAll('.v-time')) if (bg) t.textContent = clock(bg.el.currentTime) + ' / ' + clock(bg.el.duration);
+  tickStamps();
   for (const sk of document.querySelectorAll('.pl-seek')) if (document.activeElement !== sk) sk.value = isFinite(player.duration) && player.duration ? (player.currentTime / player.duration) * 1000 : 0;
   tickRails();
 }
@@ -7773,7 +7777,7 @@ function marksRail(path) {
     active: () => activeHl,
     endable: () => endable(path),
     colour: (n) => (n.type ? typeOf(n.type).color : ''),
-    label: (n, most) => (n.text ? clip(n.text, most) : typeOf(n.type).name),
+    label: (n, most) => (n.text ? clip(n.text, most) : isStamp(n) ? 'timestamp' : typeOf(n.type).name),
     seek: (t) => seekMedia(path, t),
     mark: (rect) => markNow(path, rect),
     pick: (span, rect) => { holdTime({ path, ...span }); showFlyout(rect); },
@@ -7807,19 +7811,19 @@ function markNow(path, near) {
 function endable(path) {
   if (pendingTime) return pendingTime.path === path ? pendingTime : null;
   const hl = hlNote();
-  return hl && hl.doc === path && timed(hl) && !hl.quote ? { path, t: hl.media.t, id: hl.id, src: hl.media.src } : null;
+  return hl && hl.doc === path && timed(hl) && !hl.quote ? { path, t: hl.media.t, id: hl.id, src: hl.media.src, stamp: isStamp(hl) } : null;
 }
 function endAt(path) {
   const from = endable(path), m = mediaFor(path);
   if (!from || !m || !(m.currentTime > from.t + 0.5)) return;
   const end = ms(m.currentTime);
   if (!from.id) { pendingTime.end = end; return void renderContext(); }
-  noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end, ...(from.src ? { src: from.src } : {}) }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);   // where it is on the web, if it came from there, stays
+  noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end, ...(from.src ? { src: from.src } : {}), ...(from.stamp ? { stamp: true } : {}) }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);   // where it is on the web, if it came from there, stays
 }
 // A grip of a mark's timeline was dragged: the mark is on that moment or stretch now (`span`: { t, end }, no `end` a
 // moment). Where it is on the web, if it came from there, stays.
 function retime(n, span) {
-  const media = { ...span, ...(n.media?.src ? { src: n.media.src } : {}) };
+  const media = { ...span, ...(n.media?.src ? { src: n.media.src } : {}), ...(isStamp(n) ? { stamp: true } : {}) };
   noteOp({ kind: 'set', id: n.id, fields: { media, headingText: atLabel(span) } }).then(() => { renderContext(); paintRails(); });
   paintRails();
 }
@@ -7841,6 +7845,220 @@ document.addEventListener('keydown', (e) => {
   if (!rail) return;
   e.preventDefault();
   markNow(rail.dataset.path, rail.querySelector('.tl-mark').getBoundingClientRect());
+});
+
+// ---- timestamps (14 November 2026, asked) ------------------------------------------------------------------------
+// A timestamp is a named point of a sound file: a note on that moment with `media.stamp` (js/stamps.js says what it
+// is and writes the lists out). Under the player's timeline, "+ timestamp" makes one where it is playing (T does the
+// same) and opens the list with its name being typed; "timestamps" opens the list alone: every timestamp and every
+// note or mark on the track, in the order they come, each one press to go to and play from. The list stays up while
+// it is used (the one being played is marked), on a phone as a sheet at the foot. A line's menu (the ⋯ on a computer,
+// a long press on a touch screen: it is a note's, itemActions) names it, puts it under a tag or in a collection as an
+// entry of its own, and deletes it. "Export…" copies what is listed or saves it as a file (text, a table, labels for a
+// sound editor), made on this device from the notes it holds: nothing is asked of the hub.
+const stampFly = el('div');
+stampFly.id = 'stampFly';
+stampFly.hidden = true;
+stampFly.setAttribute('role', 'dialog');
+stampFly.setAttribute('aria-label', 'Timestamps and notes on this track');
+document.body.append(stampFly);
+let stampAt = null;   // the track the list is of, while it is up; `naming`: the id of the line whose name is being typed
+let stampNaming = null, stampQuiet = false;   // `stampQuiet`: a change made in the list, which draws its own line
+const STAMP_SHOWS = [['all', 'All'], ['stamps', 'Timestamps'], ['notes', 'Notes']];
+const stampShow = () => (STAMP_SHOWS.some(([k]) => k === view.stampShow) ? view.stampShow : 'all');
+const stampList = (path, which = stampShow()) => (gateOf(path) ? [] : momentsOf(notes, path, which));
+function stampRow(path) {
+  const row = el('div', 'stampRow'), add = el('button', 'stampAdd', '+ timestamp'), list = el('button', 'stampsB');
+  add.type = list.type = 'button';
+  add.title = 'A timestamp where it is playing (T): a point of the track with a name of yours';
+  add.onclick = () => addStamp(path);
+  list.setAttribute('aria-haspopup', 'dialog');
+  list.title = 'The timestamps and notes on this track: press one to go there';
+  list.onclick = () => (stampFly.hidden ? showStampFly(path) : closeStampFly());
+  row.append(add, list);
+  paintStampRow(row, path);
+  return row;
+}
+function paintStampRow(row, path) {
+  const n = stampList(path, 'all').length, b = row.querySelector('.stampsB');
+  b.textContent = 'timestamps' + (n ? ' · ' + n : '');
+  b.setAttribute('aria-expanded', String(!stampFly.hidden && stampAt === path));
+}
+// A timestamp where the track is playing; its name is asked for in the list, and can be left for later.
+function addStamp(path) {
+  const m = mediaFor(path);
+  if (!m || m.readyState < 1) return sayHere('The track is not ready yet: a timestamp is on where it is playing.');
+  const t = ms(m.currentTime), n = makeNote({ doc: path, headingText: atLabel({ t }), media: { t, stamp: true } });
+  stampNaming = n.id;
+  if (stampShow() === 'notes') { view.stampShow = 'all'; store.set('view', view); }   // the new one is to be seen
+  stampAt = path;
+  stampFly.hidden = false;
+  noteOp({ kind: 'add', note: n });   // kept on this device at once (saveLocal), sent when the hub answers
+  paintRails();
+}
+function nameStamp(id) {
+  const n = notes.find((x) => x.id === id);
+  if (!n) return;
+  stampNaming = id;
+  showStampFly(n.doc);
+}
+function closeStampFly() {
+  if (stampFly.hidden) return;
+  stampFly.hidden = true;
+  stampFly.replaceChildren();
+  stampAt = stampNaming = null;
+  for (const row of document.querySelectorAll('.stampRow')) row.querySelector('.stampsB').setAttribute('aria-expanded', 'false');
+}
+function showStampFly(path) {
+  stampAt = path;
+  const all = stampList(path, 'all'), list = stampList(path), show = stampShow();
+  const head = el('div', 'sHead'), x = el('button', 'x', '×'), words = el('div', 'sWords');
+  words.append(el('b', '', 'Timestamps'), el('small', '', showName(path)));
+  x.type = 'button';
+  x.title = 'Close';
+  x.setAttribute('aria-label', 'Close the timestamps');
+  x.onclick = closeStampFly;
+  head.append(words, x);
+  const seg = el('div', 'seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', 'Which are listed');
+  for (const [k, name] of STAMP_SHOWS) {
+    const b = el('button', '', name + ' ' + stampList(path, k).length);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(k === show));
+    b.onclick = () => { view.stampShow = k; store.set('view', view); showStampFly(path); };
+    seg.append(b);
+  }
+  const add = el('button', 'main sAdd');
+  add.type = 'button';
+  add.onclick = () => addStamp(path);
+  const lines = el('div', 'sList');
+  for (const n of list) lines.append(stampLine(n, path));
+  if (!list.length) lines.append(el('p', 'sub', !all.length ? 'Nothing on this track yet. “+ Timestamp” names the point where it is playing; a note on a moment (“mark”, under the timeline) is listed here too.'
+    : show === 'stamps' ? 'No timestamps on this track yet: its notes are under “All”.' : 'No notes on this track: its timestamps are under “All”.'));
+  const foot = el('div', 'sFoot'), out = el('button', 'quiet', 'Export…');
+  out.type = 'button';
+  out.disabled = !list.length;
+  out.title = 'Copy what is listed, or save it as a file';
+  out.onclick = () => { const r = out.getBoundingClientRect(); exportStamps(path, r.left, r.top); };
+  foot.append(out, el('small', '', list.length ? (touch.matches ? 'Press one to go there; hold it for more.' : 'Press one to go there; ⋯ or a right click for more.') : ''));
+  stampFly.replaceChildren(head, seg, add, lines, foot);
+  stampFly.hidden = false;
+  // Beside its button on a computer; a sheet at the foot on a phone (index.html places it).
+  const at = [...document.querySelectorAll('.stampRow .stampsB')].find((b) => b.getClientRects().length);
+  if (at && !phone.matches) {
+    const r = at.getBoundingClientRect(), w = stampFly.offsetWidth, h = stampFly.offsetHeight;
+    stampFly.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    stampFly.style.top = Math.max(8, r.bottom + h + 6 > innerHeight && r.top > h + 6 ? r.top - h - 6 : Math.min(r.bottom + 6, innerHeight - h - 8)) + 'px';
+  } else { stampFly.style.left = stampFly.style.top = ''; }
+  for (const row of document.querySelectorAll('.stampRow')) paintStampRow(row, row.closest('.player') ? music.path : path);
+  tickStamps();
+  const box = stampFly.querySelector('.sName');
+  if (box) { box.focus(); box.select(); box.closest('.sline').scrollIntoView({ block: 'nearest' }); }
+  else lines.querySelector('.sline.cur')?.scrollIntoView({ block: 'nearest' });
+}
+// One line: its time, its name (a note's first words), and for a note the colour of its highlight type. Pressed, the
+// track goes there and plays. While it is being named, the name is a box: Enter keeps it, Escape leaves it as it was.
+function stampLine(n, path) {
+  const line = el('div', 'sline' + (isStamp(n) ? ' stamp' : '')), name = momentName(n);
+  line.dataset.id = n.id;
+  line.dataset.t = n.media.t;
+  line.append(el('span', 't', atLabel(n.media)));
+  if (stampNaming === n.id && isStamp(n)) {
+    const box = el('input', 'sName');
+    box.value = n.text || '';
+    box.placeholder = 'Name this timestamp';
+    box.maxLength = 200;
+    box.enterKeyHint = 'done';
+    box.setAttribute('aria-label', 'The name of the timestamp at ' + atLabel(n.media));
+    let done = false;
+    const keep = (save) => {
+      if (done) return;
+      done = true;
+      stampNaming = null;
+      const text = box.value.replace(/\s+/g, ' ').trim();
+      // The line alone is drawn again, where it is: the press that took the box's focus may be on another line, which
+      // must still be there when the finger lifts.
+      if (save && text !== (n.text || '') && notes.includes(n)) { stampQuiet = true; noteOp({ kind: 'set', id: n.id, fields: { text } }); stampQuiet = false; }
+      if (line.isConnected) line.replaceWith(stampLine(n, path));
+      tickStamps();
+    };
+    box.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); keep(true); } else if (e.key === 'Escape') { e.preventDefault(); keep(false); } };
+    box.onblur = () => keep(true);
+    line.append(box);
+    return line;
+  }
+  line.tabIndex = 0;
+  line.setAttribute('role', 'button');
+  const nm = el('span', 'nm' + (name ? '' : ' none'), name || (isStamp(n) ? 'timestamp' : 'marked'));
+  line.append(nm);
+  if (!isStamp(n)) { const dot = el('i', 'dot'); if (n.type) dot.style.background = typeOf(n.type).color; dot.title = n.text ? 'A note' : 'A mark'; line.append(dot); }
+  line.title = `Go to ${atLabel(n.media)} and play` + (isStamp(n) ? '' : ' (a note)');
+  const go = () => { seekMedia(path, n.media.t, true); for (const l of stampFly.querySelectorAll('.sline')) l.classList.toggle('cur', l === line); };
+  line.onclick = (e) => { if (!e.target.closest('#itemDots')) go(); };
+  line.onkeydown = (e) => { if (e.target === line && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } };
+  return line;
+}
+// As it plays: the time on "+ Timestamp", and which line is being played.
+function tickStamps() {
+  if (stampFly.hidden || !stampAt) return;
+  const m = mediaFor(stampAt), add = stampFly.querySelector('.sAdd');
+  if (add) { add.textContent = '+ Timestamp at ' + clock(m ? m.currentTime : 0); add.disabled = !m; add.title = m ? 'Name the point where it is playing' : 'This track is not the one in the player now'; }
+  const cur = m ? currentAt(stampList(stampAt), m.currentTime) : null;
+  for (const l of stampFly.querySelectorAll('.sline')) l.classList.toggle('cur', !!cur && l.dataset.id === cur.id);
+}
+// The notes changed (here or on another device): the list, if up, and the count on its button follow. Not while a name
+// is being typed in it, unless it is that change.
+function stampsChanged() {
+  for (const row of document.querySelectorAll('.stampRow')) if (music.path) paintStampRow(row, music.path);
+  if (stampFly.hidden || !stampAt || stampQuiet) return;
+  const box = stampFly.querySelector('.sName');
+  if (box && document.activeElement === box && box.closest('.sline').dataset.id === stampNaming) return;
+  showStampFly(stampAt);
+}
+// What is listed, out of the reader: on the clipboard as lines of text ("1:23 Name"), or as a file (the share sheet
+// where there is one for files, a download otherwise). Made here from the notes this device holds.
+function exportStamps(path, x, y) {
+  const list = stampList(path);
+  if (!list.length) return;
+  const what = `${list.length} ${list.length === 1 ? 'line' : 'lines'}`;
+  const acts = [['Copy as text', async () => {
+    try { await navigator.clipboard.writeText(stampsText(list)); sayHere(`Copied ${what}: each a time and its name.`); }
+    catch (e) { sayHere(`It could not be copied (${e?.name || 'Error'}: ${e?.message || e}). “Save as text” writes the same to a file.`); }
+  }]];
+  for (const [, name, ext, type, write] of STAMP_FORMATS) acts.push(['Save: ' + name, async () => {
+    const file = new File([write(list)], stampsFile(path, ext), { type });
+    if (touch.matches && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; }
+      catch (e) { if (e?.name === 'AbortError') return; /* no sheet after all: saved as a download */ }
+    }
+    const a = el('a'), url = URL.createObjectURL(file);
+    a.href = url;
+    a.download = file.name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    sayHere(`“${file.name}” (${what}) was handed to the browser to save, where it keeps downloads.`);
+  }]);
+  showMenu(acts, x, y);
+}
+swipeDown(stampFly, closeStampFly);
+// Left up while the player and the timeline are used; a press anywhere else puts it away (not on a phone, where it is a
+// sheet with its own ×, swiped down to close).
+document.addEventListener('pointerdown', (e) => {
+  if (stampFly.hidden || phone.matches) return;
+  if (!e.target.closest?.('#stampFly, .player .pl-row, .player .tl, .stampRow, #mini, #itemMenu, #itemDots, #tagAsk, #gate')) closeStampFly();
+}, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !stampFly.hidden && itemMenu.hidden && !gateOpen() && !e.target.matches?.('input, textarea')) closeStampFly(); });
+// T makes a timestamp where the player's track is playing, as "+ timestamp" does (not while typing).
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 't' && e.key !== 'T') || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.target.matches?.('input, textarea, select, [contenteditable]') || gateOpen()) return;
+  const row = views[state.active]?.body.querySelector('.stampRow');
+  if (!row || !music.path) return;
+  e.preventDefault();
+  addStamp(music.path);
 });
 
 // Pictures, video and sound. A picture starts fitted to the pane; clicking it
@@ -10508,7 +10726,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -10516,7 +10734,7 @@ function itemOf(node) {
   if (e.dataset.chip) return { kind: 'tag', tag: e.dataset.chip, el: e };   // a tag's chip
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
   if (e.dataset.colls) return { kind: 'collections', el: e };   // the file list's "Collections" line, over them all
-  if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
+  if (e.dataset.id && e.matches('#notes .note, #stampFly .sline')) return { kind: 'note', id: e.dataset.id, el: e };
   if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
   if (e.dataset.target) {   // a line under a tag: what it was put there as
     const t = e.dataset.target, kind = targetKind(t), path = targetPath(t);
@@ -10656,8 +10874,12 @@ function itemActions(it) {
   } else if (it.kind === 'note') {
     const n = notes.find((x) => x.id === it.id);
     if (!n) return out;
-    put('Tag…', () => askTag({ label: refLabel(n.text || n.quote) || 'note', target: `${target(n.doc)}#note:${n.id}` }));
-    put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => openDoc(collPath(c.id))));
+    // A timestamp (js/stamps.js) is named and removed from here; it goes under a tag or into a collection as itself,
+    // a line of its own that goes to its moment (the same target as any note's).
+    if (isStamp(n)) put(n.text ? 'Rename…' : 'Name it…', () => nameStamp(n.id));
+    put('Tag…', () => askTag({ label: noteLabel(n), target: `${target(n.doc)}#note:${n.id}` }));
+    put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => { if (it.el?.closest('#stampFly')) sayHere(`Put in “${c.name}”.`); else openDoc(collPath(c.id)); }));
+    if (isStamp(n)) put('Delete timestamp', () => noteOp({ kind: 'del', id: n.id }), true);
   }
   return out;
 }
@@ -11767,8 +11989,7 @@ function landmarks(root, scroller) {
 }
 // The moments of a sound or video file that carry a note or a mark, in order: each goes to its moment.
 function momentLines(path) {
-  return notes.filter((n) => n.doc === path && timed(n)).sort((a, b) => a.media.t - b.media.t)
-    .map((n) => ({ level: 2, text: (n.text || n.quote || 'marked').replace(/\s+/g, ' ').trim().slice(0, 80), small: clockOf(n.media.t), go: () => seekMedia(path, n.media.t, false) }));
+  return momentsOf(notes, path).map((n) => ({ level: 2, text: momentName(n) || (isStamp(n) ? 'Timestamp' : 'marked'), small: clockOf(n.media.t), go: () => seekMedia(path, n.media.t, false) }));   // the same list as the timestamps' flyout (js/stamps.js)
 }
 // What is beside a file in its folder, for a page with nothing inside it to go to (a picture, a video, a file of saved
 // links): the folder first (its page), then the files, this one marked. Around this one, when there are very many.
@@ -11818,7 +12039,7 @@ function pageOutline(pane = state.active) {
     if (time) o.says.push(time);
     if (music.path) o.says.push(player.paused ? 'paused' : 'playing');
     const moments = momentLines(now);
-    if (moments.length) o.lines.push({ level: 1, text: 'Moments noted', small: String(moments.length), go: () => {} }, ...moments);
+    if (moments.length) o.lines.push({ level: 1, text: 'Timestamps and notes', small: String(moments.length), go: () => {} }, ...moments);
     if (box) o.lines.push(...landmarks(box, v.body));
     o.none = 'Nothing to go to on this track.';
     return o;
@@ -11839,7 +12060,7 @@ function pageOutline(pane = state.active) {
     const size = v.body.querySelector('.viewbar > span')?.textContent.split('·')[1]?.trim();
     if (size) o.says.push(size);
     const moments = isVideo(path) ? momentLines(path) : [];
-    if (moments.length) o.lines.push({ level: 1, text: 'Moments noted', small: String(moments.length), go: () => {} }, ...moments);
+    if (moments.length) o.lines.push({ level: 1, text: 'Timestamps and notes', small: String(moments.length), go: () => {} }, ...moments);
     const beside = besideLines(path, pane);
     if (beside.length) o.says.push(`${beside.findIndex((l) => l.here)} of ${beside.length - 1} in its folder`);
     o.lines.push(...beside);
@@ -12322,6 +12543,9 @@ const REF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const refWatch = new MutationObserver(() => paintRefs());   // lists are redrawn while the buttons are showing
 // What an item on the page is, as a label and a target to open: a file, a heading, a note or highlight.
 const encPath = (p) => p.split('/').map(encodeURIComponent).join('/').replace(/\(/g, '%28').replace(/\)/g, '%29');
+// What a note is called where it stands for itself (under a tag, in a collection): its first words; one on a moment of
+// a sound or video file by its time first, a timestamp with no name by its time alone.
+const noteLabel = (n) => (timed(n) ? '▶ ' + atLabel(n.media) + ' ' : '') + (refLabel(n.text || n.quote || '') || (timed(n) ? (isStamp(n) ? 'timestamp' : 'marked') : 'note'));
 const refLabel = (s) => { const t = s.replace(/[\[\]\s]+/g, ' ').trim(); return t.length > 60 ? t.slice(0, 60) + '…' : t; };
 function refParts(node) {
   const label = refLabel;
@@ -12496,7 +12720,7 @@ function targetLabel(target) {
   if (kind === 'tag') return target;
   if (kind === 'collection') return collById(collIdOf(target))?.name || 'a collection';
   if (kind === 'folder') return tally.has(path) ? lineName(path) : path.split('/').pop();
-  if (kind === 'note') { const n = notes.find((x) => x.id === target.slice(target.indexOf('#note:') + 6)); return n ? refLabel(n.text || n.quote) || 'note' : 'a note'; }
+  if (kind === 'note') { const n = notes.find((x) => x.id === target.slice(target.indexOf('#note:') + 6)); return n ? noteLabel(n) : 'a note'; }
   if (kind === 'heading') return `${target.slice(target.indexOf('#') + 1)} in ${docOf(path) ? titleOf(docOf(path)) : path.split('/').pop()}`;
   const d = docOf(path);
   return d ? (isBinary(path) ? showName(path) : titleOf(d)) : bookSet.has(path) ? givenName(path).replace(/\.epub$/i, '') : tally.has(path) ? lineName(path) : path.split('/').pop();
