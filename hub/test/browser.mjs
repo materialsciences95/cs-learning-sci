@@ -2099,6 +2099,32 @@ const checks = [
     const look = (await api('/api/config')).look || {};
     if (look.contrast) await api('/api/config', 'PUT', { look: { ...look, contrast: false } });
   }],
+  ['soft edges', async (t) => {
+    // "soft edges" in the settings (9 October 2026; gone over on 14 November 2026 for what had been added since): a
+    // thing that floats has the round edge and no shadow, an icon button's pressed block is round, and on a phone a
+    // sheet from the foot is round at the top only, with no outline of stitches around it.
+    const look = (p, sel) => p.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return null; const c = getComputedStyle(e); return { tl: c.borderTopLeftRadius, bl: c.borderBottomLeftRadius, shadow: c.boxShadow, outline: c.outlineStyle }; }, sel);
+    const soft = async (p) => { await p.goto(base + '/'); await until(p, () => document.querySelector('#tree .file, #tree summary')); await p.evaluate(() => document.getElementById('softToggle').click()); };
+    const p = await page(t);
+    await soft(p);
+    check(t, await p.evaluate(() => document.documentElement.dataset.edges === 'soft' && document.getElementById('softToggle').getAttribute('aria-pressed') === 'true'), '"soft edges" in the settings turns it on');
+    await p.click('#newBtn');
+    await until(p, () => document.getElementById('itemMenu'));
+    const menu = await look(p, '#itemMenu'), plus = await look(p, '#newBtn');
+    check(t, menu.tl === '14px' && menu.shadow === 'none' && plus.tl === '10px', `the "+" menu has the round edge and no shadow, and the "+" itself a round corner (${JSON.stringify({ menu, plus })})`);
+    await p.keyboard.press('Escape');
+    await p.reload(); await until(p, () => document.querySelector('#tree .file, #tree summary'));
+    check(t, await p.evaluate(() => document.documentElement.dataset.edges === 'soft'), 'it is kept over a reload');
+    const ph = await page(t, PHONE);
+    await soft(ph);
+    await ph.click('#mFiles'); await ph.click('#newBtn');
+    await ph.locator('#itemMenu button', { hasText: 'Scan' }).click();
+    await until(ph, () => document.querySelector('#gate .card'));
+    const sheet = await look(ph, '#gate .card');
+    check(t, sheet.tl === '18px' && sheet.bl === '0px' && sheet.shadow === 'none' && sheet.outline === 'none', `on a phone a dialog is a sheet round at the top only, with no shadow and no outline (${JSON.stringify(sheet)})`);
+    const notes = await look(ph, '#right');
+    check(t, notes.tl === '18px' && notes.bl === '0px' && notes.shadow === 'none', `and the notes' sheet the same (${JSON.stringify(notes)})`);
+  }],
 
   ['redraws', async (t) => {
     // What is drawn again, and what is left (REVIEW.md 103): a drag over a paragraph does not draw the notes again at
