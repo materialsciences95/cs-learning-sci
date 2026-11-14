@@ -10040,7 +10040,7 @@ function openOf(it) {
   if (it.kind === 'note') return notes.some((x) => x.id === it.id) ? () => showNote(it.id) : null;
   return null;
 }
-const OPEN = 'Open', ORGANIZED = /^(Tag…|Add to a collection…)$/;   // the two lines "Organize…" stands for on a phone
+const OPEN = 'Open', ORGANIZED = /^(Tag…|Add to a collection…)$/;   // the two lines "Tags, Collections…" stands for on a phone
 // The menu's lines for an item: [label, what it does, (asks again first)]. The first is "Open", where it has a page.
 function itemActions(it) {
   const out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
@@ -10214,12 +10214,12 @@ function showItemMenu(it, x, y) {
   const acts = itemActions(it), tag = it.el?.dataset.tag, target = it.el?.dataset.target;
   const tabPane = it.el?.matches('.tab[title]') ? views.findIndex((v) => v.tabsEl.contains(it.el)) : -1;
   if (tabPane >= 0) acts.unshift(['Close this tab', () => closeTab(tabPane, it.el.title)]);   // a tab's own ×, which the ⋯ covered: first, before "Open" (it is open)
-  // Where the fingers do the work (a phone, a tablet), tagging and collections are one line, "Organize…": the sheet at
+  // Where the fingers do the work (a phone, a tablet), tagging and collections are one line, "Tags, Collections…": the sheet at
   // the foot, this line selected in it, more added by a tap, and put under tags and in collections until it is closed.
   const item = (phone.matches || touch.matches) && !pick.on && it.el ? pickLine(it.el) : null;
   if (item) {
     const at = acts.findIndex(([label]) => ORGANIZED.test(label));
-    if (at >= 0) acts.splice(at, 0, ['Organize…', () => startPick([item], null, null, true)]);
+    if (at >= 0) acts.splice(at, 0, ['Tags, Collections…', () => startPick([item], null, null, true)]);
     for (let i = acts.length - 1; i >= 0; i--) if (ORGANIZED.test(acts[i][0])) acts.splice(i, 1);
   }
   if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
@@ -10324,7 +10324,7 @@ document.addEventListener('click', (e) => {
 // A long press opens the item's menu, "Open" first (14 November 2026, asked: "Make it back to a context menu, the from
 // bottom panel is better just for tagging or adding to multiple collections, if you select that in the initial context
 // menu. That should be like an organize panel"). From 12 to 14 November it selected the line and brought the sheet at
-// the foot instead, the menu behind its "More". Now that sheet is "Organize…" in the menu (showItemMenu), for a line
+// the foot instead, the menu behind its "More". Now that sheet is "Tags, Collections…" in the menu (showItemMenu), for a line
 // that can be selected (a file, a book, a folder, a collection, a line under a tag, a card): it begins with that line
 // selected. While it is up, a long press selects one more, a folder too, and anything else (a tab, a tag's mark, a
 // note) keeps its menu: false when the line is not one of those.
@@ -12633,7 +12633,7 @@ pickMoreBtn.title = 'What else can be done with what is picked: a collection, ke
 pickMoreBtn.onclick = () => { pickMore.hidden = !pickMore.hidden; pickMoreBtn.setAttribute('aria-expanded', !pickMore.hidden); };
 pickMore.append(pickInto, pickKeep, pickDrop, pickAside);
 pickTop.append(pickCount, pickStop);
-// Organizing (a phone; "Organize…" in a line's menu): the bar is a sheet at the foot of the screen for putting what is
+// Organizing (a phone; "Tags, Collections…" in a line's menu): the bar is a sheet at the foot of the screen for putting what is
 // selected under tags and in collections, as many as wanted: it stays up after each, saying what was done, until "done"
 // or a swipe down. "More" is the rest that can be done with several at once: kept on this device, the copies removed,
 // put away. (Until 14 November 2026 a long press brought it, with "Keep" a button of its own and "More" the line's menu.)
