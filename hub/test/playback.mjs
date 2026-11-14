@@ -218,7 +218,7 @@ async function run(name, iphone) {
   check(await p.textContent('.pane.active .player .pl-speed') === '1×', 'the speed\'s button says 1× to begin with');
   // The large player's rows: what plays, the place in the track, then how it plays and keeping it.
   const rows = await p.evaluate(() => [...document.querySelectorAll('.pane.active .player .pl-all > .pl-row')].map((r) => [...r.children].map((c) => c.dataset.icon || c.className.split(' ').pop()).join(' ')));
-  check(rows.length === 3 && /^prev back10 (play|pause) on10 next$/.test(rows[0]) && /^pl-seek pl-time$/.test(rows[1]) && /^shuffle repeat1? pl-speed (keep|kept)$/.test(rows[2]), `the player's buttons that play are over the place in the track; shuffle, repeat, the speed and keeping it under it (${rows.join(' / ')})`);
+  check(rows.length === 3 && /^shuffle repeat1? pl-speed (keep|kept)$/.test(rows[0]) && /^pl-seek pl-time$/.test(rows[1]) && /^prev back10 (play|pause) on10 next$/.test(rows[2]), `shuffle, repeat, the speed and keeping the track are over the place in the track; the buttons that play under it (${rows.join(' / ')})`);
   await p.evaluate(() => document.querySelector('.pane.active .player .pl-speed').click());
   await until(() => !document.getElementById('speedFly').hidden);
   await p.evaluate(() => { const s = document.querySelector('#speedFly input'); s.value = 1.5; s.dispatchEvent(new Event('input')); });

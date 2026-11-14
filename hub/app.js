@@ -7438,10 +7438,11 @@ function transport(withSeek) {
   const [back, on] = skipButtons(() => player);
   row.append(prev, back, play, on, next);
   if (!withSeek) return row;
-  // The large player (14 November 2026, asked): the buttons that play above the place in the track; under it, how it
-  // plays (shuffle, repeat, the speed), keeping the track, and the volume. Three rows in one box.
+  // The large player (14 November 2026, asked, then asked the other way round): how it plays (shuffle, repeat, the
+  // speed), keeping the track, and the volume, above the place in the track; under it, the buttons that play, nearest
+  // the thumb. Three rows in one box.
   const all = el('div', 'pl-all'), place = el('div', 'pl-row'), how = el('div', 'pl-row');
-  all.append(row, place, how);
+  all.append(how, place, row);
   const again = iconBtn(...REPEATS[repeat], repeat === 'off' ? 'off' : '');
   again.onclick = cycleRepeat;
   how.append(shuffleBtn(), again, speedBtn());
