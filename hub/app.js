@@ -6677,6 +6677,31 @@ function colourCode(root) {
 let player = new Audio();
 player.preload = 'metadata';
 const music = { path: null, url: null };
+// Playing on with the reader out of sight, an iPhone above all (14 November 2026, asked; REVIEW.md 135). What the
+// system allows a page there: an element that a press started may be given another file and played again with nobody
+// pressing, as long as sound has not stopped for long; a page with no sound is put to sleep within seconds, and an
+// element no press ever started is refused. So:
+//  - one element for the music wherever the volume cannot be set by a page (`canFade`: an iPhone, where the device's
+//    buttons are the volume): no crossfade there, which would be a second element at full volume, refused out of sight;
+//  - the next track's copy on this device is read while this one plays (`readyNext`, `ahead`), so the end of a track
+//    is followed at once by the next, with no wait on the device's storage in which the page could be put to sleep;
+//  - the lock screen's controls act on it (play, pause, next, previous, its place: navigator.mediaSession, below);
+//  - `wanted` is whether sound was asked for and not stopped by a press: paused by the system meanwhile (a call, another
+//    app's sound: `cut`), it starts again when the reader is next looked at, if the system lets it;
+//  - a file that stops with an error is opened again where it was, twice at most (`onPlayerError`), then said;
+//  - what was playing and where is kept on the device (`sayHeard`), and made ready again, paused, when the reader is
+//    next opened (`resumeHeard`): the system may close a reader left out of sight, and nothing a page does prevents it.
+const canFade = (() => { try { const a = new Audio(); a.volume = 0.5; return a.volume === 0.5; } catch { return false; } })();
+const fadeOn = () => canFade && !!view.crossfade;
+let wanted = false, cut = false;
+// Stopped by a press (or by a video beginning): it is not to start again by itself.
+function hush() { wanted = false; cut = false; player.pause(); }
+// How fast the music plays: 1 as recorded, 0.5 to 3 (view.speed, this device). The pitch is kept (the browser's own
+// `preservesPitch`). An element goes back to its `defaultPlaybackRate` when given another file, so both are set.
+const SPEEDS = [0.5, 3];
+const speed = () => { const s = Number(view.speed); return s >= SPEEDS[0] && s <= SPEEDS[1] ? s : 1; };
+const speedSaid = (s = speed()) => String(Math.round(s * 100) / 100) + '\u00D7';
+function applySpeed(a = player) { a.defaultPlaybackRate = speed(); a.playbackRate = speed(); }
 const tracks = () => docs.filter((d) => isAudio(d.path));
 
 // The queue: sound and video files lined up to play one after another, in the
@@ -6691,7 +6716,7 @@ const tracks = () => docs.filter((d) => isAudio(d.path));
 // switch, "shuffle again" and "clear the queue". Clearing can be undone (`cleared`) until something is queued again.
 let queue = [], repeat = 'all';   // repeat: 'all' (the queue), 'one' (this song), 'off'
 let shuffled = false, unshuffled = [], cleared = null;
-const saveQueue = () => store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled });
+const saveQueue = () => { store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled }); readyNext(); };   // what follows may have changed
 function loadQueue() {
   const q = store.get('queue:' + config.root);
   queue = Array.isArray(q?.list) ? q.list : [];
@@ -6733,6 +6758,23 @@ function undoClear() {
   if (!cleared) return;
   ({ queue, shuffled, unshuffled } = cleared);
   cleared = null;
+  saveQueue();
+  renderPlayers();
+}
+// "Play next" (14 November 2026, asked): a file put straight after what is playing, whether it was in the queue or
+// not; with nothing of the queue playing, at its top, which is what plays next. With nothing queued the player was
+// going through every track, so the queue becomes what is playing and this after it. Shuffle keeps it there: the
+// order before the shuffle has it at its end if it was not in it.
+const nextAt = () => queue.indexOf(nowPath()) + 1;
+const isNext = (path) => queue[nextAt()] === path && queue.indexOf(path) === nextAt();
+function playNext(path) {
+  const now = nowPath();
+  if (path === now) return;
+  cleared = null;
+  if (!queue.length && now && docOf(now)) queue = [now];
+  queue = queue.filter((p) => p !== path);
+  queue.splice(nextAt(), 0, path);
+  if (shuffled && !unshuffled.includes(path)) unshuffled = [...unshuffled, path];
   saveQueue();
   renderPlayers();
 }
@@ -6847,7 +6889,7 @@ function makeVideo() {
   video.controls = true;
   video.playsInline = true;
   video.preload = 'metadata';
-  video.addEventListener('play', () => { const was = lastMedia; lastMedia = 'video'; player.pause(); if (was !== 'video') renderPlayers(); else tickPlayers(); });
+  video.addEventListener('play', () => { const was = lastMedia; lastMedia = 'video'; hush(); if (was !== 'video') renderPlayers(); else tickPlayers(); });
   for (const ev of ['pause', 'timeupdate', 'ended', 'loadedmetadata', 'durationchange']) video.addEventListener(ev, tickPlayers);
   // A video moves on to the next thing only when there is a queue to move through.
   video.addEventListener('ended', () => { if (bg?.el === video && queue.length) ended(video); });
@@ -6857,7 +6899,7 @@ function makeVideo() {
 // is on show in a pane, the new one takes its place there; otherwise it plays
 // out of sight (sound only), like a video left playing in the background.
 function playVideo(path) {
-  player.pause();
+  hush();
   if (!bg) { bg = { el: makeVideo(), path }; $('park').append(bg.el); }
   bg.path = path;
   lastMedia = 'video';
@@ -6888,6 +6930,7 @@ const PLAY_ICONS = {
   queue: '<path d="M3 6h12v2H3zM3 11h12v2H3zM3 16h8v2H3zM17 13h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/>',
   queued: '<path d="M3 6h12v2H3zM3 11h12v2H3zM3 16h8v2H3z"/>' + line('M14 17.5l2.5 2.5 5-5'),
   remove: line('M6 6l12 12M18 6L6 18'),
+  playnext: '<path d="M3 4.5v9l7-4.5z"/>' + line('M13 9h8M3 17h18M17.5 5.5 21 9l-3.5 3.5'),   // play, then the rest of the list
   up: '<path d="M12 7l7 9H5z"/>',
   down: '<path d="M12 17l-7-9h14z"/>',
   top: '<path d="M5 4h14v2.5H5zM12 9l7 9H5z"/>',
@@ -6962,21 +7005,32 @@ function skipButtons(media) {
 }
 const playable = (path) => net.online || onDevice(path);
 
+let playTurn = 0;
 async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
   // A track playing gives way to this one: with crossfade on, it fades out in an element of its own as this fades in.
-  const fadeFrom = start && view.crossfade && music.path && !player.paused && !player.ended && player.currentTime > 0.2;
+  const turn = ++playTurn;   // a track asked for after this one, while this one is still being read, wins
+  const fadeFrom = start && fadeOn() && music.path && !player.paused && !player.ended && !player.error && player.currentTime > 0.2;
   const fromSilence = start && (!music.path || player.paused || player.ended);   // nothing was playing (12 November 2026, asked)
   endFade();   // a fade still under way ends here: its old track stops
-  if (fadeFrom) crossfadeFrom();
-  else if (music.url) URL.revokeObjectURL(music.url);
-  music.url = null;
   fadeAsked = null;
-  let src = '';
-  if (onDevice(path)) { const blob = await keptBlob(path); if (blob) src = music.url = URL.createObjectURL(blob); }
+  if (start) { wanted = true; cut = false; }
+  // Its address. A copy on this device read ahead (`ahead`) is there already: nothing is waited for, so the element
+  // is given it and started in the same turn as the end of the track before, which is what an iPhone asks of a page
+  // out of sight. Otherwise the copy is read now, and what was playing plays on meanwhile.
+  let src = '', url = null;
+  if (ahead?.path === path) { src = url = ahead.url; ahead = null; }
+  else if (onDevice(path)) { const blob = await keptBlob(path); if (blob) src = url = URL.createObjectURL(blob); }
   if (!src) src = await srcOf(path);
+  if (turn !== playTurn) { if (url) URL.revokeObjectURL(url); return; }
+  let old = music.url;
+  if (fadeFrom && !player.paused && !player.ended) { crossfadeFrom(); old = null; }   // the fade lets its address go
+  if (mend.path !== path) mend = { path, n: 0 };
   music.path = path;
+  music.url = url;
   player.src = src;
+  applySpeed();
+  if (old) URL.revokeObjectURL(old);
   if (start) {
     player.play().catch(() => {});
     if (fading) fadeIn();
@@ -6991,6 +7045,8 @@ async function playTrack(path, start = true) {
     fileThumb(path).then((u) => { if (u && music.path === path && navigator.mediaSession.metadata) navigator.mediaSession.metadata.artwork = [{ src: new URL(u, location.href).href, sizes: '480x480', type: 'image/jpeg' }]; });
   }
   renderPlayers();
+  sayHeard(true);
+  readyNext();
   if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
   // Played from silence on a computer: the player opens in the right pane, beside what is being read, unless a pane
   // shows it already. Not on a phone (one pane: it would cover what is read) or when the player is what is open.
@@ -7043,20 +7099,105 @@ function stepTrack(dir, auto) {
   if (dir < 0 && nowEl().currentTime > 3) { nowEl().currentTime = 0; return; }
   const at = list.indexOf(nowPath());
   const to = at < 0 ? (dir > 0 ? 0 : list.length - 1) : at + dir;
-  if (auto && repeat === 'off' && to >= list.length) return;
+  if (auto && repeat === 'off' && to >= list.length) { wanted = false; return; }
   playPath(list[(to + list.length) % list.length]);
 }
+// What follows the track playing when it ends by itself, if that is a sound file: null with repeat one (itself), at
+// the end of the list with repeat off, or when a video follows.
+function nextUp() {
+  if (repeat === 'one' || !music.path || nowEl() !== player) return null;
+  const list = playList(), at = list.indexOf(music.path), to = at + 1;   // not in the list: its first
+  if (!list.length || (to >= list.length && repeat === 'off')) return null;
+  const p = list[to % list.length];
+  return p === music.path || !isAudio(p) ? null : p;
+}
+// The copy on this device of the track that follows, read while this one plays (see the top of this section). One
+// track ahead and no more, and not a file over AHEAD_MAX: on an iPhone a kept file is read whole into memory to be
+// played (keptBlob), so this is a second file held, and a long recording is better waited for than held twice. A
+// track on the server only is not fetched ahead: it is asked for as it begins, in pieces, as before.
+const AHEAD_MAX = 96 << 20;
+let ahead = null, aheadFor = '';   // { path, url }; the path being read
+function dropAhead() { if (ahead) URL.revokeObjectURL(ahead.url); ahead = null; aheadFor = ''; }
+async function readyNext() {
+  const p = nextUp();
+  if (!p || !onDevice(p) || isPending(p)) return dropAhead();
+  if (ahead?.path === p || aheadFor === p) return;
+  dropAhead();
+  aheadFor = p;
+  let blob = null;
+  try { const rec = await idb.get('docs', keyOf(p)); if (rec?.blob && rec.blob.size <= AHEAD_MAX) blob = WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type }) : rec.blob; } catch {}   // unreadable: said when it is played
+  if (aheadFor !== p) return;   // something else follows now
+  aheadFor = '';
+  if (blob && nextUp() === p) ahead = { path: p, url: URL.createObjectURL(blob) };
+}
+// What was playing, and where, kept on this device: every five seconds as it plays, and when it is paused or the
+// reader goes out of sight. `resumeHeard` (at the start) makes it ready again, paused, at that place.
+let heard = { path: '', t: 0, at: 0 };
+function sayHeard(now) {
+  if (!music.path || nowEl() !== player) return;
+  const t = player.currentTime || 0;
+  if (heard.path === music.path && !now && Math.abs(t - heard.t) < 5) return;
+  if (heard.path === music.path && !player.duration && !t) return;   // not read yet: the place it had is not forgotten
+  heard = { path: music.path, t, at: Date.now() };
+  store.set('heard:' + config.root, heard);
+}
+async function resumeHeard() {
+  const was = store.get('heard:' + config.root);
+  if (music.path || bg || !was?.path || !isAudio(was.path) || !docOf(was.path) || gateOf(was.path) || !playable(was.path)) return;
+  heard = { path: was.path, t: Number(was.t) || 0, at: was.at || 0 };
+  const t = heard.t;
+  await playTrack(was.path, false);
+  if (music.path === was.path && t > 1) seekMedia(was.path, t, false);
+}
+// The file stopped with an error (a copy's address gone stale, the server out of reach for a moment): opened again
+// where it was, twice at most for a track; then said, in the browser's words.
+let mend = { path: '', n: 0 };
+function onPlayerError() {
+  const path = music.path, err = player.error;
+  if (!path || !err) return;
+  if (mend.path !== path) mend = { path, n: 0 };
+  if (mend.n >= 2 || !playable(path)) {
+    wanted = false;
+    net.said = `“${path.split('/').pop()}” stopped and could not be started again (${err.message || 'media error ' + err.code}).`;
+    renderNet();
+    setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+    return;
+  }
+  mend.n++;
+  const at = heard.path === path ? heard.t : 0, go = wanted;
+  playTrack(path, go).then(() => { if (music.path === path && at > 1) seekMedia(path, at, go); });
+}
+// Looked at again (or the system's interruption over): what the system paused, not a press, starts again.
+function wake() {
+  if (document.hidden || !wanted || !cut || !music.path || nowEl() !== player || !player.paused || player.ended) return;
+  player.play().catch(() => {});   // refused without a press on some systems: the play button is there
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) sayHeard(true); else wake(); });
+addEventListener('pageshow', wake);
+addEventListener('focus', wake);
+addEventListener('pagehide', () => sayHeard(true));
 // A sound or video file reached its end.
 function ended(media) {
   if (repeat === 'one') { media.currentTime = 0; media.play().catch(() => {}); } else stepTrack(1, true);
 }
-const togglePlay = () => { if (!music.path) { const first = playList()[0]; if (first) playPath(first); } else if (player.paused) player.play().catch(() => {}); else player.pause(); };
+// The button is drawn as pressed at once (an element says it is playing from the moment it is asked to), not when the
+// first sound comes.
+const togglePlay = () => {
+  if (!music.path) { const first = playList()[0]; if (first) playPath(first); }
+  else if (player.paused) { wanted = true; cut = false; player.play().catch(() => {}); }
+  else hush();
+  tickPlayers();
+};
 const onPlayerEnded = () => ended(player);
-const onPlayerPlay = () => { const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); };
-const onPlayerPause = () => endFade();   // paused (by its button, a video, the system) in a crossfade: the one ending stops too
-const onPlayerTime = () => fadeSoon();
+const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
+// Paused (by its button, a video, the system) in a crossfade: the one ending stops too. Paused while sound was wanted:
+// the system did it (`cut`), and `wake` starts it again.
+const onPlayerPause = () => { endFade(); if (wanted && !player.ended) cut = true; sayHeard(true); sayPlace(); };
+const onPlayerTime = () => { fadeSoon(); sayHeard(); };
 function wirePlayer(a, on) {
   const f = on ? 'addEventListener' : 'removeEventListener';
+  a[f]('error', onPlayerError);
+  for (const ev of ['loadedmetadata', 'durationchange', 'seeked', 'ratechange']) a[f](ev, sayPlace);
   a[f]('ended', onPlayerEnded);
   a[f]('play', onPlayerPlay);
   a[f]('pause', onPlayerPause);
@@ -7081,6 +7222,7 @@ function crossfadeFrom() {
   player = new Audio();
   player.preload = 'auto';
   player.volume = 0;
+  applySpeed();
   wirePlayer(player, true);
 }
 function fadeIn() {
@@ -7145,7 +7287,7 @@ document.addEventListener('pointerdown', (e) => { if (!fadeFly.hidden && !fadeFl
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !fadeFly.hidden) closeFadeFly(); });
 // Near the end of a track, with crossfade on: the next one begins now.
 function fadeSoon() {
-  if (!view.crossfade || fading || repeat === 'one' || player.paused || !music.path || !isFinite(player.duration)) return;
+  if (!fadeOn() || fading || repeat === 'one' || player.paused || !music.path || !isFinite(player.duration)) return;
   const secs = fadeSecs();
   if (player.duration - player.currentTime > secs || player.duration < secs * 2 || fadeAsked === music.path) return;
   const list = playList(), at = list.indexOf(music.path);
@@ -7153,11 +7295,72 @@ function fadeSoon() {
   fadeAsked = music.path;
   stepTrack(1, true);
 }
+// The system's own controls (the lock screen, the control centre, a headset's buttons): play and pause, next and
+// previous, and the place in the track. Stepping ten seconds is left out on purpose: an iPhone that is offered it
+// shows those two buttons where next and previous were, and the place can be dragged there instead.
+function sayPlace() {
+  if (!('mediaSession' in navigator)) return;
+  const m = nowEl();
+  try {
+    navigator.mediaSession.playbackState = !nowPath() ? 'none' : m.paused ? 'paused' : 'playing';
+    if (isFinite(m.duration) && m.duration > 0) navigator.mediaSession.setPositionState({ duration: m.duration, playbackRate: m.playbackRate || 1, position: Math.min(m.duration, Math.max(0, m.currentTime)) });
+  } catch {}
+}
 if ('mediaSession' in navigator) {
-  navigator.mediaSession.setActionHandler('previoustrack', () => stepTrack(-1));
-  navigator.mediaSession.setActionHandler('nexttrack', () => stepTrack(1));
+  const on = (what, go) => { try { navigator.mediaSession.setActionHandler(what, go); } catch {} };   // one a browser does not know is refused
+  on('previoustrack', () => stepTrack(-1));
+  on('nexttrack', () => stepTrack(1));
+  on('play', () => { const m = nowEl(); if (m === player) { if (!music.path || player.paused) togglePlay(); } else m.play().catch(() => {}); });
+  on('pause', () => { if (nowEl() === player) { hush(); tickPlayers(); } else nowEl().pause(); });
+  on('seekto', (d) => { const m = nowEl(); if (!isFinite(d.seekTime)) return; if (d.fastSeek && m.fastSeek) m.fastSeek(d.seekTime); else m.currentTime = d.seekTime; sayPlace(); });
 }
 if (view.volume != null) player.volume = view.volume;
+applySpeed();
+// The speed's button, in the large player's row: what it is now ("1.25×"); a press opens a flyout with its slider and
+// "as recorded". The speed is this device's, for every track, until it is changed.
+function setSpeed(s) {
+  view.speed = Math.round(Math.max(SPEEDS[0], Math.min(SPEEDS[1], s)) * 100) / 100;
+  store.set('view', view);
+  applySpeed();
+  if (fading) applySpeed(fading.from);
+  for (const b of document.querySelectorAll('.pl-speed')) paintSpeed(b);
+}
+function paintSpeed(b) {
+  b.textContent = speedSaid();
+  b.classList.toggle('on', speed() !== 1);
+  b.title = `Speed: ${speedSaid()}. Press to change it`;
+  b.setAttribute('aria-label', b.title);
+}
+function speedBtn() {
+  const b = el('button', 'pl-speed');
+  paintSpeed(b);
+  b.onclick = (e) => { e.stopPropagation(); if (!speedFly.hidden) closeSpeedFly(); else showSpeedFly(b); };
+  return b;
+}
+const speedFly = el('div');
+speedFly.id = 'speedFly';
+speedFly.hidden = true;
+speedFly.setAttribute('role', 'dialog');
+speedFly.setAttribute('aria-label', 'How fast it plays');
+document.body.append(speedFly);
+function closeSpeedFly() { speedFly.hidden = true; speedFly.replaceChildren(); }
+function showSpeedFly(anchor) {
+  const s = el('input'), said = el('span', 'said', speedSaid()), plain = el('button', 'quiet', 'as recorded');
+  s.type = 'range'; s.min = SPEEDS[0]; s.max = SPEEDS[1]; s.step = 0.05; s.value = speed();
+  s.setAttribute('aria-label', 'How fast it plays: 1 is as recorded');
+  const paint = () => { said.textContent = speedSaid(); plain.disabled = speed() === 1; };
+  s.oninput = () => { setSpeed(Number(s.value)); paint(); };
+  plain.onclick = () => { setSpeed(1); s.value = 1; paint(); s.focus(); };
+  paint();
+  speedFly.replaceChildren(el('span', 'what', 'Speed'), s, said, plain);
+  speedFly.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = speedFly.offsetWidth, h = speedFly.offsetHeight;
+  speedFly.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - w - 8)) + 'px';
+  speedFly.style.top = (r.top > h + 16 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  s.focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!speedFly.hidden && !speedFly.contains(e.target) && !e.target.closest?.('.pl-speed')) closeSpeedFly(); }, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !speedFly.hidden) closeSpeedFly(); });
 
 function transport(withSeek) {
   const row = el('div', 'pl-row');
@@ -7170,7 +7373,7 @@ function transport(withSeek) {
   if (!withSeek) return row;
   const again = iconBtn(...REPEATS[repeat], repeat === 'off' ? 'off' : '');
   again.onclick = cycleRepeat;
-  row.append(shuffleBtn(), again);
+  row.append(shuffleBtn(), again, speedBtn());
   // Keep the track that is playing on this device, or remove its copy.
   if (music.path && !isPending(music.path)) {
     const path = music.path, here = kept.has(path);
@@ -7217,10 +7420,11 @@ function queueRows(where) {
     if (where) row.append(isVideo(p) ? el('small', '', 'video') : pathLabel(p.split('/').slice(0, -1).join(' / ') || 'top level'));
     // Its place in the queue: to the top, one up, one down, to the bottom.
     const moves = el('div', 'mvs'), first = p === queue[0], last = p === queue[queue.length - 1];
-    for (const [icon, label, to, off] of [['top', 'To the top of the queue', 'top', first], ['up', 'One place up', -1, first], ['down', 'One place down', 1, last], ['bottom', 'To the bottom of the queue', 'bottom', last]]) {
+    const now = p === nowPath();
+    for (const [icon, label, to, off] of [['playnext', now ? 'This is playing' : isNext(p) ? 'This plays next' : 'Play next: straight after what is playing', 'next', now || isNext(p)], ['top', 'To the top of the queue', 'top', first], ['up', 'One place up', -1, first], ['down', 'One place down', 1, last], ['bottom', 'To the bottom of the queue', 'bottom', last]]) {
       const b = iconBtn(icon, label, 'q mv');
       b.disabled = off;
-      b.onclick = (e) => { e.stopPropagation(); moveQueue(p, to); };
+      b.onclick = (e) => { e.stopPropagation(); if (to === 'next') playNext(p); else moveQueue(p, to); };
       moves.append(b);
     }
     row.append(moves);
@@ -7319,7 +7523,8 @@ function renderPlayers() {
       head.append(side);
     }
     const row = transport(false);
-    row.append(shuffleBtn(), fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on
+    row.append(shuffleBtn());
+    if (canFade) row.append(fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on. Not where a page cannot set the volume (an iPhone)
     if (canKeep(music.path)) row.append(keepBtn(music.path));   // what is playing, kept on this device
     row.append(el('span', 'pl-time', ''));
     mini.replaceChildren(head, row);
@@ -10170,6 +10375,7 @@ function itemActions(it) {
     const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
     newTab('Open in a new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);   // a book is one tab, whatever its page
     if (!phone.matches) put('Open beside', () => openDoc(open, { side: true }));   // a phone shows one pane: there it would only open it
+    if (it.kind === 'file' && (isAudio(it.path) || isVideo(it.path)) && playable(it.path) && !gateOf(it.path) && nowPath() !== it.path) put('Play next', () => playNext(it.path));
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
       if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
@@ -15653,5 +15859,6 @@ $('moved').onclick = () => { location.href = '/'; };
   focusTree();   // the list starts short, at where you are
   renderNet();
   flush(); // anything left waiting from last time
+  resumeHeard().catch(() => {});   // what was playing when the reader was last closed, ready again, paused
   if (awayFor > AWAY) setTimeout(() => showWhereWas(wasAt), 1200);
 })().catch(showProblem);

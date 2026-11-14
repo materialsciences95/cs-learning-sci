@@ -1729,6 +1729,16 @@
   #fadeFly input { width: 120px; accent-color: var(--accent); }
   #fadeFly .what { font-weight: 600; }
   #fadeFly .said { min-width: 3ch; color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* The speed of the music: its button in the large player's row says what it is; its flyout is the crossfade's, with "as recorded". */
+  #speedFly { position: fixed; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 12px var(--head); }
+  #speedFly[hidden] { display: none; }
+  #speedFly input { width: 140px; accent-color: var(--accent); }
+  #speedFly .what { font-weight: 600; }
+  #speedFly .said { min-width: 5ch; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #speedFly button { padding: 4px 8px; font: inherit; }
+  .pl-row .pl-speed { min-width: 48px; height: 34px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+  .pl-row .pl-speed.on { color: var(--accent2); }
+  @media (pointer: coarse) { #speedFly { flex-wrap: wrap; max-width: calc(100vw - 16px); } #speedFly input { width: 180px; min-height: 32px; } #speedFly button { min-height: 38px; } }
   #tagBtn { flex: none; padding: 4px 8px; color: var(--muted); font: 600 12px var(--head); }
   #tagBtn:disabled { opacity: .45; }
   #tagBtn[hidden] { display: none; }
@@ -2182,7 +2192,7 @@
   /* ---- 14 November 2026: what was added to the reader after 9 October and had kept its square or shadowed look.
      Things that float (a line's menu, the connection, the box that adds by name, the player's two flyouts, the
      chooser, the search over the page): the burnished edge of the highlight menu, and no shadow. ---- */
-  :root[data-edges="soft"] :is(#itemMenu, #statusFly, #tagAsk, #fadeFly, #queueFly, .otherChooser, #seek:not(.full)) {
+  :root[data-edges="soft"] :is(#itemMenu, #statusFly, #tagAsk, #fadeFly, #speedFly, #queueFly, .otherChooser, #seek:not(.full)) {
     border: 1.5px solid transparent; border-radius: var(--r-card); box-shadow: none;
     background: linear-gradient(var(--paper), var(--paper)) padding-box, var(--burnish);
   }

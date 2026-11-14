@@ -1,0 +1,219 @@
+// Music played from this device with the server off, as on a phone left in a pocket (REVIEW.md 135): three tracks kept
+// through the settings, the server's process stopped, then the player as a person and the system use it: play at once,
+// the next track read ahead and begun on the same element as the one before ends, "play next", the speed, the lock
+// screen's controls (navigator.mediaSession), a pause by the system undone when the reader is looked at again, a file
+// that stops with an error opened again where it was, and what was playing ready again after a reload. Run twice: as
+// Chromium, and as an iPhone names itself with the volume a page cannot set (no crossfade there: one element, always).
+// A scratch copy of the sample under server-cpp/build/playback-test/ (ignored by git); never the live workspace.
+//
+//   node test/playback.mjs           (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
+//
+// HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4433.
+// Not a real phone: whether an iPhone lets the page go on with its screen locked is not tried here, only that the page
+// does what the system asks of one.
+import { chromium } from 'playwright-core';
+import { spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
+const work = join(repo, 'server-cpp', 'build', 'playback-test'), ws = join(work, 'ws');
+const port = Number(process.env.HUB_TEST_PORT || 4433), base = `http://localhost:${port}`;
+const results = [], errors = [];
+let label = '';
+const check = (ok, what) => { results.push((ok ? 'ok    ' : 'FAIL  ') + label + what); };
+
+function silence(seconds) {
+  const n = 8000 * seconds, b = Buffer.alloc(44 + n, 128);
+  b.write('RIFF', 0, 'latin1'); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8, 'latin1');
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28);
+  b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36, 'latin1'); b.writeUInt32LE(n, 40);
+  return b;
+}
+const A = 'tunes/a.wav', B = 'tunes/b.wav', C = 'tunes/c.wav';
+function fresh() {
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(join(ws, 'tunes'), { recursive: true });
+  cpSync(join(repo, 'sample'), ws, { recursive: true });
+  mkdirSync(join(ws, 'notes'), { recursive: true });
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+  for (const t of [A, B, C]) writeFileSync(join(ws, t), silence(30));
+}
+
+let server;
+async function startHub() {
+  const hubd = process.env.HUBD || join(repo, 'server-cpp', process.platform === 'win32' ? 'hubd.exe' : 'hubd');
+  if (!existsSync(hubd)) throw new Error(`no server at ${hubd}: build it first (cd server-cpp && make)`);
+  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', join(work, 'state'), '--workspaces', join(work, 'workspaces')], { stdio: 'ignore' });
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(base + '/')).ok) return; } catch { /* not yet */ } await new Promise((ok) => setTimeout(ok, 200)); }
+  throw new Error('the hub did not start');
+}
+async function stopHub() {
+  const gone = new Promise((ok) => server.once('exit', ok));
+  server.kill();
+  await gone;
+  let up = true;
+  try { await fetch(base + '/'); } catch { up = false; }
+  if (up) throw new Error('the hub is still answering');
+}
+
+let browser;
+for (const t of [process.env.HUB_TEST_BROWSER && { executablePath: process.env.HUB_TEST_BROWSER }, { channel: 'chrome' }, {}].filter(Boolean)) {
+  try { browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'], ...t }); break; } catch { /* the next */ }
+}
+if (!browser) throw new Error('no browser found');
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1';
+
+async function run(name, iphone) {
+  label = name;
+  fresh();
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, ...(iphone ? { userAgent: IPHONE } : {}) });
+  // What the page makes and asks of the system, noted: every sound element, every address made for a Blob, and the
+  // handlers given to the system's controls. As an iPhone, the volume is the device's: a page's is always 1.
+  await ctx.addInitScript((phone) => {
+    window.__auds = []; window.__urls = []; window.__ms = {};
+    const Au = window.Audio;
+    window.Audio = function (...a) { const x = new Au(...a); window.__auds.push(x); return x; };
+    window.Audio.prototype = Au.prototype;
+    const make = URL.createObjectURL;
+    URL.createObjectURL = function (b) { const u = make.call(URL, b); window.__urls.push(u); return u; };
+    const set = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+    navigator.mediaSession.setActionHandler = (what, go) => { window.__ms[what] = go; return set(what, go); };
+    if (phone) Object.defineProperty(HTMLMediaElement.prototype, 'volume', { get() { return 1; }, set() {} });
+    // The view's crossfade left on, as from a computer's settings: it must do nothing where it cannot fade.
+    if (phone) try { const v = JSON.parse(localStorage.getItem('view') || '{}'); if (v.crossfade === undefined) { v.crossfade = true; localStorage.setItem('view', JSON.stringify(v)); } } catch {}
+  }, !!iphone);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary')); };
+  // The track playing: the one element that is not paused. `el()` is the player's element whether playing or not: the last made with a file.
+  const now = () => p.evaluate(() => { const a = window.__auds.filter((x) => x.src); const x = a.find((y) => !y.paused) || a[a.length - 1]; return x ? { n: window.__auds.filter((y) => !y.paused && y.src).length, made: window.__auds.length, src: x.src, blob: x.src.startsWith('blob:'), paused: x.paused, rate: x.playbackRate, at: x.currentTime, known: window.__urls.indexOf(x.src) } : null; });
+  const saved = (key) => p.evaluate((k) => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((x) => x.includes(k))) || 'null'), key);
+  const title = () => p.evaluate(() => navigator.mediaSession.metadata?.title || '');
+
+  await start();
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+  await p.click('#mFiles');
+  await p.click('#settingsBtn');
+  await p.locator('button', { hasText: 'keep all music files' }).first().evaluate((x) => x.click());
+  await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' music files copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === '3' && m[2] === '3'; }, null, 60000);
+  check(true, 'three tracks are kept on this device');
+  await p.waitForTimeout(1000);
+  await stopHub();
+
+  // With the server's process stopped: the player, its queue in the order pressed.
+  await start(A);
+  await until(() => document.querySelector('.pane.active .player .pl-play'));
+  if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .player [data-q="${x}"]`), B))) await p.getByText('show as a flat list').first().click();
+  for (const t of [A, B, C]) await p.evaluate((x) => document.querySelector(`.pane.active .player [data-q="${x}"]`).click(), t);
+  check((await saved('queue:'))?.list.join() === [A, B, C].join(), 'queued in the order pressed, with the server off');
+  check(await p.evaluate(() => !!document.querySelector('#mini .pl-fade')) === !iphone, iphone ? 'no crossfade is offered where a page cannot set the volume' : 'crossfade is offered where the volume can be set');
+
+  // Play: the button says so in the same turn as the press, not when the first sound comes.
+  const atOnce = await p.evaluate(() => { const b = document.querySelector('.pane.active .player .pl-play'); b.click(); return b.getAttribute('aria-label'); });
+  check(atOnce === 'Pause', `the play button is drawn as playing at the press (${atOnce})`);
+  await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.3));
+  let n = await now();
+  check(n.blob && n.n === 1, `the kept track plays from this device (${JSON.stringify(n)})`);
+  const made = n.made;   // the sound elements made by now (the player's, and the one the volume is tried on): no more are to be
+
+  // "Play next": the last of the queue put straight after what is playing; then that line says so and is not pressable.
+  const nextBtn = (path) => `.pane.active .player .track[data-path="${path}"] .mvs button[data-icon="playnext"]`;
+  check(await p.evaluate((q) => { const b = document.querySelector(q); return !!b && b.disabled; }, nextBtn(A)) && await p.evaluate((q) => document.querySelector(q)?.disabled === true, nextBtn(B)), '"play next" is on each line of the queue: off for what is playing and for what is next already');
+  await p.evaluate((q) => document.querySelector(q).click(), nextBtn(C));
+  check((await saved('queue:')).list.join() === [A, C, B].join(), `"play next" puts a track straight after what is playing (${(await saved('queue:')).list.join()})`);
+  check(await p.evaluate((q) => document.querySelector(q)?.disabled === true, nextBtn(C)), '  and it then says it plays next');
+
+  // The speed: its button says what it is; the slider in its flyout changes the element, and it is kept.
+  check(await p.textContent('.pane.active .player .pl-speed') === '1×', 'the speed\'s button says 1× to begin with');
+  await p.evaluate(() => document.querySelector('.pane.active .player .pl-speed').click());
+  await until(() => !document.getElementById('speedFly').hidden);
+  await p.evaluate(() => { const s = document.querySelector('#speedFly input'); s.value = 1.5; s.dispatchEvent(new Event('input')); });
+  n = await now();
+  check(n.rate === 1.5 && await p.textContent('.pane.active .player .pl-speed') === '1.5×' && (await saved('view')).speed === 1.5, `the slider sets the speed of what is playing, and it is kept (${n.rate})`);
+  const fits = await p.evaluate(() => { const r = document.getElementById('speedFly').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; });
+  check(fits, 'its flyout fits a phone\'s screen');
+  await p.keyboard.press('Escape');
+  check(await p.evaluate(() => document.getElementById('speedFly').hidden), '  and goes on Escape');
+
+  // The end of a track: the next was read ahead, so its address was made before this one ended, and it begins on the
+  // same element, at the speed chosen.
+  await until((x) => window.__urls.length >= 2, null, 10000).catch(() => {});
+  const before = await p.evaluate(() => window.__urls.length);
+  const first = n.src;
+  await p.evaluate(() => { const a = window.__auds.find((x) => !x.paused && x.src); a.currentTime = a.duration - 0.6; });
+  await until((was) => window.__auds.some((a) => !a.paused && a.src && a.src !== was && a.currentTime > 0.2), first, 10000);
+  n = await now();
+  check(await title() === 'c.wav', `at its end the next in the queue plays (${await title()})`);
+  check(n.blob && n.known >= 0 && n.known < before, `  from a copy read ahead while the one before played (address ${n.known + 1} of ${before} made by then)`);
+  check(n.n === 1 && n.made === made && (iphone || !(await saved('view')).crossfade), `  on the same element: none made for it, one playing (${n.made} made, ${n.n} playing)`);
+  check(n.rate === 1.5, `  at the speed chosen (${n.rate})`);
+
+  // The system's controls.
+  const ms = await p.evaluate(() => Object.keys(window.__ms).filter((k) => window.__ms[k]).sort());
+  check(['nexttrack', 'pause', 'play', 'previoustrack', 'seekto'].every((k) => ms.includes(k)) && !ms.includes('seekforward') && !ms.includes('seekbackward'), `the system's controls have play, pause, next, previous and the place, and no ten-second steps in their place (${ms.join(', ')})`);
+  await p.evaluate(() => window.__ms.pause());
+  await p.waitForTimeout(200);
+  n = await now();
+  const state = await p.evaluate(() => navigator.mediaSession.playbackState);
+  check(n.paused && state === 'paused' && await p.getAttribute('.pane.active .player .pl-play', 'aria-label') === 'Play', `pause from the lock screen pauses, and the reader's button follows (${state})`);
+  // Paused by a press: looking at the reader again does not start it.
+  await p.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('pageshow')); });
+  await p.waitForTimeout(300);
+  check((await now()).paused, '  and it stays paused when the reader is looked at again');
+  await p.evaluate(() => window.__ms.play());
+  await until(() => window.__auds.some((a) => !a.paused));
+  await p.evaluate(() => window.__ms.seekto({ seekTime: 12 }));
+  await p.waitForTimeout(300);
+  n = await now();
+  check(!n.paused && n.at >= 12 && n.at < 14, `play, and the place dragged on the lock screen (${n.at.toFixed(1)} s)`);
+
+  // Paused by the system (a call, another app's sound), not by a press: it starts again when the reader is looked at.
+  await p.evaluate(() => window.__auds.find((a) => a.src).pause());
+  await p.waitForTimeout(200);
+  check((await now()).paused, 'paused by the system');
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await until(() => window.__auds.some((a) => !a.paused), null, 5000).then(() => check(true, '  it starts again when the reader is looked at'), () => check(false, '  it starts again when the reader is looked at'));
+
+  // The file stops with an error (its address gone): opened again where it was.
+  await p.evaluate(() => { const a = window.__auds.find((x) => x.src); a.pause(); });   // its place is written down as it pauses
+  await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await until(() => window.__auds.some((a) => !a.paused), null, 5000).catch(() => {});
+  const bad = await p.evaluate(() => { const a = window.__auds.find((x) => x.src); const was = a.src; a.src = 'blob:' + location.origin + '/00000000-0000-0000-0000-000000000000'; return was; });
+  await until((gone) => window.__auds.some((a) => !a.paused && a.src.startsWith('blob:') && !a.src.endsWith('000000000000') && a.currentTime > 11), bad, 10000)
+    .then(async () => { const x = await now(); check(await title() === 'c.wav' && x.made === made, `a file that stops with an error is opened again where it was (${x.at.toFixed(1)} s)`); }, async () => check(false, `a file that stops with an error is opened again where it was (${JSON.stringify(await now())})`));
+
+  // Next from the lock screen; then the reader closed and opened, still with the server off: what was playing is
+  // ready again, paused, at its place.
+  await p.evaluate(() => window.__ms.nexttrack());
+  await until(() => navigator.mediaSession.metadata?.title === 'b.wav' && window.__auds.some((a) => !a.paused && a.currentTime > 0.2), null, 10000).then(() => check(true, 'next from the lock screen plays the next in the queue'), () => check(false, 'next from the lock screen plays the next in the queue'));
+  await p.evaluate(() => { window.__ms.seekto({ seekTime: 20 }); });
+  await p.waitForTimeout(400);
+  await p.evaluate(() => window.__ms.pause());
+  await p.waitForTimeout(200);
+  await start();
+  await until(() => window.__auds.some((a) => a.src && a.readyState >= 1 && a.currentTime > 1), null, 15000).catch(() => {});
+  n = await now();
+  check(!!n && n.paused && n.blob && n.at >= 19.5 && n.at < 22 && await title() === 'b.wav' && n.rate === 1.5, `after the reader is opened again with the server off, what was playing is ready, paused, at its place and speed (${JSON.stringify(n && { paused: n.paused, at: n.at, rate: n.rate })}, ${await title()})`);
+  check(await p.evaluate(() => /b\.wav/.test(document.getElementById('mini').textContent) && !document.getElementById('mini').hidden), '  and named in the small player');
+  await ctx.close();
+}
+
+try {
+  await run('', false);
+  await run('[as an iPhone] ', true);
+} catch (e) {
+  results.push('FAIL  ' + label + e.message.split('\n')[0]);
+} finally {
+  server?.kill();
+  await browser.close();
+}
+for (const r of results) console.log(r);
+for (const e of errors) console.log('page error: ' + e);
+const failed = results.filter((r) => r.startsWith('FAIL')).length;
+console.log(failed ? `${failed} failed` : 'all passed');
+process.exitCode = failed ? 1 : 0;

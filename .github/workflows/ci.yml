@@ -92,6 +92,10 @@ jobs:
       - name: The reader with the server stopped (kept copies, and files added offline then sent)
         if: success() || failure()
         run: node hub/test/offline.mjs
+      # Music from the device with the server's process stopped, as on a phone in a pocket (REVIEW.md 135).
+      - name: Music played with the server stopped (the next track read ahead, the lock screen's controls, speed, play next)
+        if: success() || failure()
+        run: node hub/test/playback.mjs
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -99,5 +103,6 @@ jobs:
           path: |
             server-cpp/build/browser-test
             server-cpp/build/offline-test
+            server-cpp/build/playback-test
             server-cpp/small.txt
           if-no-files-found: ignore
