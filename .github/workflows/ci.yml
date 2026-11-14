@@ -67,6 +67,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/copy.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
+      - name: One scale for the sizes in the page's stylesheet
+        run: node hub/test/scale.mjs
       - name: Build the server
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" hubd
       - name: Server tests (unit checks, recorded answers, links, folders served where they are)
