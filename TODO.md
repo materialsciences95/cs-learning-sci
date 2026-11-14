@@ -24,6 +24,16 @@ Asked: "Cards under folders/collections etc in grids should each be smaller prop
 - [x] Against the real `hubd` (mbedTLS 3.6.2 built with the new `server-cpp/scripts/mbedtls.sh`): `node hub/test/browser.mjs "inbox folders"` passes (at the phone's width, an opened folder's cards 109px against the page's 166 at slider 150, 43 against 79 at 70); `npm run test:offline` (the server's process stopped) all passed; `make test` passes.
 - [x] `server-cpp/scripts/mbedtls.sh`: builds mbedTLS 3.6.2 from its source into `server-cpp/build/mbedtls` (ignored by git), once; the Makefile looks there first, so `make` needs no `MBEDTLS=` after it. For a machine whose system has only 2.x (Ubuntu 24.04, the cloud sessions' containers, older Raspberry Pi OS; `WINDOWS.md`). Asked for so that each session need not be told again.
 - [ ] Not tried: a real iPhone; Windows (no server change; the Makefile's new first place to look, `build/mbedtls`, is absent there, so nothing changes).
+## The settings tidied; sides and middle themed apart (14 November 2026; `REVIEW.md` 129)
+
+Asked: "Settings buttons up top on the nav, need cleaning up visually / space wise. also would like option to have left and right one style and the middle another". Taken as: regroup and even out the settings at the top of the file list, and let the two side panes share one theme while the middle has another. "Style" was read as the theme; if it meant soft or square edges per part, that is the item left below.
+
+- [x] Three groups, Look, Text, Getting around (`#sideTools .setGroup`, `.setSize` in `index.html`): menus the whole width; switches as tick boxes, two to a line where the list is 290 px or wider; the text size as A−, the size now (`#fsNow`), A+. 44 px on a phone as before (`REVIEW.md` 70).
+- [x] "one theme" (a button) became "Panes" (a menu, `#themeMode`): one theme / sides and middle / each its own (`themeMode`, `applyPaneThemes` in `app.js`). Sides and middle: `#themeSide`, labelled "Sides: …", themes `#side` and `#right`; the middle has the reader's theme. Pane menus hidden, not greyed, when unused; each keeps its value. Offered on a phone too.
+- [x] Kept as `themeMode` on the device (old `themeOne` read once); in the look sent to the server, `themeMode` replaces `themeOne` (`server-cpp/API.md`).
+- [x] `test/browser.mjs` (layout, phone): the panes menu shown, pane menus hidden under one theme, a sides-and-middle check; high contrast's pane check moved from the button to the menu. **Not run here**: hubd could not be built (mbedTLS 2.28 on that machine). Checked instead on a stand-in server in Chromium (computer and phone sizes, a reload, an old `themeOne`, the stand-in stopped with the page from the service worker).
+- [ ] Run `npm test` (browser suite) and `npm run test:offline` against hubd; look at it on the iPhone.
+- [ ] If asked: soft or square edges per part too (the sides soft, the middle square, or the other way), which the panes menu could carry.
 
 ## Sheets: highlights and notes brought together (13 November 2026; step 1 built, step 2 planned; `REVIEW.md` 127)
 

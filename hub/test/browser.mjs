@@ -1060,8 +1060,20 @@ const checks = [
     // The settings.
     await m.click('#mFiles');
     await m.click('#settingsBtn');
-    const settings = await m.evaluate(() => ({ panes: ['themeOne', 'themeSide', 'themeMiddle', 'themeRight'].map((id) => getComputedStyle(document.getElementById(id)).display), small: [...document.querySelectorAll('#sideTools :is(button, select)')].filter((b) => b.offsetWidth && b.getBoundingClientRect().height < 43).length }));
-    check(t, settings.panes.every((d) => d === 'none') && settings.small === 0, `the settings: no pane themes, every control 44 px (${JSON.stringify(settings)})`);
+    const settings = await m.evaluate(() => ({ mode: getComputedStyle(document.getElementById('themeMode')).display, panes: ['themeSide', 'themeMiddle', 'themeRight'].map((id) => getComputedStyle(document.getElementById(id)).display), small: [...document.querySelectorAll('#sideTools :is(button, select)')].filter((b) => b.offsetWidth && b.getBoundingClientRect().height < 43).length }));
+    check(t, settings.mode !== 'none' && settings.panes.every((d) => d === 'none') && settings.small === 0, `the settings: the panes menu, no pane menus while there is one theme, every control 44 px (${JSON.stringify(settings)})`);
+    // Sides and middle (14 November 2026): the drawers at the left and the right one theme, the page another.
+    const sides = await m.evaluate(() => {
+      const mode = document.getElementById('themeMode'), side = document.getElementById('themeSide');
+      mode.value = 'sides'; mode.dispatchEvent(new Event('change'));
+      side.value = 'panel-midnight'; side.dispatchEvent(new Event('change'));
+      const shown = ['themeSide', 'themeMiddle', 'themeRight'].map((id) => !document.getElementById(id).hidden), label = side.options[side.selectedIndex].text;
+      const themes = ['side', 'work', 'right'].map((id) => document.getElementById(id).dataset.theme || '');
+      mode.value = 'one'; mode.dispatchEvent(new Event('change'));
+      return { shown, label, themes, after: ['side', 'work', 'right'].map((id) => document.getElementById(id).dataset.theme || '') };
+    });
+    check(t, sides.shown.join() === 'true,false,false' && sides.label === 'Sides: Midnight' && sides.themes.join() === 'panel-midnight,,panel-midnight' && sides.after.join() === ',,',
+      `sides and middle: one menu, "Sides: …", the file list and the notes take it and the page does not; one theme again puts it back (${JSON.stringify(sides)})`);
     await m.evaluate(() => document.getElementById('backdrop').click());
     // The notes, a sheet.
     await m.click('#mNotes');
@@ -2076,10 +2088,10 @@ const checks = [
     const aids = await p.evaluate(() => { const a = document.querySelector('.pane .md a'); return { on: document.documentElement.dataset.contrast, link: a ? getComputedStyle(a).textDecorationLine : 'underline' }; });
     check(t, aids.on === 'high' && aids.link === 'underline', `and links are underlined (${JSON.stringify(aids)})`);
     // A pane with a theme of its own: its colours are pushed apart too.
-    await p.evaluate(() => { document.getElementById('themeOne').click(); const s = document.getElementById('themeRight'); s.value = 'dim'; s.dispatchEvent(new Event('change')); });
+    await p.evaluate(() => { const mode = document.getElementById('themeMode'); mode.value = 'each'; mode.dispatchEvent(new Event('change')); const s = document.getElementById('themeRight'); s.value = 'dim'; s.dispatchEvent(new Event('change')); });
     const right = await measure('right');
     check(t, !bars('dim (right pane)', right).length, `a pane with a theme of its own (Dim on the right) meets them too (ink ${right.ink.toFixed(1)}, muted ${right.muted.toFixed(1)})`);
-    await p.evaluate(() => { const s = document.getElementById('themeRight'); s.value = ''; s.dispatchEvent(new Event('change')); document.getElementById('themeOne').click(); });
+    await p.evaluate(() => { const s = document.getElementById('themeRight'); s.value = ''; s.dispatchEvent(new Event('change')); const mode = document.getElementById('themeMode'); mode.value = 'one'; mode.dispatchEvent(new Event('change')); });
     await p.reload();
     await until(p, () => document.querySelector('.pane .md h1'));
     const kept = await p.evaluate(() => ({ on: document.documentElement.dataset.contrast, pressed: document.getElementById('contrastToggle').getAttribute('aria-pressed'), theme: document.documentElement.dataset.theme }));
