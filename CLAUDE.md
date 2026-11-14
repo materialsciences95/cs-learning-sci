@@ -77,7 +77,7 @@ The hub is installed on the user's phone (an iPhone) as a home-screen web app an
 
 ## Several threads at once
 
-When several threads (Claude sessions) are working on this repository at the same time, do not open a pull request, or run CI, for each one as it finishes. Wait until all of them are done, then make one joint pull request with all their work and let CI run once on it. A thread that finishes first pushes its branch and waits (saying so), rather than opening its own.
+When several threads (Claude sessions) are working on this repository at the same time, do not open a pull request, or run CI, for each one as it finishes. Wait until all of them are done, then make one joint pull request with all their work and let CI run once on it. A thread that finishes first pushes its branch and waits (saying so), rather than opening its own. CI runs on a pull request and on `main`, not on a push to a branch (since 14 November 2026), so pushing a branch costs no run.
 
 ## Notes
 

@@ -1,6 +1,6 @@
 name: ci
 
-# The hub, checked on every push and pull request: the server built and its tests (the unit checks, the recorded
+# The hub, checked on every pull request and on main: the server built and its tests (the unit checks, the recorded
 # answers, links, folders served where they are, memory on both profiles), the reader in a browser, and the reader with the server stopped (hub/test/offline.mjs). A pull request
 # that moves the document engine to a new version is checked here before it is merged.
 #
@@ -10,8 +10,12 @@ name: ci
 # Devbox (hub/package.json: github:klyle-11/devbox#semver:…, the console) is public: the same rewrite reaches it, and a
 # fine-grained token can read any public repository, so the token needs nothing more for it.
 
+# A push is checked on main only; a branch is checked by its pull request (14 November 2026). Before, every push to a
+# branch ran this, and a branch with a pull request open ran it twice for one commit: several threads work at once and
+# their work goes in as one pull request, checked once (CLAUDE.md, "Several threads at once").
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
