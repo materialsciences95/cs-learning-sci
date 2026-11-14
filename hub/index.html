@@ -1005,6 +1005,10 @@
   #gate .scanPart { margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--rule); }
   #gate h2 + .scanPart, #gate p + .scanPart { border-top: 0; padding-top: 0; }
   #gate .scanPart:first-of-type { border-top: 0; padding-top: 0; margin-top: 8px; }
+  /* "Every page": a box of its own, a shade darker than the dialog and round, so it is not taken for one page's. */
+  #gate .scanPart.scanAll { padding: 10px 12px 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--shade); }
+  #gate .scanPart.scanAll + .scanPart { border-top: 0; }
+  #gate .scanPart.scanAll label.check { margin-bottom: 0; }
   #gate .scanHead { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   #gate .scanPart ol.scanPages { margin-top: 0; }
   #gate .scanPart > p.sub { margin-bottom: 0; }

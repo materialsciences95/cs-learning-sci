@@ -3811,7 +3811,9 @@ function openScan(first = [], edit = null, tags = []) {
     // those of every page ran together as a heap of buttons): the pages, each with its own controls; adding one; what
     // goes for every page; the document.
     const part = (head, ...kids) => { const s = el('section', 'scanPart'); s.append(el('div', 'scanHead', head), ...kids); return s; };
-    c.append(part('Pages', list, moved, says), part('Add a page', shot, ' ', pick), part('Every page', defs, allRow, keepBox.w), part('The document', nameWrap, ocrSays), make, progress, cancel);
+    const every = part('Every page', defs, allRow, keepBox.w);
+    every.classList.add('scanAll');   // in a box of its own, a shade darker (asked): what is in it goes for all the pages
+    c.append(part('Pages', list, moved, says), part('Add a page', shot, ' ', pick), every, part('The document', nameWrap, ocrSays), make, progress, cancel);
   }, true);
   paint();
   paintOcr();
