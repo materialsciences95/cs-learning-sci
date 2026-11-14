@@ -687,7 +687,7 @@ const checks = [
       const n = [...document.querySelectorAll('#notes .note.onWords')].find((x) => x.querySelector('.notePic')), q = n?.querySelector('.quote'), tx = n?.querySelector('.text');
       return { quote: q && getComputedStyle(q).fontSize, italic: q && getComputedStyle(q).fontStyle, text: tx && getComputedStyle(tx).fontSize, under: tx && q && tx.getBoundingClientRect().left - q.getBoundingClientRect().left };
     });
-    check(t, look.quote === '16px' && look.italic === 'italic' && look.text === '15px' && look.under === 11, `in the notes, the words a touch larger and italic, and what is written on one left edge with them, the colour bar alone to the left (${JSON.stringify(look)})`);
+    check(t, look.quote === '16px' && look.italic === 'italic' && look.text === '15px' && look.under >= 20, `in the notes, the words a touch larger and italic at the left, what is written in under them (${JSON.stringify(look)})`);
     // The line under a note (REVIEW.md 131): when at its start; reply, edit, copy and "more" at its end, together on a line
     // (under the when where that is long);
     // link and delete behind "more", delete in the colour of what is not undone.

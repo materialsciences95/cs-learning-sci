@@ -5,7 +5,8 @@
 Asked: "Evaluate how gestalt principles can be used in the ui app wide, desktop and phone", against eight (proximity, similarity, closure, continuity, symmetry, figure/ground, common fate, visual hierarchy). The review was done on a scratch copy at 1440 px and at a phone's size in Chromium (not the iPhone; not dark mode, the other themes, PDF or book pages, focus mode, or the scan dialog, which its own thread is reworking). Then asked: "Yes lets go" to the first fixes. Its findings, in the order to do them:
 
 - [x] Settings drawn under their own cut: open, they have the sidebar to themselves (`REVIEW.md` 131).
-- [x] The note card: one left edge; when, then reply, edit, copy, "⋯"; link and delete behind "⋯"; buttons quiet until wanted (`REVIEW.md` 131).
+- [x] The note card: when, then reply, edit, copy, "⋯"; link and delete behind "⋯"; buttons quiet until wanted (`REVIEW.md` 131). The step in under a highlight's words stays: one left edge was tried and taken back, asked.
+- [x] The switches of each settings group together in one shaded box with no border (`.setSwitches`), asked after seeing the first fixes.
 - [x] The side player's time past the sidebar's edge: its row wraps.
 - [x] "The note box hides the end of a page": not so, room is kept (`--note-room`). Nothing to do.
 - [ ] One button system and one meaning for red. At least eight looks for a button now (the player's squares, the sheet's pill switch, outlined rectangles, red text, a red pill, a dashed pill, a red box, the browser's own menus); red is a link, an act, the current file and a warning ("not found in this document as it is now"). Three kinds (primary filled, secondary outlined with `--r-ctl`, quiet text); menus in place of the browser's (`export…`, `copy as…`); warnings a look of their own; what is not undone (`remove folder…`) apart from the rest.
