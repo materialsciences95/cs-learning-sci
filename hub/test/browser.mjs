@@ -3265,6 +3265,19 @@ const checks = [
     await m.click('.pane.active summary[data-folder="trips"] .fwords');
     await until(m, () => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelector('.thumb[data-path="trips/notes.md"]'));
     check(t, await m.evaluate((n) => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelectorAll('.thumb').length === n, n), 'opened, its files are cards under it, as many as its line says');
+    // Its cards are smaller than the page's own would be in the same width, and by more when the slider is moved down (14 November 2026).
+    const sizes = (v) => m.evaluate((v) => {
+      const s = document.querySelector('.pane.active .listBar .cardSize input');
+      s.value = v; s.dispatchEvent(new Event('input'));
+      return new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const g = document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelector('.thumbs.inner'), w = g.clientWidth - 16;
+        const cols = Math.max(1, Math.floor((w + 8) / (v + 8))), theirs = (w - 8 * (cols - 1)) / cols, mine = g.querySelector('.thumb').getBoundingClientRect().width;
+        ok({ v, theirs: Math.round(theirs), mine: Math.round(mine), ratio: mine / theirs });
+      })));
+    }, v);
+    const big = await sizes(150), small = await sizes(70);
+    await sizes(150);   // as it was, for what follows
+    check(t, big.mine < big.theirs && small.mine < small.theirs && small.ratio < big.ratio, `an opened folder's cards are smaller than the page's own, more so with the slider down (${JSON.stringify([big, small])})`);
     await m.click('.pane.active summary[data-folder="trips"] .fopen');
     await until(m, () => document.querySelector('.pane.active h1')?.textContent && !/^Inbox$/.test(document.querySelector('.pane.active h1').textContent));
     check(t, true, '“open” goes to the folder’s own page');

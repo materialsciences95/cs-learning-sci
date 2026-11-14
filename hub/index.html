@@ -1015,6 +1015,15 @@
   .listing .item small + small { flex: none; }
   /* cards in columns, each the shape of its picture; --card is how wide one is (the size slider) */
   .thumbs { columns: var(--card, 150px); column-gap: 8px; }
+  /* Cards inside something opened out on a page (a folder's files on the inbox's page, a folder's run of cards when a
+     list is grouped by folder: `.thumbs.inner`, marked in app.js) are smaller than the page's own, by more the smaller
+     the slider sets them: .85 × size − 20px is about 56% of the card at the slider's least (70px), 72% at the usual
+     150px, 80% at its most (420px); never under 40px. The same one slider sets both. app.js (innerColumns) also sets
+     how many columns, always more than the page's own cards take in that width, so they stay smaller on a phone. */
+  .thumbs.inner { columns: max(40px, calc(var(--card, 150px) * .85 - 20px)); column-gap: 6px; }
+  .thumbs.inner .thumb { margin-bottom: 6px; }
+  .thumbs.inner .thumb b { padding: 2px 4px; font-size: 11px; }
+  .thumbs.inner .thumb .keepB { top: 3px; right: 3px; width: 24px; height: 24px; padding: 4px; }
   .thumb { display: block; padding: 0; margin: 0 0 8px; break-inside: avoid; border: 1px solid var(--rule); background: var(--shade); aspect-ratio: 1; overflow: hidden; position: relative; }
   /* The inbox's page: what came in a folder is one line for the folder, closed (inboxGroup in app.js); opened, its cards. */
   details.inboxFolder { margin: 0 0 8px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); }
@@ -1849,6 +1858,7 @@
     .collAddB { padding: 10px 18px; font-size: 15px; }
     .track .q, .listing .item .q, .viewbar .q { width: 34px; height: 34px; padding: 6px; }
     .viewbar .keepB, .thumb .keepB { width: 34px; height: 34px; padding: 7px; }
+    .thumbs.inner .thumb .keepB { width: 30px; height: 30px; padding: 6px; }
     /* Lists on a phone (REVIEW.md 69; TODO.md, the phone fixes, c): a folder's, a collection's and the library's folders
        are one line each (the sign, or the picture from inside, the name and how much is in it, keep, play), not two
        columns of large cards with the same sign; ⋯ › "Show the folders as cards" brings the cards back (view.phoneCards).

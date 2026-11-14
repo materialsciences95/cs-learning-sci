@@ -8697,9 +8697,32 @@ function setCardSize(n) {
   if (!(n >= 70 && n <= 420)) return;
   state.cardSize = Math.round(n);
   for (const g of document.querySelectorAll('.thumbs')) g.style.setProperty('--card', state.cardSize + 'px');
+  for (const g of document.querySelectorAll('.thumbs.inner')) innerColumns(g);
   for (const s of document.querySelectorAll('.cardSize input')) if (s !== document.activeElement) s.value = state.cardSize;   // every slider says the one size
   clearTimeout(cardSaved);
   cardSaved = setTimeout(save, 400);
+}
+// Cards inside something opened out on a page (a folder's files on the inbox's page; a run of cards under its folder's
+// heading when a list is grouped by folder) are smaller than the page's own, and by more the smaller the slider sets
+// them (14 November 2026). Their width is aimed at .85 × size − 20px (about 56% of a card at the slider's least, 72% at
+// 150px, 80% at its most; never under 40px), and they always come in more columns than the page's own cards would in
+// the same width, so on a phone, where the page's cards stretch to fill one or two columns, these are still smaller.
+// Set from the grid's own width (one ResizeObserver for them all) and again when the slider moves. The style sheet's
+// `.thumbs.inner` is the same aim without the count, for the moment before this runs.
+const innerSeen = new ResizeObserver((all) => { for (const e of all) innerColumns(e.target); });
+function innerColumns(grid) {
+  const w = grid.clientWidth - (parseFloat(getComputedStyle(grid).paddingLeft) || 0) - (parseFloat(getComputedStyle(grid).paddingRight) || 0);
+  if (!(w > 0)) return;
+  const size = cardSize(), aim = Math.max(40, size * 0.85 - 20);
+  const theirs = Math.max(1, Math.floor((w + 8) / (size + 8)));   // how many columns the page's own cards take here (gap 8px)
+  const n = Math.max(theirs + 1, Math.floor((w + 6) / (aim + 6)));   // gap 6px inside
+  if (grid.style.columns !== `auto ${n}`) grid.style.columns = `auto ${n}`;
+}
+function innerGrid() {
+  const grid = el('div', 'thumbs inner');
+  grid.style.setProperty('--card', cardSize() + 'px');
+  innerSeen.observe(grid);
+  return grid;
 }
 // The slider that sets it. One size holds for every page of cards, and a page has one slider only: the one in the bar
 // over its list, beside the sort. A page with no such bar (the front page's folders alone, a folder's cards with nothing
@@ -9724,8 +9747,7 @@ function inboxGroup(folder, items, pane, when) {
   det.append(sum);
   const fill = () => {
     if (det.querySelector('.thumbs')) return;
-    const grid = el('div', 'thumbs');
-    grid.style.setProperty('--card', cardSize() + 'px');
+    const grid = innerGrid();   // inside the folder opened out: smaller than the page's own cards
     for (const d of items.slice(0, INBOX_MAX)) grid.append(inboxCard(d, pane, folder));
     det.append(grid);
     if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
@@ -10705,11 +10727,12 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
       if (grouped) {
         const by = new Map();
         for (const d of items) by.set(whereOf(d), [...(by.get(whereOf(d)) || []), d]);
-        for (const [where, group] of by) { listing.append(el('h5', '', where)); thumbGrid(group); }
+        for (const [where, group] of by) { listing.append(el('h5', '', where)); thumbGrid(group, true); }
       } else thumbGrid(items);
     };
-    const thumbGrid = (items) => {
-      const grid = el('div', 'thumbs');
+    // `inner`: a run of cards under its folder's heading (grouped by folder), smaller than the page's own (.thumbs.inner).
+    const thumbGrid = (items, inner = false) => {
+      const grid = inner ? innerGrid() : el('div', 'thumbs');
       grid.style.setProperty('--card', cardSize() + 'px');
       for (const d of items) {
         const t = el('div', 'thumb');
