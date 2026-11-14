@@ -1712,6 +1712,23 @@
   .pl-shuf[aria-pressed="true"] { color: var(--accent2); }
   #queueFly { position: fixed; z-index: 40; display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 200px; padding: 8px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 13px var(--head); }
   #queueFly[hidden] { display: none; }
+  /* The player as a sheet from the foot of a phone's screen (openPlaySheet in app.js), and the note box's button for it.
+     Over the drawers (8) and under a question, a dialog and the flyouts (30 and up), which open from inside it. */
+  #playSheet, #musicBtn { display: none; }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    #playSheet { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; background: rgba(0, 0, 0, .4); }
+    #playSheet[hidden] { display: none; }
+    #playSheet .card { position: relative; display: flex; flex-direction: column; width: 100%; height: 88vh; height: 88dvh; padding: 24px 0 0; border-top: 1px solid var(--rule); border-radius: var(--r-panel) var(--r-panel) 0 0; background: var(--paper); box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); }
+    #playSheet .card::before { content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 4px; translate: -50% 0; border-radius: var(--r-xs); background: var(--rule); }
+    #playSheet button.x { position: absolute; top: 12px; right: 12px; z-index: 1; min-height: 36px; padding: 4px 10px; border: 0; background: none; color: var(--muted); font: 14px var(--head); }
+    #playSheet .player { padding: 12px 16px calc(24px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+    #playSheet .player .now { padding-right: 64px; }
+    /* only on the one line the note box is while reading: with a note being written its row is full on a narrow phone */
+    #composer.idle #musicBtn { display: block; order: 4; flex: none; width: 36px; height: 36px; padding: 6px; border: 0; background: none; color: var(--muted); }
+    #composer.idle #musicBtn[hidden] { display: none; }
+    #musicBtn svg { display: block; width: 100%; height: 100%; }
+    #musicBtn.on { color: var(--accent2); }
+  }
   #queueFly .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 4px 4px; }
   #queueFly .what { font-weight: 600; }
   #queueFly .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }

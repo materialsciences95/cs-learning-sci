@@ -5878,6 +5878,7 @@ document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLe
 
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false } = {}) {
   if (!docOf(path)) return;
+  closePlaySheet();   // the player's sheet, if it was up: something else is being gone to
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
   // beside it, so the note's document stays where it is.
   if (looking && !looking.ending && !phone.matches && !back && !starting && pane === looking.pane && path !== looking.doc) side = true;
@@ -6827,7 +6828,7 @@ document.body.append(queueFly);
 let queueFlyAt = null;   // the button it was opened from, to put it beside again when the players are drawn again
 function closeQueueFly() { queueFly.hidden = true; queueFly.replaceChildren(); queueFlyAt = null; }
 function showQueueFly(anchor, focus) {
-  queueFlyAt = anchor.closest('#mini') ? '#mini .pl-shuf' : '.player .pl-shuf';
+  queueFlyAt = anchor.closest('#mini') ? '#mini .pl-shuf' : anchor.closest('#playSheet') ? '#playSheet .pl-shuf' : '.player .pl-shuf';
   const sw = el('div', 'seg'), off = el('button', '', 'Off'), on = el('button', '', 'On');
   sw.setAttribute('role', 'group');
   sw.setAttribute('aria-label', 'Shuffle');
@@ -7437,6 +7438,66 @@ function queueRows(where) {
   }
   return rows;
 }
+// The player on a phone, as a sheet from the foot of the screen (14 November 2026, asked): the same page as the one
+// showPlayer puts in a pane (what is playing, the controls, the queue, every track), drawn by renderPlayers into a
+// `.player` like any other, over whatever is open, so the page being read is not left. Opened from the name of what
+// is playing in the list's foot (#mini) and from the note box's music button (#musicBtn), which is there when the
+// list is not. Closed by its "close", a swipe down (swipeDown), a press on the veil, Escape, or by going somewhere
+// (openDoc, startPick). Its `.player` is in the page only while it is open: a closed sheet is never drawn.
+const playSheet = el('div'), playCard = el('div', 'card swipes'), playBox = el('div', 'player');
+playSheet.id = 'playSheet';
+playSheet.hidden = true;
+playSheet.setAttribute('role', 'dialog');
+playSheet.setAttribute('aria-modal', 'true');
+playSheet.setAttribute('aria-label', 'The player and the queue');
+{
+  const x = el('button', 'x', 'close');
+  x.onclick = () => closePlaySheet();
+  playCard.append(x);
+  playSheet.append(playCard);
+  document.body.append(playSheet);
+  playSheet.onclick = (e) => { if (e.target === playSheet) closePlaySheet(); };
+  swipeDown(playCard, () => closePlaySheet());
+  // Escape closes it, once whatever was opened over it (a question, a flyout, a menu, a dialog) has been closed.
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !playSheet.hidden && askEl.hidden && queueFly.hidden && !gateOpen() && !document.querySelector('#itemMenu, #fadeFly:not([hidden])')) { e.stopPropagation(); closePlaySheet(); } }, true);
+  phone.addEventListener('change', () => { if (!phone.matches) closePlaySheet(); });   // turned to a width that has the list beside the page
+}
+function openPlaySheet() {
+  if (!playSheet.hidden) return;
+  playCard.append(playBox);
+  playSheet.hidden = false;
+  renderPlayers();
+  playBox.scrollTop = 0;
+  musicBtn.setAttribute('aria-expanded', 'true');
+  playCard.querySelector('.x').focus({ preventScroll: true });
+}
+function closePlaySheet() {
+  if (playSheet.hidden) return;
+  playSheet.hidden = true;
+  playBox.remove();
+  playBox.replaceChildren();
+  playCard.style.transform = '';
+  musicBtn.setAttribute('aria-expanded', 'false');
+  if (queueFlyAt?.startsWith('#playSheet')) closeQueueFly();
+}
+// The note box's music button, on a phone: the list (and the player's line at its foot) is a drawer there, out of
+// sight while reading. Shown when there is something to play; marked while something is playing (tickPlayers).
+const musicBtn = el('button');
+musicBtn.id = 'musicBtn';
+musicBtn.type = 'button';
+musicBtn.hidden = true;
+musicBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>';
+musicBtn.setAttribute('aria-haspopup', 'dialog');
+musicBtn.setAttribute('aria-expanded', 'false');
+musicBtn.onclick = () => openPlaySheet();
+$('send').before(musicBtn);
+function paintMusicBtn() {
+  musicBtn.hidden = !music.path && !tracks().length;
+  const on = !!music.path && !player.paused;
+  musicBtn.classList.toggle('on', on);
+  musicBtn.title = on ? 'Playing: ' + showName(music.path) + '. Press for the player and the queue.' : 'The player and the queue';
+  musicBtn.setAttribute('aria-label', musicBtn.title);
+}
 const miniQ = { now: null, top: 0 };   // the sidebar's queue: what was playing when it was last drawn, and how far it was scrolled
 function renderPlayers() {
   const name = music.path ? music.path.split('/').pop() : 'Nothing playing', dir = music.path ? music.path.split('/').slice(0, -1).join(' / ') || 'top level' : '';
@@ -7504,10 +7565,11 @@ function renderPlayers() {
     mini.replaceChildren(title, row);
   } else if (music.path) {
     const title = el('a', '', '♪ ' + name);
-    title.title = 'Open the player and playlist to the side; press again to open it in the main pane';
+    title.title = phone.matches ? 'Open the player and the queue, from the foot of the screen' : 'Open the player and playlist to the side; press again to open it in the main pane';
     // The player opens to the right first, leaving what is being read where it is.
-    // With the player already there, the next press opens it in the main pane.
-    title.onclick = () => openDoc(music.path, isAudio(state.panes[1]?.active) ? { pane: 0 } : { pane: 0, side: true });
+    // With the player already there, the next press opens it in the main pane. On a phone, which shows one pane, it
+    // rises from the foot of the screen instead (openPlaySheet), over the list and whatever is open.
+    title.onclick = () => (phone.matches ? openPlaySheet() : openDoc(music.path, isAudio(state.panes[1]?.active) ? { pane: 0 } : { pane: 0, side: true }));
     // Beside the name, the same two ways said plainly (12 November 2026, asked): ○ opens the player here, in the main
     // pane; → in the right pane (not on a phone, which shows one pane).
     const head = el('div', 'mini-head'), here = el('button', 'ic mini-open', '○');
@@ -7570,6 +7632,7 @@ function markPlaying() {
   if (music.path) for (const row of treeEl.querySelectorAll('.file')) if (row.dataset.path === music.path || (folderOf(music.path) && row.dataset.path === musicLine(folderOf(music.path)))) row.classList.add('playing');
 }
 function tickPlayers() {
+  paintMusicBtn();
   for (const b of document.querySelectorAll('.pl-play')) setIcon(b, player.paused ? 'play' : 'pause', player.paused ? 'Play' : 'Pause');
   for (const t of document.querySelectorAll('.pl-time:not(.v-time)')) t.textContent = clock(player.currentTime) + ' / ' + clock(player.duration);
   for (const b of document.querySelectorAll('.v-play')) setIcon(b, bg && !bg.el.paused ? 'pause' : 'play', bg && !bg.el.paused ? 'Pause' : 'Play');
@@ -13045,6 +13108,7 @@ function togglePick(item) {
 // begins one from its own page, with the list put away, or the search closed).
 // `here`: begun from a line (a long press): nothing is opened or moved, the bar comes up where the user is.
 function startPick(items = [], into = null, tag = null, here = false) {
+  closePlaySheet();   // the list is where things are picked
   pick.on = true;
   pick.sel = phone.matches || touch.matches;
   document.body.classList.toggle('selecting', pick.sel);
@@ -13121,6 +13185,7 @@ linkBtn.innerHTML = REF_ICON;
 linkBtn.title = 'Link to another highlight or note, a document or a web page (or type //)';
 linkBtn.setAttribute('aria-label', linkBtn.title);
 tagBtn.after(linkBtn);
+linkBtn.after(musicBtn);   // the player's sheet, on a phone (openPlaySheet): last before "Save note"
 linkBtn.onclick = () => { if (picker.shown) return picker.close(); askLink({ at: input.selectionStart ?? input.value.length, len: 0 }); };
 // What "#fav" is pressed for: the highlight or note being worked on, or else the document that is open.
 function favItem() {
