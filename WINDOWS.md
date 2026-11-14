@@ -105,7 +105,7 @@ Each line proves one piece. Stop at the first that fails; the error will point i
 
 The Pi runs Linux, where the POSIX half of the code applies: the same code as macOS, already tested there. The ARM processor makes no difference to the source. Two things to know:
 
-- **The encryption library must be version 3.** Check what the system offers with `apt-cache policy libmbedtls-dev`. If it shows 3.x, `sudo apt install build-essential libmbedtls-dev nodejs npm` is everything. If it shows 2.x (older Raspberry Pi OS releases), build mbedTLS 3.6 from its source first and point the Makefile at it with `make MBEDTLS=/path/to/it`. `sh scripts/mbedtls.sh` in `server-cpp/` does that (3.6.2, into `server-cpp/build/mbedtls`, which the Makefile then uses without being told).
+- **The encryption library must be version 3.** Check what the system offers with `apt-cache policy libmbedtls-dev`. If it shows 3.x, `sudo apt install build-essential libmbedtls-dev nodejs npm` is everything. If it shows 2.x (older Raspberry Pi OS releases), build mbedTLS 3.6 from its source first and point the Makefile at it with `make MBEDTLS=/path/to/it`.
 - **Limits are chosen from the machine's memory:** under 1 GB gets the "small" profile, anything larger (a Pi 5) gets the same limits as a desktop.
 
 Not yet tried on a Pi. The first-build checklist above applies, without the Windows-only lines.
