@@ -132,6 +132,10 @@ async function run(name, iphone) {
   await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.3));
   let n = await now();
   check(n.blob && n.n === 1, `the kept track plays from this device (${JSON.stringify(n)})`);
+  // The music button on the note box (a phone's): in the accent while sound plays, grey when it does not.
+  const tint = () => p.evaluate(() => { const b = document.getElementById('musicBtn'), probe = document.createElement('i'); probe.style.color = 'var(--accent2)'; document.body.append(probe); const acc = getComputedStyle(probe).color; probe.remove(); return { on: getComputedStyle(b).color === acc, c: getComputedStyle(b).color, acc }; });
+  let lit = await tint();
+  check(lit.on, `the note box's music button is in the accent while a track plays (${lit.c}, the accent ${lit.acc})`);
   const made = n.made;   // the sound elements made by now (the player's, and the one the volume is tried on): no more are to be
 
   // "Play next": the last of the queue put straight after what is playing; then that line says so and is not pressable.
@@ -160,6 +164,9 @@ async function run(name, iphone) {
 
   // The speed: its button says what it is; the slider in its flyout changes the element, and it is kept.
   check(await p.textContent('.pane.active .player .pl-speed') === '1×', 'the speed\'s button says 1× to begin with');
+  // The large player's rows: what plays, the place in the track, then how it plays and keeping it.
+  const rows = await p.evaluate(() => [...document.querySelectorAll('.pane.active .player .pl-all > .pl-row')].map((r) => [...r.children].map((c) => c.dataset.icon || c.className.split(' ').pop()).join(' ')));
+  check(rows.length === 3 && /^prev back10 (play|pause) on10 next$/.test(rows[0]) && /^pl-seek pl-time$/.test(rows[1]) && /^shuffle repeat1? pl-speed (keep|kept)$/.test(rows[2]), `the player's buttons that play are over the place in the track; shuffle, repeat, the speed and keeping it under it (${rows.join(' / ')})`);
   await p.evaluate(() => document.querySelector('.pane.active .player .pl-speed').click());
   await until(() => !document.getElementById('speedFly').hidden);
   await p.evaluate(() => { const s = document.querySelector('#speedFly input'); s.value = 1.5; s.dispatchEvent(new Event('input')); });
@@ -191,6 +198,8 @@ async function run(name, iphone) {
   n = await now();
   const state = await p.evaluate(() => navigator.mediaSession.playbackState);
   check(n.paused && state === 'paused' && await p.getAttribute('.pane.active .player .pl-play', 'aria-label') === 'Play', `pause from the lock screen pauses, and the reader's button follows (${state})`);
+  lit = await tint();
+  check(!lit.on, `  and the note box's music button is grey again (${lit.c})`);
   // Paused by a press: looking at the reader again does not start it.
   await p.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('pageshow')); });
   await p.waitForTimeout(300);

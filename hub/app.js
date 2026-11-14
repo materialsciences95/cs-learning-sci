@@ -7408,22 +7408,26 @@ function transport(withSeek) {
   const [back, on] = skipButtons(() => player);
   row.append(prev, back, play, on, next);
   if (!withSeek) return row;
+  // The large player (14 November 2026, asked): the buttons that play above the place in the track; under it, how it
+  // plays (shuffle, repeat, the speed), keeping the track, and the volume. Three rows in one box.
+  const all = el('div', 'pl-all'), place = el('div', 'pl-row'), how = el('div', 'pl-row');
+  all.append(row, place, how);
   const again = iconBtn(...REPEATS[repeat], repeat === 'off' ? 'off' : '');
   again.onclick = cycleRepeat;
-  row.append(shuffleBtn(), again, speedBtn());
+  how.append(shuffleBtn(), again, speedBtn());
   // Keep the track that is playing on this device, or remove its copy.
   if (music.path && !isPending(music.path)) {
     const path = music.path, here = kept.has(path);
     const keep = iconBtn(here ? 'kept' : 'keep', here ? 'This track is on this device. Press to remove the copy.' : 'Keep this track on this device, to play without the server', here ? 'kept' : '');
     keep.disabled = !here && !net.online;
     keep.onclick = () => { keep.disabled = true; if (here) dropCopy(path); else keepCopy(path); };
-    row.append(keep);
+    how.append(keep);
   }
   const seek = el('input', 'pl-seek');
   seek.type = 'range'; seek.min = 0; seek.max = 1000; seek.value = 0;
   seek.setAttribute('aria-label', 'Position in the track');
   seek.oninput = () => { if (isFinite(player.duration)) player.currentTime = (seek.value / 1000) * player.duration; };
-  row.append(seek, el('span', 'pl-time', '0:00 / 0:00'));
+  place.append(seek, el('span', 'pl-time', '0:00 / 0:00'));
   // On a phone the device's own volume buttons do this job.
   if (!touch.matches) {
     const vol = el('input', 'pl-vol');
@@ -7431,9 +7435,9 @@ function transport(withSeek) {
     vol.title = 'Volume';
     vol.setAttribute('aria-label', 'Volume');
     vol.oninput = () => { player.volume = vol.value / 100; view.volume = player.volume; store.set('view', view); };
-    row.append(vol);
+    how.append(vol);
   }
-  return row;
+  return all;
 }
 function showPlayer(pane, path) {
   const v = views[pane];
@@ -7580,7 +7584,9 @@ function renderPlayers() {
       st.onclick = (e) => { e.stopPropagation(); if (here) dropCopy(t.path); else keepCopy(t.path); };
       row.append(st, el('span', '', t.path.split('/').pop()));
       if (where) row.append(pathLabel(t.path.split('/').slice(0, -1).join(' / ') || 'top level'));
-      row.append(el('small', '', here ? 'on this device' : ok ? 'server only' : 'not available offline'), queueBtn(t.path));
+      // Where it is kept is the dot's to say (○, or ● in green: 14 November 2026, asked); words only for a track that cannot be played now.
+      if (!ok) row.append(el('small', '', 'not available offline'));
+      row.append(queueBtn(t.path));
       row.onclick = () => ok && askPlay(t.path);
       return row;
     };
