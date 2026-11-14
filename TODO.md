@@ -1,6 +1,6 @@
 # Hub — to do
 
-## A file does not take its folder's picture (14 November 2026; `REVIEW.md` 132)
+## A file does not take its folder's picture (14 November 2026; `REVIEW.md` 133)
 
 Asked: "Single files uploaded shouldnt take on their folders' thumbnail photos, since that would mean a random single photo in the home page, and it just picks the same one for everything - this ones a charli xcx album cover so even research articles i add look like theyre a song from that album". This takes back "a file with no thumbnail of its own takes the picture in its own folder" (12 November 2026, below), for everything but an album's tracks.
 
@@ -10,6 +10,7 @@ Asked: "Single files uploaded shouldnt take on their folders' thumbnail photos, 
 - [x] Unchanged: a folder's own picture (`folderCoverUrl`, `artOf` on the Inbox's folder line, a chosen or shuffled one), a collection's, an album's tracks, and keeping a track keeping its album's picture (`keepCopy`).
 - [x] Checked on Linux in Chromium against the real `hubd` (built in the container with mbedTLS 3.6.2 from source): a new browser check, "a file does not take its folder's picture" (phone-sized Inbox: in `inbox/album/` both tracks have the cover; in `inbox/mixbox/`, beside a picture, a PDF that will not open and a sound file with no artwork keep their signs and a note is drawn small; the folder's line keeps its picture; the same under a tag), which fails on the code before; the whole browser suite, 80 of 80; `npm run test:thumbs`, 29 of 29; and `npm run test:offline` with a new line (the server's process stopped: in `kept/`, from the copies on the device, the sound file beside a picture keeps its sign and the folder's line its picture), all passed, as a computer and as an iPhone's user agent. No server change.
 - [x] Joined with "The front page's folders and collections as panels" (below) in one pull request, as asked for threads working at once: on the two together, the browser suite 81 of 81, `npm run test:offline` all passed, `npm run test:thumbs` 29 of 29.
+- [x] `main` merged in after "One scale, three buttons" (`REVIEW.md` 132) went in: only the docs conflicted (both kept; this finding renumbered 133). Run again on the result: `npm run test:scale`, the browser suite 81 of 81, `npm run test:offline` all passed, `npm run test:thumbs` 29 of 29.
 - [ ] Not checked: a real iPhone, Safari, Windows.
 
 ## The front page's folders and collections as panels that open where they are (14 November 2026)
@@ -26,7 +27,7 @@ Asked: "I like the expandable horizontal folder panels on the inbox page, there 
 - [ ] Left as they were, to decide after using this: the tags (their box over the title already opens a tag in place); a folder's own page, a collection's and a tag's (cards or lines, and lines that open out in `accList`); "Show the folders as cards" in a phone's ⋯ now has nothing to change in the library itself.
 - [ ] A panel inside a panel (a folder's folders opening in place too) was not done: the small cards go to the folder's page.
 
-## Gestalt review of the whole reader (14 November 2026; `REVIEW.md` 131)
+## Gestalt review of the whole reader (14 November 2026; `REVIEW.md` 131, 132)
 
 Asked: "Evaluate how gestalt principles can be used in the ui app wide, desktop and phone", against eight (proximity, similarity, closure, continuity, symmetry, figure/ground, common fate, visual hierarchy). The review was done on a scratch copy at 1440 px and at a phone's size in Chromium (not the iPhone; not dark mode, the other themes, PDF or book pages, focus mode, or the scan dialog, which its own thread is reworking). Then asked: "Yes lets go" to the first fixes. Its findings, in the order to do them:
 
@@ -35,13 +36,15 @@ Asked: "Evaluate how gestalt principles can be used in the ui app wide, desktop 
 - [x] The switches of each settings group together in one shaded box with no border (`.setSwitches`), asked after seeing the first fixes.
 - [x] The side player's time past the sidebar's edge: its row wraps.
 - [x] "The note box hides the end of a page": not so, room is kept (`--note-room`). Nothing to do.
-- [ ] One button system and one meaning for red. At least eight looks for a button now (the player's squares, the sheet's pill switch, outlined rectangles, red text, a red pill, a dashed pill, a red box, the browser's own menus); red is a link, an act, the current file and a warning ("not found in this document as it is now"). Three kinds (primary filled, secondary outlined with `--r-ctl`, quiet text); menus in place of the browser's (`export…`, `copy as…`); warnings a look of their own; what is not undone (`remove folder…`) apart from the rest.
-- [ ] One scale under it: `index.html` has 44 spacing values, 32 text sizes and a dozen corner radii, the `--r-*` tokens used in under a third of places. A spacing scale (4, 8, 12, 16, 24, 32), about six text sizes, the tokens everywhere.
+- [x] One button system and one meaning for red (`REVIEW.md` 132): secondary (outlined), primary (`.main`, filled), quiet, `.danger`; the accent no longer an outline or a warning; menus drawn as secondary buttons. Left: the browser's menus are still menus of the browser (`export…`, `copy as…`), only drawn alike; the player's squares and the pill switches are as they were.
+- [x] One scale under it (`REVIEW.md` 132): space, text and corners, written at the top of the stylesheet, every value moved onto it, `npm run test:scale` to keep it. Left: `app.js` and `hub/js/*.js` set a few sizes of their own (inline styles, the pages drawn for thumbnails), not looked at.
 - [ ] The sidebar: its head in two clusters (the name and its dot; the view's buttons, a gap, ×) so the name is not cut to "Lear…"; the "+" on the workspace's line; "Tags (2)" written as the other sections are ("TAGS · 2"); the list in labelled parts with rules between (Inbox, Collections, Tags, Sheets; the files; Code, Audio); "Show 9 more" on the indent of what it shows.
 - [ ] The home page: its title first (it is halfway down, under the cards, the dashed "+ pictures" above everything); a card that is cut short fades and says how many more (on a phone "Recent annotations" cuts a quote mid-line).
 - [ ] The player: the transport centred on a larger play (previous, −10, play, +10, next), shuffle, repeat and download apart.
 - [ ] A phone's top bar: find into "⋯" (it is there already), so the title has the room.
-- [ ] Smaller: a folder's acts beside its title, not at the page's foot; a folder card's label under its picture, not over it; a darker veil behind a dialog; one content column for the home page and the reader; a sheet's group heading above its notes in weight; in a folder's own page the list's "sources" line wrapped onto three (to be looked at: perhaps a fault, not a style).
+- [x] Smaller (`REVIEW.md` 132): a folder's, collection's, tag's and sheet's acts under its title; a card's label a band under its picture; a darker veil behind a dialog; a sheet's part heading above its notes in weight.
+- [ ] Smaller, left: one content column for the home page and the reader (to be decided: the home page is wider for its cards, and both are centred already); the folder line in the file list that wraps under its quick button (`#tree summary .quick`).
+- [ ] After 132, to be seen: the iPhone, the dark and panel themes, soft edges on.
 - [ ] Motion (common fate), last: a note and its highlight pulsing together; a sheet's items moving to their new groups; honour `prefers-reduced-motion`.
 ## Scanning: as photographed by default, and page after page (14 November 2026; `REVIEW.md` 130)
 

@@ -9717,10 +9717,11 @@ function showGallery(pane, path) {
     addCover(article, folder);
   }
   if (kind === 'collection' || kind === 'tag' || kind === 'sheet') addCollectionCrumbs(article, pane, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, folder, path);
-  // A collection's page has what is done to it under it, as a folder's has; so has a tag's.
-  if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); article.append(acts); }
-  if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); article.append(acts); }
-  if (kind === 'sheet') { const acts = el('div', 'editFront'); acts.append(...sheetActs(sheetIdOf(path))); article.append(acts); }
+  // A collection's page has what is done to it under its title, as a folder's has; so has a tag's and a sheet's
+  // (they were at the page's foot until 14 November 2026, far from the title they act on: REVIEW.md 132).
+  if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); actsTop(article, acts); }
+  if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); actsTop(article, acts); }
+  if (kind === 'sheet') { const acts = el('div', 'editFront'); acts.append(...sheetActs(sheetIdOf(path))); actsTop(article, acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
   if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet') {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
@@ -9729,12 +9730,21 @@ function showGallery(pane, path) {
     say.onclick = () => editFront(pane, `# ${folder.split('/').pop()}\n\n`, folder, () => openDoc(frontOf(folder), { pane }));
     if (!docOf(frontOf(folder)) && !path.endsWith(':music') && !servedFolder(folder)) acts.append(say);
     acts.append(...folderActs(folder));
-    article.append(acts);
+    actsTop(article, acts);
   }
   ensureSlider(article);
   if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
+}
+// What is done to the page's own thing (a folder, a collection, a tag, a sheet): a line of buttons under its title, where
+// there is one, with what cannot be undone (delete, remove) marked so it does not look like the rest.
+function actsTop(article, acts) {
+  for (const b of acts.querySelectorAll('button')) if (/^(delete|remove)\b/i.test(b.textContent.trim())) b.classList.add('danger');
+  const h1 = article.querySelector('h1');
+  if (!h1) return article.append(acts);
+  acts.classList.add('top');
+  h1.after(acts);
 }
 // The inbox's page: everything in it, at any depth and of any kind, and whatever else reached the hub in the last two
 // weeks, from any device (uploaded, or changed on the hub's own disk), the latest first (what is still waiting to be
