@@ -981,8 +981,8 @@
   /* The pages of a scan (openScan in app.js): a picture of each as it will come out, in order, each with its grip (drag
      to move), ↑ ↓ ✕, and its own turn, clean-up and "words"; a tap on the picture shows it larger (.scanLook). */
   #gate ol.scanPages { list-style: none; margin: 8px 0; padding: 0; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; }
-  #gate ol.scanPages li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--rule); background: var(--paper); }
-  #gate ol.scanPages li:first-child { border-top: 0; }
+  #gate ol.scanPages li { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 8px 8px 8px 2px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); }
+  #gate ol.scanPages li:last-child { margin-bottom: 0; }
   #gate ol.scanPages li.dragging { position: relative; z-index: 1; box-shadow: 0 4px 14px rgba(0, 0, 0, .2); outline: 1px solid var(--accent); }
   #gate ol.scanPages li.bad img { opacity: .4; }
   /* A square box, so a picture turned a quarter (a CSS rotation of the browser's own <img>) stays inside it. */
@@ -1009,6 +1009,15 @@
   #gate .scanPart.scanAll { padding: 10px 12px 12px; border: 1px solid var(--rule); border-radius: 12px; background: var(--shade); }
   #gate .scanPart.scanAll + .scanPart { border-top: 0; }
   #gate .scanPart.scanAll label.check { margin-bottom: 0; }
+  #gate .scanPart.scanAll .scanDefaults + .scanDefaults { margin-top: 8px; flex-wrap: nowrap; gap: 8px; }
+  #gate .scanPart.scanAll .scanDefaults + .scanDefaults { align-items: stretch; }
+  #gate .scanPart.scanAll .scanDefaults + .scanDefaults button:not(.x):not(.link) { flex: 1 1 0; min-width: 0; margin: 0; padding-left: 4px; padding-right: 4px; font-size: 13px; white-space: nowrap; }
+  #gate .scanPart.scanAll .scanDefaults + .scanDefaults + label.check { margin-top: 10px; }
+  /* The two ways to add a page, of a size, right under the pages; what explains, smaller than what acts. */
+  #gate .scanAdd { display: flex; gap: 8px; margin: 8px 0 0; }
+  #gate .scanAdd button { flex: 1 1 0; margin: 0; }
+  #gate .scanFine { font-size: 12px; line-height: 1.45; }
+  #gate .scanPart > p.scanFine { margin: 8px 0 0; }
   #gate .scanHead { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   #gate .scanPart ol.scanPages { margin-top: 0; }
   #gate .scanPart > p.sub { margin-bottom: 0; }

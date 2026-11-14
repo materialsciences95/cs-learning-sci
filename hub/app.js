@@ -3807,13 +3807,18 @@ function openScan(first = [], edit = null, tags = []) {
     gateBox = c;
     if (edit && !edit.scan.recipe) c.append(el('p', 'sub', 'This scan was made before scans kept their photos as taken: its pages can be moved, taken out, turned and added to, and cleaned up more, but not less.'));
     else if (edit && edit.scan.pages.some((p) => !p.original)) c.append(el('p', 'sub', 'Some pages were made without their photos as taken: those can be cleaned up more, not less.'));
-    // In parts, each under its own heading with a line over it (14 November 2026, asked: the controls of one page and
-    // those of every page ran together as a heap of buttons): the pages, each with its own controls; adding one; what
-    // goes for every page; the document.
+    // In parts (14 November 2026, asked: the controls of one page and those of every page ran together as a heap of
+    // buttons; then "Gestalt principles"). What belongs together is together and in one region: each page a card of
+    // its own with its controls; adding a page right under the pages it adds to; what goes for every page in one
+    // shaded box; the document's name and what will be read last, over the one dark button that makes it. Things of a
+    // kind are of a size (the two ways to add, the two "every page" buttons), and what explains is smaller than what acts.
     const part = (head, ...kids) => { const s = el('section', 'scanPart'); s.append(el('div', 'scanHead', head), ...kids); return s; };
     const every = part('Every page', defs, allRow, keepBox.w);
     every.classList.add('scanAll');   // in a box of its own, a shade darker (asked): what is in it goes for all the pages
-    c.append(part('Pages', list, moved, says), part('Add a page', shot, ' ', pick), every, part('The document', nameWrap, ocrSays), make, progress, cancel);
+    const addRow = el('div', 'scanAdd');
+    addRow.append(shot, pick);
+    ocrSays.classList.add('scanFine'); says.classList.add('scanFine');
+    c.append(part('Pages', list, moved, addRow, says), every, part('The document', nameWrap, ocrSays), make, progress, cancel);
   }, true);
   paint();
   paintOcr();
