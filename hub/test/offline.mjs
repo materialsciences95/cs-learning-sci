@@ -251,6 +251,19 @@ async function run(name, userAgent, roomToo) {
   await p.press('.devboxHost .db-area', 'Enter').catch(() => {});
   await until(() => /\[1, 4, 9\]/.test([...document.querySelectorAll('.devboxHost .db-result')].pop()?.textContent || ''), null, 15000)
     .then(() => check(true, 'and runs what is typed, on this device'), () => check(false, 'and runs what is typed, on this device'));
+  // A file does not take its folder's picture (14 November 2026): `kept/` has one picture among other things, and from
+  // the copies on this device its sound file, with no artwork of its own, keeps the sign of its kind; the folder's
+  // line keeps the picture.
+  await p.goto(base + '/?doc=' + encodeURIComponent('inbox/'));
+  await until(() => document.querySelector('.pane.active details.inboxFolder > summary[data-folder="kept"]'), null, 15000).catch(() => {});
+  await p.evaluate(() => { const d = document.querySelector('.pane.active summary[data-folder="kept"]')?.parentElement; if (d && !d.open) d.querySelector('summary .fwords').click(); });
+  await until(() => document.querySelector('.pane.active summary[data-folder="kept"] ~ .thumbs .thumb[data-path="kept/quiet.wav"]'), null, 15000).catch(() => {});
+  await p.evaluate(() => document.querySelector('.pane.active summary[data-folder="kept"]')?.scrollIntoView());
+  await until(() => document.querySelector('.pane.active summary[data-folder="kept"] .fpic img')?.naturalWidth > 0, null, 15000).catch(() => {});
+  await p.evaluate(() => document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]')?.scrollIntoView());
+  await p.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
+  const borrowed = await p.evaluate(() => { const c = document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]'); return { card: !!c, sign: !!c?.querySelector('svg'), img: !!c?.querySelector('img'), folder: document.querySelector('.pane.active summary[data-folder="kept"] .fpic img')?.naturalWidth > 0 }; });
+  check(borrowed.card && borrowed.sign && !borrowed.img && borrowed.folder, `a sound file beside a picture keeps the sign of its kind, and the folder its picture (${JSON.stringify(borrowed)})`);
   await ctx.close();
 }
 async function outOfRoom() {

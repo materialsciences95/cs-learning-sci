@@ -9153,12 +9153,15 @@ async function folderThumb(root) {
 const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isSource(path));
 const THUMBS_HELD = 240;
 const fileThumbs = new Map();   // path → Promise<{ url, own } or { folder }>: own, a picture made here (let go with it); folder, the album's picture (folderArt)
-// Any other file (a PDF or a book whose cover cannot be had, a video that cannot be played here, a file of links), and
-// any of these that has no thumbnail of its own or cannot be read now: the picture in its own folder (artOf), if there
-// is one (12 November 2026, asked). A picture is its own thumbnail. A thumbnail hidden (thumbOff): none.
+// A sound file in an album takes the album's picture (audioThumb, folderArt). Any other file with no
+// thumbnail of its own (a PDF or a book whose cover cannot be had, a video that cannot be played here, a file of links,
+// a page with nothing to draw) has none: the sign of its kind is shown. Until 14 November 2026 it took the picture in
+// its folder, and a folder with one album cover in it made every article there look like a track of that album (asked:
+// "single files uploaded shouldn't take on their folders' thumbnail photos"). Folders and collections keep their
+// pictures. A picture is its own thumbnail. A thumbnail hidden (thumbOff): none.
 function fileThumb(path) {
   if (!path || isImage(path) || isBookPage(path) || thumbOff(path)) return Promise.resolve('');
-  if (!thumbable(path)) return folderArt(folderOf(path));
+  if (!thumbable(path)) return Promise.resolve('');
   let got = fileThumbs.get(path);
   if (got) { fileThumbs.delete(path); fileThumbs.set(path, got); }   // the latest asked for are the last let go
   else {
@@ -9170,7 +9173,7 @@ function fileThumb(path) {
       was.then((t) => { if (t.own) URL.revokeObjectURL(t.url); });
     }
   }
-  return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url || folderArt(folderOf(path))));   // an album's picture is asked of folderArt each time: it is held there
+  return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url || ''));   // an album's picture is asked of folderArt each time: it is held there
 }
 // What is known to have no thumbnail ({ url: '' } held), told apart from what could not be read now (null: asked again).
 const NONE = { url: '' };
@@ -9251,8 +9254,7 @@ async function audioThumb(path) {
   const folder = folderOf(path);
   if (isAlbum(folder) && (await folderArt(folder))) return { folder };
   const url = await embeddedArt(path);
-  if (url) return { url, own: true };
-  if (await folderArt(folder)) return { folder };
+  if (url) return { url, own: true };   // not an album (a mix, an inbox): its own artwork or none, never a picture that happens to be beside it
   return url === '' && net.online ? NONE : null;
 }
 // The artwork inside a sound file, as a small picture: '' if it has none; null if the file cannot be read now.
@@ -9846,11 +9848,11 @@ function inboxCard(d, pane, within = '') {
         let pic = null;
         if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
         else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
-        if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }   // none of its own: the picture in its folder
+        if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }
         if (pic && t.isConnected) sign.replaceWith(pic);
       };
       coverSeen.observe(t);
-    } else if (!off && !isImage(p)) {   // a sound file's artwork, a document's page drawn small, else the picture in its folder
+    } else if (!off && !isImage(p)) {   // a sound file's artwork or its album's picture, a document's page drawn small
       t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
       coverSeen.observe(t);
     }
@@ -9894,7 +9896,7 @@ function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + fold
   const nameOf = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
   const signOf = (d) => KIND_ICONS[d.book || isPdf(d.path) ? 'docs' : isImage(d.path) ? 'pics' : isVideo(d.path) ? 'video' : isAudio(d.path) ? 'audio' : d.links ? 'pics' : isSource(d.path) ? 'code' : 'notes'];
   const spread = new Set(files.map((d) => folderOf(fileOf(d)))).size > 1;
-  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path) || thumbable(d.path) || !!artOf(folderOf(d.path)), pics = files.some(pictured);
+  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path) || thumbable(d.path), pics = files.some(pictured);
   const table = el('table', 'files'), head = el('thead'), body = el('tbody'), hr = el('tr');
   const cols = [['', '', 'sign'], ...(pics ? [['', '', 'pic']] : []), ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['changed', 'Changed', 'when'], ['', '', 'dl']];
   cols.forEach(([by, label, cls]) => {
@@ -12823,7 +12825,7 @@ function targetThumb(target) {
   }
   const d = docOf(path);
   if (!d || gateOf(path)) { sign('docs'); return box; }
-  const own = async () => { const u = await fileThumb(path); return u ? thumbImg(path, u) : null; };   // its own, else its folder's picture
+  const own = async () => { const u = await fileThumb(path); return u ? thumbImg(path, u) : null; };   // its own (a track in an album: the album's picture)
   if (thumbOff(path)) sign(isImage(path) ? 'pics' : isVideo(path) ? 'video' : isAudio(path) ? 'audio' : 'docs');
   else if (isImage(path)) { sign('pics'); later(() => pictureSrc(path)); }
   else if (isVideo(path) && playable(path)) box.replaceChildren(videoThumb(path));

@@ -62,6 +62,17 @@ function prepare() {
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
   writeFileSync(join(ws, 'media', 'quiet2.wav'), silence(20));   // a second track, for the crossfade
+  // A folder with one picture among other things (a paper that will not open, a sound file with no artwork, a note),
+  // and an album (a picture and nothing else but sound): for "a file does not take its folder's picture".
+  mkdirSync(join(ws, 'inbox', 'mixbox'), { recursive: true });
+  mkdirSync(join(ws, 'inbox', 'album'), { recursive: true });
+  writeFileSync(join(ws, 'inbox', 'mixbox', 'cover.png'), Buffer.from(PNG, 'base64'));
+  writeFileSync(join(ws, 'inbox', 'mixbox', 'paper.pdf'), 'not a PDF at all\n');
+  writeFileSync(join(ws, 'inbox', 'mixbox', 'voice.wav'), silence(1));
+  writeFileSync(join(ws, 'inbox', 'mixbox', 'jotting.md'), '# Jotting\n\nA line of words.\n');
+  writeFileSync(join(ws, 'inbox', 'album', 'cover.png'), Buffer.from(PNG, 'base64'));
+  writeFileSync(join(ws, 'inbox', 'album', 'one.wav'), silence(1));
+  writeFileSync(join(ws, 'inbox', 'album', 'two.wav'), silence(1));
   // A folder elsewhere on this computer, to be shown where it is (not copied).
   mkdirSync(join(work, 'elsewhere', 'Songs'), { recursive: true });
   writeFileSync(join(work, 'elsewhere', 'Songs', 'about.md'), '# About these songs\n\nRead where they are.\n');
@@ -3288,6 +3299,39 @@ const checks = [
     check(t, box[0] >= 0 && box[1] <= box[2], `on a phone, Tag… in ⋯ opens the box, inside the screen (${box})`);
     await api('/api/config', 'PUT', { tags: [] });
   }],
+  ['a file does not take its folder’s picture', async (t) => {
+    // 14 November 2026 (asked): a file with no thumbnail of its own showed the picture in its folder, so one album cover
+    // in a folder made every paper there look like a track of it. Now: its own, or the sign of its kind. A track in an
+    // album (a folder of nothing but sound beside its pictures) still has the album's, and the folder its picture.
+    const m = await page(t, PHONE);
+    await open(m, 'inbox/');
+    const cards = async (folder) => {
+      await until(m, (f) => document.querySelector(`.pane.active details.inboxFolder > summary[data-folder="${f}"]`), folder);
+      await m.evaluate((f) => { const d = document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement; d.scrollIntoView(); if (!d.open) d.querySelector('summary .fwords').click(); }, folder);
+      await until(m, (f) => document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement.querySelector('.thumb'), folder);
+      return (want) => m.evaluate(([f, want]) => { const o = {}; for (const c of document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement.querySelectorAll('.thumb')) { c.scrollIntoView(); const i = c.querySelector('img'); o[c.dataset.path.split('/').pop()] = i ? (i.naturalWidth > 0 ? (i.classList.contains('page') ? 'page' : 'picture') : 'loading') : c.querySelector('svg') ? 'sign' : 'none'; } return want ? Object.entries(want).every(([k, v]) => o[k] === v) : o; }, [folder, want]);
+    };
+    const album = await cards("inbox/album"), wantAlbum = { 'one.wav': 'picture', 'two.wav': 'picture' };
+    await until(m, () => document.querySelectorAll('.pane.active summary[data-folder="inbox/album"] ~ .thumbs .thumb[data-path$=".wav"] img').length === 2, null, 15000).catch(() => {});
+    check(t, await album(wantAlbum), `a track in an album has the album’s picture (${JSON.stringify(await album())})`);
+    const mixed = await cards("inbox/mixbox"), wantMixed = { 'paper.pdf': 'sign', 'voice.wav': 'sign', 'jotting.md': 'page' };
+    await until(m, () => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] ~ .thumbs .thumb[data-path$="jotting.md"] img.page'), null, 15000).catch(() => {});
+    await m.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
+    check(t, await mixed(wantMixed), `beside a picture, a paper that will not open and a sound file with no artwork keep the sign of their kind, and a note is drawn small (${JSON.stringify(await mixed())})`);
+    await until(m, () => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] .fpic img')?.naturalWidth > 0, null, 15000).catch(() => {});
+    check(t, await m.evaluate(() => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] .fpic img')?.naturalWidth > 0), 'the folder’s own line keeps its picture');
+    // The same in a table of the folder's files and under a tag.
+    await api('/api/config', 'PUT', { tags: [{ tag: 'borrowed', ts: 1, items: [{ label: 'Paper', target: 'inbox/mixbox/paper.pdf' }, { label: 'Voice', target: 'inbox/mixbox/voice.wav' }, { label: 'One', target: 'inbox/album/one.wav' }] }] });
+    const p = await page(t);
+    await open(p, 'styled.html');
+    await pressTag(p, 'borrowed');
+    await until(p, () => document.querySelector('#tree .sect.group .kids .file[data-target="inbox/album/one.wav"] .tthumb img')?.naturalWidth > 0, null, 15000).catch(() => {});
+    await p.waitForTimeout(1500);
+    const lines = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, r.querySelector('.tthumb img') ? 'picture' : 'sign'])));
+    check(t, lines['inbox/mixbox/paper.pdf'] === 'sign' && lines['inbox/mixbox/voice.wav'] === 'sign' && lines['inbox/album/one.wav'] === 'picture', `under a tag the same (${JSON.stringify(lines)})`);
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
+
   ['inbox folders', async (t) => {
     // What came in a folder is one line for the folder on the inbox's page, closed; opened, its files as cards (12 November 2026).
     const m = await page(t, PHONE);
