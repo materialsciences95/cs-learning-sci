@@ -694,9 +694,22 @@
   body.lightbox #coverBtn { display: none !important; }
   #tocBtn[aria-expanded="true"] { color: var(--accent); }
   body.side-closed #tocBtn { display: block; }
-  #dial { position: absolute; z-index: 4; top: 82px; right: 10px; width: min(72%, 300px); height: 46vh; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; padding: calc(23vh - 13px) 0; background: color-mix(in srgb, var(--paper) 93%, transparent); border: 1px solid var(--rule); font-family: var(--head); }
+  #dial { position: absolute; z-index: 4; top: 82px; right: 10px; width: min(78%, 320px); height: 52vh; display: flex; flex-direction: column; background: color-mix(in srgb, var(--paper) 93%, transparent); border: 1px solid var(--rule); font-family: var(--head); }
   #dial[hidden] { display: none; }
+  /* what the page is, over the list: the sign of its kind, its name, a line that sums it up, "top" and "end" */
+  .dialHead { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--rule); background: var(--paper); }
+  .dialSign { flex: none; width: 20px; height: 20px; color: var(--muted); }
+  .dialSign svg { display: block; width: 100%; height: 100%; }
+  .dialWords { flex: 1; min-width: 0; }
+  .dialWords b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dialWords small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 1.35; color: var(--muted); }
+  .dialEnds { flex: none; display: flex; gap: 4px; }
+  .dialList { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; padding: var(--dial-pad, 0) 0; }
+  .dialList.bare { padding: 10px 0; }
   #dial .d { height: 26px; line-height: 26px; padding: 0 10px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; scroll-snap-align: center; cursor: pointer; }
+  #dial .d small { margin-left: 6px; font-size: 12px; font-weight: 400; opacity: .75; }
+  /* the settings' sections: on a phone their drawer is over the page, and the button and its list are over the drawer */
+  body.settingsUp #tocBtn, body.settingsUp #dial { z-index: 9; }
   #dial .d.l2 { padding-left: 20px; }
   #dial .d.l3 { padding-left: 32px; }
   #dial .d.sel { font-size: 16px; font-weight: 700; color: var(--accent); padding-left: 10px; border-left: 3px solid var(--accent); }
