@@ -31,8 +31,8 @@ Asked: "Settings buttons up top on the nav, need cleaning up visually / space wi
 - [x] Three groups, Look, Text, Getting around (`#sideTools .setGroup`, `.setSize` in `index.html`): menus the whole width; switches as tick boxes, two to a line where the list is 290 px or wider; the text size as A−, the size now (`#fsNow`), A+. 44 px on a phone as before (`REVIEW.md` 70).
 - [x] "one theme" (a button) became "Panes" (a menu, `#themeMode`): one theme / sides and middle / each its own (`themeMode`, `applyPaneThemes` in `app.js`). Sides and middle: `#themeSide`, labelled "Sides: …", themes `#side` and `#right`; the middle has the reader's theme. Pane menus hidden, not greyed, when unused; each keeps its value. Offered on a phone too.
 - [x] Kept as `themeMode` on the device (old `themeOne` read once); in the look sent to the server, `themeMode` replaces `themeOne` (`server-cpp/API.md`).
-- [x] `test/browser.mjs` (layout, phone): the panes menu shown, pane menus hidden under one theme, a sides-and-middle check; high contrast's pane check moved from the button to the menu. **Not run here**: hubd could not be built (mbedTLS 2.28 on that machine). Checked instead on a stand-in server in Chromium (computer and phone sizes, a reload, an old `themeOne`, the stand-in stopped with the page from the service worker).
-- [ ] Run `npm test` (browser suite) and `npm run test:offline` against hubd; look at it on the iPhone.
+- [x] `test/browser.mjs` (layout, phone): the panes menu shown, pane menus hidden under one theme, a sides-and-middle check; high contrast's pane check moved from the button to the menu. Run against hubd (built on mbedTLS 3.6.2 from source, since the machine had 2.28): browser suite and `test:offline` all passing, `make test` passing.
+- [ ] Look at it on the iPhone (Safari not tried).
 - [ ] If asked: soft or square edges per part too (the sides soft, the middle square, or the other way), which the panes menu could carry.
 
 ## Sheets: highlights and notes brought together (13 November 2026; step 1 built, step 2 planned; `REVIEW.md` 127)
