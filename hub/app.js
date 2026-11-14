@@ -9153,12 +9153,15 @@ async function folderThumb(root) {
 const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isSource(path));
 const THUMBS_HELD = 240;
 const fileThumbs = new Map();   // path → Promise<{ url, own } or { folder }>: own, a picture made here (let go with it); folder, the album's picture (folderArt)
-// Any other file (a PDF or a book whose cover cannot be had, a video that cannot be played here, a file of links), and
-// any of these that has no thumbnail of its own or cannot be read now: the picture in its own folder (artOf), if there
-// is one (12 November 2026, asked). A picture is its own thumbnail. A thumbnail hidden (thumbOff): none.
+// A sound file in an album takes the album's picture (audioThumb, folderArt). Any other file with no
+// thumbnail of its own (a PDF or a book whose cover cannot be had, a video that cannot be played here, a file of links,
+// a page with nothing to draw) has none: the sign of its kind is shown. Until 14 November 2026 it took the picture in
+// its folder, and a folder with one album cover in it made every article there look like a track of that album (asked:
+// "single files uploaded shouldn't take on their folders' thumbnail photos"). Folders and collections keep their
+// pictures. A picture is its own thumbnail. A thumbnail hidden (thumbOff): none.
 function fileThumb(path) {
   if (!path || isImage(path) || isBookPage(path) || thumbOff(path)) return Promise.resolve('');
-  if (!thumbable(path)) return folderArt(folderOf(path));
+  if (!thumbable(path)) return Promise.resolve('');
   let got = fileThumbs.get(path);
   if (got) { fileThumbs.delete(path); fileThumbs.set(path, got); }   // the latest asked for are the last let go
   else {
@@ -9170,7 +9173,7 @@ function fileThumb(path) {
       was.then((t) => { if (t.own) URL.revokeObjectURL(t.url); });
     }
   }
-  return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url || folderArt(folderOf(path))));   // an album's picture is asked of folderArt each time: it is held there
+  return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url || ''));   // an album's picture is asked of folderArt each time: it is held there
 }
 // What is known to have no thumbnail ({ url: '' } held), told apart from what could not be read now (null: asked again).
 const NONE = { url: '' };
@@ -9251,8 +9254,7 @@ async function audioThumb(path) {
   const folder = folderOf(path);
   if (isAlbum(folder) && (await folderArt(folder))) return { folder };
   const url = await embeddedArt(path);
-  if (url) return { url, own: true };
-  if (await folderArt(folder)) return { folder };
+  if (url) return { url, own: true };   // not an album (a mix, an inbox): its own artwork or none, never a picture that happens to be beside it
   return url === '' && net.online ? NONE : null;
 }
 // The artwork inside a sound file, as a small picture: '' if it has none; null if the file cannot be read now.
@@ -9537,8 +9539,8 @@ const showName = (path) => { const name = givenName(path); return isMedia(path) 
 // folder that opens out in the file list and has no page, to its place in the list. A folder with sound in it
 // has a play button on its card: everything in it is lined up and the first track starts, without going in.
 // `kids`: [{ path, unit }], `unit` as unitOf gives it (null for a folder that opens out).
-function folderCards(pane, kids) {
-  const grid = el('div', 'thumbs sets');
+function folderCards(pane, kids, into = null) {   // `into`: a run of cards to add them to (a panel opened: folderPanel), not one of their own
+  const grid = into || el('div', 'thumbs sets');
   grid.style.setProperty('--card', cardSize() + 'px');
   for (const kid of kids) {
     const k = kid.unit, t = el('div', 'thumb unit'), sign = el('i'), name = lineName(k ? k.folder : kid.path), locked = !!gateOf(frontOf(kid.path)), count = locked ? 'locked' : saysCount(kid.path);
@@ -9575,9 +9577,9 @@ function folderCards(pane, kids) {
   }
   return grid;
 }
-// The library, on the workspace's front page: every folder at the top of the workspace as a card, under the same
-// headings as the file list (the pinned ones, the starter material, then each kind), so any of them is one press
-// from the front page with nothing to open out first.
+// The library, on the workspace's front page: every folder at the top of the workspace as a panel (folderPanel), under
+// the same headings as the file list (the pinned ones, the starter material, then each kind), so any of them is one
+// press from the front page, and what is in it is seen without leaving the page.
 function addLibrary(article, pane) {
   const tops = new Map();   // folder at the top -> when something in it last changed
   for (const d of docs) {
@@ -9592,14 +9594,17 @@ function addLibrary(article, pane) {
   const groups = [['Pinned', pins], ['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
   const roots = collectionTree(collections).roots, loose = uploadsShown() ? [] : unfiled().folders.filter((f) => tops.has(f));
   if (!groups.length && !roots.length && !loose.length) return;
+  // Each a panel that opens where it is (foldPanel; 14 November 2026, asked), not a card that leaves the page.
   const box = el('div', 'library');
-  if (roots.length) box.append(el('h5', '', 'Collections'), collectionCards(pane, roots));
+  const panels = (list) => { const run = el('div', 'panels'); run.append(...list); return run; };
+  box.append(sizeSlider(' auto'));   // for the cards inside a panel opened
+  if (roots.length) box.append(el('h5', '', 'Collections'), panels(roots.map((c) => collectionPanel(pane, c))));
   if (!uploadsShown()) {   // the collections, and what is in none; the kinds live on as the tiles
-    if (loose.length) box.append(el('h5', '', 'Unfiled'), folderCards(pane, loose.map((path) => ({ path, unit: unitOf(path) }))));
+    if (loose.length) box.append(el('h5', '', 'Unfiled'), panels(loose.map((path) => folderPanel(pane, path))));
     article.append(box);
     return;
   }
-  for (const [label, list] of groups) box.append(el('h5', '', label), folderCards(pane, list.map((path) => ({ path, unit: unitOf(path) }))));
+  for (const [label, list] of groups) box.append(el('h5', '', label), panels(list.map((path) => folderPanel(pane, path))));
   article.append(box);
 }
 // Over the title of a folder's page: the pages above it, from the front page down, each one press away. Over a
@@ -9792,50 +9797,151 @@ function inboxBody(article, pane, folder) {
     grid.append(inboxCard(e.item, pane));
   }
 }
-// A folder on the inbox's page: one line, closed, with the folder's picture (artOf) or sign, its name, how many of
-// its files are listed and when the latest came, and a button to its own page. Opened, its files as cards, made only
-// then (a large upload costs nothing until it is opened). Opened or closed is remembered while the reader is open.
-function inboxGroup(folder, items, pane, when) {
+// A panel that opens where it is (the inbox's folders, 12 November 2026; the front page's folders and collections, 14
+// November 2026, asked): one line, closed, with a picture or a sign, a name, a line under it, an "open" button to the
+// thing's own page, and whatever else is handed over (`extras`: keep, play); opened, what `fill` draws under the line,
+// made only then (a folder of 300 files costs nothing until it is opened). Opened or closed is remembered in `opened`
+// under `key` while the reader is open, so a page drawn again is as it was left.
+//   sign: the inside of an svg (a kind's sign), shown until `cover` (async, the address of a picture, or '') answers,
+//   looked for once the line comes into sight (coverSeen), as the file list's are. `go(e)`: what "open" does.
+function foldPanel({ key, opened, sign, cover, name, sub, go, goTitle, extras = [], fill, data = {} }) {
   const det = el('details', 'inboxFolder'), sum = el('summary');
-  sum.dataset.folder = folder;   // the ⋯ menu of a folder
-  const pic = el('span', 'fpic'), art = artOf(folder);
-  pic.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v12H3z"/></svg>`;
-  const show = (u) => { if (!u) return false; const img = el('img', pageCovers.has(u) ? 'page' : ''); img.alt = ''; img.onerror = () => img.remove(); img.src = u; pic.replaceChildren(img); return true; };
-  // The picture right in the folder (artOf), else whatever stands for the folder elsewhere (folderCoverUrl: a picture
-  // deeper in it, a song's artwork, a book's or PDF's cover, a document drawn small), so a folder that came with no
-  // picture at its top no longer shows only the sign.
-  // Looked for once the line comes into sight (coverSeen), as the file list's are.
-  pic.fill = async () => {
-    if (thumbOff(folder + '/') || !pic.isConnected) return;
-    if (art && !thumbOff(art) && show(await (net.online ? mediaSrc(art) : keptUrl(art)).catch(() => ''))) return;
-    show(await folderCoverUrl(folder));
-  };
-  coverSeen.observe(pic);
+  Object.assign(sum.dataset, data);   // the ⋯ menu of a folder (data-folder), or of whatever has a page (data-path)
+  const pic = el('span', 'fpic');
+  pic.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${sign}</svg>`;
+  if (cover) {
+    pic.fill = async () => {
+      if (!pic.isConnected) return;
+      const u = await cover().catch(() => '');
+      if (!u || !pic.isConnected) return;
+      const img = el('img', pageCovers.has(u) ? 'page' : '');
+      img.alt = '';
+      img.onerror = () => img.remove();
+      img.src = u;
+      pic.replaceChildren(img);
+    };
+    coverSeen.observe(pic);
+  }
+  const words = el('span', 'fwords');
+  words.append(el('b', '', name), el('small', '', sub));
+  sum.append(pic, words);
+  if (go) {
+    const b = el('button', 'fopen', 'open');
+    b.type = 'button';
+    b.title = goTitle || 'Open its own page: everything in it';
+    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); go(e); };
+    sum.append(b);
+  }
+  for (const x of extras) { x.addEventListener('click', (e) => e.preventDefault()); sum.append(x); }   // a button in the line does its own thing, and the line stays as it is
+  det.append(sum);
+  const draw = () => { if (det.children.length < 2) fill(det); };
+  if (opened.has(key)) { det.open = true; draw(); }
+  det.ontoggle = () => { if (det.open) { opened.add(key); draw(); } else opened.delete(key); };
+  return det;
+}
+const FOLDER_SIGN = '<path d="M3 6h6l2 2h10v12H3z"/>';
+// A folder on the inbox's page: its picture (artOf) or sign, its name, how many of its files are listed and when the
+// latest came, and a button to its own page. Opened, its files as cards.
+function inboxGroup(folder, items, pane, when) {
+  const art = artOf(folder);
   const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
   const waiting = items.filter((d) => isPending(d.path)).length;
-  const name = folder.startsWith(INBOX + '/') ? givenName(folder) : lineName(folder);
-  const words = el('span', 'fwords');
-  words.append(el('b', '', name), el('small', '', `${items.length} file${items.length === 1 ? '' : 's'}` + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : '')));
-  sum.append(pic, words);
   const page = pageOf(folder);
-  if (page) {
-    const go = el('button', 'fopen', 'open');
-    go.type = 'button';
-    go.title = 'Open the folder’s own page: everything in it';
-    go.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openDoc(page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }); };
-    sum.append(go);
+  return foldPanel({
+    key: folder, opened: inboxOpen, sign: FOLDER_SIGN, data: { folder },
+    // The picture right in the folder (artOf), else whatever stands for the folder elsewhere (folderCoverUrl: a picture
+    // deeper in it, a song's artwork, a book's or PDF's cover, a document drawn small), so a folder that came with no
+    // picture at its top no longer shows only the sign.
+    cover: async () => {
+      if (thumbOff(folder + '/')) return '';
+      const u = art && !thumbOff(art) ? await (net.online ? mediaSrc(art) : keptUrl(art)).catch(() => '') : '';
+      return u || folderCoverUrl(folder);
+    },
+    name: folder.startsWith(INBOX + '/') ? givenName(folder) : lineName(folder),
+    sub: `${items.length} file${items.length === 1 ? '' : 's'}` + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : ''),
+    go: page ? (e) => openDoc(page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }) : null,
+    goTitle: 'Open the folder’s own page: everything in it',
+    fill: (det) => {
+      const grid = innerGrid();   // inside the folder opened out: smaller than the page's own cards
+      for (const d of items.slice(0, INBOX_MAX)) grid.append(inboxCard(d, pane, folder));
+      det.append(grid);
+      if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
+    },
+  });
+}
+// ---- the front page's panels (14 November 2026, asked: "the expandable folder panels of the inbox, on the home page") --
+// Every folder at the top of the workspace and every collection is such a panel in the library: closed, one line; opened,
+// what is in it as cards smaller than a page's own (innerGrid): a folder's folders, then its own files and books; a
+// collection's collections, folders, files and books, its tags as marks under them. At most INBOX_MAX cards, the rest
+// said to be on its page. A folder that is locked opens to a line saying so, and nothing of what it holds.
+const homeOpen = new Set();
+function panelRest(det, grid, n, more = false) {   // `more`: something else is drawn under it, so nothing is not said
+  if (grid.children.length) det.append(grid);
+  else if (!more) det.append(el('p', 'sub', 'Nothing in it yet.'));
+  if (n > INBOX_MAX) det.append(el('p', 'sub', `The first ${INBOX_MAX} of ${n}; the rest are on its own page.`));
+}
+function folderPanel(pane, path) {
+  const k = unitOf(path), locked = !!gateOf(frontOf(path)), name = lineName(k ? k.folder : path);
+  const pages = k?.book ? docs.filter((d) => inBook(k.book, d.path) && inView(d)) : [];
+  const thing = k?.type === 'one' && k.page.endsWith('/') ? (k.book ? (pages.length ? bookTarget({ book: k.book, pages }) : null) : k.path) : null, to = thing || (k ? k.page : pageOf(path));
+  const extras = [];
+  if (!locked && keepableIn(path).length) extras.push(cardKeep(path));
+  const songs = locked ? [] : docs.filter((d) => isAudio(d.path) && d.path.startsWith(path + '/') && playable(d.path)).map((d) => d.path);
+  if (songs.length) {
+    const play = el('button', 'ic playB');
+    play.type = 'button';
+    play.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${PLAY_ICONS.play}</svg>`;
+    play.title = songs.length === 1 ? 'Play it' : `Play these ${songs.length} tracks, one after another`;
+    play.setAttribute('aria-label', play.title);
+    play.onclick = (e) => { e.stopPropagation(); replaceQueue(songs); saveQueue(); playTrack(queue[0]); renderPlayers(); };
+    extras.push(play);
   }
-  det.append(sum);
-  const fill = () => {
-    if (det.querySelector('.thumbs')) return;
-    const grid = innerGrid();   // inside the folder opened out: smaller than the page's own cards
-    for (const d of items.slice(0, INBOX_MAX)) grid.append(inboxCard(d, pane, folder));
-    det.append(grid);
-    if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
-  };
-  if (inboxOpen.has(folder)) { det.open = true; fill(); }
-  det.ontoggle = () => { if (det.open) { inboxOpen.add(folder); fill(); } else inboxOpen.delete(folder); };
-  return det;
+  return foldPanel({
+    key: 'folder:' + path, opened: homeOpen, sign: KIND_ICONS[kindOf(path)], data: { folder: path },
+    cover: async () => (thumbOff(path + '/') || locked ? '' : folderCoverUrl(path)),
+    name, sub: locked ? 'locked' : saysCount(path), extras,
+    go: (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (!to) openFolder(path, side); else if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); },
+    goTitle: thing ? 'Open it' : 'Open the folder’s own page: everything in it',
+    fill: (det) => {
+      if (locked) { det.append(el('p', 'sub', 'Locked: “open” asks for its passphrase.')); return; }
+      const t = tally.get(path), grid = innerGrid();
+      const kids = t ? [...t.kids].filter((f) => asideShown.on || !putAway(f + '/')).sort(byShown) : [];
+      const own = asItems(docs.filter((d) => folderOf(d.path.replace(/(\.epub)\/.*$/i, '$1')) === path && !isFront(d.path) && !d.gallery && !d.made && inView(d)));
+      folderCards(pane, kids.slice(0, INBOX_MAX).map((f) => ({ path: f, unit: unitOf(f) })), grid);
+      for (const d of own.slice(0, Math.max(0, INBOX_MAX - kids.length))) grid.append(inboxCard(d, pane));
+      panelRest(det, grid, kids.length + own.length);
+    },
+  });
+}
+function collectionPanel(pane, c) {
+  const tree = collectionTree(collections), n = c.items.length + (tree.kids.get(c.id) || []).length;
+  return foldPanel({
+    key: 'collection:' + c.id, opened: homeOpen, sign: KIND_ICONS.coll, data: { path: collPath(c.id) },
+    cover: () => collCoverUrl(c.id),
+    name: c.name, sub: `${n} item${n === 1 ? '' : 's'}`,
+    go: (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey }),
+    goTitle: 'Open the collection’s own page',
+    fill: (det) => {
+      const colls = [...(tree.kids.get(c.id) || [])], folders = [], files = [], tags = [];
+      for (const it of c.items) {
+        const kind = targetKind(it.target), path = targetPath(it.target);
+        if (!targetThere(it.target)) continue;
+        if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && x.id !== c.id && !colls.includes(x)) colls.push(x); }
+        else if (kind === 'tag') tags.push(it.target);
+        else if (!asideShown.on && (putAway(path) || putAway(path + '/'))) continue;
+        else if (kind === 'folder') folders.push(path);
+        else if (kind === 'file' && !docOf(path) && bookSet.has(path)) files.push(...asItems(docs.filter((d) => inBook(path, d.path) && inView(d))));
+        else if (kind === 'file' && docOf(path) && !docOf(path).gallery && !gateOf(path) && inView(docOf(path))) files.push(docOf(path));
+      }
+      const grid = innerGrid(), all = colls.length + folders.length + files.length;
+      let room = INBOX_MAX;
+      collectionCards(pane, colls.slice(0, room), grid); room -= Math.min(room, colls.length);
+      folderCards(pane, folders.slice(0, room).map((f) => ({ path: f, unit: unitOf(f) })), grid); room -= Math.min(room, folders.length);
+      for (const d of files.slice(0, room)) grid.append(inboxCard(d, pane));
+      panelRest(det, grid, all, tags.length > 0);
+      if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.type = 'button'; b.dataset.chip = tag.slice(1); b.title = `Everything carrying ${tag}`; b.onclick = () => openDoc(tagPath(tag.slice(1)), { pane }); row.append(b); } det.append(row); }   // its tags as marks, under the cards
+    },
+  });
 }
 // A card of the inbox's page. `within`: the folder it is shown under, so its name is said from there.
 function inboxCard(d, pane, within = '') {
@@ -9856,11 +9962,11 @@ function inboxCard(d, pane, within = '') {
         let pic = null;
         if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
         else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
-        if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }   // none of its own: the picture in its folder
+        if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }
         if (pic && t.isConnected) sign.replaceWith(pic);
       };
       coverSeen.observe(t);
-    } else if (!off && !isImage(p)) {   // a sound file's artwork, a document's page drawn small, else the picture in its folder
+    } else if (!off && !isImage(p)) {   // a sound file's artwork or its album's picture, a document's page drawn small
       t.fill = async () => { const u = await fileThumb(p); if (u && t.isConnected) sign.replaceWith(thumbImg(p, u)); };
       coverSeen.observe(t);
     }
@@ -9904,7 +10010,7 @@ function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + fold
   const nameOf = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
   const signOf = (d) => KIND_ICONS[d.book || isPdf(d.path) ? 'docs' : isImage(d.path) ? 'pics' : isVideo(d.path) ? 'video' : isAudio(d.path) ? 'audio' : d.links ? 'pics' : isSource(d.path) ? 'code' : 'notes'];
   const spread = new Set(files.map((d) => folderOf(fileOf(d)))).size > 1;
-  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path) || thumbable(d.path) || !!artOf(folderOf(d.path)), pics = files.some(pictured);
+  const pictured = (d) => !!d.book || isPdf(d.path) || isImage(d.path) || isVideo(d.path) || thumbable(d.path), pics = files.some(pictured);
   const table = el('table', 'files'), head = el('thead'), body = el('tbody'), hr = el('tr');
   const cols = [['', '', 'sign'], ...(pics ? [['', '', 'pic']] : []), ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['changed', 'Changed', 'when'], ['', '', 'dl']];
   cols.forEach(([by, label, cls]) => {
@@ -11882,8 +11988,8 @@ function askNewCollection(parent = null) {
 }
 // Collections as cards (the library on the front page; a collection's page for those inside it): a sign, the name,
 // how much is in it. Pressing one opens its page.
-function collectionCards(pane, list) {
-  const grid = el('div', 'thumbs sets');
+function collectionCards(pane, list, into = null) {   // `into`: as folderCards
+  const grid = into || el('div', 'thumbs sets');
   grid.style.setProperty('--card', cardSize() + 'px');
   const t = collectionTree(collections);
   for (const c of list) {
@@ -12864,7 +12970,7 @@ function targetThumb(target) {
   }
   const d = docOf(path);
   if (!d || gateOf(path)) { sign('docs'); return box; }
-  const own = async () => { const u = await fileThumb(path); return u ? thumbImg(path, u) : null; };   // its own, else its folder's picture
+  const own = async () => { const u = await fileThumb(path); return u ? thumbImg(path, u) : null; };   // its own (a track in an album: the album's picture)
   if (thumbOff(path)) sign(isImage(path) ? 'pics' : isVideo(path) ? 'video' : isAudio(path) ? 'audio' : 'docs');
   else if (isImage(path)) { sign('pics'); later(() => pictureSrc(path)); }
   else if (isVideo(path) && playable(path)) box.replaceChildren(videoThumb(path));

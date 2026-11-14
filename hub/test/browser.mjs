@@ -62,6 +62,17 @@ function prepare() {
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
   writeFileSync(join(ws, 'media', 'quiet2.wav'), silence(20));   // a second track, for the crossfade
+  // A folder with one picture among other things (a paper that will not open, a sound file with no artwork, a note),
+  // and an album (a picture and nothing else but sound): for "a file does not take its folder's picture".
+  mkdirSync(join(ws, 'inbox', 'mixbox'), { recursive: true });
+  mkdirSync(join(ws, 'inbox', 'album'), { recursive: true });
+  writeFileSync(join(ws, 'inbox', 'mixbox', 'cover.png'), Buffer.from(PNG, 'base64'));
+  writeFileSync(join(ws, 'inbox', 'mixbox', 'paper.pdf'), 'not a PDF at all\n');
+  writeFileSync(join(ws, 'inbox', 'mixbox', 'voice.wav'), silence(1));
+  writeFileSync(join(ws, 'inbox', 'mixbox', 'jotting.md'), '# Jotting\n\nA line of words.\n');
+  writeFileSync(join(ws, 'inbox', 'album', 'cover.png'), Buffer.from(PNG, 'base64'));
+  writeFileSync(join(ws, 'inbox', 'album', 'one.wav'), silence(1));
+  writeFileSync(join(ws, 'inbox', 'album', 'two.wav'), silence(1));
   // A folder elsewhere on this computer, to be shown where it is (not copied).
   mkdirSync(join(work, 'elsewhere', 'Songs'), { recursive: true });
   writeFileSync(join(work, 'elsewhere', 'Songs', 'about.md'), '# About these songs\n\nRead where they are.\n');
@@ -1006,9 +1017,9 @@ const checks = [
       });
       await p.setViewportSize({ width: 1300, height: 900 });
       check(t, flow.cols === 2 && flow.under && flow.fits && flow.wide > 760, `on a computer the boxes fill two columns over the title, and the library is wider than a text (${JSON.stringify(flow)})`);
-      // A folder's card: its name, then its count on a line of its own under it.
-      const card = await p.evaluate(() => { const b = document.querySelector('.library .thumb.unit b'), nm = b?.querySelector('.nm'), sm = b?.querySelector('small'); return nm && sm ? { below: sm.getBoundingClientRect().top >= nm.getBoundingClientRect().bottom - 1, count: sm.textContent, name: nm.textContent } : null; });
-      check(t, card?.below && /\d/.test(card.count), `a folder's card: its count on a line of its own under the name (${JSON.stringify(card)})`);
+      // A folder's line in the library: its name, then its count on a line of its own under it.
+      const card = await p.evaluate(() => { const b = document.querySelector('.library details.inboxFolder .fwords'), nm = b?.querySelector('b'), sm = b?.querySelector('small'); return nm && sm ? { below: sm.getBoundingClientRect().top >= nm.getBoundingClientRect().bottom - 1, count: sm.textContent, name: nm.textContent } : null; });
+      check(t, card?.below && /\d/.test(card.count), `a folder's line: its count on a line of its own under the name (${JSON.stringify(card)})`);
       const ph = await page(t, PHONE);
       await home(ph);
       await until(ph, () => document.querySelector('.latest:not([hidden]) summary'));
@@ -3286,6 +3297,39 @@ const checks = [
     check(t, box[0] >= 0 && box[1] <= box[2], `on a phone, Tag… in ⋯ opens the box, inside the screen (${box})`);
     await api('/api/config', 'PUT', { tags: [] });
   }],
+  ['a file does not take its folder’s picture', async (t) => {
+    // 14 November 2026 (asked): a file with no thumbnail of its own showed the picture in its folder, so one album cover
+    // in a folder made every paper there look like a track of it. Now: its own, or the sign of its kind. A track in an
+    // album (a folder of nothing but sound beside its pictures) still has the album's, and the folder its picture.
+    const m = await page(t, PHONE);
+    await open(m, 'inbox/');
+    const cards = async (folder) => {
+      await until(m, (f) => document.querySelector(`.pane.active details.inboxFolder > summary[data-folder="${f}"]`), folder);
+      await m.evaluate((f) => { const d = document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement; d.scrollIntoView(); if (!d.open) d.querySelector('summary .fwords').click(); }, folder);
+      await until(m, (f) => document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement.querySelector('.thumb'), folder);
+      return (want) => m.evaluate(([f, want]) => { const o = {}; for (const c of document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement.querySelectorAll('.thumb')) { c.scrollIntoView(); const i = c.querySelector('img'); o[c.dataset.path.split('/').pop()] = i ? (i.naturalWidth > 0 ? (i.classList.contains('page') ? 'page' : 'picture') : 'loading') : c.querySelector('svg') ? 'sign' : 'none'; } return want ? Object.entries(want).every(([k, v]) => o[k] === v) : o; }, [folder, want]);
+    };
+    const album = await cards("inbox/album"), wantAlbum = { 'one.wav': 'picture', 'two.wav': 'picture' };
+    await until(m, () => document.querySelectorAll('.pane.active summary[data-folder="inbox/album"] ~ .thumbs .thumb[data-path$=".wav"] img').length === 2, null, 15000).catch(() => {});
+    check(t, await album(wantAlbum), `a track in an album has the album’s picture (${JSON.stringify(await album())})`);
+    const mixed = await cards("inbox/mixbox"), wantMixed = { 'paper.pdf': 'sign', 'voice.wav': 'sign', 'jotting.md': 'page' };
+    await until(m, () => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] ~ .thumbs .thumb[data-path$="jotting.md"] img.page'), null, 15000).catch(() => {});
+    await m.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
+    check(t, await mixed(wantMixed), `beside a picture, a paper that will not open and a sound file with no artwork keep the sign of their kind, and a note is drawn small (${JSON.stringify(await mixed())})`);
+    await until(m, () => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] .fpic img')?.naturalWidth > 0, null, 15000).catch(() => {});
+    check(t, await m.evaluate(() => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] .fpic img')?.naturalWidth > 0), 'the folder’s own line keeps its picture');
+    // The same in a table of the folder's files and under a tag.
+    await api('/api/config', 'PUT', { tags: [{ tag: 'borrowed', ts: 1, items: [{ label: 'Paper', target: 'inbox/mixbox/paper.pdf' }, { label: 'Voice', target: 'inbox/mixbox/voice.wav' }, { label: 'One', target: 'inbox/album/one.wav' }] }] });
+    const p = await page(t);
+    await open(p, 'styled.html');
+    await pressTag(p, 'borrowed');
+    await until(p, () => document.querySelector('#tree .sect.group .kids .file[data-target="inbox/album/one.wav"] .tthumb img')?.naturalWidth > 0, null, 15000).catch(() => {});
+    await p.waitForTimeout(1500);
+    const lines = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, r.querySelector('.tthumb img') ? 'picture' : 'sign'])));
+    check(t, lines['inbox/mixbox/paper.pdf'] === 'sign' && lines['inbox/mixbox/voice.wav'] === 'sign' && lines['inbox/album/one.wav'] === 'picture', `under a tag the same (${JSON.stringify(lines)})`);
+    await api('/api/config', 'PUT', { tags: [] });
+  }],
+
   ['inbox folders', async (t) => {
     // What came in a folder is one line for the folder on the inbox's page, closed; opened, its files as cards (12 November 2026).
     const m = await page(t, PHONE);
@@ -3313,6 +3357,44 @@ const checks = [
     await m.click('.pane.active summary[data-folder="trips"] .fopen');
     await until(m, () => document.querySelector('.pane.active h1')?.textContent && !/^Inbox$/.test(document.querySelector('.pane.active h1').textContent));
     check(t, true, '“open” goes to the folder’s own page');
+  }],
+  ['front page panels', async (t) => {
+    // The front page's folders and collections are panels that open where they are, as the inbox's folders (14 November
+    // 2026, asked): closed, one line and no card made; opened, what is in it as cards smaller than a page's own; "open"
+    // goes to its page; opened is remembered when the page is drawn again.
+    await api('/api/config', 'PUT', { collections: [{ id: 'panelc', name: 'Panel set', ts: 1, items: [{ target: 'trips/', ts: 1 }, { target: 'trips/notes.md', ts: 2 }, { target: '#panelmark', ts: 3 }] }] });
+    const m = await page(t, PHONE);
+    await m.goto(base + '/');
+    const line = (f) => `.pane.active .library summary[data-folder="${f}"]`;
+    await until(m, (q) => document.querySelector(q), line('trips'));
+    const shut = await m.evaluate((q) => { const d = document.querySelector(q).parentElement, lib = document.querySelector('.pane.active .library'); return { open: d.open, cards: lib.querySelectorAll('.thumb').length, lines: lib.querySelectorAll('details.inboxFolder').length, words: d.querySelector('.fwords').textContent, w: Math.round(d.getBoundingClientRect().width), h: Math.round(d.getBoundingClientRect().height) }; }, line('trips'));
+    check(t, !shut.open && !shut.cards && shut.lines >= 3 && /\d/.test(shut.words) && shut.w > 300 && shut.h < 80, `the library's folders are closed lines the width of the screen, no card made (${JSON.stringify(shut)})`);
+    await m.click(line('trips') + ' .fwords');
+    await until(m, (q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb[data-path="trips/notes.md"]'), line('trips'));
+    const inside = await m.evaluate((q) => { const d = document.querySelector(q).parentElement; return { folder: !!d.querySelector('.thumbs.inner .thumb[data-path="trips/pictures/"], .thumbs.inner .thumb[data-folder="trips/pictures"]'), n: d.querySelectorAll('.thumb').length, deep: !!d.querySelector('.thumb[data-path^="trips/pictures/photo"]'), w: Math.round(d.querySelector('.thumb').getBoundingClientRect().width) }; }, line('trips'));
+    check(t, inside.folder && inside.n === 2 && !inside.deep && inside.w < 170, `opened, the folder inside it and its own file are small cards, nothing deeper (${JSON.stringify(inside)})`);
+    // A collection: its folder and its file as cards, its tag as a mark.
+    const coll = '.pane.active .library summary[data-path="collection:panelc/"]';
+    await m.click(coll + ' .fwords');
+    await until(m, (q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb'), coll);
+    const cin = await m.evaluate((q) => { const d = document.querySelector(q).parentElement; return { n: d.querySelectorAll('.thumb').length, file: !!d.querySelector('.thumb[data-path="trips/notes.md"]'), tag: d.querySelector('.tags .tag')?.textContent }; }, coll);
+    check(t, cin.n === 2 && cin.file && cin.tag === '#panelmark', `a collection opens the same way: its folder and file as cards, its tag a mark (${JSON.stringify(cin)})`);
+    // Drawn again, both are still open; closed, a line again.
+    await m.reload();
+    await until(m, (q) => document.querySelector(q), line('trips'));
+    const again = await m.evaluate((q) => document.querySelector(q).parentElement.open, line('trips'));
+    await m.click(line('trips') + ' .fwords');
+    await until(m, (q) => document.querySelector(q).parentElement.open, line('trips'));
+    await m.click(line('trips') + ' ~ .thumbs .thumb[data-path="trips/notes.md"]');   // into a file in it, and back
+    await until(m, () => /Trip notes/.test(document.querySelector('.pane.active h1')?.textContent || ''));
+    await m.click("#mBack");
+    await until(m, (q) => document.querySelector(q), line('trips'));
+    const kept = await m.evaluate((q) => document.querySelector(q).parentElement.open, line('trips'));
+    check(t, !again && kept, `opened is remembered while the reader is open (after leaving the page: ${kept}), not over a reload (${again})`);
+    await m.click(line('trips') + ' .fopen');
+    await until(m, () => /trips|Trip/i.test(document.querySelector('.pane.active h1')?.textContent || '') );
+    check(t, true, '“open” goes to the folder’s own page');
+    await api('/api/config', 'PUT', { collections: [] });
   }],
   ['put away', async (t) => {
     // Out of the lists for a while, on this device alone: still on the hub and in its collections; brought back in one press.
