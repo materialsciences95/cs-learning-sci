@@ -7,6 +7,7 @@
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
 // HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,room runs only those parts.
+// HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet there (part "kept").
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,6 +19,7 @@ const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..
 const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 'ws');
 const port = Number(process.env.HUB_TEST_PORT || 4431), base = `http://localhost:${port}`;
 const results = [];
+const shots = process.env.HUB_TEST_SHOTS || '';   // a folder to put pictures of some steps in (the player's sheet), when asked
 const check = (ok, what) => { results.push((ok ? 'ok    ' : 'FAIL  ') + label + what); };
 let label = '';   // which run of the checks (see run)
 
@@ -234,6 +236,45 @@ async function run(name, userAgent, roomToo) {
   await opens('kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'a kept picture shows');
   // The player is not in the page: its length shown says it read the file.
   await opens('kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'a kept sound file is loaded into the player');
+  // The player as a sheet from the foot of the screen (14 November 2026): while reading, the note box's music button
+  // opens it over the page; it lists the tracks kept here, plays one from this device, and is closed by "close" and by
+  // a swipe down; the name of what is playing, at the foot of the list, opens it too. The page read stays where it was.
+  {
+    await p.goto(base + '/?doc=' + encodeURIComponent('README.md'));
+    await until(() => document.querySelector('.pane.active article') && !document.getElementById('musicBtn').hidden, null, 20000).catch(() => {});
+    const btn = await p.evaluate(() => { const b = document.getElementById('musicBtn'), r = b.getBoundingClientRect(); return { shown: !b.hidden && r.width > 0 && r.bottom <= innerHeight, inBox: !!b.closest('#composer'), sheet: document.getElementById('playSheet').hidden }; });
+    check(btn.shown && btn.inBox && btn.sheet, `reading with the server off, the note box has a music button (${JSON.stringify(btn)})`);
+    await p.tap('#musicBtn');
+    await until(() => !document.getElementById('playSheet').hidden && document.querySelector('#playSheet .player .qhead'), null, 10000).catch(() => {});
+    const up = await p.evaluate(() => { const c = document.querySelector('#playSheet .card').getBoundingClientRect(); return { open: !document.getElementById('playSheet').hidden, foot: Math.round(innerHeight - c.bottom), top: Math.round(c.top), wide: Math.round(c.width) === innerWidth, doc: new URLSearchParams(location.search).get('doc') }; });
+    check(up.open && up.foot === 0 && up.top > 0 && up.wide && up.doc === 'README.md', `pressed, the player rises from the foot of the screen, over the page being read (${JSON.stringify(up)})`);
+    await p.evaluate(() => [...document.querySelectorAll('#playSheet .player .qlink')].find((b) => b.textContent === 'show as a flat list')?.click());
+    await until(() => document.querySelector('#playSheet .track[data-path="kept/quiet.wav"]'), null, 10000).catch(() => {});
+    await p.tap('#playSheet .track[data-path="kept/quiet.wav"]');
+    await until(() => /quiet\.wav/.test(document.querySelector('#playSheet .now')?.textContent || '') && / \/ 0:03/.test(document.querySelector('#playSheet .pl-time')?.textContent || ''), null, 15000).catch(() => {});
+    if (shots) await p.screenshot({ path: join(shots, 'player-sheet-server-off-phone.png') });
+    const played = await p.evaluate(() => ({ now: document.querySelector('#playSheet .now')?.textContent, time: document.querySelector('#playSheet .pl-time')?.textContent, doc: new URLSearchParams(location.search).get('doc'), open: !document.getElementById('playSheet').hidden }));
+    check(/quiet\.wav/.test(played.now || '') && / \/ 0:03/.test(played.time || '') && played.open && played.doc === 'README.md', `a kept track pressed in it plays from this device, the sheet and the page staying (${JSON.stringify(played)})`);
+    await p.tap('#playSheet button.x');
+    const closed = await p.evaluate(() => ({ hidden: document.getElementById('playSheet').hidden, drawn: !!document.querySelector('#playSheet .player'), doc: new URLSearchParams(location.search).get('doc') }));
+    check(closed.hidden && !closed.drawn && closed.doc === 'README.md', `"close" puts it away, the page still there (${JSON.stringify(closed)})`);
+    if (shots) await p.screenshot({ path: join(shots, 'music-button-reading-phone.png') });
+    await p.tap('#mFiles');
+    await until(() => document.body.classList.contains('m-side') && document.querySelector('#mini .mini-head a'), null, 10000).catch(() => {});
+    await p.waitForTimeout(400);   // the drawer comes in
+    await p.tap('#mini .mini-head a');
+    await until(() => !document.getElementById('playSheet').hidden && /quiet\.wav/.test(document.querySelector('#playSheet .now')?.textContent || ''), null, 10000).catch(() => {});
+    const fromList = await p.evaluate(() => ({ open: !document.getElementById('playSheet').hidden, now: document.querySelector('#playSheet .now')?.textContent, doc: new URLSearchParams(location.search).get('doc') }));
+    check(fromList.open && /quiet\.wav/.test(fromList.now || '') && fromList.doc === 'README.md', `the name of what is playing, at the foot of the list, opens the same sheet and not a page (${JSON.stringify(fromList)})`);
+    // A swipe down on it, as a finger makes one.
+    await p.evaluate(() => {
+      const card = document.querySelector('#playSheet .card'), at = card.querySelector('.now'), x = 100, y0 = card.getBoundingClientRect().top + 30;
+      const fire = (type, y) => { const t = new Touch({ identifier: 1, target: at, clientX: x, clientY: y }); at.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+      fire('touchstart', y0); fire('touchmove', y0 + 60); fire('touchmove', y0 + 140); fire('touchend', y0 + 140);
+    });
+    check(await p.evaluate(() => document.getElementById('playSheet').hidden), 'swiped down, it closes');
+    await p.evaluate(() => document.querySelectorAll('audio, video').forEach((m) => m.pause()));
+  }
   // A file of links: its gallery, kept with it, from this device; the media it shows are asked of their sites (here
   // unreachable, so only that they are asked for is looked at).
   await opens('kept/saved.json', () => document.querySelector('#panes iframe.cards') || [...document.querySelectorAll('#panes button')].some((b) => /Show the pictures and media/.test(b.textContent)), 'a kept file of links offers its gallery');
