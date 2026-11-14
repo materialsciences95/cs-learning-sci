@@ -5,7 +5,9 @@ CFLAGS   ?= -O2 -Wall
 LDFLAGS  ?= -pthread
 # mbedTLS 3.x: TLS, certificates, hashes and random numbers.
 #   macOS: brew install mbedtls      Debian/Ubuntu: apt install libmbedtls-dev
-MBEDTLS  ?= $(firstword $(wildcard /opt/homebrew/opt/mbedtls /usr/local/opt/mbedtls))
+#   Where the system has only 2.x (Ubuntu 24.04, older Raspberry Pi OS): sh scripts/mbedtls.sh builds 3.6.2 into
+#   build/mbedtls, used from then on without naming it.
+MBEDTLS  ?= $(firstword $(wildcard build/mbedtls /opt/homebrew/opt/mbedtls /usr/local/opt/mbedtls))
 ifneq ($(MBEDTLS),)
 CXXFLAGS += -I$(MBEDTLS)/include
 LDFLAGS  += -L$(MBEDTLS)/lib
