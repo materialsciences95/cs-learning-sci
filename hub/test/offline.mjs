@@ -6,8 +6,8 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,room runs only those parts.
-// HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet there (part "kept").
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,room runs only those parts.
+// HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -938,6 +938,62 @@ async function sheetsOff(name, userAgent) {
   if (server.exitCode === null && server.signalCode === null) await stopHub();
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
 }
+// A collection's page with the hub off (14 November 2026): one grid of what is in it, the trail over its title, and as
+// a list the size of a file kept on this device (measured there, the server not being asked) and its date.
+async function collectionOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const before = (await fetch(base + '/api/config').then((r) => r.json())).collections || [];
+  const tagsWere = (await fetch(base + '/api/config').then((r) => r.json())).tags || [];
+  await json('/api/config', 'PUT', { tags: [...tagsWere.filter((g) => g.tag !== 'offmark'), { tag: 'offmark', ts: Date.now(), items: [{ label: 'paper', target: 'kept/paper.pdf' }, { label: 'photo', target: 'kept/photo.png' }] }] });
+  await json('/api/config', 'PUT', { collections: [...before.filter((c) => !['cOff', 'cIn'].includes(c.id)), { id: 'cOff', name: 'Kept set', ts: Date.now(), items: [{ target: 'kept/' }, { target: 'kept/paper.pdf' }, { target: 'README.md' }, { target: '#offmark' }] }, { id: 'cIn', name: 'Inside it', parent: 'cOff', ts: Date.now(), items: [] }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const PAGE = 'collection:cOff/', PDF = 'kept/paper.pdf';
+  const shot = async (file) => { if (process.env.HUB_TEST_SHOTS) await p.screenshot({ path: join(process.env.HUB_TEST_SHOTS, file) }); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await start(PAGE);
+    await until(() => document.querySelectorAll('#panes .pane.active .collItems .thumb').length === 4);
+    await p.evaluate((path) => document.querySelector(`#panes .pane.active .thumb[data-item="${path}"] button[data-keep]`).click(), PDF);
+    await until((path) => document.querySelector(`#panes .pane.active .thumb[data-item="${path}"] button[data-keep]`)?.classList.contains('kept'), PDF, 60000);
+    const size = await p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); return idb.size('docs', store.get('hub:config')?.root + '|' + path); }, PDF);
+    check(size > 0, `a file kept from its card on the collection's page reads back from this device's storage (${size} bytes)`);
+    await p.waitForTimeout(1000);
+    await stopHub();
+    // The hub's process stopped: the page from what this device holds.
+    await start(PAGE);
+    await until(() => document.querySelectorAll('#panes .pane.active .collItems .thumb').length === 4, null, 20000);
+    const off = await p.evaluate(() => { const a = document.querySelector('#panes .pane.active article'); return { cards: [...a.querySelectorAll('.collItems > .thumbs > .thumb')].map((c) => c.dataset.item || c.dataset.path).sort().join(' '), here: a.querySelector('nav.crumbs .here')?.textContent, old: !!a.querySelector('.accList, .tiles') }; });
+    check(off.cards === 'README.md collection:cIn/ kept/ kept/paper.pdf' && off.here === 'Kept set (collection)' && !off.old, `with the hub off the collection's page is one grid of everything in it, its trail over the title (${JSON.stringify(off)})`);
+    await shot('grid-server-off-phone.png');
+    // Its tag, a panel under the items: opened where it is, the files carrying it as cards.
+    await p.evaluate(() => document.querySelector('#panes .pane.active .collTags details.tagPanel > summary[data-chip="offmark"] .fwords').click());
+    await until(() => document.querySelectorAll('#panes .pane.active .tagPanel[open] .thumbs.inner .thumb').length === 2, null, 20000);
+    const tagged = await p.evaluate(() => ({ says: document.querySelector('#panes .pane.active .tagPanel .fwords small').textContent, cards: [...document.querySelectorAll('#panes .pane.active .tagPanel .thumbs.inner .thumb')].map((c) => c.dataset.path).sort().join(' '), wide: document.documentElement.scrollWidth <= innerWidth }));
+    check(tagged.says === '2 files carry it' && tagged.cards === 'kept/paper.pdf kept/photo.png' && tagged.wide, `with the hub off a tag in the collection opens where it is to the files carrying it (${JSON.stringify(tagged)})`);
+    await p.evaluate(() => document.querySelector('#panes .pane.active .tagPanel').scrollIntoView({ block: 'center' }));
+    await shot('tag-panel-server-off-phone.png');
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .viewAs button')].find((b) => b.textContent === 'list').click());
+    await until((path) => /\d/.test(document.querySelector(`#panes .pane.active table.collList tr[data-item="${path}"] td.size`)?.textContent || ''), PDF, 20000);
+    const line = await p.evaluate((path) => { const r = document.querySelector(`#panes .pane.active table.collList tr[data-item="${path}"]`), m = r.querySelector('small.meta'); return { n: document.querySelectorAll('#panes .pane.active table.collList tbody tr').length, meta: m.textContent, seen: m.getBoundingClientRect().height > 0, wide: document.documentElement.scrollWidth <= innerWidth }; }, PDF);
+    check(line.n === 4 && line.seen && line.wide && /^PDF · [\d.]+ (B|KB) · .*\d{4}/.test(line.meta), `as a list with the hub off: four lines, the kept file's kind, size (from its copy here) and date under its name, nothing wider than the phone (${JSON.stringify(line)})`);
+    await shot('list-server-off-phone.png');
+    await p.evaluate((path) => document.querySelector(`#panes .pane.active table.collList tr[data-item="${path}"]`).click(), PDF);
+    await until(() => document.querySelector('#panes .pane.active .viewer.pdfv canvas'), null, 30000);
+    check(true, 'and the kept file opens from its line, still off');
+  } catch (e) { check(false, 'a collection with the hub off: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -953,6 +1009,8 @@ try {
   if (runs('pinned')) await pinned('[front page kept, as an iPhone] ', IPHONE);
   if (runs('sheets')) await sheetsOff('[sheets] ', null);
   if (runs('sheets')) await sheetsOff('[sheets, as an iPhone] ', IPHONE);
+  if (runs('collection')) await collectionOff('[collection] ', null);
+  if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';

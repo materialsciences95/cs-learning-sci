@@ -1179,6 +1179,13 @@
   table.files .dlB:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
   table.files .dlB svg { width: 20px; height: 20px; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* A collection's page as a list (collectionTable): every item's picture, name, kind, size and date. On a phone the
+     three are one line under the name (.meta), where there is no room for their columns. */
+  table.collList .pic .tthumb { display: flex; width: 40px; height: 40px; }
+  table.collList td.name small.meta { display: none; }
+  @media (max-width: 560px) { table.collList .size { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }
+  .listBar small.count { color: var(--muted); font: 12px var(--head); }
+  .md .panels.collTags { margin: 14px 0 0; }   /* a collection's tags, each a panel under its items */
   @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB, table.files .dl .keepB { width: 36px; height: 36px; padding: 8px; } }
   .library .cardSize { margin: 0 0 6px; }
   .thumb img, .thumb video, .thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
@@ -1198,6 +1205,8 @@
   .md .crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin: 0 0 -1.2em; font: 12px var(--head); color: var(--muted); }
   .md .crumbs button { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
   .md .crumbs button:hover { text-decoration: underline; }
+  .md .crumbs .here { color: var(--ink); font-weight: 600; }   /* where one is, last on the way (a collection's page) */
+  .md .crumbs .here small { color: var(--muted); font-weight: 400; }
   .md .crumbs.quiet button::before { content: attr(data-name); }   /* a document's: no words in its text (see addCrumbs) */
   .md .crumbs.quiet span::before { content: '›'; }
   /* "lock now" under the title of an open locked folder's page */
