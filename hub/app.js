@@ -6811,6 +6811,29 @@ function playNext(path) {
   saveQueue();
   renderPlayers();
 }
+// "The rest of its folder" (14 November 2026, asked: "a button at any point to … add the rest of the playlist the
+// audio came from to the queue"): the sound files that follow what is playing in its own folder, in the folder's
+// order, put straight after it; what was queued already stays after them, and a file of the folder in the queue
+// already stays where it is. With nothing queued the queue becomes what is playing and those, so the player goes on
+// through the folder and not through every track. With shuffle on they go in at random after what is playing, as
+// anything queued then does. The folder is where the track is: a track reached from a tag or a collection has no
+// other "playlist" the reader knows of.
+function restOf() {
+  const now = nowPath();
+  if (!now || !isAudio(now) || !docOf(now)) return [];
+  const folder = folderOf(now), all = tracks().map((t) => t.path).filter((p) => folderOf(p) === folder && !gateOf(p)), at = all.indexOf(now);
+  return at < 0 ? [] : all.slice(at + 1).filter((p) => !queue.includes(p));
+}
+function queueRest() {
+  const rest = restOf(), now = nowPath();
+  if (!rest.length) return;
+  cleared = null;
+  if (!queue.length) { queue = [now]; if (shuffled) unshuffled = [now]; }
+  if (shuffled) enqueue(rest); else queue.splice(nextAt(), 0, ...rest);
+  saveQueue();
+  renderPlayers();
+}
+const restLabel = () => { const n = restOf().length, f = folderOf(nowPath() || '').split('/').pop(); return n ? `add the rest of ${f ? '“' + f + '”' : 'the top level'} · ${n}` : ''; };
 // Move a line of the queue: one place up or down (-1, 1), or to its top or its bottom. What is playing goes on playing.
 function moveQueue(path, to) {
   const at = queue.indexOf(path), end = queue.length - 1;
@@ -6879,6 +6902,11 @@ function showQueueFly(anchor, focus) {
     again.title = 'A new random order';
     again.onclick = () => { shuffleQueue(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
     list.push(again);
+  }
+  if (restLabel()) {   // also here, so it is at hand from the small player too
+    const more = el('button', 'item', restLabel().replace(/^add/, 'Add'));
+    more.onclick = () => { queueRest(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
+    list.push(more);
   }
   const clear = el('button', 'item danger', queue.length ? `Clear the queue (${queue.length})` : 'The queue is empty');
   clear.disabled = !queue.length;
@@ -7608,6 +7636,12 @@ function renderPlayers() {
       box.append(none);
     }
     box.append(...queueRows(true));
+    if (restLabel()) {   // the tracks that follow what is playing in its folder, not queued yet
+      const more = el('button', 'qlink qrest', restLabel());
+      more.title = 'Queue the tracks that follow this one in its folder, straight after it';
+      more.onclick = queueRest;
+      box.append(more);
+    }
     if (queue.length) {
       const keep = el('button', 'qlink', 'save as a tag…');
       keep.onclick = () => startPick(queue.filter((p) => !gateOf(p)).map((p) => ({ label: p.split('/').pop(), target: encPath(p) })));

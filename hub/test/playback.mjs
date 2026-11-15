@@ -184,6 +184,19 @@ async function run(name, iphone) {
   await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.3));
   let n = await now();
   check(n.blob && n.n === 1, `the kept track plays from this device (${JSON.stringify(n)})`);
+  // "Add the rest of its folder": the tracks that follow what is playing in its folder, queued after it at one press.
+  check(await p.evaluate(() => !document.querySelector('.pane.active .player .qrest')), 'with every track of the folder queued, "add the rest" is not offered');
+  for (const t of [B, C]) { await p.evaluate((q) => document.querySelector(q + ' > button.q[data-icon="remove"]').click(), qLine(t)); await until((q) => !document.querySelector(q), qLine(t)); }
+  const offer = await p.evaluate(() => document.querySelector('.pane.active .player .qrest')?.textContent || '');
+  check(offer === 'add the rest of “tunes” · 2', `with two tracks of its folder after what is playing not queued, it is offered (${offer})`);
+  await p.evaluate(() => document.querySelector('.pane.active .player .qrest').click());
+  check((await saved('queue:')).list.join() === [A, B, C].join() && await p.evaluate(() => !document.querySelector('.pane.active .player .qrest')), `pressed, they are queued after what is playing, in the folder's order (${(await saved('queue:')).list.join()})`);
+  await p.evaluate(() => document.querySelector('.pane.active .player .qhead .qclear').click());
+  await p.evaluate(() => document.querySelector('.pane.active .player .qrest').click());
+  check((await saved('queue:')).list.join() === [A, B, C].join(), `with nothing queued, the queue becomes what is playing and the rest of its folder (${(await saved('queue:')).list.join()})`);
+  await p.evaluate(() => document.querySelector('#mini .pl-shuf')?.click());
+  check(await p.evaluate(() => ![...document.querySelectorAll('#queueFly .item')].some((b) => /^Add the rest/.test(b.textContent))), '  and the shuffle button\'s menu does not offer it when there is none');
+  await p.keyboard.press('Escape');
   // The music button on the note box (a phone's): in the accent while sound plays, grey when it does not.
   const tint = () => p.evaluate(() => { const b = document.getElementById('musicBtn'), probe = document.createElement('i'); probe.style.color = 'var(--accent2)'; document.body.append(probe); const acc = getComputedStyle(probe).color; probe.remove(); return { on: getComputedStyle(b).color === acc, c: getComputedStyle(b).color, acc }; });
   let lit = await tint();
