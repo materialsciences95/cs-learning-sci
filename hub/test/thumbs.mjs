@@ -90,6 +90,25 @@ const tag = cat(enc('ID3'), new Uint8Array([3, 0, 0]), safe(apic23(3, jpeg('wav'
 const wav = cat(enc('RIFF'), le(0), enc('WAVE'), enc('fmt '), le(16), new Uint8Array(16), enc('data'), le(wavData.length), wavData, new Uint8Array(1), enc('id3 '), le(tag.length), tag);
 got = await audioArt(reader(wav).read, wav.length);
 check(same(got?.bytes, jpeg('wav')), 'WAV: an id3 chunk after the sound');
+
+// AIFF with an "ID3 " chunk after its sound (lengths big-endian), the sound of odd length (a pad byte follows).
+const aiff = cat(enc('FORM'), be(0), enc('AIFF'), enc('COMM'), be(18), new Uint8Array(18), enc('SSND'), be(wavData.length + 8), new Uint8Array(8), wavData, new Uint8Array(1), enc('ID3 '), be(tag.length), tag);
+r = reader(aiff); got = await audioArt(r.read, aiff.length);
+check(same(got?.bytes, jpeg('wav')) && r.asked < 70000, `AIFF: an ID3 chunk after the sound, the sound not read (${r.asked} bytes)`);
+got = await audioArt(reader(aiff.subarray(0, aiff.length - tag.length - 8)).read, aiff.length - tag.length - 8);
+check(got === null, 'AIFF with no tag: none');
+
+// FLAC: its picture blocks before the sound; the front cover is taken, though a back cover comes first.
+const nativePic = (kind, pic) => cat(be(kind), be(10), enc('image/jpeg'), be(0), new Uint8Array(16), be(pic.length), pic);
+const block = (type, last, body) => cat(new Uint8Array([type | (last ? 0x80 : 0), body.length >> 16, (body.length >> 8) & 255, body.length & 255]), body);
+const flac = cat(enc('fLaC'), block(0, false, new Uint8Array(34)), block(6, false, nativePic(4, jpeg('flac-back'))), block(6, true, nativePic(3, jpeg('flac-front'))), audio);
+r = reader(flac); got = await audioArt(r.read, flac.length);
+check(same(got?.bytes, jpeg('flac-front')) && r.asked < 70000, 'FLAC: the front cover, of two picture blocks');
+const flacBig = cat(enc('fLaC'), block(0, false, new Uint8Array(34)), block(6, true, nativePic(0, big)), audio);
+got = await audioArt(reader(flacBig).read, flacBig.length);
+check(same(got?.bytes, big), 'FLAC: a picture past the first 64 KB read, and one that is not a front cover when it is the only one');
+got = await audioArt(reader(cat(enc('fLaC'), block(0, true, new Uint8Array(34)), audio)).read, 400042);
+check(got === null, 'FLAC with no picture: none');
 check(await audioArt(reader(audio).read, audio.length) === null, 'no tag at all: none');
 check(pictureType(enc('GIF89a')) === 'image/gif' && pictureType(enc('hello')) === '', 'a picture is known by its bytes');
 

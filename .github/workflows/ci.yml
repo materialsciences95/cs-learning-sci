@@ -71,6 +71,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/copy.mjs
       - name: Timestamps (hub/js/stamps.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/stamps.mjs
+      - name: AIFF rewrapped as WAV (hub/js/aiff.js), every sample compared
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/aiff.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet

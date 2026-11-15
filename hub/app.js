@@ -4,6 +4,7 @@ import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
 import { alikeSets } from './js/alike.js';
+import { isAiff, aiffToWav } from './js/aiff.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
@@ -205,7 +206,7 @@ function hears(d) {
 }
 const isImage = (path) => /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
 const isVideo = (path) => /\.(mp4|m4v|mov|webm|ogv)$/i.test(path);
-const isAudio = (path) => /\.(mp3|m4a|wav|ogg|weba)$/i.test(path);
+const isAudio = (path) => /\.(mp3|m4a|wav|ogg|weba|aiff?|flac|aac|opus|oga)$/i.test(path);   // as the server's is_media lists them
 const isMedia = (path) => isImage(path) || isVideo(path) || isAudio(path);
 const isPdf = (path) => /\.pdf$/i.test(path);
 const isBinary = (path) => isMedia(path) || isPdf(path);   // kept on the device as the file itself, not as text
@@ -7158,6 +7159,28 @@ function skipButtons(media) {
   return [back, on];
 }
 const playable = (path) => net.online || onDevice(path);
+// AIFF (15 November 2026; REVIEW.md 143). WebKit decodes it (a Mac's Safari, every browser on an iPhone): there the
+// file is played as it is. Chrome, Brave, Edge and Firefox on a computer do not: there it is rewrapped as WAV on this
+// device (js/aiff.js: a new header and each sample's bytes turned round, the samples themselves untouched), from the
+// copy kept here or, with none, from the file fetched whole (a WAV cannot be made from pieces as they come). The WAV
+// lives only while it plays; what is kept on the device is the AIFF.
+const playsAiff = (() => { try { const a = new Audio(); return !!(a.canPlayType('audio/aiff') || a.canPlayType('audio/x-aiff')); } catch { return false; } })();
+const asWav = (path) => isAiff(path) && !playsAiff;
+async function wavOf(path, blob = null, quiet = false) {
+  try {
+    if (!blob) { const r = await call(rawUrl(path)); if (!r.ok) throw new Error('the server answered ' + r.status); blob = await r.blob(); }
+    return await aiffToWav(blob);
+  } catch (e) {
+    if (quiet) return null;
+    const name = path.split('/').pop();
+    net.said = e?.code === 'compressed' ? `“${name}” cannot be played in this browser: ${e.message}, and this browser does not play AIFF itself. Safari, and any browser on an iPhone, does.`
+      : e?.offline ? `“${name}” could not be fetched: the server is not reachable.`
+      : `“${name}” cannot be played in this browser: ${e?.message || e}.`;
+    renderNet();
+    setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+    return null;
+  }
+}
 
 let playTurn = 0;
 async function playTrack(path, start = true) {
@@ -7174,7 +7197,12 @@ async function playTrack(path, start = true) {
   // out of sight. Otherwise the copy is read now, and what was playing plays on meanwhile.
   let src = '', url = null;
   if (ahead?.path === path) { src = url = ahead.url; ahead = null; }
-  else if (onDevice(path)) { const blob = await keptBlob(path); if (blob) src = url = URL.createObjectURL(blob); }
+  else {
+    let blob = onDevice(path) ? await keptBlob(path) : null;
+    // AIFF in a browser that does not decode it: the same samples as WAV (wavOf). Refused (compressed, unreadable): said, and nothing is changed.
+    if (asWav(path) && !(blob = await wavOf(path, blob))) return;
+    if (blob) src = url = URL.createObjectURL(blob);
+  }
   if (!src) src = await srcOf(path);
   if (turn !== playTurn) { if (url) URL.revokeObjectURL(url); return; }
   let old = music.url;
@@ -7280,6 +7308,7 @@ async function readyNext() {
   aheadFor = p;
   let blob = null;
   try { const rec = await idb.get('docs', keyOf(p)); if (rec?.blob && rec.blob.size <= AHEAD_MAX) blob = WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type }) : rec.blob; } catch {}   // unreadable: said when it is played
+  if (blob && asWav(p)) blob = await wavOf(p, blob, true);   // AIFF where it is not decoded: rewrapped now, so nothing is waited for when it begins
   if (aheadFor !== p) return;   // something else follows now
   aheadFor = '';
   if (blob && nextUp() === p) ahead = { path: p, url: URL.createObjectURL(blob) };
@@ -15322,6 +15351,16 @@ const NOTE_PICTURE = /!\[([^\]\n]*)\]\(([^()\s]+)\)/g;
 const notePath = (src) => { try { return decodeURIComponent(src).replace(/^\.?\//, ''); } catch { return null; } };
 const pendingUrls = new Map();
 // Where a picture is read from: as for media (mediaSrc), or, added here and not yet sent, the file on this device.
+// An AIFF file in a note, in a browser that does not decode it: rewrapped as WAV (wavOf), once for the page's life.
+const noteWavs = new Map();
+function noteWav(path) {
+  if (!noteWavs.has(path)) noteWavs.set(path, (async () => {
+    const blob = await wavOf(path, isPending(path) || onDevice(path) ? await keptBlob(path) : null, true);
+    if (!blob) noteWavs.delete(path);
+    return blob ? URL.createObjectURL(blob) : '';
+  })());
+  return noteWavs.get(path);
+}
 async function pictureSrc(path) {
   if (isPending(path)) {
     if (!pendingUrls.has(path)) {
@@ -15345,7 +15384,7 @@ function notePicture(src, alt, opts = {}) {
     const sound = el('audio', 'noteSound');
     Object.assign(sound, { controls: true, preload: 'none', title: alt || path.split('/').pop() });
     sound.onclick = (e) => e.stopPropagation();
-    pictureSrc(path).then((u) => { if (u) sound.src = u; });
+    (asWav(path) ? noteWav(path) : pictureSrc(path)).then((u) => { if (u) sound.src = u; });
     return sound;
   }
   const pic = el(path && isVideo(path) ? 'video' : 'img', 'notePic');

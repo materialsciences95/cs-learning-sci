@@ -152,6 +152,7 @@ function text(b, at, n) { let s = ''; for (let i = at; i < at + n; i += 8192) s 
 export async function audioArt(read, size) {
   const head = await read(0, 65536);
   if (head.length < 12) return null;
+  let first = null;
   const sig = ascii(head, 0, 4);
   if (sig.startsWith('ID3')) {
     const n = 10 + safe(head, 6) + (head[5] & 0x10 ? 10 : 0);
@@ -187,6 +188,32 @@ export async function audioArt(read, size) {
       if (id === 'id3 ') return n > MAX_TAG ? null : id3Picture(await read(at + 8, at + 8 + n));
       at += 8 + n + (n & 1);
     }
+  }
+  if (sig === 'FORM' && /^AIF[FC]$/.test(ascii(head, 8, 4))) {   // AIFF: the same, its chunk "ID3 " and its lengths the other way round
+    for (let at = 12; size == null || at + 8 <= size;) {
+      const h = at + 8 <= head.length ? head.subarray(at, at + 8) : await read(at, at + 8);
+      if (h.length < 8) return null;
+      const id = ascii(h, 0, 4).toLowerCase(), n = u32(h, 4);
+      if (id === 'id3 ') return n > MAX_TAG ? null : id3Picture(await read(at + 8, at + 8 + n));
+      at += 8 + n + (n & 1);
+    }
+  }
+  if (sig === 'fLaC') {   // FLAC: blocks of metadata before the sound, each a byte of kind (its top bit: the last) and three of length
+    for (let at = 4; size == null || at + 4 <= size;) {
+      const h = at + 4 <= head.length ? head.subarray(at, at + 4) : await read(at, at + 4);
+      if (h.length < 4) return null;
+      const n = (h[1] << 16) | (h[2] << 8) | h[3];
+      if ((h[0] & 0x7f) === 6) {   // a picture; one that is not the front cover is passed over if another follows
+        if (n > MAX_TAG) return null;
+        const b = at + 4 + n <= head.length ? head.subarray(at + 4, at + 4 + n) : await read(at + 4, at + 4 + n);
+        const pic = b.length >= n ? flacPicture(b) : null;
+        if (pic && (u32(b, 0) === 3 || h[0] & 0x80)) return pic;
+        first ||= pic;
+      }
+      if (h[0] & 0x80) break;
+      at += 4 + n;
+    }
+    return first;
   }
   return null;
 }
