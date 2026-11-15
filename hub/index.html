@@ -1204,6 +1204,17 @@
   table.collList td.name small.meta { display: none; }
   @media (max-width: 560px) { table.collList .size { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }
   .listBar small.count { color: var(--muted); font: 12px var(--head); }
+  /* A collection's folders and collections: tiles lying down, over the files' cards (tileOf in app.js) */
+  .folderTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 0 0 12px; }
+  .folderTiles .thumb.lying { aspect-ratio: auto; display: flex; align-items: center; gap: 10px; min-height: 56px; margin: 0; padding: 6px 8px; background: var(--paper); border-radius: var(--r-box); }
+  .folderTiles .thumb.lying > i { position: static; inset: auto; flex: none; width: 40px; height: 40px; border-radius: var(--r-ctl); background: var(--shade); }
+  .folderTiles .thumb.lying > i svg { width: 22px; }
+  .folderTiles .thumb.lying > :is(img, video, canvas) { flex: none; width: 40px; height: 40px; border-radius: var(--r-ctl); object-fit: cover; }
+  .folderTiles .thumb.lying > b { position: static; flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: 600 14px var(--head); }
+  .folderTiles .thumb.lying > b small { font-size: 12px; }
+  .folderTiles .thumb.lying :is(.keepB, .playB) { position: static; flex: none; }
+  .folderTiles .kindSign { display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+  .folderTiles .kindSign svg { display: block; width: 100%; height: 100%; }
   .md .panels.collTags { margin: 14px 0 0; }   /* a collection's tags, each a panel under its items */
   @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB, table.files .dl .keepB { width: 36px; height: 36px; padding: 8px; } }
   .library .cardSize { margin: 0 0 6px; }

@@ -1067,9 +1067,12 @@ async function collectionOff(name, userAgent) {
     // The hub's process stopped: the page from what this device holds.
     await start(PAGE);
     await until(() => document.querySelectorAll('#panes .pane.active .collItems .thumb').length === 4, null, 20000);
-    const off = await p.evaluate(() => { const a = document.querySelector('#panes .pane.active article'); return { cards: [...a.querySelectorAll('.collItems > .thumbs > .thumb')].map((c) => c.dataset.item || c.dataset.path).sort().join(' '), here: a.querySelector('nav.crumbs .here')?.textContent, old: !!a.querySelector('.accList, .tiles') }; });
+    const off = await p.evaluate(() => { const a = document.querySelector('#panes .pane.active article'); return { cards: [...a.querySelectorAll('.collItems > :is(.folderTiles, .thumbs) > .thumb')].map((c) => c.dataset.item || c.dataset.path).sort().join(' '), here: a.querySelector('nav.crumbs .here')?.textContent, old: !!a.querySelector('.accList, .tiles') }; });
     check(off.cards === 'README.md collection:cIn/ kept/ kept/paper.pdf' && off.here === 'Kept set (collection)' && !off.old, `with the hub off the collection's page is one grid of everything in it, its trail over the title (${JSON.stringify(off)})`);
     await shot('grid-server-off-phone.png');
+    // Its folder is a tile lying down, over the files' cards.
+    const tile = await p.evaluate(() => { const t = document.querySelector('#panes .pane.active .folderTiles .thumb.lying[data-item="kept/"]'), r = t.getBoundingClientRect(), f = document.querySelector('#panes .pane.active .collItems > .thumbs .thumb').getBoundingClientRect(); return { flat: r.width > 2 * r.height, over: r.bottom <= f.top, holds: t.dataset.holds, wide: document.documentElement.scrollWidth <= innerWidth }; });
+    check(tile.flat && tile.over && tile.holds === 'files' && tile.wide, `  its folder is a tile lying down over the files' cards, said to be a folder (${JSON.stringify(tile)})`);
     // Its tag, a panel under the items: opened where it is, the files carrying it as cards.
     await p.evaluate(() => document.querySelector('#panes .pane.active .collTags details.tagPanel > summary[data-chip="offmark"] .fwords').click());
     await until(() => document.querySelectorAll('#panes .pane.active .tagPanel[open] .thumbs.inner .thumb').length === 2, null, 20000);
@@ -1098,6 +1101,15 @@ async function collectionOff(name, userAgent) {
     await until(() => !document.querySelector('#panes .pane.active table.collList tr[data-item="README.md"]') && document.querySelectorAll('#panes .pane.active table.collList tbody tr').length === 3, null, 20000);
     const keptStill = await p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); return idb.size('docs', store.get('hub:config')?.root + '|' + path); }, PDF);
     check(/sure\?$/.test(asked) && keptStill > 0, `with the hub off a long press on a line offers “Remove from collection”, asked twice; the line goes, nothing kept on this device goes with it (${asked})`);
+    // Reached from the collection: the folder's page says so over its title, with the hub still off.
+    await start(PAGE);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .viewAs button')].find((b) => b.textContent === 'grid').click());
+    await until(() => document.querySelector('#panes .pane.active .folderTiles .thumb.lying[data-item="kept/"]'), null, 20000);
+    await p.evaluate(() => document.querySelector('#panes .pane.active .folderTiles .thumb.lying[data-item="kept/"] b').click());
+    await until(() => document.querySelector('#panes .pane.active article h1')?.textContent !== 'Kept set' && document.querySelector('#panes .pane.active nav.crumbs button'), null, 20000);
+    const way = await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active nav.crumbs button')].map((b) => b.textContent || b.dataset.name).join(' › '));
+    check(/ › Kept set \(collection\)$/.test(way), `a folder opened from the collection with the hub off has the collection on its trail (${way})`);
+    await shot('folder-trail-server-off-phone.png');
     await startHub();
     await start(PAGE);
     let sent = null;
