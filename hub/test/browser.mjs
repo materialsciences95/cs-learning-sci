@@ -2745,11 +2745,59 @@ const checks = [
     check(t, true, '  and the list is kept for this collection on this device');
     // Taken out from its menu, asked twice; the file stays on the hub.
     await p.click('.pane.active table.collList tr[data-item="linked-list.md"]', { button: 'right' });
-    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Take out of “Maths”'));
-    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Take out of “Maths”').click());
-    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /Take out|really|sure|\?/.test(b.textContent))?.click());
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent === 'Remove from collection “Maths”');
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /sure\?$/.test(b.textContent))?.click());
     await until(p, () => !document.querySelector('.pane.active tr[data-item="linked-list.md"]'));
     check(t, (await api('/api/docs')).some((d) => d.path === 'linked-list.md') && !(await api('/api/config')).collections.find((c) => c.id === 'c1').items.some((it) => it.target === 'linked-list.md'), 'an item’s menu takes it out of the collection (asked twice); it is still on the hub');
+    // "Remove from collection" wherever an item is shown as in one (15 November 2026, asked: "remove a folder or anything
+    // from a collection with right click"): the front page's panel of it, its lines in the file list, and a collection
+    // inside it, which moves up a level. Asked twice; nothing leaves the hub.
+    {
+      const removeVia = async (sel, name) => {
+        await p.click(sel, { button: 'right' });
+        await until(p, (n) => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent === `Remove from collection “${n}”`, name);
+        await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+        const asked = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent);
+        await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+        return /sure\?$/.test(asked || '');
+      };
+      const items = async (id) => { for (let i = 0; i < 20; i++) { const c = (await api('/api/config')).collections.find((x) => x.id === id); if (c) return c; await p.waitForTimeout(100); } return null; };
+      cfg = await api('/api/config');
+      await api('/api/config', 'PUT', { collections: [...cfg.collections, { id: 'c9', name: 'Spare', ts: 3, items: [{ target: 'discrete-math/' }, { target: 'linked-list.md' }, { target: '#review' }] }, { id: 'c10', name: 'Spare inside', parent: 'c9', ts: 3, items: [] }] });
+      const front = cfg.front;
+      await open(p, front);
+      await until(p, () => document.querySelector('.pane.active details.inboxFolder > summary[data-path="collection:c9/"]'));
+      await p.evaluate(() => { const d = document.querySelector('.pane.active summary[data-path="collection:c9/"]').parentElement; d.scrollIntoView(); if (!d.open) d.querySelector('summary .fwords').click(); });
+      await until(p, () => document.querySelector('.pane.active details[data-in-coll="c9"] .thumb[data-item="discrete-math/"]'));
+      const asked1 = await removeVia('.pane.active details[data-in-coll="c9"] .thumb[data-item="discrete-math/"]', 'Spare');
+      for (let i = 0; i < 20 && (await items('c9')).items.some((x) => x.target === 'discrete-math/'); i++) await p.waitForTimeout(100);
+      const after1 = await items('c9');
+      check(t, asked1 && !after1.items.some((x) => x.target === 'discrete-math/') && (await api('/api/docs')).some((d) => d.path.startsWith('discrete-math/')), 'the front page’s panel of a collection: a folder’s card has “Remove from collection”, asked twice; the folder is still on the hub');
+      // The file list: the collection's line opened, a file's line under it.
+      await p.evaluate(() => { const d = document.querySelector('#tree summary[data-coll="c9"]').parentElement; d.open = true; d.parentElement.closest('details').open = true; });
+      await until(p, () => document.querySelector('#tree [data-in-coll="c9"] .file[data-item="linked-list.md"]'));
+      const asked2 = await removeVia('#tree [data-in-coll="c9"] .file[data-item="linked-list.md"]', 'Spare');
+      for (let i = 0; i < 20 && (await items('c9')).items.some((x) => x.target === 'linked-list.md'); i++) await p.waitForTimeout(100);
+      check(t, asked2 && !(await items('c9')).items.some((x) => x.target === 'linked-list.md') && (await api('/api/docs')).some((d) => d.path === 'linked-list.md'), 'the file list: a file’s line under a collection has it too; the file is still on the hub');
+      check(t, await p.evaluate(() => !!document.querySelector('#tree summary[data-coll="c9"]')), '  and the collection’s own line is still there');
+      // A collection inside it: moved up a level, not deleted.
+      await open(p, 'collection:c9/');
+      await until(p, () => document.querySelector('.pane.active .thumb.coll[data-path="collection:c10/"]'));
+      const asked3 = await removeVia('.pane.active .thumb.coll[data-path="collection:c10/"]', 'Spare');
+      let kid = null;
+      for (let i = 0; i < 20 && (kid = await items('c10'))?.parent; i++) await p.waitForTimeout(100);
+      check(t, asked3 && kid && !kid.parent, 'a collection inside one: “Remove from collection” moves it up a level; it is still a collection');
+      await p.click('.pane.active .collTags summary[data-item="#review"]', { button: 'right' });
+      await until(p, () => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent === 'Remove from collection “Spare”');
+      check(t, true, 'a tag’s panel in it has it too');
+      await p.keyboard.press('Escape');
+      cfg = await api('/api/config');
+      await api('/api/config', 'PUT', { collections: cfg.collections.filter((c) => c.id !== 'c9' && c.id !== 'c10') });
+      await until(p, () => !document.querySelector('#tree summary[data-coll="c9"]'));
+      await open(p, 'collection:c1/');
+      await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
+    }
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'grid').click());
     await until(p, () => document.querySelector('.pane.active .thumb[data-item="discrete-math/"]'));
     await p.click('.pane.active .thumb[data-item="discrete-math/"]');

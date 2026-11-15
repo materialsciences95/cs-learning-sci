@@ -1085,6 +1085,24 @@ async function collectionOff(name, userAgent) {
     await p.evaluate((path) => document.querySelector(`#panes .pane.active table.collList tr[data-item="${path}"]`).click(), PDF);
     await until(() => document.querySelector('#panes .pane.active .viewer.pdfv canvas'), null, 30000);
     check(true, 'and the kept file opens from its line, still off');
+    // "Remove from collection" from a long press, still off (15 November 2026): the line goes, the file is still kept on
+    // this device, and the change is sent once the hub answers.
+    await start(PAGE);
+    await until(() => document.querySelector('#panes .pane.active table.collList tr[data-item="README.md"]'), null, 20000);
+    await p.evaluate(() => { const e = document.querySelector('#panes .pane.active table.collList tr[data-item="README.md"]'), r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 8, pointerType: 'touch', pointerId: 1 }; e.dispatchEvent(new PointerEvent('pointerdown', at)); return new Promise((ok) => setTimeout(() => { e.dispatchEvent(new PointerEvent('pointerup', at)); e.dispatchEvent(new MouseEvent('click', at)); ok(); }, 650)); });
+    await until(() => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent === 'Remove from collection “Kept set”');
+    await shot('remove-menu-server-off-phone.png');
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    const asked = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    await until(() => !document.querySelector('#panes .pane.active table.collList tr[data-item="README.md"]') && document.querySelectorAll('#panes .pane.active table.collList tbody tr').length === 3, null, 20000);
+    const keptStill = await p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); return idb.size('docs', store.get('hub:config')?.root + '|' + path); }, PDF);
+    check(/sure\?$/.test(asked) && keptStill > 0, `with the hub off a long press on a line offers “Remove from collection”, asked twice; the line goes, nothing kept on this device goes with it (${asked})`);
+    await startHub();
+    await start(PAGE);
+    let sent = null;
+    for (let i = 0; i < 50; i++) { sent = (await fetch(base + '/api/config').then((r) => r.json())).collections?.find((c) => c.id === 'cOff'); if (sent && !sent.items.some((x) => x.target === 'README.md')) break; await p.waitForTimeout(200); }
+    check(sent && !sent.items.some((x) => x.target === 'README.md') && sent.items.some((x) => x.target === PDF), 'and once the hub answers, it is out of the collection there too (the rest still in it)');
   } catch (e) { check(false, 'a collection with the hub off: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();

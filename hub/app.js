@@ -10586,24 +10586,29 @@ function collectionPanel(pane, c) {
     go: (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey }),
     goTitle: 'Open the collection’s own page',
     fill: (det) => {
-      const colls = [...(tree.kids.get(c.id) || [])], folders = [], files = [], tags = [];
+      det.dataset.inColl = c.id;   // each card's menu: "Remove from collection" (collectionOut), by its `data-item`
+      const colls = [...(tree.kids.get(c.id) || [])], folders = [], files = [], tags = [], as = new Map();   // as: a card's collection, folder or file -> its target
       for (const it of c.items) {
         const kind = targetKind(it.target), path = targetPath(it.target);
         if (!targetThere(it.target)) continue;
-        if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && x.id !== c.id && !colls.includes(x)) colls.push(x); }
+        if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && x.id !== c.id && !colls.includes(x)) { colls.push(x); as.set(x, it.target); } }
         else if (kind === 'tag') tags.push(it.target);
         else if (!asideShown.on && (putAway(path) || putAway(path + '/'))) continue;
-        else if (kind === 'folder') folders.push(path);
-        else if (kind === 'file' && !docOf(path) && bookSet.has(path)) files.push(...asItems(docs.filter((d) => inBook(path, d.path) && inView(d))));
-        else if (kind === 'file' && docOf(path) && !docOf(path).gallery && !gateOf(path) && inView(docOf(path))) files.push(docOf(path));
+        else if (kind === 'folder') { folders.push(path); as.set(path, it.target); }
+        else if (kind === 'file' && !docOf(path) && bookSet.has(path)) for (const b of asItems(docs.filter((d) => inBook(path, d.path) && inView(d)))) { files.push(b); as.set(b, it.target); }
+        else if (kind === 'file' && docOf(path) && !docOf(path).gallery && !gateOf(path) && inView(docOf(path))) { files.push(docOf(path)); as.set(docOf(path), it.target); }
       }
-      const grid = innerGrid(), all = colls.length + folders.length + files.length;
+      const grid = innerGrid(), all = colls.length + folders.length + files.length, mark = (card, t) => { if (card && t) card.dataset.item = t; };
       let room = INBOX_MAX;
-      collectionCards(pane, colls.slice(0, room), grid); room -= Math.min(room, colls.length);
-      folderCards(pane, folders.slice(0, room).map((f) => ({ path: f, unit: unitOf(f) })), grid); room -= Math.min(room, folders.length);
-      for (const d of files.slice(0, room)) grid.append(inboxCard(d, pane));
+      const shownColls = colls.slice(0, room);
+      collectionCards(pane, shownColls, grid); room -= Math.min(room, colls.length);
+      shownColls.forEach((x, i) => mark(grid.children[i], as.get(x)));
+      const shownFolders = folders.slice(0, room), before = grid.children.length;
+      folderCards(pane, shownFolders.map((f) => ({ path: f, unit: unitOf(f) })), grid); room -= Math.min(room, folders.length);
+      shownFolders.forEach((f, i) => mark(grid.children[before + i], as.get(f)));
+      for (const d of files.slice(0, room)) { const card = inboxCard(d, pane); mark(card, as.get(d)); grid.append(card); }
       panelRest(det, grid, all, tags.length > 0);
-      if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.type = 'button'; b.dataset.chip = tag.slice(1); b.title = `Everything carrying ${tag}`; b.onclick = () => openDoc(tagPath(tag.slice(1)), { pane }); row.append(b); } det.append(row); }   // its tags as marks, under the cards
+      if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.type = 'button'; b.dataset.chip = tag.slice(1); b.dataset.item = tag; b.title = `Everything carrying ${tag}`; b.onclick = () => openDoc(tagPath(tag.slice(1)), { pane }); row.append(b); } det.append(row); }   // its tags as marks, under the cards
     },
   });
 }
@@ -11007,10 +11012,23 @@ function showItemMenu(it, x, y) {
     if (at >= 0) acts.splice(at, 0, ['Tags, Collections…', () => startPick([item], null, null, true)]);
     for (let i = acts.length - 1; i >= 0; i--) if (ORGANIZED.test(acts[i][0])) acts.splice(i, 1);
   }
-  // On a collection's page, what is in it as an item has the way out of it last, asked twice (nothing is removed from the hub).
-  { const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, as = it.el?.dataset.item; if (inColl && as && collById(inColl)) acts.push([`Take out of “${collName(inColl)}”`, () => takeOutOf(inColl, as), true]); }
+  { const out = collectionOut(it); if (out) acts.push(out); }
   if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
+}
+// "Remove from collection “name”" (15 November 2026, asked: "remove a folder or anything from a collection with right
+// click"): last in the menu of anything shown as in a collection, wherever it is shown so: its page (the cards and the
+// list's lines), the front page's panel of it, and its lines in the file list. The place marks the collection
+// (`data-in-coll`) and the item what it is in it as (`data-item`, its target); a collection inside it (its `parent`) has
+// no target and is moved up a level instead, to where the collection is. Asked twice. Only the collection changes:
+// nothing is removed from the hub or from this device (takeOutOf, moveCollection).
+function collectionOut(it) {
+  const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, c = inColl && collById(inColl);
+  if (!c) return null;
+  const label = `Remove from collection “${c.name}”`, as = it.el.dataset.item;
+  if (as) return c.items.some((x) => x.target === as) ? [label, () => takeOutOf(c.id, as), true] : null;
+  if (it.kind === 'collection' && it.id !== c.id && collById(it.id)?.parent === c.id) return [label, () => moveCollection(it.id, c.parent || null), true];
+  return null;
 }
 // The menu itself, for any list of [label, what it does, (asks again first)].
 function showMenu(acts, x, y) {
@@ -13269,6 +13287,7 @@ function drawCollections(section, draw, root, counts) {
     if (activeDoc() === collPath(c.id)) s.classList.add('active');
     holdOpen(d, ':coll:' + c.id);
     d.append(s, k);
+    k.dataset.inColl = c.id;   // a line's menu: "Remove from collection" (collectionOut), by its `data-item`
     fillOnOpen(d, () => {
       for (const kid of t.kids.get(c.id) || []) { const sec = el('div', 'sect up'); k.append(sec); drawColl(kid, sec); }
       for (const it of c.items) {
@@ -13279,11 +13298,15 @@ function drawCollections(section, draw, root, counts) {
           const sec = el('div', 'sect up'), cut = path.lastIndexOf('/');
           k.append(sec);
           draw({ dirs: { [path.slice(cut + 1)]: node }, files: [] }, sec, path.slice(0, cut + 1));
+          const top = sec.querySelector('summary[data-folder], summary[data-path], .file[data-path]');   // its own line (the first), not the lines inside it
+          if (top) top.dataset.item = it.target;
         } else if (kind === 'file') {
-          const doc = docOf(path);
-          k.append(doc ? fileRow(doc, undefined, counts) : goneRow(c, it));
+          const doc = docOf(path), row = doc ? fileRow(doc, undefined, counts) : goneRow(c, it);
+          if (doc) row.dataset.item = it.target;
+          k.append(row);
         } else if (kind === 'tag') {
           const b = el('button', 'tag', it.target);
+          b.dataset.item = it.target;
           b.dataset.chip = it.target.slice(1);
           b.title = `Everything carrying ${it.target}`;
           b.onclick = () => findTagged(it.target.slice(1));
@@ -13295,6 +13318,7 @@ function drawCollections(section, draw, root, counts) {
           row.tabIndex = 0;
           row.setAttribute('role', 'button');
           row.dataset.path = collPath(r.id);
+          row.dataset.item = it.target;
           row.append(kindIcon('coll'), el('span', 'name', r.name), el('small', '', 'here as well'));
           row.onclick = (e) => openDoc(collPath(r.id), { side: e.metaKey || e.ctrlKey || e.altKey });
           k.append(row);
@@ -13303,6 +13327,7 @@ function drawCollections(section, draw, root, counts) {
           row.tabIndex = 0;
           row.setAttribute('role', 'button');
           row.dataset.path = path;
+          row.dataset.item = it.target;
           row.append(el('span', 'name', targetLabel(it.target)));
           row.onclick = (e) => openRef(it.target, e.metaKey || e.ctrlKey || e.altKey);
           k.append(row);
