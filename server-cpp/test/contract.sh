@@ -527,6 +527,9 @@ print(sorted((d['title'].replace(sys.argv[1], '<long>'), d.get('asked', '').repl
   req "switch home"               body -X POST "${J[@]}" -H "X-Hub-Workspace: $HOMEWS" -d "{\"root\":\"$R\"}" "$B/api/workspace"   # from a stale page too
   req "notes at home"             status-only "$B/api/notes"
   req "config at home"            body "$B/api/config"
+  # Sound listed and served as sound since 15 November 2026 (REVIEW.md 143): AIFF, FLAC, AAC, Opus, Ogg as ".oga".
+  for f in tone.aiff tone.AIF tone.flac tone.aac tone.opus tone.oga; do curl -s -b "$JAR" -X POST --data-binary 'FORMxxxxAIFF' "$B/api/upload?path=sound/$f" > /dev/null; hreq "sound: $f" -H 'Range: bytes=0-3' "$B/raw/sound/$f"; done
+  echo "## sound: listed"; curl -s -b "$JAR" "$B/api/docs" | "$PY" -c 'import sys,json; print(" ".join(sorted(d["path"] for d in json.load(sys.stdin) if d["path"].startswith("sound/"))))' | tr -d '\r'
   ID="$(curl -s -b "$JAR" "$B/api/devices" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[0]["id"])' | tr -d '\r')"
   req "unpair"                  body -X DELETE "$B/api/devices/$ID"
   req "after unpairing"         body "$B/api/config"

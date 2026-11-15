@@ -47,6 +47,17 @@ function silence(seconds) {
   b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36, 'latin1'); b.writeUInt32LE(n, 40);
   return b;
 }
+// Two seconds of a tone as AIFF (16 bits, two channels, 44.1 kHz, big-endian): what Chromium does not decode, so the
+// reader rewraps it as WAV on the device (js/aiff.js) to play it.
+function tone(seconds) {
+  const frames = 44100 * seconds, n = frames * 4, b = Buffer.alloc(54 + n);
+  b.write('FORM', 0, 'latin1'); b.writeUInt32BE(46 + n, 4); b.write('AIFFCOMM', 8, 'latin1'); b.writeUInt32BE(18, 16);
+  b.writeUInt16BE(2, 20); b.writeUInt32BE(frames, 22); b.writeUInt16BE(16, 26);
+  Buffer.from([0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0]).copy(b, 28);   // 44100, in 80 bits
+  b.write('SSND', 38, 'latin1'); b.writeUInt32BE(n + 8, 42);
+  for (let i = 0; i < frames; i++) { const v = Math.round(8000 * Math.sin(i * 2 * Math.PI * 440 / 44100)); b.writeInt16BE(v, 54 + i * 4); b.writeInt16BE(-v, 56 + i * 4); }
+  return b;
+}
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAEUlEQVR4nGOw6TmBFTEMpAQA4JFLAUrew4UAAAAASUVORK5CYII=';
 
 rmSync(work, { recursive: true, force: true });
@@ -56,6 +67,7 @@ mkdirSync(join(ws, 'notes'), { recursive: true });
 writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
 writeFileSync(join(ws, 'kept', 'paper.pdf'), pdf());
 writeFileSync(join(ws, 'kept', 'quiet.wav'), silence(3));
+writeFileSync(join(ws, 'kept', 'tone.aiff'), tone(2));
 writeFileSync(join(ws, 'kept', 'photo.png'), Buffer.from(PNG, 'base64'));
 // A file of saved links (what a browser extension or Focus Aid saves): its gallery is the hub's page, its media on the web.
 writeFileSync(join(ws, 'kept', 'saved.json'), JSON.stringify([{ title: 'A saved clip', thumbnailUrl: 'https://media.example/a.jpg', directMedia: 'https://media.example/a.mp4' }, { title: 'A saved picture', thumbnailUrl: 'https://media.example/b.png' }]));
@@ -236,6 +248,30 @@ async function run(name, userAgent, roomToo) {
   await opens('kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'a kept picture shows');
   // The player is not in the page: its length shown says it read the file.
   await opens('kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'a kept sound file is loaded into the player');
+  // AIFF (15 November 2026): this browser (Chromium) does not decode it, so its length shown says the copy kept here
+  // was rewrapped as WAV on the device and read; the copy itself is still the AIFF, byte for byte.
+  {
+    // The player holds the track before (what was heard last is made ready again): this one is pressed in its list.
+    if (!(await p.evaluate(() => !!document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]')))) await p.evaluate(() => [...document.querySelectorAll('.pane.active .qlink')].find((b) => b.textContent === 'show as a flat list')?.click());
+    await until(() => document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]'), null, 10000).catch(() => {});
+    await p.evaluate(() => document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]')?.click());
+    await until(() => / \/ 0:02/.test(document.querySelector('.pane.active .pl-time')?.textContent || ''), null, 15000).catch(() => {});
+    const now = await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent }));
+    check(/tone/.test(now.now || '') && / \/ 0:02/.test(now.time || ''), `a kept AIFF file plays from this device, its length read (rewrapped as WAV here: this browser does not decode AIFF) (${JSON.stringify(now)})`);
+    await p.evaluate(() => document.querySelector('.pane.active .track[data-path="kept/quiet.wav"]')?.click());   // back to the track the checks below go on with
+    await until(() => / \/ 0:03/.test(document.querySelector('.pane.active .pl-time')?.textContent || ''), null, 15000).catch(() => {});
+    await p.evaluate(() => { const b = document.querySelector('.pane.active .player .pl-play'); if (b && /pause/i.test(b.title || b.getAttribute('aria-label') || '')) b.click(); });
+    const want = createHash('sha256').update(readFileSync(join(ws, 'kept', 'tone.aiff'))).digest('hex');
+    const said = await p.evaluate(async () => {
+      const a = new Audio(), plays = !!(a.canPlayType('audio/aiff') || a.canPlayType('audio/x-aiff'));
+      const db = await new Promise((ok) => { const r = indexedDB.open('hub'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); });
+      const recs = db ? await new Promise((ok) => { const r = db.transaction('docs').objectStore('docs').getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => ok([]); }) : [];
+      const rec = recs.find((x) => String(x.key).endsWith('|kept/tone.aiff'));
+      const sum = rec?.blob ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', await rec.blob.arrayBuffer()))].map((x) => x.toString(16).padStart(2, '0')).join('') : '';
+      return { plays, said: document.getElementById('net')?.textContent || '', sum };
+    });
+    check(!/cannot be played/.test(said.said) && said.sum === want, `  with nothing said against it, and the copy kept here still the AIFF, byte for byte (the browser plays AIFF itself: ${said.plays})`);
+  }
   // The player as a sheet from the foot of the screen (14 November 2026): while reading, the note box's music button
   // opens it over the page; it lists the tracks kept here, plays one from this device, and is closed by "close" and by
   // a swipe down; the name of what is playing, at the foot of the list, opens it too. The page read stays where it was.
@@ -428,7 +464,7 @@ async function outOfRoom() {
     const said = await q.waitForFunction(() => /no room left/.test(document.getElementById('net')?.innerText || '') && document.getElementById('net').innerText, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
     const line = await q.evaluate((w) => [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' ' + w + ' copied'))?.textContent || '', what);
     const brief = await q.evaluate(() => document.getElementById('netBrief').textContent);
-    check(/no room left to keep “(photo\.png|quiet\.wav|FRONTPAGE\.md)”/.test(said) && /^0 of 1/.test(line) && /No room left/.test(brief), `when ${how}: nothing counted as kept, the settings say there is no room, the line over the list too (${JSON.stringify({ said: said.split('\n').find((l) => /no room/.test(l)), line, brief })})`);
+    check(/no room left to keep “(photo\.png|quiet\.wav|tone\.aiff|FRONTPAGE\.md)”/.test(said) && /^0 of [12] /.test(line) && /No room left/.test(brief), `when ${how}: nothing counted as kept, the settings say there is no room, the line over the list too (${JSON.stringify({ said: said.split('\n').find((l) => /no room/.test(l)), line, brief })})`);
     await c.close();
   }
 
@@ -1067,9 +1103,12 @@ async function collectionOff(name, userAgent) {
     // The hub's process stopped: the page from what this device holds.
     await start(PAGE);
     await until(() => document.querySelectorAll('#panes .pane.active .collItems .thumb').length === 4, null, 20000);
-    const off = await p.evaluate(() => { const a = document.querySelector('#panes .pane.active article'); return { cards: [...a.querySelectorAll('.collItems > .thumbs > .thumb')].map((c) => c.dataset.item || c.dataset.path).sort().join(' '), here: a.querySelector('nav.crumbs .here')?.textContent, old: !!a.querySelector('.accList, .tiles') }; });
+    const off = await p.evaluate(() => { const a = document.querySelector('#panes .pane.active article'); return { cards: [...a.querySelectorAll('.collItems > :is(.folderTiles, .thumbs) > .thumb')].map((c) => c.dataset.item || c.dataset.path).sort().join(' '), here: a.querySelector('nav.crumbs .here')?.textContent, old: !!a.querySelector('.accList, .tiles') }; });
     check(off.cards === 'README.md collection:cIn/ kept/ kept/paper.pdf' && off.here === 'Kept set (collection)' && !off.old, `with the hub off the collection's page is one grid of everything in it, its trail over the title (${JSON.stringify(off)})`);
     await shot('grid-server-off-phone.png');
+    // Its folder is a tile lying down, over the files' cards.
+    const tile = await p.evaluate(() => { const t = document.querySelector('#panes .pane.active .folderTiles .thumb.lying[data-item="kept/"]'), r = t.getBoundingClientRect(), f = document.querySelector('#panes .pane.active .collItems > .thumbs .thumb').getBoundingClientRect(); return { flat: r.width > 2 * r.height, over: r.bottom <= f.top, holds: t.dataset.holds, wide: document.documentElement.scrollWidth <= innerWidth }; });
+    check(tile.flat && tile.over && tile.holds === 'files' && tile.wide, `  its folder is a tile lying down over the files' cards, said to be a folder (${JSON.stringify(tile)})`);
     // Its tag, a panel under the items: opened where it is, the files carrying it as cards.
     await p.evaluate(() => document.querySelector('#panes .pane.active .collTags details.tagPanel > summary[data-chip="offmark"] .fwords').click());
     await until(() => document.querySelectorAll('#panes .pane.active .tagPanel[open] .thumbs.inner .thumb').length === 2, null, 20000);
@@ -1085,6 +1124,33 @@ async function collectionOff(name, userAgent) {
     await p.evaluate((path) => document.querySelector(`#panes .pane.active table.collList tr[data-item="${path}"]`).click(), PDF);
     await until(() => document.querySelector('#panes .pane.active .viewer.pdfv canvas'), null, 30000);
     check(true, 'and the kept file opens from its line, still off');
+    // "Remove from collection" from a long press, still off (15 November 2026): the line goes, the file is still kept on
+    // this device, and the change is sent once the hub answers.
+    await start(PAGE);
+    await until(() => document.querySelector('#panes .pane.active table.collList tr[data-item="README.md"]'), null, 20000);
+    await p.evaluate(() => { const e = document.querySelector('#panes .pane.active table.collList tr[data-item="README.md"]'), r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 8, pointerType: 'touch', pointerId: 1 }; e.dispatchEvent(new PointerEvent('pointerdown', at)); return new Promise((ok) => setTimeout(() => { e.dispatchEvent(new PointerEvent('pointerup', at)); e.dispatchEvent(new MouseEvent('click', at)); ok(); }, 650)); });
+    await until(() => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent === 'Remove from collection “Kept set”');
+    await shot('remove-menu-server-off-phone.png');
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    const asked = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    await until(() => !document.querySelector('#panes .pane.active table.collList tr[data-item="README.md"]') && document.querySelectorAll('#panes .pane.active table.collList tbody tr').length === 3, null, 20000);
+    const keptStill = await p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); return idb.size('docs', store.get('hub:config')?.root + '|' + path); }, PDF);
+    check(/sure\?$/.test(asked) && keptStill > 0, `with the hub off a long press on a line offers “Remove from collection”, asked twice; the line goes, nothing kept on this device goes with it (${asked})`);
+    // Reached from the collection: the folder's page says so over its title, with the hub still off.
+    await start(PAGE);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .viewAs button')].find((b) => b.textContent === 'grid').click());
+    await until(() => document.querySelector('#panes .pane.active .folderTiles .thumb.lying[data-item="kept/"]'), null, 20000);
+    await p.evaluate(() => document.querySelector('#panes .pane.active .folderTiles .thumb.lying[data-item="kept/"] b').click());
+    await until(() => document.querySelector('#panes .pane.active article h1')?.textContent !== 'Kept set' && document.querySelector('#panes .pane.active nav.crumbs button'), null, 20000);
+    const way = await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active nav.crumbs button')].map((b) => b.textContent || b.dataset.name).join(' › '));
+    check(/ › Kept set \(collection\)$/.test(way), `a folder opened from the collection with the hub off has the collection on its trail (${way})`);
+    await shot('folder-trail-server-off-phone.png');
+    await startHub();
+    await start(PAGE);
+    let sent = null;
+    for (let i = 0; i < 50; i++) { sent = (await fetch(base + '/api/config').then((r) => r.json())).collections?.find((c) => c.id === 'cOff'); if (sent && !sent.items.some((x) => x.target === 'README.md')) break; await p.waitForTimeout(200); }
+    check(sent && !sent.items.some((x) => x.target === 'README.md') && sent.items.some((x) => x.target === PDF), 'and once the hub answers, it is out of the collection there too (the rest still in it)');
   } catch (e) { check(false, 'a collection with the hub off: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();

@@ -4,6 +4,7 @@ import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
 import { alikeSets } from './js/alike.js';
+import { isAiff, aiffToWav } from './js/aiff.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
@@ -205,7 +206,7 @@ function hears(d) {
 }
 const isImage = (path) => /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
 const isVideo = (path) => /\.(mp4|m4v|mov|webm|ogv)$/i.test(path);
-const isAudio = (path) => /\.(mp3|m4a|wav|ogg|weba)$/i.test(path);
+const isAudio = (path) => /\.(mp3|m4a|wav|ogg|weba|aiff?|flac|aac|opus|oga)$/i.test(path);   // as the server's is_media lists them
 const isMedia = (path) => isImage(path) || isVideo(path) || isAudio(path);
 const isPdf = (path) => /\.pdf$/i.test(path);
 const isBinary = (path) => isMedia(path) || isPdf(path);   // kept on the device as the file itself, not as text
@@ -4977,6 +4978,35 @@ function kindIcon(kind) {
   s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[kind]}</svg>`;
   return s;
 }
+// Pinning anything (15 November 2026, asked: "allow pinning items in the nav and on the home page"; "theyll show up
+// under inbox in a pin collapsible section"): a folder as before (`state.pinned`, its path), and now a file, a book or
+// a collection too (`state.pinItems`: targets as a collection's items are written, a file's or book's path or
+// "collection:<id>"), from the item's menu. What is pinned is one section, "Pinned", that opens and closes, right
+// under the inbox in the file list (renderTree) and first in the front page's library (addLibrary). Kept with the
+// layout, on this device; what is gone from the hub is not shown, and comes back with it.
+const pinTarget = (it) => (it.kind === 'file' || it.kind === 'book' ? encPath(it.path) : it.kind === 'collection' ? 'collection:' + it.id : '');
+const itemPinned = (target) => (state.pinItems || []).includes(target);
+// The pinned files, books and collections that are there now: [{ target, kind: 'collection' | 'book' | 'file', coll | path }].
+function pinnedItems() {
+  const out = [];
+  for (const target of state.pinItems || []) {
+    const kind = targetKind(target), path = targetPath(target);
+    if (kind === 'collection') { const coll = collById(collIdOf(target)); if (coll) out.push({ target, kind, coll }); }
+    else if (kind !== 'file' || gateOf(path) || (!asideShown.on && putAway(path))) continue;
+    else if (!docOf(path) && bookSet.has(path)) { if (docs.some((d) => inBook(path, d.path) && inView(d))) out.push({ target, kind: 'book', path }); }
+    else if (docOf(path) && !docOf(path).gallery && inView(docOf(path))) out.push({ target, kind: 'file', path });
+  }
+  return out;
+}
+// Pinned or not, and the list and the front page drawn again.
+function setPinned(key, target, on) {
+  const had = state[key] || [];
+  state[key] = on ? [...had.filter((x) => x !== target), target] : had.filter((x) => x !== target);
+  if (on) state.pinsShut = false;   // what was just pinned is seen: the section opens
+  save();
+  renderTree();
+  for (let i = 0; i < views.length; i++) if (docOf(state.panes[i]?.active)?.front) showDoc(i, null, true);
+}
 // Pinning: a folder's line has a pin at its end (shown when the line is pointed at; always, once pinned). A pinned
 // folder is listed under "Pinned", over the kinds, wherever it is in the workspace: a folder at the top moves
 // there, one inside another is listed there as well as in its place. Kept with the layout, on this device.
@@ -4989,9 +5019,7 @@ function addPin(sum, folder) {
   b.onclick = (e) => {
     e.preventDefault();
     e.stopPropagation();
-    state.pinned = on ? state.pinned.filter((f) => f !== folder) : [...(state.pinned || []), folder];
-    save();
-    renderTree();
+    setPinned('pinned', folder, !on);
   };
   sum.append(b);
 }
@@ -5150,6 +5178,43 @@ function renderTree() {
     det.append(sum);
     section(' cat').append(det);
   }
+  // What is pinned, right under the inbox: one section that opens and closes, the
+  // folders as their lines, then the collections, books and files, in the order they were pinned.
+  const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
+  const pins = finding ? [] : (state.pinned || []).filter(nodeAt), pinned = finding ? [] : pinnedItems();
+  if (pins.length + pinned.length) {
+    const det = el('details', 'pinsBox'), sum = el('summary', '', 'Pinned'), kids = el('div', 'kids');
+    sum.dataset.name = 'Pinned';
+    sum.prepend(kindIcon('pin'));
+    sum.append(el('small', '', ' \u00b7 ' + (pins.length + pinned.length)));
+    sum.firstChild.title = 'Pinned';
+    // Open until it is closed, and then closed until it is opened: kept by itself (`state.pinsShut`), not with the
+    // folders opened (`state.opened`), which the list forgets each time it is opened (focusTree).
+    det.open = !state.pinsShut;
+    det.addEventListener('toggle', () => { pinNext(); state.pinsShut = !det.open; if (!det.open) for (const inner of det.querySelectorAll('details[open]')) inner.open = false; stickFolders(); save(); });
+    det.append(sum, kids);
+    fillOnOpen(det, () => {
+      for (const f of pins) { const s = el('div', 'sect up'), cut = f.lastIndexOf('/'); kids.append(s); draw({ dirs: { [f.slice(cut + 1)]: nodeAt(f) }, files: [] }, s, f.slice(0, cut + 1)); }
+      for (const it of pinned) {
+        if (it.kind === 'file') { kids.append(fileRow(docOf(it.path), undefined, counts)); continue; }
+        if (it.kind === 'book') { kids.append(bookRow(it.path, docs.filter((d) => inBook(it.path, d.path) && inView(d)), counts)); continue; }
+        // A collection: a line to its page (what is in it is under Collections, and on that page).
+        const c = it.coll, row = el('div', 'file'), sign = kindIcon('coll');
+        coverInto(sign, () => collCoverUrl(c.id));
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        row.dataset.path = collPath(c.id);
+        row.title = `${c.name} (a collection)`;
+        if (state.panes.some((x) => x.tabs.includes(collPath(c.id)))) row.classList.add('open');
+        if (activeDoc() === collPath(c.id)) row.classList.add('active');
+        row.append(sign, el('span', 'name', c.name));
+        row.onclick = (e) => openDoc(collPath(c.id), { side: aside(e) });
+        row.onkeydown = (e) => { if (e.key === 'Enter' && e.target === row) openDoc(collPath(c.id), { side: aside(e) }); };
+        kids.append(row);
+      }
+    });
+    section(' cat pins').append(det);
+  }
   if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
   drawCollections(section, draw, root, counts);
   drawSheets(section);
@@ -5191,13 +5256,6 @@ function renderTree() {
   // folder most recently added to comes first (by the newest file in each; folders the server gave no time for keep their order, last).
   const newest = {};
   for (const d of docs) { const top = d.path.split('/')[0]; if (d.changed > (newest[top] || 0)) newest[top] = d.changed; }
-  // The pinned folders, in the order they were pinned.
-  const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
-  const pins = finding ? [] : (state.pinned || []).filter(nodeAt);
-  if (pins.length) {
-    const box = section(' pins', 'Pinned');
-    for (const f of pins) { const s = el('div', 'sect up'), cut = f.lastIndexOf('/'); box.append(s); draw({ dirs: { [f.slice(cut + 1)]: nodeAt(f) }, files: [] }, s, f.slice(0, cut + 1)); }
-  }
   if (!uploadsShown()) { treeEl.append(nextPin); for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; pinNext(); return; }   // the collections, Unfiled, the pinned and the tags are the whole list
   const added = Object.entries(root.dirs).filter(([name]) => !(starterLine && starter.has(name)) && !pins.includes(name) && !(inboxed && name === INBOX)).sort(([a], [b]) => (b === 'inbox') - (a === 'inbox') || (newest[b] || 0) - (newest[a] || 0));
   for (const [cat, label] of CATS) {
@@ -5269,7 +5327,7 @@ function focusTree() {
   renderTree();
   // A section opened above that does not lead there after all (the inbox and a pinned folder have lines of their own): closed again.
   const marks = focusMarks(treeFocus);
-  for (const det of treeEl.querySelectorAll('details[open]')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;
+  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned" stays as it was left (state.pinsShut)
   (marks[0]?.matches('details') ? marks[0].querySelector(':scope > summary') : marks[0])?.scrollIntoView({ block: 'nearest' });
 }
 // What stands for the place in the list: the folder's own line, or else the line of what is open in it (a file, a
@@ -7101,6 +7159,28 @@ function skipButtons(media) {
   return [back, on];
 }
 const playable = (path) => net.online || onDevice(path);
+// AIFF (15 November 2026; REVIEW.md 143). WebKit decodes it (a Mac's Safari, every browser on an iPhone): there the
+// file is played as it is. Chrome, Brave, Edge and Firefox on a computer do not: there it is rewrapped as WAV on this
+// device (js/aiff.js: a new header and each sample's bytes turned round, the samples themselves untouched), from the
+// copy kept here or, with none, from the file fetched whole (a WAV cannot be made from pieces as they come). The WAV
+// lives only while it plays; what is kept on the device is the AIFF.
+const playsAiff = (() => { try { const a = new Audio(); return !!(a.canPlayType('audio/aiff') || a.canPlayType('audio/x-aiff')); } catch { return false; } })();
+const asWav = (path) => isAiff(path) && !playsAiff;
+async function wavOf(path, blob = null, quiet = false) {
+  try {
+    if (!blob) { const r = await call(rawUrl(path)); if (!r.ok) throw new Error('the server answered ' + r.status); blob = await r.blob(); }
+    return await aiffToWav(blob);
+  } catch (e) {
+    if (quiet) return null;
+    const name = path.split('/').pop();
+    net.said = e?.code === 'compressed' ? `“${name}” cannot be played in this browser: ${e.message}, and this browser does not play AIFF itself. Safari, and any browser on an iPhone, does.`
+      : e?.offline ? `“${name}” could not be fetched: the server is not reachable.`
+      : `“${name}” cannot be played in this browser: ${e?.message || e}.`;
+    renderNet();
+    setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+    return null;
+  }
+}
 
 let playTurn = 0;
 async function playTrack(path, start = true) {
@@ -7117,7 +7197,12 @@ async function playTrack(path, start = true) {
   // out of sight. Otherwise the copy is read now, and what was playing plays on meanwhile.
   let src = '', url = null;
   if (ahead?.path === path) { src = url = ahead.url; ahead = null; }
-  else if (onDevice(path)) { const blob = await keptBlob(path); if (blob) src = url = URL.createObjectURL(blob); }
+  else {
+    let blob = onDevice(path) ? await keptBlob(path) : null;
+    // AIFF in a browser that does not decode it: the same samples as WAV (wavOf). Refused (compressed, unreadable): said, and nothing is changed.
+    if (asWav(path) && !(blob = await wavOf(path, blob))) return;
+    if (blob) src = url = URL.createObjectURL(blob);
+  }
   if (!src) src = await srcOf(path);
   if (turn !== playTurn) { if (url) URL.revokeObjectURL(url); return; }
   let old = music.url;
@@ -7223,6 +7308,7 @@ async function readyNext() {
   aheadFor = p;
   let blob = null;
   try { const rec = await idb.get('docs', keyOf(p)); if (rec?.blob && rec.blob.size <= AHEAD_MAX) blob = WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type }) : rec.blob; } catch {}   // unreadable: said when it is played
+  if (blob && asWav(p)) blob = await wavOf(p, blob, true);   // AIFF where it is not decoded: rewrapped now, so nothing is waited for when it begins
   if (aheadFor !== p) return;   // something else follows now
   aheadFor = '';
   if (blob && nextUp() === p) ahead = { path: p, url: URL.createObjectURL(blob) };
@@ -10255,13 +10341,29 @@ function addLibrary(article, pane) {
   const pins = (state.pinned || []).filter((f) => tops.has(f) || tally.has(f));
   const rest = [...tops].filter(([n]) => (collById(STARTER_ID) || !starter.has(n)) && !pins.includes(n)).sort(([a, x], [b, y]) => (b === 'inbox') - (a === 'inbox') || y - x).map(([n]) => n);
   const starterLine = !collById(STARTER_ID);   // the starter material has its own heading until it is a collection
-  const groups = [['Pinned', pins], ['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
+  const pinned = pinnedItems();
+  const groups = [['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
   const roots = collectionTree(collections).roots, loose = uploadsShown() ? [] : unfiled().folders.filter((f) => tops.has(f));
-  if (!groups.length && !roots.length && !loose.length) return;
+  if (!groups.length && !roots.length && !loose.length && !pins.length && !pinned.length) return;
   // Each a panel that opens where it is (foldPanel; 14 November 2026, asked), not a card that leaves the page.
   const box = el('div', 'library');
   const panels = (list) => { const run = el('div', 'panels'); run.append(...list); return run; };
   box.append(sizeSlider(' auto'));   // for the cards inside a panel opened
+  // What is pinned, first: one panel that opens and closes (open until it is closed), the folders and collections in
+  // it panels of their own, the books and files small cards under them.
+  if (pins.length + pinned.length) {
+    const n = pins.length + pinned.length;
+    box.append(panels([foldPanel({
+      key: 'pins', opened: homeOpen, sign: KIND_ICONS.pin, name: 'Pinned', sub: `${n} item${n === 1 ? '' : 's'}`,
+      fill: (det) => {
+        const run = panels([...pins.map((path) => folderPanel(pane, path)), ...pinned.filter((x) => x.kind === 'collection').map((x) => collectionPanel(pane, x.coll))]), grid = innerGrid();
+        for (const x of pinned) if (x.kind !== 'collection') grid.append(inboxCard(x.kind === 'book' ? asItems(docs.filter((d) => inBook(x.path, d.path) && inView(d)))[0] : docOf(x.path), pane));
+        if (run.children.length) det.append(run);
+        if (grid.children.length) det.append(grid);
+      },
+    })]));
+    box.lastChild.firstChild.classList.add('pinsPanel');
+  }
   if (roots.length) box.append(el('h5', '', 'Collections'), panels(roots.map((c) => collectionPanel(pane, c))));
   if (!uploadsShown()) {   // the collections, and what is in none; the kinds live on as the tiles
     if (loose.length) box.append(el('h5', '', 'Unfiled'), panels(loose.map((path) => folderPanel(pane, path))));
@@ -10275,9 +10377,14 @@ function addLibrary(article, pane) {
 // document's (`folder` is then the document itself): the same, down to the folder it is in. `quiet`: the names are
 // drawn by the style sheet (from data-name), so the document's text is what it was: the engine reads every word in
 // the article into the map highlights are anchored by, and `nav` is one of its blocks.
+// Reached from a collection (15 November 2026, asked: "the path on the top of the page should show where the user
+// came from specifically, even if the link is just a link to whats technically a top level folder"): the way goes
+// through that collection and the ones it is in, then down from the item that was pressed there, not up the disk
+// past it (viaOf).
 function addCrumbs(article, pane, folder, path, quiet = false) {
-  const steps = [];
-  for (let f = folderOf(folder); f; f = folderOf(f)) { const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
+  const steps = [], via = viaOf(folder);
+  for (let f = folderOf(folder); f && (!via || f === via.root || f.startsWith(via.root + '/')); f = folderOf(f)) { const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
+  if (via) { const way = collectionChain(collections, via.id); steps.unshift(...way.map((c, i) => ({ page: collPath(c.id), name: c.name + (i === way.length - 1 ? ' (collection)' : '') }))); }
   if (config.front && config.front !== path && docOf(config.front)) steps.unshift({ page: config.front, name: config.title || 'Front page' });
   if (!steps.length) return;
   const nav = el('nav', 'crumbs' + (quiet ? ' quiet' : ''));
@@ -10538,7 +10645,7 @@ function inboxGroup(folder, items, pane, when) {
 // what is in it as cards smaller than a page's own (innerGrid): a folder's folders, then its own files and books; a
 // collection's collections, folders, files and books, its tags as marks under them. At most INBOX_MAX cards, the rest
 // said to be on its page. A folder that is locked opens to a line saying so, and nothing of what it holds.
-const homeOpen = new Set();
+const homeOpen = new Set(['pins']);   // the panel of what is pinned is open until it is closed
 function panelRest(det, grid, n, more = false) {   // `more`: something else is drawn under it, so nothing is not said
   if (grid.children.length) det.append(grid);
   else if (!more) det.append(el('p', 'sub', 'Nothing in it yet.'));
@@ -10586,24 +10693,29 @@ function collectionPanel(pane, c) {
     go: (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey }),
     goTitle: 'Open the collection’s own page',
     fill: (det) => {
-      const colls = [...(tree.kids.get(c.id) || [])], folders = [], files = [], tags = [];
+      det.dataset.inColl = c.id;   // each card's menu: "Remove from collection" (collectionOut), by its `data-item`
+      const colls = [...(tree.kids.get(c.id) || [])], folders = [], files = [], tags = [], as = new Map();   // as: a card's collection, folder or file -> its target
       for (const it of c.items) {
         const kind = targetKind(it.target), path = targetPath(it.target);
         if (!targetThere(it.target)) continue;
-        if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && x.id !== c.id && !colls.includes(x)) colls.push(x); }
+        if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && x.id !== c.id && !colls.includes(x)) { colls.push(x); as.set(x, it.target); } }
         else if (kind === 'tag') tags.push(it.target);
         else if (!asideShown.on && (putAway(path) || putAway(path + '/'))) continue;
-        else if (kind === 'folder') folders.push(path);
-        else if (kind === 'file' && !docOf(path) && bookSet.has(path)) files.push(...asItems(docs.filter((d) => inBook(path, d.path) && inView(d))));
-        else if (kind === 'file' && docOf(path) && !docOf(path).gallery && !gateOf(path) && inView(docOf(path))) files.push(docOf(path));
+        else if (kind === 'folder') { folders.push(path); as.set(path, it.target); }
+        else if (kind === 'file' && !docOf(path) && bookSet.has(path)) for (const b of asItems(docs.filter((d) => inBook(path, d.path) && inView(d)))) { files.push(b); as.set(b, it.target); }
+        else if (kind === 'file' && docOf(path) && !docOf(path).gallery && !gateOf(path) && inView(docOf(path))) { files.push(docOf(path)); as.set(docOf(path), it.target); }
       }
-      const grid = innerGrid(), all = colls.length + folders.length + files.length;
+      const grid = innerGrid(), all = colls.length + folders.length + files.length, mark = (card, t) => { if (card && t) card.dataset.item = t; };
       let room = INBOX_MAX;
-      collectionCards(pane, colls.slice(0, room), grid); room -= Math.min(room, colls.length);
-      folderCards(pane, folders.slice(0, room).map((f) => ({ path: f, unit: unitOf(f) })), grid); room -= Math.min(room, folders.length);
-      for (const d of files.slice(0, room)) grid.append(inboxCard(d, pane));
+      const shownColls = colls.slice(0, room);
+      collectionCards(pane, shownColls, grid); room -= Math.min(room, colls.length);
+      shownColls.forEach((x, i) => mark(grid.children[i], as.get(x)));
+      const shownFolders = folders.slice(0, room), before = grid.children.length;
+      folderCards(pane, shownFolders.map((f) => ({ path: f, unit: unitOf(f) })), grid); room -= Math.min(room, folders.length);
+      shownFolders.forEach((f, i) => mark(grid.children[before + i], as.get(f)));
+      for (const d of files.slice(0, room)) { const card = inboxCard(d, pane); mark(card, as.get(d)); grid.append(card); }
       panelRest(det, grid, all, tags.length > 0);
-      if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.type = 'button'; b.dataset.chip = tag.slice(1); b.title = `Everything carrying ${tag}`; b.onclick = () => openDoc(tagPath(tag.slice(1)), { pane }); row.append(b); } det.append(row); }   // its tags as marks, under the cards
+      if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.type = 'button'; b.dataset.chip = tag.slice(1); b.dataset.item = tag; b.title = `Everything carrying ${tag}`; b.onclick = () => openDoc(tagPath(tag.slice(1)), { pane }); row.append(b); } det.append(row); }   // its tags as marks, under the cards
     },
   });
 }
@@ -10845,6 +10957,7 @@ function itemActions(it) {
       if (kept.has(it.path)) put('Remove from this device', () => dropCopy(it.path), true);
       else if (net.online) put('Keep on this device', () => keepCopy(it.path));
     }
+    { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
@@ -10861,7 +10974,7 @@ function itemActions(it) {
       else if (net.online && !keeping) put(h.here ? 'Keep the rest on this device' : 'Keep all of it on this device', () => keepFolder(it.path));
     }
     // Pinned or not: its mark on the line is not shown on a phone, where a line is its name and little else.
-    { const on = (state.pinned || []).includes(it.path); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => { state.pinned = on ? state.pinned.filter((f) => f !== it.path) : [...(state.pinned || []), it.path]; save(); renderTree(); }); }
+    { const on = (state.pinned || []).includes(it.path); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinned', it.path, !on)); }   // its mark on the line is not shown on a phone, where a line is its name and little else
     put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
     put(thumbOff(it.path + '/') ? 'Show its picture again' : 'Hide its picture (on every device)', () => setThumbOff(it.path + '/', !thumbOff(it.path + '/')));
@@ -10873,6 +10986,7 @@ function itemActions(it) {
     const c = collById(it.id);
     if (!c) return out;
     newTab('Open in a new tab', collPath(it.id));
+    { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
     put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
@@ -11007,10 +11121,24 @@ function showItemMenu(it, x, y) {
     if (at >= 0) acts.splice(at, 0, ['Tags, Collections…', () => startPick([item], null, null, true)]);
     for (let i = acts.length - 1; i >= 0; i--) if (ORGANIZED.test(acts[i][0])) acts.splice(i, 1);
   }
-  // On a collection's page, what is in it as an item has the way out of it last, asked twice (nothing is removed from the hub).
-  { const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, as = it.el?.dataset.item; if (inColl && as && collById(inColl)) acts.push([`Take out of “${collName(inColl)}”`, () => takeOutOf(inColl, as), true]); }
+  { const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, as = it.el?.dataset.item; if (inColl && as && collById(inColl)) setVia(as, inColl); }   // "Open" in this menu goes through the collection too (addCrumbs)
+  { const out = collectionOut(it); if (out) acts.push(out); }
   if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
+}
+// "Remove from collection “name”" (15 November 2026, asked: "remove a folder or anything from a collection with right
+// click"): last in the menu of anything shown as in a collection, wherever it is shown so: its page (the cards and the
+// list's lines), the front page's panel of it, and its lines in the file list. The place marks the collection
+// (`data-in-coll`) and the item what it is in it as (`data-item`, its target); a collection inside it (its `parent`) has
+// no target and is moved up a level instead, to where the collection is. Asked twice. Only the collection changes:
+// nothing is removed from the hub or from this device (takeOutOf, moveCollection).
+function collectionOut(it) {
+  const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, c = inColl && collById(inColl);
+  if (!c) return null;
+  const label = `Remove from collection “${c.name}”`, as = it.el.dataset.item;
+  if (as) return c.items.some((x) => x.target === as) ? [label, () => takeOutOf(c.id, as), true] : null;
+  if (it.kind === 'collection' && it.id !== c.id && collById(it.id)?.parent === c.id) return [label, () => moveCollection(it.id, c.parent || null), true];
+  return null;
 }
 // The menu itself, for any list of [label, what it does, (asks again first)].
 function showMenu(acts, x, y) {
@@ -12853,7 +12981,15 @@ function putInCollection(id, targets) {
   const now = Date.now();
   let n = 0;
   for (const t of targets) if (t && !c.items.some((x) => x.target === t)) { c.items.push({ target: t, ts: now }); n++; }
-  if (n) { c.ts = now; saveCollections(); }
+  // Put in a collection that is inside another, a thing moves there: it leaves the collections above (15 November
+  // 2026, asked: "If a collection item is put in a sub collection then it should move and not be in the top level
+  // anymore"). Collections beside it, or in no line with it, keep it: one thing may still be in several.
+  let moved = 0;
+  for (const up of collectionChain(collections, id).slice(0, -1)) {
+    const keep = up.items.filter((x) => !targets.includes(x.target));
+    if (keep.length !== up.items.length) { moved += up.items.length - keep.length; up.items = keep; up.ts = now; }
+  }
+  if (n || moved) { c.ts = now; saveCollections(); }
   return n;
 }
 function takeOutOf(id, target) {
@@ -13046,10 +13182,51 @@ function openEntry(e, pane, ev) {
 }
 // An item as a card: the card every page has for its kind. `data-item` is what it is in the collection as (its menu's
 // "Take out of…": showItemMenu).
+// Where one came from (15 November 2026): the item pressed on a collection's page, and that collection. Kept with
+// the reader's state on this device (`state.via`: { root: the item's path, id }), so a reload says the same. It holds
+// for that item and everything under it (a folder's folders and files, a book's pages), until something else is
+// opened from the file list or a page outside it is drawn; a collection that is gone, or that no longer holds the
+// item, is no way to it.
+function setVia(target, id) {
+  const kind = targetKind(target), root = targetPath(target);
+  if (!root || !['folder', 'file', 'heading', 'note'].includes(kind)) return;
+  if (state.via?.root === root && state.via.id === id) return;
+  state.via = { root, id };
+  save();
+}
+function clearVia() { if (state.via) { delete state.via; save(); } }
+function viaOf(path) {
+  const v = state.via;
+  if (!v || typeof v.root !== 'string' || !path) return null;
+  if (path !== v.root && !path.startsWith(v.root + '/')) { clearVia(); return null; }
+  const c = collById(v.id);
+  return c && c.items.some((it) => targetPath(it.target) === v.root) ? v : null;
+}
+treeEl.addEventListener('click', clearVia, true);   // opened from the file list: its place on the disk is the way to it
+const NESTED_SIGN = '<path d="M3 9h5l2 2h9v9H3z"/><path d="M6 9V5h5l2 2h8v10h-2"/>';
+// A folder or a collection among a collection's cards is a tile lying down (15 November 2026, asked: "Folders with
+// grid cards should make it clearer that they are folders - so maybe they should be horizontal"): its picture small,
+// its name, and under it a sign saying which it is (a folder, a folder with folders in it, a collection) with how
+// much it holds, the folders in it counted first. A file stays a card standing up, so the two are told apart at once.
+function tileOf(card, e) {
+  card.classList.add('lying');
+  const label = card.querySelector('b');
+  if (!label) return card;
+  let small = label.querySelector('small');
+  if (!small) { small = el('small', '', e.kind === 'collection' ? 'collection' : 'folder'); label.append(small); }
+  const kids = e.kind === 'folder' && !gateOf(frontOf(e.path)) ? [...(tally.get(e.path)?.kids || [])].filter((f) => asideShown.on || !putAway(f + '/')).length : 0;
+  if (kids) small.textContent = `${kids} folder${kids === 1 ? '' : 's'} · ${small.textContent}`;
+  const sign = el('span', 'kindSign');
+  sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${e.kind === 'collection' ? KIND_ICONS.coll : kids ? NESTED_SIGN : FOLDER_SIGN}</svg>`;
+  small.prepend(sign);
+  card.dataset.holds = e.kind === 'collection' ? 'collection' : kids ? 'folders' : 'files';
+  card.title = `${e.name} · ${e.kind === 'collection' ? 'collection' : kids ? 'folder with folders in it' : 'folder'} · ${small.textContent}`;
+  return card;
+}
 function collectionCard(e, pane) {
   let card;
-  if (e.kind === 'collection') card = collectionCards(pane, [e.coll], el('div')).firstChild;
-  else if (e.kind === 'folder') card = folderCards(pane, [{ path: e.path, unit: unitOf(e.path) }], el('div')).firstChild;
+  if (e.kind === 'collection') card = tileOf(collectionCards(pane, [e.coll], el('div')).firstChild, e);
+  else if (e.kind === 'folder') card = tileOf(folderCards(pane, [{ path: e.path, unit: unitOf(e.path) }], el('div')).firstChild, e);
   else {
     card = inboxCard(e.d, pane);
     if (e.kind === 'ref') {   // a heading or a note in a document: the document's card, named and opened as that
@@ -13169,11 +13346,17 @@ function collectionBody(article, pane, id) {
     bar.append(el('small', 'count', `${entries.length} item${entries.length === 1 ? '' : 's'}`));
     new ResizeObserver(() => listing.style.setProperty('--barH', bar.offsetHeight + 'px')).observe(bar);
     if (listed) { listing.replaceChildren(bar, collectionTable(shown, pane, key, draw)); return; }
-    const grid = el('div', 'thumbs');
+    // The folders and collections in it are tiles lying down, in a run of their own over the files' cards (tileOf);
+    // each run in the order chosen.
+    const tiles = el('div', 'folderTiles'), grid = el('div', 'thumbs');
     grid.style.setProperty('--card', cardSize() + 'px');
-    for (const e of shown) grid.append(collectionCard(e, pane));
-    listing.replaceChildren(bar, grid);
+    for (const e of shown) (e.kind === 'collection' || e.kind === 'folder' ? tiles : grid).append(collectionCard(e, pane));
+    listing.replaceChildren(bar, ...[tiles, grid].filter((g) => g.children.length));
   };
+  // What is pressed here is reached through this collection: the page it opens says so over its title (setVia).
+  const came = (ev) => { const as = ev.target.closest?.('[data-item]')?.dataset.item; if (as) setVia(as, id); };
+  listing.addEventListener('click', came, true);
+  listing.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') came(ev); }, true);
   if (entries.length) { draw(); article.append(listing); }
   if (tags.length) { const run = el('div', 'panels collTags'); run.append(...tags.map((t) => collectionTagPanel(pane, id, t))); article.append(run); }
   if (!entries.length && !tags.length) article.append(el('p', 'sub', 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
@@ -13269,6 +13452,7 @@ function drawCollections(section, draw, root, counts) {
     if (activeDoc() === collPath(c.id)) s.classList.add('active');
     holdOpen(d, ':coll:' + c.id);
     d.append(s, k);
+    k.dataset.inColl = c.id;   // a line's menu: "Remove from collection" (collectionOut), by its `data-item`
     fillOnOpen(d, () => {
       for (const kid of t.kids.get(c.id) || []) { const sec = el('div', 'sect up'); k.append(sec); drawColl(kid, sec); }
       for (const it of c.items) {
@@ -13279,11 +13463,15 @@ function drawCollections(section, draw, root, counts) {
           const sec = el('div', 'sect up'), cut = path.lastIndexOf('/');
           k.append(sec);
           draw({ dirs: { [path.slice(cut + 1)]: node }, files: [] }, sec, path.slice(0, cut + 1));
+          const top = sec.querySelector('summary[data-folder], summary[data-path], .file[data-path]');   // its own line (the first), not the lines inside it
+          if (top) top.dataset.item = it.target;
         } else if (kind === 'file') {
-          const doc = docOf(path);
-          k.append(doc ? fileRow(doc, undefined, counts) : goneRow(c, it));
+          const doc = docOf(path), row = doc ? fileRow(doc, undefined, counts) : goneRow(c, it);
+          if (doc) row.dataset.item = it.target;
+          k.append(row);
         } else if (kind === 'tag') {
           const b = el('button', 'tag', it.target);
+          b.dataset.item = it.target;
           b.dataset.chip = it.target.slice(1);
           b.title = `Everything carrying ${it.target}`;
           b.onclick = () => findTagged(it.target.slice(1));
@@ -13295,6 +13483,7 @@ function drawCollections(section, draw, root, counts) {
           row.tabIndex = 0;
           row.setAttribute('role', 'button');
           row.dataset.path = collPath(r.id);
+          row.dataset.item = it.target;
           row.append(kindIcon('coll'), el('span', 'name', r.name), el('small', '', 'here as well'));
           row.onclick = (e) => openDoc(collPath(r.id), { side: e.metaKey || e.ctrlKey || e.altKey });
           k.append(row);
@@ -13303,6 +13492,7 @@ function drawCollections(section, draw, root, counts) {
           row.tabIndex = 0;
           row.setAttribute('role', 'button');
           row.dataset.path = path;
+          row.dataset.item = it.target;
           row.append(el('span', 'name', targetLabel(it.target)));
           row.onclick = (e) => openRef(it.target, e.metaKey || e.ctrlKey || e.altKey);
           k.append(row);
@@ -15161,6 +15351,16 @@ const NOTE_PICTURE = /!\[([^\]\n]*)\]\(([^()\s]+)\)/g;
 const notePath = (src) => { try { return decodeURIComponent(src).replace(/^\.?\//, ''); } catch { return null; } };
 const pendingUrls = new Map();
 // Where a picture is read from: as for media (mediaSrc), or, added here and not yet sent, the file on this device.
+// An AIFF file in a note, in a browser that does not decode it: rewrapped as WAV (wavOf), once for the page's life.
+const noteWavs = new Map();
+function noteWav(path) {
+  if (!noteWavs.has(path)) noteWavs.set(path, (async () => {
+    const blob = await wavOf(path, isPending(path) || onDevice(path) ? await keptBlob(path) : null, true);
+    if (!blob) noteWavs.delete(path);
+    return blob ? URL.createObjectURL(blob) : '';
+  })());
+  return noteWavs.get(path);
+}
 async function pictureSrc(path) {
   if (isPending(path)) {
     if (!pendingUrls.has(path)) {
@@ -15184,7 +15384,7 @@ function notePicture(src, alt, opts = {}) {
     const sound = el('audio', 'noteSound');
     Object.assign(sound, { controls: true, preload: 'none', title: alt || path.split('/').pop() });
     sound.onclick = (e) => e.stopPropagation();
-    pictureSrc(path).then((u) => { if (u) sound.src = u; });
+    (asWav(path) ? noteWav(path) : pictureSrc(path)).then((u) => { if (u) sound.src = u; });
     return sound;
   }
   const pic = el(path && isVideo(path) ? 'video' : 'img', 'notePic');

@@ -2719,8 +2719,9 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .thumb[data-item="linked-list.md"]'));
     // One grid of everything in it (14 November 2026): the collection inside it, the folder and the file, a card each;
     // no tiles by kind, nothing left out for its kind; its tag a panel under them, closed.
-    const made = await p.evaluate(() => { const a = document.querySelector('.pane.active article'), g = a.querySelectorAll('.collItems > .thumbs'); return { grids: g.length, cards: [...g[0].children].map((c) => c.dataset.item || c.dataset.path).sort().join(' '), coll: !!g[0].querySelector('.thumb.coll[data-path="collection:c2/"]'), tag: !!a.querySelector('.collTags details.tagPanel:not([open]) > summary[data-chip="review"]'), old: !!a.querySelector('.accList, .tiles, .browse') }; });
-    check(t, made.grids === 1 && made.cards === 'collection:c2/ discrete-math/ linked-list.md' && made.coll && made.tag && !made.old, `its page: one grid, a card for the collection inside it, the folder and the file, its tag a closed panel under them; no lines that open out, no tiles by kind (${JSON.stringify(made)})`);
+    const made = await p.evaluate(() => { const a = document.querySelector('.pane.active article'), g = a.querySelectorAll('.collItems > .thumbs'), tl = a.querySelector('.collItems > .folderTiles'), box = (q) => { const r = tl.querySelector(q).getBoundingClientRect(); return r.width > 2 * r.height; }; return { grids: g.length, cards: [...tl.children, ...g[0].children].map((c) => c.dataset.item || c.dataset.path).sort().join(' '), coll: !!tl.querySelector('.thumb.coll.lying[data-path="collection:c2/"]'), tiles: tl.children.length, files: g[0].children.length, flat: box('[data-item="discrete-math/"]') && box('.thumb.coll'), holds: tl.querySelector('[data-item="discrete-math/"]').dataset.holds, says: tl.querySelector('[data-item="discrete-math/"] small').textContent, sign: !!tl.querySelector('[data-item="discrete-math/"] small .kindSign svg'), tag: !!a.querySelector('.collTags details.tagPanel:not([open]) > summary[data-chip="review"]'), old: !!a.querySelector('.accList, .tiles, .browse') }; });
+    check(t, made.grids === 1 && made.cards === 'collection:c2/ discrete-math/ linked-list.md' && made.coll && made.tag && !made.old, `its page: a card for the collection inside it, the folder and the file, its tag a closed panel under them; no lines that open out, no tiles by kind (${JSON.stringify(made)})`);
+    check(t, made.tiles === 2 && made.files === 1 && made.flat && made.holds === 'folders' && /^\d+ folders? · \d+ /.test(made.says) && made.sign, '  the folder and the collection are tiles lying down over the file’s card, the folder with a sign and a count of the folders in it');
     check(t, await p.evaluate(() => !document.querySelector('.pane.active .thumb[data-path="discrete-math/lessons/4-relations.md"]')), 'the folder’s documents are not cards of their own: the folder is the item');
     // The way to it over its title, itself last: the front page one press away.
     const trail = await p.evaluate(() => { const n = document.querySelector('.pane.active nav.crumbs'); return { steps: [...n.querySelectorAll('button')].length, here: n.querySelector('.here[aria-current="page"]')?.textContent }; });
@@ -2745,16 +2746,79 @@ const checks = [
     check(t, true, '  and the list is kept for this collection on this device');
     // Taken out from its menu, asked twice; the file stays on the hub.
     await p.click('.pane.active table.collList tr[data-item="linked-list.md"]', { button: 'right' });
-    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Take out of “Maths”'));
-    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Take out of “Maths”').click());
-    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /Take out|really|sure|\?/.test(b.textContent))?.click());
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent === 'Remove from collection “Maths”');
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /sure\?$/.test(b.textContent))?.click());
     await until(p, () => !document.querySelector('.pane.active tr[data-item="linked-list.md"]'));
     check(t, (await api('/api/docs')).some((d) => d.path === 'linked-list.md') && !(await api('/api/config')).collections.find((c) => c.id === 'c1').items.some((it) => it.target === 'linked-list.md'), 'an item’s menu takes it out of the collection (asked twice); it is still on the hub');
+    // "Remove from collection" wherever an item is shown as in one (15 November 2026, asked: "remove a folder or anything
+    // from a collection with right click"): the front page's panel of it, its lines in the file list, and a collection
+    // inside it, which moves up a level. Asked twice; nothing leaves the hub.
+    {
+      const removeVia = async (sel, name) => {
+        await p.click(sel, { button: 'right' });
+        await until(p, (n) => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent === `Remove from collection “${n}”`, name);
+        await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+        const asked = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent);
+        await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+        return /sure\?$/.test(asked || '');
+      };
+      const items = async (id) => { for (let i = 0; i < 20; i++) { const c = (await api('/api/config')).collections.find((x) => x.id === id); if (c) return c; await p.waitForTimeout(100); } return null; };
+      cfg = await api('/api/config');
+      await api('/api/config', 'PUT', { collections: [...cfg.collections, { id: 'c9', name: 'Spare', ts: 3, items: [{ target: 'discrete-math/' }, { target: 'linked-list.md' }, { target: '#review' }] }, { id: 'c10', name: 'Spare inside', parent: 'c9', ts: 3, items: [] }] });
+      const front = cfg.front;
+      await open(p, front);
+      await until(p, () => document.querySelector('.pane.active details.inboxFolder > summary[data-path="collection:c9/"]'));
+      await p.evaluate(() => { const d = document.querySelector('.pane.active summary[data-path="collection:c9/"]').parentElement; d.scrollIntoView(); if (!d.open) d.querySelector('summary .fwords').click(); });
+      await until(p, () => document.querySelector('.pane.active details[data-in-coll="c9"] .thumb[data-item="discrete-math/"]'));
+      const asked1 = await removeVia('.pane.active details[data-in-coll="c9"] .thumb[data-item="discrete-math/"]', 'Spare');
+      for (let i = 0; i < 20 && (await items('c9')).items.some((x) => x.target === 'discrete-math/'); i++) await p.waitForTimeout(100);
+      const after1 = await items('c9');
+      check(t, asked1 && !after1.items.some((x) => x.target === 'discrete-math/') && (await api('/api/docs')).some((d) => d.path.startsWith('discrete-math/')), 'the front page’s panel of a collection: a folder’s card has “Remove from collection”, asked twice; the folder is still on the hub');
+      // The file list: the collection's line opened, a file's line under it.
+      await p.evaluate(() => { const d = document.querySelector('#tree summary[data-coll="c9"]').parentElement; d.open = true; d.parentElement.closest('details').open = true; });
+      await until(p, () => document.querySelector('#tree [data-in-coll="c9"] .file[data-item="linked-list.md"]'));
+      const asked2 = await removeVia('#tree [data-in-coll="c9"] .file[data-item="linked-list.md"]', 'Spare');
+      for (let i = 0; i < 20 && (await items('c9')).items.some((x) => x.target === 'linked-list.md'); i++) await p.waitForTimeout(100);
+      check(t, asked2 && !(await items('c9')).items.some((x) => x.target === 'linked-list.md') && (await api('/api/docs')).some((d) => d.path === 'linked-list.md'), 'the file list: a file’s line under a collection has it too; the file is still on the hub');
+      check(t, await p.evaluate(() => !!document.querySelector('#tree summary[data-coll="c9"]')), '  and the collection’s own line is still there');
+      // A collection inside it: moved up a level, not deleted.
+      await open(p, 'collection:c9/');
+      await until(p, () => document.querySelector('.pane.active .thumb.coll[data-path="collection:c10/"]'));
+      const asked3 = await removeVia('.pane.active .thumb.coll[data-path="collection:c10/"]', 'Spare');
+      let kid = null;
+      for (let i = 0; i < 20 && (kid = await items('c10'))?.parent; i++) await p.waitForTimeout(100);
+      check(t, asked3 && kid && !kid.parent, 'a collection inside one: “Remove from collection” moves it up a level; it is still a collection');
+      await p.click('.pane.active .collTags summary[data-item="#review"]', { button: 'right' });
+      await until(p, () => [...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent === 'Remove from collection “Spare”');
+      check(t, true, 'a tag’s panel in it has it too');
+      await p.keyboard.press('Escape');
+      cfg = await api('/api/config');
+      await api('/api/config', 'PUT', { collections: cfg.collections.filter((c) => c.id !== 'c9' && c.id !== 'c10') });
+      await until(p, () => !document.querySelector('#tree summary[data-coll="c9"]'));
+      await open(p, 'collection:c1/');
+      await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
+    }
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'grid').click());
     await until(p, () => document.querySelector('.pane.active .thumb[data-item="discrete-math/"]'));
     await p.click('.pane.active .thumb[data-item="discrete-math/"]');
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent !== 'Maths');
     check(t, true, 'a folder’s card opens the folder’s own page');
+    // Reached from the collection, the folder's page says so over its title, and so does what is under it; from the file list, its place on the disk.
+    const way = () => p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].map((b) => b.textContent || b.dataset.name).join(' › '));
+    const front = (await way()).split(' › ')[0];
+    check(t, (await way()) === `${front} › Maths (collection)`, `  its trail goes through the collection it was opened from (${await way()})`);
+    await open(p, 'discrete-math/lessons/4-relations.md');
+    await until(p, () => document.querySelector('.pane.active nav.crumbs button'));
+    check(t, (await way()).startsWith(`${front} › Maths (collection) › discrete-math`), `  and so does a document under it, after a reload (${await way()})`);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].find((b) => (b.textContent || b.dataset.name) === 'Maths (collection)').click());
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
+    check(t, true, '  the collection on the trail is one press away');
+    await open(p, 'linked-list.md');
+    await until(p, () => document.querySelector('.pane.active article'));
+    await open(p, 'discrete-math/lessons/4-relations.md');
+    await until(p, () => document.querySelector('.pane.active nav.crumbs button'));
+    check(t, !(await way()).includes('(collection)'), `  after something outside it, the folder’s documents say their place on the disk again (${await way()})`);
     // "+ Add…": the name typed, what has it in its name offered as it is typed; Enter puts it in.
     await open(p, 'collection:c1/');
     await until(p, () => document.querySelector('.pane.active .collAddB'));
@@ -2862,8 +2926,8 @@ const checks = [
     check(t, rows.length === 4 && rows.every((x, i) => !i || changed.get(rows[i - 1]) >= changed.get(x)), 'a collection lists newest first by default');
     await p.selectOption('.pane.active .listBar select.sortSel', 'name:desc');
     await until(p, () => document.querySelector('.pane.active .listBar select.sortSel').value === 'name:desc');
-    const names = await p.evaluate(() => [...document.querySelectorAll('.pane.active .collItems .thumb[data-item] > b')].map((e) => (e.querySelector('.nm') || e).textContent));
-    check(t, names.length === 5 && names.every((x, i) => !i || names[i - 1].localeCompare(x, undefined, { numeric: true, sensitivity: 'base' }) >= 0), 'Name, Z to A, the folder among the files: ' + names.slice(0, 3).join(' · '));
+    const names = await p.evaluate(() => [...document.querySelectorAll('.pane.active .collItems > .thumbs .thumb[data-item] > b')].map((e) => (e.querySelector('.nm') || e).textContent));
+    check(t, names.length === 4 && names.every((x, i) => !i || names[i - 1].localeCompare(x, undefined, { numeric: true, sensitivity: 'base' }) >= 0), 'Name, Z to A, the files under the folder’s tile: ' + names.slice(0, 3).join(' · '));
     await open(p, 'collection:c1/');
     await until(p, () => document.querySelector('.pane.active .listBar select.sortSel'));
     check(t, await p.evaluate(() => document.querySelector('.pane.active .listBar select.sortSel').value) === 'name:desc', 'kept for the place');
@@ -2879,7 +2943,7 @@ const checks = [
     // Most notes first: a note on one of them puts it first.
     await api('/api/notes', 'POST', { doc: 'discrete-math/lessons/6-counting.md', text: 'a note for the sort' });
     await p.selectOption('.pane.active .listBar select.sortSel', 'notes:desc');
-    await until(p, () => document.querySelector('.pane.active .collItems .thumb[data-item]')?.dataset.item === 'discrete-math/lessons/6-counting.md');
+    await until(p, () => document.querySelector('.pane.active .collItems > .thumbs .thumb[data-item]')?.dataset.item === 'discrete-math/lessons/6-counting.md');
     check(t, true, 'most notes first');
     await api('/api/config', 'PUT', { collections: [] });
   }],
@@ -3384,6 +3448,100 @@ const checks = [
     await m.click('.pane.active summary[data-folder="trips"] .fopen');
     await until(m, () => document.querySelector('.pane.active h1')?.textContent && !/^Inbox$/.test(document.querySelector('.pane.active h1').textContent));
     check(t, true, '“open” goes to the folder’s own page');
+  }],
+  ['moved into a collection inside', async (t) => {
+    // 15 November 2026: a thing put in a collection that is inside the one it is in moves there; one put in a collection
+    // beside it is in both, as before.
+    await api('/api/config', 'PUT', { collections: [{ id: 'm1', name: 'Outer', ts: 1, items: [{ target: 'trips/', ts: 1 }, { target: 'trips/notes.md', ts: 2 }] }, { id: 'm2', name: 'Inner', parent: 'm1', ts: 1, items: [] }, { id: 'm3', name: 'Beside', ts: 1, items: [] }] });
+    const p = await page(t);
+    await open(p, 'collection:m1/');
+    const putIn = async (item, name) => {
+      await until(p, (q) => document.querySelector(`.pane.active .collItems .thumb[data-item="${q}"]`), item);
+      await p.click(`.pane.active .collItems .thumb[data-item="${item}"]`, { button: 'right' });
+      await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Add to a collection…'));
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Add to a collection…').click());
+      await until(p, (n) => [...document.querySelectorAll('#gate .chooseColl button')].some((b) => b.textContent.trim().startsWith(n)), name);
+      await p.evaluate((n) => [...document.querySelectorAll('#gate .chooseColl button')].find((b) => b.textContent.trim().startsWith(n)).click(), name);
+    };
+    await putIn('trips/', 'Inner');
+    let cfg;
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections.find((c) => c.id === 'm2').items.some((x) => x.target === 'trips/'); i++) await p.waitForTimeout(100);
+    const of = (id) => cfg.collections.find((c) => c.id === id).items.map((x) => x.target).join(' ');
+    check(t, of('m2') === 'trips/' && of('m1') === 'trips/notes.md', `a folder put in the collection inside moves there: it is no longer in the one above (Outer: ${of('m1')}; Inner: ${of('m2')})`);
+    await open(p, 'collection:m1/');
+    await until(p, () => document.querySelector('.pane.active .collItems .thumb[data-item="trips/notes.md"]'));
+    check(t, await p.evaluate(() => !document.querySelector('.pane.active .collItems .thumb[data-item="trips/"]') && !!document.querySelector('.pane.active .collItems .thumb.coll[data-path="collection:m2/"]')), '  the page above shows the collection inside, and the folder no longer beside it');
+    await putIn('trips/notes.md', 'Beside');
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections.find((c) => c.id === 'm3').items.some((x) => x.target === 'trips/notes.md'); i++) await p.waitForTimeout(100);
+    check(t, of('m3') === 'trips/notes.md' && of('m1') === 'trips/notes.md', `put in a collection beside it, a thing is in both (Outer: ${of('m1')}; Beside: ${of('m3')})`);
+    await api('/api/config', 'PUT', { collections: [] });
+  }],
+  ['pinning', async (t) => {
+    // 15 November 2026: anything can be pinned from its menu (a file, a book, a collection, a folder as before); what is
+    // pinned is one section that opens and closes, under the inbox in the file list and first in the front page's library.
+    await api('/api/config', 'PUT', { collections: [{ id: 'pinc', name: 'Pinned set', ts: 1, items: [{ target: 'trips/notes.md', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'trips/');
+    const menu = async (sel, label) => {
+      await until(p, (q) => document.querySelector(q), sel);
+      await p.click(sel, { button: 'right' });
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+      const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+      await p.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), label);
+      return lines;
+    };
+    const PIN = 'Pin to the top of the list', UNPIN = 'Unpin from the top of the list';
+    const fileLines = await menu('.pane.active [data-path="trips/notes.md"]', PIN);
+    await until(p, () => document.querySelector('#tree details.pinsBox[open] .file[data-path="trips/notes.md"]'));
+    check(t, fileLines[0] === 'Open' && fileLines.includes(PIN), `a file's menu pins it: it is in “Pinned” in the file list, open (${fileLines.slice(0, 5).join(' · ')})`);
+    await p.click('#tree summary[data-colls]');
+    await menu('#tree summary[data-coll="pinc"]', PIN);
+    await until(p, () => document.querySelector('#tree details.pinsBox .file[data-path="collection:pinc/"]'));
+    await open(p, 'shelf/');
+    await menu('.pane.active .thumb[data-path^="shelf/notes-a"], .pane.active .thumb[data-folder="shelf/notes-a"]', PIN);
+    await until(p, () => document.querySelector('#tree details.pinsBox summary[data-folder="shelf/notes-a"]'));
+    const nav = await p.evaluate(() => { const box = document.querySelector('#tree details.pinsBox'), sects = [...document.querySelectorAll('#tree > .sect')], at = sects.indexOf(box.parentNode), inbox = sects.findIndex((x) => x.querySelector(':scope > details > summary[data-folder="inbox"]')); return { says: box.querySelector(':scope > summary').textContent, after: at === inbox + 1, order: [...box.querySelectorAll(':scope > .kids > *')].map((x) => x.querySelector('summary[data-folder]')?.dataset.folder || x.dataset.path).join(' ') }; });
+    check(t, /^Pinned · 3$/.test(nav.says.trim()) && nav.after && nav.order === 'shelf/notes-a trips/notes.md collection:pinc/', `the section is right under the inbox and counts them: the folder, then the file and the collection as they were pinned (${JSON.stringify(nav)})`);
+    await p.click('#tree details.pinsBox > summary');
+    await until(p, () => !document.querySelector('#tree details.pinsBox').open);
+    await p.waitForTimeout(600);   // its "toggle" comes after the press, and the layout is kept a moment later
+    await p.reload();
+    await until(p, () => document.querySelector('#tree details.pinsBox'));
+    check(t, await p.evaluate(() => !document.querySelector('#tree details.pinsBox').open), '  closed, it stays closed over a reload');
+    await p.click('#tree details.pinsBox > summary');
+    await until(p, () => document.querySelector('#tree details.pinsBox[open] .file[data-path="collection:pinc/"]'));
+    // The front page: the same, first in the library, a panel that opens and closes.
+    const front = (await api('/api/config')).front || 'FRONTPAGE.md';
+    await open(p, front);
+    await until(p, () => document.querySelector('.pane.active .library details.pinsPanel'));
+    const home = await p.evaluate(() => { const lib = document.querySelector('.pane.active .library'), box = lib.querySelector('details.pinsPanel'); return { first: lib.querySelector('details') === box, open: box.open, says: box.querySelector('.fwords').textContent, folder: !!box.querySelector('details > summary[data-folder="shelf/notes-a"]'), coll: !!box.querySelector('details > summary[data-path="collection:pinc/"]'), file: !!box.querySelector('.thumbs.inner .thumb[data-path="trips/notes.md"]') }; });
+    check(t, home.first && home.open && home.says === 'Pinned3 items' && home.folder && home.coll && home.file, `the front page's library begins with “Pinned”, open: the folder and the collection as panels, the file a card (${JSON.stringify(home)})`);
+    await p.click('.pane.active .library details.pinsPanel > summary .fwords');
+    await until(p, () => !document.querySelector('.pane.active .library details.pinsPanel').open);
+    check(t, true, '  and it closes');
+    await p.click('.pane.active .library details.pinsPanel > summary .fwords');
+    // Unpinned from the card's menu: gone from both.
+    const again = await menu('.pane.active .pinsPanel .thumb[data-path="trips/notes.md"]', UNPIN);
+    await until(p, () => !document.querySelector('#tree details.pinsBox .file[data-path="trips/notes.md"]') && !document.querySelector('.pane.active .pinsPanel .thumb[data-path="trips/notes.md"]'));
+    check(t, again.includes(UNPIN) && !again.includes(PIN) && (await api('/api/docs')).some((d) => d.path === 'trips/notes.md'), 'unpinned from its menu, it leaves both; the file is where it was');
+    // A phone: the same section, and nothing wider than the screen.
+    const m = await page(t, PHONE);
+    await open(m, front);
+    await until(m, () => document.querySelector('.pane.active .library summary[data-folder="trips"]'));
+    await m.evaluate(() => document.querySelector('.pane.active .library summary[data-folder="trips"] .fwords').click());
+    await until(m, () => document.querySelector('.pane.active .library .thumb[data-path="trips/notes.md"]'));
+    await m.evaluate(() => { const e = document.querySelector('.pane.active .library .thumb[data-path="trips/notes.md"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 20 })); });
+    await until(m, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Pin to the top of the list'));
+    await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Pin to the top of the list').click());
+    await until(m, () => document.querySelector('.pane.active .library details.pinsPanel[open] .thumb[data-path="trips/notes.md"]'));
+    check(t, await m.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('.pane.active .library details.pinsPanel').getBoundingClientRect().width <= innerWidth), 'on a phone a file pinned from a long press on the front page is in its “Pinned” panel, nothing wider than the screen');
+    if (process.env.HUB_TEST_SHOTS) await m.screenshot({ path: join(process.env.HUB_TEST_SHOTS, 'pinned-home-phone.png') });
+    await m.evaluate(() => document.getElementById('mFiles').click());
+    await until(m, () => document.querySelector('#tree details.pinsBox[open] .file[data-path="trips/notes.md"]'));
+    await m.waitForTimeout(400);
+    if (process.env.HUB_TEST_SHOTS) await m.screenshot({ path: join(process.env.HUB_TEST_SHOTS, 'pinned-nav-phone.png') });
+    check(t, true, '  and in the file list’s “Pinned”, under the inbox');
+    await api('/api/config', 'PUT', { collections: [] });
   }],
   ['front page panels', async (t) => {
     // The front page's folders and collections are panels that open where they are, as the inbox's folders (14 November
