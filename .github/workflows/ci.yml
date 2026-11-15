@@ -1,6 +1,6 @@
 name: ci
 
-# The hub, checked on every push and pull request: the server built and its tests (the unit checks, the recorded
+# The hub, checked on every pull request and on main: the server built and its tests (the unit checks, the recorded
 # answers, links, folders served where they are, memory on both profiles), the reader in a browser, and the reader with the server stopped (hub/test/offline.mjs). A pull request
 # that moves the document engine to a new version is checked here before it is merged.
 #
@@ -10,8 +10,12 @@ name: ci
 # Devbox (hub/package.json: github:klyle-11/devbox#semver:…, the console) is public: the same rewrite reaches it, and a
 # fine-grained token can read any public repository, so the token needs nothing more for it.
 
+# A push is checked on main only; a branch is checked by its pull request (14 November 2026). Before, every push to a
+# branch ran this, and a branch with a pull request open ran it twice for one commit: several threads work at once and
+# their work goes in as one pull request, checked once (CLAUDE.md, "Several threads at once").
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
@@ -65,6 +69,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/sheets.mjs
       - name: Copying a note (hub/js/copy.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/copy.mjs
+      - name: Timestamps (hub/js/stamps.js)
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/stamps.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet
@@ -92,6 +98,10 @@ jobs:
       - name: The reader with the server stopped (kept copies, and files added offline then sent)
         if: success() || failure()
         run: node hub/test/offline.mjs
+      # Music from the device with the server's process stopped, as on a phone in a pocket (REVIEW.md 136).
+      - name: Music played with the server stopped (the next track read ahead, the lock screen's controls, speed, play next)
+        if: success() || failure()
+        run: node hub/test/playback.mjs
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -99,5 +109,6 @@ jobs:
           path: |
             server-cpp/build/browser-test
             server-cpp/build/offline-test
+            server-cpp/build/playback-test
             server-cpp/small.txt
           if-no-files-found: ignore

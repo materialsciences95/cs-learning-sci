@@ -2,6 +2,7 @@
 // server's content policy only lets scripts from this server run.
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
+import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
 import { alikeSets } from './js/alike.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
@@ -684,6 +685,7 @@ function setSettingsOpen(open) {
   $('settingsBtn').setAttribute('aria-expanded', open);
   $('seekGear')?.setAttribute('aria-expanded', open);   // the search's own, when getting around by search
   if (open) { storageAt = 0; renderPrivacy(); }
+  paintTocBtn();   // on a phone the contents button is the settings' while they are up
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
 $('netBrief').onclick = () => setSettingsOpen(true);
@@ -1496,6 +1498,7 @@ function drawer(name) {
   // The bar's buttons say which drawer is out: pressed again, it goes.
   $('mFiles').setAttribute('aria-pressed', document.body.classList.contains('m-side'));
   $('mNotes').setAttribute('aria-pressed', document.body.classList.contains('m-right'));
+  paintTocBtn();
 }
 function addTab() { drawer(null); adding = true; drawer('side'); }
 // The notes' handle, at the top of the sheet they are on a phone held upright (the style sheet shows it only there):
@@ -2512,6 +2515,28 @@ async function bodyOf(r, path, binary) {
 // read back from this device's storage whole, and, for a PDF, once what draws it is kept as well: so nothing is said to
 // be here that will not open with the server off. The answer: true when kept; 'room' when the browser has no room left
 // for it (nothing more is worth trying until room is made); false for any other failure (said in the settings).
+// What comes with a track kept on this device (14 November 2026, asked: "if an audio track is saved, save its front
+// page and its images automatically also"), so that its thumbnail, the player's artwork and its folder's page are there
+// with the server off: the picture that stands for its folder (artOf: the cover, or the first picture beside it); its
+// folder's front page, which brings the pictures it shows as any kept document does (keepParts); and, in an album (a
+// folder of nothing but sound beside its pictures), the other pictures right in it, COMPANY_PICS at most: a folder of
+// many things with one recording in it (the inbox) does not bring its pictures. Not taken away with the track: other
+// tracks of the folder share them; they are removed as any copy is.
+const COMPANY_PICS = 24;
+function trackCompany(path) {
+  const folder = folderOf(path), out = [], art = artOf(folder);
+  if (art) out.push(art);
+  if (folder) {
+    if (docOf(frontOf(folder))) out.push(frontOf(folder));
+    if (isAlbum(folder)) out.push(...docs.filter((d) => folderOf(d.path) === folder && isImage(d.path) && !isBookPage(d.path)).slice(0, COMPANY_PICS).map((d) => d.path));
+  }
+  return [...new Set(out)].filter((p) => !kept.has(p) && !gateOf(p) && !isPending(p) && canKeep(p) && !bringing.has(p));
+}
+const bringing = new Set();   // being fetched for a track: a whole album kept at once asks for each once
+function bringWith(path) {
+  if (!net.online) return [];
+  return trackCompany(path).map((p) => { bringing.add(p); return keepCopy(p, true).catch(() => {}).finally(() => bringing.delete(p)); });
+}
 async function keepCopy(path, quiet) {
   let stored = false;
   setGot(path, 0.03);   // a sliver at once: it has been asked for
@@ -2540,9 +2565,14 @@ async function keepCopy(path, quiet) {
       if (gallery !== true) { await idb.del('docs', key); throw gallery; }
     }
     kept.add(path);
-    // A track's album picture comes with it (artOf: the folder's cover or the picture beside it), so that its thumbnail
-    // and the player's artwork are there with the server off. Kept as any file is; the track is kept whether or not it is.
-    if (isAudio(path)) { const art = artOf(folderOf(path)); if (art && !kept.has(art) && !gateOf(art)) keepCopy(art, true); }
+    // What a track brings with it (trackCompany): its album's picture, its folder's front page with the pictures that
+    // page shows, and an album's other pictures. Kept as any file is; the track is kept whether or not they are.
+    if (isAudio(path)) {
+      bringWith(path);
+      // Its own artwork too, as a small picture beside it (keepArt): asked for again now that the track is here.
+      fileThumbs.delete(path);
+      if (!thumbOff(path)) fileThumb(path).then(() => renderPlayers()).catch(() => {});
+    }
     askDurable();
     stored = true;
     if (roomSaid) { roomSaid = ''; renderNet(); }   // room was found after all
@@ -3102,6 +3132,7 @@ async function statusFlyout(from) {
 async function dropCopy(path) {
   if (pinned(path)) return;   // the front page stays (pinned, below)
   await idb.del('docs', keyOf(path));
+  if (isAudio(path)) await dropArt(path);
   if (docOf(path)?.links && !hub.url) await dropCards(path);
   if (isHtml(path) && !hub.url) await dropPage(path);
   kept.delete(path);
@@ -3150,6 +3181,7 @@ async function noteOp(op) {
   renderTree();
   refreshSheets(true);   // a sheet that is open shows the change
   renderNet();
+  stampsChanged();
   await flush();
 }
 // Send waiting changes in the order they were made. A change leaves the
@@ -5878,6 +5910,7 @@ document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLe
 
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false } = {}) {
   if (!docOf(path)) return;
+  closePlaySheet();   // the player's sheet, if it was up: something else is being gone to
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
   // beside it, so the note's document stays where it is.
   if (looking && !looking.ending && !phone.matches && !back && !starting && pane === looking.pane && path !== looking.doc) side = true;
@@ -6677,6 +6710,31 @@ function colourCode(root) {
 let player = new Audio();
 player.preload = 'metadata';
 const music = { path: null, url: null };
+// Playing on with the reader out of sight, an iPhone above all (14 November 2026, asked; REVIEW.md 136). What the
+// system allows a page there: an element that a press started may be given another file and played again with nobody
+// pressing, as long as sound has not stopped for long; a page with no sound is put to sleep within seconds, and an
+// element no press ever started is refused. So:
+//  - one element for the music wherever the volume cannot be set by a page (`canFade`: an iPhone, where the device's
+//    buttons are the volume): no crossfade there, which would be a second element at full volume, refused out of sight;
+//  - the next track's copy on this device is read while this one plays (`readyNext`, `ahead`), so the end of a track
+//    is followed at once by the next, with no wait on the device's storage in which the page could be put to sleep;
+//  - the lock screen's controls act on it (play, pause, next, previous, its place: navigator.mediaSession, below);
+//  - `wanted` is whether sound was asked for and not stopped by a press: paused by the system meanwhile (a call, another
+//    app's sound: `cut`), it starts again when the reader is next looked at, if the system lets it;
+//  - a file that stops with an error is opened again where it was, twice at most (`onPlayerError`), then said;
+//  - what was playing and where is kept on the device (`sayHeard`), and made ready again, paused, when the reader is
+//    next opened (`resumeHeard`): the system may close a reader left out of sight, and nothing a page does prevents it.
+const canFade = (() => { try { const a = new Audio(); a.volume = 0.5; return a.volume === 0.5; } catch { return false; } })();
+const fadeOn = () => canFade && !!view.crossfade;
+let wanted = false, cut = false;
+// Stopped by a press (or by a video beginning): it is not to start again by itself.
+function hush() { wanted = false; cut = false; player.pause(); }
+// How fast the music plays: 1 as recorded, 0.5 to 3 (view.speed, this device). The pitch is kept (the browser's own
+// `preservesPitch`). An element goes back to its `defaultPlaybackRate` when given another file, so both are set.
+const SPEEDS = [0.5, 3];
+const speed = () => { const s = Number(view.speed); return s >= SPEEDS[0] && s <= SPEEDS[1] ? s : 1; };
+const speedSaid = (s = speed()) => String(Math.round(s * 100) / 100) + '\u00D7';
+function applySpeed(a = player) { a.defaultPlaybackRate = speed(); a.playbackRate = speed(); }
 const tracks = () => docs.filter((d) => isAudio(d.path));
 
 // The queue: sound and video files lined up to play one after another, in the
@@ -6691,7 +6749,7 @@ const tracks = () => docs.filter((d) => isAudio(d.path));
 // switch, "shuffle again" and "clear the queue". Clearing can be undone (`cleared`) until something is queued again.
 let queue = [], repeat = 'all';   // repeat: 'all' (the queue), 'one' (this song), 'off'
 let shuffled = false, unshuffled = [], cleared = null;
-const saveQueue = () => store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled });
+const saveQueue = () => { store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled }); readyNext(); };   // what follows may have changed
 function loadQueue() {
   const q = store.get('queue:' + config.root);
   queue = Array.isArray(q?.list) ? q.list : [];
@@ -6736,6 +6794,46 @@ function undoClear() {
   saveQueue();
   renderPlayers();
 }
+// "Play next" (14 November 2026, asked): a file put straight after what is playing, whether it was in the queue or
+// not; with nothing of the queue playing, at its top, which is what plays next. With nothing queued the player was
+// going through every track, so the queue becomes what is playing and this after it. Shuffle keeps it there: the
+// order before the shuffle has it at its end if it was not in it.
+const nextAt = () => queue.indexOf(nowPath()) + 1;
+const isNext = (path) => queue[nextAt()] === path && queue.indexOf(path) === nextAt();
+function playNext(path) {
+  const now = nowPath();
+  if (path === now) return;
+  cleared = null;
+  if (!queue.length && now && docOf(now)) queue = [now];
+  queue = queue.filter((p) => p !== path);
+  queue.splice(nextAt(), 0, path);
+  if (shuffled && !unshuffled.includes(path)) unshuffled = [...unshuffled, path];
+  saveQueue();
+  renderPlayers();
+}
+// "The rest of its folder" (14 November 2026, asked: "a button at any point to … add the rest of the playlist the
+// audio came from to the queue"): the sound files that follow what is playing in its own folder, in the folder's
+// order, put straight after it; what was queued already stays after them, and a file of the folder in the queue
+// already stays where it is. With nothing queued the queue becomes what is playing and those, so the player goes on
+// through the folder and not through every track. With shuffle on they go in at random after what is playing, as
+// anything queued then does. The folder is where the track is: a track reached from a tag or a collection has no
+// other "playlist" the reader knows of.
+function restOf() {
+  const now = nowPath();
+  if (!now || !isAudio(now) || !docOf(now)) return [];
+  const folder = folderOf(now), all = tracks().map((t) => t.path).filter((p) => folderOf(p) === folder && !gateOf(p)), at = all.indexOf(now);
+  return at < 0 ? [] : all.slice(at + 1).filter((p) => !queue.includes(p));
+}
+function queueRest() {
+  const rest = restOf(), now = nowPath();
+  if (!rest.length) return;
+  cleared = null;
+  if (!queue.length) { queue = [now]; if (shuffled) unshuffled = [now]; }
+  if (shuffled) enqueue(rest); else queue.splice(nextAt(), 0, ...rest);
+  saveQueue();
+  renderPlayers();
+}
+const restLabel = () => { const n = restOf().length, f = folderOf(nowPath() || '').split('/').pop(); return n ? `add the rest of ${f ? '“' + f + '”' : 'the top level'} · ${n}` : ''; };
 // Move a line of the queue: one place up or down (-1, 1), or to its top or its bottom. What is playing goes on playing.
 function moveQueue(path, to) {
   const at = queue.indexOf(path), end = queue.length - 1;
@@ -6785,7 +6883,7 @@ document.body.append(queueFly);
 let queueFlyAt = null;   // the button it was opened from, to put it beside again when the players are drawn again
 function closeQueueFly() { queueFly.hidden = true; queueFly.replaceChildren(); queueFlyAt = null; }
 function showQueueFly(anchor, focus) {
-  queueFlyAt = anchor.closest('#mini') ? '#mini .pl-shuf' : '.player .pl-shuf';
+  queueFlyAt = anchor.closest('#mini') ? '#mini .pl-shuf' : anchor.closest('#playSheet') ? '#playSheet .pl-shuf' : '.player .pl-shuf';
   const sw = el('div', 'seg'), off = el('button', '', 'Off'), on = el('button', '', 'On');
   sw.setAttribute('role', 'group');
   sw.setAttribute('aria-label', 'Shuffle');
@@ -6804,6 +6902,11 @@ function showQueueFly(anchor, focus) {
     again.title = 'A new random order';
     again.onclick = () => { shuffleQueue(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
     list.push(again);
+  }
+  if (restLabel()) {   // also here, so it is at hand from the small player too
+    const more = el('button', 'item', restLabel().replace(/^add/, 'Add'));
+    more.onclick = () => { queueRest(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
+    list.push(more);
   }
   const clear = el('button', 'item danger', queue.length ? `Clear the queue (${queue.length})` : 'The queue is empty');
   clear.disabled = !queue.length;
@@ -6847,7 +6950,7 @@ function makeVideo() {
   video.controls = true;
   video.playsInline = true;
   video.preload = 'metadata';
-  video.addEventListener('play', () => { const was = lastMedia; lastMedia = 'video'; player.pause(); if (was !== 'video') renderPlayers(); else tickPlayers(); });
+  video.addEventListener('play', () => { const was = lastMedia; lastMedia = 'video'; hush(); if (was !== 'video') renderPlayers(); else tickPlayers(); });
   for (const ev of ['pause', 'timeupdate', 'ended', 'loadedmetadata', 'durationchange']) video.addEventListener(ev, tickPlayers);
   // A video moves on to the next thing only when there is a queue to move through.
   video.addEventListener('ended', () => { if (bg?.el === video && queue.length) ended(video); });
@@ -6857,7 +6960,7 @@ function makeVideo() {
 // is on show in a pane, the new one takes its place there; otherwise it plays
 // out of sight (sound only), like a video left playing in the background.
 function playVideo(path) {
-  player.pause();
+  hush();
   if (!bg) { bg = { el: makeVideo(), path }; $('park').append(bg.el); }
   bg.path = path;
   lastMedia = 'video';
@@ -6888,6 +6991,7 @@ const PLAY_ICONS = {
   queue: '<path d="M3 6h12v2H3zM3 11h12v2H3zM3 16h8v2H3zM17 13h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/>',
   queued: '<path d="M3 6h12v2H3zM3 11h12v2H3zM3 16h8v2H3z"/>' + line('M14 17.5l2.5 2.5 5-5'),
   remove: line('M6 6l12 12M18 6L6 18'),
+  more: '<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>',
   up: '<path d="M12 7l7 9H5z"/>',
   down: '<path d="M12 17l-7-9h14z"/>',
   top: '<path d="M5 4h14v2.5H5zM12 9l7 9H5z"/>',
@@ -6906,11 +7010,42 @@ function setIcon(b, name, label) {
   if (label) { b.title = label; b.setAttribute('aria-label', label); }
 }
 function iconBtn(name, label, cls) { const b = el('button', 'ic' + (cls ? ' ' + cls : '')); setIcon(b, name, label); return b; }
-// The button that adds a sound or video file to the queue, or takes it out.
+// A small menu under a button of a track's line (14 November 2026, asked): the queue button's ("Play next", "Add
+// last" or "Take out of the queue") and, on a line of the queue, the ⋯'s ("Play next", "To the top", "To the bottom").
+// One for the whole page; a press elsewhere, Escape, a second press on its button, or the players drawn again, closes it.
+const trackFly = el('div');
+trackFly.id = 'trackFly';
+trackFly.hidden = true;
+trackFly.setAttribute('role', 'menu');
+document.body.append(trackFly);
+let trackFlyFor = null;   // the button it is open under
+function closeTrackFly() { trackFly.hidden = true; trackFly.replaceChildren(); trackFlyFor?.setAttribute('aria-expanded', 'false'); trackFlyFor = null; }
+function showTrackFly(anchor, items) {
+  if (trackFlyFor === anchor) return closeTrackFly();
+  closeTrackFly();
+  for (const [label, go, off] of items) {
+    const b = el('button', 'item', label);
+    b.setAttribute('role', 'menuitem');
+    b.disabled = !!off;
+    b.onclick = (e) => { e.stopPropagation(); closeTrackFly(); go(); };
+    trackFly.append(b);
+  }
+  trackFlyFor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
+  trackFly.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = trackFly.offsetWidth, h = trackFly.offsetHeight;
+  trackFly.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  trackFly.style.top = (r.bottom + h + 14 > innerHeight && r.top > h + 14 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  trackFly.querySelector('.item:not(:disabled)')?.focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!trackFly.hidden && !trackFly.contains(e.target) && !trackFlyFor?.contains(e.target)) closeTrackFly(); }, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !trackFly.hidden) { const b = trackFlyFor; closeTrackFly(); b?.focus?.(); } });
+// The queue button of a sound or video file: one button, its menu "Play next" (straight after what is playing) or
+// "Add last"; for a file in the queue already, "Play next" or "Take out of the queue".
 // Every one on the page is kept in step with the queue by paintQueueBtns().
 function paintQueueBtn(b) {
   const inQ = queue.includes(b.dataset.q);
-  setIcon(b, inQ ? 'queued' : 'queue', inQ ? 'In the queue. Press to take it out.' : 'Add to the queue');
+  setIcon(b, inQ ? 'queued' : 'queue', inQ ? 'In the queue. Press to play it next, or to take it out.' : 'Add to the queue: next, or last');
   b.classList.toggle('on', inQ);
 }
 const paintQueueBtns = () => document.querySelectorAll('button[data-q]').forEach(paintQueueBtn);
@@ -6951,7 +7086,12 @@ function queueBtn(path) {
   const b = el('button', 'ic q');
   b.dataset.q = path;
   paintQueueBtn(b);
-  b.onclick = (e) => { e.stopPropagation(); toggleQueue(path); };
+  b.setAttribute('aria-haspopup', 'menu');
+  b.onclick = (e) => {
+    e.stopPropagation();
+    const first = ['Play next', () => playNext(path), nowPath() === path || isNext(path)];
+    showTrackFly(b, [first, queue.includes(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
+  };
   return b;
 }
 function skipButtons(media) {
@@ -6962,21 +7102,32 @@ function skipButtons(media) {
 }
 const playable = (path) => net.online || onDevice(path);
 
+let playTurn = 0;
 async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
   // A track playing gives way to this one: with crossfade on, it fades out in an element of its own as this fades in.
-  const fadeFrom = start && view.crossfade && music.path && !player.paused && !player.ended && player.currentTime > 0.2;
+  const turn = ++playTurn;   // a track asked for after this one, while this one is still being read, wins
+  const fadeFrom = start && fadeOn() && music.path && !player.paused && !player.ended && !player.error && player.currentTime > 0.2;
   const fromSilence = start && (!music.path || player.paused || player.ended);   // nothing was playing (12 November 2026, asked)
   endFade();   // a fade still under way ends here: its old track stops
-  if (fadeFrom) crossfadeFrom();
-  else if (music.url) URL.revokeObjectURL(music.url);
-  music.url = null;
   fadeAsked = null;
-  let src = '';
-  if (onDevice(path)) { const blob = await keptBlob(path); if (blob) src = music.url = URL.createObjectURL(blob); }
+  if (start) { wanted = true; cut = false; }
+  // Its address. A copy on this device read ahead (`ahead`) is there already: nothing is waited for, so the element
+  // is given it and started in the same turn as the end of the track before, which is what an iPhone asks of a page
+  // out of sight. Otherwise the copy is read now, and what was playing plays on meanwhile.
+  let src = '', url = null;
+  if (ahead?.path === path) { src = url = ahead.url; ahead = null; }
+  else if (onDevice(path)) { const blob = await keptBlob(path); if (blob) src = url = URL.createObjectURL(blob); }
   if (!src) src = await srcOf(path);
+  if (turn !== playTurn) { if (url) URL.revokeObjectURL(url); return; }
+  let old = music.url;
+  if (fadeFrom && !player.paused && !player.ended) { crossfadeFrom(); old = null; }   // the fade lets its address go
+  if (mend.path !== path) mend = { path, n: 0 };
   music.path = path;
+  music.url = url;
   player.src = src;
+  applySpeed();
+  if (old) URL.revokeObjectURL(old);
   if (start) {
     player.play().catch(() => {});
     if (fading) fadeIn();
@@ -6991,6 +7142,8 @@ async function playTrack(path, start = true) {
     fileThumb(path).then((u) => { if (u && music.path === path && navigator.mediaSession.metadata) navigator.mediaSession.metadata.artwork = [{ src: new URL(u, location.href).href, sizes: '480x480', type: 'image/jpeg' }]; });
   }
   renderPlayers();
+  sayHeard(true);
+  readyNext();
   if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
   // Played from silence on a computer: the player opens in the right pane, beside what is being read, unless a pane
   // shows it already. Not on a phone (one pane: it would cover what is read) or when the player is what is open.
@@ -7043,20 +7196,105 @@ function stepTrack(dir, auto) {
   if (dir < 0 && nowEl().currentTime > 3) { nowEl().currentTime = 0; return; }
   const at = list.indexOf(nowPath());
   const to = at < 0 ? (dir > 0 ? 0 : list.length - 1) : at + dir;
-  if (auto && repeat === 'off' && to >= list.length) return;
+  if (auto && repeat === 'off' && to >= list.length) { wanted = false; return; }
   playPath(list[(to + list.length) % list.length]);
 }
+// What follows the track playing when it ends by itself, if that is a sound file: null with repeat one (itself), at
+// the end of the list with repeat off, or when a video follows.
+function nextUp() {
+  if (repeat === 'one' || !music.path || nowEl() !== player) return null;
+  const list = playList(), at = list.indexOf(music.path), to = at + 1;   // not in the list: its first
+  if (!list.length || (to >= list.length && repeat === 'off')) return null;
+  const p = list[to % list.length];
+  return p === music.path || !isAudio(p) ? null : p;
+}
+// The copy on this device of the track that follows, read while this one plays (see the top of this section). One
+// track ahead and no more, and not a file over AHEAD_MAX: on an iPhone a kept file is read whole into memory to be
+// played (keptBlob), so this is a second file held, and a long recording is better waited for than held twice. A
+// track on the server only is not fetched ahead: it is asked for as it begins, in pieces, as before.
+const AHEAD_MAX = 96 << 20;
+let ahead = null, aheadFor = '';   // { path, url }; the path being read
+function dropAhead() { if (ahead) URL.revokeObjectURL(ahead.url); ahead = null; aheadFor = ''; }
+async function readyNext() {
+  const p = nextUp();
+  if (!p || !onDevice(p) || isPending(p)) return dropAhead();
+  if (ahead?.path === p || aheadFor === p) return;
+  dropAhead();
+  aheadFor = p;
+  let blob = null;
+  try { const rec = await idb.get('docs', keyOf(p)); if (rec?.blob && rec.blob.size <= AHEAD_MAX) blob = WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type }) : rec.blob; } catch {}   // unreadable: said when it is played
+  if (aheadFor !== p) return;   // something else follows now
+  aheadFor = '';
+  if (blob && nextUp() === p) ahead = { path: p, url: URL.createObjectURL(blob) };
+}
+// What was playing, and where, kept on this device: every five seconds as it plays, and when it is paused or the
+// reader goes out of sight. `resumeHeard` (at the start) makes it ready again, paused, at that place.
+let heard = { path: '', t: 0, at: 0 };
+function sayHeard(now) {
+  if (!music.path || nowEl() !== player) return;
+  const t = player.currentTime || 0;
+  if (heard.path === music.path && !now && Math.abs(t - heard.t) < 5) return;
+  if (heard.path === music.path && !player.duration && !t) return;   // not read yet: the place it had is not forgotten
+  heard = { path: music.path, t, at: Date.now() };
+  store.set('heard:' + config.root, heard);
+}
+async function resumeHeard() {
+  const was = store.get('heard:' + config.root);
+  if (music.path || bg || !was?.path || !isAudio(was.path) || !docOf(was.path) || gateOf(was.path) || !playable(was.path)) return;
+  heard = { path: was.path, t: Number(was.t) || 0, at: was.at || 0 };
+  const t = heard.t;
+  await playTrack(was.path, false);
+  if (music.path === was.path && t > 1) seekMedia(was.path, t, false);
+}
+// The file stopped with an error (a copy's address gone stale, the server out of reach for a moment): opened again
+// where it was, twice at most for a track; then said, in the browser's words.
+let mend = { path: '', n: 0 };
+function onPlayerError() {
+  const path = music.path, err = player.error;
+  if (!path || !err) return;
+  if (mend.path !== path) mend = { path, n: 0 };
+  if (mend.n >= 2 || !playable(path)) {
+    wanted = false;
+    net.said = `“${path.split('/').pop()}” stopped and could not be started again (${err.message || 'media error ' + err.code}).`;
+    renderNet();
+    setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+    return;
+  }
+  mend.n++;
+  const at = heard.path === path ? heard.t : 0, go = wanted;
+  playTrack(path, go).then(() => { if (music.path === path && at > 1) seekMedia(path, at, go); });
+}
+// Looked at again (or the system's interruption over): what the system paused, not a press, starts again.
+function wake() {
+  if (document.hidden || !wanted || !cut || !music.path || nowEl() !== player || !player.paused || player.ended) return;
+  player.play().catch(() => {});   // refused without a press on some systems: the play button is there
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) sayHeard(true); else wake(); });
+addEventListener('pageshow', wake);
+addEventListener('focus', wake);
+addEventListener('pagehide', () => sayHeard(true));
 // A sound or video file reached its end.
 function ended(media) {
   if (repeat === 'one') { media.currentTime = 0; media.play().catch(() => {}); } else stepTrack(1, true);
 }
-const togglePlay = () => { if (!music.path) { const first = playList()[0]; if (first) playPath(first); } else if (player.paused) player.play().catch(() => {}); else player.pause(); };
+// The button is drawn as pressed at once (an element says it is playing from the moment it is asked to), not when the
+// first sound comes.
+const togglePlay = () => {
+  if (!music.path) { const first = playList()[0]; if (first) playPath(first); }
+  else if (player.paused) { wanted = true; cut = false; player.play().catch(() => {}); }
+  else hush();
+  tickPlayers();
+};
 const onPlayerEnded = () => ended(player);
-const onPlayerPlay = () => { const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); };
-const onPlayerPause = () => endFade();   // paused (by its button, a video, the system) in a crossfade: the one ending stops too
-const onPlayerTime = () => fadeSoon();
+const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
+// Paused (by its button, a video, the system) in a crossfade: the one ending stops too. Paused while sound was wanted:
+// the system did it (`cut`), and `wake` starts it again.
+const onPlayerPause = () => { endFade(); if (wanted && !player.ended) cut = true; sayHeard(true); sayPlace(); };
+const onPlayerTime = () => { fadeSoon(); sayHeard(); };
 function wirePlayer(a, on) {
   const f = on ? 'addEventListener' : 'removeEventListener';
+  a[f]('error', onPlayerError);
+  for (const ev of ['loadedmetadata', 'durationchange', 'seeked', 'ratechange']) a[f](ev, sayPlace);
   a[f]('ended', onPlayerEnded);
   a[f]('play', onPlayerPlay);
   a[f]('pause', onPlayerPause);
@@ -7081,6 +7319,7 @@ function crossfadeFrom() {
   player = new Audio();
   player.preload = 'auto';
   player.volume = 0;
+  applySpeed();
   wirePlayer(player, true);
 }
 function fadeIn() {
@@ -7145,7 +7384,7 @@ document.addEventListener('pointerdown', (e) => { if (!fadeFly.hidden && !fadeFl
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !fadeFly.hidden) closeFadeFly(); });
 // Near the end of a track, with crossfade on: the next one begins now.
 function fadeSoon() {
-  if (!view.crossfade || fading || repeat === 'one' || player.paused || !music.path || !isFinite(player.duration)) return;
+  if (!fadeOn() || fading || repeat === 'one' || player.paused || !music.path || !isFinite(player.duration)) return;
   const secs = fadeSecs();
   if (player.duration - player.currentTime > secs || player.duration < secs * 2 || fadeAsked === music.path) return;
   const list = playList(), at = list.indexOf(music.path);
@@ -7153,11 +7392,72 @@ function fadeSoon() {
   fadeAsked = music.path;
   stepTrack(1, true);
 }
+// The system's own controls (the lock screen, the control centre, a headset's buttons): play and pause, next and
+// previous, and the place in the track. Stepping ten seconds is left out on purpose: an iPhone that is offered it
+// shows those two buttons where next and previous were, and the place can be dragged there instead.
+function sayPlace() {
+  if (!('mediaSession' in navigator)) return;
+  const m = nowEl();
+  try {
+    navigator.mediaSession.playbackState = !nowPath() ? 'none' : m.paused ? 'paused' : 'playing';
+    if (isFinite(m.duration) && m.duration > 0) navigator.mediaSession.setPositionState({ duration: m.duration, playbackRate: m.playbackRate || 1, position: Math.min(m.duration, Math.max(0, m.currentTime)) });
+  } catch {}
+}
 if ('mediaSession' in navigator) {
-  navigator.mediaSession.setActionHandler('previoustrack', () => stepTrack(-1));
-  navigator.mediaSession.setActionHandler('nexttrack', () => stepTrack(1));
+  const on = (what, go) => { try { navigator.mediaSession.setActionHandler(what, go); } catch {} };   // one a browser does not know is refused
+  on('previoustrack', () => stepTrack(-1));
+  on('nexttrack', () => stepTrack(1));
+  on('play', () => { const m = nowEl(); if (m === player) { if (!music.path || player.paused) togglePlay(); } else m.play().catch(() => {}); });
+  on('pause', () => { if (nowEl() === player) { hush(); tickPlayers(); } else nowEl().pause(); });
+  on('seekto', (d) => { const m = nowEl(); if (!isFinite(d.seekTime)) return; if (d.fastSeek && m.fastSeek) m.fastSeek(d.seekTime); else m.currentTime = d.seekTime; sayPlace(); });
 }
 if (view.volume != null) player.volume = view.volume;
+applySpeed();
+// The speed's button, in the large player's row: what it is now ("1.25×"); a press opens a flyout with its slider and
+// "as recorded". The speed is this device's, for every track, until it is changed.
+function setSpeed(s) {
+  view.speed = Math.round(Math.max(SPEEDS[0], Math.min(SPEEDS[1], s)) * 100) / 100;
+  store.set('view', view);
+  applySpeed();
+  if (fading) applySpeed(fading.from);
+  for (const b of document.querySelectorAll('.pl-speed')) paintSpeed(b);
+}
+function paintSpeed(b) {
+  b.textContent = speedSaid();
+  b.classList.toggle('on', speed() !== 1);
+  b.title = `Speed: ${speedSaid()}. Press to change it`;
+  b.setAttribute('aria-label', b.title);
+}
+function speedBtn() {
+  const b = el('button', 'pl-speed');
+  paintSpeed(b);
+  b.onclick = (e) => { e.stopPropagation(); if (!speedFly.hidden) closeSpeedFly(); else showSpeedFly(b); };
+  return b;
+}
+const speedFly = el('div');
+speedFly.id = 'speedFly';
+speedFly.hidden = true;
+speedFly.setAttribute('role', 'dialog');
+speedFly.setAttribute('aria-label', 'How fast it plays');
+document.body.append(speedFly);
+function closeSpeedFly() { speedFly.hidden = true; speedFly.replaceChildren(); }
+function showSpeedFly(anchor) {
+  const s = el('input'), said = el('span', 'said', speedSaid()), plain = el('button', 'quiet', 'as recorded');
+  s.type = 'range'; s.min = SPEEDS[0]; s.max = SPEEDS[1]; s.step = 0.05; s.value = speed();
+  s.setAttribute('aria-label', 'How fast it plays: 1 is as recorded');
+  const paint = () => { said.textContent = speedSaid(); plain.disabled = speed() === 1; };
+  s.oninput = () => { setSpeed(Number(s.value)); paint(); };
+  plain.onclick = () => { setSpeed(1); s.value = 1; paint(); s.focus(); };
+  paint();
+  speedFly.replaceChildren(el('span', 'what', 'Speed'), s, said, plain);
+  speedFly.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = speedFly.offsetWidth, h = speedFly.offsetHeight;
+  speedFly.style.left = Math.max(8, Math.min(r.left - 8, innerWidth - w - 8)) + 'px';
+  speedFly.style.top = (r.top > h + 16 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  s.focus();
+}
+document.addEventListener('pointerdown', (e) => { if (!speedFly.hidden && !speedFly.contains(e.target) && !e.target.closest?.('.pl-speed')) closeSpeedFly(); }, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !speedFly.hidden) closeSpeedFly(); });
 
 function transport(withSeek) {
   const row = el('div', 'pl-row');
@@ -7168,22 +7468,27 @@ function transport(withSeek) {
   const [back, on] = skipButtons(() => player);
   row.append(prev, back, play, on, next);
   if (!withSeek) return row;
+  // The large player (14 November 2026, asked; asked the other way round and back again, so this is the settled order):
+  // the buttons that play above the place in the track; under it, how it plays (shuffle, repeat, the speed), keeping
+  // the track, and the volume. Three rows in one box.
+  const all = el('div', 'pl-all'), place = el('div', 'pl-row'), how = el('div', 'pl-row');
+  all.append(row, place, how);
   const again = iconBtn(...REPEATS[repeat], repeat === 'off' ? 'off' : '');
   again.onclick = cycleRepeat;
-  row.append(shuffleBtn(), again);
+  how.append(shuffleBtn(), again, speedBtn());
   // Keep the track that is playing on this device, or remove its copy.
   if (music.path && !isPending(music.path)) {
     const path = music.path, here = kept.has(path);
     const keep = iconBtn(here ? 'kept' : 'keep', here ? 'This track is on this device. Press to remove the copy.' : 'Keep this track on this device, to play without the server', here ? 'kept' : '');
     keep.disabled = !here && !net.online;
     keep.onclick = () => { keep.disabled = true; if (here) dropCopy(path); else keepCopy(path); };
-    row.append(keep);
+    how.append(keep);
   }
   const seek = el('input', 'pl-seek');
   seek.type = 'range'; seek.min = 0; seek.max = 1000; seek.value = 0;
   seek.setAttribute('aria-label', 'Position in the track');
   seek.oninput = () => { if (isFinite(player.duration)) player.currentTime = (seek.value / 1000) * player.duration; };
-  row.append(seek, el('span', 'pl-time', '0:00 / 0:00'));
+  place.append(seek, el('span', 'pl-time', '0:00 / 0:00'));
   // On a phone the device's own volume buttons do this job.
   if (!touch.matches) {
     const vol = el('input', 'pl-vol');
@@ -7191,9 +7496,9 @@ function transport(withSeek) {
     vol.title = 'Volume';
     vol.setAttribute('aria-label', 'Volume');
     vol.oninput = () => { player.volume = vol.value / 100; view.volume = player.volume; store.set('view', view); };
-    row.append(vol);
+    how.append(vol);
   }
-  return row;
+  return all;
 }
 function showPlayer(pane, path) {
   const v = views[pane];
@@ -7202,6 +7507,20 @@ function showPlayer(pane, path) {
   v.body.replaceChildren(box);
   // Opening the page does not start anything. With nothing loaded yet, this track is made ready, paused.
   if (!music.path) playTrack(path, false); else renderPlayers();
+}
+// The picture at the start of a line of the queue (14 November 2026, asked): a track's artwork (fileThumb: its
+// album's picture, or the artwork inside it), small; until it is had, and for a file with none, an empty square of the
+// same size, so the names stand in one line. Asked for as the line comes into sight (coverSeen), and what was had is
+// put back at once when the players are drawn again (`artHad`), so the pictures do not blink at every change of track.
+const artHad = new Map();   // path → its thumbnail's address, as last had
+function queueArt(path) {
+  const box = el('i', 'qart');
+  const show = (u) => { const img = el('img'); img.alt = ''; img.onerror = () => { img.remove(); if (artHad.get(path) === u) artHad.delete(path); }; img.src = u; box.replaceChildren(img); };
+  if (!isAudio(path) || thumbOff(path)) return box;
+  if (artHad.has(path)) show(artHad.get(path));
+  box.fill = async () => { const u = await fileThumb(path); if (u) { artHad.set(path, u); if (box.isConnected && box.querySelector('img')?.src !== u) show(u); } else artHad.delete(path); };
+  coverSeen.observe(box);
+  return box;
 }
 // The rows of the queue, in order. `where` adds the folder beside each name (the player has room for it; the sidebar does not).
 function queueRows(where) {
@@ -7213,16 +7532,21 @@ function queueRows(where) {
     row.dataset.path = p;
     row.tabIndex = 0;
     row.setAttribute('role', 'button');
-    row.append(el('span', '', showName(p)));
+    row.append(queueArt(p), el('span', '', showName(p)));
     if (where) row.append(isVideo(p) ? el('small', '', 'video') : pathLabel(p.split('/').slice(0, -1).join(' / ') || 'top level'));
-    // Its place in the queue: to the top, one up, one down, to the bottom.
+    // Its place in the queue: one up, one down; the rest (play next, to the top, to the bottom) in the ⋯'s menu.
     const moves = el('div', 'mvs'), first = p === queue[0], last = p === queue[queue.length - 1];
-    for (const [icon, label, to, off] of [['top', 'To the top of the queue', 'top', first], ['up', 'One place up', -1, first], ['down', 'One place down', 1, last], ['bottom', 'To the bottom of the queue', 'bottom', last]]) {
+    const now = p === nowPath();
+    for (const [icon, label, to, off] of [['up', 'One place up', -1, first], ['down', 'One place down', 1, last]]) {
       const b = iconBtn(icon, label, 'q mv');
       b.disabled = off;
       b.onclick = (e) => { e.stopPropagation(); moveQueue(p, to); };
       moves.append(b);
     }
+    const more = iconBtn('more', 'Play next, to the top, to the bottom', 'q mv more');
+    more.setAttribute('aria-haspopup', 'menu');
+    more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, [['Play next', () => playNext(p), now || isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), first], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), last]]); };
+    moves.append(more);
     row.append(moves);
     const out = iconBtn('remove', 'Take out of the queue', 'q');
     out.onclick = (e) => { e.stopPropagation(); toggleQueue(p); };
@@ -7233,14 +7557,75 @@ function queueRows(where) {
   }
   return rows;
 }
+// The player on a phone, as a sheet from the foot of the screen (14 November 2026, asked): the same page as the one
+// showPlayer puts in a pane (what is playing, the controls, the queue, every track), drawn by renderPlayers into a
+// `.player` like any other, over whatever is open, so the page being read is not left. Opened from the name of what
+// is playing in the list's foot (#mini) and from the note box's music button (#musicBtn), which is there when the
+// list is not. Closed by its "close", a swipe down (swipeDown), a press on the veil, Escape, or by going somewhere
+// (openDoc, startPick). Its `.player` is in the page only while it is open: a closed sheet is never drawn.
+const playSheet = el('div'), playCard = el('div', 'card swipes'), playBox = el('div', 'player');
+playSheet.id = 'playSheet';
+playSheet.hidden = true;
+playSheet.setAttribute('role', 'dialog');
+playSheet.setAttribute('aria-modal', 'true');
+playSheet.setAttribute('aria-label', 'The player and the queue');
+{
+  const x = el('button', 'x', 'close');
+  x.onclick = () => closePlaySheet();
+  playCard.append(x);
+  playSheet.append(playCard);
+  document.body.append(playSheet);
+  playSheet.onclick = (e) => { if (e.target === playSheet) closePlaySheet(); };
+  swipeDown(playCard, () => closePlaySheet());
+  // Escape closes it, once whatever was opened over it (a question, a flyout, a menu, a dialog) has been closed.
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !playSheet.hidden && askEl.hidden && queueFly.hidden && !gateOpen() && !document.querySelector('#itemMenu, #fadeFly:not([hidden])')) { e.stopPropagation(); closePlaySheet(); } }, true);
+  phone.addEventListener('change', () => { if (!phone.matches) closePlaySheet(); });   // turned to a width that has the list beside the page
+}
+function openPlaySheet() {
+  if (!playSheet.hidden) return;
+  playCard.append(playBox);
+  playSheet.hidden = false;
+  renderPlayers();
+  playBox.scrollTop = 0;
+  musicBtn.setAttribute('aria-expanded', 'true');
+  playCard.querySelector('.x').focus({ preventScroll: true });
+}
+function closePlaySheet() {
+  if (playSheet.hidden) return;
+  playSheet.hidden = true;
+  playBox.remove();
+  playBox.replaceChildren();
+  playCard.style.transform = '';
+  musicBtn.setAttribute('aria-expanded', 'false');
+  if (queueFlyAt?.startsWith('#playSheet')) closeQueueFly();
+}
+// The note box's music button, on a phone: the list (and the player's line at its foot) is a drawer there, out of
+// sight while reading. Shown when there is something to play; marked while something is playing (tickPlayers).
+const musicBtn = el('button');
+musicBtn.id = 'musicBtn';
+musicBtn.type = 'button';
+musicBtn.hidden = true;
+musicBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>';
+musicBtn.setAttribute('aria-haspopup', 'dialog');
+musicBtn.setAttribute('aria-expanded', 'false');
+musicBtn.onclick = () => openPlaySheet();
+$('send').before(musicBtn);
+function paintMusicBtn() {
+  musicBtn.hidden = !music.path && !tracks().length;
+  const on = !!music.path && !player.paused;
+  musicBtn.classList.toggle('on', on);
+  musicBtn.title = on ? 'Playing: ' + showName(music.path) + '. Press for the player and the queue.' : 'The player and the queue';
+  musicBtn.setAttribute('aria-label', musicBtn.title);
+}
 const miniQ = { now: null, top: 0 };   // the sidebar's queue: what was playing when it was last drawn, and how far it was scrolled
 function renderPlayers() {
+  closeTrackFly();   // its button is about to be drawn again
   const name = music.path ? music.path.split('/').pop() : 'Nothing playing', dir = music.path ? music.path.split('/').slice(0, -1).join(' / ') || 'top level' : '';
   for (const box of document.querySelectorAll('.player')) {
     box.replaceChildren(el('div', 'now', name), el('div', 'where', dir), transport(true));
     const playing = music.path;   // its artwork (fileThumb), over its name, once it is had
     if (playing) fileThumb(playing).then((u) => { if (u && box.isConnected && music.path === playing && !box.querySelector('img.nowArt')) { const a = thumbImg(playing, u); a.classList.add('nowArt'); box.prepend(a); } });
-    if (music.path) box.append(marksRail(music.path));
+    if (music.path) box.append(marksRail(music.path), stampRow(music.path));
     // The queue, under the controls: what plays next, in order.
     const qHead = el('h5', 'qhead', 'Queue' + (queue.length ? ' · ' + queue.length : '') + (shuffled ? ' · shuffled' : ''));
     if (queue.length) qHead.append(clearQBtn());
@@ -7251,6 +7636,12 @@ function renderPlayers() {
       box.append(none);
     }
     box.append(...queueRows(true));
+    if (restLabel()) {   // the tracks that follow what is playing in its folder, not queued yet
+      const more = el('button', 'qlink qrest', restLabel());
+      more.title = 'Queue the tracks that follow this one in its folder, straight after it';
+      more.onclick = queueRest;
+      box.append(more);
+    }
     if (queue.length) {
       const keep = el('button', 'qlink', 'save as a tag…');
       keep.onclick = () => startPick(queue.filter((p) => !gateOf(p)).map((p) => ({ label: p.split('/').pop(), target: encPath(p) })));
@@ -7274,7 +7665,9 @@ function renderPlayers() {
       st.onclick = (e) => { e.stopPropagation(); if (here) dropCopy(t.path); else keepCopy(t.path); };
       row.append(st, el('span', '', t.path.split('/').pop()));
       if (where) row.append(pathLabel(t.path.split('/').slice(0, -1).join(' / ') || 'top level'));
-      row.append(el('small', '', here ? 'on this device' : ok ? 'server only' : 'not available offline'), queueBtn(t.path));
+      // Where it is kept is the dot's to say (○, or ● in green: 14 November 2026, asked); words only for a track that cannot be played now.
+      if (!ok) row.append(el('small', '', 'not available offline'));
+      row.append(queueBtn(t.path));
       row.onclick = () => ok && askPlay(t.path);
       return row;
     };
@@ -7300,10 +7693,11 @@ function renderPlayers() {
     mini.replaceChildren(title, row);
   } else if (music.path) {
     const title = el('a', '', '♪ ' + name);
-    title.title = 'Open the player and playlist to the side; press again to open it in the main pane';
+    title.title = phone.matches ? 'Open the player and the queue, from the foot of the screen' : 'Open the player and playlist to the side; press again to open it in the main pane';
     // The player opens to the right first, leaving what is being read where it is.
-    // With the player already there, the next press opens it in the main pane.
-    title.onclick = () => openDoc(music.path, isAudio(state.panes[1]?.active) ? { pane: 0 } : { pane: 0, side: true });
+    // With the player already there, the next press opens it in the main pane. On a phone, which shows one pane, it
+    // rises from the foot of the screen instead (openPlaySheet), over the list and whatever is open.
+    title.onclick = () => (phone.matches ? openPlaySheet() : openDoc(music.path, isAudio(state.panes[1]?.active) ? { pane: 0 } : { pane: 0, side: true }));
     // Beside the name, the same two ways said plainly (12 November 2026, asked): ○ opens the player here, in the main
     // pane; → in the right pane (not on a phone, which shows one pane).
     const head = el('div', 'mini-head'), here = el('button', 'ic mini-open', '○');
@@ -7319,7 +7713,8 @@ function renderPlayers() {
       head.append(side);
     }
     const row = transport(false);
-    row.append(shuffleBtn(), fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on
+    row.append(shuffleBtn());
+    if (canFade) row.append(fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on. Not where a page cannot set the volume (an iPhone)
     if (canKeep(music.path)) row.append(keepBtn(music.path));   // what is playing, kept on this device
     row.append(el('span', 'pl-time', ''));
     mini.replaceChildren(head, row);
@@ -7338,6 +7733,7 @@ function renderPlayers() {
     miniQ.top = list.scrollTop;
   }
   if (!mini.hidden && !queue.length && cleared) { const head = el('div', 'mini-qh', 'Queue cleared. '); head.append(undoQBtn()); mini.append(head); }
+  if (!stampFly.hidden && stampAt !== music.path && !stampNaming) { if (music.path && docOf(music.path)) showStampFly(music.path); else closeStampFly(); }   // the list is the playing track's
   if (!queueFly.hidden) { const b = document.querySelector(queueFlyAt); if (b) showQueueFly(b); else closeQueueFly(); }
   paintQueueBtns();
   markPlaying();
@@ -7365,10 +7761,12 @@ function markPlaying() {
   if (music.path) for (const row of treeEl.querySelectorAll('.file')) if (row.dataset.path === music.path || (folderOf(music.path) && row.dataset.path === musicLine(folderOf(music.path)))) row.classList.add('playing');
 }
 function tickPlayers() {
+  paintMusicBtn();
   for (const b of document.querySelectorAll('.pl-play')) setIcon(b, player.paused ? 'play' : 'pause', player.paused ? 'Play' : 'Pause');
   for (const t of document.querySelectorAll('.pl-time:not(.v-time)')) t.textContent = clock(player.currentTime) + ' / ' + clock(player.duration);
   for (const b of document.querySelectorAll('.v-play')) setIcon(b, bg && !bg.el.paused ? 'pause' : 'play', bg && !bg.el.paused ? 'Pause' : 'Play');
   for (const t of document.querySelectorAll('.v-time')) if (bg) t.textContent = clock(bg.el.currentTime) + ' / ' + clock(bg.el.duration);
+  tickStamps();
   for (const sk of document.querySelectorAll('.pl-seek')) if (document.activeElement !== sk) sk.value = isFinite(player.duration) && player.duration ? (player.currentTime / player.duration) * 1000 : 0;
   tickRails();
 }
@@ -7413,7 +7811,7 @@ function marksRail(path) {
     active: () => activeHl,
     endable: () => endable(path),
     colour: (n) => (n.type ? typeOf(n.type).color : ''),
-    label: (n, most) => (n.text ? clip(n.text, most) : typeOf(n.type).name),
+    label: (n, most) => (n.text ? clip(n.text, most) : isStamp(n) ? 'timestamp' : typeOf(n.type).name),
     seek: (t) => seekMedia(path, t),
     mark: (rect) => markNow(path, rect),
     pick: (span, rect) => { holdTime({ path, ...span }); showFlyout(rect); },
@@ -7447,19 +7845,19 @@ function markNow(path, near) {
 function endable(path) {
   if (pendingTime) return pendingTime.path === path ? pendingTime : null;
   const hl = hlNote();
-  return hl && hl.doc === path && timed(hl) && !hl.quote ? { path, t: hl.media.t, id: hl.id, src: hl.media.src } : null;
+  return hl && hl.doc === path && timed(hl) && !hl.quote ? { path, t: hl.media.t, id: hl.id, src: hl.media.src, stamp: isStamp(hl) } : null;
 }
 function endAt(path) {
   const from = endable(path), m = mediaFor(path);
   if (!from || !m || !(m.currentTime > from.t + 0.5)) return;
   const end = ms(m.currentTime);
   if (!from.id) { pendingTime.end = end; return void renderContext(); }
-  noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end, ...(from.src ? { src: from.src } : {}) }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);   // where it is on the web, if it came from there, stays
+  noteOp({ kind: 'set', id: from.id, fields: { media: { t: from.t, end, ...(from.src ? { src: from.src } : {}), ...(from.stamp ? { stamp: true } : {}) }, headingText: atLabel({ t: from.t, end }) } }).then(renderContext);   // where it is on the web, if it came from there, stays
 }
 // A grip of a mark's timeline was dragged: the mark is on that moment or stretch now (`span`: { t, end }, no `end` a
 // moment). Where it is on the web, if it came from there, stays.
 function retime(n, span) {
-  const media = { ...span, ...(n.media?.src ? { src: n.media.src } : {}) };
+  const media = { ...span, ...(n.media?.src ? { src: n.media.src } : {}), ...(isStamp(n) ? { stamp: true } : {}) };
   noteOp({ kind: 'set', id: n.id, fields: { media, headingText: atLabel(span) } }).then(() => { renderContext(); paintRails(); });
   paintRails();
 }
@@ -7481,6 +7879,220 @@ document.addEventListener('keydown', (e) => {
   if (!rail) return;
   e.preventDefault();
   markNow(rail.dataset.path, rail.querySelector('.tl-mark').getBoundingClientRect());
+});
+
+// ---- timestamps (14 November 2026, asked) ------------------------------------------------------------------------
+// A timestamp is a named point of a sound file: a note on that moment with `media.stamp` (js/stamps.js says what it
+// is and writes the lists out). Under the player's timeline, "+ timestamp" makes one where it is playing (T does the
+// same) and opens the list with its name being typed; "timestamps" opens the list alone: every timestamp and every
+// note or mark on the track, in the order they come, each one press to go to and play from. The list stays up while
+// it is used (the one being played is marked), on a phone as a sheet at the foot. A line's menu (the ⋯ on a computer,
+// a long press on a touch screen: it is a note's, itemActions) names it, puts it under a tag or in a collection as an
+// entry of its own, and deletes it. "Export…" copies what is listed or saves it as a file (text, a table, labels for a
+// sound editor), made on this device from the notes it holds: nothing is asked of the hub.
+const stampFly = el('div');
+stampFly.id = 'stampFly';
+stampFly.hidden = true;
+stampFly.setAttribute('role', 'dialog');
+stampFly.setAttribute('aria-label', 'Timestamps and notes on this track');
+document.body.append(stampFly);
+let stampAt = null;   // the track the list is of, while it is up; `naming`: the id of the line whose name is being typed
+let stampNaming = null, stampQuiet = false;   // `stampQuiet`: a change made in the list, which draws its own line
+const STAMP_SHOWS = [['all', 'All'], ['stamps', 'Timestamps'], ['notes', 'Notes']];
+const stampShow = () => (STAMP_SHOWS.some(([k]) => k === view.stampShow) ? view.stampShow : 'all');
+const stampList = (path, which = stampShow()) => (gateOf(path) ? [] : momentsOf(notes, path, which));
+function stampRow(path) {
+  const row = el('div', 'stampRow'), add = el('button', 'stampAdd', '+ timestamp'), list = el('button', 'stampsB');
+  add.type = list.type = 'button';
+  add.title = 'A timestamp where it is playing (T): a point of the track with a name of yours';
+  add.onclick = () => addStamp(path);
+  list.setAttribute('aria-haspopup', 'dialog');
+  list.title = 'The timestamps and notes on this track: press one to go there';
+  list.onclick = () => (stampFly.hidden ? showStampFly(path) : closeStampFly());
+  row.append(add, list);
+  paintStampRow(row, path);
+  return row;
+}
+function paintStampRow(row, path) {
+  const n = stampList(path, 'all').length, b = row.querySelector('.stampsB');
+  b.textContent = 'timestamps' + (n ? ' · ' + n : '');
+  b.setAttribute('aria-expanded', String(!stampFly.hidden && stampAt === path));
+}
+// A timestamp where the track is playing; its name is asked for in the list, and can be left for later.
+function addStamp(path) {
+  const m = mediaFor(path);
+  if (!m || m.readyState < 1) return sayHere('The track is not ready yet: a timestamp is on where it is playing.');
+  const t = ms(m.currentTime), n = makeNote({ doc: path, headingText: atLabel({ t }), media: { t, stamp: true } });
+  stampNaming = n.id;
+  if (stampShow() === 'notes') { view.stampShow = 'all'; store.set('view', view); }   // the new one is to be seen
+  stampAt = path;
+  stampFly.hidden = false;
+  noteOp({ kind: 'add', note: n });   // kept on this device at once (saveLocal), sent when the hub answers
+  paintRails();
+}
+function nameStamp(id) {
+  const n = notes.find((x) => x.id === id);
+  if (!n) return;
+  stampNaming = id;
+  showStampFly(n.doc);
+}
+function closeStampFly() {
+  if (stampFly.hidden) return;
+  stampFly.hidden = true;
+  stampFly.replaceChildren();
+  stampAt = stampNaming = null;
+  for (const row of document.querySelectorAll('.stampRow')) row.querySelector('.stampsB').setAttribute('aria-expanded', 'false');
+}
+function showStampFly(path) {
+  stampAt = path;
+  const all = stampList(path, 'all'), list = stampList(path), show = stampShow();
+  const head = el('div', 'sHead'), x = el('button', 'x', '×'), words = el('div', 'sWords');
+  words.append(el('b', '', 'Timestamps'), el('small', '', showName(path)));
+  x.type = 'button';
+  x.title = 'Close';
+  x.setAttribute('aria-label', 'Close the timestamps');
+  x.onclick = closeStampFly;
+  head.append(words, x);
+  const seg = el('div', 'seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', 'Which are listed');
+  for (const [k, name] of STAMP_SHOWS) {
+    const b = el('button', '', name + ' ' + stampList(path, k).length);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(k === show));
+    b.onclick = () => { view.stampShow = k; store.set('view', view); showStampFly(path); };
+    seg.append(b);
+  }
+  const add = el('button', 'main sAdd');
+  add.type = 'button';
+  add.onclick = () => addStamp(path);
+  const lines = el('div', 'sList');
+  for (const n of list) lines.append(stampLine(n, path));
+  if (!list.length) lines.append(el('p', 'sub', !all.length ? 'Nothing on this track yet. “+ Timestamp” names the point where it is playing; a note on a moment (“mark”, under the timeline) is listed here too.'
+    : show === 'stamps' ? 'No timestamps on this track yet: its notes are under “All”.' : 'No notes on this track: its timestamps are under “All”.'));
+  const foot = el('div', 'sFoot'), out = el('button', 'quiet', 'Export…');
+  out.type = 'button';
+  out.disabled = !list.length;
+  out.title = 'Copy what is listed, or save it as a file';
+  out.onclick = () => { const r = out.getBoundingClientRect(); exportStamps(path, r.left, r.top); };
+  foot.append(out, el('small', '', list.length ? (touch.matches ? 'Press one to go there; hold it for more.' : 'Press one to go there; ⋯ or a right click for more.') : ''));
+  stampFly.replaceChildren(head, seg, add, lines, foot);
+  stampFly.hidden = false;
+  // Beside its button on a computer; a sheet at the foot on a phone (index.html places it).
+  const at = [...document.querySelectorAll('.stampRow .stampsB')].find((b) => b.getClientRects().length);
+  if (at && !phone.matches) {
+    const r = at.getBoundingClientRect(), w = stampFly.offsetWidth, h = stampFly.offsetHeight;
+    stampFly.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+    stampFly.style.top = Math.max(8, r.bottom + h + 6 > innerHeight && r.top > h + 6 ? r.top - h - 6 : Math.min(r.bottom + 6, innerHeight - h - 8)) + 'px';
+  } else { stampFly.style.left = stampFly.style.top = ''; }
+  for (const row of document.querySelectorAll('.stampRow')) paintStampRow(row, row.closest('.player') ? music.path : path);
+  tickStamps();
+  const box = stampFly.querySelector('.sName');
+  if (box) { box.focus(); box.select(); box.closest('.sline').scrollIntoView({ block: 'nearest' }); }
+  else lines.querySelector('.sline.cur')?.scrollIntoView({ block: 'nearest' });
+}
+// One line: its time, its name (a note's first words), and for a note the colour of its highlight type. Pressed, the
+// track goes there and plays. While it is being named, the name is a box: Enter keeps it, Escape leaves it as it was.
+function stampLine(n, path) {
+  const line = el('div', 'sline' + (isStamp(n) ? ' stamp' : '')), name = momentName(n);
+  line.dataset.id = n.id;
+  line.dataset.t = n.media.t;
+  line.append(el('span', 't', atLabel(n.media)));
+  if (stampNaming === n.id && isStamp(n)) {
+    const box = el('input', 'sName');
+    box.value = n.text || '';
+    box.placeholder = 'Name this timestamp';
+    box.maxLength = 200;
+    box.enterKeyHint = 'done';
+    box.setAttribute('aria-label', 'The name of the timestamp at ' + atLabel(n.media));
+    let done = false;
+    const keep = (save) => {
+      if (done) return;
+      done = true;
+      stampNaming = null;
+      const text = box.value.replace(/\s+/g, ' ').trim();
+      // The line alone is drawn again, where it is: the press that took the box's focus may be on another line, which
+      // must still be there when the finger lifts.
+      if (save && text !== (n.text || '') && notes.includes(n)) { stampQuiet = true; noteOp({ kind: 'set', id: n.id, fields: { text } }); stampQuiet = false; }
+      if (line.isConnected) line.replaceWith(stampLine(n, path));
+      tickStamps();
+    };
+    box.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); keep(true); } else if (e.key === 'Escape') { e.preventDefault(); keep(false); } };
+    box.onblur = () => keep(true);
+    line.append(box);
+    return line;
+  }
+  line.tabIndex = 0;
+  line.setAttribute('role', 'button');
+  const nm = el('span', 'nm' + (name ? '' : ' none'), name || (isStamp(n) ? 'timestamp' : 'marked'));
+  line.append(nm);
+  if (!isStamp(n)) { const dot = el('i', 'dot'); if (n.type) dot.style.background = typeOf(n.type).color; dot.title = n.text ? 'A note' : 'A mark'; line.append(dot); }
+  line.title = `Go to ${atLabel(n.media)} and play` + (isStamp(n) ? '' : ' (a note)');
+  const go = () => { seekMedia(path, n.media.t, true); for (const l of stampFly.querySelectorAll('.sline')) l.classList.toggle('cur', l === line); };
+  line.onclick = (e) => { if (!e.target.closest('#itemDots')) go(); };
+  line.onkeydown = (e) => { if (e.target === line && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } };
+  return line;
+}
+// As it plays: the time on "+ Timestamp", and which line is being played.
+function tickStamps() {
+  if (stampFly.hidden || !stampAt) return;
+  const m = mediaFor(stampAt), add = stampFly.querySelector('.sAdd');
+  if (add) { add.textContent = '+ Timestamp at ' + clock(m ? m.currentTime : 0); add.disabled = !m; add.title = m ? 'Name the point where it is playing' : 'This track is not the one in the player now'; }
+  const cur = m ? currentAt(stampList(stampAt), m.currentTime) : null;
+  for (const l of stampFly.querySelectorAll('.sline')) l.classList.toggle('cur', !!cur && l.dataset.id === cur.id);
+}
+// The notes changed (here or on another device): the list, if up, and the count on its button follow. Not while a name
+// is being typed in it, unless it is that change.
+function stampsChanged() {
+  for (const row of document.querySelectorAll('.stampRow')) if (music.path) paintStampRow(row, music.path);
+  if (stampFly.hidden || !stampAt || stampQuiet) return;
+  const box = stampFly.querySelector('.sName');
+  if (box && document.activeElement === box && box.closest('.sline').dataset.id === stampNaming) return;
+  showStampFly(stampAt);
+}
+// What is listed, out of the reader: on the clipboard as lines of text ("1:23 Name"), or as a file (the share sheet
+// where there is one for files, a download otherwise). Made here from the notes this device holds.
+function exportStamps(path, x, y) {
+  const list = stampList(path);
+  if (!list.length) return;
+  const what = `${list.length} ${list.length === 1 ? 'line' : 'lines'}`;
+  const acts = [['Copy as text', async () => {
+    try { await navigator.clipboard.writeText(stampsText(list)); sayHere(`Copied ${what}: each a time and its name.`); }
+    catch (e) { sayHere(`It could not be copied (${e?.name || 'Error'}: ${e?.message || e}). “Save as text” writes the same to a file.`); }
+  }]];
+  for (const [, name, ext, type, write] of STAMP_FORMATS) acts.push(['Save: ' + name, async () => {
+    const file = new File([write(list)], stampsFile(path, ext), { type });
+    if (touch.matches && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; }
+      catch (e) { if (e?.name === 'AbortError') return; /* no sheet after all: saved as a download */ }
+    }
+    const a = el('a'), url = URL.createObjectURL(file);
+    a.href = url;
+    a.download = file.name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    sayHere(`“${file.name}” (${what}) was handed to the browser to save, where it keeps downloads.`);
+  }]);
+  showMenu(acts, x, y);
+}
+swipeDown(stampFly, closeStampFly);
+// Left up while the player and the timeline are used; a press anywhere else puts it away (not on a phone, where it is a
+// sheet with its own ×, swiped down to close).
+document.addEventListener('pointerdown', (e) => {
+  if (stampFly.hidden || phone.matches) return;
+  if (!e.target.closest?.('#stampFly, .player .pl-row, .player .tl, .stampRow, #mini, #itemMenu, #itemDots, #tagAsk, #gate')) closeStampFly();
+}, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !stampFly.hidden && itemMenu.hidden && !gateOpen() && !e.target.matches?.('input, textarea')) closeStampFly(); });
+// T makes a timestamp where the player's track is playing, as "+ timestamp" does (not while typing).
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 't' && e.key !== 'T') || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.target.matches?.('input, textarea, select, [contenteditable]') || gateOpen()) return;
+  const row = views[state.active]?.body.querySelector('.stampRow');
+  if (!row || !music.path) return;
+  e.preventDefault();
+  addStamp(music.path);
 });
 
 // Pictures, video and sound. A picture starts fitted to the pane; clicking it
@@ -9178,7 +9790,7 @@ function fileThumb(path) {
 // What is known to have no thumbnail ({ url: '' } held), told apart from what could not be read now (null: asked again).
 const NONE = { url: '' };
 // A picture's bytes, drawn at most 480 pixels wide as a JPEG of its own.
-async function ownPicture(blob) {
+async function smallOf(blob) {
   const pic = await createImageBitmap(blob);
   const w = Math.min(480, pic.width), c = el('canvas');
   c.width = w;
@@ -9187,7 +9799,7 @@ async function ownPicture(blob) {
   pic.close?.();
   const small = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
   c.width = c.height = 0;
-  return small ? URL.createObjectURL(small) : '';
+  return small || null;
 }
 // Bytes `start` to `end` of a file: from the copy on this device (a slice of it: the whole is never read for this), else
 // from the server by ranges (each answer is at most 4 MB: MAX_RANGE in hub.cpp; a server that sends the whole file
@@ -9253,16 +9865,68 @@ const isAlbum = (folder) => { const here = docs.filter((d) => folderOf(d.path) =
 async function audioThumb(path) {
   const folder = folderOf(path);
   if (isAlbum(folder) && (await folderArt(folder))) return { folder };
+  // A track kept on this device: its artwork as it was kept with it (keepArt), with nothing read from the track.
+  if (kept.has(path)) { const had = await keptArt(path); if (had) return { url: had, own: true }; }
   const url = await embeddedArt(path);
   if (url) return { url, own: true };   // not an album (a mix, an inbox): its own artwork or none, never a picture that happens to be beside it
   return url === '' && net.online ? NONE : null;
 }
 // The artwork inside a sound file, as a small picture: '' if it has none; null if the file cannot be read now.
+// For a track kept on this device the small picture is kept beside it as it is made (keepArt).
 async function embeddedArt(path) {
   const r = byteReader(path);
   let art;
   try { art = await audioArt(r.read, r.size); } catch { return null; }
-  return art ? ownPicture(new Blob([art.bytes], { type: art.type })) : '';
+  if (!art) return '';
+  const small = await smallOf(new Blob([art.bytes], { type: art.type })).catch(() => null);
+  if (!small) return '';
+  if (kept.has(path)) await keepArt(path, small);
+  return URL.createObjectURL(small);
+}
+// A kept track's artwork, kept with it (14 November 2026, asked: "more reliably show and auto download thumbnails for
+// audio / music saved to a device on the phone"). The artwork inside a track was read out of the track at every visit,
+// and on an iPhone a slice of a kept file is not always readable; and a track kept before 12 November had not brought
+// its album's picture. So: as a track is kept (keepCopy), and for every track kept already (catchUpArt, behind the
+// start), the small picture made from the artwork inside it is stored beside the copies ("docs", under a key no path
+// has: `art ` and the workspace and path, percent-written, so it is no file's copy, is not listed as one, and is
+// encrypted when the copies are), read back before it is counted, and shown from there; the album's picture of a track
+// in an album is kept as the file it is, as before. Let go with the track's copy (dropCopy), and by catchUpArt for a
+// track no longer kept. At most 480 pixels wide, a JPEG: some tens of KB a track.
+const artKey = (path) => 'art ' + encodeURIComponent(config.root + '\n' + path);
+async function keepArt(path, small) {
+  const key = artKey(path);
+  try {
+    if (!(await idb.put('docs', { key, blob: small, ts: Date.now() }))) return false;
+    if (!(await idb.readable('docs', key, { size: small.size }))) { await idb.del('docs', key); return false; }
+    return true;
+  } catch { return false; }
+}
+async function keptArt(path) {
+  try {
+    const rec = await idb.get('docs', artKey(path));
+    if (!rec?.blob) return '';
+    // On WebKit a Blob from IndexedDB is given an address only as a copy of its bytes (see keptBlob).
+    return URL.createObjectURL(WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type || 'image/jpeg' }) : rec.blob);
+  } catch { return ''; }
+}
+const dropArt = (path) => idb.del('docs', artKey(path)).catch(() => {});
+// Behind the start: every track kept here has its artwork kept (made from its copy, so with the server off too), its
+// album's picture kept as a file when the server is in reach, and artwork left from a track no longer kept is let go.
+// One track at a time; a track with no artwork inside it costs a read of its tag each start, and no more.
+async function catchUpArt() {
+  const keys = (await idb.keys('docs').catch(() => null)) || [], mine = 'art ' + encodeURIComponent(config.root + '\n');
+  const have = new Set(keys.filter((k) => k.startsWith(mine)));
+  for (const k of have) { let p = ''; try { p = decodeURIComponent(k.slice(4)).split('\n')[1] || ''; } catch {} if (!kept.has(p)) await idb.del('docs', k).catch(() => {}); }
+  let made = 0;
+  for (const p of [...kept]) {
+    if (!isAudio(p) || !docOf(p) || gateOf(p) || thumbOff(p)) continue;
+    const folder = folderOf(p), art = artOf(folder);
+    if (net.online) await Promise.all(bringWith(p));   // its album's picture, its folder's front page and pictures (trackCompany)
+    if (have.has(artKey(p)) || (isAlbum(folder) && art && kept.has(art))) continue;
+    const u = await embeddedArt(p).catch(() => null);   // keeps it (keepArt) if there is one
+    if (u) { URL.revokeObjectURL(u); made++; fileThumbs.delete(p); }
+  }
+  if (made) renderPlayers();
 }
 // A document's first part drawn small (drawPage): a markdown document, an HTML page (parsed, nothing in it loaded or
 // run) or a source file, with the first picture it shows where it shows it, from this device's copy of it if the page
@@ -10096,7 +10760,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -10104,7 +10768,7 @@ function itemOf(node) {
   if (e.dataset.chip) return { kind: 'tag', tag: e.dataset.chip, el: e };   // a tag's chip
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
   if (e.dataset.colls) return { kind: 'collections', el: e };   // the file list's "Collections" line, over them all
-  if (e.dataset.id && e.matches('#notes .note')) return { kind: 'note', id: e.dataset.id, el: e };
+  if (e.dataset.id && e.matches('#notes .note, #stampFly .sline')) return { kind: 'note', id: e.dataset.id, el: e };
   if (e.dataset.folder) return { kind: 'folder', path: e.dataset.folder, el: e };
   if (e.dataset.target) {   // a line under a tag: what it was put there as
     const t = e.dataset.target, kind = targetKind(t), path = targetPath(t);
@@ -10170,6 +10834,7 @@ function itemActions(it) {
     const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
     newTab('Open in a new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);   // a book is one tab, whatever its page
     if (!phone.matches) put('Open beside', () => openDoc(open, { side: true }));   // a phone shows one pane: there it would only open it
+    if (it.kind === 'file' && (isAudio(it.path) || isVideo(it.path)) && playable(it.path) && !gateOf(it.path) && nowPath() !== it.path) put('Play next', () => playNext(it.path));
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
       if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
@@ -10243,8 +10908,12 @@ function itemActions(it) {
   } else if (it.kind === 'note') {
     const n = notes.find((x) => x.id === it.id);
     if (!n) return out;
-    put('Tag…', () => askTag({ label: refLabel(n.text || n.quote) || 'note', target: `${target(n.doc)}#note:${n.id}` }));
-    put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => openDoc(collPath(c.id))));
+    // A timestamp (js/stamps.js) is named and removed from here; it goes under a tag or into a collection as itself,
+    // a line of its own that goes to its moment (the same target as any note's).
+    if (isStamp(n)) put(n.text ? 'Rename…' : 'Name it…', () => nameStamp(n.id));
+    put('Tag…', () => askTag({ label: noteLabel(n), target: `${target(n.doc)}#note:${n.id}` }));
+    put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => { if (it.el?.closest('#stampFly')) sayHere(`Put in “${c.name}”.`); else openDoc(collPath(c.id)); }));
+    if (isStamp(n)) put('Delete timestamp', () => noteOp({ kind: 'del', id: n.id }), true);
   }
   return out;
 }
@@ -10338,6 +11007,8 @@ function showItemMenu(it, x, y) {
     if (at >= 0) acts.splice(at, 0, ['Tags, Collections…', () => startPick([item], null, null, true)]);
     for (let i = acts.length - 1; i >= 0; i--) if (ORGANIZED.test(acts[i][0])) acts.splice(i, 1);
   }
+  // On a collection's page, what is in it as an item has the way out of it last, asked twice (nothing is removed from the hub).
+  { const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, as = it.el?.dataset.item; if (inColl && as && collById(inColl)) acts.push([`Take out of “${collName(inColl)}”`, () => takeOutOf(inColl, as), true]); }
   if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
 }
@@ -11255,7 +11926,19 @@ function renderOutline() {
     if (!tocEl.querySelector('.active')) tocEl.querySelector('.here')?.scrollIntoView({ block: 'nearest' });
     return;
   }
-  for (const h of v.heads) heading(h, 'l' + h.tagName[1]);
+  // A page the reader drew (a front page with what is under it, a folder's, a collection's, the inbox) and one with no
+  // headings of its own (a picture, the player): what pageOutline finds to go to on it, as the contents button lists it.
+  const drawn = !!of && (!!of.gallery || isFront(of.path));
+  if (!drawn) for (const h of v.heads) heading(h, 'l' + h.tagName[1]);
+  if (drawn || !v.heads.length) {
+    for (const l of fitOutline(pageOutline()).lines) {
+      const a = el('a', 'l' + l.level + (l.here ? ' here' : ''), l.text);
+      if (l.small) a.append(el('small', 'tocPg', l.small));
+      a.href = '#';
+      a.onclick = (e) => { e.preventDefault(); l.go(); away(); };
+      tocEl.append(a);
+    }
+  }
   markOutline();
 }
 function markOutline() {
@@ -11264,71 +11947,296 @@ function markOutline() {
   tocEl.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
 }
 
+// ---- the outline of any page -------------------------------------------------------
+// What the contents button and the sidebar's outline say of the page in a pane, whatever kind it is (14 November 2026,
+// asked: it knew a document's headings, a PDF's pages and a book's chapters, and said "No headings in this document"
+// of everything else). One shape for all of them: `sign` (the button's drawing), `what` (the kind, in a word),
+// `title`, `says` (a line or two that sum the page up), `lines` (where one can go: `level` 1 to 3, `text`, `small`,
+// `go`, `here` for the one the reader is at), `top` and `end` where the page scrolls, and `none`, said when there are
+// no lines. Worked out when asked for, from what is drawn and what this device holds: nothing is fetched for it, so it
+// is the same with the hub out of reach.
+const OUTLINE_MAX = 200;   // lines: a folder of thousands is not a list of thousands
+const OUTLINE_SIGNS = {
+  doc: '<path d="M3 5h3M9 5h12M3 12h3M9 12h9M3 19h3M9 19h6"/>',
+  home: '<path d="M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5"/>',
+  folder: '<path d="M3 6h6l2 2h10v11H3z"/><path d="M7 12h10M7 15.5h6"/>',
+  tag: '<path d="M9 3L7 21M17 3l-2 18M4 9h17M3 15h17"/>',
+  settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  lock: '<path d="M6 11h12v10H6zM8.5 11V7.5a3.5 3.5 0 017 0V11"/>',
+  book: KIND_ICONS.docs, pdf: KIND_ICONS.notes, audio: KIND_ICONS.audio, video: KIND_ICONS.video, picture: KIND_ICONS.pics,
+  collection: KIND_ICONS.coll, sheet: KIND_ICONS.sheet, inbox: KIND_ICONS.inbox, code: KIND_ICONS.code, links: KIND_ICONS.pics,
+};
+const countOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+// The settings, when they are what is in front: on a phone their drawer covers the page, so the button is theirs.
+const settingsUp = () => phone.matches && document.body.classList.contains('m-side') && !$('settings').hidden;
+// Which kind of page is in a pane, and the word for it: what the button is drawn as, and what pageOutline goes by.
+function outlineKind(pane = state.active) {
+  const path = state.panes[pane]?.active || '', of = path ? docOf(path) : null, g = of?.gallery;
+  if (settingsUp()) return ['settings', 'settings'];
+  if (!path) return ['doc', 'document'];
+  if (gateOf(path)) return ['lock', 'locked folder'];
+  if (path === CONSOLE) return ['code', 'console'];
+  if (isFront(path) && !folderOf(path)) return ['home', 'front page'];
+  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'inbox') return [g, g];
+  if (g === 'music') return ['audio', 'music'];
+  if (g || isFront(path)) return ['folder', 'folder'];
+  if (isAudio(path)) return ['audio', 'sound'];
+  if (isPdf(path)) return ['pdf', 'PDF'];
+  if (isVideo(path)) return ['video', 'video'];
+  if (isImage(path)) return ['picture', 'picture'];
+  if (isBookPage(path)) return ['book', 'book'];
+  if (of?.links) return ['links', 'saved links'];
+  if (isHtml(path) && !asCode(path)) return ['doc', 'page'];
+  return /\.(md|markdown|txt)$/i.test(path) ? ['doc', 'document'] : ['code', 'file'];
+}
+// The name a card, a line or a panel of a page shows, and the small words beside it (a count, where it is).
+function outlineName(n) {
+  const at = n.tagName === 'DETAILS' ? n.querySelector(':scope > summary') : n;
+  if (!at) return ['', ''];
+  const nm = at.querySelector('.nm') || (/^H\d$/.test(n.tagName) ? null : at.querySelector('b'));
+  const small = (at.querySelector('small:not(.where)')?.textContent || '').replace(/^[\s·]+/, '').trim();
+  let text = nm ? [...nm.childNodes].filter((x) => x.nodeType === 3 || !x.matches?.('small')).map((x) => x.textContent).join('') : '';
+  if (!text.trim()) text = [...at.childNodes].filter((x) => x.nodeType === 3 || (x.nodeType === 1 && !x.matches('small, button, a, svg, canvas, img, input, select, label, i, em, .kind, .fpic, .tthumb, .dot'))).map((x) => x.textContent).join(' ');
+  if (!text.trim()) text = n.dataset.label || (n.dataset.target || n.dataset.path || '').split('/').filter(Boolean).pop() || '';   // a line with no words of its own: what it stands for
+  return [text.replace(/\s+/g, ' ').trim().slice(0, 120), small.slice(0, 40)];
+}
+// The places of a page the reader drew (a front page, a folder's, a collection's, a tag's, a sheet's, the inbox, the
+// player): its headings, its panels (opened where they are when gone to), a folder's kinds (its tiles: pressed, as on
+// the page) and the cards and lines in sight. What is in a
+// panel that is shut is not drawn, so it is not listed: opening the panel is how it comes.
+function landmarks(root, scroller) {
+  const out = [], top = scroller.getBoundingClientRect().top;
+  let here = null;
+  for (const n of root.querySelectorAll('h1, h2, h3, h4, h5, details.inboxFolder, details.acc, details.mtree, .latest > details, button.tile, .thumb, .item, .track')) {
+    if (!n.getClientRects().length || n.closest('.sheetRow, .latest > details > :not(summary)')) continue;
+    const head = /^H\d$/.test(n.tagName), panel = n.tagName === 'DETAILS', tile = n.matches('button.tile'), inside = !!n.parentElement.closest('details.inboxFolder, details.acc, details.mtree');
+    const [text, small] = outlineName(n);
+    if (!text) continue;
+    const line = { level: head ? (n.tagName === 'H3' ? 2 : 1) : inside ? 3 : 2, text, small, node: n,
+      go: () => { if (!n.isConnected) return; if (tile) return void n.click(); if (panel && !n.open) n.open = true; if (head || panel) n.scrollIntoView({ block: 'start' }); else flash(n); } };
+    out.push(line);
+    if (n.getBoundingClientRect().top - top < 48) here = line;
+  }
+  const cur = out.find((l) => l.node.matches('.track.cur'));
+  if (cur || here) (cur || here).here = true;
+  return out;
+}
+// The moments of a sound or video file that carry a note or a mark, in order: each goes to its moment.
+function momentLines(path) {
+  return momentsOf(notes, path).map((n) => ({ level: 2, text: momentName(n) || (isStamp(n) ? 'Timestamp' : 'marked'), small: clockOf(n.media.t), go: () => seekMedia(path, n.media.t, false) }));   // the same list as the timestamps' flyout (js/stamps.js)
+}
+// What is beside a file in its folder, for a page with nothing inside it to go to (a picture, a video, a file of saved
+// links): the folder first (its page), then the files, this one marked. Around this one, when there are very many.
+function besideLines(path, pane) {
+  const folder = folderOf(path), all = docs.filter((d) => !d.gallery && !d.front && !isBookPage(d.path) && folderOf(d.path) === folder && inView(d) && !gateOf(d.path));
+  if (all.length < 2) return [];
+  const at = all.findIndex((d) => d.path === path), from = Math.max(0, Math.min(at - 80, all.length - 160));
+  const lines = [{ level: 1, text: 'In ' + (folder ? lineName(folder) : config.title), small: countOf(all.length, 'file'), go: () => { const to = folder ? (docOf(frontOf(folder)) ? frontOf(folder) : folder + '/') : config.front; if (to && docOf(to)) openDoc(to, { pane }); } }];
+  for (const d of all.slice(from, from + 160)) lines.push({ level: 2, text: d.title || givenName(d.path), here: d.path === path, go: () => { if (d.path !== path) openDoc(d.path, { pane }); } });
+  return lines;
+}
+function pageOutline(pane = state.active) {
+  const v = views[pane], path = state.panes[pane]?.active || '', of = path ? docOf(path) : null;
+  const [kind, what] = outlineKind(pane);
+  const o = { kind, sign: OUTLINE_SIGNS[kind], what, title: of ? (of.front && !folderOf(path) ? config.title : of.title) || givenName(path.replace(/\/$/, '')) : '', says: [], lines: [], none: 'No headings in this document.', top: null, end: null };
+  if (kind === 'settings') {
+    o.title = 'Settings';
+    o.says.push(net.online ? 'the hub is in reach' : 'the hub is out of reach');
+    for (const l of $('settings').querySelectorAll('.label')) if (l.getClientRects().length) o.lines.push({ level: 1, text: l.textContent.trim(), go: () => l.scrollIntoView({ block: 'start' }) });
+    return o;
+  }
+  if (!v || !path) { o.none = 'Nothing is open.'; return o; }
+  if (kind === 'lock') { o.says.push('opened with its password'); o.none = 'Locked: nothing in it is named until it is opened.'; return o; }
+  const scrolls = (s) => { o.top = () => { s.scrollTop = 0; }; o.end = () => { s.scrollTop = s.scrollHeight; }; };
+  const through = (at, room) => { if (room > 40) o.says.push(Math.round(Math.min(1, Math.max(0, at / room)) * 100) + '% through'); };
+  if (path === CONSOLE) { o.says.push('small programs, run on this device'); o.none = 'The console has no contents.'; return o; }
+  // A page the reader drew: a front page with what is under it, a folder, a collection, a tag, a sheet, the inbox.
+  if ((of?.gallery || isFront(path)) && v.scroller) {
+    const g = of?.gallery, art = v.scroller.querySelector('article');
+    o.title ||= art?.querySelector('h1')?.textContent.trim() || '';
+    o.lines = landmarks(v.scroller, v.scroller);
+    // What the page itself says of how much is here and how much of it is on this device.
+    for (const say of [art?.querySelector('.sheetCount'), art?.querySelector('.keepTop > span'), g === 'tag' ? art?.querySelector('p.sub') : null, g === 'sheet' ? art?.querySelector('.sheetKeep') : null]) {
+      const t = say?.getClientRects().length ? [...say.childNodes].filter((x) => x.nodeType === 3 || !x.matches?.('button, select, a')).map((x) => x.textContent).join('').replace(/^[○◐●\s]+/, '').trim() : '';
+      if (t) o.says.push(t.length > 90 ? t.slice(0, 88) + '…' : t);
+    }
+    if (!o.says.length) { const panels = o.lines.filter((l) => l.node.tagName === 'DETAILS').length, things = o.lines.filter((l) => l.node.matches('.thumb, .item')).length; if (panels) o.says.push(countOf(panels, g === 'inbox' ? 'folder' : 'group')); if (things) o.says.push(countOf(things, 'item')); }
+    o.none = 'Nothing here yet.';
+    scrolls(v.scroller);
+    return o;
+  }
+  // The player: the moments noted on the track it has, then its queue and every track, by folder.
+  if (isAudio(path)) {
+    const now = music.path && docOf(music.path) ? music.path : path, box = v.body.querySelector('.player');
+    o.title = docOf(now)?.title || givenName(now);
+    const time = box?.querySelector('.pl-time')?.textContent.trim();
+    if (time) o.says.push(time);
+    if (music.path) o.says.push(player.paused ? 'paused' : 'playing');
+    const moments = momentLines(now);
+    if (moments.length) o.lines.push({ level: 1, text: 'Timestamps and notes', small: String(moments.length), go: () => {} }, ...moments);
+    if (box) o.lines.push(...landmarks(box, v.body));
+    o.none = 'Nothing to go to on this track.';
+    return o;
+  }
+  if (isPdf(path)) {
+    const nav = v.pdfNav;
+    if (nav?.path !== path) { o.none = 'Its pages are being read…'; o.lines = besideLines(path, pane); return o; }
+    const now = nav.current(), starts = new Map();
+    for (const x of nav.sections) if (!starts.has(x.page)) starts.set(x.page, x.title);
+    o.says.push(`page ${now} of ${nav.pages}`);
+    if (nav.sections.length) o.says.push(countOf(nav.sections.length, 'section'));
+    for (let n = 1; n <= nav.pages; n++) o.lines.push({ level: starts.has(n) ? 1 : 2, text: 'Page ' + n + (starts.has(n) ? ' · ' + starts.get(n) : ''), here: n === now, go: () => nav.go(n) });
+    o.top = () => nav.go(1);
+    o.end = () => nav.go(nav.pages);
+    return o;
+  }
+  if (isMedia(path)) {
+    const size = v.body.querySelector('.viewbar > span')?.textContent.split('·')[1]?.trim();
+    if (size) o.says.push(size);
+    const moments = isVideo(path) ? momentLines(path) : [];
+    if (moments.length) o.lines.push({ level: 1, text: 'Timestamps and notes', small: String(moments.length), go: () => {} }, ...moments);
+    const beside = besideLines(path, pane);
+    if (beside.length) o.says.push(`${beside.findIndex((l) => l.here)} of ${beside.length - 1} in its folder`);
+    o.lines.push(...beside);
+    o.none = 'Alone in its folder.';
+    return o;
+  }
+  // A page of a book: the book's, every page by name, with this page's own headings under it (one step in; a heading
+  // that only repeats the page's name is left out).
+  if (isBookPage(path)) {
+    const book = path.slice(0, path.search(/\.epub\//i) + 5), pages = docs.filter((d) => inBook(book, d.path) && inView(d));
+    o.title = givenName(book).replace(/\.epub$/i, '');
+    const at = pages.findIndex((d) => d.path === path);
+    o.says.push(`part ${at + 1} of ${pages.length}`);
+    for (const d of pages) {
+      o.lines.push({ level: 1, text: pageTitle(d), here: d.path === path, go: () => { if (d.path !== path) openDoc(d.path, { pane }); else (v.article || v.surface)?.scrollIntoView(); } });   // the page being read: back to its top
+      if (d.path !== path) continue;
+      for (const h of v.heads) {
+        if (h.textContent.trim() === d.title.trim()) continue;
+        o.lines.push({ level: Math.min(3, Number(h.tagName[1]) + 1), text: h.textContent, here: h === v.cur, go: () => h.scrollIntoView() });
+        if (h === v.cur) o.lines.find((l) => l.here).here = false;
+      }
+    }
+    return o;
+  }
+  // A document, a web page, a source file: its headings, how long it is and how far in the reader is.
+  for (const h of v.heads) o.lines.push({ level: Number(h.tagName[1]), text: h.textContent, here: h === v.cur, go: () => h.scrollIntoView() });
+  if (v.heads.length) o.says.push(countOf(v.heads.length, 'heading'));
+  if (v.surface) {
+    const words = (v.surface.textContent.match(/\S+/g) || []).length;
+    if (words > 60) o.says.push(`about ${Math.max(1, Math.round(words / 220))} min to read`);
+  }
+  if (v.scroller) { scrolls(v.scroller); through(v.scroller.scrollTop, v.scroller.scrollHeight - v.scroller.clientHeight); }
+  else if (v.frame && v.surface) {
+    try {
+      const w = v.frame.contentWindow, root = v.surface.ownerDocument.documentElement;
+      o.top = () => w.scrollTo(0, 0);
+      o.end = () => w.scrollTo(0, root.scrollHeight);
+      through(w.scrollY, root.scrollHeight - w.innerHeight);
+    } catch { /* a page the reader cannot reach into */ }
+  }
+  // Nothing inside it to go to (no heading, or its title alone): what is beside it in its folder, after it.
+  if (o.lines.length < 2) { o.lines.push(...besideLines(path, pane).map((l) => (o.lines.length && l.here ? { ...l, here: false } : l))); o.none = 'No headings in this document, and nothing beside it in its folder.'; }
+  return o;
+}
+// At most OUTLINE_MAX lines: the cards and lines inside panels go first, then what is over; `says` tells how many.
+function fitOutline(o) {
+  if (o.lines.length <= OUTLINE_MAX) return o;
+  const all = o.lines.length;
+  let lines = o.lines.filter((l) => l.level < 3 || l.here);
+  if (lines.length > OUTLINE_MAX) { const at = Math.max(0, lines.findIndex((l) => l.here)), from = Math.max(0, Math.min(at - OUTLINE_MAX / 2, lines.length - OUTLINE_MAX)); lines = lines.slice(from, from + OUTLINE_MAX); }
+  o.says.push(`${lines.length} of ${all} places listed`);
+  o.lines = lines;
+  return o;
+}
+
 // ---- contents dial ----------------------------------------------------------------
-// Scroll the list: the heading nearest its centre is selected (and drawn big).
-// Tap the selected heading to go there; tap another to bring it to the centre.
+// The button over the page, and what it opens: what the page is and a line or two that sum it up (pageOutline), "top"
+// and "end" where it scrolls, then the list. Scroll the list: the line nearest its centre is selected (and drawn big).
+// Tap the selected line to go there; tap another to bring it to the centre.
 const dial = $('dial'), tocBtn = $('tocBtn');
-function closeDial() { dial.hidden = true; tocBtn.setAttribute('aria-expanded', 'false'); }
+const svgOf = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+function closeDial() { dial.hidden = true; tocBtn.setAttribute('aria-expanded', 'false'); document.body.classList.remove('dialOpen'); }
+// The button is drawn as the kind of page it is the contents of, and says so.
+let tocKind = '';
+function paintTocBtn() {
+  const [kind, what] = outlineKind();
+  document.body.classList.toggle('settingsUp', kind === 'settings');
+  if (kind + what === tocKind) return;
+  if (!dial.hidden) closeDial();   // it was another page's
+  tocKind = kind + what;
+  tocBtn.dataset.kind = kind;
+  tocBtn.innerHTML = kind === 'doc' ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" aria-hidden="true">' + OUTLINE_SIGNS.doc + '</svg>' : svgOf(OUTLINE_SIGNS[kind]);
+  const says = kind === 'settings' ? 'The settings, by section' : kind === 'home' ? 'Contents of the front page' : kind === 'inbox' ? 'Contents of the inbox' : kind === 'audio' && what === 'music' ? 'Contents of this folder’s music' : kind === 'links' ? 'Contents of this file of saved links' : 'Contents of this ' + what;
+  tocBtn.title = says;
+  tocBtn.setAttribute('aria-label', says);
+  $('mHead').title = says;
+}
 function markDial() {
-  const box = dial.getBoundingClientRect(), mid = box.top + box.height / 2;
+  const list = dial.querySelector('.dialList');
+  if (!list) return;
+  const box = list.getBoundingClientRect(), mid = box.top + box.height / 2;
   let best = null, gap = Infinity;
-  for (const d of dial.querySelectorAll('.d')) {
+  for (const d of list.querySelectorAll('.d')) {
     const r = d.getBoundingClientRect(), g = Math.abs(r.top + r.height / 2 - mid);
     if (g < gap) { gap = g; best = d; }
   }
-  for (const d of dial.querySelectorAll('.d')) d.classList.toggle('sel', d === best);
+  for (const d of list.querySelectorAll('.d')) d.classList.toggle('sel', d === best);
 }
 function openDial() {
-  const v = views[state.active], of = docOf(activeDoc());
+  const o = fitOutline(pageOutline());
   dial.innerHTML = '';
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // What the page is, in a line or two, over the list.
+  const head = el('div', 'dialHead'), sign = el('span', 'dialSign'), words = el('div', 'dialWords');
+  sign.innerHTML = svgOf(o.sign);
+  words.append(el('b', '', o.title || o.what), el('small', '', [o.what, ...o.says].join(' · ')));
+  head.append(sign, words);
+  if (o.top || o.end) {
+    const ends = el('div', 'dialEnds');
+    for (const [name, fn, says] of [['top', o.top, 'To the top of this ' + o.what], ['end', o.end, 'To the end of this ' + o.what]]) {
+      if (!fn) continue;
+      const b = el('button', 'quiet', name);
+      b.type = 'button';
+      b.title = says;
+      b.onclick = () => { fn(); closeDial(); };
+      ends.append(b);
+    }
+    head.append(ends);
+  }
+  const list = el('div', 'dialList');
+  list.addEventListener('scroll', markDial, { passive: true });
+  dial.append(head, list);
   // A line of the dial: pressed while it is the one selected, it goes there; otherwise it comes to the centre.
-  const line = (cls, text, go) => {
-    const d = el('div', 'd ' + cls, text);
+  let at = null;
+  for (const l of o.lines) {
+    const d = el('div', 'd l' + l.level, l.text);
+    if (l.small) d.append(el('small', '', l.small));
     d.tabIndex = 0;
     d.setAttribute('role', 'button');
-    d.onclick = () => {
-      if (d.classList.contains('sel')) { go(); closeDial(); }
+    const press = () => {
+      if (d.classList.contains('sel')) { l.go(); closeDial(); }
       else d.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
     };
-    dial.append(d);
-    return d;
-  };
-  let at = null;
-  // A page of a book: as in the outline, the dial is the book's, every page by name, with this page's own headings
-  // under it (one step in; a heading that only repeats the page's name is left out).
-  if (v && of && isBookPage(of.path)) {
-    const book = of.path.slice(0, of.path.search(/\.epub\//i) + 5);
-    for (const d of docs) {
-      if (!inBook(book, d.path) || !inView(d)) continue;
-      const page = line('l1', pageTitle(d), () => { if (d !== of) openDoc(d.path); else (v.article || v.surface)?.scrollIntoView(); });   // the page being read: back to its top
-      if (d !== of) continue;
-      at = page;
-      for (const h of v.heads) {
-        if (h.textContent.trim() === d.title.trim()) continue;
-        const mine = line('l' + Math.min(3, Number(h.tagName[1]) + 1), h.textContent, () => h.scrollIntoView());
-        if (h === v.cur) at = mine;
-      }
-    }
-  } else if (v?.pdfNav && of && v.pdfNav.path === of.path) {
-    // A PDF: every page, named by the section that starts on it, at the page being read.
-    const nav = v.pdfNav, now = nav.current(), starts = new Map();
-    for (const x of nav.sections) if (!starts.has(x.page)) starts.set(x.page, x.title);
-    for (let n = 1; n <= nav.pages; n++) {
-      const mine = line(starts.has(n) ? 'l1' : 'l2', 'Page ' + n + (starts.has(n) ? ' · ' + starts.get(n) : ''), () => nav.go(n));
-      if (n === now) at = mine;
-    }
-  } else if (v) for (const h of v.heads) { const mine = line('l' + h.tagName[1], h.textContent, () => h.scrollIntoView()); if (h === v.cur) at = mine; }
-  if (!dial.children.length) dial.append(el('div', 'none', 'No headings in this document.'));
+    d.onclick = press;
+    d.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); press(); } };
+    list.append(d);
+    if (l.here) at = d;
+  }
+  if (!o.lines.length) { list.classList.add('bare'); list.append(el('div', 'none', o.none)); }
   dial.hidden = false;
+  document.body.classList.add('dialOpen');
   tocBtn.setAttribute('aria-expanded', 'true');
-  at?.scrollIntoView({ block: 'center', behavior: 'auto' });
+  // The first and the last line can come to the middle: the list is padded by half its own height.
+  if (o.lines.length) list.style.setProperty('--dial-pad', Math.max(0, list.clientHeight / 2 - 13) + 'px');
+  (at || list.querySelector('.d'))?.scrollIntoView({ block: 'center', behavior: 'auto' });
   markDial();
 }
 tocBtn.onclick = () => (dial.hidden ? openDial() : closeDial());
-dial.addEventListener('scroll', markDial, { passive: true });
 document.addEventListener('pointerdown', (e) => { if (!dial.hidden && !e.target.closest('#dial, #tocBtn')) closeDial(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dial.hidden) { closeDial(); tocBtn.focus(); } });
+// A panel opened or shut on a page changes what there is to go to: the sidebar's outline follows.
+$('panes').addEventListener('toggle', perFrame(() => { const of = docOf(activeDoc()); if (of && (of.gallery || isFront(of.path))) renderOutline(); }), true);
 
 // Everything outside the panes that depends on which document has focus.
 let focused = null;   // the pane and document chrome() last drew for
@@ -11364,6 +12272,7 @@ function chrome({ notes: withNotes = true } = {}) {
     closeDial();
   }
   renderOutline();
+  paintTocBtn();
   renderContext();
   if (withNotes || moved) renderNotes(false);
   paintWay();   // the way back along links followed, over the page now in front
@@ -11668,6 +12577,9 @@ const REF_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const refWatch = new MutationObserver(() => paintRefs());   // lists are redrawn while the buttons are showing
 // What an item on the page is, as a label and a target to open: a file, a heading, a note or highlight.
 const encPath = (p) => p.split('/').map(encodeURIComponent).join('/').replace(/\(/g, '%28').replace(/\)/g, '%29');
+// What a note is called where it stands for itself (under a tag, in a collection): its first words; one on a moment of
+// a sound or video file by its time first, a timestamp with no name by its time alone.
+const noteLabel = (n) => (timed(n) ? '▶ ' + atLabel(n.media) + ' ' : '') + (refLabel(n.text || n.quote || '') || (timed(n) ? (isStamp(n) ? 'timestamp' : 'marked') : 'note'));
 const refLabel = (s) => { const t = s.replace(/[\[\]\s]+/g, ' ').trim(); return t.length > 60 ? t.slice(0, 60) + '…' : t; };
 function refParts(node) {
   const label = refLabel;
@@ -11842,7 +12754,7 @@ function targetLabel(target) {
   if (kind === 'tag') return target;
   if (kind === 'collection') return collById(collIdOf(target))?.name || 'a collection';
   if (kind === 'folder') return tally.has(path) ? lineName(path) : path.split('/').pop();
-  if (kind === 'note') { const n = notes.find((x) => x.id === target.slice(target.indexOf('#note:') + 6)); return n ? refLabel(n.text || n.quote) || 'note' : 'a note'; }
+  if (kind === 'note') { const n = notes.find((x) => x.id === target.slice(target.indexOf('#note:') + 6)); return n ? noteLabel(n) : 'a note'; }
   if (kind === 'heading') return `${target.slice(target.indexOf('#') + 1)} in ${docOf(path) ? titleOf(docOf(path)) : path.split('/').pop()}`;
   const d = docOf(path);
   return d ? (isBinary(path) ? showName(path) : titleOf(d)) : bookSet.has(path) ? givenName(path).replace(/\.epub$/i, '') : tally.has(path) ? lineName(path) : path.split('/').pop();
@@ -12019,42 +12931,252 @@ function collectionCards(pane, list, into = null) {   // `into`: as folderCards
   }
   return grid;
 }
-// A collection's page: the collections in it as cards, then its items: folders (and books) as cards, tags as marks,
-// its documents listed as a folder's are (the tiles, gallery or table, the sort), and what is gone from the hub named.
+// ---- a collection's page (14 November 2026, asked: "a straight up grid, folder cards, and a list view toggle; just
+// show the items in it, and some sort options, don't filter based on file type") -----------------------------------
+// One run of everything in it, each item once and as what it is: the collections inside it and those it refers to,
+// its folders, its books and files, a heading or a note put in it; then each tag in it, a panel that opens where it
+// is to the files carrying it (collectionTagPanel). Nothing is sorted into kinds, opened out or
+// left for a tile to bring up (until then: lines that opened out, then tiles by kind, then a list of one kind). Shown
+// as a grid of the cards every other page has (collectionCards, folderCards, inboxCard) or as a list with each item's
+// kind, size and date; one bar over it has that choice, the order and the cards' size. Left out are only what the
+// reader leaves out everywhere: what was put away on this device (counted, with the way to see it) and, while "only
+// what is kept" is on, what is not kept. What is gone from the hub is named under it, as before.
+// What is in it: [{ kind: 'collection' | 'folder' | 'book' | 'file' | 'ref', target (none for a collection that
+// is inside it rather than referred to), name, type (said in the list), rank (for "by kind"), path, d, coll, sub }], and its tags' targets.
+function collectionEntries(id) {
+  const c = collById(id), t = collectionTree(collections), out = [], gone = [], tags = [], seen = new Set([id]);
+  let away = 0;
+  const count = (n) => `${n} item${n === 1 ? '' : 's'}`;
+  const coll = (x, target) => {
+    if (!x || seen.has(x.id)) return;
+    seen.add(x.id);
+    out.push({ kind: 'collection', target, coll: x, name: x.name, type: 'Collection', rank: 0, sub: count(x.items.length + (t.kids.get(x.id) || []).length), changed: x.ts > 1e11 ? x.ts / 1000 : 0 });   // when it was last added to or renamed
+  };
+  for (const k of t.kids.get(id) || []) coll(k, null);
+  for (const it of c.items) {
+    const kind = targetKind(it.target), path = targetPath(it.target), target = it.target;
+    if (!targetThere(target)) { if (kind !== 'collection') gone.push(it); continue; }
+    if (kind === 'collection') { coll(collById(collIdOf(target)), target); continue; }
+    if (kind === 'tag') { tags.push(target); continue; }   // a panel of its own under the items (collectionTagPanel)
+    if (!asideShown.on && (kind === 'folder' || kind === 'file') && (putAway(path) || putAway(path + '/'))) { away++; continue; }
+    const d = docOf(path);
+    if (kind === 'folder' || (!d && !bookSet.has(path) && tally.has(path))) { out.push({ kind: 'folder', target, path, name: lineName(path), type: 'Folder', rank: 1, sub: gateOf(frontOf(path)) ? 'locked' : saysCount(path) }); continue; }
+    if (!d && bookSet.has(path)) {
+      const b = asItems(docs.filter((x) => inBook(path, x.path) && inView(x)))[0];
+      if (b) out.push({ kind: 'book', target, path, d: b, name: b.title, type: 'EPUB', rank: 3 });
+      continue;
+    }
+    if (!d || d.gallery || !inView(d)) continue;
+    if (kind === 'file') out.push({ kind, target, path, d, name: sortName(d), type: sortKind(d) || '—', rank: 3 });
+    else out.push({ kind: 'ref', target, path, d, name: targetLabel(target), type: kind === 'note' ? 'Note' : 'Heading', rank: 3 });
+  }
+  return { entries: out, gone, away, tags };
+}
+// When each was last changed (a folder: the latest of what is in it) and, where `sizes` has them (the server's, or a
+// kept copy's), how large (a folder: all in it, from the server's list of it alone; a file measured by itself, `one`,
+// is not a folder's whole and is not counted as one). One pass over the documents for all the folders.
+function collectionFacts(entries, sizes) {
+  const folders = new Map(entries.filter((e) => e.kind === 'folder').map((e) => [e.path, e]));
+  for (const e of folders.values()) { e.changed = 0; e.size = null; }
+  const up = (path, each) => { for (let f = folderOf(path); f; f = folderOf(f)) { const e = folders.get(f); if (e) each(e); } };
+  if (folders.size) {
+    for (const d of docs) if (d.changed) up(d.path, (e) => { if (d.changed > e.changed) e.changed = d.changed; });
+    for (const [p, v] of sizes) if (v?.size != null && !v.one) up(p, (e) => { e.size = (e.size || 0) + v.size; });
+  }
+  for (const e of entries) {
+    if (e.kind === 'folder' || !e.d) continue;
+    const info = sizes.get(e.path);
+    e.changed = info?.changed || sortChanged(e.d);
+    e.size = e.kind === 'ref' ? null : info?.size ?? null;
+  }
+}
+// The sizes for a collection's list: the server's for the folders at the top of what is in it (a few at most: sizesIn
+// keeps the last eight asked about), and, for a file those do not cover (one at the top of the workspace, or the hub
+// out of reach), its copy kept on this device, measured there, else the server asked about that one file. Unknown
+// otherwise (the hub out of reach and no copy here; a tag, a collection), and said so ("—").
+async function collectionSizes(entries) {
+  const all = new Map(), withPath = entries.filter((e) => e.path);
+  const tops = [...new Set(withPath.map((e) => (e.kind === 'folder' ? e.path : folderOf(e.path)).split('/')[0]).filter((f) => f && tally.has(f)))].slice(0, 8);
+  for (const m of await Promise.all(tops.map(sizesIn))) for (const [k, v] of m) all.set(k, v);
+  let asked = 0;
+  for (const e of withPath) {
+    if (e.kind !== 'file' || all.has(e.path) || isPending(e.path)) continue;
+    if (kept.has(e.path)) { const n = await idb.size('docs', keyOf(e.path)).catch(() => 0); if (n) { all.set(e.path, { size: n, one: true }); continue; } }
+    // Not in a folder asked about (a file at the top of the workspace): its first byte is asked for, and the answer
+    // says how long the whole is (Content-Range). COLL_ASKS of these at most, one at a time.
+    if (!net.online || hub.url || gateOf(e.path) || asked++ >= COLL_ASKS) continue;
+    const r = await fetch(rawUrl(e.path), { headers: { Range: 'bytes=0-0' } }).catch(() => null), n = Number(/\/(\d+)$/.exec(r?.headers.get('Content-Range') || '')?.[1]);
+    r?.body?.cancel().catch(() => {});
+    if ((r?.status === 206 || r?.status === 416) && Number.isFinite(n)) all.set(e.path, { size: n, one: true });   // 416: an empty file has no first byte, and the answer still says 0
+  }
+  return all;
+}
+const COLL_ASKS = 40;
+const collSizes = new Map();   // collection -> { at: the documents they were asked with, got: Promise<Map> }
+function sizesOfCollection(id, entries) {
+  const c = collSizes.get(id);
+  if (c && c.at === docs && c.n === entries.length) return c.got;
+  const got = collectionSizes(entries).catch(() => new Map());
+  collSizes.clear();   // the one collection looked at
+  collSizes.set(id, { at: docs, n: entries.length, got });
+  return got;
+}
+const COLL_SORTS = ['added', 'name', 'kind', 'size', 'opened', 'notes'];
+function sortCollection(entries, { by, desc }) {
+  const recent = new Map((state.recent || []).map((p, i) => [p, i]));
+  const opened = (e) => (e.kind === 'book' ? Math.min(...e.d.pages.map((p) => recent.get(p.path) ?? Infinity)) : e.d ? recent.get(e.path) ?? Infinity : Infinity);
+  const counts = new Map();   // as sortItems: a document's notes, a book's those of all its pages
+  if (by === 'notes') for (const n of notes) { counts.set(n.doc, (counts.get(n.doc) || 0) + 1); const at = n.doc?.search(/\.epub\//i); if (at >= 0) { const b = n.doc.slice(0, at + 5); counts.set(b, (counts.get(b) || 0) + 1); } }
+  const value = { name: (e) => e.name, kind: (e) => e.rank + ' ' + e.type, added: (e) => e.changed || 0, size: (e) => e.size ?? -1, opened, notes: (e) => (e.d ? counts.get(e.path) || 0 : 0) }[by] || ((e) => e.name);
+  const names = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  return [...entries].sort((a, b) => {
+    const x = value(a), y = value(b);
+    const c = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) : (x === y ? 0 : x < y ? -1 : 1);
+    return (desc ? -c : c) || names(a, b);
+  });
+}
+// What a press on an item does: its page (a sound file plays), in the other pane when asked.
+function openEntry(e, pane, ev) {
+  const side = aside(ev);
+  if (e.kind === 'collection') return openDoc(collPath(e.coll.id), { pane, side });
+  if (e.kind === 'ref') return openRef(e.target, side);
+  if (e.kind === 'folder') { const u = unitOf(e.path), to = u ? u.page : pageOf(e.path); return to ? openDoc(to, { pane, side }) : openFolder(e.path, side); }
+  const to = e.kind === 'book' ? bookTarget(e.d) : e.path;
+  return isAudio(to) && playable(to) && !side ? askPlay(to) : openDoc(to, { pane, side });
+}
+// An item as a card: the card every page has for its kind. `data-item` is what it is in the collection as (its menu's
+// "Take out of…": showItemMenu).
+function collectionCard(e, pane) {
+  let card;
+  if (e.kind === 'collection') card = collectionCards(pane, [e.coll], el('div')).firstChild;
+  else if (e.kind === 'folder') card = folderCards(pane, [{ path: e.path, unit: unitOf(e.path) }], el('div')).firstChild;
+  else {
+    card = inboxCard(e.d, pane);
+    if (e.kind === 'ref') {   // a heading or a note in a document: the document's card, named and opened as that
+      const b = card.querySelector('b');
+      if (b) b.textContent = e.name;
+      card.title = e.name;
+      card.onclick = (ev) => openEntry(e, pane, ev);
+      card.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === card) openEntry(e, pane, ev); };
+    }
+  }
+  if (e.target) card.dataset.item = e.target;
+  return card;
+}
+// A tag in a collection (14 November 2026, asked: "a file display of files in a tag on the collection page, in a
+// dropdown similar to other groupings"): a panel under the items, as the front page's folders are (foldPanel): closed,
+// one line with how much carries the tag; opened, those files as small cards (innerGrid), by name, INBOX_MAX at most,
+// the rest said to be on the tag's page. "open" goes to that page. Nothing of a locked folder is shown.
+const HASH_SIGN = '<path d="M9 3L7 21M17 3l-2 18M4 9h17M3 15h17"/>';
+const collOpen = new Set();   // the tags opened on a collection's page, while the reader is open
+function collectionTagPanel(pane, id, target) {
+  const tag = target.slice(1);
+  const files = () => sortItems(asItems([...new Set(expandTarget(target))].map(docOf).filter((d) => d && !d.gallery && !d.front && !gateOf(d.path) && inView(d))), { by: 'name', desc: false });
+  const n = files().length;
+  const det = foldPanel({
+    key: id + ':' + target, opened: collOpen, sign: HASH_SIGN, data: { chip: tag, item: target },
+    name: target, sub: n ? `${n} file${n === 1 ? '' : 's'} carry it` : 'nothing carries it yet',
+    go: (e) => openDoc(tagPath(tag), { pane, side: aside(e) }),
+    goTitle: 'Open the tag’s own page',
+    fill: (d) => {
+      const list = files(), grid = innerGrid();
+      for (const x of list.slice(0, INBOX_MAX)) grid.append(inboxCard(x, pane));
+      panelRest(d, grid, list.length);
+    },
+  });
+  det.classList.add('tagPanel');
+  return det;
+}
+const dayOf = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+// The same as a list: a line for each, with its picture small (targetThumb), its name, its kind, its size and when it
+// last changed, and at its end what keeps a file on this device. The headings set the order, as the bar's chooser
+// does. On a phone the three are one line under the name, so they are still said where there is no room for columns.
+function collectionTable(entries, pane, key, redraw) {
+  const rule = sortFor(key), table = el('table', 'files collList'), head = el('thead'), body = el('tbody'), hr = el('tr');
+  for (const [by, label, cls] of [['', 'Picture', 'pic'], ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['added', 'Changed', 'when'], ['', 'Keep on this device', 'dl']]) {
+    const th = el('th');
+    th.className = cls;
+    if (by) {
+      const b = el('button', '', label);
+      b.type = 'button';
+      if (rule.by === by) { th.setAttribute('aria-sort', rule.desc ? 'descending' : 'ascending'); b.append(rule.desc ? ' ▾' : ' ▴'); }
+      b.onclick = () => { setSort(key, by, rule.by === by ? !rule.desc : by === 'size' || by === 'added'); redraw(); };
+      th.append(b);
+    } else th.append(el('span', 'vh', label));
+    hr.append(th);
+  }
+  head.append(hr);
+  for (const e of entries) {
+    const tr = el('tr'), pic = el('td', 'pic'), name = el('td', 'name'), dl = el('td', 'dl');
+    if (e.kind === 'collection') tr.dataset.path = collPath(e.coll.id);
+    else if (e.kind === 'folder') tr.dataset.folder = e.path;
+    else tr.dataset.path = e.kind === 'book' ? bookTarget(e.d) : e.path;
+    if (e.target) tr.dataset.item = e.target;
+    tr.tabIndex = 0;
+    pic.append(targetThumb(e.target || 'collection:' + e.coll.id));
+    const size = e.size != null ? fileSize(e.size) : '', when = e.changed ? dayOf(e.changed) : '';
+    name.append(el('span', '', e.name));
+    if (e.sub) name.append(el('small', 'sub', e.sub));
+    name.append(el('small', 'meta', [e.type, size, when].filter(Boolean).join(' · ')));
+    if (e.path) name.title = e.path;
+    const whenCell = el('td', 'when', when || '—');
+    if (e.changed) whenCell.title = new Date(e.changed * 1000).toLocaleString();
+    if (e.kind === 'book' && e.d.pages.length) dl.append(bookKeep(e.d));
+    else if (e.kind === 'file' && isPending(e.path)) dl.append(el('small', '', 'not sent yet'));
+    else if (e.kind === 'file' && canKeep(e.path) && !gateOf(e.path)) dl.append(keepBtn(e.path));
+    else if (e.kind === 'folder' && !gateOf(frontOf(e.path)) && keepableIn(e.path).length) dl.append(cardKeep(e.path));
+    tr.append(pic, name, el('td', 'kind', e.type), el('td', 'size', size || '—'), whenCell, dl);
+    tr.onclick = (ev) => openEntry(e, pane, ev);
+    tr.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === tr) openEntry(e, pane, ev); };
+    body.append(tr);
+  }
+  table.append(head, body);
+  return table;
+}
 function collectionBody(article, pane, id) {
   const c = collById(id);
   if (!c) { article.append(el('p', 'say', 'This collection is gone.')); return; }
-  const kids = collectionTree(collections).kids.get(id) || [];
-  const folders = [], tags = [], gone = [], refs = [];
-  let away = 0;   // items put away on this device: left out, and counted (asideNote)
-  for (const it of c.items) {
-    const kind = targetKind(it.target), path = targetPath(it.target);
-    if (!targetThere(it.target)) { if (kind !== 'collection') gone.push(it); continue; }
-    if (!asideShown.on && (kind === 'folder' || kind === 'file') && (putAway(path) || putAway(path + '/'))) { away++; continue; }
-    if (kind === 'folder' || (kind === 'file' && !docOf(path) && bookSet.has(path))) folders.push(path);
-    else if (kind === 'tag') tags.push(it.target);
-    else if (kind === 'collection') refs.push(collById(collIdOf(it.target)));
-  }
-  // "+ Add…" first, where it is seen at once, on a phone too (askAdd); then the collections inside it, those it refers
-  // to, and its folders and books, as lines that open out where they are (collInside).
-  const addB = el('button', 'collAddB', '+ Add\u2026');
+  const key = 'browse:' + collPath(id), { entries, gone, away, tags } = collectionEntries(id);
+  article.dataset.inColl = id;
+  // "+ Add…" first, where it is seen at once, on a phone too (askAdd).
+  const addB = el('button', 'collAddB', '+ Add…');
   addB.type = 'button';
   addB.title = 'Add a file, a folder, a tag or another collection: type its name';
   addB.onclick = () => (tagAsk.hidden ? askAdd(id, addB.getBoundingClientRect()) : closeTagAsk());
   article.append(addB);
-  if (kids.length || refs.length || folders.length) {
-    const acc = el('div', 'accList');
-    collInside(pane, acc, id, new Set([id]), true);
-    article.append(acc);
-  }
-  if (tags.length) { const row = el('div', 'tags'); for (const tag of tags) { const b = el('button', 'tag', tag); b.dataset.chip = tag.slice(1); b.title = `Everything carrying ${tag}`; b.onclick = () => findTagged(tag.slice(1)); row.append(b); } article.append(row); }
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
-  // Its own documents (and those carrying a tag that is in it) are listed as a folder's are: the gallery or the table,
-  // the sort. What is in its folders and collections is seen by opening them out above.
-  const own = new Set(c.items.flatMap((it) => { const k = targetKind(it.target); return k === 'file' || k === 'heading' || k === 'note' ? [targetPath(it.target)] : k === 'tag' ? expandTarget(it.target) : []; }));
-  const ownBooks = [...own].filter((p) => !docOf(p) && bookSet.has(p));
-  if (own.size) appendBrowse(article, pane, '', 'all', 'browse:' + collPath(id), (d) => own.has(d.path) || ownBooks.some((b) => inBook(b, d.path)));
-  else if (!kids.length && !folders.length && !tags.length && !refs.length) article.append(el('p', 'sub', 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
+  const listing = el('div', 'listing collItems');
+  let sizes = new Map(), asked = false;
+  const draw = () => {
+    const rule = sortFor(key), listed = !!state.tables?.[key];
+    // The sizes are asked for when they are shown (the list) or sorted by, once, and the page drawn again with them.
+    if ((listed || rule.by === 'size') && !asked) { asked = true; sizesOfCollection(id, entries).then((m) => { sizes = m; if (listing.isConnected && m.size) draw(); }); }
+    collectionFacts(entries, sizes);
+    const shown = sortCollection(entries, rule);
+    const bar = el('div', 'listBar'), viewAs = el('div', 'viewAs');
+    viewAs.setAttribute('role', 'group');
+    viewAs.setAttribute('aria-label', 'Show as');
+    for (const [on, label] of [[false, 'grid'], [true, 'list']]) {
+      const b = el('button', '', label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(listed === on));
+      b.onclick = () => { const t = { ...(state.tables || {}) }; if (on) t[key] = true; else delete t[key]; state.tables = t; save(); draw(); };
+      viewAs.append(b);
+    }
+    bar.append(viewAs);
+    if (!listed) bar.append(sizeSlider());
+    if (entries.length > 1) bar.append(sortSelect(key, draw, COLL_SORTS));
+    bar.append(el('small', 'count', `${entries.length} item${entries.length === 1 ? '' : 's'}`));
+    new ResizeObserver(() => listing.style.setProperty('--barH', bar.offsetHeight + 'px')).observe(bar);
+    if (listed) { listing.replaceChildren(bar, collectionTable(shown, pane, key, draw)); return; }
+    const grid = el('div', 'thumbs');
+    grid.style.setProperty('--card', cardSize() + 'px');
+    for (const e of shown) grid.append(collectionCard(e, pane));
+    listing.replaceChildren(bar, grid);
+  };
+  if (entries.length) { draw(); article.append(listing); }
+  if (tags.length) { const run = el('div', 'panels collTags'); run.append(...tags.map((t) => collectionTagPanel(pane, id, t))); article.append(run); }
+  if (!entries.length && !tags.length) article.append(el('p', 'sub', 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
   if (gone.length) {
     const box = el('div', 'listing');
     box.append(el('h5', '', 'Not on the hub now'));
@@ -12067,15 +13189,24 @@ function collectionBody(article, pane, id) {
     article.append(box);
   }
 }
-// Over a collection's title: the front page, then the collections it is in, each one press away.
+// Over a collection's title: the way to it, each step one press away, itself last and said to be a collection
+// ("Learner-servr › Music (collection)"; 14 November 2026, asked). From the front page, through the collections it is
+// in. A tag's and a sheet's page (no `id`) have the front page alone, as before.
 function addCollectionCrumbs(article, pane, id) {
   const nav = el('nav', 'crumbs');
   nav.setAttribute('aria-label', 'Where this is');
-  const steps = [];
+  const steps = [], way = id ? collectionChain(collections, id) : [];
   if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
-  for (const c of collectionChain(collections, id).slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name });
-  if (!steps.length) return;
-  for (const step of steps) { const b = el('button', '', step.name); b.onclick = (e) => { e.stopPropagation(); openDoc(step.page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }); }; nav.append(b, el('span', 'sep', '›')); }
+  for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
+  if (!steps.length && !way.length) return;
+  for (const step of steps) {
+    const b = el('button', '', step.name);
+    b.type = 'button';
+    if (step.coll) b.title = 'A collection';
+    b.onclick = (e) => { e.stopPropagation(); openDoc(step.page, { pane, side: aside(e) }); };
+    nav.append(b, el('span', 'sep', '›'));
+  }
+  if (way.length) { const here = el('span', 'here', way[way.length - 1].name); here.setAttribute('aria-current', 'page'); here.append(el('small', '', ' (collection)')); nav.append(here); }
   const h1 = article.querySelector('h1');
   if (h1) h1.before(nav); else article.prepend(nav);
 }
@@ -12839,6 +13970,7 @@ function togglePick(item) {
 // begins one from its own page, with the list put away, or the search closed).
 // `here`: begun from a line (a long press): nothing is opened or moved, the bar comes up where the user is.
 function startPick(items = [], into = null, tag = null, here = false) {
+  closePlaySheet();   // the list is where things are picked
   pick.on = true;
   pick.sel = phone.matches || touch.matches;
   document.body.classList.toggle('selecting', pick.sel);
@@ -12915,6 +14047,7 @@ linkBtn.innerHTML = REF_ICON;
 linkBtn.title = 'Link to another highlight or note, a document or a web page (or type //)';
 linkBtn.setAttribute('aria-label', linkBtn.title);
 tagBtn.after(linkBtn);
+linkBtn.after(musicBtn);   // the player's sheet, on a phone (openPlaySheet): last before "Save note"
 linkBtn.onclick = () => { if (picker.shown) return picker.close(); askLink({ at: input.selectionStart ?? input.value.length, len: 0 }); };
 // What "#fav" is pressed for: the highlight or note being worked on, or else the document that is open.
 function favItem() {
@@ -15622,6 +16755,7 @@ $('moved').onclick = () => { location.href = '/'; };
   if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
   if (net.online && [...kept, ...pendingFiles.map((f) => f.path)].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
+  setTimeout(() => catchUpArt().catch(() => {}), 6000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
   try { notes = outbox.some((op) => op.kind !== 'file') ? store.get('notes:' + config.root) || [] : (await early.notes) || await api('/api/notes'); seeStamps(notes); saveLocal(); }
   catch { notes = store.get('notes:' + config.root) || []; }
@@ -15653,5 +16787,6 @@ $('moved').onclick = () => { location.href = '/'; };
   focusTree();   // the list starts short, at where you are
   renderNet();
   flush(); // anything left waiting from last time
+  resumeHeard().catch(() => {});   // what was playing when the reader was last closed, ready again, paused
   if (awayFor > AWAY) setTimeout(() => showWhereWas(wasAt), 1200);
 })().catch(showProblem);

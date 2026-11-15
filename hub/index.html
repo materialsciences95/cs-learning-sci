@@ -694,9 +694,22 @@
   body.lightbox #coverBtn { display: none !important; }
   #tocBtn[aria-expanded="true"] { color: var(--accent); }
   body.side-closed #tocBtn { display: block; }
-  #dial { position: absolute; z-index: 4; top: 82px; right: 10px; width: min(72%, 300px); height: 46vh; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; padding: calc(23vh - 13px) 0; background: color-mix(in srgb, var(--paper) 93%, transparent); border: 1px solid var(--rule); font-family: var(--head); }
+  #dial { position: absolute; z-index: 4; top: 82px; right: 10px; width: min(78%, 320px); height: 52vh; display: flex; flex-direction: column; background: color-mix(in srgb, var(--paper) 93%, transparent); border: 1px solid var(--rule); font-family: var(--head); }
   #dial[hidden] { display: none; }
+  /* what the page is, over the list: the sign of its kind, its name, a line that sums it up, "top" and "end" */
+  .dialHead { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--rule); background: var(--paper); }
+  .dialSign { flex: none; width: 20px; height: 20px; color: var(--muted); }
+  .dialSign svg { display: block; width: 100%; height: 100%; }
+  .dialWords { flex: 1; min-width: 0; }
+  .dialWords b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dialWords small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 1.35; color: var(--muted); }
+  .dialEnds { flex: none; display: flex; gap: 4px; }
+  .dialList { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; padding: var(--dial-pad, 0) 0; }
+  .dialList.bare { padding: 10px 0; }
   #dial .d { height: 26px; line-height: 26px; padding: 0 10px; font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; scroll-snap-align: center; cursor: pointer; }
+  #dial .d small { margin-left: 6px; font-size: 12px; font-weight: 400; opacity: .75; }
+  /* the settings' sections: on a phone their drawer is over the page, and the button and its list are over the drawer */
+  body.settingsUp #tocBtn, body.settingsUp #dial { z-index: 9; }
   #dial .d.l2 { padding-left: 20px; }
   #dial .d.l3 { padding-left: 32px; }
   #dial .d.sel { font-size: 16px; font-weight: 700; color: var(--accent); padding-left: 10px; border-left: 3px solid var(--accent); }
@@ -752,6 +765,12 @@
   .track span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .track small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
   .track small + small { flex: none; }
+  .track small { color: var(--muted); font-size: 12px; font-weight: 400; }   /* the folder beside a name: small and quiet, so the name has the line */
+  .track .qart { flex: none; align-self: center; width: 28px; height: 28px; border-radius: var(--r-xs); background: var(--shade); overflow: hidden; }
+  .track .qart img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .track.cur .qart { background: var(--rule); }
+  #mini .track .qart { width: 20px; height: 20px; }
+  .track > .q { margin-left: auto; }   /* at the line's end when no folder is beside the name */
   .track .st { border: 0; padding: 0 4px; font-size: 12px; color: var(--muted); }
   .track .st.kept { color: var(--ok); }
   /* the queue: its button on a row, and the list under the controls */
@@ -1179,6 +1198,13 @@
   table.files .dlB:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
   table.files .dlB svg { width: 20px; height: 20px; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* A collection's page as a list (collectionTable): every item's picture, name, kind, size and date. On a phone the
+     three are one line under the name (.meta), where there is no room for their columns. */
+  table.collList .pic .tthumb { display: flex; width: 40px; height: 40px; }
+  table.collList td.name small.meta { display: none; }
+  @media (max-width: 560px) { table.collList .size { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }
+  .listBar small.count { color: var(--muted); font: 12px var(--head); }
+  .md .panels.collTags { margin: 14px 0 0; }   /* a collection's tags, each a panel under its items */
   @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB, table.files .dl .keepB { width: 36px; height: 36px; padding: 8px; } }
   .library .cardSize { margin: 0 0 6px; }
   .thumb img, .thumb video, .thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
@@ -1198,6 +1224,8 @@
   .md .crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin: 0 0 -1.2em; font: 12px var(--head); color: var(--muted); }
   .md .crumbs button { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
   .md .crumbs button:hover { text-decoration: underline; }
+  .md .crumbs .here { color: var(--ink); font-weight: 600; }   /* where one is, last on the way (a collection's page) */
+  .md .crumbs .here small { color: var(--muted); font-weight: 400; }
   .md .crumbs.quiet button::before { content: attr(data-name); }   /* a document's: no words in its text (see addCrumbs) */
   .md .crumbs.quiet span::before { content: '›'; }
   /* "lock now" under the title of an open locked folder's page */
@@ -1710,25 +1738,87 @@
   #fadeFly[hidden] { display: none; }
   /* Shuffle and the queue: the shuffle button shows whether it is on; its flyout has the switch, "shuffle again", "clear" */
   .pl-shuf[aria-pressed="true"] { color: var(--accent2); }
-  #queueFly { position: fixed; z-index: 40; display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 200px; padding: 8px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 13px var(--head); }
-  #queueFly[hidden] { display: none; }
+  :is(#queueFly, #trackFly) { position: fixed; z-index: 40; display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 200px; padding: 8px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 13px var(--head); }
+  :is(#queueFly, #trackFly)[hidden] { display: none; }
+  /* The player as a sheet from the foot of a phone's screen (openPlaySheet in app.js), and the note box's button for it.
+     Over the drawers (8) and under a question, a dialog and the flyouts (30 and up), which open from inside it. */
+  #playSheet, #musicBtn { display: none; }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    #playSheet { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; background: rgba(0, 0, 0, .4); }
+    #playSheet[hidden] { display: none; }
+    #playSheet .card { position: relative; display: flex; flex-direction: column; width: 100%; height: 88vh; height: 88dvh; padding: 24px 0 0; border-top: 1px solid var(--rule); border-radius: var(--r-panel) var(--r-panel) 0 0; background: var(--paper); box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); }
+    #playSheet .card::before { content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 4px; translate: -50% 0; border-radius: var(--r-xs); background: var(--rule); }
+    #playSheet button.x { position: absolute; top: 12px; right: 12px; z-index: 1; min-height: 36px; padding: 4px 10px; border: 0; background: none; color: var(--muted); font: 14px var(--head); }
+    #playSheet .player { padding: 12px 16px calc(24px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+    #playSheet .player .now { padding-right: 64px; }
+    /* only on the one line the note box is while reading: with a note being written its row is full on a narrow phone */
+    #composer.idle #musicBtn { display: block; order: 4; flex: none; width: 36px; height: 36px; padding: 6px; border: 0; background: none; color: var(--muted); }
+    #composer.idle #musicBtn[hidden] { display: none; }
+    #musicBtn svg { display: block; width: 100%; height: 100%; }
+    #composer.idle #musicBtn.on { color: var(--accent2); }   /* while sound plays. With the rule above's two ids, or it loses to its grey (it did until 14 November 2026: never seen in the accent) */
+  }
   #queueFly .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 4px 4px; }
   #queueFly .what { font-weight: 600; }
   #queueFly .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
   #queueFly .seg button { min-width: 44px; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; }
   #queueFly .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
-  #queueFly .item { min-height: 34px; padding: 4px 8px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--ink); font: inherit; text-align: left; }
-  #queueFly .item:hover:not(:disabled), #queueFly .item:focus-visible { background: var(--shade); }
-  #queueFly .item.danger:not(:disabled) { color: var(--bad); }
-  #queueFly .item:disabled { color: var(--muted); cursor: default; }
+  :is(#queueFly, #trackFly) .item { min-height: 34px; padding: 4px 8px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--ink); font: inherit; text-align: left; }
+  :is(#queueFly, #trackFly) .item:hover:not(:disabled), :is(#queueFly, #trackFly) .item:focus-visible { background: var(--shade); }
+  :is(#queueFly, #trackFly) .item.danger:not(:disabled) { color: var(--bad); }
+  :is(#queueFly, #trackFly) .item:disabled { color: var(--muted); cursor: default; }
   .qhead { display: flex; align-items: baseline; gap: 10px; }
   .qclear { margin-left: auto; padding: 2px 8px; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: none; color: var(--accent); font: 12px var(--head); text-transform: none; letter-spacing: 0; }
   .qnone .qclear { margin-left: 0; }
   .mini-qh { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--muted); font: 12px var(--head); }
-  @media (pointer: coarse) { .qclear { min-height: 32px; padding: 4px 12px; } #queueFly .seg button { min-height: 38px; } #queueFly .item { min-height: 42px; } }
+  /* Timestamps (js/stamps.js; app.js, "timestamps"): the two buttons under the player's timeline, and the list they
+     open: beside its button on a computer, a sheet at the foot on a phone. A line is a time and a name; the one being
+     played is marked as the track in the queue is. */
+  .stampRow { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .stampRow button { padding: 6px 12px; font: 13px var(--head); }
+  .stampRow .stampsB[aria-expanded="true"] { background: var(--shade); }
+  #stampFly { position: fixed; z-index: 39; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 520px); padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 14px var(--head); }
+  #stampFly[hidden] { display: none; }
+  #stampFly .sHead { display: flex; align-items: flex-start; gap: 8px; }
+  #stampFly .sWords { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #stampFly .sWords small { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stampFly .x { flex: none; min-width: 32px; min-height: 32px; padding: 0 8px; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; }
+  #stampFly .seg { display: flex; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
+  #stampFly .seg button { flex: 1; min-height: 30px; padding: 2px 8px; border: 0; border-radius: 0; background: none; color: var(--ink); font: 13px var(--head); }
+  #stampFly .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  #stampFly .sAdd { padding: 8px 12px; font: 600 14px var(--head); font-variant-numeric: tabular-nums; }
+  #stampFly .sList { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 1px; }
+  #stampFly .sList .sub { margin: 4px 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  #stampFly .sline { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border-radius: var(--r-ctl); cursor: pointer; }
+  #stampFly .sline:hover, #stampFly .sline:focus-visible { background: var(--shade); }
+  #stampFly .sline.cur { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #stampFly .sline .t { flex: none; min-width: 5ch; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  #stampFly .sline.cur .t { color: var(--accent); }
+  #stampFly .sline .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stampFly .sline.stamp .nm { font-weight: 600; }
+  #stampFly .sline .nm.none { color: var(--muted); font-weight: 400; font-style: italic; }
+  #stampFly .sline .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--rule); }
+  #stampFly .sName { flex: 1; min-width: 0; padding: 6px 8px; font: 16px var(--head); }   /* 16px: an iPhone does not zoom the page in on a box of text this size */
+  #stampFly .sFoot { display: flex; align-items: center; gap: 10px; }
+  #stampFly .sFoot small { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-xs); }
+  @media (pointer: coarse) { .stampRow button { min-height: 40px; padding: 8px 14px; font-size: 14px; } #stampFly .sline { min-height: 46px; } #stampFly .seg button { min-height: 38px; } #stampFly .sAdd { min-height: 44px; } #stampFly .sFoot button { min-height: 40px; } }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    #stampFly { left: 0 !important; right: 0; top: auto !important; bottom: var(--kb, 0px); width: 100%; max-height: calc(62dvh - var(--kb, 0px)); padding: 24px 16px calc(14px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: var(--r-panel) var(--r-panel) 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); }
+    #stampFly::before { content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 4px; translate: -50% 0; border-radius: var(--r-xs); background: var(--rule); }
+  }
+  @media (pointer: coarse) { .qclear { min-height: 32px; padding: 4px 12px; } :is(#queueFly, #trackFly) .seg button { min-height: 38px; } :is(#queueFly, #trackFly) .item { min-height: 42px; } }
   #fadeFly input { width: 120px; accent-color: var(--accent); }
   #fadeFly .what { font-weight: 600; }
   #fadeFly .said { min-width: 3ch; color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* The speed of the music: its button in the large player's row says what it is; its flyout is the crossfade's, with "as recorded". */
+  #speedFly { position: fixed; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 12px var(--head); }
+  #speedFly[hidden] { display: none; }
+  #speedFly input { width: 140px; accent-color: var(--accent); }
+  #speedFly .what { font-weight: 600; }
+  #speedFly .said { min-width: 5ch; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #speedFly button { padding: 4px 8px; font: inherit; }
+  .pl-row .pl-speed { min-width: 48px; height: 34px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+  .pl-row .pl-speed.on { color: var(--accent2); }
+  @media (pointer: coarse) { #speedFly { flex-wrap: wrap; max-width: calc(100vw - 16px); } #speedFly input { width: 180px; min-height: 32px; } #speedFly button { min-height: 38px; } }
   #tagBtn { flex: none; padding: 4px 8px; color: var(--muted); font: 600 12px var(--head); }
   #tagBtn:disabled { opacity: .45; }
   #tagBtn[hidden] { display: none; }
@@ -2182,7 +2272,7 @@
   /* ---- 14 November 2026: what was added to the reader after 9 October and had kept its square or shadowed look.
      Things that float (a line's menu, the connection, the box that adds by name, the player's two flyouts, the
      chooser, the search over the page): the burnished edge of the highlight menu, and no shadow. ---- */
-  :root[data-edges="soft"] :is(#itemMenu, #statusFly, #tagAsk, #fadeFly, #queueFly, .otherChooser, #seek:not(.full)) {
+  :root[data-edges="soft"] :is(#itemMenu, #statusFly, #tagAsk, #fadeFly, #speedFly, #queueFly, #trackFly, #stampFly, .otherChooser, #seek:not(.full)) {
     border: 1.5px solid transparent; border-radius: var(--r-card); box-shadow: none;
     background: linear-gradient(var(--paper), var(--paper)) padding-box, var(--burnish);
   }
@@ -2211,7 +2301,7 @@
     :root[data-edges="soft"] .md table.wide tr { border-color: var(--faint); border-radius: var(--r-box); overflow: hidden; }
     /* Sheets that rise from the foot of the screen (dialogs, the box that adds by name, the bar of what is selected):
        round at the top only, the seam along the top as the note box has it. No stitches: the grip is there. */
-    :root[data-edges="soft"] :is(#gate .card, #tagAsk, body.selecting #pickBar) {
+    :root[data-edges="soft"] :is(#gate .card, #tagAsk, #stampFly, body.selecting #pickBar) {
       border: 0; border-radius: var(--r-panel) var(--r-panel) 0 0; outline: 0; box-shadow: none;
       background: var(--paper) linear-gradient(to bottom, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px) no-repeat;
     }

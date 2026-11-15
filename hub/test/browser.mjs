@@ -2449,7 +2449,8 @@ const checks = [
     await open(p, a);
     await until(p, () => document.querySelector('.player .pl-shuf'));
     const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes('queue:'))) || 'null'));
-    const queueIt = (path) => p.evaluate((x) => document.querySelector(`[data-q="${x}"]`)?.click(), path);
+    // The queue button is one button with a menu (14 November 2026): "Play next" or "Add last".
+    const queueIt = async (path) => { await p.evaluate((x) => document.querySelector(`[data-q="${x}"]`)?.click(), path); await until(p, () => !document.getElementById('trackFly').hidden); await p.locator('#trackFly .item', { hasText: 'Add last' }).click(); };
     if (!(await p.evaluate(() => document.querySelector('[data-q="media/quiet2.wav"]')))) await p.getByText('show as a flat list').click();
     await queueIt(b); await queueIt(a);
     let q = await saved();
@@ -2715,18 +2716,45 @@ const checks = [
     check(t, true, 'a change to the collections on the hub shows in the list without a reload');
     await open(p, 'collection:c1/');
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
-    await until(p, () => document.querySelector('.pane.active .item[data-path="linked-list.md"]'));
-    check(t, await p.evaluate(() => !!document.querySelector('.pane.active .accList summary[data-coll="c2"]') && !!document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]') && [...document.querySelectorAll('.pane.active .item')].some((r) => r.dataset.path === 'linked-list.md') && !!document.querySelector('.pane.active .tag')), "its page: the collection inside it and the folder as lines that open out, the file in the listing, the tag as a mark");
-    check(t, await p.evaluate(() => ![...document.querySelectorAll('.pane.active .item')].some((r) => r.dataset.path === 'discrete-math/lessons/4-relations.md')), 'the folder’s documents are not in the listing: they are in the folder’s line');
-    // The folder opened out in place, a level at a time, down to a file; the page stays the collection's.
-    await p.click('.pane.active .accList summary[data-folder="discrete-math"]');
-    await until(p, () => document.querySelector('.pane.active .accList summary[data-folder="discrete-math/lessons"]'));
-    await p.click('.pane.active .accList summary[data-folder="discrete-math/lessons"]');
-    await until(p, () => document.querySelector('.pane.active .accList .accFile[data-path="discrete-math/lessons/4-relations.md"]'));
-    check(t, await p.evaluate(() => document.querySelector('.pane.active article h1')?.textContent === 'Maths'), 'a folder in it opens out where it is, its folders and files inside, without leaving the collection’s page');
-    await p.evaluate(() => document.querySelector('.pane.active .accList summary[data-folder="discrete-math"] .accGo').click());
+    await until(p, () => document.querySelector('.pane.active .thumb[data-item="linked-list.md"]'));
+    // One grid of everything in it (14 November 2026): the collection inside it, the folder and the file, a card each;
+    // no tiles by kind, nothing left out for its kind; its tag a panel under them, closed.
+    const made = await p.evaluate(() => { const a = document.querySelector('.pane.active article'), g = a.querySelectorAll('.collItems > .thumbs'); return { grids: g.length, cards: [...g[0].children].map((c) => c.dataset.item || c.dataset.path).sort().join(' '), coll: !!g[0].querySelector('.thumb.coll[data-path="collection:c2/"]'), tag: !!a.querySelector('.collTags details.tagPanel:not([open]) > summary[data-chip="review"]'), old: !!a.querySelector('.accList, .tiles, .browse') }; });
+    check(t, made.grids === 1 && made.cards === 'collection:c2/ discrete-math/ linked-list.md' && made.coll && made.tag && !made.old, `its page: one grid, a card for the collection inside it, the folder and the file, its tag a closed panel under them; no lines that open out, no tiles by kind (${JSON.stringify(made)})`);
+    check(t, await p.evaluate(() => !document.querySelector('.pane.active .thumb[data-path="discrete-math/lessons/4-relations.md"]')), 'the folder’s documents are not cards of their own: the folder is the item');
+    // The way to it over its title, itself last: the front page one press away.
+    const trail = await p.evaluate(() => { const n = document.querySelector('.pane.active nav.crumbs'); return { steps: [...n.querySelectorAll('button')].length, here: n.querySelector('.here[aria-current="page"]')?.textContent }; });
+    check(t, trail.steps === 1 && trail.here === 'Maths (collection)', `the trail over the title: the front page, then “Maths (collection)” (${JSON.stringify(trail)})`);
+    await p.click('.pane.active .thumb.coll[data-path="collection:c2/"]');
+    await until(p, () => document.querySelector('.pane.active nav.crumbs .here')?.textContent === 'Inside (collection)');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].map((b) => b.textContent).pop()) === 'Maths', 'a collection inside it has the one it is in on its trail');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].pop().click());
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths' && document.querySelector('.pane.active .thumb[data-item="linked-list.md"]'));
+    check(t, true, '  and a press on that step goes back up to it');
+    // As a list: every item a line, with its kind, its size and its date.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'list').click());
+    await until(p, () => { const r = document.querySelector('.pane.active table.collList tr[data-item="linked-list.md"]'); return r && /\d/.test(r.querySelector('td.size').textContent); });
+    const lines = await p.evaluate(() => [...document.querySelectorAll('.pane.active table.collList tbody tr')].map((r) => [r.querySelector('td.kind').textContent, r.querySelector('td.size').textContent, r.querySelector('td.when').textContent, r.querySelector('small.meta').textContent]));
+    const fileLine = lines.find((l) => l[0] === 'MD'), folderLine = lines.find((l) => l[0] === 'Folder');
+    check(t, lines.length === 3 && lines.map((l) => l[0]).sort().join() === 'Collection,Folder,MD' && /\d (B|KB)$/.test(fileLine[1]) && /\d{4}/.test(fileLine[2]) && /\d/.test(folderLine[1]) && /\d{4}/.test(folderLine[2]) && fileLine[3].startsWith('MD · '), `as a list: three lines, each with its kind, the file and the folder with a size and a date (${JSON.stringify(lines)})`);
+    await p.evaluate(() => document.querySelector('.pane.active table.collList th.name button').click());
+    await until(p, () => document.querySelector('.pane.active table.collList th.name')?.getAttribute('aria-sort') === 'ascending');
+    check(t, await p.evaluate(() => { const n = [...document.querySelectorAll('.pane.active table.collList td.name > span')].map((e) => e.textContent); return n.join() === [...n].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })).join(); }), '  its Name heading puts them A to Z, folders, files and all together');
+    await open(p, 'collection:c1/');
+    await until(p, () => document.querySelector('.pane.active table.collList'));
+    check(t, true, '  and the list is kept for this collection on this device');
+    // Taken out from its menu, asked twice; the file stays on the hub.
+    await p.click('.pane.active table.collList tr[data-item="linked-list.md"]', { button: 'right' });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Take out of “Maths”'));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Take out of “Maths”').click());
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /Take out|really|sure|\?/.test(b.textContent))?.click());
+    await until(p, () => !document.querySelector('.pane.active tr[data-item="linked-list.md"]'));
+    check(t, (await api('/api/docs')).some((d) => d.path === 'linked-list.md') && !(await api('/api/config')).collections.find((c) => c.id === 'c1').items.some((it) => it.target === 'linked-list.md'), 'an item’s menu takes it out of the collection (asked twice); it is still on the hub');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'grid').click());
+    await until(p, () => document.querySelector('.pane.active .thumb[data-item="discrete-math/"]'));
+    await p.click('.pane.active .thumb[data-item="discrete-math/"]');
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent !== 'Maths');
-    check(t, true, '  and its › opens the folder’s own page');
+    check(t, true, 'a folder’s card opens the folder’s own page');
     // "+ Add…": the name typed, what has it in its name offered as it is typed; Enter puts it in.
     await open(p, 'collection:c1/');
     await until(p, () => document.querySelector('.pane.active .collAddB'));
@@ -2738,7 +2766,7 @@ const checks = [
     await p.keyboard.press('Enter');
     for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections?.find((c) => c.id === 'c1')?.items.some((it) => it.target === 'trips/'); i++) await p.waitForTimeout(100);
     check(t, cfg.collections.find((c) => c.id === 'c1').items.some((it) => it.target === 'trips/'), `“+ Add…” offers what has the name typed, the folder first, and Enter puts it in (${offered})`);
-    await until(p, () => document.querySelector('.pane.active .accList summary[data-folder="trips"]'));
+    await until(p, () => document.querySelector('.pane.active .thumb[data-item="trips/"]'));
     check(t, /Added/.test(await p.textContent('#tagAsk .tagSaid')), '  the box says so, and stays for one more');
     await p.keyboard.press('Escape');
     await p.evaluate(async () => { const c = (await (await fetch('/api/config')).json()).collections; c.find((x) => x.id === 'c1').items = c.find((x) => x.id === 'c1').items.filter((it) => it.target !== 'trips/'); await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ collections: c }) }); });
@@ -2753,7 +2781,7 @@ const checks = [
     for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections?.find((c) => c.id === 'c2')?.items.some((it) => it.target === 'trips/'); i++) await p.waitForTimeout(100);
     check(t, cfg.collections.find((c) => c.id === 'c2').items.some((it) => it.target === 'trips/'), 'the folder is in the collection on the hub');
     check(t, (await api('/api/docs')).length === before, 'as a reference: the hub has no more files than before');
-    await until(p, () => document.querySelector('.pane.active .accList summary[data-folder="trips"]'));
+    await until(p, () => document.querySelector('.pane.active .thumb[data-item="trips/"]'));
     check(t, true, 'and on its page as a line that opens out');
     // A new collection inside, from the page.
     await p.evaluate(() => [...document.querySelectorAll('.pane.active button')].find((b) => b.textContent === 'new collection inside…').click());
@@ -2774,7 +2802,7 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .item.gone'));
     check(t, await p.evaluate(() => document.querySelector('.pane.active .item.gone span').textContent === 'collfolder'), 'an upload removed on the hub is still in the collection, named as gone');
     await api('/api/folder/restore', 'POST', { undo: gone.undo });
-    await until(p, () => !document.querySelector('.pane.active .item.gone') && document.querySelector('.pane.active .accList summary[data-folder="collfolder"]'));
+    await until(p, () => !document.querySelector('.pane.active .item.gone') && document.querySelector('.pane.active .thumb[data-item="collfolder/"]'));
     check(t, true, 'put back, it is in the collection as before');
     await api('/api/config', 'PUT', { collections: [] });
   }],
@@ -2824,35 +2852,34 @@ const checks = [
   ['sort', async (t) => {
     // One rule over a list, kept for the place on this device; the table's headings set the same rule.
     const p = await page(t);
-    // Its own documents (those in a folder in it are in the folder's line, not in this list).
+    // The order: the files and the folder together, by one rule.
     await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'discrete-math/' }, { target: 'linked-list.md' }, { target: 'discrete-math/lessons/4-relations.md' }, { target: 'discrete-math/lessons/5-induction.md' }, { target: 'discrete-math/lessons/6-counting.md' }] }] });
     await open(p, 'collection:c1/');
-    await until(p, () => document.querySelectorAll('.pane.active .item[data-path]').length >= 4);
+    await until(p, () => document.querySelectorAll('.pane.active .collItems .thumb[data-item]').length >= 5);
     const docs = await api('/api/docs'), changed = new Map(docs.map((d) => [d.path, d.changed]));
-    const order = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .item[data-path]')].map((r) => r.dataset.path));
+    const order = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .collItems .thumb[data-item]')].map((r) => r.dataset.item).filter((x) => !x.endsWith('/')));
     let rows = await order();
-    check(t, rows.every((x, i) => !i || changed.get(rows[i - 1]) >= changed.get(x)), 'a collection lists newest first by default');
+    check(t, rows.length === 4 && rows.every((x, i) => !i || changed.get(rows[i - 1]) >= changed.get(x)), 'a collection lists newest first by default');
     await p.selectOption('.pane.active .listBar select.sortSel', 'name:desc');
     await until(p, () => document.querySelector('.pane.active .listBar select.sortSel').value === 'name:desc');
-    rows = await order();
-    const names = await p.evaluate(() => [...document.querySelectorAll('.pane.active .item[data-path] > span:first-child')].map((e) => e.textContent));
-    check(t, names.length > 2 && names.every((x, i) => !i || names[i - 1].localeCompare(x, undefined, { numeric: true, sensitivity: 'base' }) >= 0), 'Name, Z to A: ' + names.slice(0, 3).join(' · '));
+    const names = await p.evaluate(() => [...document.querySelectorAll('.pane.active .collItems .thumb[data-item] > b')].map((e) => (e.querySelector('.nm') || e).textContent));
+    check(t, names.length === 5 && names.every((x, i) => !i || names[i - 1].localeCompare(x, undefined, { numeric: true, sensitivity: 'base' }) >= 0), 'Name, Z to A, the folder among the files: ' + names.slice(0, 3).join(' · '));
     await open(p, 'collection:c1/');
     await until(p, () => document.querySelector('.pane.active .listBar select.sortSel'));
     check(t, await p.evaluate(() => document.querySelector('.pane.active .listBar select.sortSel').value) === 'name:desc', 'kept for the place');
-    // The table shows the same rule, and its heading changes it for the list too.
-    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'table')?.click());
+    // The list shows the same rule, and its heading changes it for the grid too.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'list')?.click());
     await until(p, () => document.querySelector('.pane.active table.files th[aria-sort]'));
-    check(t, await p.evaluate(() => document.querySelector('.pane.active table.files th.name')?.getAttribute('aria-sort')) === 'descending', 'the table’s Name heading shows Z to A');
+    check(t, await p.evaluate(() => document.querySelector('.pane.active table.files th.name')?.getAttribute('aria-sort')) === 'descending', 'the list’s Name heading shows Z to A');
     await p.evaluate(() => document.querySelector('.pane.active table.files th.when button').click());
     await until(p, () => document.querySelector('.pane.active table.files th.when')?.getAttribute('aria-sort') === 'descending');
-    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent !== 'table')?.click());
-    await until(p, () => document.querySelector('.pane.active .listBar select.sortSel'));
-    check(t, await p.evaluate(() => document.querySelector('.pane.active .listBar select.sortSel').value) === 'added:desc', 'pressing Changed in the table makes the list newest first');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'grid')?.click());
+    await until(p, () => document.querySelector('.pane.active .collItems > .thumbs'));
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .listBar select.sortSel').value) === 'added:desc', 'pressing Changed in the list makes the grid newest first');
     // Most notes first: a note on one of them puts it first.
     await api('/api/notes', 'POST', { doc: 'discrete-math/lessons/6-counting.md', text: 'a note for the sort' });
     await p.selectOption('.pane.active .listBar select.sortSel', 'notes:desc');
-    await until(p, () => document.querySelector('.pane.active .item[data-path]')?.dataset.path === 'discrete-math/lessons/6-counting.md');
+    await until(p, () => document.querySelector('.pane.active .collItems .thumb[data-item]')?.dataset.item === 'discrete-math/lessons/6-counting.md');
     check(t, true, 'most notes first');
     await api('/api/config', 'PUT', { collections: [] });
   }],
@@ -2982,12 +3009,12 @@ const checks = [
     await until(p, () => document.getElementById('itemMenu').hidden);
     // A folder's card on a collection's page: put in a collection, from the menu.
     await open(p, 'collection:c1/');
-    await until(p, () => document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'));
-    await p.click('.pane.active .accList summary[data-folder="discrete-math"]', { button: 'right' });
+    await until(p, () => document.querySelector('.pane.active .thumb[data-item="discrete-math/"]'));
+    await p.click('.pane.active .thumb[data-item="discrete-math/"]', { button: 'right' });
     await until(p, () => !document.getElementById('itemMenu').hidden);
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Add to a collection…').click());
     await until(p, () => !document.getElementById('gate').hidden && document.querySelector('#gate .chooseColl'));
-    check(t, true, 'a folder’s line on a collection’s page: add to a collection… opens the chooser');
+    check(t, true, 'a folder’s card on a collection’s page: add to a collection… opens the chooser');
     await p.evaluate(() => document.querySelector('#gate .x')?.click());
     // The tab: the open document's menu.
     await p.click('.pane.active .tab.active', { button: 'right' });
@@ -3020,12 +3047,12 @@ const checks = [
     // are its one line "Tags, Collections…".
     const m = await page(t, PHONE);
     await open(m, 'collection:c1/');
-    await until(m, () => document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'));
-    await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 20 })); });
+    await until(m, () => document.querySelector('.pane.active .thumb[data-item="discrete-math/"]'));
+    await m.evaluate(() => { const e = document.querySelector('.pane.active .thumb[data-item="discrete-math/"]'), r = e.getBoundingClientRect(); e.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: r.left + 20, clientY: r.top + 20 })); });
     await until(m, () => !document.getElementById('itemMenu').hidden);
     const held = await m.evaluate(() => ({ lines: [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent), tall: document.querySelector('#itemMenu button').getBoundingClientRect().height, sel: document.body.classList.contains('selecting') }));
     check(t, held.tall >= 40 && !held.sel && held.lines[0] === 'Open' && held.lines.includes('Tags, Collections…') && !held.lines.includes('Tag…') && !held.lines.includes('Add to a collection…'), `a long press on a phone opens the line's menu, nothing selected: “Open” first, “Tags, Collections…” for tags and collections, its lines 40 px or taller (${held.lines.join(' · ')})`);
-    check(t, await m.evaluate(() => { const e = document.querySelector('.pane.active .accList summary[data-folder="discrete-math"]'); return getComputedStyle(e).userSelect === 'none' && getComputedStyle(e.querySelector('*') || e).userSelect === 'none'; }), '  and the press selects none of its text (no iOS selection or callout over it)');
+    check(t, await m.evaluate(() => { const e = document.querySelector('.pane.active .thumb[data-item="discrete-math/"]'); return getComputedStyle(e).userSelect === 'none' && getComputedStyle(e.querySelector('*') || e).userSelect === 'none'; }), '  and the press selects none of its text (no iOS selection or callout over it)');
     const mWas = (await tabsOf(m))[0];
     await m.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open in a new tab').click());
     await until(m, (n) => document.querySelectorAll('.pane .tab[title]').length > n, mWas.length);
@@ -3401,18 +3428,18 @@ const checks = [
     const p = await page(t);
     await api('/api/config', 'PUT', { collections: [{ id: 'c1', name: 'Maths', ts: 2, items: [{ target: 'trips/' }, { target: 'styled.html' }] }] });
     await open(p, 'collection:c1/');
-    await until(p, () => document.querySelector('.pane.active .item[data-path="styled.html"]') && document.querySelector('.pane.active .accList summary[data-folder="trips"]'));
-    await p.click('.pane.active .item[data-path="styled.html"]', { button: 'right' });
+    await until(p, () => document.querySelector('.pane.active .thumb[data-item="styled.html"]') && document.querySelector('.pane.active .thumb[data-item="trips/"]'));
+    await p.click('.pane.active .thumb[data-item="styled.html"]', { button: 'right' });
     await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Put away on this device'));
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Put away on this device').click());
-    await until(p, () => !document.querySelector('.pane.active .item[data-path="styled.html"]') && !document.querySelector('#tree .file[data-path="styled.html"]'));
+    await until(p, () => !document.querySelector('.pane.active .thumb[data-item="styled.html"]') && !document.querySelector('#tree .file[data-path="styled.html"]'));
     check(t, true, 'a file put away leaves the collection’s page and the file list');
     check(t, (await api('/api/docs')).some((d) => d.path === 'styled.html') && (await api('/api/config')).collections[0].items.some((it) => it.target === 'styled.html'), 'on the hub and in the collection as before');
-    await p.click('.pane.active .accList summary[data-folder="trips"]', { button: 'right' });
+    await p.click('.pane.active .thumb[data-item="trips/"]', { button: 'right' });
     await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Put away on this device'));
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Put away on this device').click());
-    await until(p, () => !document.querySelector('.pane.active .accList summary[data-folder="trips"]'));
-    check(t, true, 'a folder put away leaves its line');
+    await until(p, () => !document.querySelector('.pane.active .thumb[data-item="trips/"]'));
+    check(t, true, 'a folder put away leaves the page too');
     // The search says what it left out, and shows it this once.
     await p.fill('#find', 'styled');
     await until(p, () => /put away/.test(document.getElementById('found').textContent));
@@ -3428,7 +3455,7 @@ const checks = [
     // Another device (another page with its own storage) sees everything.
     const q = await page(t);
     await open(q, 'collection:c1/');
-    await until(q, () => document.querySelector('.pane.active .item[data-path="styled.html"]') && document.querySelector('.pane.active .accList summary[data-folder="trips"]'));
+    await until(q, () => document.querySelector('.pane.active .thumb[data-item="styled.html"]') && document.querySelector('.pane.active .thumb[data-item="trips/"]'));
     check(t, true, 'another device sees them as before: it is this device’s alone');
     // The panel: bring back.
     await p.click('#settingsBtn');
@@ -3513,10 +3540,12 @@ const checks = [
     check(t, true, 'the collection in the tag’s list opens its page');
     // The tag as a collection's item: the collection "Tagged" holds #maths, so its members are the documents under the tag, through the collection.
     await open(p, 'collection:c2/');
-    await until(p, () => document.querySelector('.pane.active .tag'));
-    await until(p, () => document.querySelector('.pane.active .item[data-path="discrete-math/lessons/4-relations.md"]'));
-    check(t, true, 'a tag in a collection: what carries the tag, through the other collection, is listed, and no loop');
-    await api('/api/config', 'PUT', { collections: [], tags: [] });
+    // Its tag is a panel under its items, closed; opened where it is, the files carrying the tag (through the other collection, and no loop) as cards.
+    await until(p, () => document.querySelector('.pane.active .collTags details.tagPanel > summary[data-chip]'));
+    check(t, await p.evaluate(() => !document.querySelector('.pane.active [data-path="discrete-math/lessons/4-relations.md"]') && /^[1-9]\d* files? carry it$/.test(document.querySelector('.pane.active .tagPanel .fwords small').textContent)), 'a tag in a collection is a closed panel saying how many files carry it, none of them drawn yet');
+    await p.click('.pane.active .collTags details.tagPanel > summary .fwords');
+    await until(p, () => document.querySelector('.pane.active .tagPanel[open] .thumbs.inner .thumb[data-path="discrete-math/lessons/4-relations.md"]'));
+    check(t, await p.evaluate(() => document.querySelector('.pane.active article h1').textContent !== 'Maths' && !!document.querySelector('.pane.active .tagPanel .fopen')), '  opened where it is: the files carrying the tag as small cards, and “open” for the tag’s own page');
   }],
   ['add under a tag', async (t) => {
     // 12 November 2026: a tag has "+ Add…" as a collection has (a name typed, put under it at once), picking into it
