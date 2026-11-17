@@ -1,5 +1,16 @@
 # Hub — to do
 
+## "Capture a page…" in the "+" menu: page capture, beside the hub (17 November 2026)
+
+Asked (in another repository's thread, `klyle-11/ig-rb-ext`): a phone app that takes a web address and saves the page as SingleFile does, with that extension's media extraction, then "could this be passed to-combined with cs-learning hub? its already a pwa - would be good if it could pull, and keep all of its output sort of contained, not too much amongst other hub files by default unless organized that way afterwards". Chosen with the user: a line in the "+" menu that opens it, rather than the capture screen drawn inside the reader (which would need the page's `connect-src` to name another server).
+
+- [x] Page capture is its own app, in `klyle-11/ig-rb-ext` (`mobile/`: `server.py` and a one-file page; its `mobile/README.md`). It serves at this computer's suite name on port 8765 with the hub's certificate (`SUITE.html`, section 3 and its new row), so a phone that trusts the hub trusts it, and keeps everything it captures in one folder of its own, `~/Captures/<site>/`, never in the workspace.
+- [x] The hub shows that folder as one more at its top, once served where it is (`npm run add-folder -- ~/Captures`): read, highlighted and kept on the device as any document, organised afterwards with tags and collections. Nothing is written into it from here (`server-cpp/API.md`, "Folders served where they are"), so a capture is deleted on the computer, not in the hub.
+- [x] The "+" menu's sixth line, "Capture a page…" (`captureAddress`, `CAPTURE_PORT` beside `newBtn` in `app.js`): opens `https://<this hub's suite name, else learner-servr.local>:8765/` in a new tab with no opener and no referrer. Nothing of the hub's is sent to it; the page's policy is unchanged. `test/browser.mjs`, the "+" menu's check: the six lines, and the address, tab and no opener or referrer.
+- [x] A capture is a page with no scripts and its own policy (no request when opened); the hub's `/raw/` policy runs none either. A linked (not embedded) video in one does not play here, which reaches no other site: page capture can keep the video in Captures instead.
+- [ ] **Not checked here**: `test/browser.mjs` was not run (this session could not read the engine's private repository, so `npm ci` failed): CI on the pull request runs it. Not seen on the iPhone. On the hub's own computer, opened at `localhost`, the line opens the suite's name, whose certificate that computer's browser may not trust (`CERTIFICATES.md`: the hub's computer never needed it).
+- [ ] Page capture's server meets `SUITE.html` section 7 in part: pairing by a short code, few tries, soon expired, but the code is traded for a token over TLS, not used in a key exchange bound to the code (ig-rb-ext `review.md`).
+
 ## AIFF and FLAC play; AIFF rewrapped as WAV where the browser cannot decode it (15 November 2026; `REVIEW.md` 143)
 
 Asked: "does aiff play in this app, and is the general audio player the best it could be, quality wise- representing the file as it is?" It did not (nor FLAC): the hub listed five kinds of sound and no others. The player itself was found to do nothing to the sound (`REVIEW.md` 143 has what was looked at). Then asked to fix.

@@ -14102,17 +14102,24 @@ groupBtn.setAttribute('aria-label', groupBtn.title);
 $('addBtn').before(groupBtn);
 // One "+" where there were four buttons (a tag, files, a scan, a folder; 12 November 2026): it opens a short menu of
 // them. The four stay in the page, out of sight, for what presses them from elsewhere. A voice memo (openMemo, the
-// microphone button, built the same day on another branch) is the menu's fifth way in.
+// microphone button, built the same day on another branch) is the menu's fifth way in. The sixth, "Capture a page…"
+// (17 November 2026, asked), opens another app of the suite: page capture (klyle-11/ig-rb-ext, mobile/), which saves
+// a web page as one file and keeps it in ~/Captures on its computer, a folder this hub shows once served where it is
+// (npm run add-folder -- ~/Captures). It is only a link: nothing of the hub's is sent to it.
+const CAPTURE_PORT = 8765;   // page capture's port in SUITE.html's register
+// Page capture serves at this computer's suite name (the hub's, when the hub was opened at it; else the home name).
+const captureAddress = () => `https://${/(^|\.)learner-servr\.local$/.test(location.hostname) ? location.hostname : 'learner-servr.local'}:${CAPTURE_PORT}/`;
 const newBtn = el('button', 'ic');
 newBtn.id = 'newBtn';
 newBtn.type = 'button';
 newBtn.innerHTML = $('addBtn').innerHTML;
-newBtn.title = 'Add: files, a scan, a voice memo, a folder, or a tag';
+newBtn.title = 'Add: files, a scan, a voice memo, a folder, a tag, or a captured web page';
 newBtn.setAttribute('aria-label', newBtn.title);
 newBtn.setAttribute('aria-haspopup', 'menu');
 newBtn.onclick = () => {
   const r = newBtn.getBoundingClientRect();
-  showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()]], r.left, r.bottom > innerHeight - 240 ? r.top - 210 : r.bottom + 4);
+  showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()],
+    ['Capture a page…', () => window.open(captureAddress(), '_blank', 'noopener,noreferrer')]], r.left, r.bottom > innerHeight - 280 ? r.top - 250 : r.bottom + 4);
 };
 groupBtn.before(newBtn);
 // What is in the collection, or under the tag, that is being added to (pick.into, pick.tag) already.
