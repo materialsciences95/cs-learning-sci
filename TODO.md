@@ -1,5 +1,14 @@
 # Hub — to do
 
+## Page capture started with the hub on the network (18 November 2026)
+
+Asked (in `klyle-11/ig-rb-ext`'s thread): "do I need to keep running the python3 mobile/server.py to get it on theh server? If so then either make it an auto part of the npm run start:network in cs-learning hub, OR make it a npm command in ig-rb-ext, both, but lmk which makes the most sense", and "ig-rb-ext is generally going to be ../../ig-rb-ext from the hub". Both: `npm run capture` is page capture's own command (ig-rb-ext 4.77.0, `scripts/capture.mjs`: finds Python, runs `mobile/server.py`, stops it with itself), and the hub runs that.
+
+- [x] `npm run start:network` (and `start:network:win`, `start:network:insecure`) starts page capture two seconds after the server (it reads the certificate the hub makes or renews on starting), from `../ig-rb-ext` beside cs-learning, or the folder `HUB_CAPTURE` names, in that folder, its output in the same terminal (`startCapture` in `hub/start.mjs`). Ctrl+C, a signal or the server ending stops it (on Windows its process tree is ended, `taskkill /t`); its ending is said and the hub goes on. Not with plain `npm start` (the hub is on this computer only, so a phone could not reach either), `--scratch`, `--no-capture` or `HUB_CAPTURE=0`. Missing, or a checkout from before `npm run capture`, is said in one line and the hub starts as before.
+- [x] `npm run test:capture` (`hub/test/capture.mjs`, in CI): start.mjs in a copy of the layout, with a shell script as the server and a stand-in `capture.mjs`: each case above. Fails on the start.mjs before this (page capture never starts). Also run by hand with the real ig-rb-ext beside a stand-in server: page capture on 8765 and its replay on 8766, its pairing code printed, all gone after Ctrl+C.
+- [x] `SUITE.html`'s register: page capture's row names 8766, its replay of kept archives (`SUITE.pdf` printed again, two pages).
+- [ ] Not checked on Windows (`taskkill`, `py -3`) or on the Mac; the stand-in test is POSIX only.
+
 ## "Capture a page…" in the "+" menu: page capture, beside the hub (17 November 2026)
 
 Asked (in another repository's thread, `klyle-11/ig-rb-ext`): a phone app that takes a web address and saves the page as SingleFile does, with that extension's media extraction, then "could this be passed to-combined with cs-learning hub? its already a pwa - would be good if it could pull, and keep all of its output sort of contained, not too much amongst other hub files by default unless organized that way afterwards". Chosen with the user: a line in the "+" menu that opens it, rather than the capture screen drawn inside the reader (which would need the page's `connect-src` to name another server).

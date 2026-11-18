@@ -1,7 +1,7 @@
 // Starts the hub: the server (../server-cpp/hubd) on the live workspace, ../data.
 // Written in Node so the same commands work on macOS, Linux and Windows.
 //
-//   node start.mjs [folder] [--network] [--insecure] [--https-local] [--pair-local] [--scratch] [hubd options]
+//   node start.mjs [folder] [--network] [--insecure] [--https-local] [--pair-local] [--scratch] [--no-capture] [hubd options]
 //   node start.mjs cert | new-authority | build | test | test-own
 //   node start.mjs add-folder <path> [--name <name>] | remove-folder <name> | folders
 //     a folder of this computer shown in the workspace where it is, not copied in (read-only; see server-cpp/API.md)
@@ -11,6 +11,7 @@
 //   HOST=0.0.0.0     listen on the network (what --network sets)      PORT=4400
 //   HUB_STATE=<dir>  certificates and paired devices                  HUB_QUOTA_MB=<n>
 //   HUB_HOSTS=a,b    further names the server may be reached by       HUB_PAIR_LOCAL=1  HUB_TLS=1  HUB_INSECURE_HTTP=1
+//   HUB_CAPTURE=<dir>  where page capture (klyle-11/ig-rb-ext) is, if not beside cs-learning; 0: never start it
 import { spawnSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -80,7 +81,7 @@ if (what === 'cert' || what === 'new-authority') { build(); process.exit(run(exe
 
 // Options of this script; anything else is handed to the server as it is.
 const flags = new Set(), rest = [];
-for (const a of args) (['--network', '--insecure', '--https-local', '--pair-local', '--scratch'].includes(a) ? flags.add(a) : rest.push(a));
+for (const a of args) (['--network', '--insecure', '--https-local', '--pair-local', '--scratch', '--no-capture'].includes(a) ? flags.add(a) : rest.push(a));
 let folder = env.HUB_ROOT || join(top, 'data');
 if (!serve && rest.length && !rest[0].startsWith('-')) folder = resolve(rest.shift());
 if (flags.has('--scratch')) {
@@ -120,5 +121,36 @@ if (flags.has('--insecure') || env.HUB_INSECURE_HTTP === '1') argv.push('--insec
 for (const name of (env.HUB_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean)) argv.push('--allow-host', name);
 
 const child = spawn(exe, argv, { stdio: 'inherit' });
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => child.kill(sig));
-child.on('exit', (code) => process.exit(code ?? 0));
+const capture = startCapture();
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { child.kill(sig); capture?.kill(sig); });
+child.on('exit', (code) => { capture?.kill('SIGTERM'); process.exit(code ?? 0); });
+
+// Page capture (klyle-11/ig-rb-ext, `npm run capture` there; SUITE.html's port 8765), started with the hub on the network
+// so a phone has both, and stopped with it. Looked for beside cs-learning (../ig-rb-ext), or where HUB_CAPTURE says;
+// not with --scratch or --no-capture, or HUB_CAPTURE=0. It reads the hub's certificate when it starts, so it starts a
+// moment after the hub, which makes or renews that certificate first. Its exit does not stop the hub.
+function startCapture() {
+  if (!flags.has('--network') || flags.has('--scratch') || flags.has('--no-capture') || env.HUB_CAPTURE === '0') return null;
+  const repo = env.HUB_CAPTURE ? resolve(env.HUB_CAPTURE) : resolve(top, '..', 'ig-rb-ext');
+  const script = join(repo, 'scripts', 'capture.mjs');
+  if (!existsSync(script)) {
+    console.log(existsSync(join(repo, 'mobile', 'server.py'))
+      ? `Page capture: ${repo} has no npm run capture yet (git pull there); not started.`
+      : `Page capture: not found at ${repo} (HUB_CAPTURE=<folder> names it elsewhere); not started.`);
+    return null;
+  }
+  let started = null, stopped = false;
+  const timer = setTimeout(() => {
+    started = spawn(process.execPath, [script], { stdio: 'inherit', cwd: repo });
+    started.on('exit', (code) => { if (!stopped) console.log(`Page capture stopped (${code ?? 'signal'}); the hub goes on.`); });
+  }, 2000);
+  return {
+    kill(sig) {
+      stopped = true; clearTimeout(timer);
+      if (!started || started.exitCode !== null || started.signalCode !== null) return;
+      // Windows has no signals to pass on: its Python under it is ended with it.
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(started.pid), '/t', '/f'], { stdio: 'ignore' });
+      else started.kill(sig);
+    },
+  };
+}

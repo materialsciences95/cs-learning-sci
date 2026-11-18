@@ -84,6 +84,8 @@ jobs:
       # hub/suite.mjs signs with openssl from the issuer in the hub's folder; here that folder is one this server made.
       - name: A certificate for another computer of the suite, from a folder the server made
         run: node hub/test/suite.mjs
+      - name: start:network starts page capture beside the hub, and stops it with the hub (stand-ins)
+        run: node hub/test/capture.mjs
       - name: The small profile (only the device's own answers, the quota among them, may differ)
         run: |
           cd server-cpp
