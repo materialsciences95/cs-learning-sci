@@ -6,7 +6,7 @@ Reads any folder of `.md` files, however deeply nested. `.html` files are render
 cd hub && npm start                       # http://localhost:4321, reads ../data   (the same as ../start.sh)
 ../start.sh path/to/other/folder          # or point it somewhere else
 PORT=4400 npm start                       # run two environments at once
-npm run start:network                     # reachable from a phone: HTTPS and pairing, see below (HOST=0.0.0.0)
+npm run start:network                     # reachable from a phone: HTTPS and pairing, see below (HOST=0.0.0.0); starts page capture too, from ../../ig-rb-ext (--no-capture: not)
 npm run start:network:insecure            # the network WITHOUT encryption: only on a network you fully control
 npm run start:https-local                 # HTTPS even on this computer
 npm run start:pair-local                  # this computer's own browser must pair too
@@ -23,6 +23,7 @@ npm run evaluate                          # the evaluation's measurements (EVALU
 npm run test:collections                  # the collections' helpers (hub/js/collections.js) on their own, in Node
 npm run suite:check                       # is what is in this computer's hub folder right? Reads only: the authority, its limits, the issuer, the certificate's names and days left, the keys (matched, private; never printed), the chain, and on a Mac Apple's trust evaluation. `-- <folder>` for another folder. Exit 1 if something needs putting right
 npm run test:suite                        # what suite:check says of right and wrong folders, and what suite:computer makes and refuses, on disposable folders: the four files, accepted at the computer's name only (OpenSSL, and a TLS handshake), a second computer, labels, nothing written over or left behind; the authority of 3 October too; Apple's evaluation, for real on a Mac and played by stand-ins elsewhere; against a folder the hub made when one is built (CI)
+npm run test:capture                      # start:network starts page capture (klyle-11/ig-rb-ext's npm run capture) from ../ig-rb-ext beside cs-learning, or HUB_CAPTURE=<folder>; Ctrl+C and the hub ending stop it; its ending leaves the hub; not with plain start, --no-capture, --scratch or HUB_CAPTURE=0; missing or too old, said. On stand-ins (POSIX)
 npm run test:scan                         # photos into a PDF with its words (hub/js/scan.js), read back by PDF.js: pages, sizes, the words as text and where they are; a scan read back for editing (readScan: its recipe and photos as taken), an edit that moves pages, the clean-up modes
 npm run test:links                        # links between annotations (hub/js/links.js), with the engine's grammar and backlinks as installed, in Node
 npm run test:thumbs                       # thumbnails (hub/js/thumbs.js): artwork read out of MP3, M4A, Ogg, WAV, AIFF and FLAC files made in the test, by the pieces it needs; markdown and source as a small page's blocks; hidden thumbnails and folders' chosen pictures merged across devices, a picture at random, a collection's documents in random order, in Node
