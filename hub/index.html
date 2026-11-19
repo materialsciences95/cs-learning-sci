@@ -862,6 +862,7 @@
   #gate .fly .nameRow { margin: 2px 0; }
   #gate button.link { display: block; border: 0; padding: 4px 0; color: var(--accent); text-decoration: underline; text-align: left; }
   #gate button.x { position: absolute; top: 14px; right: 14px; border: 0; color: var(--muted); }
+  #gate .card:has(> button.x) > h2 { padding-right: 56px; }   /* a long title wraps before the close button, not under it (19 November 2026) */
   #gate .code { font: 700 28px Menlo, Consolas, monospace; letter-spacing: .08em; margin: 8px 0 4px; }
   #gate .code:empty { display: none; }
   #gate .sub { color: var(--muted); font-size: 13px; }
