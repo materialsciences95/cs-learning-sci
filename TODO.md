@@ -1,5 +1,16 @@
 # Hub — to do
 
+## The search to get around: three panels, not a heap of lines (19 November 2026; `REVIEW.md` 149)
+
+Asked: "On search to get around mode, I want to clean up the search panel … collapsed sections into buttons in the apps style, Where you were/lately, Tags, Collections, and each expands to show more - again the tags and collections shown in order of which was added to lately".
+
+- [x] Opened empty, the search is three panels that open where they are (`foldPanel`; `drawNow`, `seekPanel` in `app.js`; `details.seekSect`): "Where you were · Lately", "Tags", "Collections", closed until pressed, each with a line that sums it up. Open ones stay open while the reader is (`seekOpen`), not across launches, so it opens tidy each time the app is started.
+- [x] Tags inside run from the one last added to (`byLatestAdded`); the clips' tags are their own fold inside (`tagSplit`, `drawTagFold`). Collections (the top ones, as before) run by `collLatest`: the newest item `ts` in it or in a collection under it, else its own `ts`.
+- [x] Typing finds as before; "expand" still shows twelve lately rather than five.
+- [x] Checked: `test/browser.mjs` "search to get around" and "collections"; `npm run test:offline` part `seek` with the hub's process stopped, as Chromium and as an iPhone, at a phone's size.
+- [ ] Not seen on the iPhone itself.
+- [ ] The file list (without search to get around) still lists its collections and tags in their own order when closed; only the search's panels sort them. Say if the list should follow.
+
 ## Auto-download for a tag or a collection, on every device (19 November 2026; `REVIEW.md` 146)
 
 Asked: "allow setting a tag or collection to auto-download - anything new that gets tagged with those tags or collections with it toggled on, any device the user accesses the hub on will download it automatically without having to do it manually - untoggling it will prompt to dump the items, but user doesnt have to - it can just mean untoggling the auto download going forward".

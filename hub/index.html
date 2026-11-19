@@ -1566,6 +1566,10 @@
   #seekNow .tag small { color: var(--muted); }
   #seekNow .sect.group .kids { padding: 2px 0 0; }   /* what is in the group pressed, under the marks */
   #seekNow .group-foot { padding: 0 4px; }
+  /* What the search shows before anything is typed: three panels that open where they are (drawNow; details.inboxFolder) */
+  #seekNow details.seekSect > .seekIn { margin: 0 8px 8px; }
+  #seekNow details.seekSect > .seekIn > .sub:first-child { margin-top: 4px; }
+  #seekNow details.seekSect > .seekIn.tags { padding: 0; }
   #seek.settingsOn .seekBody > :not(#settings) { display: none; }   /* the gear switches the search to its settings */
   #seek #settings { max-height: none; margin: 4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }   /* first under the search's box: its gear opens them */
   #seek #mini { margin: 10px 0 0; padding: 6px 8px; border: 1px solid var(--rule); }

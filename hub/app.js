@@ -5795,37 +5795,74 @@ function closeSeek() {
   if (seekEl.contains(document.activeElement)) document.activeElement.blur();
   if (seekOn() && !$('pickBar').hidden && !pick.sel) seekNotices.append($('pickBar'));   // see openSeek
 }
-// What the search shows before anything is typed.
+// What the search shows before anything is typed (19 November 2026, asked: "it immediately hits you with a bunch of
+// listings … not that differentiable"): three panels that open where they are (foldPanel), closed until pressed, each
+// one line with its sign, its name and a line that sums it up: where you were and what was opened lately; the tags;
+// the collections. The tags and the collections run from the one last added to (tagLatest, collLatest). Which are open
+// is kept while the reader is (seekOpen), so pressing a tag inside, which draws the search again, leaves it open.
+const seekOpen = new Set();
+const CLOCK_SIGN = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
+// When a collection was last added to: the latest `ts` of an item in it or in the collections under it (items carry
+// one since putInCollection began writing it), else its own `ts`, which adding to it has always moved.
+function collLatest(c) {
+  let at = 0;
+  for (const x of [c, ...collectionsBelow(collections, c.id).map(collById)]) for (const it of x?.items || []) if (typeof it.ts === 'number' && it.ts > at) at = it.ts;
+  return at || c.ts || 0;
+}
+const collsByLatest = (list) => list.map((c, i) => [c, collLatest(c), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([c]) => c);
+function seekPanel(key, sign, name, sub, fill) {
+  const det = foldPanel({ key, opened: seekOpen, sign, name, sub, fill });
+  det.classList.add('seekSect');
+  det.dataset.sect = key;
+  seekNow.append(det);
+  return det;
+}
 function drawNow() {
   seekNow.hidden = !!finding;
   seekNow.replaceChildren();
   if (finding || !seekOn()) return;
   const full = seekEl.classList.contains('full'), front = (p) => docOf(p)?.front;
   const where = whereParts(), at = store.get('where:' + config.root)?.path;
-  if (where.length) seekNow.append(el('div', 'sub', 'Where you were'), ...where.map((p) => whereRow(p, closeSeek)));
-  const lately = (state.recent || []).filter((p) => docOf(p) && !gateOf(p) && !front(p) && p !== at && p !== activeDoc());
-  if (lately.length) {
-    seekNow.append(el('div', 'sub', 'Lately'));
-    for (const p of lately.slice(0, full ? 12 : 5)) {
-      const r = el('div', 'hit'), [name, place] = foundWhere(p);
-      r.tabIndex = 0;
-      r.setAttribute('role', 'button');
-      r.dataset.path = p;
-      r.append(el('b', '', name), el('small', '', place), rightBtn(() => pressFile(p, { altKey: true })));
-      r.onclick = (e) => pressFile(p, e);
-      seekNow.append(r);
-    }
+  const lately = (state.recent || []).filter((p) => docOf(p) && !gateOf(p) && !front(p) && p !== at && p !== activeDoc()).slice(0, full ? 12 : 5);
+  if (where.length || lately.length) {
+    const sub = [where[0]?.what, lately.length ? `${lately.length} opened lately` : ''].filter(Boolean).join(' · ');
+    seekPanel('where', CLOCK_SIGN, 'Where you were · Lately', sub, (det) => {
+      const body = el('div', 'seekIn');
+      if (where.length) body.append(el('div', 'sub', 'Where you were'), ...where.map((p) => whereRow(p, closeSeek)));
+      if (lately.length) body.append(el('div', 'sub', 'Lately'));
+      for (const p of lately) {
+        const r = el('div', 'hit'), [name, place] = foundWhere(p);
+        r.tabIndex = 0;
+        r.setAttribute('role', 'button');
+        r.dataset.path = p;
+        r.append(el('b', '', name), el('small', '', place), rightBtn(() => pressFile(p, { altKey: true })));
+        r.onclick = (e) => pressFile(p, e);
+        body.append(r);
+      }
+      det.append(body);
+    });
   }
-  // Every group, as the file list has them: marks side by side on as many lines as they need; pressing one lists what
-  // is in it under the marks (each to open, or take out), with what carries its tag and what can be played.
-  // The collections at the top, each a mark that opens its page.
-  const roots = collectionTree(collections).roots;
+  // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
+  // to; those only Focus Aid's clips give folded apart inside, as in the list.
+  const { general, clips } = tagSplit(tagsShown());
+  const tags = byLatestAdded(general);
+  if (tags.length || clips.length) {
+    const n = tags.length + clips.length, first = tags[0] || byLatestAdded(clips)[0];
+    seekPanel('tags', HASH_SIGN, 'Tags', `${n} tag${n === 1 ? '' : 's'} · latest #${(first.group || first).tag}`, (det) => {
+      const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
+      if (tags.length) drawGroups(into, drawNow, tags);
+      if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
+    });
+  }
+  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it).
+  const roots = collsByLatest(collectionTree(collections).roots);
   if (roots.length) {
-    const bar = el('div', 'tags');
-    for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + c.items.length)); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
-    seekNow.append(el('div', 'sub', 'Collections'), bar);
+    seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
+      const bar = el('div', 'tags seekIn');
+      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + c.items.length)); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
+      det.append(bar);
+    });
   }
-  drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(box); return box; }, drawNow);
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
 }
 // Using the search while its settings are showing (pressing into its box, typing in it) switches back to what is found.
@@ -15016,23 +15053,30 @@ function showMark(bar, mark) {
   if (b.left < a.left || b.right > a.right) bar.scrollLeft += b.left - a.left - 8;
 }
 function forgetTagScrolls(where) { for (const k of [...tagScrolls.keys()]) if (k.startsWith(where + '|')) tagScrolls.delete(k); }
+// Only tags supplied exclusively by Focus Aid clips are tucked away. Shared and user-created tags stay general.
+function tagSplit(every) {
+  const fromClips = (t) => !t.group && t.files.length > 0 && t.files.every((p) =>
+    p.split('/').some((part) => /^focus[ -]aid[ -]clips$/i.test(part)));
+  return { general: every.filter((t) => !fromClips(t)), clips: every.filter(fromClips) };
+}
+// A fold of tags ("Tags (12)"), opened or closed as it was left on this device (state.navTagsOpen).
+function drawTagFold(section, redraw, key, label, list) {
+  const host = section(' group'), fold = el('details', 'nav-tags');
+  fold.open = !!state.navTagsOpen?.[key];
+  fold.append(el('summary', '', label + ' (' + list.length + ')'));
+  fold.ontoggle = () => { state.navTagsOpen = { ...state.navTagsOpen, [key]: fold.open }; save(); };
+  host.append(fold);
+  drawGroups(() => { const body = el('div', 'tag-section'); fold.append(body); return body; }, redraw, list);
+}
+const drawClipTags = (section, redraw, list) => drawTagFold(section, redraw, 'clips', 'Focus Aid clips tags', list);
 // The groups, at the top of the file list.
 // `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
 function drawGroups(section, redraw = renderTree, subset = null) {
   const every = subset || tagsShown();
   if (subset === null) {
-    // Only tags supplied exclusively by Focus Aid clips are tucked away. Shared and user-created tags stay general.
-    const fromClips = (t) => !t.group && t.files.length > 0 && t.files.every((p) =>
-      p.split('/').some((part) => /^focus[ -]aid[ -]clips$/i.test(part)));
-    const clips = every.filter(fromClips), general = every.filter((t) => !fromClips(t));
+    const { general, clips } = tagSplit(every);
     for (const [key, label, list] of [['tags', 'Tags', general], ['clips', 'Focus Aid clips tags', clips]]) {
-      if (!list.length) continue;
-      const host = section(' group'), fold = el('details', 'nav-tags');
-      fold.open = !!state.navTagsOpen?.[key];
-      fold.append(el('summary', '', label + ' (' + list.length + ')'));
-      fold.ontoggle = () => { state.navTagsOpen = { ...state.navTagsOpen, [key]: fold.open }; save(); };
-      host.append(fold);
-      drawGroups(() => { const body = el('div', 'tag-section'); fold.append(body); return body; }, redraw, list);
+      if (list.length) drawTagFold(section, redraw, key, label, list);
     }
     return;
   }

@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,names,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,seek,names,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1383,6 +1383,75 @@ async function namesOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The search to get around, opened empty with the hub's process stopped (19 November 2026, asked): three closed panels
+// (where you were and lately, the tags, the collections), nothing listed until one is pressed; the tags and the
+// collections inside run from the one last added to (a collection counting what was put in the collections under it).
+async function seekOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const now = Date.now();
+  await json('/api/config', 'PUT', {
+    tags: [
+      { tag: 'quiet-one', ts: 500, items: [{ label: 'song', target: 'kept/song.html', ts: 500 }] },   // kept first: the order shown is not the kept one
+      { tag: 'middle', ts: now - 3600000, items: [{ label: 'photo', target: 'kept/photo.png' }] },   // no item times: the tag's own
+      { tag: 'oldest', ts: 1000, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: now - 60000 }] },   // made first, added to a minute ago
+    ],
+    collections: [
+      { id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: now - 120000 }] },
+      { id: 'cmid', name: 'Reading list', ts: now - 7200000, items: [{ target: 'kept/photo.png' }] },
+      { id: 'ctop', name: 'Projects', ts: 2000, items: [{ target: 'README.md', ts: 2000 }] },
+      { id: 'ckid', name: 'Inside projects', parent: 'ctop', ts: now - 1000, items: [{ target: 'kept/song.html', ts: now - 1000 }] },
+    ],
+  });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const opened = (doc) => p.goto(base + '/?doc=' + encodeURIComponent(doc)).then(() => until((d) => new URLSearchParams(location.search).get('doc') === d && document.querySelector('.pane.active .tab.active'), doc, 20000));
+  try {
+    await p.goto(base + '/');
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    // Search to get around, chosen as from the settings; then a few documents read, so there is a where and a lately.
+    await p.evaluate(async () => { const { store } = await import('/local.js'); store.set('view', { ...(store.get('view') || {}), nav: 'search' }); });
+    for (const d of ['kept/other.html', 'kept/song.html', 'README.md']) await opened(d);
+    await p.waitForTimeout(500);
+    await stopHub();
+    await p.reload();
+    await until(() => document.body.classList.contains('seek'), null, 20000);
+    await p.keyboard.press('/');
+    await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow > details.seekSect'));
+    const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
+    check(shut.sects.join() === 'where,tags,colls' && !shut.listed, `with the hub off, the search opens on three closed panels, nothing listed (${shut.names.join(' | ')})`);
+    await p.evaluate(() => document.activeElement?.blur());
+    await shot('closed-server-off-phone.png');
+    const press = async (key) => {
+      await p.tap(`#seekNow details.seekSect[data-sect="${key}"] > summary`);
+      await until((k) => document.querySelector(`#seekNow details.seekSect[data-sect="${k}"][open] > .seekIn`), key);
+    };
+    await press('where');
+    const lately = await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="where"] .hit')].map((h) => h.dataset.path));
+    check(lately.length >= 1 && !lately.includes('README.md'), `pressed, the first shows where you were and what was opened lately (${lately})`);
+    await press('tags');
+    const tags = await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="tags"] .tags > .tag')].map((b) => b.dataset.chip));
+    check(tags.join() === 'oldest,middle,quiet-one', `the tags run from the one last added to (${tags})`);
+    await press('colls');
+    const colls = await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="colls"] .tag')].map((b) => b.firstChild.textContent));
+    check(colls.join() === 'Projects,Made long ago,Reading list', `the collections too, one counting what was put in those under it (${colls})`);
+    await p.evaluate(() => { document.activeElement?.blur(); document.querySelector('#seek .seekBody').scrollTop = 0; });
+    await p.mouse.move(0, 0);
+    await p.waitForTimeout(400);
+    await shot('opened-server-off-phone.png');
+    await p.tap('#seekNow [data-sect="colls"] .tag');
+    await until(() => new URLSearchParams(location.search).get('doc') === 'collection:ctop/' && document.getElementById('seek').hidden).then(() => check(true, 'a collection there opens its page, the search closing'), () => check(false, 'a collection there opens its page, the search closing'));
+  } catch (e) { check(false, 'search panels: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -1402,6 +1471,8 @@ try {
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
   if (runs('tags')) await tagOrderOff('[tags in order] ', null);
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
+  if (runs('seek')) await seekOff('[search panels] ', null);
+  if (runs('seek')) await seekOff('[search panels, as an iPhone] ', IPHONE);
   if (runs('names')) await namesOff('[long names] ', null);
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoKeepOff('[auto-download] ', null);

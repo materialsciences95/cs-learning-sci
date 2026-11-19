@@ -192,14 +192,14 @@ const openTagFolds = (p, scope = '#tree') => until(p, (sc) => { const all = [...
 // open after the press too, the list being drawn again by it.
 async function pressTag(p, name, scope = '#tree') {
   const fold = ([sc, n]) => {
-    for (const d of document.querySelectorAll(sc + ' details.nav-tags')) if (!d.open) d.open = true;
+    for (const d of document.querySelectorAll(sc + ' :is(details.nav-tags, details.seekSect[data-sect="tags"])')) if (!d.open) d.open = true;
     const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n);
-    return !!b && !!b.closest('details.nav-tags')?.open && b;
+    return !!b && !!b.closest('details')?.open && b;
   };
   await until(p, fold, [scope, name]);
   await p.waitForTimeout(100);   // the fold's toggle noted by the reader (state.navTagsOpen), so a redraw keeps it open
   await p.evaluate(([sc, n]) => [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n).click(), [scope, name]);
-  await until(p, ([sc, n]) => { for (const d of document.querySelectorAll(sc + ' details.nav-tags')) if (!d.open) d.open = true; const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n); return !!b && b.getAttribute('aria-expanded') === 'true' && !!b.closest('details.nav-tags')?.open; }, [scope, name]);
+  await until(p, ([sc, n]) => { for (const d of document.querySelectorAll(sc + ' :is(details.nav-tags, details.seekSect[data-sect="tags"])')) if (!d.open) d.open = true; const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n); return !!b && b.getAttribute('aria-expanded') === 'true' && !!b.closest('details')?.open; }, [scope, name]);
 }
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 const COMPUTER = { viewport: { width: 1300, height: 900 } };
@@ -317,8 +317,13 @@ const checks = [
     }
     await p.keyboard.press('/');
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
-    const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .sub')].map((e) => e.textContent));
-    check(t, now.includes('Where you were') && now.includes('Lately'), `"/" opens it on where you were and what was opened lately (${now.join(', ')})`);
+    // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the tags and the collections.
+    const shut = await p.evaluate(() => [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')).concat(document.querySelector('#seekNow .hit, #seekNow .whereRow') ? ['listed'] : []));
+    check(t, shut[0] === 'where' && !shut.some((x) => x.endsWith(':open') || x === 'listed'), `"/" opens it on closed panels, nothing listed until one is pressed (${shut.join(', ')})`);
+    await p.click('#seekNow details.seekSect[data-sect="where"] > summary');
+    await until(p, () => document.querySelector('#seekNow .seekSect[data-sect="where"][open] .sub'));
+    const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .seekSect[data-sect="where"] .sub')].map((e) => e.textContent));
+    check(t, now.includes('Where you were') && now.includes('Lately'), `pressed, its first panel shows where you were and what was opened lately (${now.join(', ')})`);
     // The tags, as the file list has them: pressing one lists what is in it, and that opens from there.
     await p.evaluate(() => fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: [{ tag: 'review', ts: 1, items: [{ label: 'Relations', target: 'discrete-math/lessons/4-relations.md' }] }] }) }));
     await p.reload();
@@ -2910,7 +2915,7 @@ const checks = [
     // With search to get around, the search's empty page lists the collections.
     await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent === 'search to get around').click());
     await until(p, () => document.body.classList.contains('seek') && !document.getElementById('seek').hidden);   // chosen, the search opens at once, empty
-    await until(p, () => [...document.querySelectorAll('#seekNow .sub')].some((s) => s.textContent === 'Collections') && [...document.querySelectorAll('#seekNow .tag')].some((b) => b.textContent.startsWith('cs-learning')));
+    await until(p, () => { const d = document.querySelector('#seekNow details.seekSect[data-sect="colls"]'); if (d && !d.open) d.open = true; return !!d && [...d.querySelectorAll('.tag')].some((b) => b.textContent.startsWith('cs-learning')); });
     check(t, true, 'the search opened empty lists the collections');
   }],
   ['sort', async (t) => {
