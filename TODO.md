@@ -1,5 +1,18 @@
 # Hub — to do
 
+## Replace the other versions of a document with one of them (19 November 2026; `REVIEW.md` 147)
+
+Asked: "Versions of documents dialog should let you replace all other versions with this one, wherever it is." (The same message's second ask, the path at the top of a page and the back button, is another thread's.)
+
+- [x] "replace the others with this…" on each line of a set's versions strip (`versionsStrip`, the set's "n versions" badge in a folder, the inbox, a shelf and "Same and alike"). It opens a dialog (`askReplaceOthers` in `app.js`) that lists every other version with what becomes of it, its notes and this device's copy, and does nothing until "Replace all N" (`.danger`) is pressed; "Cancel" and the close leave everything as it was.
+- [x] What becomes of each, worked out in `hub/js/alike.js`, `replacePlan` (nothing of the reader in it; `npm run test:collections`): the same ending, replaced at its own path; another ending (an EPUB replaced by a PDF), taken away and this one put beside where it was under its name with this one's ending; already this one's name beside it, only taken away; a folder served where it is, a locked folder, a file not yet sent, or a move onto a file of that name that is not a version: left as it is, with why.
+- [x] Nothing is written over outright (`replaceOthers`): each one is first taken off the hub as "remove this copy" does (`DELETE /api/file`, kept aside seven days; "removed folders…" in the settings puts it back), then this one's bytes, read once from `/raw/`, are sent to its path (`POST /api/upload`), and a line counts as done only once the hub's SHA-256 of the new file (`/api/sha256`) is this one's. A failure is said on its line, the old one's place in "removed folders…" with it. No server change.
+- [x] Notes stay with their file: on one replaced at its path the reader finds their words in the new text where it can (as for any changed file); on one taken away they go aside with it and come back with it. The dialog says which, per line.
+- [x] This device: a copy it kept of a replaced version (a file, or a book's pages) is fetched again through `keepCopy`, so it counts only once read back; the old copy is let go of only after that (or when the version is gone from the hub), and not marked as removed by hand for auto-download (`autoKept`). The panes showing any of them, and the front pages, are drawn again.
+- [x] Checked: `npm run test:versions` (new; in CI), on a phone's size in Chromium: the dialog's lines, nothing written before the press, the PDF at its path and the markdown moved to `.pdf`, both kept aside, this device's copy the new bytes, and that copy opened with the hub's process stopped. `npm run test:collections` (`replacePlan`), `node test/browser.mjs alike`, `npm run test:scale`.
+- [ ] Not seen on the iPhone. Not run on Windows (nothing system-specific: no server change).
+- [ ] Left: carrying the notes of a version taken away onto the one put in its place in the same step (today: carry them first from the notes panel, "show them here", while both are there); one undo for the whole replacement (today: each from "removed folders…").
+
 ## Auto-download for a tag or a collection, on every device (19 November 2026; `REVIEW.md` 146)
 
 Asked: "allow setting a tag or collection to auto-download - anything new that gets tagged with those tags or collections with it toggled on, any device the user accesses the hub on will download it automatically without having to do it manually - untoggling it will prompt to dump the items, but user doesnt have to - it can just mean untoggling the auto download going forward".
