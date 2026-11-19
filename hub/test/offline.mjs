@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,names,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -86,6 +86,11 @@ writeFileSync(join(ws, 'kept', 'gauntlet.html'), '<!doctype html><html lang="en"
   cfg.trustedScripts = ['sha256-' + createHash('sha256').update(PLAYER).digest('base64')];
   writeFileSync(join(ws, 'hub.json'), JSON.stringify(cfg, null, 2));
 }
+
+// Long names in a list table and on a tag's page (part "names"): their own folder, so no other part's counts change.
+mkdirSync(join(ws, 'names'), { recursive: true });
+writeFileSync(join(ws, 'names', 'long.md'), '# Discrete Mathematics for Coding Interviews: the TypeScript Edition, with every proof worked through\n\nA long title.\n');
+writeFileSync(join(ws, 'names', 'short.md'), '# Short\n\nA short title.\n');
 
 let server;
 async function startHub() {
@@ -1327,6 +1332,57 @@ async function tagOrderOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Long names (19 November 2026): in a collection's list and on a tag's page, a long name is one line cut short, its row
+// as tall as a short one's; with the hub stopped, the first tap on it shows it whole and the second opens it.
+async function namesOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const cfg = await fetch(base + '/api/config').then((r) => r.json());
+  await json('/api/config', 'PUT', { tags: [...(cfg.tags || []).filter((g) => g.tag !== 'longnames'), { tag: 'longnames', ts: Date.now(), items: [{ label: 'Discrete Mathematics for Coding Interviews: the TypeScript Edition, with every proof worked through', target: 'names/long.md' }, { label: 'Short', target: 'names/short.md' }] }] });
+  await json('/api/config', 'PUT', { collections: [...(cfg.collections || []).filter((c) => c.id !== 'cNames'), { id: 'cNames', name: 'Names', ts: Date.now(), items: [{ target: 'names/long.md' }, { target: 'names/short.md' }] }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  // The rows of `sel`: [height, cut] of the long one and the short one.
+  const rows = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((r) => { const n = r.querySelector('.nm'); return { h: Math.round(r.getBoundingClientRect().height), cut: n.scrollWidth > n.clientWidth + 1, whole: r.classList.contains('whole'), text: n.textContent }; }), sel);
+  const tryIt = async (where, sel) => {
+    await until((sel) => document.querySelectorAll(sel).length === 2, sel, 20000);
+    let r = await rows(sel);
+    const long = r.findIndex((x) => /Discrete/.test(x.text)), short = 1 - long;
+    check(long >= 0 && r[long].cut && Math.abs(r[long].h - r[short].h) <= 2, `${where}: a long name is cut to one line, its row as tall as a short one's (${r.map((x) => x.h)})`);
+    await shot(`${where.replace(/\W+/g, '-')}-cut-server-off-phone.png`);
+    await p.tap(`${sel}:nth-of-type(${long + 1}) .nm`);
+    await p.waitForTimeout(200);
+    r = await rows(sel);
+    check(r[long].whole && !r[long].cut && r[long].h > r[short].h + 5 && !/\/long\.md/.test(await p.evaluate(() => location.search)), `${where}: the first tap shows it whole and opens nothing (${r[long].h}px)`);
+    await shot(`${where.replace(/\W+/g, '-')}-whole-server-off-phone.png`);
+    await p.tap(`${sel}:nth-of-type(${long + 1}) .nm`);
+    await until(() => /long\.md/.test(decodeURIComponent(location.search)), null, 15000).then(() => check(true, `${where}: the second tap opens it`), async () => check(false, `${where}: the second tap opens it (${await p.evaluate(() => location.search + ' | ' + [...document.querySelectorAll('#panes .pane.active article h1, #panes .pane.active h1')].map((h) => h.textContent).join(' / ') + ' | ' + document.querySelector('#panes .pane.active article')?.innerText.slice(0, 120))})`));
+  };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await start('collection:cNames/');
+    await until(() => document.querySelector('#panes .pane.active .viewAs button'));
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .viewAs button')].find((b) => b.textContent === 'list').click());
+    await until(() => document.querySelector('#panes .pane.active table.collList'));
+    await p.waitForTimeout(500);
+    await stopHub();
+    await start('collection:cNames/');
+    await tryIt('a collection as a list', '#panes .pane.active table.collList tbody tr');
+    await start('tag:longnames/');
+    await tryIt("a tag's page", '#panes .pane.active .tagList .item');
+  } catch (e) { check(false, 'long names: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -1346,6 +1402,8 @@ try {
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
   if (runs('tags')) await tagOrderOff('[tags in order] ', null);
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
+  if (runs('names')) await namesOff('[long names] ', null);
+  if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoKeepOff('[auto-download] ', null);
   if (runs('auto')) await autoKeepOff('[auto-download, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);

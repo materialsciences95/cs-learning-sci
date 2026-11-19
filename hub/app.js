@@ -10946,6 +10946,26 @@ function sizesIn(folder) {
   while (folderSizes.size > 8) folderSizes.delete(folderSizes.keys().next().value);   // the last few folders looked at
   return got;
 }
+// A row of a list table (a folder's or a collection's "table", a tag's page) holds its name to one line (19 November 2026, asked: "long names expand the height of the table
+// row - just truncate the name, show whole thing on hover or initial tap of the row"). The whole name is its title, seen
+// on hover; where there is no hover (a phone), the first tap on a row whose name is cut shows it whole, and the next
+// opens it. Another row tapped puts the first back.
+function rowName(text) {
+  const s = el('span', 'nm', text);
+  s.title = text;
+  return s;
+}
+function tapShowsWhole(tr, go) {
+  return (e) => {
+    const nm = tr.querySelector('.nm');
+    if (!tr.classList.contains('whole') && nm && nm.scrollWidth > nm.clientWidth + 1 && matchMedia('(hover: none)').matches) {
+      for (const o of tr.parentElement?.querySelectorAll(':scope > .whole') || []) o.classList.remove('whole');
+      tr.classList.add('whole');
+      return;
+    }
+    go(e);
+  };
+}
 // The table's headings set the list's rule (sortFor), so the table and the gallery or list agree: 'changed' is the rule's 'added'.
 function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + folder) {
   const rule = sortFor(key), sort = { by: rule.by === 'added' ? 'changed' : ['name', 'kind', 'size'].includes(rule.by) ? rule.by : 'name', desc: ['name', 'kind', 'size', 'added'].includes(rule.by) ? rule.desc : false };
@@ -10987,7 +11007,7 @@ function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + fold
       tr.tabIndex = 0;
       const sign = el('td', 'sign'), name = el('td', 'name'), dl = el('td', 'dl');
       sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">${signOf(d)}</svg>`;
-      name.append(el('span', '', nameOf(d)));
+      name.append(rowName(nameOf(d)));
       if (spread && whereOf(d) !== 'here') name.append(el('small', '', whereOf(d)));
       name.title = file;
       const when = el('td', 'when', t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -11000,7 +11020,7 @@ function fileTable(listing, files, folder, pane, whereOf, key = 'browse:' + fold
       }
       tr.append(sign, ...(pics ? [thumbCell(d)] : []), name, el('td', 'kind', kindOf(d)), el('td', 'size', n != null ? fileSize(n) : '—'), when, dl);
       const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
-      tr.onclick = go;
+      tr.onclick = tapShowsWhole(tr, go);
       tr.onkeydown = (e) => { if (e.key === 'Enter' && e.target === tr) go(e); };
       return tr;
     }));
@@ -13472,7 +13492,7 @@ function collectionTable(entries, pane, key, redraw) {
     tr.tabIndex = 0;
     pic.append(targetThumb(e.target || 'collection:' + e.coll.id));
     const size = e.size != null ? fileSize(e.size) : '', when = e.changed ? dayOf(e.changed) : '';
-    name.append(el('span', '', e.name));
+    name.append(rowName(e.name));
     if (e.sub) name.append(el('small', 'sub', e.sub));
     name.append(el('small', 'meta', [e.type, size, when].filter(Boolean).join(' · ')));
     if (e.path) name.title = e.path;
@@ -13483,7 +13503,7 @@ function collectionTable(entries, pane, key, redraw) {
     else if (e.kind === 'file' && canKeep(e.path) && !gateOf(e.path)) dl.append(keepBtn(e.path));
     else if (e.kind === 'folder' && !gateOf(frontOf(e.path)) && keepableIn(e.path).length) dl.append(cardKeep(e.path));
     tr.append(pic, name, el('td', 'kind', e.type), el('td', 'size', size || '—'), whenCell, dl);
-    tr.onclick = (ev) => openEntry(e, pane, ev);
+    tr.onclick = tapShowsWhole(tr, (ev) => openEntry(e, pane, ev));
     tr.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === tr) openEntry(e, pane, ev); };
     body.append(tr);
   }
@@ -14578,7 +14598,7 @@ function tagBody(article, pane, tag) {
     row.tabIndex = 0;
     row.setAttribute('role', 'button');
     Object.assign(row.dataset, { target: item.target, label: item.label || '', tag: g.tag });
-    const name = el('span', 'nm', shownLabel(item));
+    const name = rowName(shownLabel(item));
     const parent = targetPath(item.target).split('/').slice(0, -1).join(' / ');
     const where = kind === 'folder' ? (parent ? 'folder in ' + parent : 'folder') : kind === 'file' ? parent || 'top level' : kind === 'heading' ? 'a heading' : kind === 'note' ? 'a note' : kind;
     row.append(targetThumb(item.target), name, el('small', 'where', where));
@@ -14596,7 +14616,7 @@ function tagBody(article, pane, tag) {
     };
     row.addEventListener('pointerleave', () => { if (out.dataset.sure === '1') { out.dataset.sure = ''; out.textContent = 'remove…'; out.classList.remove('sure'); } });
     row.append(out);
-    row.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
+    row.onclick = tapShowsWhole(row, (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey));
     list.append(row);
   }
   for (const p of t.files) {
@@ -14606,12 +14626,12 @@ function tagBody(article, pane, tag) {
     row.setAttribute('role', 'button');
     Object.assign(row.dataset, { target, label: '' });
     const parent = p.split('/').slice(0, -1).join(' / ');
-    row.append(targetThumb(target), el('span', 'nm', titleOf(docOf(p))), el('small', 'where', (parent || 'top level') + ' · tagged in the file'));
+    row.append(targetThumb(target), rowName(titleOf(docOf(p))), el('small', 'where', (parent || 'top level') + ' · tagged in the file'));
     if (!isPending(p)) row.append(dlLink(p));
     const st = keepMark(p, () => showDoc(pane, null, true));
     if (st) row.append(st);
     row.append(rightBtn(() => openRef(p, true)));
-    row.onclick = (e) => openRef(p, e.metaKey || e.ctrlKey || e.altKey);
+    row.onclick = tapShowsWhole(row, (e) => openRef(p, e.metaKey || e.ctrlKey || e.altKey));
     list.append(row);
   }
   if (shown.length || t.files.length) article.append(list);

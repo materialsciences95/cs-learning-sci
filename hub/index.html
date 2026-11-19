@@ -1188,7 +1188,11 @@
   table.files .sign svg { width: 20px; height: 20px; display: block; }
   .md table.files .pic { width: 44px; padding: 4px 4px; }
   table.files .pic img, table.files .pic video { display: block; width: 40px; height: 40px; object-fit: cover; border-radius: var(--r-xs); border: 1px solid var(--rule); background: var(--shade); }
-  table.files td.name { overflow-wrap: anywhere; }
+  /* A name on one line, cut with an ellipsis; the column takes what the others leave (max-width: 0 lets a table cell
+     shrink below its words). Its title shows it whole on hover; on a phone the first tap does (`.whole`, tapShowsWhole). */
+  table.files td.name { width: 100%; max-width: 0; }
+  table.files td.name :is(.nm, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  table.files tr.whole td.name :is(.nm, small) { white-space: normal; overflow-wrap: anywhere; }
   table.files td.name small { display: block; color: var(--muted); font-size: 12px; }
   table.files .kind, table.files .size, table.files .when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
   .md table.files .size { text-align: right; }
@@ -1855,6 +1859,7 @@
   .tagList .item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--rule); cursor: pointer; }
   .tagList .item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tagList .item .where { flex: none; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .tagList .item.whole .nm { white-space: normal; overflow-wrap: anywhere; }   /* tapped on a phone: the name whole (tapShowsWhole) */
   .tagList .item.gone .nm { color: var(--muted); text-decoration: line-through; }
   .tagList .item .st { border: 0; background: none; color: var(--muted); }
   .tagList .item .st.kept { color: var(--ok); }
