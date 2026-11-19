@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,names,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,names,way,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -91,6 +91,13 @@ writeFileSync(join(ws, 'kept', 'gauntlet.html'), '<!doctype html><html lang="en"
 mkdirSync(join(ws, 'names'), { recursive: true });
 writeFileSync(join(ws, 'names', 'long.md'), '# Discrete Mathematics for Coding Interviews: the TypeScript Edition, with every proof worked through\n\nA long title.\n');
 writeFileSync(join(ws, 'names', 'short.md'), '# Short\n\nA short title.\n');
+
+// The way back over a page's title (part "way"): three folders' front pages (kept on the device by themselves), each
+// linking to the next.
+for (const [f, title, next] of [['a', 'Alpha', 'b'], ['b', 'Beta', 'c'], ['c', 'Gamma', null]]) {
+  mkdirSync(join(ws, 'way', f), { recursive: true });
+  writeFileSync(join(ws, 'way', f, 'FRONTPAGE.md'), `# ${title}\n\n${next ? `[On to the next](../${next}/FRONTPAGE.md)` : 'The end of the way.'}\n`);
+}
 
 let server;
 async function startHub() {
@@ -1383,6 +1390,52 @@ async function namesOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The way back (19 November 2026, asked: "the path at the top of pages should reflect the back button and its history"):
+// with the hub stopped, on a phone, pages gone through by their links; over each the way back to it, its last step where
+// back goes; back pressed, the way is one shorter; a step pressed goes back to it.
+async function wayOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const at = (title) => until((t) => document.querySelector('#panes .pane.active article h1')?.textContent === t && document.querySelector('#panes .pane.active nav.crumbs button'), title, 20000);
+  const way = () => p.evaluate(() => [...document.querySelectorAll('#panes .pane.active nav.crumbs button')].map((b) => b.textContent || b.dataset.name));
+  const next = async () => { await p.evaluate(() => document.querySelector('#panes .pane.active article a[href*="FRONTPAGE"]').click()); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    for (const f of ['a', 'b', 'c']) { await start(`way/${f}/FRONTPAGE.md`); await at({ a: 'Alpha', b: 'Beta', c: 'Gamma' }[f]); }   // a front page is kept by itself
+    await p.waitForTimeout(500);
+    await stopHub();
+    await start('way/a/FRONTPAGE.md');
+    await at('Alpha');
+    await start('way/a/FRONTPAGE.md');   // again: started on what it had open, so nothing was come from
+    await at('Alpha');
+    const place = await way();
+    check(place.length >= 1 && !place.some((n) => ['a', 'b', 'c'].includes(n)), `with the hub off, a page just opened has its place over its title (${place.join(' › ')})`);
+    await next(); await at('Beta');
+    await next(); await at('Gamma');
+    const came = await way(), backSays = await p.evaluate(() => document.getElementById('mBack').title);
+    check(came.join(' › ') === [...place, 'Alpha', 'Beta'].join(' › ') && /Back to Beta/.test(backSays), `two pages on by their links: the way back over the title, its last step where back goes (${came.join(' › ')}; ${backSays})`);
+    await shot('way-back-server-off-phone.png');
+    await p.tap('#mBack');
+    await at('Beta');
+    check((await way()).join(' › ') === [...place, 'Alpha'].join(' › '), `back pressed: one step shorter (${(await way()).join(' › ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active nav.crumbs button')].pop().click());
+    await at('Alpha');
+    check((await way()).join(' › ') === place.join(' › '), `a step pressed goes back to it, and its way is what was before it (${(await way()).join(' › ')})`);
+    await shot('way-pressed-server-off-phone.png');
+  } catch (e) { check(false, 'the way back: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -1404,6 +1457,8 @@ try {
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
   if (runs('names')) await namesOff('[long names] ', null);
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
+  if (runs('way')) await wayOff('[the way back] ', null);
+  if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoKeepOff('[auto-download] ', null);
   if (runs('auto')) await autoKeepOff('[auto-download, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
