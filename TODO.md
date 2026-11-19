@@ -15,6 +15,18 @@ Asked: "allow setting a tag or collection to auto-download - anything new that g
 - [ ] Not seen on the iPhone itself (Safari's quota and its eviction of a site not added to the home screen: a home-screen app is persisted there). Not built on Windows (the server change is plain cJSON, no `platform.hpp`).
 - [ ] Left: a sheet as a target (a sheet's documents already have "keep" by hand); a cap on how much one auto-download may fetch on a phone (today it fetches until the browser says it is full, then stops and says so); fetching only on Wi-Fi (a page cannot reliably tell, `navigator.connection` is not on iOS).
 
+## An open tag's marks, the one last added to first (19 November 2026; `REVIEW.md` 145)
+
+Asked: "when a tag is open on the nav, and the pills go ordered horizontal to show the contents underneath, order the tag pills in order of latest added to". Read as: the tag whose newest item was put under it most recently comes first.
+
+- [x] Each item under a tag carries `ts`, when it was put there (`stampItems` in `app.js`, on every way in: the "+ add…" box, picking, #fav, the tag box on a document, files added with tags); the server keeps it (`hub.cpp`, the tags' cleaning; `server-cpp/API.md`). Tags made before have no item times: for those the tag's own `ts` stands in, which adding has always moved, and renaming also moves (it cannot be told apart now). A tag only files give: when the latest of those files changed.
+- [x] With a tag open (the marks on one line over its list: `drawGroups`), the marks run by `tagLatest`, latest first, ties in their old order (`byLatestAdded`). Closed, the marks keep the order they had. The file list and the find box's tags both, being one function.
+- [x] The box that adds by name ("Add under #tag", the tag box on a document): a long name wrapped onto two lines and ran over the next line, the lines being squeezed in their column held to 260px; now each line is as tall as its words (`#tagAsk .tagSug { flex: none }`).
+- [x] Checked: `test/browser.mjs` ("a tag's list scrolls by itself": the order; "tag a document": the item's time kept by the hub, and no line cut or over another, which fails on the old CSS); `test/offline.mjs` part `tags`, server stopped, as Chromium and as an iPhone (the order, something added with the hub off moving its tag first, kept on the device with its time, sent with it once the hub is back); `make test`, the small profile.
+- [ ] The front page's Tags box (`.latest.tagbox`) orders its marks as before (`tagsShown(true)`, by the tag's `ts`), not by `tagLatest`: the same for tags added to since this change, it differs only for a tag renamed. Not asked.
+- [ ] The server needs a restart to keep the items' times; until then they are dropped and the order falls back to the tags' own times.
+- [ ] Not seen on the iPhone; not built on Windows (one line of `hub.cpp`, no platform code).
+
 ## Page capture started with the hub on the network (18 November 2026)
 
 Asked (in `klyle-11/ig-rb-ext`'s thread): "do I need to keep running the python3 mobile/server.py to get it on theh server? If so then either make it an auto part of the npm run start:network in cs-learning hub, OR make it a npm command in ig-rb-ext, both, but lmk which makes the most sense", and "ig-rb-ext is generally going to be ../../ig-rb-ext from the hub". Both: `npm run capture` is page capture's own command (ig-rb-ext 4.77.0, `scripts/capture.mjs`: finds Python, runs `mobile/server.py`, stops it with itself), and the hub runs that.

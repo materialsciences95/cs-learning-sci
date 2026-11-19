@@ -14146,6 +14146,19 @@ function tagsShown(recent = false) {
   return recent ? [...out, ...own].sort((a, b) => b.ts - a.ts) : [...out, ...own];   // the sort keeps the groups' order where times tie
 }
 const tagCount = (t) => t.items.length + t.files.length;
+// When something was last put under a tag (19 November 2026, asked): an item's own `ts`, when it was put there (since
+// that day; the server keeps it), the latest of them; for a tag whose items are all older than that, the tag's `ts`,
+// which putting something under it has always moved (as has renaming it, which cannot be told apart now); for a tag
+// that only files give (fileTagged), when the latest of those files changed, the nearest there is.
+function tagLatest(t) {
+  let at = 0;
+  for (const it of t.items) if (typeof it.ts === 'number' && it.ts > at) at = it.ts;
+  return at || t.ts || 0;
+}
+// The tags, the one last added to first; where times tie, as they were.
+const byLatestAdded = (list) => list.map((t, i) => [t, tagLatest(t), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([t]) => t);
+// Items about to be put under a tag, each with when (a copy: the picked list is not changed).
+const stampItems = (items, now = Date.now()) => items.map((it) => ({ ...it, ts: now }));
 // The tags a document carries: its own, the book it is a page of, the folders it is in. With `partly`, also those of a
 // heading in it (the document is then where something with the tag is).
 function docTags(path, partly) {
@@ -14390,8 +14403,8 @@ function savePick() {
   if (!pick.items.length) return;
   // A name already in use: the items join that group.
   const had = groups.find((g) => g.tag === tag);
-  if (had) { for (const it of pick.items) if (!had.items.some((x) => x.target === it.target)) had.items.push(it); had.ts = Date.now(); }
-  else groups.push({ tag, items: pick.items, ts: Date.now() });
+  if (had) { for (const it of stampItems(pick.items)) if (!had.items.some((x) => x.target === it.target)) had.items.push(it); had.ts = Date.now(); }
+  else groups.push({ tag, items: stampItems(pick.items), ts: Date.now() });
   saveGroups();
   state.groupsOpen = [tag];   // listed this once, to see what was made
   save();
@@ -14449,8 +14462,8 @@ favBtn.onclick = () => {
   const item = favItem(), g = favGroup();
   if (!item) return;
   if (g?.items.some((x) => x.target === item.target)) { g.items = g.items.filter((x) => x.target !== item.target); if (!g.items.length) groups = groups.filter((x) => x !== g); }
-  else if (g) { g.items.push(item); g.ts = Date.now(); }
-  else groups.push({ tag: FAV, items: [item], ts: Date.now() });
+  else if (g) { g.items.push(...stampItems([item])); g.ts = Date.now(); }
+  else groups.push({ tag: FAV, items: stampItems([item]), ts: Date.now() });
   saveGroups();
   renderTree();
   for (let i = 0; i < views.length; i++) if (i !== state.active && docOf(state.panes[i]?.active)?.front) showDoc(i, null, true);   // a front page beside this one lists the groups
@@ -14518,8 +14531,8 @@ function untag(tag, target, keep = false) {
 // Put items under a tag, made if there is none of that name. Each once.
 function addToTag(tag, items) {
   const g = groups.find((x) => x.tag === tag);
-  if (g) { for (const it of items) if (!g.items.some((x) => x.target === it.target)) g.items.push(it); g.ts = Date.now(); }
-  else groups.push({ tag, items: [...items], ts: Date.now() });
+  if (g) { for (const it of stampItems(items)) if (!g.items.some((x) => x.target === it.target)) g.items.push(it); g.ts = Date.now(); }
+  else groups.push({ tag, items: stampItems(items), ts: Date.now() });
   saveGroups();
   renderTree();
 }
@@ -15010,7 +15023,10 @@ function drawGroups(section, redraw = renderTree, subset = null) {
   const box = section(' group'), bar = el('div', 'tags'), open = state.groupsOpen || [];
   const where = redraw === renderTree ? 'nav' : 'seek';
   box.append(bar);
-  for (const t of every) {
+  // With one open, its marks are one line scrolled sideways over what is under it, and that line runs from the tag
+  // last added to (tagLatest; 19 November 2026, asked). Closed, they keep their own order.
+  const opened = every.some((t) => open.includes((t.group || t).tag));
+  for (const t of opened ? byLatestAdded(every) : every) {
     const g = t.group || t, n = tagCount(t), on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
     mark.append(el('small', '', ' ' + n));
     mark.dataset.chip = g.tag;   // its menu: its page, keep all of it on this device, … (itemOf)

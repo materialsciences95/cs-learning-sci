@@ -3138,11 +3138,13 @@ static http::Response answer(http::Request &req) {
         int n = 0;
         const cJSON *it;
         cJSON_ArrayForEach(it, items) {
-          const cJSON *label = cJSON_GetObjectItemCaseSensitive(it, "label"), *target = cJSON_GetObjectItemCaseSensitive(it, "target");
+          const cJSON *label = cJSON_GetObjectItemCaseSensitive(it, "label"), *target = cJSON_GetObjectItemCaseSensitive(it, "target"), *its = cJSON_GetObjectItemCaseSensitive(it, "ts");
           if (n >= 2000 || !shown(target, 1000)) continue;
           cJSON *x = cJSON_CreateObject();
           cJSON_AddStringToObject(x, "label", shown(label, 200) ? label->valuestring : "");
           cJSON_AddStringToObject(x, "target", target->valuestring);
+          // When it was put under the tag (19 November 2026): the reader orders an open tag's marks by it.
+          if (cJSON_IsNumber(its) && its->valuedouble >= 0) cJSON_AddNumberToObject(x, "ts", its->valuedouble);
           cJSON_AddItemToArray(list, x);
           n++;
         }
