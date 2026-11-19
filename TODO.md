@@ -1,5 +1,13 @@
 # Hub — to do
 
+## Auto-download nested: a folder's front page brings its folder (19 November 2026; `REVIEW.md` 150)
+
+Asked: "auto download should be nested - like if I auto download a tag that includes a folders front page, it should auto download all the items on that folder".
+
+- [x] What an auto-download covers is `autoExpand` in `app.js`: what the tag or collection leads to (`expandTarget`), and where one of those is a folder's own page (its `FRONTPAGE.md`, or the page made for it: `pageOf(folder) === path`), everything in that folder as well, however far down. Worked out again whenever the list of files changes, so a file added to that folder later is kept too. Not the workspace's own front page (that would be the whole workspace). Used everywhere auto-download counts (`dueOf`, `coveredBy`, the dialogs' counts and "from now on" baseline, what turning off may remove); the tag's page's own "keep all" is unchanged (`targetHere(target)` without `nested`).
+- [x] Checked: `test:offline` part `auto`, new "auto-download nested" (as Chromium and as an iPhone): a tag holding `nested/FRONTPAGE.md` set on, everything in `nested/` and `nested/sub/` kept and read back with nothing pressed; `nested/sub/c.md` written on the hub's disk later is kept too; with the hub's process stopped it opens. Fails on the code before (all three, both runs).
+- [ ] Not seen on the iPhone itself. A folder's page that is a book's or a gallery's (no front page) leads only to itself, as before.
+
 ## The search to get around: three panels, not a heap of lines (19 November 2026; `REVIEW.md` 149)
 
 Asked: "On search to get around mode, I want to clean up the search panel … collapsed sections into buttons in the apps style, Where you were/lately, Tags, Collections, and each expands to show more - again the tags and collections shown in order of which was added to lately".
