@@ -1517,6 +1517,46 @@ async function wayOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Auto-download nested (19 November 2026, asked): a tag set to auto-download that holds a folder's front page keeps
+// everything in that folder, however far down, and what is added to the folder later, with nothing pressed; opened with
+// the hub's process stopped.
+async function autoNested(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  const dir = join(ws, 'nested');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'sub'), { recursive: true });
+  writeFileSync(join(dir, 'FRONTPAGE.md'), '# Nested\n\nThe folder\'s own page.\n');
+  writeFileSync(join(dir, 'a.md'), '# A\n\nIn the folder.\n');
+  writeFileSync(join(dir, 'sub', 'b.md'), '# B\n\nDeeper down.\n');
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const tagsWere = ((await fetch(base + '/api/config').then((r) => r.json())).tags || []).filter((g) => g.tag !== 'nest');
+  await json('/api/config', 'PUT', { tags: [...tagsWere, { tag: 'nest', ts: Date.now(), items: [{ label: 'Nested', target: 'nested/FRONTPAGE.md', ts: Date.now() }] }], autoKeep: [{ target: '#nest', on: true, ts: Date.now() }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 20000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary')); };
+  const size = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); return (await idb.size('docs', store.get('hub:config')?.root + '|' + path)) || 0; }, path);
+  const waitKept = async (paths) => { for (let i = 0; i < 150; i++) { if ((await Promise.all(paths.map(size))).every(Boolean)) return true; await p.waitForTimeout(200); } return false; };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    check(await waitKept(['nested/FRONTPAGE.md', 'nested/a.md', 'nested/sub/b.md']), 'a tag holding a folder\'s front page keeps everything in the folder, however far down, read back from this device');
+    writeFileSync(join(dir, 'sub', 'c.md'), '# C\n\nAdded later.\n');
+    check(await waitKept(['nested/sub/c.md']), 'a file added to that folder later is kept too, with nothing pressed');
+    await p.waitForTimeout(1500);
+    await stopHub();
+    await start('nested/sub/c.md');
+    await until(() => /Added later/.test(document.querySelector('#panes .pane.active article')?.textContent || ''), null, 20000).then(() => check(true, 'with the hub\'s process stopped, the file added later opens from this device'), () => check(false, 'with the hub\'s process stopped, the file added later opens from this device'));
+  } catch (e) { check(false, 'auto-download nested: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+  rmSync(dir, { recursive: true, force: true });
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -1544,6 +1584,8 @@ try {
   if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoKeepOff('[auto-download] ', null);
   if (runs('auto')) await autoKeepOff('[auto-download, as an iPhone] ', IPHONE);
+  if (runs('auto')) await autoNested('[auto-download nested] ', null);
+  if (runs('auto')) await autoNested('[auto-download nested, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';

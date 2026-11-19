@@ -10224,7 +10224,7 @@ function autoKeepChanged() {
 function setAutoKeep(target, on, before = null) {
   autoKeeps = setAuto(autoKeeps, target, on, before);
   store.set('autoKeep:' + config.root, autoKeeps);
-  if (on && !before) { for (const p of expandTarget(target)) autoLetGo.delete(p); saveLetGo(); }   // asked for all of it: what was let go of comes too
+  if (on && !before) { for (const p of autoExpand(target)) autoLetGo.delete(p); saveLetGo(); }   // asked for all of it: what was let go of comes too
   sendAutoKeep();
   autoRoom = false;
   autoFailed.clear();
@@ -10233,7 +10233,7 @@ function setAutoKeep(target, on, before = null) {
 }
 const saveLetGo = () => store.set('autoLetGo:' + config.root, [...autoLetGo].slice(-20000));
 // Every path auto-downloaded here now (asked for again after any change: autoRun forgets it).
-const autoCovers = () => (autoCover ||= coveredBy(autoKeeps, (t) => expandTarget(t)));
+const autoCovers = () => (autoCover ||= coveredBy(autoKeeps, autoExpand));
 // A copy removed by hand: let go of, if auto-downloading would bring it back. Kept by hand again: no longer.
 function autoDropped(path) { if (autoKeeps.some((e) => e.on) && autoCovers().has(path)) { autoLetGo.add(path); saveLetGo(); } }
 function autoKept(path) { if (autoLetGo.delete(path)) saveLetGo(); }
@@ -10254,7 +10254,7 @@ function autoRun(wait = 1500) {
 async function autoGo() {
   if (!net.online || autoRoom || !config.root) return;
   if (keeping) return autoRun(4000);   // after what is being kept now
-  const due = dueOf(autoKeeps, { expand: (t) => expandTarget(t), keepable: keepablePath, kept, letGo: autoLetGo, skip: autoFailed });
+  const due = dueOf(autoKeeps, { expand: autoExpand, keepable: keepablePath, kept, letGo: autoLetGo, skip: autoFailed });
   if (!due.length) return;
   askDurable();
   await keepAll(AUTO_LABEL, due.map((path) => ({ path })), undefined, (path, got) => {
@@ -10262,10 +10262,26 @@ async function autoGo() {
     else if (!got) autoFailed.add(path);
   });
 }
-// What a tag or a collection gives to keep, as tagHere counts it; `mine`: the copies on this device that no other
+// What an auto-download covers (19 November 2026, asked: "auto download should be nested - like if I auto download a tag
+// that includes a folders front page, it should auto download all the items on that folder"): what the target leads to
+// (expandTarget), and where one of those is a folder's own page (its FRONTPAGE.md, or the page made for it: pageOf),
+// everything in that folder as well, however far down, as it is now (a file added to the folder later comes too). Not
+// the workspace's own front page, which would be the whole workspace. A folder put under a tag or in a collection
+// already leads to everything in it.
+function autoExpand(target) {
+  const out = expandTarget(target), seen = new Set(out);
+  for (const p of [...out]) {
+    if (p === config.front) continue;
+    const folder = folderOf(p);
+    if (!folder || pageOf(folder) !== p) continue;
+    for (const q of expandTarget(encPath(folder) + '/')) if (!seen.has(q)) { seen.add(q); out.push(q); }
+  }
+  return out;
+}
+// What a tag or a collection gives to keep, as tagHere counts it (`nested`: as auto-download counts it, autoExpand); `mine`: the copies on this device that no other
 // auto-download covers (what turning this one off may remove).
-function targetHere(target) {
-  const paths = new Set(expandTarget(target));
+function targetHere(target, nested = false) {
+  const paths = new Set(nested ? autoExpand(target) : expandTarget(target));
   const items = docs.filter((d) => paths.has(d.path) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
   const missing = items.filter((d) => !kept.has(d.path));
   return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, busy: keeping?.label === target };
@@ -10282,8 +10298,8 @@ async function roomLine() {
 async function askAutoKeep(target) {
   const name = autoName(target);
   if (isAutoOn(target)) {
-    const others = coveredBy(autoKeeps, (t) => expandTarget(t), target);
-    const mine = targetHere(target).items.filter((d) => kept.has(d.path) && !others.has(d.path));
+    const others = coveredBy(autoKeeps, autoExpand, target);
+    const mine = targetHere(target, true).items.filter((d) => kept.has(d.path) && !others.has(d.path));
     if (!mine.length) { setAutoKeep(target, false); sayHere(`${name} no longer downloads by itself.`); return; }
     showGate(`Stop auto-downloading ${name}?`, (card) => {
       card.append(el('p', '', `Nothing new under it will be downloaded by itself, on any device. ${mine.length} file${mine.length === 1 ? '' : 's'} of it ${mine.length === 1 ? 'is' : 'are'} on this device: ${mine.length === 1 ? 'it' : 'they'} can stay, or go (the files stay on the hub, and other devices keep their copies).`));
@@ -10291,11 +10307,11 @@ async function askAutoKeep(target) {
       stay.onclick = () => { closeGate(); setAutoKeep(target, false); sayHere(`${name} no longer downloads by itself; what is here stays.`); };
       go.onclick = async () => { closeGate(); setAutoKeep(target, false); await dropPaths(mine.map((d) => d.path)); sayHere(`${name} no longer downloads by itself, and its copies are gone from this device.`); };
       card.append(stay, go);
-      if (others.size && targetHere(target).items.some((d) => others.has(d.path))) card.append(el('p', 'sub', 'What is also under another tag or collection that auto-downloads stays.'));
+      if (others.size && targetHere(target, true).items.some((d) => others.has(d.path))) card.append(el('p', 'sub', 'What is also under another tag or collection that auto-downloads stays.'));
     }, true);
     return;
   }
-  const h = targetHere(target), room = await roomLine();
+  const h = targetHere(target, true), room = await roomLine();
   showGate(`Auto-download ${name}`, (card) => {
     card.append(el('p', '', `Whatever is put under ${name} from now on is downloaded by itself on every device that opens the hub, so it opens with the hub out of reach. Each copy counts only once it is read back from the device.`));
     if (room) card.append(el('p', 'sub', room));
