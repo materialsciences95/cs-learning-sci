@@ -15043,10 +15043,9 @@ function drawGroups(section, redraw = renderTree, subset = null) {
   const box = section(' group'), bar = el('div', 'tags'), open = state.groupsOpen || [];
   const where = redraw === renderTree ? 'nav' : 'seek';
   box.append(bar);
-  // With one open, its marks are one line scrolled sideways over what is under it, and that line runs from the tag
-  // last added to (tagLatest; 19 November 2026, asked). Closed, they keep their own order.
-  const opened = every.some((t) => open.includes((t.group || t).tag));
-  for (const t of opened ? byLatestAdded(every) : every) {
+  // The marks run from the tag last added to (tagLatest; 19 November 2026, asked: first with one open, its marks on one
+  // line over what is under it, then "the regular pill display before clicking one the same way").
+  for (const t of byLatestAdded(every)) {
     const g = t.group || t, n = tagCount(t), on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
     mark.append(el('small', '', ' ' + n));
     mark.dataset.chip = g.tag;   // its menu: its page, keep all of it on this device, … (itemOf)
@@ -16896,10 +16895,11 @@ function renderLatest() {
       return row;
     }));
   }
-  // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first; pressing one lists what is
-  // under it (its picture, its name, keep and →), pressing it again puts the list away. The mark open is kept.
+  // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first, then from the tag last added to
+  // (tagLatest; 19 November 2026, asked, as in the file list); pressing one lists what is under it (its picture, its
+  // name, keep and →), pressing it again puts the list away. The mark open is kept.
   for (const box of document.querySelectorAll('.latest.tagbox')) {
-    const every = tagsShown(true);
+    const every = byLatestAdded(tagsShown());
     box.hidden = !every.length;
     if (!every.length) continue;
     const fav = every.find((x) => x.tag === FAV), marks = [...(fav ? [fav] : []), ...every.filter((x) => x !== fav)];

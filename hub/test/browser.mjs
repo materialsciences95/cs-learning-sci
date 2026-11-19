@@ -3190,6 +3190,10 @@ const checks = [
       await openTagFolds(p);
       const cloud = await p.evaluate(() => { const b = document.querySelector('#tree .sect.group .tags'); return { wraps: getComputedStyle(b).flexWrap, one: b.classList.contains('one-row') }; });
       check(t, cloud.wraps === 'wrap' && !cloud.one, `${name}: no tag pressed, the marks wrap as before`);
+      if (opts === COMPUTER) {
+        const closed = await p.evaluate(() => [...document.querySelector('#tree .sect.group .tags').children].map((b) => b.dataset.chip));   // the Tags fold, not the clips' one
+        check(t, closed.slice(0, 3).join() === 'extra00,extra23,extra22' && closed.at(-1) === 'zlong', `${name}: none pressed, the marks run from the tag last added to too (${closed.slice(0, 3)} … ${closed.at(-1)})`);
+      }
       await pressTag(p, 'zlong');
       await until(p, () => document.querySelectorAll('#tree .tag-open .tag-items .file').length >= 20);
       await p.waitForTimeout(150);
