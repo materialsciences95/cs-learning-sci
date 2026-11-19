@@ -214,6 +214,16 @@ async function page(t, opts = COMPUTER) {
   return p;
 }
 const open = async (p, path, hash = '') => { await p.goto(base + '/?doc=' + encodeURIComponent(path) + hash); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
+// Started again on what it has open (its layout kept with that page active), so there is nothing to go back to: the
+// line over the title is its place alone. (Started on another address, what it had open is a step back: "way back".)
+const openAfresh = async (p, path) => {
+  await open(p, path);
+  for (let i = 0; i < 50; i++) {
+    if (await p.evaluate(async (w) => { const { store } = await import('/local.js'); return store.get('layout:' + store.get('hub:config')?.root)?.panes?.some((x) => x.active === w); }, path)) break;
+    await p.waitForTimeout(100);
+  }
+  await open(p, path);
+};
 const until = (p, fn, arg, timeout = 8000) => p.waitForFunction(fn, arg, { timeout });
 function check(t, ok, what) { t.done.push((ok ? 'ok    ' : 'FAIL  ') + what); if (!ok) t.failed = true; }
 // The lines of the file list that can be seen (inside open folders, not put aside behind "Show N more").
@@ -1745,7 +1755,7 @@ const checks = [
     for (const nav of ['list', 'search']) {
       const p = await page(t);
       await p.context().addInitScript((n) => { try { localStorage.setItem('view', JSON.stringify({ nav: n })); } catch { /* the test fails on its own */ } }, nav);
-      await open(p, 'shelf/notes-a/deep/inner.md');
+      await openAfresh(p, 'shelf/notes-a/deep/inner.md');   // nothing to go back to, so the line is its place
       await until(p, () => document.querySelector('.pane.active .tab.active')?.title === 'shelf/notes-a/deep/inner.md' && document.querySelector('.pane.active .md .crumbs'));
       // Over the title, the folders it is in, from the front page down: drawn by the style sheet, no words in the text.
       const crumbs = await p.evaluate(() => { const n = document.querySelector('.md .crumbs.quiet'); return n ? { names: [...n.querySelectorAll('button')].map((b) => b.dataset.name), words: n.textContent } : null; });
@@ -1776,8 +1786,7 @@ const checks = [
     const way = () => p.evaluate(() => { const n = document.querySelector('.pane.active .md .crumbs'); n.dataset.read = '1'; return [...n.querySelectorAll('button')].map((b) => b.textContent || b.dataset.name); });
     const at = (path) => until(p, (w) => document.querySelector('.pane.active .tab.active')?.title === w && document.querySelector('.pane.active .md .crumbs:not([data-read])'), path);
     const press = async (path) => { await until(p, (w) => document.querySelector(`#tree .file[data-path="${w}"]`), path); await p.evaluate((w) => document.querySelector(`#tree .file[data-path="${w}"]`).click(), path); await at(path); await way(); };
-    await open(p, 'shelf/notes-a/one.md');
-    await open(p, 'shelf/notes-a/one.md');   // again: started on what it had open, so nothing was come from (a start on another address is a step back from that)
+    await openAfresh(p, 'shelf/notes-a/one.md');
     await at('shelf/notes-a/one.md');
     const place = await way();
     check(t, place.slice(-2).join('/') === 'shelf/notes-a', `opened by its address: its place, as before (${place.join(' › ')})`);
@@ -1797,8 +1806,7 @@ const checks = [
     // A long way: the steps nearest the title, the rest behind "…".
     const files = ['shelf/notes-b/y.md', 'shelf/notes-a/two.md', 'shelf/top.md', 'shelf/notes-a/one.md'];
     for (const f of files) { await open(p, f); await at(f); }   // in the latest opened, beside back
-    await open(p, 'shelf/notes-b/x.md');
-    await open(p, 'shelf/notes-b/x.md');
+    await openAfresh(p, 'shelf/notes-b/x.md');
     await at('shelf/notes-b/x.md');
     for (const f of files) {
       await p.click('.pane.active .tabs .recentB');

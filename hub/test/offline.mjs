@@ -1496,7 +1496,8 @@ async function wayOff(name, userAgent) {
     await stopHub();
     await start('way/a/FRONTPAGE.md');
     await at('Alpha');
-    await start('way/a/FRONTPAGE.md');   // again: started on what it had open, so nothing was come from
+    for (let i = 0; i < 50 && !(await p.evaluate(async () => { const { store } = await import('/local.js'); return store.get('layout:' + store.get('hub:config')?.root)?.panes?.some((x) => x.active === 'way/a/FRONTPAGE.md'); })); i++) await p.waitForTimeout(100);
+    await start('way/a/FRONTPAGE.md');   // again, once its layout is kept with this page open: nothing was come from
     await at('Alpha');
     const place = await way();
     check(place.length >= 1 && !place.some((n) => ['a', 'b', 'c'].includes(n)), `with the hub off, a page just opened has its place over its title (${place.join(' › ')})`);
