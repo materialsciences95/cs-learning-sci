@@ -3,7 +3,7 @@
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
-import { alikeSets } from './js/alike.js';
+import { alikeSets, replacePlan } from './js/alike.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
 import { planCarry } from './js/carry.js';
@@ -11545,17 +11545,19 @@ function versionsStrip(set, pane) {
     row.dataset.path = path;
     if (d === lead) row.classList.add('lead');
     const size = el('small', 'size', '');
-    const open = el('button', 'qlink', 'open'), beside = el('button', 'qlink', 'beside'), keep = el('button', 'qlink', 'keep this one'), apart = el('button', 'qlink', 'not the same');
+    const open = el('button', 'qlink', 'open'), beside = el('button', 'qlink', 'beside'), keep = el('button', 'qlink', 'keep this one'), apart = el('button', 'qlink', 'not the same'), over = el('button', 'qlink', 'replace the others with this…');
     open.onclick = () => openDoc(to, { pane });
     beside.onclick = () => openDoc(to, { side: true });
     beside.hidden = phone.matches;   // a phone shows one pane
     keep.title = 'Put the other versions away on this device; they stay on the hub, and “put away…” in the settings brings them back';
     keep.onclick = () => putAside(members.filter((x) => x !== d).map((x) => x.book || x.path));
     apart.title = 'Not a version of the others: taken out of this set, for every device';
+    over.title = 'Put this one in place of every other version, wherever it is, for every device; what it replaces is kept aside seven days';
+    over.onclick = () => askReplaceOthers(d, members);
     apart.onclick = () => saveAlike({ same: config.alike?.same || [], apart: [...(config.alike?.apart || []), ...members.filter((x) => x !== d).map((x) => [x.book || x.path, path])] });
     row.append(el('b', '', d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d)),
       el('small', '', [d.book ? 'EPUB' : sortKind(d), folderOf(path) || 'at the top', t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '', n ? `${n} note${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')),
-      size, open, beside, keep, apart);
+      size, open, beside, keep, over, apart);
     if (!d.book && kept.has(path)) row.append(el('small', '', 'on this device'));
     box.append(row);
     rowsEl.set(path, { row, d, size });
@@ -11588,6 +11590,107 @@ function versionsStrip(set, pane) {
     }
   })();
   return box;
+}
+// ---- replace the others with this one (19 November 2026, asked; REVIEW.md 147) ----------------------------------
+// From a set's strip: the chosen version is put in place of every other, wherever it is, for every device. Nothing is
+// written over outright: each other version is first taken off the hub as "remove this copy" does (DELETE /api/file,
+// kept aside seven days, "removed folders…" in the settings puts it back), then this one's bytes are sent to its path
+// (or, for another ending, beside it under its name with this one's: js/alike.js, replacePlan), and each is counted
+// only once the hub's SHA-256 of it is this one's. What cannot be written over (a folder served where it is, a locked
+// folder, a file not yet sent) is left and said so. Notes stay with their file: on one replaced at its path the reader
+// finds their words in the new text where it can; on one taken away they go aside with it. A copy this device kept of a
+// replaced version is fetched again and read back; the old copy stays until the new one is in.
+const pathOfDoc = (d) => d.book || d.path;
+const shownName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
+// What this device keeps of a path: the file, or a book's pages and what they need.
+const keptUnder = (p) => [...kept].filter((k) => k === p || k.startsWith(p + '/'));
+function replaceCannot(p) {
+  if (servedFolder(p)) return 'it is in a folder of your computer served where it is, which the hub never writes into';
+  if (gateOf(p)) return 'it is in a locked folder';
+  if (isPending(p)) return 'it is waiting to be sent from this device';
+  return '';
+}
+function askReplaceOthers(d, members) {
+  const src = pathOfDoc(d), others = members.filter((x) => x !== d), byPath = new Map(others.map((x) => [pathOfDoc(x), x]));
+  const taken = new Set([...allDocs.map((x) => x.book || x.path), ...pendingFiles.map((x) => x.path)]);
+  const plan = replacePlan(src, others.map(pathOfDoc), taken, replaceCannot), doing = plan.filter((x) => x.act !== 'skip');
+  const where = (p) => folderOf(p) || 'at the top';
+  showGate(`Replace the other versions with “${shownName(d)}”?`, (card) => {
+    card.classList.add('replaceAsk');
+    card.append(el('p', '', `This one (${where(src)}) is put in place of ${doing.length === 1 ? 'the other version' : `the ${doing.length} other versions`}, for every device. What it replaces is taken off the hub and kept aside seven days: “removed folders…” in the settings puts it back.`));
+    const list = el('ul', 'replacePlan');
+    for (const x of plan) {
+      const o = byPath.get(x.from), li = el('li', x.act);
+      const what = { replace: 'replaced by this one', move: `taken away; this one put there as “${x.to.split('/').pop()}”`, remove: 'taken away; this one is at that name already', skip: `left as it is: ${x.why}` }[x.act];
+      li.append(el('b', '', shownName(o)), el('small', '', `${where(x.from)} · ${what}`));
+      const n = noteCountOf(o);
+      if (n && x.act !== 'skip') li.append(el('small', 'warn', (n === 1 ? 'its note ' : `its ${n} notes `) + (x.act === 'replace' ? `stay${n === 1 ? 's' : ''}, found in the new text where the words are there` : `go${n === 1 ? 'es' : ''} aside with it (back if it is put back)`)));
+      if (keptUnder(x.from).length && x.act !== 'skip') li.append(el('small', '', 'on this device: fetched again once replaced'));
+      list.append(li);
+    }
+    card.append(list);
+    if (!doing.length) { card.append(el('p', 'sub', 'Nothing can be replaced.')); return; }
+    if (!net.online) { card.append(el('p', 'sub', 'The hub is out of reach: this needs it. Try again once it answers.')); return; }
+    const go = el('button', 'danger', `Replace ${doing.length === 1 ? 'it' : `all ${doing.length}`}`), no = el('button', '', 'Cancel');
+    no.onclick = closeGate;
+    go.onclick = () => replaceOthers(src, plan, card);
+    card.append(go, no);
+  }, true);
+}
+async function replaceOthers(src, plan, card) {
+  const say = el('p', 'replaceSay', 'Reading this one from the hub…');
+  card.querySelectorAll(':scope > button:not(.x)').forEach((b) => b.remove());
+  card.append(say);
+  const lines = [...card.querySelectorAll('.replacePlan li')], mark = (x, text, ok) => { const li = lines[plan.indexOf(x)]; li?.classList.add(ok ? 'done' : 'failed'); li?.append(el('small', ok ? 'ok' : 'warn', text)); };
+  let blob, sha;
+  try {
+    const r = await call(rawUrl(src));
+    if (!r.ok) throw new Error('the hub answered ' + r.status);
+    blob = await r.blob();
+    sha = await serverPrint(src);
+    if (!sha) throw new Error('the hub could not say what is in it');
+  } catch (e) { say.textContent = `Nothing was replaced: this one could not be read from the hub (${e.message}).`; return; }
+  const refetch = [];   // [from, to] kept on this device before
+  let done = 0, failed = 0;
+  for (const x of plan) {
+    if (x.act === 'skip') continue;
+    say.textContent = `Replacing ${done + failed + 1} of ${plan.filter((y) => y.act !== 'skip').length}…`;
+    const had = keptUnder(x.from);
+    try {
+      const gone = await api('/api/file?path=' + encodeURIComponent(x.from), 'DELETE');
+      if (x.act !== 'remove') {
+        const r = await call('/api/upload?path=' + encodeURIComponent(x.to), { method: 'POST', body: blob });
+        const a = await r.json().catch(() => ({}));
+        if (!r.ok || a.skipped) throw new Error(a.error || (a.skipped ? 'a file of that name came meanwhile' : 'the hub answered ' + r.status) + (gone.undo ? '; the old one is under “removed folders…”' : ''));
+        if (a.path && a.path !== x.to) x.to = a.path;   // the hub shortened its name
+        if ((await serverPrint(x.to)) !== sha) throw new Error('the hub’s file did not read back as this one');
+      }
+      if (had.length) refetch.push([x, had]);
+      for (const p of [x.from, x.to]) { bookEngines.delete(p); bookOpen.delete(p); scanSeen.delete(p); if (blobUrls.has(p)) { URL.revokeObjectURL(blobUrls.get(p)); blobUrls.delete(p); } if (remoteBlobs.has(p)) { URL.revokeObjectURL(remoteBlobs.get(p)); remoteBlobs.delete(p); } }
+      done++;
+      mark(x, x.act === 'remove' ? '✓ taken away' : '✓ replaced, read back from the hub', true);
+    } catch (e) { failed++; mark(x, '✗ ' + e.message, false); }
+  }
+  await loadDocs();
+  // This device's copies: fetched again from the hub and read back; the old one goes only once the new one is in, or
+  // when the version it was is no longer on the hub.
+  let fetched = 0, notFetched = 0;
+  for (const [x, had] of refetch) {
+    const fresh = x.act === 'remove' ? [] : docs.filter((y) => (y.path === x.to || y.path.startsWith(x.to + '/')) && keepablePath(y.path)).map((y) => y.path);
+    let got = true;
+    for (const p of fresh) if ((await keepCopy(p, true)) !== true) got = false;
+    if (!got) { notFetched++; continue; }
+    if (fresh.length) fetched++;
+    for (const p of had) if (!fresh.includes(p)) { await dropCopy(p); autoKept(p); }   // not let go of for auto-download: it was replaced, not removed by hand
+  }
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || docOf(p)?.gallery || plan.some((x) => p === x.to || p.startsWith(x.to + '/') || p === x.from))) showDoc(i, null, true); }   // the strips are drawn again with the set as it now is
+  renderTree(); renderNet(); paintFolderKeeps(); autoRun();
+  say.textContent = [`${done} of ${done + failed} replaced.`, failed ? 'The rest are as the lines say.' : '', fetched ? `${fetched} on this device fetched again.` : '', notFetched ? `${notFetched} could not be fetched again here: the old copy stays on this device.` : ''].filter(Boolean).join(' ');
+  card.querySelector('h2').textContent = failed ? (done ? 'Partly replaced' : 'Not replaced') : 'Replaced';
+  const ok = el('button', 'main', 'Done');
+  ok.onclick = closeGate;
+  card.append(ok);
+  ok.focus();
 }
 // "Same and alike" on the main front page: every set, the one that stands for it with the badge.
 function appendAlike(article, pane) {

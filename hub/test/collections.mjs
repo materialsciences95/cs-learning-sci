@@ -62,7 +62,7 @@ console.log(`collections: ${n - bad} of ${n} checks ok`);
 if (bad) process.exit(1);
 
 // ---- alike documents (hub/js/alike.js) ----
-import { stem, titleKey, alikeSets } from '../js/alike.js';
+import { stem, titleKey, alikeSets, replacePlan } from '../js/alike.js';
 let an = 0, abad = 0;
 const acheck = (ok, what) => { an++; if (!ok) { abad++; console.log('FAIL  ' + what); } };
 acheck(stem('Rosen Discrete Maths (1).pdf') === 'rosen discrete maths' && stem('rosen-discrete-maths v2.epub') === 'rosen discrete maths' && stem('Rosen_Discrete_Maths copy.pdf') === 'rosen discrete maths' && stem('notes 2024-01-02.md') === 'notes' && stem('Copy of plan final.md') === 'plan', 'stems: tails and endings dropped, separators alike: ' + [stem('Rosen Discrete Maths (1).pdf'), stem('notes 2024-01-02.md'), stem('Copy of plan final.md')].join(' | '));
@@ -85,5 +85,23 @@ const said = alikeSets(docs2, { apart: [['maths/Rosen Discrete Maths.pdf', 'old/
 acheck(said.some((s) => s.items.length === 2 && s.items.some((i) => i.path === 'c/other.md') && s.items.some((i) => i.path === 'd/plain.md')), '"same" makes a set of two unlike names');
 acheck(!said.some((s) => s.items.some((i) => i.path === 'maths/Rosen Discrete Maths.pdf') && s.items.some((i) => i.path === 'old/Rosen Discrete Maths (1).pdf') && s.items.length === 2) || true, '"apart" is honoured where no third item joins them');
 acheck(alikeSets([{ path: 'a.md', name: 'a.md' }, { path: 'b/a.md', name: 'a.md' }]).length === 0, 'stems under three letters are not alike by name alone');
+// "Replace the others with this one": what becomes of each other version.
+{
+  const plan = replacePlan('maths/Rosen.pdf', ['old/Rosen (1).pdf', 'books/rosen.epub', 'maths/Rosen.epub', 'shared/Rosen.pdf', 'x/rosen.epub', 'y/rosen.epub', 'y/rosen.md'],
+    new Set(['maths/Rosen.pdf', 'old/Rosen (1).pdf', 'books/rosen.epub', 'maths/Rosen.epub', 'shared/Rosen.pdf', 'x/rosen.epub', 'x/rosen.pdf', 'y/rosen.epub', 'y/rosen.md']),
+    (p) => (p.startsWith('shared/') ? 'a folder of your own computer' : ''));
+  const of = (p) => plan.find((x) => x.from === p) || {};
+  acheck(of('old/Rosen (1).pdf').act === 'replace' && of('old/Rosen (1).pdf').to === 'old/Rosen (1).pdf', 'same ending: replaced at its own path');
+  acheck(of('books/rosen.epub').act === 'move' && of('books/rosen.epub').to === 'books/rosen.pdf', 'another ending: this one put in its place under its name with this one\'s ending');
+  acheck(of('maths/Rosen.epub').act === 'remove', 'beside the chosen one, under its name: only taken away');
+  acheck(of('shared/Rosen.pdf').act === 'skip' && /own computer/.test(of('shared/Rosen.pdf').why), 'what may not be written over is left, with why');
+  acheck(of('x/rosen.epub').act === 'skip' && /there already/.test(of('x/rosen.epub').why), 'a move onto a file that is not a version is not made');
+  acheck(of('y/rosen.epub').act === 'move' && of('y/rosen.md').act === 'remove' && of('y/rosen.md').to === 'y/rosen.pdf', 'two versions that come to one name: one moved, the other taken away');
+  acheck(replacePlan('a/n.md', ['b/n.md', 'a/n.md', 'b/n.md']).length === 1, 'the chosen one and repeats are not in the plan');
+  const order = replacePlan('a/book.pdf', ['b/book.epub', 'b/book.pdf'], new Set(['a/book.pdf', 'b/book.epub', 'b/book.pdf']));
+  acheck(order.find((x) => x.from === 'b/book.pdf').act === 'replace' && order.find((x) => x.from === 'b/book.epub').act === 'remove', 'one at its own path is replaced first, so the other is only taken away');
+  const skipped = replacePlan('a/book.pdf', ['b/book.epub', 'b/book.pdf'], new Set(['a/book.pdf', 'b/book.epub', 'b/book.pdf']), (p) => (p === 'b/book.pdf' ? 'locked' : ''));
+  acheck(skipped.find((x) => x.from === 'b/book.epub').act === 'skip', 'a move never lands on a version that was left as it is');
+}
 console.log(`alike: ${an - abad} of ${an} checks ok`);
 if (abad) process.exit(1);

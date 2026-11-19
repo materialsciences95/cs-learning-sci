@@ -67,3 +67,31 @@ export function alikeSets(items, said = {}) {
   }
   return out;
 }
+
+// "Replace the others with this one" (19 November 2026, asked): what becomes of each other version of a set when one of
+// them is put in its place, everywhere it is. `src` the path of the one chosen; `others` the paths of the rest; `taken`
+// every path of the workspace (and those waiting to be sent); `cannot(path)` a reason a path may not be written over
+// (a folder served where it is, a locked one, a file not yet sent), or ''. Each other version gets one of:
+//   replace  the file at its path becomes this one's bytes (the same ending);
+//   move     it is taken away and this one is put beside where it was, under its name with this one's ending (an EPUB
+//            replaced by a PDF: "book.epub" goes, "book.pdf" comes), unless a file of that name is there already;
+//   remove   it is taken away, nothing put in its place: this one, or another version just replaced, is at that name;
+//   skip     left as it is, with `why`.
+// The ones at their own paths come first, so a move never lands on a version that is itself to be replaced.
+export function replacePlan(src, others, taken = new Set(), cannot = () => '') {
+  const e = ending(src), at = new Set([src]), plan = [];
+  const renamed = (p) => { const o = ending(p), bare = o ? p.slice(0, -(o.length + 1)) : p; return e ? `${bare}.${e}` : bare; };
+  const todo = [...new Set(others)].filter((p) => p && p !== src).map((from) => ({ from, to: ending(from) === e ? from : renamed(from) }));
+  todo.sort((a, b) => (a.to === a.from ? 0 : 1) - (b.to === b.from ? 0 : 1));
+  for (const { from, to } of todo) {
+    const why = cannot(from);
+    if (why) { plan.push({ from, to: from, act: 'skip', why }); continue; }
+    if (to === from) { at.add(to); plan.push({ from, to, act: 'replace' }); continue; }
+    if (at.has(to)) { plan.push({ from, to, act: 'remove' }); continue; }
+    if (taken.has(to)) { plan.push({ from, to: from, act: 'skip', why: `a file named “${to.split('/').pop()}” is there already` }); continue; }
+    if (cannot(to)) { plan.push({ from, to: from, act: 'skip', why: cannot(to) }); continue; }
+    at.add(to);
+    plan.push({ from, to, act: 'move' });
+  }
+  return plan;
+}
