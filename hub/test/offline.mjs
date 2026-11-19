@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1155,6 +1155,72 @@ async function collectionOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Tags with the hub's process stopped (19 November 2026): a tag opened in the file list puts its marks on one line,
+// the tag last added to first (an item's own `ts`, else the tag's); something put under a tag with the hub off moves
+// that tag to the front at once, is kept on this device, and reaches the hub with its time once the hub answers. And
+// the box that adds by name keeps each line whole however long the name.
+async function tagOrderOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  await json('/api/config', 'PUT', { tags: [
+    { tag: 'oldest', ts: 1000, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: Date.now() - 60000 }] },   // made first, added to a minute ago
+    { tag: 'middle', ts: Date.now() - 3600000, items: [{ label: 'photo', target: 'kept/photo.png' }] },              // no item times: the tag's own
+    { tag: 'newest-made', ts: Date.now() - 1800000, items: [{ label: 'quiet', target: 'kept/quiet.wav', ts: Date.now() - 1800000 }] },
+    { tag: 'quiet-one', ts: 500, items: [{ label: 'song', target: 'kept/song.html', ts: 500 }] },
+  ] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const marks = () => p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .tags > .tag')].map((b) => b.dataset.chip));
+  const press = async (tag) => {
+    await p.evaluate(() => { for (const d of document.querySelectorAll('#tree details.nav-tags')) d.open = true; });
+    await until((t) => document.querySelector(`#tree .sect.group .tag[data-chip="${t}"]`), tag);
+    await p.evaluate((t) => document.querySelector(`#tree .sect.group .tag[data-chip="${t}"]`).click(), tag);
+    await until((t) => document.querySelector(`#tree .sect.group .tags.one-row .tag[data-chip="${t}"][aria-expanded="true"]`), tag);
+  };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.waitForTimeout(500);
+    await stopHub();
+    await start();
+    await p.tap('#mFiles');
+    await press('middle');
+    await p.waitForTimeout(200);
+    const open1 = await marks();
+    check(open1.slice(0, 4).join() === 'oldest,newest-made,middle,quiet-one', `with the hub off, a tag opened: its marks run from the one last added to (${open1.slice(0, 4)})`);
+    await p.evaluate(() => { const b = document.querySelector('#tree .tags.one-row'); b.scrollLeft = 0; });
+    await shot('open-tag-ordered-server-off-phone.png');
+    // Put something under "quiet-one" with the hub off, from its "+ add…": it comes first.
+    await press('quiet-one');
+    await p.evaluate(() => document.querySelector('#tree .tag-open .group-foot .qlink:nth-child(2)').click());
+    await until(() => !document.getElementById('tagAsk').hidden);
+    await p.keyboard.type('paper');
+    await until(() => /paper/.test(document.querySelector('#tagAsk .tagSug[aria-selected="true"]')?.textContent || ''));
+    await p.keyboard.press('Enter');
+    await until(() => document.querySelector('#tree .tags.one-row > .tag')?.dataset.chip === 'quiet-one').then(() => check(true, 'something put under a tag with the hub off moves it to the front of the line'), () => check(false, 'something put under a tag with the hub off moves it to the front of the line'));
+    await p.keyboard.press('Escape');
+    await until(() => document.getElementById('tagAsk').hidden);
+    await p.evaluate(() => { const b = document.querySelector('#tree .tags.one-row'); b.scrollLeft = 0; });
+    await shot('added-offline-moves-first-server-off-phone.png');
+    const kept = await p.evaluate(async () => { const { store } = await import('/local.js'); return store.get('groups:' + store.get('hub:config')?.root); });
+    check(Array.isArray(kept) && typeof kept.find((g) => g.tag === 'quiet-one')?.items.find((it) => it.target === 'kept/paper.pdf')?.ts === 'number', 'kept on this device with when it was put there');
+    await startHub();
+    await start();   // the reader started with the hub in reach sends what is due
+    let back;
+    for (let i = 0; i < 60; i++) { await p.waitForTimeout(500); back = (await fetch(base + '/api/config').then((r) => r.json())).tags?.find((g) => g.tag === 'quiet-one'); if (back?.items.length === 2) break; }
+    check(typeof back?.items.find((it) => it.target === 'kept/paper.pdf')?.ts === 'number', `the hub back, it reaches the hub with its time (${JSON.stringify(back?.items.map((it) => it.target))})`);
+  } catch (e) { check(false, 'tags in order: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -1172,6 +1238,8 @@ try {
   if (runs('sheets')) await sheetsOff('[sheets, as an iPhone] ', IPHONE);
   if (runs('collection')) await collectionOff('[collection] ', null);
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
+  if (runs('tags')) await tagOrderOff('[tags in order] ', null);
+  if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';
