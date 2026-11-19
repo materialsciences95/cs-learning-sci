@@ -1767,6 +1767,54 @@ const checks = [
     }
   }],
 
+  ['way back', async (t) => {
+    // The way over a page's title (19 November 2026, asked: "the path at the top of pages should reflect the back
+    // button and its history"): the pages back returns to, each once, the one back goes to first nearest the title, in
+    // front of them the place of the oldest; back and a press on a step walk it; a long way folds into "…".
+    const p = await page(t);
+    // Each way read is marked, so the next `at` waits for the page drawn anew.
+    const way = () => p.evaluate(() => { const n = document.querySelector('.pane.active .md .crumbs'); n.dataset.read = '1'; return [...n.querySelectorAll('button')].map((b) => b.textContent || b.dataset.name); });
+    const at = (path) => until(p, (w) => document.querySelector('.pane.active .tab.active')?.title === w && document.querySelector('.pane.active .md .crumbs:not([data-read])'), path);
+    const press = async (path) => { await until(p, (w) => document.querySelector(`#tree .file[data-path="${w}"]`), path); await p.evaluate((w) => document.querySelector(`#tree .file[data-path="${w}"]`).click(), path); await at(path); await way(); };
+    await open(p, 'shelf/notes-a/one.md');
+    await open(p, 'shelf/notes-a/one.md');   // again: started on what it had open, so nothing was come from (a start on another address is a step back from that)
+    await at('shelf/notes-a/one.md');
+    const place = await way();
+    check(t, place.slice(-2).join('/') === 'shelf/notes-a', `opened by its address: its place, as before (${place.join(' › ')})`);
+    await press('shelf/notes-a/two.md');
+    await press('shelf/top.md');
+    const came = await way(), backSays = await p.evaluate(() => document.querySelector('.pane.active .tabs .back').title);
+    check(t, came.join(' › ') === [...place, 'one', 'two'].join(' › ') && /^Back to two/.test(backSays), `two documents on: the way they were come by, after the place of the first; its last step is where back goes (${came.join(' › ')}; ${backSays})`);
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .md .crumbs.quiet')?.textContent === ''), '  over a document, still no words added to its text');
+    await press('shelf/notes-a/one.md');
+    check(t, (await way()).join(' › ') === [...place, 'two', 'top'].join(' › '), `a page gone to again is on the way once, at its latest (${(await way()).join(' › ')})`);
+    await p.click('.pane.active .tabs .back');
+    await at('shelf/top.md');
+    check(t, (await way()).join(' › ') === [...place, 'one', 'two'].join(' › '), `back: where it goes next last on the way (${(await way()).join(' › ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].find((b) => b.dataset.name === 'notes-a').click());
+    await at('shelf/notes-a/');
+    check(t, (await way()).join(' › ') === place.slice(0, -1).join(' › ') && await p.evaluate(() => /notes-a|shelf/.test(document.querySelector('.pane.active .tabs .back').title)), `a step of the place pressed: back there, with nothing come by left (${(await way()).join(' › ')})`);
+    // A long way: the steps nearest the title, the rest behind "…".
+    const files = ['shelf/notes-b/y.md', 'shelf/notes-a/two.md', 'shelf/top.md', 'shelf/notes-a/one.md'];
+    for (const f of files) { await open(p, f); await at(f); }   // in the latest opened, beside back
+    await open(p, 'shelf/notes-b/x.md');
+    await open(p, 'shelf/notes-b/x.md');
+    await at('shelf/notes-b/x.md');
+    for (const f of files) {
+      await p.click('.pane.active .tabs .recentB');
+      await until(p, (w) => document.querySelector(`.recent button[title="${w}"]`), f);
+      await p.click(`.recent button[title="${f}"]`);
+      await at(f);
+      await until(p, (w) => document.querySelector('.pane.active .md h1')?.textContent === w, f.split('/').pop().replace('.md', ''));
+      await way();
+    }
+    const long = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].map((b) => b.textContent || b.dataset.name));
+    check(t, long[0] === '…' && long.length === 6, `a long way folds its oldest steps into “…” (${long.join(' › ')})`);
+    await p.evaluate(() => document.querySelector('.pane.active .md .crumbs button.more').click());
+    const all = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].map((b) => b.textContent || b.dataset.name));
+    check(t, !all.includes('…') && all.length === 7 && all.at(-1) === 'top', `“…” pressed shows them all (${all.join(' › ')})`);
+  }],
+
   ['links between annotations', async (t) => {
     // The links plan of 22 October 2026 (TODO.md), steps c to e: a link in a note opened in place, followed with a way
     // back, the note linked to knowing it ("linked from"), in one display; a link added to a note already written; the
@@ -2733,7 +2781,7 @@ const checks = [
     check(t, trail.steps === 1 && trail.here === 'Maths (collection)', `the trail over the title: the front page, then “Maths (collection)” (${JSON.stringify(trail)})`);
     await p.click('.pane.active .thumb.coll[data-path="collection:c2/"]');
     await until(p, () => document.querySelector('.pane.active nav.crumbs .here')?.textContent === 'Inside (collection)');
-    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].map((b) => b.textContent).pop()) === 'Maths', 'a collection inside it has the one it is in on its trail');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].map((b) => b.textContent).pop()) === 'Maths (collection)', 'a collection inside it has the one it was come from last on its trail');
     await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].pop().click());
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths' && document.querySelector('.pane.active .thumb[data-item="linked-list.md"]'));
     check(t, true, '  and a press on that step goes back up to it');
