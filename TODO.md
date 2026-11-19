@@ -9,7 +9,7 @@ Asked: "On search to get around mode, I want to clean up the search panel … co
 - [x] Typing finds as before; "expand" still shows twelve lately rather than five.
 - [x] Checked: `test/browser.mjs` "search to get around" and "collections"; `npm run test:offline` part `seek` with the hub's process stopped, as Chromium and as an iPhone, at a phone's size.
 - [ ] Not seen on the iPhone itself.
-- [ ] The file list (without search to get around) still lists its collections and tags in their own order when closed; only the search's panels sort them. Say if the list should follow.
+- [ ] The tags run from the one last added to everywhere now (`REVIEW.md` 145, PR 64); the collections do so only in the search's panel. The file list's Collections section and the front page's library keep their own order: say if they should follow (`collLatest` is there to use).
 ## The way over a page's title follows back (19 November 2026; `REVIEW.md` 148)
 
 Asked: "the path at the top of pages should reflect the back button and its history perhaps". Read as: the line over a page's title shows how one got there, and agrees with back, rather than only where the page is on the disk.
