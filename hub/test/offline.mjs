@@ -1309,7 +1309,18 @@ async function tagOrderOff(name, userAgent) {
     await p.waitForTimeout(500);
     await stopHub();
     await start();
+    // The front page's Tags box, and the file list's marks before one is pressed: the same order (asked the same day).
+    await until(() => document.querySelectorAll('.latest.tagbox .chips button').length >= 4, null, 20000).catch(() => {});
+    const home = await p.evaluate(() => [...document.querySelectorAll('.latest.tagbox .chips button')].map((b) => b.dataset.tag));
+    check(home.slice(0, 4).join() === 'oldest,newest-made,middle,quiet-one', `with the hub off, the front page's tags run from the one last added to (${home.slice(0, 4)})`);
+    if (shots) { await p.evaluate(() => { const d = document.querySelector('.latest.tagbox > details'); if (d) d.open = true; }); await p.waitForTimeout(200); }
+    await shot('home-tags-ordered-server-off-phone.png');
     await p.tap('#mFiles');
+    await p.evaluate(() => { for (const d of document.querySelectorAll('#tree details.nav-tags')) d.open = true; });
+    await until(() => document.querySelectorAll('#tree .sect.group .tags > .tag').length >= 4);
+    const closed = await marks();
+    check(closed.slice(0, 4).join() === 'oldest,newest-made,middle,quiet-one' && !(await p.evaluate(() => !!document.querySelector('#tree .tags.one-row'))), `with the hub off and none pressed, the file list's marks run the same way (${closed.slice(0, 4)})`);
+    await shot('nav-tags-closed-ordered-server-off-phone.png');
     await press('middle');
     await p.waitForTimeout(200);
     const open1 = await marks();
