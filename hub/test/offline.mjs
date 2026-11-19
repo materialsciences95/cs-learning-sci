@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,names,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,seek,names,way,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -91,6 +91,13 @@ writeFileSync(join(ws, 'kept', 'gauntlet.html'), '<!doctype html><html lang="en"
 mkdirSync(join(ws, 'names'), { recursive: true });
 writeFileSync(join(ws, 'names', 'long.md'), '# Discrete Mathematics for Coding Interviews: the TypeScript Edition, with every proof worked through\n\nA long title.\n');
 writeFileSync(join(ws, 'names', 'short.md'), '# Short\n\nA short title.\n');
+
+// The way back over a page's title (part "way"): three folders' front pages (kept on the device by themselves), each
+// linking to the next.
+for (const [f, title, next] of [['a', 'Alpha', 'b'], ['b', 'Beta', 'c'], ['c', 'Gamma', null]]) {
+  mkdirSync(join(ws, 'way', f), { recursive: true });
+  writeFileSync(join(ws, 'way', f, 'FRONTPAGE.md'), `# ${title}\n\n${next ? `[On to the next](../${next}/FRONTPAGE.md)` : 'The end of the way.'}\n`);
+}
 
 let server;
 async function startHub() {
@@ -1394,6 +1401,122 @@ async function namesOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The search to get around, opened empty with the hub's process stopped (19 November 2026, asked): three closed panels
+// (where you were and lately, the tags, the collections), nothing listed until one is pressed; the tags and the
+// collections inside run from the one last added to (a collection counting what was put in the collections under it).
+async function seekOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const now = Date.now();
+  await json('/api/config', 'PUT', {
+    tags: [
+      { tag: 'quiet-one', ts: 500, items: [{ label: 'song', target: 'kept/song.html', ts: 500 }] },   // kept first: the order shown is not the kept one
+      { tag: 'middle', ts: now - 3600000, items: [{ label: 'photo', target: 'kept/photo.png' }] },   // no item times: the tag's own
+      { tag: 'oldest', ts: 1000, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: now - 60000 }] },   // made first, added to a minute ago
+    ],
+    collections: [
+      { id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: now - 120000 }] },
+      { id: 'cmid', name: 'Reading list', ts: now - 7200000, items: [{ target: 'kept/photo.png' }] },
+      { id: 'ctop', name: 'Projects', ts: 2000, items: [{ target: 'README.md', ts: 2000 }] },
+      { id: 'ckid', name: 'Inside projects', parent: 'ctop', ts: now - 1000, items: [{ target: 'kept/song.html', ts: now - 1000 }] },
+    ],
+  });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const opened = (doc) => p.goto(base + '/?doc=' + encodeURIComponent(doc)).then(() => until((d) => new URLSearchParams(location.search).get('doc') === d && document.querySelector('.pane.active .tab.active'), doc, 20000));
+  try {
+    await p.goto(base + '/');
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    // Search to get around, chosen as from the settings; then a few documents read, so there is a where and a lately.
+    await p.evaluate(async () => { const { store } = await import('/local.js'); store.set('view', { ...(store.get('view') || {}), nav: 'search' }); });
+    for (const d of ['kept/other.html', 'kept/song.html', 'README.md']) await opened(d);
+    await p.waitForTimeout(500);
+    await stopHub();
+    await p.reload();
+    await until(() => document.body.classList.contains('seek'), null, 20000);
+    await p.keyboard.press('/');
+    await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow > details.seekSect'));
+    const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
+    check(shut.sects.join() === 'where,tags,colls' && !shut.listed, `with the hub off, the search opens on three closed panels, nothing listed (${shut.names.join(' | ')})`);
+    await p.evaluate(() => document.activeElement?.blur());
+    await shot('closed-server-off-phone.png');
+    const press = async (key) => {
+      await p.tap(`#seekNow details.seekSect[data-sect="${key}"] > summary`);
+      await until((k) => document.querySelector(`#seekNow details.seekSect[data-sect="${k}"][open] > .seekIn`), key);
+    };
+    await press('where');
+    const lately = await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="where"] .hit')].map((h) => h.dataset.path));
+    check(lately.length >= 1 && !lately.includes('README.md'), `pressed, the first shows where you were and what was opened lately (${lately})`);
+    await press('tags');
+    const tags = await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="tags"] .tags > .tag')].map((b) => b.dataset.chip));
+    check(tags.join() === 'oldest,middle,quiet-one', `the tags run from the one last added to (${tags})`);
+    await press('colls');
+    const colls = await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="colls"] .tag')].map((b) => b.firstChild.textContent));
+    check(colls.join() === 'Projects,Made long ago,Reading list', `the collections too, one counting what was put in those under it (${colls})`);
+    await p.evaluate(() => { document.activeElement?.blur(); document.querySelector('#seek .seekBody').scrollTop = 0; });
+    await p.mouse.move(0, 0);
+    await p.waitForTimeout(400);
+    await shot('opened-server-off-phone.png');
+    await p.tap('#seekNow [data-sect="colls"] .tag');
+    await until(() => new URLSearchParams(location.search).get('doc') === 'collection:ctop/' && document.getElementById('seek').hidden).then(() => check(true, 'a collection there opens its page, the search closing'), () => check(false, 'a collection there opens its page, the search closing'));
+  } catch (e) { check(false, 'search panels: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
+// The way back (19 November 2026, asked: "the path at the top of pages should reflect the back button and its history"):
+// with the hub stopped, on a phone, pages gone through by their links; over each the way back to it, its last step where
+// back goes; back pressed, the way is one shorter; a step pressed goes back to it.
+async function wayOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const at = (title) => until((t) => document.querySelector('#panes .pane.active article h1')?.textContent === t && document.querySelector('#panes .pane.active nav.crumbs button'), title, 20000);
+  const way = () => p.evaluate(() => [...document.querySelectorAll('#panes .pane.active nav.crumbs button')].map((b) => b.textContent || b.dataset.name));
+  const next = async () => { await p.evaluate(() => document.querySelector('#panes .pane.active article a[href*="FRONTPAGE"]').click()); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    for (const f of ['a', 'b', 'c']) { await start(`way/${f}/FRONTPAGE.md`); await at({ a: 'Alpha', b: 'Beta', c: 'Gamma' }[f]); }   // a front page is kept by itself
+    await p.waitForTimeout(500);
+    await stopHub();
+    await start('way/a/FRONTPAGE.md');
+    await at('Alpha');
+    for (let i = 0; i < 50 && !(await p.evaluate(async () => { const { store } = await import('/local.js'); return store.get('layout:' + store.get('hub:config')?.root)?.panes?.some((x) => x.active === 'way/a/FRONTPAGE.md'); })); i++) await p.waitForTimeout(100);
+    await start('way/a/FRONTPAGE.md');   // again, once its layout is kept with this page open: nothing was come from
+    await at('Alpha');
+    const place = await way();
+    check(place.length >= 1 && !place.some((n) => ['a', 'b', 'c'].includes(n)), `with the hub off, a page just opened has its place over its title (${place.join(' › ')})`);
+    await next(); await at('Beta');
+    await next(); await at('Gamma');
+    const came = await way(), backSays = await p.evaluate(() => document.getElementById('mBack').title);
+    check(came.join(' › ') === [...place, 'Alpha', 'Beta'].join(' › ') && /Back to Beta/.test(backSays), `two pages on by their links: the way back over the title, its last step where back goes (${came.join(' › ')}; ${backSays})`);
+    await shot('way-back-server-off-phone.png');
+    await p.tap('#mBack');
+    await at('Beta');
+    check((await way()).join(' › ') === [...place, 'Alpha'].join(' › '), `back pressed: one step shorter (${(await way()).join(' › ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active nav.crumbs button')].pop().click());
+    await at('Alpha');
+    check((await way()).join(' › ') === place.join(' › '), `a step pressed goes back to it, and its way is what was before it (${(await way()).join(' › ')})`);
+    await shot('way-pressed-server-off-phone.png');
+  } catch (e) { check(false, 'the way back: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -1413,8 +1536,12 @@ try {
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
   if (runs('tags')) await tagOrderOff('[tags in order] ', null);
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
+  if (runs('seek')) await seekOff('[search panels] ', null);
+  if (runs('seek')) await seekOff('[search panels, as an iPhone] ', IPHONE);
   if (runs('names')) await namesOff('[long names] ', null);
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
+  if (runs('way')) await wayOff('[the way back] ', null);
+  if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoKeepOff('[auto-download] ', null);
   if (runs('auto')) await autoKeepOff('[auto-download, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);

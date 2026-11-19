@@ -192,14 +192,14 @@ const openTagFolds = (p, scope = '#tree') => until(p, (sc) => { const all = [...
 // open after the press too, the list being drawn again by it.
 async function pressTag(p, name, scope = '#tree') {
   const fold = ([sc, n]) => {
-    for (const d of document.querySelectorAll(sc + ' details.nav-tags')) if (!d.open) d.open = true;
+    for (const d of document.querySelectorAll(sc + ' :is(details.nav-tags, details.seekSect[data-sect="tags"])')) if (!d.open) d.open = true;
     const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n);
-    return !!b && !!b.closest('details.nav-tags')?.open && b;
+    return !!b && !!b.closest('details')?.open && b;
   };
   await until(p, fold, [scope, name]);
   await p.waitForTimeout(100);   // the fold's toggle noted by the reader (state.navTagsOpen), so a redraw keeps it open
   await p.evaluate(([sc, n]) => [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n).click(), [scope, name]);
-  await until(p, ([sc, n]) => { for (const d of document.querySelectorAll(sc + ' details.nav-tags')) if (!d.open) d.open = true; const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n); return !!b && b.getAttribute('aria-expanded') === 'true' && !!b.closest('details.nav-tags')?.open; }, [scope, name]);
+  await until(p, ([sc, n]) => { for (const d of document.querySelectorAll(sc + ' :is(details.nav-tags, details.seekSect[data-sect="tags"])')) if (!d.open) d.open = true; const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n); return !!b && b.getAttribute('aria-expanded') === 'true' && !!b.closest('details')?.open; }, [scope, name]);
 }
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 const COMPUTER = { viewport: { width: 1300, height: 900 } };
@@ -214,6 +214,16 @@ async function page(t, opts = COMPUTER) {
   return p;
 }
 const open = async (p, path, hash = '') => { await p.goto(base + '/?doc=' + encodeURIComponent(path) + hash); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
+// Started again on what it has open (its layout kept with that page active), so there is nothing to go back to: the
+// line over the title is its place alone. (Started on another address, what it had open is a step back: "way back".)
+const openAfresh = async (p, path) => {
+  await open(p, path);
+  for (let i = 0; i < 50; i++) {
+    if (await p.evaluate(async (w) => { const { store } = await import('/local.js'); return store.get('layout:' + store.get('hub:config')?.root)?.panes?.some((x) => x.active === w); }, path)) break;
+    await p.waitForTimeout(100);
+  }
+  await open(p, path);
+};
 const until = (p, fn, arg, timeout = 8000) => p.waitForFunction(fn, arg, { timeout });
 function check(t, ok, what) { t.done.push((ok ? 'ok    ' : 'FAIL  ') + what); if (!ok) t.failed = true; }
 // The lines of the file list that can be seen (inside open folders, not put aside behind "Show N more").
@@ -317,8 +327,13 @@ const checks = [
     }
     await p.keyboard.press('/');
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
-    const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .sub')].map((e) => e.textContent));
-    check(t, now.includes('Where you were') && now.includes('Lately'), `"/" opens it on where you were and what was opened lately (${now.join(', ')})`);
+    // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the tags and the collections.
+    const shut = await p.evaluate(() => [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')).concat(document.querySelector('#seekNow .hit, #seekNow .whereRow') ? ['listed'] : []));
+    check(t, shut[0] === 'where' && !shut.some((x) => x.endsWith(':open') || x === 'listed'), `"/" opens it on closed panels, nothing listed until one is pressed (${shut.join(', ')})`);
+    await p.click('#seekNow details.seekSect[data-sect="where"] > summary');
+    await until(p, () => document.querySelector('#seekNow .seekSect[data-sect="where"][open] .sub'));
+    const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .seekSect[data-sect="where"] .sub')].map((e) => e.textContent));
+    check(t, now.includes('Where you were') && now.includes('Lately'), `pressed, its first panel shows where you were and what was opened lately (${now.join(', ')})`);
     // The tags, as the file list has them: pressing one lists what is in it, and that opens from there.
     await p.evaluate(() => fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: [{ tag: 'review', ts: 1, items: [{ label: 'Relations', target: 'discrete-math/lessons/4-relations.md' }] }] }) }));
     await p.reload();
@@ -1740,7 +1755,7 @@ const checks = [
     for (const nav of ['list', 'search']) {
       const p = await page(t);
       await p.context().addInitScript((n) => { try { localStorage.setItem('view', JSON.stringify({ nav: n })); } catch { /* the test fails on its own */ } }, nav);
-      await open(p, 'shelf/notes-a/deep/inner.md');
+      await openAfresh(p, 'shelf/notes-a/deep/inner.md');   // nothing to go back to, so the line is its place
       await until(p, () => document.querySelector('.pane.active .tab.active')?.title === 'shelf/notes-a/deep/inner.md' && document.querySelector('.pane.active .md .crumbs'));
       // Over the title, the folders it is in, from the front page down: drawn by the style sheet, no words in the text.
       const crumbs = await p.evaluate(() => { const n = document.querySelector('.md .crumbs.quiet'); return n ? { names: [...n.querySelectorAll('button')].map((b) => b.dataset.name), words: n.textContent } : null; });
@@ -1760,6 +1775,52 @@ const checks = [
       }
       check(t, went[0] === 'shelf/notes-a/deep/' && went[1] === 'shelf/notes-a/' && went[2] === 'shelf/' && /FRONTPAGE\.md$/.test(went[went.length - 1] || ''), `${nav}: up goes a folder at a time to the front page, and stops there (${went.join(' → ')})`);
     }
+  }],
+
+  ['way back', async (t) => {
+    // The way over a page's title (19 November 2026, asked: "the path at the top of pages should reflect the back
+    // button and its history"): the pages back returns to, each once, the one back goes to first nearest the title, in
+    // front of them the place of the oldest; back and a press on a step walk it; a long way folds into "…".
+    const p = await page(t);
+    // Each way read is marked, so the next `at` waits for the page drawn anew.
+    const way = () => p.evaluate(() => { const n = document.querySelector('.pane.active .md .crumbs'); n.dataset.read = '1'; return [...n.querySelectorAll('button')].map((b) => b.textContent || b.dataset.name); });
+    const at = (path) => until(p, (w) => document.querySelector('.pane.active .tab.active')?.title === w && document.querySelector('.pane.active .md .crumbs:not([data-read])'), path);
+    const press = async (path) => { await until(p, (w) => document.querySelector(`#tree .file[data-path="${w}"]`), path); await p.evaluate((w) => document.querySelector(`#tree .file[data-path="${w}"]`).click(), path); await at(path); await way(); };
+    await openAfresh(p, 'shelf/notes-a/one.md');
+    await at('shelf/notes-a/one.md');
+    const place = await way();
+    check(t, place.slice(-2).join('/') === 'shelf/notes-a', `opened by its address: its place, as before (${place.join(' › ')})`);
+    await press('shelf/notes-a/two.md');
+    await press('shelf/top.md');
+    const came = await way(), backSays = await p.evaluate(() => document.querySelector('.pane.active .tabs .back').title);
+    check(t, came.join(' › ') === [...place, 'one', 'two'].join(' › ') && /^Back to two/.test(backSays), `two documents on: the way they were come by, after the place of the first; its last step is where back goes (${came.join(' › ')}; ${backSays})`);
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .md .crumbs.quiet')?.textContent === ''), '  over a document, still no words added to its text');
+    await press('shelf/notes-a/one.md');
+    check(t, (await way()).join(' › ') === [...place, 'two', 'top'].join(' › '), `a page gone to again is on the way once, at its latest (${(await way()).join(' › ')})`);
+    await p.click('.pane.active .tabs .back');
+    await at('shelf/top.md');
+    check(t, (await way()).join(' › ') === [...place, 'one', 'two'].join(' › '), `back: where it goes next last on the way (${(await way()).join(' › ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].find((b) => b.dataset.name === 'notes-a').click());
+    await at('shelf/notes-a/');
+    check(t, (await way()).join(' › ') === place.slice(0, -1).join(' › ') && await p.evaluate(() => /notes-a|shelf/.test(document.querySelector('.pane.active .tabs .back').title)), `a step of the place pressed: back there, with nothing come by left (${(await way()).join(' › ')})`);
+    // A long way: the steps nearest the title, the rest behind "…".
+    const files = ['shelf/notes-b/y.md', 'shelf/notes-a/two.md', 'shelf/top.md', 'shelf/notes-a/one.md'];
+    for (const f of files) { await open(p, f); await at(f); }   // in the latest opened, beside back
+    await openAfresh(p, 'shelf/notes-b/x.md');
+    await at('shelf/notes-b/x.md');
+    for (const f of files) {
+      await p.click('.pane.active .tabs .recentB');
+      await until(p, (w) => document.querySelector(`.recent button[title="${w}"]`), f);
+      await p.click(`.recent button[title="${f}"]`);
+      await at(f);
+      await until(p, (w) => document.querySelector('.pane.active .md h1')?.textContent === w, f.split('/').pop().replace('.md', ''));
+      await way();
+    }
+    const long = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].map((b) => b.textContent || b.dataset.name));
+    check(t, long[0] === '…' && long.length === 6, `a long way folds its oldest steps into “…” (${long.join(' › ')})`);
+    await p.evaluate(() => document.querySelector('.pane.active .md .crumbs button.more').click());
+    const all = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].map((b) => b.textContent || b.dataset.name));
+    check(t, !all.includes('…') && all.length === 7 && all.at(-1) === 'top', `“…” pressed shows them all (${all.join(' › ')})`);
   }],
 
   ['links between annotations', async (t) => {
@@ -2728,7 +2789,7 @@ const checks = [
     check(t, trail.steps === 1 && trail.here === 'Maths (collection)', `the trail over the title: the front page, then “Maths (collection)” (${JSON.stringify(trail)})`);
     await p.click('.pane.active .thumb.coll[data-path="collection:c2/"]');
     await until(p, () => document.querySelector('.pane.active nav.crumbs .here')?.textContent === 'Inside (collection)');
-    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].map((b) => b.textContent).pop()) === 'Maths', 'a collection inside it has the one it is in on its trail');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].map((b) => b.textContent).pop()) === 'Maths (collection)', 'a collection inside it has the one it was come from last on its trail');
     await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].pop().click());
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths' && document.querySelector('.pane.active .thumb[data-item="linked-list.md"]'));
     check(t, true, '  and a press on that step goes back up to it');
@@ -2910,7 +2971,7 @@ const checks = [
     // With search to get around, the search's empty page lists the collections.
     await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent === 'search to get around').click());
     await until(p, () => document.body.classList.contains('seek') && !document.getElementById('seek').hidden);   // chosen, the search opens at once, empty
-    await until(p, () => [...document.querySelectorAll('#seekNow .sub')].some((s) => s.textContent === 'Collections') && [...document.querySelectorAll('#seekNow .tag')].some((b) => b.textContent.startsWith('cs-learning')));
+    await until(p, () => { const d = document.querySelector('#seekNow details.seekSect[data-sect="colls"]'); if (d && !d.open) d.open = true; return !!d && [...d.querySelectorAll('.tag')].some((b) => b.textContent.startsWith('cs-learning')); });
     check(t, true, 'the search opened empty lists the collections');
   }],
   ['sort', async (t) => {

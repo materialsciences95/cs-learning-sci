@@ -3,7 +3,7 @@
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
-import { alikeSets } from './js/alike.js';
+import { alikeSets, replacePlan } from './js/alike.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
 import { planCarry } from './js/carry.js';
@@ -5795,37 +5795,74 @@ function closeSeek() {
   if (seekEl.contains(document.activeElement)) document.activeElement.blur();
   if (seekOn() && !$('pickBar').hidden && !pick.sel) seekNotices.append($('pickBar'));   // see openSeek
 }
-// What the search shows before anything is typed.
+// What the search shows before anything is typed (19 November 2026, asked: "it immediately hits you with a bunch of
+// listings … not that differentiable"): three panels that open where they are (foldPanel), closed until pressed, each
+// one line with its sign, its name and a line that sums it up: where you were and what was opened lately; the tags;
+// the collections. The tags and the collections run from the one last added to (tagLatest, collLatest). Which are open
+// is kept while the reader is (seekOpen), so pressing a tag inside, which draws the search again, leaves it open.
+const seekOpen = new Set();
+const CLOCK_SIGN = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
+// When a collection was last added to: the latest `ts` of an item in it or in the collections under it (items carry
+// one since putInCollection began writing it), else its own `ts`, which adding to it has always moved.
+function collLatest(c) {
+  let at = 0;
+  for (const x of [c, ...collectionsBelow(collections, c.id).map(collById)]) for (const it of x?.items || []) if (typeof it.ts === 'number' && it.ts > at) at = it.ts;
+  return at || c.ts || 0;
+}
+const collsByLatest = (list) => list.map((c, i) => [c, collLatest(c), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([c]) => c);
+function seekPanel(key, sign, name, sub, fill) {
+  const det = foldPanel({ key, opened: seekOpen, sign, name, sub, fill });
+  det.classList.add('seekSect');
+  det.dataset.sect = key;
+  seekNow.append(det);
+  return det;
+}
 function drawNow() {
   seekNow.hidden = !!finding;
   seekNow.replaceChildren();
   if (finding || !seekOn()) return;
   const full = seekEl.classList.contains('full'), front = (p) => docOf(p)?.front;
   const where = whereParts(), at = store.get('where:' + config.root)?.path;
-  if (where.length) seekNow.append(el('div', 'sub', 'Where you were'), ...where.map((p) => whereRow(p, closeSeek)));
-  const lately = (state.recent || []).filter((p) => docOf(p) && !gateOf(p) && !front(p) && p !== at && p !== activeDoc());
-  if (lately.length) {
-    seekNow.append(el('div', 'sub', 'Lately'));
-    for (const p of lately.slice(0, full ? 12 : 5)) {
-      const r = el('div', 'hit'), [name, place] = foundWhere(p);
-      r.tabIndex = 0;
-      r.setAttribute('role', 'button');
-      r.dataset.path = p;
-      r.append(el('b', '', name), el('small', '', place), rightBtn(() => pressFile(p, { altKey: true })));
-      r.onclick = (e) => pressFile(p, e);
-      seekNow.append(r);
-    }
+  const lately = (state.recent || []).filter((p) => docOf(p) && !gateOf(p) && !front(p) && p !== at && p !== activeDoc()).slice(0, full ? 12 : 5);
+  if (where.length || lately.length) {
+    const sub = [where[0]?.what, lately.length ? `${lately.length} opened lately` : ''].filter(Boolean).join(' · ');
+    seekPanel('where', CLOCK_SIGN, 'Where you were · Lately', sub, (det) => {
+      const body = el('div', 'seekIn');
+      if (where.length) body.append(el('div', 'sub', 'Where you were'), ...where.map((p) => whereRow(p, closeSeek)));
+      if (lately.length) body.append(el('div', 'sub', 'Lately'));
+      for (const p of lately) {
+        const r = el('div', 'hit'), [name, place] = foundWhere(p);
+        r.tabIndex = 0;
+        r.setAttribute('role', 'button');
+        r.dataset.path = p;
+        r.append(el('b', '', name), el('small', '', place), rightBtn(() => pressFile(p, { altKey: true })));
+        r.onclick = (e) => pressFile(p, e);
+        body.append(r);
+      }
+      det.append(body);
+    });
   }
-  // Every group, as the file list has them: marks side by side on as many lines as they need; pressing one lists what
-  // is in it under the marks (each to open, or take out), with what carries its tag and what can be played.
-  // The collections at the top, each a mark that opens its page.
-  const roots = collectionTree(collections).roots;
+  // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
+  // to; those only Focus Aid's clips give folded apart inside, as in the list.
+  const { general, clips } = tagSplit(tagsShown());
+  const tags = byLatestAdded(general);
+  if (tags.length || clips.length) {
+    const n = tags.length + clips.length, first = tags[0] || byLatestAdded(clips)[0];
+    seekPanel('tags', HASH_SIGN, 'Tags', `${n} tag${n === 1 ? '' : 's'} · latest #${(first.group || first).tag}`, (det) => {
+      const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
+      if (tags.length) drawGroups(into, drawNow, tags);
+      if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
+    });
+  }
+  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it).
+  const roots = collsByLatest(collectionTree(collections).roots);
   if (roots.length) {
-    const bar = el('div', 'tags');
-    for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + c.items.length)); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
-    seekNow.append(el('div', 'sub', 'Collections'), bar);
+    seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
+      const bar = el('div', 'tags seekIn');
+      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + c.items.length)); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
+      det.append(bar);
+    });
   }
-  drawGroups((cls) => { const box = el('div', 'sect' + cls); seekNow.append(box); return box; }, drawNow);
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
 }
 // Using the search while its settings are showing (pressing into its box, typing in it) switches back to what is found.
@@ -5892,8 +5929,11 @@ $('navToggle').onclick = () => {
 // to it later, replaces its latest place rather than adding another, so back
 // crosses documents instead of walking through every section of one, and the
 // 50 places reach further back. Kept for this visit only. With nothing left to
-// return to, back goes up a level instead: to the front page of the folder the
-// document is in, then the folder above, ending at the main front page.
+// return to, back goes up a level instead: to the last step of the page's place
+// (placeSteps: the front page of the folder the document is in, or the
+// collection it was reached from), and so on, ending at the main front page.
+// The way over a page's title is made from the same (wayBack), so it shows
+// where back goes and what it walks through after.
 const trail = [[], []];
 function paneSpot(pane) {
   const v = views[pane], path = state.panes[pane]?.active;
@@ -5954,8 +5994,10 @@ function backTo(pane) {
     const x = t[i];
     if (docOf(x.path) && !(now && x.path === now.path && x.slug === now.slug && x.y === now.y)) return x;
   }
-  const up = upFrom(state.panes[pane].active);
-  return up ? { path: up, slug: '', head: '', y: null } : null;
+  // Nothing left: the last step of the place over the page (placeSteps), so back and the way over the title agree:
+  // the folder's page it is in, or the collection it was reached from (19 November 2026; it was upFrom, the disk alone).
+  const a = state.panes[pane]?.active, up = a ? placeSteps(a, true).at(-1)?.page || upFrom(a) : null;
+  return up && docOf(up) ? { path: up, slug: '', head: '', y: null } : null;
 }
 async function goBack(pane = state.active) {
   const to = backTo(pane), t = trail[pane] || [];
@@ -6704,10 +6746,10 @@ async function drawDoc(pane, hash, keepScroll) {
   hideAnswers(article);
   labelTables(article);
   if (docOf(path)?.front) appendSearches(article);   // the tags are a box over the title (renderLatest)
-  else if (!isFront(path)) addCrumbs(article, pane, path, path, true);   // a front page has its own, after what it lists
+  else if (!isFront(path)) addCrumbs(article, pane, path, true);   // a front page has its own, after what it lists
   // Under a front page: for the workspace's own, everything in it by kind; for a folder's, what the folder is (see folderBody).
   if (isFront(path)) {
-    if (folderOf(path)) { folderBody(article, pane, folderOf(path), frontTile(folderOf(path))); addCrumbs(article, pane, folderOf(path), path); }
+    if (folderOf(path)) { folderBody(article, pane, folderOf(path), frontTile(folderOf(path))); addCrumbs(article, pane, path); }
     else { addLibrary(article, pane); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
     ensureSlider(article);
   }
@@ -10541,29 +10583,98 @@ function addLibrary(article, pane) {
   for (const [label, list] of groups) box.append(el('h5', '', label), panels(list.map((path) => folderPanel(pane, path))));
   article.append(box);
 }
-// Over the title of a folder's page: the pages above it, from the front page down, each one press away. Over a
-// document's (`folder` is then the document itself): the same, down to the folder it is in. `quiet`: the names are
-// drawn by the style sheet (from data-name), so the document's text is what it was: the engine reads every word in
-// the article into the map highlights are anchored by, and `nav` is one of its blocks.
-// Reached from a collection (15 November 2026, asked: "the path on the top of the page should show where the user
-// came from specifically, even if the link is just a link to whats technically a top level folder"): the way goes
-// through that collection and the ones it is in, then down from the item that was pressed there, not up the disk
-// past it (viaOf).
-function addCrumbs(article, pane, folder, path, quiet = false) {
-  const steps = [], via = viaOf(folder);
-  for (let f = folderOf(folder); f && (!via || f === via.root || f.startsWith(via.root + '/')); f = folderOf(f)) { const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
-  if (via) { const way = collectionChain(collections, via.id); steps.unshift(...way.map((c, i) => ({ page: collPath(c.id), name: c.name + (i === way.length - 1 ? ' (collection)' : '') }))); }
-  if (config.front && config.front !== path && docOf(config.front)) steps.unshift({ page: config.front, name: config.title || 'Front page' });
-  if (!steps.length) return;
-  const nav = el('nav', 'crumbs' + (quiet ? ' quiet' : ''));
-  nav.setAttribute('aria-label', 'Where this is');
-  for (const step of steps) {
-    const b = el('button', '', quiet ? null : step.name);
-    if (quiet) { b.dataset.name = step.name; b.setAttribute('aria-label', step.name); }
-    b.onclick = (e) => { e.stopPropagation(); openDoc(step.page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }); };
-    nav.append(b, el('span', '', quiet ? null : '›'));
+// Over the title of a page: the way back to it, each step one press away (19 November 2026, asked: "the path at the
+// top of pages should reflect the back button and its history"). Two parts, oldest first:
+// - the place (placeSteps): over a folder's page the pages above it, from the front page down; over a document's, the
+//   same down to the folder it is in; over a collection's, the collections it is in. Reached from a collection (15
+//   November 2026, asked: "the path on the top of the page should show where the user came from specifically, even if
+//   the link is just a link to whats technically a top level folder"): through that collection, then down from the item
+//   pressed there, not up the disk past it (viaOf).
+// - the way it was come by (wayBack): the pages this pane's back would return to, each once, at its latest, the one
+//   back goes to first nearest the title; in front of them the place of the oldest, which is where back goes once they
+//   are used up (backTo). So the last step is where back goes (a jump inside this document aside: back returns to that
+//   section first), and the path read from the left is what back walks through.
+// With no way come by (the reader just opened, or back pressed to the start) it is the place alone, as before.
+// A press on a step goes back to it, letting go of what was after it (goBackTo); with Cmd/Ctrl/Alt, it opens beside.
+// `quiet` (a document's): the names are drawn by the style sheet (from data-name), so the document's text is what it
+// was: the engine reads every word in the article into the map highlights are anchored by, and `nav` is one of its blocks.
+function placeSteps(path, peek = false) {
+  const g = docOf(path)?.gallery, steps = [];
+  if (g === 'collection' || g === 'tag' || g === 'sheet') {
+    if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
+    const way = g === 'collection' ? collectionChain(collections, collIdOf(path)) : [];
+    for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
+    return steps;
   }
-  article.prepend(nav);
+  const folder = isFront(path) || g ? folderOf(path) : path, via = viaOf(folder, peek);
+  for (let f = folderOf(folder); f && (!via || f === via.root || f.startsWith(via.root + '/')); f = folderOf(f)) { const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
+  if (via) { const way = collectionChain(collections, via.id); steps.unshift(...way.map((c, i) => ({ page: collPath(c.id), name: c.name + (i === way.length - 1 ? ' (collection)' : ''), coll: true }))); }
+  if (config.front && config.front !== path && docOf(config.front)) steps.unshift({ page: config.front, name: config.title || 'Front page' });
+  return steps;
+}
+// What a page is called on the way: as its tab is, a collection by its name, a folder's page by its folder's.
+function stepName(path) {
+  if (path === config.front) return config.title || 'Front page';
+  const d = docOf(path), g = d?.gallery;
+  if (g === 'collection') return (collById(collIdOf(path))?.name || 'Collection') + ' (collection)';
+  if (g === 'sheet') return sheetById(sheetIdOf(path))?.name || 'Sheet';
+  if (g === 'tag') return '#' + tagOfPath(path);
+  if (g === 'inbox') return 'Inbox';
+  if (isFront(path) && d?.title) return d.title;   // a folder's front page, by the title it was seen with
+  if (g || isFront(path)) { const f = folderOf(path); return f ? f.split('/').pop() : tabName(path); }
+  return tabName(path);
+}
+function wayBack(pane, path) {
+  const t = trail[pane] || [], seen = new Set([path]), came = [];
+  for (let i = t.length - 1; i >= 0; i--) {
+    const x = t[i];
+    if (seen.has(x.path) || !docOf(x.path)) continue;
+    seen.add(x.path);
+    came.unshift({ page: x.path, name: stepName(x.path), spot: x });
+  }
+  viaOf(isFront(path) || docOf(path)?.gallery ? folderOf(path) : path);   // drawn: a way through a collection still holds, or is let go of
+  if (!came.length) return placeSteps(path);
+  const before = placeSteps(came[0].page, true).filter((s) => !seen.has(s.page));
+  return [...before, ...came];
+}
+// Back to a step on the way: what came after it is let go of, so the way over that page is the steps before it.
+async function goBackTo(pane, step, steps) {
+  const at = steps.indexOf(step);
+  trail[pane] = steps.slice(0, at).filter((s) => s.spot).map((s) => s.spot);
+  if (step.spot?.y != null) scrollMem.set(pane + ':' + step.page, step.spot.y);
+  await openDoc(step.page, { pane, back: true, hash: step.spot && step.spot.y == null && step.spot.slug ? step.spot.slug : undefined });
+}
+const WAY_SHOWN = 5;   // steps shown before the rest are folded into "…"
+function crumbsNav(pane, steps, quiet) {
+  const nav = el('nav', 'crumbs' + (quiet ? ' quiet' : ''));
+  nav.setAttribute('aria-label', 'Where this is, and the way back');
+  const draw = (all) => {
+    nav.replaceChildren();
+    const shown = all || steps.length <= WAY_SHOWN + 1 ? steps : steps.slice(-WAY_SHOWN);
+    if (shown !== steps) {
+      const more = el('button', 'more', quiet ? null : '…');
+      more.type = 'button';
+      if (quiet) more.dataset.name = '…';
+      more.title = `${steps.length - shown.length} more steps back`;
+      more.setAttribute('aria-label', more.title);
+      more.onclick = (e) => { e.stopPropagation(); draw(true); };
+      nav.append(more, el('span', 'sep', quiet ? null : '›'));
+    }
+    for (const step of shown) {
+      const b = el('button', step.spot ? 'came' : '', quiet ? null : step.name);
+      b.type = 'button';
+      if (quiet) { b.dataset.name = step.name; b.setAttribute('aria-label', step.name); }
+      b.title = step === steps[steps.length - 1] ? `Back to ${step.name}` : step.coll ? 'A collection' : step.name;
+      b.onclick = (e) => { e.stopPropagation(); if (aside(e)) openDoc(step.page, { pane, side: true }); else goBackTo(pane, step, steps); };
+      nav.append(b, el('span', 'sep', quiet ? null : '›'));
+    }
+  };
+  draw(false);
+  return nav;
+}
+function addCrumbs(article, pane, path, quiet = false) {
+  const steps = wayBack(pane, path);
+  if (steps.length) article.prepend(crumbsNav(pane, steps, quiet));
 }
 // Under the title and description of a folder's page (its front page, or the one made for it): what is in the
 // folder. One thing: its card. Folders: a card for each (an album, an author, a chapter's folder of notes), and
@@ -10655,7 +10766,7 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection' || kind === 'tag' || kind === 'sheet') addCollectionCrumbs(article, pane, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, folder, path);
+  if (kind === 'collection' || kind === 'tag' || kind === 'sheet') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
   // A collection's page has what is done to it under its title, as a folder's has; so has a tag's and a sheet's
   // (they were at the page's foot until 14 November 2026, far from the title they act on: REVIEW.md 132).
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); actsTop(article, acts); }
@@ -11508,17 +11619,19 @@ function versionsStrip(set, pane) {
     row.dataset.path = path;
     if (d === lead) row.classList.add('lead');
     const size = el('small', 'size', '');
-    const open = el('button', 'qlink', 'open'), beside = el('button', 'qlink', 'beside'), keep = el('button', 'qlink', 'keep this one'), apart = el('button', 'qlink', 'not the same');
+    const open = el('button', 'qlink', 'open'), beside = el('button', 'qlink', 'beside'), keep = el('button', 'qlink', 'keep this one'), apart = el('button', 'qlink', 'not the same'), over = el('button', 'qlink', 'replace the others with this…');
     open.onclick = () => openDoc(to, { pane });
     beside.onclick = () => openDoc(to, { side: true });
     beside.hidden = phone.matches;   // a phone shows one pane
     keep.title = 'Put the other versions away on this device; they stay on the hub, and “put away…” in the settings brings them back';
     keep.onclick = () => putAside(members.filter((x) => x !== d).map((x) => x.book || x.path));
     apart.title = 'Not a version of the others: taken out of this set, for every device';
+    over.title = 'Put this one in place of every other version, wherever it is, for every device; what it replaces is kept aside seven days';
+    over.onclick = () => askReplaceOthers(d, members);
     apart.onclick = () => saveAlike({ same: config.alike?.same || [], apart: [...(config.alike?.apart || []), ...members.filter((x) => x !== d).map((x) => [x.book || x.path, path])] });
     row.append(el('b', '', d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d)),
       el('small', '', [d.book ? 'EPUB' : sortKind(d), folderOf(path) || 'at the top', t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '', n ? `${n} note${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')),
-      size, open, beside, keep, apart);
+      size, open, beside, keep, over, apart);
     if (!d.book && kept.has(path)) row.append(el('small', '', 'on this device'));
     box.append(row);
     rowsEl.set(path, { row, d, size });
@@ -11551,6 +11664,107 @@ function versionsStrip(set, pane) {
     }
   })();
   return box;
+}
+// ---- replace the others with this one (19 November 2026, asked; REVIEW.md 147) ----------------------------------
+// From a set's strip: the chosen version is put in place of every other, wherever it is, for every device. Nothing is
+// written over outright: each other version is first taken off the hub as "remove this copy" does (DELETE /api/file,
+// kept aside seven days, "removed folders…" in the settings puts it back), then this one's bytes are sent to its path
+// (or, for another ending, beside it under its name with this one's: js/alike.js, replacePlan), and each is counted
+// only once the hub's SHA-256 of it is this one's. What cannot be written over (a folder served where it is, a locked
+// folder, a file not yet sent) is left and said so. Notes stay with their file: on one replaced at its path the reader
+// finds their words in the new text where it can; on one taken away they go aside with it. A copy this device kept of a
+// replaced version is fetched again and read back; the old copy stays until the new one is in.
+const pathOfDoc = (d) => d.book || d.path;
+const shownName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
+// What this device keeps of a path: the file, or a book's pages and what they need.
+const keptUnder = (p) => [...kept].filter((k) => k === p || k.startsWith(p + '/'));
+function replaceCannot(p) {
+  if (servedFolder(p)) return 'it is in a folder of your computer served where it is, which the hub never writes into';
+  if (gateOf(p)) return 'it is in a locked folder';
+  if (isPending(p)) return 'it is waiting to be sent from this device';
+  return '';
+}
+function askReplaceOthers(d, members) {
+  const src = pathOfDoc(d), others = members.filter((x) => x !== d), byPath = new Map(others.map((x) => [pathOfDoc(x), x]));
+  const taken = new Set([...allDocs.map((x) => x.book || x.path), ...pendingFiles.map((x) => x.path)]);
+  const plan = replacePlan(src, others.map(pathOfDoc), taken, replaceCannot), doing = plan.filter((x) => x.act !== 'skip');
+  const where = (p) => folderOf(p) || 'at the top';
+  showGate(`Replace the other versions with “${shownName(d)}”?`, (card) => {
+    card.classList.add('replaceAsk');
+    card.append(el('p', '', `This one (${where(src)}) is put in place of ${doing.length === 1 ? 'the other version' : `the ${doing.length} other versions`}, for every device. What it replaces is taken off the hub and kept aside seven days: “removed folders…” in the settings puts it back.`));
+    const list = el('ul', 'replacePlan');
+    for (const x of plan) {
+      const o = byPath.get(x.from), li = el('li', x.act);
+      const what = { replace: 'replaced by this one', move: `taken away; this one put there as “${x.to.split('/').pop()}”`, remove: 'taken away; this one is at that name already', skip: `left as it is: ${x.why}` }[x.act];
+      li.append(el('b', '', shownName(o)), el('small', '', `${where(x.from)} · ${what}`));
+      const n = noteCountOf(o);
+      if (n && x.act !== 'skip') li.append(el('small', 'warn', (n === 1 ? 'its note ' : `its ${n} notes `) + (x.act === 'replace' ? `stay${n === 1 ? 's' : ''}, found in the new text where the words are there` : `go${n === 1 ? 'es' : ''} aside with it (back if it is put back)`)));
+      if (keptUnder(x.from).length && x.act !== 'skip') li.append(el('small', '', 'on this device: fetched again once replaced'));
+      list.append(li);
+    }
+    card.append(list);
+    if (!doing.length) { card.append(el('p', 'sub', 'Nothing can be replaced.')); return; }
+    if (!net.online) { card.append(el('p', 'sub', 'The hub is out of reach: this needs it. Try again once it answers.')); return; }
+    const go = el('button', 'danger', `Replace ${doing.length === 1 ? 'it' : `all ${doing.length}`}`), no = el('button', '', 'Cancel');
+    no.onclick = closeGate;
+    go.onclick = () => replaceOthers(src, plan, card);
+    card.append(go, no);
+  }, true);
+}
+async function replaceOthers(src, plan, card) {
+  const say = el('p', 'replaceSay', 'Reading this one from the hub…');
+  card.querySelectorAll(':scope > button:not(.x)').forEach((b) => b.remove());
+  card.append(say);
+  const lines = [...card.querySelectorAll('.replacePlan li')], mark = (x, text, ok) => { const li = lines[plan.indexOf(x)]; li?.classList.add(ok ? 'done' : 'failed'); li?.append(el('small', ok ? 'ok' : 'warn', text)); };
+  let blob, sha;
+  try {
+    const r = await call(rawUrl(src));
+    if (!r.ok) throw new Error('the hub answered ' + r.status);
+    blob = await r.blob();
+    sha = await serverPrint(src);
+    if (!sha) throw new Error('the hub could not say what is in it');
+  } catch (e) { say.textContent = `Nothing was replaced: this one could not be read from the hub (${e.message}).`; return; }
+  const refetch = [];   // [from, to] kept on this device before
+  let done = 0, failed = 0;
+  for (const x of plan) {
+    if (x.act === 'skip') continue;
+    say.textContent = `Replacing ${done + failed + 1} of ${plan.filter((y) => y.act !== 'skip').length}…`;
+    const had = keptUnder(x.from);
+    try {
+      const gone = await api('/api/file?path=' + encodeURIComponent(x.from), 'DELETE');
+      if (x.act !== 'remove') {
+        const r = await call('/api/upload?path=' + encodeURIComponent(x.to), { method: 'POST', body: blob });
+        const a = await r.json().catch(() => ({}));
+        if (!r.ok || a.skipped) throw new Error(a.error || (a.skipped ? 'a file of that name came meanwhile' : 'the hub answered ' + r.status) + (gone.undo ? '; the old one is under “removed folders…”' : ''));
+        if (a.path && a.path !== x.to) x.to = a.path;   // the hub shortened its name
+        if ((await serverPrint(x.to)) !== sha) throw new Error('the hub’s file did not read back as this one');
+      }
+      if (had.length) refetch.push([x, had]);
+      for (const p of [x.from, x.to]) { bookEngines.delete(p); bookOpen.delete(p); scanSeen.delete(p); if (blobUrls.has(p)) { URL.revokeObjectURL(blobUrls.get(p)); blobUrls.delete(p); } if (remoteBlobs.has(p)) { URL.revokeObjectURL(remoteBlobs.get(p)); remoteBlobs.delete(p); } }
+      done++;
+      mark(x, x.act === 'remove' ? '✓ taken away' : '✓ replaced, read back from the hub', true);
+    } catch (e) { failed++; mark(x, '✗ ' + e.message, false); }
+  }
+  await loadDocs();
+  // This device's copies: fetched again from the hub and read back; the old one goes only once the new one is in, or
+  // when the version it was is no longer on the hub.
+  let fetched = 0, notFetched = 0;
+  for (const [x, had] of refetch) {
+    const fresh = x.act === 'remove' ? [] : docs.filter((y) => (y.path === x.to || y.path.startsWith(x.to + '/')) && keepablePath(y.path)).map((y) => y.path);
+    let got = true;
+    for (const p of fresh) if ((await keepCopy(p, true)) !== true) got = false;
+    if (!got) { notFetched++; continue; }
+    if (fresh.length) fetched++;
+    for (const p of had) if (!fresh.includes(p)) { await dropCopy(p); autoKept(p); }   // not let go of for auto-download: it was replaced, not removed by hand
+  }
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || docOf(p)?.gallery || plan.some((x) => p === x.to || p.startsWith(x.to + '/') || p === x.from))) showDoc(i, null, true); }   // the strips are drawn again with the set as it now is
+  renderTree(); renderNet(); paintFolderKeeps(); autoRun();
+  say.textContent = [`${done} of ${done + failed} replaced.`, failed ? 'The rest are as the lines say.' : '', fetched ? `${fetched} on this device fetched again.` : '', notFetched ? `${notFetched} could not be fetched again here: the old copy stays on this device.` : ''].filter(Boolean).join(' ');
+  card.querySelector('h2').textContent = failed ? (done ? 'Partly replaced' : 'Not replaced') : 'Replaced';
+  const ok = el('button', 'main', 'Done');
+  ok.onclick = closeGate;
+  card.append(ok);
+  ok.focus();
 }
 // "Same and alike" on the main front page: every set, the one that stands for it with the badge.
 function appendAlike(article, pane) {
@@ -13395,10 +13609,10 @@ function setVia(target, id) {
   save();
 }
 function clearVia() { if (state.via) { delete state.via; save(); } }
-function viaOf(path) {
+function viaOf(path, peek = false) {   // peek: only looks (the place of a page on the way back, not the one drawn)
   const v = state.via;
   if (!v || typeof v.root !== 'string' || !path) return null;
-  if (path !== v.root && !path.startsWith(v.root + '/')) { clearVia(); return null; }
+  if (path !== v.root && !path.startsWith(v.root + '/')) { if (!peek) clearVia(); return null; }
   const c = collById(v.id);
   return c && c.items.some((it) => targetPath(it.target) === v.root) ? v : null;
 }
@@ -13572,24 +13786,14 @@ function collectionBody(article, pane, id) {
     article.append(box);
   }
 }
-// Over a collection's title: the way to it, each step one press away, itself last and said to be a collection
-// ("Learner-servr › Music (collection)"; 14 November 2026, asked). From the front page, through the collections it is
-// in. A tag's and a sheet's page (no `id`) have the front page alone, as before.
-function addCollectionCrumbs(article, pane, id) {
-  const nav = el('nav', 'crumbs');
-  nav.setAttribute('aria-label', 'Where this is');
-  const steps = [], way = id ? collectionChain(collections, id) : [];
-  if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
-  for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
-  if (!steps.length && !way.length) return;
-  for (const step of steps) {
-    const b = el('button', '', step.name);
-    b.type = 'button';
-    if (step.coll) b.title = 'A collection';
-    b.onclick = (e) => { e.stopPropagation(); openDoc(step.page, { pane, side: aside(e) }); };
-    nav.append(b, el('span', 'sep', '›'));
-  }
-  if (way.length) { const here = el('span', 'here', way[way.length - 1].name); here.setAttribute('aria-current', 'page'); here.append(el('small', '', ' (collection)')); nav.append(here); }
+// Over a collection's title: the way to it (addCrumbs's), then itself, said to be a collection ("Learner-servr ›
+// Music (collection)"; 14 November 2026, asked). A tag's and a sheet's page (no `id`) end at the way to them.
+function addCollectionCrumbs(article, pane, path, id) {
+  const steps = wayBack(pane, path), c = id ? collById(id) : null;
+  if (!steps.length && !c) return;
+  const nav = crumbsNav(pane, steps, false);
+  if (c) { const here = el('span', 'here', c.name); here.setAttribute('aria-current', 'page'); here.append(el('small', '', ' (collection)')); nav.append(here); }
+  else nav.lastChild?.remove();   // no "›" after the last step
   const h1 = article.querySelector('h1');
   if (h1) h1.before(nav); else article.prepend(nav);
 }
@@ -15016,23 +15220,30 @@ function showMark(bar, mark) {
   if (b.left < a.left || b.right > a.right) bar.scrollLeft += b.left - a.left - 8;
 }
 function forgetTagScrolls(where) { for (const k of [...tagScrolls.keys()]) if (k.startsWith(where + '|')) tagScrolls.delete(k); }
+// Only tags supplied exclusively by Focus Aid clips are tucked away. Shared and user-created tags stay general.
+function tagSplit(every) {
+  const fromClips = (t) => !t.group && t.files.length > 0 && t.files.every((p) =>
+    p.split('/').some((part) => /^focus[ -]aid[ -]clips$/i.test(part)));
+  return { general: every.filter((t) => !fromClips(t)), clips: every.filter(fromClips) };
+}
+// A fold of tags ("Tags (12)"), opened or closed as it was left on this device (state.navTagsOpen).
+function drawTagFold(section, redraw, key, label, list) {
+  const host = section(' group'), fold = el('details', 'nav-tags');
+  fold.open = !!state.navTagsOpen?.[key];
+  fold.append(el('summary', '', label + ' (' + list.length + ')'));
+  fold.ontoggle = () => { state.navTagsOpen = { ...state.navTagsOpen, [key]: fold.open }; save(); };
+  host.append(fold);
+  drawGroups(() => { const body = el('div', 'tag-section'); fold.append(body); return body; }, redraw, list);
+}
+const drawClipTags = (section, redraw, list) => drawTagFold(section, redraw, 'clips', 'Focus Aid clips tags', list);
 // The groups, at the top of the file list.
 // `redraw` draws again what the marks are in: the file list, or the search when it is the way around (see drawNow).
 function drawGroups(section, redraw = renderTree, subset = null) {
   const every = subset || tagsShown();
   if (subset === null) {
-    // Only tags supplied exclusively by Focus Aid clips are tucked away. Shared and user-created tags stay general.
-    const fromClips = (t) => !t.group && t.files.length > 0 && t.files.every((p) =>
-      p.split('/').some((part) => /^focus[ -]aid[ -]clips$/i.test(part)));
-    const clips = every.filter(fromClips), general = every.filter((t) => !fromClips(t));
+    const { general, clips } = tagSplit(every);
     for (const [key, label, list] of [['tags', 'Tags', general], ['clips', 'Focus Aid clips tags', clips]]) {
-      if (!list.length) continue;
-      const host = section(' group'), fold = el('details', 'nav-tags');
-      fold.open = !!state.navTagsOpen?.[key];
-      fold.append(el('summary', '', label + ' (' + list.length + ')'));
-      fold.ontoggle = () => { state.navTagsOpen = { ...state.navTagsOpen, [key]: fold.open }; save(); };
-      host.append(fold);
-      drawGroups(() => { const body = el('div', 'tag-section'); fold.append(body); return body; }, redraw, list);
+      if (list.length) drawTagFold(section, redraw, key, label, list);
     }
     return;
   }
