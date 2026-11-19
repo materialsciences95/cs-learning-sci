@@ -3180,7 +3180,8 @@ const checks = [
     // limit, its foot under it; where it was scrolled to outlasts a redraw (a line kept draws the list again). And the
     // "Collections" line of the file list has a menu on a right click.
     const mds = readdirSync(ws, { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).filter((f) => f.endsWith('.md') && !f.startsWith('Focus Aid') && !f.startsWith('notes/')).slice(0, 30);
-    const many = Array.from({ length: 24 }, (_, i) => ({ tag: 'extra' + String(i).padStart(2, '0'), ts: i + 2, items: [{ label: 'Attack', target: 'attack.md' }] }));
+    // extra00 is the oldest tag but had something put under it last (the item's own ts): open, it leads the line.
+    const many = Array.from({ length: 24 }, (_, i) => ({ tag: 'extra' + String(i).padStart(2, '0'), ts: i + 2, items: [{ label: 'Attack', target: 'attack.md', ...(i ? {} : { ts: 1000 }) }] }));
     await api('/api/config', 'PUT', { tags: [...many, { tag: 'zlong', ts: 1, items: mds.map((f) => ({ label: f, target: f.split('/').map(encodeURIComponent).join('/') })) }] });
     for (const [name, opts] of [['a computer', COMPUTER], ['a phone', PHONE]]) {
       const p = await page(t, opts);
@@ -3200,6 +3201,10 @@ const checks = [
       });
       let n = await nav();
       check(t, n && n.lines === 1 && n.sideways && n.seen, `${name}: a tag pressed, the marks are one line scrolled sideways with the one pressed in sight`);
+      if (opts === COMPUTER) {
+        const order = await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .tags.one-row > .tag')].map((b) => b.dataset.chip));
+        check(t, order.slice(0, 4).join() === 'extra00,extra23,extra22,extra21' && order.at(-1) === 'zlong', `${name}: open, the marks run from the tag last added to (an item's own time, else the tag's) (${order.slice(0, 4)} … ${order.at(-1)})`);
+      }
       check(t, n && n.scrolls && n.tall <= n.limit && n.footUnder && !n.footIn, `${name}: what is under it is a list of its own, scrolled by itself, its foot under it (${Math.round(n?.tall)}px)`);
       // Scrolled down, then a line kept (which draws the list again): it is where it was.
       await p.evaluate(() => { const l = document.querySelector('#tree .tag-open .tag-items'); l.scrollTop = 200; l.dispatchEvent(new Event('scroll')); });
@@ -3365,6 +3370,7 @@ const checks = [
     let tags;
     for (let i = 0; i < 40; i++) { await p.waitForTimeout(100); tags = (await api('/api/config')).tags; if (tags.find((g) => g.tag === 'reading').items.length) break; }
     check(t, tags.find((g) => g.tag === 'reading').items.some((it) => it.target === 'attack.md'), 'Enter puts the document under the one offered');
+    check(t, typeof tags.find((g) => g.tag === 'reading').items.find((it) => it.target === 'attack.md')?.ts === 'number', '  with when it was put there, which the hub keeps');
     await p.keyboard.type('brand new');
     await until(p, () => /new tag/.test(document.querySelector('#tagAsk .tagSug[aria-selected="true"]')?.textContent || ''));
     await p.keyboard.press('Enter');
@@ -3377,6 +3383,16 @@ const checks = [
     check(t, true, '  and a tag it is under already is marked so');
     await p.keyboard.press('Escape');
     await until(p, () => document.getElementById('tagAsk').hidden);
+    // Many long names: each line as tall as its words, none running over the next (19 November 2026).
+    await api('/api/config', 'PUT', { tags: Array.from({ length: 14 }, (_, i) => ({ tag: `a-rather-long-tag-name-that-wraps-onto-two-lines-${i}`, ts: i, items: [] })) });
+    const q = await page(t);
+    await open(q, 'attack.md');
+    await until(q, () => document.querySelector('#tagBtn') && !document.querySelector('#tagBtn').disabled);
+    await q.click('#tagBtn');
+    await until(q, () => document.querySelectorAll('#tagAsk .tagSug').length >= 5);
+    const lines = await q.evaluate(() => [...document.querySelectorAll('#tagAsk .tagSug')].map((b) => { const r = b.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, cut: b.scrollHeight > b.clientHeight + 1 }; }));
+    check(t, lines.every((l, i) => !l.cut && (!i || l.top >= lines[i - 1].bottom - 1)), `  a long name keeps its line whole and runs over no other (${lines.filter((l) => l.cut).length} cut)`);
+    await q.keyboard.press('Escape');
     // On a phone, from the page's ⋯: Tag… opens the same box.
     const m = await page(t, PHONE);
     await open(m, 'styled.html');
@@ -3932,7 +3948,7 @@ const checks = [
     await open(p, 'tag:linear-algebra/');
     await until(p, () => document.querySelector('.pane.active .tagList .item.from-file'));
     const only = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
-    check(t, only.files === 1 && !only.removes && only.acts[0] === 'add things…' && only.acts.slice(1).every((a) => /^keep /.test(a)), `#linear-algebra's page: the clip, no "remove…", only "add things…" (and keeping it on this device): ${JSON.stringify(only)}`);
+    check(t, only.files === 1 && !only.removes && only.acts[0] === 'add things…' && only.acts.slice(1).every((a) => /^(keep |auto-download)/.test(a)), `#linear-algebra's page: the clip, no "remove…", only "add things…" (and keeping it on this device, or auto-downloading it): ${JSON.stringify(only)}`);
     await open(p, 'tag:eigen/');
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 3);
     const both = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });

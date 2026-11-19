@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1155,6 +1155,178 @@ async function collectionOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Auto-download for a tag (19 November 2026; app.js, "auto-download"; js/autokeep.js): turned on from the tag's page on
+// one phone, with what is under it already; what another device then puts under it is kept by itself; a second phone
+// that only opens the hub keeps all of it with nothing pressed, and opens it with the hub's process stopped; turned off
+// on the first, asked, its copies removed there. A second tag turned on "from now on" leaves what was under it alone.
+async function autoKeepOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const cfg = () => fetch(base + '/api/config').then((r) => r.json());
+  const tagsWere = ((await cfg()).tags || []).filter((g) => !['autodl', 'later'].includes(g.tag));
+  const setTags = (auto, later) => json('/api/config', 'PUT', { tags: [...tagsWere, { tag: 'autodl', ts: Date.now(), items: auto.map((t) => ({ label: t, target: t })) }, { tag: 'later', ts: Date.now(), items: later.map((t) => ({ label: t, target: t })) }] });
+  await setTags(['kept/paper.pdf'], ['README.md']);
+  await json('/api/config', 'PUT', { autoKeep: [] });
+  const shot = async (p, file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const phone = async () => {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+    ctx.setDefaultTimeout(15000);
+    const p = await ctx.newPage();
+    p.on('pageerror', (e) => errors.push(e.message));
+    const until = (fn, arg, timeout = 20000) => p.waitForFunction(fn, arg, { timeout });
+    const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary')); };
+    const size = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); return (await idb.size('docs', store.get('hub:config')?.root + '|' + path)) || 0; }, path);
+    const press = (sel, text) => p.evaluate(([sel, text]) => { const b = [...document.querySelectorAll(sel)].find((x) => x.textContent.includes(text)); if (!b) throw new Error('no button ' + text); b.click(); }, [sel, text]);
+    return { ctx, p, until, start, size, press };
+  };
+  const A = await phone();
+  let B = null;
+  try {
+    await A.start();
+    await A.p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await A.p.evaluate(() => !!navigator.serviceWorker.controller))) await A.start();
+    // On, from the tag's page, with what is under it now: the dialog says what the browser reports of its room.
+    await A.start('tag:autodl/');
+    await A.until(() => document.querySelector('#panes .pane.active button.autoB'));
+    await A.press('#panes .pane.active button.autoB', 'auto-download');
+    await A.until(() => /Auto-download #autodl/.test(document.getElementById('gate').innerText));
+    const dialog = await A.p.evaluate(() => document.getElementById('gate').innerText.replace(/\s+/g, ' '));
+    check(/every device/.test(dialog) && /reports .* used of the .* it allows/.test(dialog) && /1 file is under it now/.test(dialog), `turning it on says what it does, the browser's room, and what is under it now (${dialog.slice(0, 200)}…)`);
+    await shot(A.p, 'turn-on-phone.png');
+    await A.press('#gate button', 'Those too');
+    await A.until(async () => true);
+    for (let i = 0; i < 100 && !(await A.size('kept/paper.pdf')); i++) await A.p.waitForTimeout(200);
+    check((await A.size('kept/paper.pdf')) > 0, 'what was under it is kept on this device by itself, and reads back from its storage');
+    let sent = (await cfg()).autoKeep || [];
+    check(sent.some((e) => e.target === '#autodl' && e.on && !e.before), `the hub keeps it on, for every device (${JSON.stringify(sent)})`);
+    // Another device puts something new under the tag: this phone keeps it with nothing pressed.
+    await setTags(['kept/paper.pdf', 'kept/photo.png'], ['README.md']);
+    for (let i = 0; i < 150 && !(await A.size('kept/photo.png')); i++) await A.p.waitForTimeout(200);
+    check((await A.size('kept/photo.png')) > 0, 'what another device puts under it later is kept here by itself');
+    const btn = await A.p.evaluate(() => document.querySelector('#panes .pane.active button.autoB')?.getAttribute('aria-pressed'));
+    check(btn === 'true', 'the tag\'s page says it auto-downloads');
+    // "From now on": what is under the second tag now is left alone.
+    await A.start('tag:later/');
+    await A.until(() => document.querySelector('#panes .pane.active button.autoB'));
+    await A.press('#panes .pane.active button.autoB', 'auto-download');
+    await A.until(() => /Auto-download #later/.test(document.getElementById('gate').innerText));
+    await A.press('#gate button', 'Only what is added from now on');
+    for (let i = 0; i < 50 && !((await cfg()).autoKeep || []).some((e) => e.target === '#later'); i++) await A.p.waitForTimeout(200);
+    await A.p.waitForTimeout(2500);
+    sent = (await cfg()).autoKeep || [];
+    check(sent.some((e) => e.target === '#later' && e.on && e.before?.includes('README.md')) && !(await A.size('README.md')), `"only what is added from now on" leaves what was under it alone (${JSON.stringify(sent.find((e) => e.target === '#later'))})`);
+    // A collection's page has the same button; a collection holding the tag says it is not itself auto-downloaded.
+    const collsWere = ((await cfg()).collections || []).filter((c) => c.id !== 'cAuto');
+    await json('/api/config', 'PUT', { collections: [...collsWere, { id: 'cAuto', name: 'Field notes', ts: Date.now(), items: [{ target: '#autodl' }, { target: 'README.md' }] }] });
+    await A.start('collection:cAuto/');
+    await A.until(() => document.querySelector('#panes .pane.active article button.autoB'));
+    const coll = await A.p.evaluate(() => ({ b: document.querySelector('#panes .pane.active article button.autoB').textContent, wide: document.documentElement.scrollWidth <= innerWidth }));
+    check(coll.b === 'auto-download\u2026' && coll.wide, `a collection's page offers auto-download beside "+ Add…" (${JSON.stringify(coll)})`);
+    await shot(A.p, 'collection-page-phone.png');
+    // A second phone: opens the hub, presses nothing, and has everything under #autodl.
+    B = await phone();
+    await B.start();
+    await B.p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await B.p.evaluate(() => !!navigator.serviceWorker.controller))) await B.start();
+    for (let i = 0; i < 150 && !((await B.size('kept/paper.pdf')) && (await B.size('kept/photo.png'))); i++) await B.p.waitForTimeout(200);
+    check((await B.size('kept/paper.pdf')) > 0 && (await B.size('kept/photo.png')) > 0 && !(await B.size('README.md')), 'another phone that only opens the hub keeps everything under the tag, by itself, and not what was left alone');
+    await B.p.waitForTimeout(1500);
+    await stopHub();
+    await B.start('kept/paper.pdf');
+    await B.until(() => document.querySelector('#panes .pane.active .viewer.pdfv canvas'), null, 30000).then(() => check(true, 'with the hub\'s process stopped, that phone opens the auto-downloaded PDF'), () => check(false, 'with the hub\'s process stopped, that phone opens the auto-downloaded PDF'));
+    await B.start('tag:autodl/');
+    await B.until(() => document.querySelector('#panes .pane.active button.autoB'));
+    await shot(B.p, 'tag-page-server-off-phone.png');
+    // Turned off on the first phone, with the hub still off: asked, the copies removed here; the change waits to be sent.
+    await A.start('tag:autodl/');
+    await A.until(() => document.querySelector('#panes .pane.active button.autoB[aria-pressed="true"]'));
+    await A.press('#panes .pane.active button.autoB', 'auto-downloads');
+    await A.until(() => /Stop auto-downloading #autodl/.test(document.getElementById('gate').innerText));
+    const ask = await A.p.evaluate(() => [...document.querySelectorAll('#gate button')].map((b) => b.textContent));
+    check(ask.includes('Stop, keep the copies') && ask.some((t) => /remove the 2 copies/.test(t)), `turning it off asks whether the copies go, keeping them a choice (${ask.join(' | ')})`);
+    await shot(A.p, 'turn-off-phone.png');
+    await A.press('#gate button', 'remove the 2 copies');
+    for (let i = 0; i < 50 && (await A.size('kept/paper.pdf')); i++) await A.p.waitForTimeout(200);
+    check(!(await A.size('kept/paper.pdf')) && !(await A.size('kept/photo.png')), 'the copies are gone from that phone');
+    await startHub();
+    let off = null;
+    for (let i = 0; i < 100; i++) { off = ((await cfg()).autoKeep || []).find((e) => e.target === '#autodl'); if (off && !off.on) break; await A.p.waitForTimeout(200); }
+    check(off && off.on === false, 'turned off with the hub out of reach, it is sent once the hub answers');
+    await A.p.waitForTimeout(3000);
+    check(!(await A.size('kept/paper.pdf')), 'and nothing comes back by itself');
+  } catch (e) { check(false, 'auto-download: ' + e.message.split('\n')[0]); }
+  await A.ctx.close();
+  await B?.ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
+// Tags with the hub's process stopped (19 November 2026): a tag opened in the file list puts its marks on one line,
+// the tag last added to first (an item's own `ts`, else the tag's); something put under a tag with the hub off moves
+// that tag to the front at once, is kept on this device, and reaches the hub with its time once the hub answers. And
+// the box that adds by name keeps each line whole however long the name.
+async function tagOrderOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  await json('/api/config', 'PUT', { tags: [
+    { tag: 'oldest', ts: 1000, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: Date.now() - 60000 }] },   // made first, added to a minute ago
+    { tag: 'middle', ts: Date.now() - 3600000, items: [{ label: 'photo', target: 'kept/photo.png' }] },              // no item times: the tag's own
+    { tag: 'newest-made', ts: Date.now() - 1800000, items: [{ label: 'quiet', target: 'kept/quiet.wav', ts: Date.now() - 1800000 }] },
+    { tag: 'quiet-one', ts: 500, items: [{ label: 'song', target: 'kept/song.html', ts: 500 }] },
+  ] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const marks = () => p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .tags > .tag')].map((b) => b.dataset.chip));
+  const press = async (tag) => {
+    await p.evaluate(() => { for (const d of document.querySelectorAll('#tree details.nav-tags')) d.open = true; });
+    await until((t) => document.querySelector(`#tree .sect.group .tag[data-chip="${t}"]`), tag);
+    await p.evaluate((t) => document.querySelector(`#tree .sect.group .tag[data-chip="${t}"]`).click(), tag);
+    await until((t) => document.querySelector(`#tree .sect.group .tags.one-row .tag[data-chip="${t}"][aria-expanded="true"]`), tag);
+  };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.waitForTimeout(500);
+    await stopHub();
+    await start();
+    await p.tap('#mFiles');
+    await press('middle');
+    await p.waitForTimeout(200);
+    const open1 = await marks();
+    check(open1.slice(0, 4).join() === 'oldest,newest-made,middle,quiet-one', `with the hub off, a tag opened: its marks run from the one last added to (${open1.slice(0, 4)})`);
+    await p.evaluate(() => { const b = document.querySelector('#tree .tags.one-row'); b.scrollLeft = 0; });
+    await shot('open-tag-ordered-server-off-phone.png');
+    // Put something under "quiet-one" with the hub off, from its "+ add…": it comes first.
+    await press('quiet-one');
+    await p.evaluate(() => document.querySelector('#tree .tag-open .group-foot .qlink:nth-child(2)').click());
+    await until(() => !document.getElementById('tagAsk').hidden);
+    await p.keyboard.type('paper');
+    await until(() => /paper/.test(document.querySelector('#tagAsk .tagSug[aria-selected="true"]')?.textContent || ''));
+    await p.keyboard.press('Enter');
+    await until(() => document.querySelector('#tree .tags.one-row > .tag')?.dataset.chip === 'quiet-one').then(() => check(true, 'something put under a tag with the hub off moves it to the front of the line'), () => check(false, 'something put under a tag with the hub off moves it to the front of the line'));
+    await p.keyboard.press('Escape');
+    await until(() => document.getElementById('tagAsk').hidden);
+    await p.evaluate(() => { const b = document.querySelector('#tree .tags.one-row'); b.scrollLeft = 0; });
+    await shot('added-offline-moves-first-server-off-phone.png');
+    const kept = await p.evaluate(async () => { const { store } = await import('/local.js'); return store.get('groups:' + store.get('hub:config')?.root); });
+    check(Array.isArray(kept) && typeof kept.find((g) => g.tag === 'quiet-one')?.items.find((it) => it.target === 'kept/paper.pdf')?.ts === 'number', 'kept on this device with when it was put there');
+    await startHub();
+    await start();   // the reader started with the hub in reach sends what is due
+    let back;
+    for (let i = 0; i < 60; i++) { await p.waitForTimeout(500); back = (await fetch(base + '/api/config').then((r) => r.json())).tags?.find((g) => g.tag === 'quiet-one'); if (back?.items.length === 2) break; }
+    check(typeof back?.items.find((it) => it.target === 'kept/paper.pdf')?.ts === 'number', `the hub back, it reaches the hub with its time (${JSON.stringify(back?.items.map((it) => it.target))})`);
+  } catch (e) { check(false, 'tags in order: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -1172,6 +1344,10 @@ try {
   if (runs('sheets')) await sheetsOff('[sheets, as an iPhone] ', IPHONE);
   if (runs('collection')) await collectionOff('[collection] ', null);
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
+  if (runs('tags')) await tagOrderOff('[tags in order] ', null);
+  if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
+  if (runs('auto')) await autoKeepOff('[auto-download] ', null);
+  if (runs('auto')) await autoKeepOff('[auto-download, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';

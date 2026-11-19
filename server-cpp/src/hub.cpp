@@ -14,6 +14,7 @@
 // between systems through platform.hpp and fs.hpp.
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -3137,11 +3138,13 @@ static http::Response answer(http::Request &req) {
         int n = 0;
         const cJSON *it;
         cJSON_ArrayForEach(it, items) {
-          const cJSON *label = cJSON_GetObjectItemCaseSensitive(it, "label"), *target = cJSON_GetObjectItemCaseSensitive(it, "target");
+          const cJSON *label = cJSON_GetObjectItemCaseSensitive(it, "label"), *target = cJSON_GetObjectItemCaseSensitive(it, "target"), *its = cJSON_GetObjectItemCaseSensitive(it, "ts");
           if (n >= 2000 || !shown(target, 1000)) continue;
           cJSON *x = cJSON_CreateObject();
           cJSON_AddStringToObject(x, "label", shown(label, 200) ? label->valuestring : "");
           cJSON_AddStringToObject(x, "target", target->valuestring);
+          // When it was put under the tag (19 November 2026): the reader orders an open tag's marks by it.
+          if (cJSON_IsNumber(its) && its->valuedouble >= 0) cJSON_AddNumberToObject(x, "ts", its->valuedouble);
           cJSON_AddItemToArray(list, x);
           n++;
         }
@@ -3328,6 +3331,63 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "folderPics");
       if (order.empty()) cJSON_Delete(clean);
       else cJSON_AddItemToObject(file.p, "folderPics", clean);
+    }
+    // Auto-download (19 November 2026; TODO.md, "Auto-download for tags and collections"): a tag or a collection whose
+    // things every device keeps by itself. Each { "target", "on", "ts", "before" }: "#tag" or "collection:<id>" (text
+    // without control characters, up to 1000 bytes), whether it is on (false kept, so a device that turned it on while
+    // out of reach and sends its list later is outvoted by the later word), when it was last changed, and, only when on,
+    // the paths under it when it was turned on "from now on", left alone (text without control characters, up to 1000
+    // bytes each; 20,000 in all). A target seen twice keeps the later; up to 500. The whole list is replaced; an empty one
+    // takes the key out. The server reads nothing in it beyond this: what is under a target is the reader's to say.
+    const cJSON *ak = cJSON_GetObjectItemCaseSensitive(body.p, "autoKeep");
+    if (cJSON_IsArray(ak)) {
+      const auto plain = [](const string &t) { return !t.empty() && t.size() <= 1000 && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; }); };
+      const auto target_ok = [&](const string &t) {
+        if (!plain(t)) return false;
+        if (t[0] == '#') return t.size() > 1;
+        if (t.compare(0, 11, "collection:") != 0) return false;
+        const string id = t.substr(11);
+        return !id.empty() && id.size() <= 40 && std::all_of(id.begin(), id.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
+      };
+      struct Auto { double ts; bool on; const cJSON *before; };
+      std::map<string, Auto> by;
+      std::vector<string> order;
+      const cJSON *o;
+      cJSON_ArrayForEach(o, ak) {
+        const cJSON *target = cJSON_GetObjectItemCaseSensitive(o, "target"), *ts = cJSON_GetObjectItemCaseSensitive(o, "ts"), *on = cJSON_GetObjectItemCaseSensitive(o, "on");
+        if (!cJSON_IsString(target) || !target->valuestring || !cJSON_IsBool(on)) continue;
+        const string t = target->valuestring;
+        if (!target_ok(t)) continue;
+        const double when = cJSON_IsNumber(ts) && ts->valuedouble >= 0 ? ts->valuedouble : 0;
+        const Auto a{when, cJSON_IsTrue(on) != 0, cJSON_GetObjectItemCaseSensitive(o, "before")};
+        auto at = by.find(t);
+        if (at == by.end()) { if (order.size() >= 500) continue; order.push_back(t); by[t] = a; }
+        else if (when >= at->second.ts) at->second = a;
+      }
+      cJSON *clean = cJSON_CreateArray();
+      size_t room = 20000;
+      for (const string &t : order) {
+        const Auto &a = by[t];
+        cJSON *x = cJSON_CreateObject();
+        cJSON_AddStringToObject(x, "target", t.c_str());
+        cJSON_AddBoolToObject(x, "on", a.on);
+        cJSON_AddNumberToObject(x, "ts", a.ts);
+        if (a.on && cJSON_IsArray(a.before)) {
+          cJSON *bf = cJSON_CreateArray();
+          const cJSON *p;
+          cJSON_ArrayForEach(p, a.before) {
+            if (!room) break;
+            if (!cJSON_IsString(p) || !p->valuestring || !plain(p->valuestring)) continue;
+            cJSON_AddItemToArray(bf, cJSON_CreateString(p->valuestring));
+            room--;
+          }
+          if (cJSON_GetArraySize(bf)) cJSON_AddItemToObject(x, "before", bf); else cJSON_Delete(bf);
+        }
+        cJSON_AddItemToArray(clean, x);
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "autoKeep");
+      if (order.empty()) cJSON_Delete(clean);
+      else cJSON_AddItemToObject(file.p, "autoKeep", clean);
     }
     // The sheets (13 November 2026; TODO.md, "Sheets: highlights and notes brought together"): pages of the reader that
     // bring together the highlights and notes a rule finds, the same on every device. Each { "id", "name", "ts", "rule",
