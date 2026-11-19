@@ -1,11 +1,4 @@
 // Kept on this device, then opened with the server off: the reader on a phone, its service worker allowed, keeps
-// The way back over a page's title (part "way"): three folders' front pages (kept on the device by themselves), each
-// linking to the next.
-for (const [f, title, next] of [['a', 'Alpha', 'b'], ['b', 'Beta', 'c'], ['c', 'Gamma', null]]) {
-  mkdirSync(join(ws, 'way', f), { recursive: true });
-  writeFileSync(join(ws, 'way', f, 'FRONTPAGE.md'), `# ${title}\n\n${next ? `[On to the next](../${next}/FRONTPAGE.md)` : 'The end of the way.'}\n`);
-}
-
 // everything through its own buttons ("keep all …" in the settings), then the server is stopped (the process, not a
 // browser setting) and each kind of file is opened again from what this device holds. A scratch copy of the sample
 // under server-cpp/build/offline-test/ (ignored by git); never the live workspace.
@@ -98,6 +91,13 @@ writeFileSync(join(ws, 'kept', 'gauntlet.html'), '<!doctype html><html lang="en"
 mkdirSync(join(ws, 'names'), { recursive: true });
 writeFileSync(join(ws, 'names', 'long.md'), '# Discrete Mathematics for Coding Interviews: the TypeScript Edition, with every proof worked through\n\nA long title.\n');
 writeFileSync(join(ws, 'names', 'short.md'), '# Short\n\nA short title.\n');
+
+// The way back over a page's title (part "way"): three folders' front pages (kept on the device by themselves), each
+// linking to the next.
+for (const [f, title, next] of [['a', 'Alpha', 'b'], ['b', 'Beta', 'c'], ['c', 'Gamma', null]]) {
+  mkdirSync(join(ws, 'way', f), { recursive: true });
+  writeFileSync(join(ws, 'way', f, 'FRONTPAGE.md'), `# ${title}\n\n${next ? `[On to the next](../${next}/FRONTPAGE.md)` : 'The end of the way.'}\n`);
+}
 
 let server;
 async function startHub() {
