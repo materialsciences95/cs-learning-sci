@@ -1,6 +1,6 @@
 # Hub — to do
 
-## An open tag's marks, the one last added to first (19 November 2026; `REVIEW.md` 145)
+## An open tag's marks, the one last added to first; long names on one line (19 November 2026; `REVIEW.md` 145)
 
 Asked: "when a tag is open on the nav, and the pills go ordered horizontal to show the contents underneath, order the tag pills in order of latest added to". Read as: the tag whose newest item was put under it most recently comes first.
 
@@ -8,6 +8,7 @@ Asked: "when a tag is open on the nav, and the pills go ordered horizontal to sh
 - [x] With a tag open (the marks on one line over its list: `drawGroups`), the marks run by `tagLatest`, latest first, ties in their old order (`byLatestAdded`). Closed, the marks keep the order they had. The file list and the find box's tags both, being one function.
 - [x] The box that adds by name ("Add under #tag", the tag box on a document): a long name wrapped onto two lines and ran over the next line, the lines being squeezed in their column held to 260px; now each line is as tall as its words (`#tagAsk .tagSug { flex: none }`).
 - [x] Checked: `test/browser.mjs` ("a tag's list scrolls by itself": the order; "tag a document": the item's time kept by the hub, and no line cut or over another, which fails on the old CSS); `test/offline.mjs` part `tags`, server stopped, as Chromium and as an iPhone (the order, something added with the hub off moving its tag first, kept on the device with its time, sent with it once the hub is back); `make test`, the small profile.
+- [x] Long names in a list (asked the same day: "when in table view for a tag or collection etc, long names expand the height of the table row - just truncate the name, show whole thing on hover or initial tap of the row"): a folder's and a collection's table and a tag's page hold a name to one line, cut with an ellipsis (`rowName`; `table.files td.name` takes what the other columns leave, `max-width: 0`). The whole name is its title, seen on hover; where there is no hover, the first tap on a row whose name is cut shows it whole (`.whole`) and the next opens it (`tapShowsWhole`); another row tapped puts the first back. `test/offline.mjs` part `names`, the server stopped, as Chromium and as an iPhone (row as tall as a short one's; first tap whole, nothing opened; second tap opens), and the table and tag checks of `test/browser.mjs`.
 - [ ] The front page's Tags box (`.latest.tagbox`) orders its marks as before (`tagsShown(true)`, by the tag's `ts`), not by `tagLatest`: the same for tags added to since this change, it differs only for a tag renamed. Not asked.
 - [ ] The server needs a restart to keep the items' times; until then they are dropped and the order falls back to the tags' own times.
 - [ ] Not seen on the iPhone; not built on Windows (one line of `hub.cpp`, no platform code).
