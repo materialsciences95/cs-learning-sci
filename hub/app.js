@@ -5,6 +5,7 @@ import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
 import { alikeSets } from './js/alike.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
+import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
@@ -1601,6 +1602,8 @@ async function cameBack() {
   if (!net.online) return;
   if (store.get('thumbsOffDue:' + config.root)) sendThumbsOff();   // thumbnails hidden or brought back while out of reach
   if (store.get('folderPicsDue:' + config.root)) sendFolderPicks();   // a folder's picture chosen while out of reach
+  if (store.get('autoKeepDue:' + config.root)) sendAutoKeep();   // an auto-download turned on or off while out of reach
+  autoFailed.clear();   // what failed out of reach is tried again (loadDocs, below, looks)
   // Started without the server: now it can say which device this is.
   if (!session) { try { const r = await call('/api/session', { quiet: true }); if (r.status === 401) return askToPair(); if (r.ok) session = await r.json(); } catch { return; } }
   await loadDocs();
@@ -2347,6 +2350,9 @@ function renderNet() {
   box.append(el('span', 'dot'), el('b', '', net.online ? 'Connected to the server' : 'Server not reachable'), savedEl);
   if (!net.online) box.append(el('div', 'sub', 'Working from the copies on this device. New notes and files are held here and sent when it is back.'));
   if (outbox.length) box.append(el('div', 'sub', `${outbox.length} change${outbox.length > 1 ? 's' : ''} waiting to be sent`));
+  // Auto-download at work (autoGo), or stopped for want of room (the reason is said under it, roomSaid).
+  if (keeping?.label === AUTO_LABEL) box.append(el('div', 'sub', `Auto-downloading what is new under your tags and collections: ${keeping.done} of ${keeping.total}…`));
+  else if (autoRoom) box.append(el('div', 'say', 'Auto-download stopped: this browser has no room left. Remove copies under “On this device”, and it goes on.'));
   if (stuck) box.append(el('div', 'say', stuck));
   if (refused.length) {
     const list = el('div', 'say', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
@@ -2577,6 +2583,7 @@ async function keepCopy(path, quiet) {
     askDurable();
     stored = true;
     if (roomSaid) { roomSaid = ''; renderNet(); }   // room was found after all
+    if (keeping?.label !== AUTO_LABEL) autoKept(path);   // kept by hand: no longer let go of
     await keepParts(path, body.text);
   } catch (e) {
     if (!e?.offline) stored = noteRefusal(e, path) ? 'room' : false;
@@ -2758,7 +2765,7 @@ async function catchUpParts() {
 }
 // "keep all": one after another, saying how far it has got.
 let keeping = null;   // { label, done, total } while it runs
-async function keepAll(label, items, key) {   // `key`: the book these are the pages of, for the bar on its line
+async function keepAll(label, items, key, each) {   // `key`: the book these are the pages of, for the bar on its line; `each(path, got)`: told of each file
   if (keeping) return;
   keeping = { label, done: 0, total: items.length };
   renderNet();
@@ -2767,6 +2774,7 @@ async function keepAll(label, items, key) {   // `key`: the book these are the p
   for (const d of items) {
     if (!net.online) break;
     const got = await keepCopy(d.path, true);
+    each?.(d.path, got);
     if (got === 'room') break;   // no room: the rest would fail the same way
     if (got) keeping.done++; else keeping.failed = (keeping.failed || 0) + 1;
     if (key) setGot(key, keeping.done / keeping.total);
@@ -2779,6 +2787,7 @@ async function keepAll(label, items, key) {   // `key`: the book these are the p
   renderNet();
   renderPlayers();
   paintFolderKeeps();
+  autoRun();   // what came under an auto-downloaded tag or collection meanwhile
 }
 // What in a folder ('': the whole workspace) can be kept on this device: every file in it, however far down (a book's
 // pages among them), but what the reader makes itself, what is waiting to be sent, a file of saved links, and what is
@@ -2810,12 +2819,7 @@ async function dropFolder(folder) {
 // The same for a tag: every file it stands for (what was put under it, folders, books and collections followed, and the
 // files tagged so in themselves: expandTarget), as a folder's are counted (keepableIn). Kept the same way, one file after
 // another, each counted only once read back from this device (keepCopy); the bar says how far it has got.
-function tagHere(tag) {
-  const paths = new Set(expandTarget('#' + tag));
-  const items = docs.filter((d) => paths.has(d.path) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
-  const missing = items.filter((d) => !kept.has(d.path));
-  return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, busy: keeping?.label === '#' + tag };
-}
+const tagHere = (tag) => targetHere('#' + tag);
 async function keepTag(tag) {
   const { missing } = tagHere(tag);
   if (missing.length) await keepAll('#' + tag, missing);
@@ -3132,6 +3136,8 @@ async function statusFlyout(from) {
 }
 async function dropCopy(path) {
   if (pinned(path)) return;   // the front page stays (pinned, below)
+  autoDropped(path);   // auto-downloaded: let go of on this device, not fetched again
+  autoRoom = false;   // room made: auto-download may go on
   await idb.del('docs', keyOf(path));
   if (isAudio(path)) await dropArt(path);
   if (docOf(path)?.links && !hub.url) await dropCards(path);
@@ -4627,6 +4633,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   renderNet();
   renderPlayers();
   pinFront();   // behind the list: the front page's copy, if this device has none yet
+  autoRun();   // anything new under a tag or collection that auto-downloads
 }
 
 // ---- only what is on this device ---------------------------------------------------------
@@ -10129,6 +10136,167 @@ function setFolderPick(root, pick) {
   sendFolderPicks();
   thumbsRedraw();
 }
+// ---- auto-download for a tag or a collection, on every device (19 November 2026, asked) ----
+// "Auto-download on every device…" on a tag's or a collection's menu (and its page): whatever is put under it is kept
+// on every device that opens the hub, by itself, as "keep" would keep it (keepCopy: counted only once read back from
+// this device's storage; for want of room it stops and says so, with what the browser reports). Kept on the hub with
+// the settings (hub.json's "autoKeep"; js/autokeep.js, validAuto and mergeAuto) and on this device, so it holds offline
+// and a change made out of reach is sent when the hub answers. Turned on, it asks whether what is under it already comes
+// too, or only what is added from now on (those then left alone on every device: the entry's `before`). Turned off, it
+// asks whether this device's copies go too; keeping them is a choice, and only the auto-download stops. A copy removed
+// from this device by hand while auto-downloaded is let go of here (`autoLetGo`, this device's), not fetched again.
+let autoKeeps = [];   // [{ target, on, ts, before }]
+let autoLetGo = new Set(), autoFailed = new Set(), autoRoom = false, autoTimer = 0, autoCover = null;
+const isAutoOn = (target) => autoOn(autoKeeps, target);
+function loadAutoKeep() {
+  const root = config.root, mine = validAuto(store.get('autoKeep:' + root)), theirs = validAuto(config.autoKeep), due = store.get('autoKeepDue:' + root);
+  autoKeeps = due && mine ? mergeAuto(theirs || [], mine) : theirs || mine || [];
+  store.set('autoKeep:' + root, autoKeeps);
+  autoLetGo = new Set(store.get('autoLetGo:' + root) || []);
+  autoFailed.clear();
+  autoRoom = false;
+  autoCover = null;
+  if (due) sendAutoKeep();
+}
+async function sendAutoKeep() {
+  const root = config.root;
+  store.set('autoKeepDue:' + root, true);
+  try {
+    const c = await api('/api/config', 'PUT', { autoKeep: autoKeeps });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('autoKeepDue:' + root, false);
+  } catch { /* still due: sent when the hub answers again */ }
+}
+// The settings were read again because hub.json changed (another device turned one on or off): taken, if they differ.
+function autoKeepChanged() {
+  if (store.get('autoKeepDue:' + config.root)) return;
+  const theirs = validAuto(config.autoKeep) || [];
+  if (JSON.stringify(theirs) === JSON.stringify(autoKeeps)) return;
+  autoKeeps = theirs;
+  store.set('autoKeep:' + config.root, autoKeeps);
+  autoRedraw();
+  autoRun();
+}
+function setAutoKeep(target, on, before = null) {
+  autoKeeps = setAuto(autoKeeps, target, on, before);
+  store.set('autoKeep:' + config.root, autoKeeps);
+  if (on && !before) { for (const p of expandTarget(target)) autoLetGo.delete(p); saveLetGo(); }   // asked for all of it: what was let go of comes too
+  sendAutoKeep();
+  autoRoom = false;
+  autoFailed.clear();
+  autoRedraw();
+  autoRun(0);
+}
+const saveLetGo = () => store.set('autoLetGo:' + config.root, [...autoLetGo].slice(-20000));
+// Every path auto-downloaded here now (asked for again after any change: autoRun forgets it).
+const autoCovers = () => (autoCover ||= coveredBy(autoKeeps, (t) => expandTarget(t)));
+// A copy removed by hand: let go of, if auto-downloading would bring it back. Kept by hand again: no longer.
+function autoDropped(path) { if (autoKeeps.some((e) => e.on) && autoCovers().has(path)) { autoLetGo.add(path); saveLetGo(); } }
+function autoKept(path) { if (autoLetGo.delete(path)) saveLetGo(); }
+// What can be kept, as keepableIn counts it.
+const keepablePath = (p) => { const d = docOf(p); return !!d && !d.gallery && !d.front && canKeep(p) && !isPending(p) && !gateOf(p); };
+// Looked at again a moment after anything that may change what is under a tag or a collection (the list of files, the
+// tags, the collections, these settings) and when the hub answers again: what is due is kept, one file after another,
+// with the bar over the list saying so ("auto-download"). Not while out of reach, nor after the browser said it had no
+// more room (until a copy is removed, one is kept by hand, the setting is changed or the reader starts again); a file
+// that failed otherwise waits until the hub answers again or the reader starts again.
+const AUTO_LABEL = 'auto-download';
+function autoRun(wait = 1500) {
+  autoCover = null;
+  clearTimeout(autoTimer);
+  if (!autoKeeps.some((e) => e.on)) return;
+  autoTimer = setTimeout(autoGo, wait);
+}
+async function autoGo() {
+  if (!net.online || autoRoom || !config.root) return;
+  if (keeping) return autoRun(4000);   // after what is being kept now
+  const due = dueOf(autoKeeps, { expand: (t) => expandTarget(t), keepable: keepablePath, kept, letGo: autoLetGo, skip: autoFailed });
+  if (!due.length) return;
+  askDurable();
+  await keepAll(AUTO_LABEL, due.map((path) => ({ path })), undefined, (path, got) => {
+    if (got === 'room') autoRoom = true;
+    else if (!got) autoFailed.add(path);
+  });
+}
+// What a tag or a collection gives to keep, as tagHere counts it; `mine`: the copies on this device that no other
+// auto-download covers (what turning this one off may remove).
+function targetHere(target) {
+  const paths = new Set(expandTarget(target));
+  const items = docs.filter((d) => paths.has(d.path) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
+  const missing = items.filter((d) => !kept.has(d.path));
+  return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, busy: keeping?.label === target };
+}
+const autoName = (target) => (target.startsWith('#') ? target : `“${collName(collIdOf(target))}”`);
+// What the browser says of its room, for the dialog: a line, or ''.
+async function roomLine() {
+  try {
+    const e = await navigator.storage?.estimate?.();
+    if (!e?.quota) return '';
+    return `This browser reports ${mb(e.usage || 0)} used of the ${mb(e.quota)} it allows the reader here` + (durable === true ? '.' : durable === false ? ', and has not agreed to keep the copies, so it may clear them when the device runs short.' : '.');
+  } catch { return ''; }
+}
+async function askAutoKeep(target) {
+  const name = autoName(target);
+  if (isAutoOn(target)) {
+    const others = coveredBy(autoKeeps, (t) => expandTarget(t), target);
+    const mine = targetHere(target).items.filter((d) => kept.has(d.path) && !others.has(d.path));
+    if (!mine.length) { setAutoKeep(target, false); sayHere(`${name} no longer downloads by itself.`); return; }
+    showGate(`Stop auto-downloading ${name}?`, (card) => {
+      card.append(el('p', '', `Nothing new under it will be downloaded by itself, on any device. ${mine.length} file${mine.length === 1 ? '' : 's'} of it ${mine.length === 1 ? 'is' : 'are'} on this device: ${mine.length === 1 ? 'it' : 'they'} can stay, or go (the files stay on the hub, and other devices keep their copies).`));
+      const stay = el('button', 'main', 'Stop, keep the copies'), go = el('button', 'danger', `Stop, and remove ${mine.length === 1 ? 'the copy' : `the ${mine.length} copies`} from this device`);
+      stay.onclick = () => { closeGate(); setAutoKeep(target, false); sayHere(`${name} no longer downloads by itself; what is here stays.`); };
+      go.onclick = async () => { closeGate(); setAutoKeep(target, false); await dropPaths(mine.map((d) => d.path)); sayHere(`${name} no longer downloads by itself, and its copies are gone from this device.`); };
+      card.append(stay, go);
+      if (others.size && targetHere(target).items.some((d) => others.has(d.path))) card.append(el('p', 'sub', 'What is also under another tag or collection that auto-downloads stays.'));
+    }, true);
+    return;
+  }
+  const h = targetHere(target), room = await roomLine();
+  showGate(`Auto-download ${name}`, (card) => {
+    card.append(el('p', '', `Whatever is put under ${name} from now on is downloaded by itself on every device that opens the hub, so it opens with the hub out of reach. Each copy counts only once it is read back from the device.`));
+    if (room) card.append(el('p', 'sub', room));
+    if (!h.items.length) {
+      const on = el('button', 'main', 'Turn it on');
+      on.onclick = () => { closeGate(); setAutoKeep(target, true); };
+      card.append(on);
+      return;
+    }
+    card.append(el('p', 'sub', `${h.items.length} file${h.items.length === 1 ? ' is' : 's are'} under it now` + (h.here ? `, ${h.here} of them on this device.` : '.')));
+    const all = el('button', 'main', `Those too (${h.items.length})`), fresh = el('button', '', 'Only what is added from now on');
+    all.title = 'Every device keeps what is under it now as well';
+    fresh.title = 'What is under it now is left as it is, on every device';
+    all.onclick = () => { closeGate(); setAutoKeep(target, true); };
+    fresh.onclick = () => { closeGate(); setAutoKeep(target, true, h.items.map((d) => d.path)); };
+    card.append(all, fresh);
+  }, true);
+}
+// The copies of these paths removed from this device (a book's pictures and styles with its pages), as dropTag does.
+async function dropPaths(paths) {
+  const books = new Set(paths.map((p) => p.slice(0, p.search(/\.epub\//i) + 6)).filter((b) => b.length > 6));
+  for (const p of paths) if (kept.has(p)) await dropCopy(p);
+  for (const p of [...kept]) if ([...books].some((b) => p.startsWith(b))) await dropCopy(p);
+  renderTree();
+  renderNet();
+  paintFolderKeeps();
+}
+// The button on a tag's or a collection's page: pressed (aria-pressed) while it auto-downloads.
+function autoBtn(target, cls = '') {
+  const on = isAutoOn(target), b = el('button', ('autoB ' + cls).trim(), on ? '\u2713 auto-downloads' : 'auto-download\u2026');
+  b.type = 'button';
+  b.setAttribute('aria-pressed', String(on));
+  b.title = on ? 'Whatever is put under it is downloaded by itself on every device. Press to stop.' : 'Download whatever is put under it by itself, on every device that opens the hub';
+  b.onclick = () => askAutoKeep(target);
+  return b;
+}
+// The line of a menu that turns it on or off.
+const autoAct = (target) => [isAutoOn(target) ? 'Stop auto-downloading…' : 'Auto-download on every device…', () => askAutoKeep(target)];
+function autoRedraw() {
+  renderTree();
+  refreshTagPages();
+  for (let i = 0; i < views.length; i++) if (isCollPath(state.panes[i]?.active)) showDoc(i, null, true);
+}
 // What in a folder may stand for it: its pictures first, then anything else with a thumbnail (a book once, by its cover).
 const PICKS_SHOWN = 120;
 function pickable(root) {
@@ -11007,6 +11175,14 @@ function itemActions(it) {
     if (!c) return out;
     newTab('Open in a new tab', collPath(it.id));
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
+    {
+      const t = 'collection:' + it.id, h = targetHere(t);
+      if (h.items.length && !h.busy) {
+        if (h.all) put('Remove the copies from this device', () => dropPaths(h.items.map((d) => d.path)), true);
+        else if (net.online && !keeping) put(h.here ? `Keep the rest on this device (${h.missing.length})` : `Keep all of it on this device (${h.items.length})`, () => keepAll(t, h.missing));
+      }
+      out.push(autoAct(t));
+    }
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
     put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
@@ -11035,6 +11211,7 @@ function itemActions(it) {
     if (!phone.matches) put('Open beside', () => openDoc(tagPath(it.tag), { side: true }));
     const keep = tagKeepAct(it.tag);
     if (keep) out.push(keep);
+    out.push(autoAct('#' + it.tag));
     put('Find what carries it', () => findTagged(it.tag));
     put('Add…', () => askAddTag(it.tag));
     put('Pick things for it…', () => startPickInto(it.tag));
@@ -12804,7 +12981,7 @@ let groups = [];
 const pick = { on: false, items: [], into: null, tag: null, sel: false };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked; `sel`: selecting, on a phone or a touch screen (lines are tapped, the bar is a sheet at the foot)
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
-const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); };
+const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
 // The tags (called groups in this code and in this device's store; "tags" in the reader and on the hub since 24 October
 // 2026, "groups" in hub.json before: the server reads either and writes the new name) are the workspace's, kept on the
 // hub so every device has the same ones; this device keeps a copy, for when the hub is out of reach. A change made then
@@ -12856,6 +13033,7 @@ function groupsChanged() {
   renderTree();
   if (findTag) { findTag = tagQuery(finding); drawFound(); }
   for (let i = 0; i < views.length; i++) if (docOf(state.panes[i]?.active)?.front) showDoc(i, null, true);   // a front page lists the groups
+  autoRun();
 }
 
 // ---- collections: the user's own folders in the reader ------------------------------------------------------------
@@ -12914,6 +13092,7 @@ function saveCollections() {
   sendCollections();
   applyLocks();   // a collection's page is registered there
   refreshCollections();
+  autoRun();
 }
 async function sendCollections() {
   const root = config.root;
@@ -12955,6 +13134,7 @@ function collectionsChanged() {
   tagIdx = null;
   applyLocks();   // each collection's page is registered there
   refreshCollections();
+  autoRun();
 }
 // Draw again whatever shows the collections: the list, the library on the front page, and any collection's page that is open.
 function refreshCollections() {
@@ -13340,7 +13520,7 @@ function collectionBody(article, pane, id) {
   addB.type = 'button';
   addB.title = 'Add a file, a folder, a tag or another collection: type its name';
   addB.onclick = () => (tagAsk.hidden ? askAdd(id, addB.getBoundingClientRect()) : closeTagAsk());
-  article.append(addB);
+  article.append(addB, ' ', autoBtn('collection:' + id, 'collAddB'));
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   const listing = el('div', 'listing collItems');
   let sizes = new Map(), asked = false;
@@ -14484,6 +14664,7 @@ function tagActs(tag, pane) {
   const act = tagKeepAct(tag), keep = act && el('button', '', act[0].toLowerCase());
   if (keep) keep.onclick = () => { if (act[2] && keep.dataset.sure !== '1') { keep.dataset.sure = '1'; keep.textContent = 'really remove the copies?'; return; } act[1](); };
   const keeps = keep ? [keep] : [];
+  keeps.push(autoBtn('#' + tag));
   // A tag only files give (fileTagged): things can be put under it as well, which makes it one of hub.json's; it is
   // not renamed or deleted here, since the files would still say it.
   if (!g) return tagsShown().some((x) => x.tag === tag) ? [add, ...keeps] : [];
@@ -14919,6 +15100,7 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     foot.append(page, more);
     // Everything under it kept on this device in one press (or the copies removed), as a folder's line offers.
     const keepIt = tagKeepAct(g.tag), h = tagHere(g.tag);
+    if (isAutoOn('#' + g.tag)) foot.append(el('small', 'from-files', 'auto-downloads'));
     if (h.busy) foot.append(el('small', 'from-files', `keeping… ${keeping.done} of ${keeping.total}`));
     else {
       if (h.all) foot.append(el('small', 'from-files', `all ${h.items.length} on this device`));
@@ -16922,7 +17104,7 @@ async function applyChanges() {
   // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
   // what was being done there, a drag along a timeline among them (REVIEW.md 74).
   const settings = others.includes('hub.json') && rest() !== was;
-  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); alikeIdx = null; }
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); alikeIdx = null; }
   if (others.every((f) => f === 'hub.json') && !settings) return;
   await loadDocs();
   if (editing) return;
@@ -16988,6 +17170,7 @@ $('moved').onclick = () => { location.href = '/'; };
   loadSheets();
   loadThumbsOff();
   loadFolderPicks();
+  loadAutoKeep();
   pendingFiles = store.get('pending:' + config.root) || [];
   kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
   if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();
