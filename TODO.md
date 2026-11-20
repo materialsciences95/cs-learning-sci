@@ -1,5 +1,12 @@
 # Hub — to do
 
+## A port for Output Designr's phone app (20 November 2026)
+
+Asked (in `klyle-11/output-designr`'s thread): "Can it join cs-learning repos hub for https instead". Its phone app (`mobile/` there, a PWA) is served by `npm run phone:hub` there (`mobile/serve-hub.mjs`): this computer's certificate read from the hub's folder, this computer's name only, announced where no hub listens. Files only for now; nothing is accepted from a device, so nothing is paired. Nothing the hub serves changed, and nothing about who may connect to it.
+
+- [x] `SUITE.html`'s register: a row for it, port 47830 (`SUITE.pdf` printed again, two pages: to keep it to two, the print type went from 8.8pt to 8.6pt and the page margin from 11mm to 10mm).
+- [ ] Not tried against a folder the real hub made, or from the iPhone. Syncing its drafts between devices (section 6 of `SUITE.html`, pairing first) is not built.
+
 ## Auto-download nested: a folder's front page brings its folder (19 November 2026; `REVIEW.md` 150)
 
 Asked: "auto download should be nested - like if I auto download a tag that includes a folders front page, it should auto download all the items on that folder".
