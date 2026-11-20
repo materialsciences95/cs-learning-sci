@@ -5824,6 +5824,16 @@ function drawNow() {
   const full = seekEl.classList.contains('full'), front = (p) => docOf(p)?.front;
   const where = whereParts(), at = store.get('where:' + config.root)?.path;
   const lately = (state.recent || []).filter((p) => docOf(p) && !gateOf(p) && !front(p) && p !== at && p !== activeDoc()).slice(0, full ? 12 : 5);
+  // The inbox first (20 November 2026, asked: "add Inbox above where you've been as a nav option"): a line like the
+  // panels below, but pressing it goes to the inbox's page rather than opening out (its › stays as it is).
+  if (docOf(INBOX + '/')) {
+    const n = asItems(docs.filter((d) => d.path.startsWith(INBOX + '/') && !isFront(d.path) && inView(d))).length;
+    const det = seekPanel('inbox', KIND_ICONS.inbox, 'Inbox', n ? `${n} item${n === 1 ? '' : 's'}` : 'Nothing in it yet', () => {});
+    const sum = det.querySelector('summary');
+    sum.setAttribute('role', 'button');
+    sum.dataset.path = INBOX + '/';
+    sum.onclick = (e) => { e.preventDefault(); closeSeek(); openDoc(INBOX + '/', { side: e.metaKey || e.ctrlKey || e.altKey }); };
+  }
   if (where.length || lately.length) {
     const sub = [where[0]?.what, lately.length ? `${lately.length} opened lately` : ''].filter(Boolean).join(' · ');
     seekPanel('where', CLOCK_SIGN, 'Where you were · Lately', sub, (det) => {

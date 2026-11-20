@@ -1,5 +1,13 @@
 # Hub — to do
 
+## The inbox in the search to get around (20 November 2026; `REVIEW.md` 151)
+
+Asked: "just need to add Inbox above where you've been as a nav option on the Search to get around search panel".
+
+- [x] Opened empty, the search's first line is "Inbox" (`drawNow` in `app.js`, `data-sect="inbox"`), the same look as the panels under it (`seekPanel`, `details.seekSect`) with the inbox's sign and how many items it holds; pressed, it closes the search and opens the inbox's page instead of opening out. Shown whenever the inbox exists.
+- [x] Checked: `npm run test:offline` part `seek` (hub's process stopped, phone size, as Chromium and as an iPhone): inbox, where, tags, collections in that order, and the inbox's line opens its page; `test/browser.mjs` "search to get around"; `test:scale`.
+- [ ] Not seen on the iPhone itself.
+
 ## Auto-download nested: a folder's front page brings its folder (19 November 2026; `REVIEW.md` 150)
 
 Asked: "auto download should be nested - like if I auto download a tag that includes a folders front page, it should auto download all the items on that folder".
