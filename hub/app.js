@@ -6,8 +6,6 @@ import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_F
 import { alikeSets, replacePlan } from './js/alike.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
-import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
-import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
@@ -136,7 +134,7 @@ async function homeCall(url, opts = {}) {
 const api = async (url, method = 'GET', body) => {
   const r = await call(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : await r.text();
-  if (!r.ok) throw Object.assign(new Error(data?.error || 'The server answered ' + r.status), { status: r.status, refused: true, data });   // `data`: what came with it (a 409 brings the settings as they are)
+  if (!r.ok) throw Object.assign(new Error(data?.error || 'The server answered ' + r.status), { status: r.status, refused: true });
   return data;
 };
 
@@ -4428,8 +4426,6 @@ function applyLocks() {
   if (!gateOf(frontOf(INBOX))) docMap.set(INBOX + '/', { path: INBOX + '/', title: 'Inbox', gallery: 'inbox', side: false, front: false });
   // The console likewise: a page that is no file, always there (see showConsole).
   docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
-  // Each Kind's page (see kindBody): what is of that Kind, under its tags.
-  for (const k of ITEM_KINDS) docMap.set(kindPath(k.id), { path: kindPath(k.id), title: k.name, gallery: 'kind', side: false, front: false });
   // Each collection's page (see collectionBody).
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
   // Each sheet's page (see sheetBody).
@@ -4998,9 +4994,6 @@ const KIND_ICONS = {
   pin: '<path d="M9 3h6l-1 7 3 3H7l3-3zM12 13v8"/>',
   inbox: '<path d="M3 13l3-9h12l3 9v7H3zM3 13h5l1 3h6l1-3h5"/>',
   sheet: '<path d="M5 3h14v18H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
-  mic: '<path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5.5 11.5a6.5 6.5 0 0013 0M12 18v3M8.5 21h7"/>',
-  web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
-  app: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/><path d="M16.5 14v5M14 16.5h5"/>',
   coll: '<path d="M3 7h6l2 2h10v11H3zM3 7V4h6l2 2"/><path d="M12 11.5l1.1 2.3 2.5.3-1.8 1.7.5 2.5-2.3-1.2-2.3 1.2.5-2.5-1.8-1.7 2.5-.3z"/>',
 };
 // Notes: a folder where more than this share of what is in it, its folders' contents counted too, is markdown.
@@ -5275,7 +5268,6 @@ function renderTree() {
     });
     section(' cat pins').append(det);
   }
-  drawKinds(section);   // under what is pinned: the Kinds, the collections last added to, the apps (21 November 2026)
   if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
   drawCollections(section, draw, root, counts);
   drawSheets(section);
@@ -5388,7 +5380,7 @@ function focusTree() {
   renderTree();
   // A section opened above that does not lead there after all (the inbox and a pinned folder have lines of their own): closed again.
   const marks = focusMarks(treeFocus);
-  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox, .kindsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned" and "Kinds" stay as they were left (state.pinsShut, state.kindsShut)
+  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned" stays as it was left (state.pinsShut)
   (marks[0]?.matches('details') ? marks[0].querySelector(':scope > summary') : marks[0])?.scrollIntoView({ block: 'nearest' });
 }
 // What stands for the place in the list: the folder's own line, or else the line of what is open in it (a file, a
@@ -5405,7 +5397,7 @@ function trimTree() {
   for (const m of marks) for (let det = m.parentNode.closest('details'); det && treeEl.contains(det); det = det.parentNode.closest('details')) {
     const kids = det.querySelector(':scope > .kids'), sum = det.querySelector(':scope > summary');
     const key = sum.dataset.folder || ':' + sum.dataset.name;
-    if (!det.open || !kids || f.shown.has(key) || kids.querySelector(':scope > .moreRow') || det.classList.contains('kindsBox')) continue;   // the Kinds are few, and all of them are the way around
+    if (!det.open || !kids || f.shown.has(key) || kids.querySelector(':scope > .moreRow')) continue;
     const rest = [...kids.children].filter((c) => !keep.has(c));
     if (!rest.length) continue;
     for (const c of rest) c.hidden = true;
@@ -5757,12 +5749,7 @@ seekEl.hidden = true;
 seekEl.setAttribute('role', 'dialog');
 seekEl.setAttribute('aria-label', 'Search');
 seekEl.append(seekHead, seekBody, seekFoot);
-// Behind the search while it is open in Search mode: the page blurred and dimmed, so the box stands alone as a search
-// engine's does (21 November 2026, asked: "blur or blank out whats behind it and make it larger like google home page
-// search"). A press on it closes the search, as a press on the page did (the pointerdown listener below).
-const seekShade = el('div');
-seekShade.id = 'seekShade';
-$('work').append(seekShade, seekEl, seekNotices);
+$('work').append(seekEl, seekNotices);
 const seekX = el('button', 'ic seekX', '×');
 seekX.type = 'button';
 seekX.title = 'Close (Escape)';
@@ -5883,25 +5870,6 @@ function drawNow() {
   const full = seekEl.classList.contains('full'), front = (p) => docOf(p)?.front;
   const where = whereParts(), at = store.get('where:' + config.root)?.path;
   const lately = (state.recent || []).filter((p) => docOf(p) && !gateOf(p) && !front(p) && p !== at && p !== activeDoc()).slice(0, full ? 12 : 5);
-  // The front page's own pictures first (21 November 2026, asked: "Search mode front modal should have the hub's
-  // pictures also, in a sort of masonry grid", "the hub's front page chosen pictures"): the same as drawFrontPics
-  // takes (hub.json's "frontPics"), small, laid in columns each its own shape (`.seekPics`); a press opens one.
-  const pics = (config.frontPics || []).filter((p) => docOf(p) && isImage(p) && !gateOf(p));
-  if (pics.length) {
-    const box = el('div', 'seekPics');
-    for (const p of pics) {
-      const fig = el('button', 'fp'), img = el('img');
-      fig.type = 'button';
-      fig.title = img.alt = showName(p);
-      fig.dataset.path = p;
-      img.loading = 'lazy';
-      pictureSrc(p).then((u) => { if (u) img.src = u; });
-      fig.append(img);
-      fig.onclick = (e) => { closeSeek(); openDoc(p, { side: e.metaKey || e.ctrlKey || e.altKey }); };
-      box.append(fig);
-    }
-    seekNow.append(box);
-  }
   // The inbox first (20 November 2026, asked: "add Inbox above where you've been as a nav option"): a line like the
   // panels below, but pressing it goes to the inbox's page rather than opening out (its › stays as it is).
   if (docOf(INBOX + '/')) {
@@ -5928,15 +5896,6 @@ function drawNow() {
         body.append(r);
       }
       det.append(body);
-    });
-  }
-  // The Kinds (21 November 2026): each a mark that opens its page, what there is most of first in words.
-  const byKind = kindItems(), kinds = ITEM_KINDS.filter((k) => byKind.get(k.id).length);
-  if (kinds.length) {
-    seekPanel('kinds', KIND_ICONS.mixed, 'Kinds', kinds.slice(0, 4).map((k) => `${k.name} ${byKind.get(k.id).length}`).join(' · ') + (kinds.length > 4 ? ' · …' : ''), (det) => {
-      const bar = el('div', 'tags seekIn');
-      for (const k of kinds) { const b = el('button', 'tag', k.name); b.dataset.path = kindPath(k.id); b.append(el('small', '', ' ' + byKind.get(k.id).length)); b.onclick = () => { closeSeek(); openDoc(kindPath(k.id)); }; bar.append(b); }
-      det.append(bar);
     });
   }
   // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
@@ -6854,7 +6813,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // Under a front page: for the workspace's own, everything in it by kind; for a folder's, what the folder is (see folderBody).
   if (isFront(path)) {
     if (folderOf(path)) { folderBody(article, pane, folderOf(path), frontTile(folderOf(path))); addCrumbs(article, pane, path); }
-    else shortHome(article, pane);
+    else { addLibrary(article, pane); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
     ensureSlider(article);
   }
   if (isFront(path)) {
@@ -10725,286 +10684,7 @@ function folderCards(pane, kids, into = null) {   // `into`: a run of cards to a
 // The library, on the workspace's front page: every folder at the top of the workspace as a panel (folderPanel), under
 // the same headings as the file list (the pinned ones, the starter material, then each kind), so any of them is one
 // press from the front page, and what is in it is seen without leaving the page.
-// Kinds, and the short home (21 November 2026, asked; TODO.md, "The hub's organization: Kinds, tags, collections", step
-// 1; js/kinds.js has the part that needs no page). "What we've built here is great but its growing to the point it
-// needs to get serious about organization systems": the plan is that tags, collections and Kinds are how the hub is
-// got around, and folders only where things are kept. This first step moves nothing and keeps nothing new: a Kind is
-// worked out from the list of documents each time, so it can be taken out again with no trace.
-// - A Kind's page (`kind:<id>/`, kindBody): what is of that Kind under the tags it carries, each tag a panel that opens
-//   where it is (foldPanel), the one last added to first; last "Untagged", what carries none, which is never out of
-//   reach for want of a tag ("I guess untagged items are organized by their Kind? so that's fine"). A long run of the
-//   untagged is apart by the folder it is kept in, while there are folders: an album, a course.
-// - The file list has the Kinds under the inbox (drawKinds), with the collections last added to ("Lately") and the
-//   other apps of the suite ("Apps").
-// - The main front page is short (shortHome): its own top as it was, then the inbox, the Kinds, the collections last
-//   added to, what is pinned and the apps. The folders it listed are one press away ("Folders, as before"), kept on
-//   this device.
-// Not in this step: changing a thing's Kind by hand, telling a lesson or an app's own page from a saved web page (both
-// need the server), a page for notes, and the Kinds' own layouts (albums by their metadata).
-const kindOpen = new Set();   // which panels of the Kinds' pages are open, while the reader is
-// A sign for a line of the list, as kindIcon draws one, without that one's words (they say what a folder holds).
-function kSign(name) { const x = kindIcon(name); x.removeAttribute('title'); return x; }
-// Everything in sight of each Kind: Map id -> [items as asItems gives them (a book once)]. Not what is locked, put
-// away, or (with "only on this device") not kept.
-function kindItems() {
-  const out = new Map(ITEM_KINDS.map((k) => [k.id, []]));
-  for (const it of asItems(docs.filter((d) => !d.gallery && !d.front && !d.made && !isFront(d.path) && inView(d) && !gateOf(d.path)))) {
-    out.get(itemKind({ path: it.path, links: !!it.links, source: !it.book && isSource(it.path) })).push(it);
-  }
-  return out;
-}
-const kindNameOf = (it) => (it.book ? it.title : isBinary(it.path) ? showName(it.path) : it.title || givenName(it.path));
-// A Kind's items under their tags (js/kinds.js, byTag): the tags as they are written, and when each was last added to.
-function kindGroups(items) {
-  const shown = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t]));
-  const g = byTag(items, { tagsOf: (it) => docTags(it.path), nameOf: kindNameOf, latest: (tag) => (shown.has(tag) ? tagLatest(shown.get(tag)) : 0) });
-  for (const t of g.tags) t.name = shown.get(t.tag)?.tag || t.tag;
-  return g;
-}
-// Cards for a run of items in an opened panel, so many at a time (a Kind may hold thousands).
-function kindCards(into, list, pane) {
-  const grid = innerGrid();
-  let at = 0;
-  const more = el('button', 'qlink kindMore');
-  more.type = 'button';
-  const draw = () => {
-    for (const it of list.slice(at, at + CARDS_AT_ONCE)) grid.append(inboxCard(it, pane));
-    at = Math.min(list.length, at + CARDS_AT_ONCE);
-    if (at < list.length) more.textContent = `show ${Math.min(CARDS_AT_ONCE, list.length - at)} more (${list.length - at} left)`; else more.remove();
-  };
-  more.onclick = draw;
-  into.append(grid);
-  if (list.length > CARDS_AT_ONCE) into.append(more);
-  draw();
-}
-function kindBody(article, pane, id) {
-  const k = kindById(id), items = kindItems().get(id) || [];
-  if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
-  if (!items.length) { article.append(el('p', 'sub', `No ${k.one}s in the hub yet${view.onlyKept ? ' that are kept on this device' : ''}.`)); return; }
-  const g = kindGroups(items), tagged = items.length - g.untagged.length;
-  article.append(el('p', 'sub kindSays', `${countOf(items.length, k.one)}. ${!g.tags.length ? 'None carries a tag yet: “Tag…” in any item’s menu puts it under one.' : `${tagged} under ${countOf(g.tags.length, 'tag')}, the tag last added to first${g.untagged.length ? `; ${g.untagged.length} with no tag, last` : ''}.`}`));
-  const box = el('div', 'library kindPage'), run = el('div', 'panels');
-  box.append(sizeSlider(' auto'), run);
-  // Nested tags as a tree of panels (ORGANIZATION.md, step 2): a parent's panel holds a panel for each tag under it,
-  // then the cards of what carries the parent itself; a parent nobody made ("a" where only "a:b" is) is a line with
-  // no page and nothing of its own. The top lines in the order of the tag last added to under each.
-  const byName = new Map(g.tags.map((t) => [t.tag, t])), top = new Map(tagTree(g.tags.map((t) => t.name)).map((n) => [n.name.toLowerCase(), n]));
-  const allIn = (node, out = new Map()) => { for (const it of byName.get(node.path.toLowerCase())?.items || []) out.set(it.path, it); for (const kid of node.kids) allIn(kid, out); return out; };
-  const tagPanel = (node) => {
-    const own = node.made ? byName.get(node.path.toLowerCase()) : null, n = allIn(node).size;
-    return foldPanel({
-      key: `kind:${id}:#${node.path.toLowerCase()}`, opened: kindOpen, sign: HASH_SIGN, name: '#' + (node.path.includes(':') ? node.name : node.path),
-      sub: countOf(n, k.one) + (node.kids.length ? ` · ${countOf(node.kids.length, 'tag')} under it` : ''), data: own ? { tag: own.name } : {},
-      ...(own ? { go: (e) => openDoc(tagPath(own.name), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the tag’s own page: everything under it, of every Kind' } : {}),
-      fill: (det) => {
-        if (node.kids.length) { const inner = el('div', 'panels kindIn'); inner.append(...node.kids.map(tagPanel)); det.append(inner); }
-        if (own?.items.length) kindCards(det, own.items, pane);
-      },
-    });
-  };
-  const shownTop = new Set();
-  for (const t of g.tags) {
-    const first = tagLevels(t.name)[0].toLowerCase();
-    if (shownTop.has(first) || !top.has(first)) continue;
-    shownTop.add(first);
-    run.append(tagPanel(top.get(first)));
-  }
-  if (g.untagged.length) {
-    const folders = g.untagged.length > FOLDERS_OVER ? byFolder(g.untagged) : [];
-    const det = foldPanel({
-      key: `kind:${id}:untagged`, opened: kindOpen, sign: KIND_ICONS[k.sign], name: 'Untagged', sub: countOf(g.untagged.length, k.one) + (folders.length > 1 ? `, by the ${countOf(folders.length, 'folder')} they are kept in` : ''),
-      fill: (d) => {
-        if (folders.length < 2) return kindCards(d, g.untagged, pane);
-        const inner = el('div', 'panels kindIn');
-        for (const f of folders) {
-          inner.append(foldPanel({
-            key: `kind:${id}:in:${f.folder}`, opened: kindOpen, sign: FOLDER_SIGN, name: f.folder ? lineName(f.folder) : 'Not in a folder', sub: [countOf(f.items.length, k.one), folderOf(f.folder).split('/').filter(Boolean).join(' / ')].filter(Boolean).join(' · '),
-            data: f.folder ? { folder: f.folder } : {}, fill: (x) => kindCards(x, f.items, pane),
-          }));
-        }
-        d.append(inner);
-      },
-    });
-    det.classList.add('kindUntagged');
-    if (!g.tags.length) { kindOpen.add(`kind:${id}:untagged`); det.open = true; det.ontoggle(); }   // the page's only panel: open, so it is not a page of one closed line
-    run.append(det);
-  }
-  article.append(box);
-}
-// The other apps of the suite (SUITE.html's register: each serves at this computer's suite name, on its own port), and
-// addresses added on this device. Only links: nothing of the hub's is sent to them, and each is opened through
-// goOutside, which shows the whole address first (REVIEW.md 152). Kept on this device for now (`apps:<root>`); the
-// plan keeps them in hub.json, the same on every device, with the server's part.
-const suiteApps = () => [['Time and Money', 47822], ['Job app', 8787], ['Page capture', CAPTURE_PORT], ['Output Designr', 47830]];   // asked for when drawn: CAPTURE_PORT is set further down
-const suiteHost = () => (/(^|\.)learner-servr\.local$/.test(location.hostname) ? location.hostname : 'learner-servr.local');
-const ownApps = () => { const a = store.get('apps:' + config.root); return Array.isArray(a) ? a.filter((x) => x && typeof x.name === 'string' && x.name && typeof x.url === 'string' && /^https?:\/\//i.test(x.url)).slice(0, 40) : []; };
-const appList = () => [...suiteApps().map(([name, port]) => ({ name, url: `https://${suiteHost()}:${port}/`, suite: true })), ...ownApps()];
-function askApp(after) {
-  showGate('Add an app or a site', (card) => {
-    card.append(el('p', 'sub', 'A line for it under “Apps”, on this device. It opens in a tab of its own, after showing its address.'));
-    const name = el('input'), url = el('input'), say = el('p', 'sub'), ok = el('button', 'main', 'Add'), no = el('button', '', 'Cancel');
-    name.placeholder = 'Its name';
-    name.setAttribute('aria-label', 'Its name');
-    name.maxLength = 60;
-    url.placeholder = 'https://…';
-    url.setAttribute('aria-label', 'Its address');
-    url.inputMode = 'url';
-    url.autocapitalize = 'off';
-    url.spellcheck = false;
-    ok.onclick = () => {
-      let at;
-      try { at = new URL(url.value.trim()); } catch { at = null; }
-      if (!name.value.trim()) { say.textContent = 'Give it a name.'; return name.focus(); }
-      if (!at || !/^https?:$/.test(at.protocol)) { say.textContent = 'That is not an address the reader can open: it begins with https:// (or http://).'; return url.focus(); }
-      store.set('apps:' + config.root, [...ownApps().filter((x) => x.url !== at.href), { name: name.value.trim().slice(0, 60), url: at.href }]);
-      closeGate();
-      after();
-    };
-    no.onclick = closeGate;
-    for (const i of [name, url]) i.onkeydown = (e) => { if (e.key === 'Enter') ok.click(); };
-    card.append(name, url, say, ok, no);
-    queueMicrotask(() => name.focus());
-  }, true);
-}
-function dropApp(app, after) { store.set('apps:' + config.root, ownApps().filter((x) => x.url !== app.url)); after(); }
-// The lines the file list has for these (renderTree, under the inbox): the Kinds, each to its page; the collections
-// last added to; the apps. Three sections that open and close, the first open until it is closed.
-function drawKinds(section) {
-  if (finding) return;
-  const by = kindItems(), sect = section(' cat kinds');
-  const part = (key, label, title, open, fill) => {
-    const det = el('details'), sum = el('summary', '', label), kids = el('div', 'kids');
-    sum.dataset.name = label;
-    sum.title = title;
-    // The first is open until it is closed, and then closed until it is opened: kept by itself (`state.kindsShut`), as
-    // the pins' is, not with the folders opened (`state.opened`), which the list forgets each time it is opened.
-    if (open) { det.classList.add('kindsBox'); det.open = !state.kindsShut; det.addEventListener('toggle', () => { state.kindsShut = !det.open; stickFolders(); save(); }); }
-    else holdOpen(det, key);
-    det.append(sum, kids);
-    fill(kids, sum);
-    sect.append(det);
-    return det;
-  };
-  const line = (path, name, n, sign, press) => {
-    const row = el('div', 'file');
-    row.tabIndex = 0;
-    row.setAttribute('role', 'button');
-    if (path) row.dataset.page = path;   // not data-path: that marks a file's line, with its keep mark and its menu
-    row.dataset.name = name;
-    if (sign) row.append(sign);
-    row.append(el('span', 'name', name));
-    if (n != null) row.append(el('small', '', String(n)));
-    if (path && state.panes.some((p) => p.tabs.includes(path))) row.classList.add('open');
-    if (path && activeDoc() === path) row.classList.add('active');
-    row.onclick = press;
-    row.onkeydown = (e) => { if (e.key === 'Enter' && e.target === row) press(e); };
-    return row;
-  };
-  const kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
-  if (kinds.length) {
-    part(':kinds', 'Kinds', 'Everything in the hub by what it is: a page for each Kind', true, (kids, sum) => {
-      sum.prepend(kSign('mixed'));
-      for (const k of kinds) kids.append(line(kindPath(k.id), k.name, by.get(k.id).length, kSign(k.sign), (e) => { away(); openDoc(kindPath(k.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
-    });
-  }
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) {
-    part(':lately', 'Lately', 'The collections last made, changed or added to', false, (kids, sum) => {
-      sum.prepend(kSign('coll'));
-      sum.append(el('small', '', ' · ' + lately.length));
-      for (const c of lately) kids.append(line(collPath(c.id), c.name, c.items.length, null, (e) => { away(); openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
-    });
-  }
-  part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
-    sum.prepend(kSign('app'));
-    for (const a of appList()) { const row = line('', a.name, null, null, () => goOutside(a.url)); row.title = a.url; kids.append(row); }
-    const add = line('', 'Add an app or a site…', null, null, () => askApp(renderTree));
-    add.classList.add('appAdd');
-    kids.append(add);
-  });
-}
-const COLLS_LATELY = 5;   // collections under "Lately"
-// The main front page under its own top (21 November 2026, asked: "maybe a short home - I still like the front page
-// general concept - really just the top, I hardly ever scroll down and use the rest of the page - inbox is still
-// useful also"). What the front page says of itself is cut after its first lines, with "more" for the rest; then the
-// inbox, the Kinds, the collections last added to, what is pinned, the apps. Each a line or a panel that opens where
-// it is; nothing here leaves out a thing, since every thing has a Kind.
-const HOME_LINES = 3;   // blocks of the front page's own text shown before "more"
-function shortHome(article, pane) {
-  // Its own words, cut: by a class, never by moving them (the engine reads the article's blocks for the highlights on it).
-  const own = [...article.children].filter((n) => n.tagName !== 'H1' && !n.matches('nav, details.searches, .editFront'));
-  if (own.length > HOME_LINES) {
-    for (const n of own.slice(HOME_LINES)) n.classList.add('homeRest');
-    const more = el('button', 'qlink homeMoreB');
-    more.type = 'button';
-    const paint = () => { article.classList.toggle('homeCut', !state.homeWhole); more.textContent = state.homeWhole ? 'less' : `more (${own.length - HOME_LINES} more ${own.length - HOME_LINES === 1 ? 'paragraph' : 'paragraphs'})`; more.setAttribute('aria-expanded', !!state.homeWhole); };
-    more.onclick = () => { state.homeWhole = !state.homeWhole; save(); paint(); };
-    own[own.length - 1].after(more);
-    paint();
-  }
-  const box = el('div', 'library home'), panels = (list) => { const run = el('div', 'panels'); run.append(...list); return run; };
-  // The inbox: a line like the panels, but pressing it goes to its page (as in the search: drawNow).
-  if (docOf(INBOX + '/')) {
-    const n = asItems(docs.filter((d) => d.path.startsWith(INBOX + '/') && !isFront(d.path) && inView(d))).length;
-    const det = foldPanel({ key: 'home:inbox', opened: new Set(), sign: KIND_ICONS.inbox, name: 'Inbox', sub: n ? `${countOf(n, 'item')} came in lately` : 'Nothing in it yet', fill: () => {} });
-    const sum = det.querySelector('summary');
-    sum.setAttribute('role', 'button');
-    sum.dataset.path = INBOX + '/';
-    sum.onclick = (e) => { e.preventDefault(); openDoc(INBOX + '/', { pane, side: e.metaKey || e.ctrlKey || e.altKey }); };
-    det.classList.add('homeInbox');
-    box.append(panels([det]));
-  }
-  // The Kinds: a tile each, to its page.
-  const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
-  if (kinds.length) {
-    let bare = 0;
-    for (const k of kinds) for (const it of by.get(k.id)) if (!docTags(it.path).size) bare++;
-    const h = el('h5', '', 'Kinds'), tiles = el('div', 'kindTiles');
-    if (bare) h.append(el('small', '', ` · ${bare} with no tag, each under its Kind`));
-    for (const k of kinds) {
-      const b = el('button', 'kindTile'), n = by.get(k.id).length;
-      b.type = 'button';
-      b.dataset.path = kindPath(k.id);
-      b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[k.sign]}</svg>`;
-      b.append(el('b', '', k.name), el('small', '', String(n)));
-      b.title = `${k.name}: ${countOf(n, k.one)}`;
-      b.onclick = (e) => openDoc(kindPath(k.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey });
-      tiles.append(b);
-    }
-    box.append(h, tiles);
-  }
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) box.append(el('h5', '', 'Lately'), sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
-  article.append(box);
-  addLibrary(article, pane, 'pins');   // what is pinned: a panel of its own, as it was
-  const apps = el('div', 'library home homeApps'), row = el('div', 'tags');
-  apps.append(el('h5', '', 'Apps'), row);
-  for (const a of appList()) {
-    const b = el('button', 'tag', a.name);
-    b.type = 'button';
-    b.title = a.url;
-    b.onclick = () => goOutside(a.url);
-    if (!a.suite) { const x = el('button', 'qlink appOut', '×'); x.type = 'button'; x.title = `Take “${a.name}” off this list`; x.setAttribute('aria-label', x.title); x.onclick = (e) => { e.stopPropagation(); dropApp(a, () => { showDoc(pane, null, true); renderTree(); }); }; b.append(x); }
-    row.append(b);
-  }
-  const add = el('button', 'tag appAdd', '+ Add…');
-  add.type = 'button';
-  add.onclick = () => askApp(() => { showDoc(pane, null, true); renderTree(); });
-  row.append(add);
-  article.append(apps);
-  // The folders, as the front page had them: one press away, and it stays as it is set on this device.
-  const foot = el('div', 'homeFolders'), sw = el('button', 'qlink');
-  sw.type = 'button';
-  sw.textContent = state.homeFolders ? 'hide the folders' : 'Folders, as before…';
-  sw.title = state.homeFolders ? 'Back to the short front page' : 'Every folder at the top of the hub, by what is in it, as this page listed them';
-  sw.setAttribute('aria-expanded', !!state.homeFolders);
-  sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
-  foot.append(sw);
-  article.append(foot);
-  if (state.homeFolders) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
-}
-// `part`: 'pins', what is pinned alone (the short home has it); 'rest', everything but that (the folders, as before).
-function addLibrary(article, pane, part = 'all') {
+function addLibrary(article, pane) {
   const tops = new Map();   // folder at the top -> when something in it last changed
   for (const d of docs) {
     const cut = d.path.indexOf('/'), top = cut < 0 ? '' : d.path.slice(0, cut);
@@ -11016,14 +10696,13 @@ function addLibrary(article, pane, part = 'all') {
   const rest = [...tops].filter(([n]) => (collById(STARTER_ID) || !starter.has(n)) && !pins.includes(n)).sort(([a, x], [b, y]) => (b === 'inbox') - (a === 'inbox') || y - x).map(([n]) => n);
   const starterLine = !collById(STARTER_ID);   // the starter material has its own heading until it is a collection
   const pinned = pinnedItems();
-  if (part === 'rest') { pins.length = 0; pinned.length = 0; }
-  const groups = part === 'pins' ? [] : [['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
-  const roots = part === 'pins' ? [] : collectionTree(collections).roots, loose = part === 'pins' || uploadsShown() ? [] : unfiled().folders.filter((f) => tops.has(f));
+  const groups = [['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
+  const roots = collectionTree(collections).roots, loose = uploadsShown() ? [] : unfiled().folders.filter((f) => tops.has(f));
   if (!groups.length && !roots.length && !loose.length && !pins.length && !pinned.length) return;
   // Each a panel that opens where it is (foldPanel; 14 November 2026, asked), not a card that leaves the page.
   const box = el('div', 'library');
   const panels = (list) => { const run = el('div', 'panels'); run.append(...list); return run; };
-  if (part === 'all') box.append(sizeSlider(' auto'));   // for the cards inside a panel opened (the short home has its own)
+  box.append(sizeSlider(' auto'));   // for the cards inside a panel opened
   // What is pinned, first: one panel that opens and closes (open until it is closed), the folders and collections in
   // it panels of their own, the books and files small cards under them.
   if (pins.length + pinned.length) {
@@ -11065,7 +10744,7 @@ function addLibrary(article, pane, part = 'all') {
 // was: the engine reads every word in the article into the map highlights are anchored by, and `nav` is one of its blocks.
 function placeSteps(path, peek = false) {
   const g = docOf(path)?.gallery, steps = [];
-  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind') {
+  if (g === 'collection' || g === 'tag' || g === 'sheet') {
     if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
     const way = g === 'collection' ? collectionChain(collections, collIdOf(path)) : [];
     for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
@@ -11085,7 +10764,6 @@ function stepName(path) {
   if (g === 'sheet') return sheetById(sheetIdOf(path))?.name || 'Sheet';
   if (g === 'tag') return '#' + tagOfPath(path);
   if (g === 'inbox') return 'Inbox';
-  if (g === 'kind') return kindById(kindIdOf(path))?.name || 'Kind';
   if (isFront(path) && d?.title) return d.title;   // a folder's front page, by the title it was seen with
   if (g || isFront(path)) { const f = folderOf(path); return f ? f.split('/').pop() : tabName(path); }
   return tabName(path);
@@ -11212,7 +10890,7 @@ async function showConsole(pane) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : lineName(folder)));
   scroller.append(article);
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
@@ -11220,7 +10898,6 @@ function showGallery(pane, path) {
   if (kind === 'collection') collectionBody(article, pane, collIdOf(path));
   else if (kind === 'sheet') sheetBody(article, pane, sheetIdOf(path));
   else if (kind === 'tag') tagBody(article, pane, tagOfPath(path));
-  else if (kind === 'kind') kindBody(article, pane, kindIdOf(path));
   else if (kind === 'inbox') inboxBody(article, pane, folder);
   else if (path.endsWith('/')) folderBody(article, pane, folder, ['one', 'set', 'folder'].includes(kind) ? null : kind);
   else {
@@ -11233,14 +10910,14 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
+  if (kind === 'collection' || kind === 'tag' || kind === 'sheet') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
   // A collection's page has what is done to it under its title, as a folder's has; so has a tag's and a sheet's
   // (they were at the page's foot until 14 November 2026, far from the title they act on: REVIEW.md 132).
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); actsTop(article, acts); }
   if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); actsTop(article, acts); }
   if (kind === 'sheet') { const acts = el('div', 'editFront'); acts.append(...sheetActs(sheetIdOf(path))); actsTop(article, acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind') {
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet') {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
@@ -11250,7 +10927,7 @@ function showGallery(pane, path) {
     actsTop(article, acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind') { addLockTop(article, folder); addKeepTop(article, folder); }
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
@@ -11661,7 +11338,6 @@ function itemFromPath(path) {
   if (!path) return null;
   if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path) };
   if (isSheetPath(path)) return sheetById(sheetIdOf(path)) ? { kind: 'sheet', id: sheetIdOf(path) } : null;
-  if (isKindPath(path)) return null;   // a Kind's page is the reader's own: nothing to keep, tag or remove
   if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6) };
   if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1) };
   const at = path.search(/\.epub\//i);
@@ -12971,7 +12647,7 @@ const OUTLINE_SIGNS = {
   settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   lock: '<path d="M6 11h12v10H6zM8.5 11V7.5a3.5 3.5 0 017 0V11"/>',
   book: KIND_ICONS.docs, pdf: KIND_ICONS.notes, audio: KIND_ICONS.audio, video: KIND_ICONS.video, picture: KIND_ICONS.pics,
-  collection: KIND_ICONS.coll, sheet: KIND_ICONS.sheet, inbox: KIND_ICONS.inbox, code: KIND_ICONS.code, links: KIND_ICONS.pics, kind: KIND_ICONS.mixed,
+  collection: KIND_ICONS.coll, sheet: KIND_ICONS.sheet, inbox: KIND_ICONS.inbox, code: KIND_ICONS.code, links: KIND_ICONS.pics,
 };
 const countOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 // The settings, when they are what is in front: on a phone their drawer covers the page, so the button is theirs.
@@ -12985,7 +12661,6 @@ function outlineKind(pane = state.active) {
   if (path === CONSOLE) return ['code', 'console'];
   if (isFront(path) && !folderOf(path)) return ['home', 'front page'];
   if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'inbox') return [g, g];
-  if (g === 'kind') return ['kind', 'Kind'];
   if (g === 'music') return ['audio', 'music'];
   if (g || isFront(path)) return ['folder', 'folder'];
   if (isAudio(path)) return ['audio', 'sound'];
@@ -13064,7 +12739,7 @@ function pageOutline(pane = state.active) {
     o.title ||= art?.querySelector('h1')?.textContent.trim() || '';
     o.lines = landmarks(v.scroller, v.scroller);
     // What the page itself says of how much is here and how much of it is on this device.
-    for (const say of [art?.querySelector('.sheetCount'), art?.querySelector('.keepTop > span'), g === 'tag' ? art?.querySelector('p.sub') : null, g === 'kind' ? art?.querySelector('p.kindSays') : null, g === 'sheet' ? art?.querySelector('.sheetKeep') : null]) {
+    for (const say of [art?.querySelector('.sheetCount'), art?.querySelector('.keepTop > span'), g === 'tag' ? art?.querySelector('p.sub') : null, g === 'sheet' ? art?.querySelector('.sheetKeep') : null]) {
       const t = say?.getClientRects().length ? [...say.childNodes].filter((x) => x.nodeType === 3 || !x.matches?.('button, select, a')).map((x) => x.textContent).join('').replace(/^[○◐●\s]+/, '').trim() : '';
       if (t) o.says.push(t.length > 90 ? t.slice(0, 88) + '…' : t);
     }
@@ -13664,133 +13339,51 @@ let groups = [];
 const pick = { on: false, items: [], into: null, tag: null, sel: false };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked; `sel`: selecting, on a phone or a touch screen (lines are tapped, the bar is a sheet at the foot)
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
-const saveGroups = () => { tagIdx = null; noteTagChanges(); store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
+const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
 // The tags (called groups in this code and in this device's store; "tags" in the reader and on the hub since 24 October
 // 2026, "groups" in hub.json before: the server reads either and writes the new name) are the workspace's, kept on the
 // hub so every device has the same ones; this device keeps a copy, for when the hub is out of reach. A change made then
 // is sent once it answers ("groupsDue"). The first time a device meets the tags on the hub, what it had of its own is
 // added to them, not lost ("groupsHub").
-//
-// The guard (21 November 2026; ORGANIZATION.md, step 2, and its finding F1): a device that changed the tags while the hub
-// was out of reach used to send its whole list, which replaced the hub's, newer changes from elsewhere and all. Now the
-// hub counts every write of its settings ("rev") and each tag says at which it was last changed; this device keeps the
-// rev it last brought its tags together with (`base:tags`), and what each tag then held (`tagsSeen`, by name). It sends
-// only what changed since (/api/tags: the tags new or changed, the names gone, and the records of what was done), and
-// the hub refuses (409) a change to a tag changed there since `base`, with its settings as they are; the two lists are
-// then brought together (js/tags.js, bringTogether) and sent again. A rename, a tag deleted or an item taken out goes as
-// a record ("tagLog"), so that it survives being brought together with a list that still has the old: the records of
-// this device not yet taken (`tagLogMine`), and which of the hub's it has applied here (`tagLogSeen`).
-const baseKey = (list) => 'base:' + list + ':' + config.root;
-const baseOf = (list) => store.get(baseKey(list));
-const setBase = (list, c) => { if (typeof c?.rev === 'number') store.set(baseKey(list), c.rev); };
-const hubTagLog = () => validLog(config.tagLog);
-const myTagLog = () => validLog(store.get('tagLogMine:' + config.root));
-const unseenRecords = (log) => { const had = new Set(store.get('tagLogSeen:' + config.root) || []); return validLog(log).filter((r) => !had.has(recordKey(r))); };
-const markTagLogSeen = (log) => store.set('tagLogSeen:' + config.root, validLog(log).map(recordKey));
-// What the tags held when last saved here, by name, to tell what a save takes away (snapTags, tagRecordsOf).
-let tagsWere = new Map();
-const snapTags = () => { tagsWere = new Map(groups.map((g) => [g.tag.toLowerCase(), new Set(g.items.map((it) => it.target))])); };
-// The records a save makes: a tag that is gone was deleted, an item gone from a tag still there was taken out. A
-// rename (renameTag) writes its own record first, and what it moved is not counted as gone.
-function tagRecordsOf(renames = []) {
-  const now = new Map(groups.map((g) => [g.tag.toLowerCase(), new Set(g.items.map((it) => it.target))])), ts = Date.now(), out = [];
-  for (const [was, items] of tagsWere) {
-    const k = aliasOf(was, renames).toLowerCase();
-    if (!now.has(k)) { out.push({ op: 'delete', tag: was, ts }); continue; }
-    for (const target of items) if (!now.get(k).has(target)) out.push({ op: 'out', tag: k, target, ts });
+const validGroups = (g) => (Array.isArray(g) ? g.filter((x) => x && typeof x.tag === 'string' && Array.isArray(x.items)) : null);
+function mergeGroups(a, b) {
+  const out = a.map((g) => ({ ...g, items: [...g.items] }));
+  for (const g of b) {
+    const had = out.find((x) => x.tag === g.tag);
+    if (!had) { out.push({ ...g, items: [...g.items] }); continue; }
+    for (const it of g.items) if (!had.items.some((x) => x.target === it.target)) had.items.push(it);
+    had.ts = Math.max(had.ts || 0, g.ts || 0);
   }
   return out;
 }
-let renamesNow = [];   // the renames of the save under way (renameTag)
-function noteTagChanges() {
-  const records = [...renamesNow, ...tagRecordsOf(renamesNow)];
-  renamesNow = [];
-  if (records.length) store.set('tagLogMine:' + config.root, [...myTagLog(), ...records].slice(-1000));
-  snapTags();
-}
-// The hub's tags taken as this device's: they are what it last saw, and its records are applied here.
-function adoptTags(c) {
-  groups = validGroups(c.tags ?? c.groups) || [];
-  store.set('groups:' + config.root, groups);
-  store.set('tagsSeen:' + config.root, seenOf(groups));
-  markTagLogSeen(c.tagLog);
-  setBase('tags', c);
-  snapTags();
-  tagIdx = null;
-}
-// The hub's tags and this device's brought together (a refusal, or a change made here while one was being sent).
-function bringTagsTogether(c) {
-  const theirs = validGroups(c.tags ?? c.groups) || [];
-  groups = bringTogether(theirs, groups, unseenRecords(c.tagLog), myTagLog());
-  store.set('groups:' + config.root, groups);
-  store.set('tagsSeen:' + config.root, seenOf(theirs));
-  markTagLogSeen(c.tagLog);
-  setBase('tags', c);
-  snapTags();
-  tagIdx = null;
-}
-let tagsSending = null, tagsAgain = false;
 async function sendGroups() {
   const root = config.root;
   store.set('groupsDue:' + root, true);
-  if (tagsSending) { tagsAgain = true; return tagsSending; }   // one send at a time: a change made meanwhile goes after it
-  const was = JSON.stringify(groups);
-  tagsSending = (async () => {
-    for (let tries = 0; tries < 5; tries++) {
-      tagsAgain = false;
-      const base = baseOf('tags'), log = myTagLog();
-      let c;
-      try {
-        if (typeof base !== 'number') c = await api('/api/config', 'PUT', { tags: groups, tagLog: log });   // a hub from before revs: the whole list, as before
-        else {
-          const { drop, pieces } = changesOf(groups, store.get('tagsSeen:' + root) || {});
-          try {
-            for (let i = 0; i < pieces.length; i++) c = await api('/api/tags', 'POST', { base: i ? c.rev : base, set: pieces[i], drop: i ? [] : drop, log: i ? [] : log });
-          } catch (e) {
-            if (e.status === 409 && e.data?.root) { if (root !== config.root) return; config = ours(e.data); store.set(configSlot(), config); bringTagsTogether(config); continue; }   // changed on the hub since: brought together, sent again
-            if (e.status !== 404 && e.status !== 405) throw e;
-            c = await api('/api/config', 'PUT', { base, tags: groups, tagLog: log });   // a server not restarted since: the whole list, guarded by base
-          }
-        }
-      } catch (e) {
-        if (e.status === 409 && e.data?.root && root === config.root) { config = ours(e.data); store.set(configSlot(), config); bringTagsTogether(config); continue; }
-        return;   // still due: sent with the next change, or when the reader next starts with the hub in reach
-      }
-      if (root !== config.root) return;
-      config = ours(c);
-      store.set(configSlot(), config);
-      const taken = new Set(log.map(recordKey));
-      store.set('tagLogMine:' + root, myTagLog().filter((r) => !taken.has(recordKey(r))));
-      if (Array.isArray(c.tags) || Array.isArray(c.groups)) store.set('groupsHub:' + root, true);   // a server from before tags were kept there says nothing of them
-      if (tagsAgain) { bringTagsTogether(config); continue; }   // changed here while this went: the two together, and again
-      adoptTags(config);
-      store.set('groupsDue:' + root, false);
-      if (JSON.stringify(groups) !== was) tagsRedraw();   // the hub's had more (another device's, or its cleaning)
-      return;
-    }
-  })().finally(() => { tagsSending = null; });
-  return tagsSending;
+  try {
+    const c = await api('/api/config', 'PUT', { tags: groups });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('groupsDue:' + root, false);
+    if (Array.isArray(c.tags) || Array.isArray(c.groups)) store.set('groupsHub:' + root, true);   // a server from before tags were kept there says nothing of them
+  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
 }
 function loadGroups() {
-  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = validGroups(config.tags ?? config.groups), due = store.get('groupsDue:' + root);
-  if (mine && due && typeof baseOf('tags') !== 'number' && theirs && typeof config.rev === 'number') {
-    // Changed here before this device kept a base (a reader from before the guard): the hub's and these joined, as the
-    // first meeting below does, then sent with the hub's rev as the base.
-    groups = mergeGroups(theirs, mine);
-    store.set('tagsSeen:' + root, seenOf(theirs));
-    markTagLogSeen(config.tagLog);
-    setBase('tags', config);
-    sendGroups();
-  } else if (mine && due) { groups = mine; sendGroups(); }   // changed here while the hub was out of reach: sent, and brought together if it changed there too
-  else if (mine?.length && !store.get('groupsHub:' + root)) { groups = mergeGroups(theirs || [], mine); store.set('tagsSeen:' + root, seenOf(theirs || [])); setBase('tags', config); sendGroups(); }   // kept here before the hub kept them
-  else if (theirs) { adoptTags(config); return; }
-  else groups = mine || [];
+  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = validGroups(config.tags ?? config.groups);
+  if (mine && store.get('groupsDue:' + root)) { groups = mine; sendGroups(); }   // changed here while the hub was out of reach
+  else if (mine?.length && !store.get('groupsHub:' + root)) { groups = mergeGroups(theirs || [], mine); sendGroups(); }   // kept here before the hub kept them
+  else groups = theirs || mine || [];
   store.set('groups:' + root, groups);
-  snapTags();
   tagIdx = null;
 }
-// Whatever shows the tags, drawn again.
-function tagsRedraw() {
+// The settings were read again because hub.json changed (on another device, perhaps): its groups, if they differ.
+function groupsChanged() {
+  if (store.get('groupsDue:' + config.root)) return;   // this device's own change is still to be sent, and goes first
+  const theirs = validGroups(config.tags ?? config.groups);
+  if (!theirs || JSON.stringify(theirs) === JSON.stringify(groups)) return;
+  groups = theirs;
+  store.set('groups:' + config.root, groups);
+  tagIdx = null;
   registerTags();
   refreshTagPages();
   paintFav();
@@ -13799,16 +13392,6 @@ function tagsRedraw() {
   if (findTag) { findTag = tagQuery(finding); drawFound(); }
   for (let i = 0; i < views.length; i++) if (docOf(state.panes[i]?.active)?.front) showDoc(i, null, true);   // a front page lists the groups
   autoRun();
-}
-// The settings were read again because hub.json changed (on another device, perhaps): its groups, if they differ.
-function groupsChanged() {
-  if (store.get('groupsDue:' + config.root)) return;   // this device's own change is still to be sent, and goes first
-  const theirs = validGroups(config.tags ?? config.groups);
-  if (!theirs) return;
-  const same = JSON.stringify(theirs) === JSON.stringify(groups);
-  adoptTags(config);
-  fileTagIdx = null;   // a rename may show a file's own tag under another name (aliasOf)
-  if (!same) tagsRedraw();
 }
 
 // ---- collections: the user's own folders in the reader ------------------------------------------------------------
@@ -13833,10 +13416,8 @@ function expandTarget(target, seen = new Set()) {
   if (kind === 'tag') {
     if (seen.has(target)) return [];
     seen.add(target);
-    // The tag and every tag under it ("#a" brings "a:b" and "a:b:c": ORGANIZATION.md, step 2), and the files tagged
-    // so in themselves.
-    const name = target.slice(1).toLowerCase(), all = groups.filter((x) => isUnder(x.tag, name));
-    return [...all.flatMap((g) => g.items.flatMap((it) => expandTarget(it.target, seen))), ...[...fileTagged().values()].filter((e) => isUnder(e.tag, name)).flatMap((e) => e.paths)];
+    const name = target.slice(1).toLowerCase(), g = groups.find((x) => x.tag.toLowerCase() === name);
+    return [...(g?.items || []).flatMap((it) => expandTarget(it.target, seen)), ...(fileTagged().get(name)?.paths || [])];   // and the files tagged so in themselves
   }
   return [];
 }
@@ -13871,53 +13452,23 @@ function saveCollections() {
   refreshCollections();
   autoRun();
 }
-// Sent with the rev of the hub's settings they were last brought together with (`base:collections`, the guard of
-// step 2): changed on the hub since, the hub refuses (409) with its settings, the two are merged (js/collections.js,
-// merge: nothing lost, though a collection or an item taken away here may come back) and sent again. One send at a
-// time; a change made meanwhile goes after it.
-let collSending = null, collAgain = false;
-function sendCollections() {
+async function sendCollections() {
   const root = config.root;
   store.set('collectionsDue:' + root, true);
-  if (collSending) { collAgain = true; return collSending; }
-  collSending = sendList('collections', () => collections, (theirs) => { collections = mergeCollections(validCollections(theirs) || [], collections); store.set('collections:' + root, collections); collMembers = new Map(); }, () => collAgain, (v) => { collAgain = v; })
-    .then((c) => { if (!c || root !== config.root) return; store.set('collectionsDue:' + root, false); if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true); })   // a server from before collections says nothing of them
-    .finally(() => { collSending = null; });
-  return collSending;
-}
-// One of the lists of hub.json ("collections", "sheets") sent whole, guarded by its base: `now()` the list here,
-// `merge(theirs)` brings the hub's into it after a refusal. Answers the settings it was taken with, or nothing if it
-// was not (still due: sent with the next change, or when the reader next starts with the hub in reach).
-async function sendList(name, now, merge, again, setAgain) {
-  const root = config.root;
-  for (let tries = 0; tries < 5; tries++) {
-    setAgain(false);
-    const base = baseOf(name);
-    let c;
-    try { c = await api('/api/config', 'PUT', typeof base === 'number' ? { base, [name]: now() } : { [name]: now() }); }
-    catch (e) {
-      if (e.status !== 409 || !e.data?.root || root !== config.root) return null;
-      config = ours(e.data);
-      store.set(configSlot(), config);
-      merge(config[name]);
-      setBase(name, config);
-      continue;
-    }
-    if (root !== config.root) return null;
+  try {
+    const c = await api('/api/config', 'PUT', { collections });
+    if (root !== config.root) return;
     config = ours(c);
     store.set(configSlot(), config);
-    setBase(name, config);
-    if (again()) continue;   // changed here while it went: this device's list, sent again (with the base just taken)
-    return config;
-  }
-  return null;
+    store.set('collectionsDue:' + root, false);
+    if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true);   // a server from before collections says nothing of them
+  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
 }
 function loadCollections() {
-  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = validCollections(config.collections), due = store.get('collectionsDue:' + root);
-  if (mine && due && typeof baseOf('collections') !== 'number' && theirs && typeof config.rev === 'number') { collections = mergeCollections(theirs, mine); setBase('collections', config); sendCollections(); }   // changed here before the guard: joined, then sent
-  else if (mine && due) { collections = mine; sendCollections(); }
-  else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); setBase('collections', config); sendCollections(); }
-  else { collections = theirs || mine || []; if (theirs) setBase('collections', config); }
+  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = validCollections(config.collections);
+  if (mine && store.get('collectionsDue:' + root)) { collections = mine; sendCollections(); }
+  else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); sendCollections(); }
+  else collections = theirs || mine || [];
   // The starter material as a collection of its own, "cs-learning", made once where there are no collections yet
   // (the special case the file list and the library made of it goes with this).
   const starter = (config.starter || []).map((s) => s.replace(/\/$/, ''));
@@ -13934,7 +13485,6 @@ function loadCollections() {
 function collectionsChanged() {
   if (store.get('collectionsDue:' + config.root)) return;
   const theirs = validCollections(config.collections);
-  if (theirs) setBase('collections', config);
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
   collections = theirs;
   store.set('collections:' + config.root, collections);
@@ -14521,19 +14071,18 @@ function loadSheets() {
   const root = config.root, mine = validSheets(store.get('sheets:' + root)), theirs = validSheets(config.sheets), due = store.get('sheetsDue:' + root);
   sheets = due && mine ? mergeSheets(theirs || [], mine) : theirs || mine || [];
   store.set('sheets:' + root, sheets);
-  if (!due || typeof baseOf('sheets') !== 'number') setBase('sheets', config);   // merged with the hub's just now, or the hub's taken
   if (due) sendSheets();
 }
-// Sent as the collections are, guarded by `base:sheets`; after a refusal, merged with the hub's (the later of each sheet).
-let sheetsSending = null, sheetsAgain = false;
-function sendSheets() {
+async function sendSheets() {
   const root = config.root;
   store.set('sheetsDue:' + root, true);
-  if (sheetsSending) { sheetsAgain = true; return sheetsSending; }
-  sheetsSending = sendList('sheets', () => sheets, (theirs) => { sheets = mergeSheets(validSheets(theirs) || [], sheets); store.set('sheets:' + root, sheets); }, () => sheetsAgain, (v) => { sheetsAgain = v; })
-    .then((c) => { if (c && root === config.root) store.set('sheetsDue:' + root, false); })
-    .finally(() => { sheetsSending = null; });
-  return sheetsSending;
+  try {
+    const c = await api('/api/config', 'PUT', { sheets });
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    store.set('sheetsDue:' + root, false);
+  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
 }
 function saveSheets() {
   store.set('sheets:' + config.root, sheets);
@@ -14544,7 +14093,6 @@ function saveSheets() {
 // The settings were read again because hub.json changed (on another device, perhaps): the sheets, if they differ.
 function sheetsChanged() {
   if (store.get('sheetsDue:' + config.root)) return;
-  setBase('sheets', config);
   const theirs = validSheets(config.sheets) || [];
   if (JSON.stringify(theirs) === JSON.stringify(sheets)) return;
   sheets = theirs;
@@ -14943,9 +14491,8 @@ let fileTagIdx = null;
 function fileTagged() {
   if (fileTagIdx) return fileTagIdx;
   const out = new Map();   // tag -> { tag, paths, ts: when the latest of them changed }
-  const log = [...hubTagLog(), ...myTagLog()];   // a file's own tag renamed in the hub is shown under its new name (js/tags.js, aliasOf)
   for (const d of docs) for (const t of d.tags || []) {
-    const tag = aliasOf(String(t), log).toLowerCase(), e = out.get(tag) || out.set(tag, { tag, paths: [], ts: 0 }).get(tag);
+    const tag = String(t).toLowerCase(), e = out.get(tag) || out.set(tag, { tag, paths: [], ts: 0 }).get(tag);
     if (e.paths[e.paths.length - 1] !== d.path) e.paths.push(d.path);   // each document once (its tags differ, but may differ only in case)
     e.ts = Math.max(e.ts, (d.changed || 0) * 1000);
   }
@@ -15006,11 +14553,8 @@ const taggedNotes = (tags) => notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)
 function tagQuery(q) {
   const m = /^#+([^\s#]*)\s*(.*)$/.exec(q);
   if (!m) return null;
-  // A whole name brings it and every tag under it; one being typed, the tags with a level that begins so (spaces,
-  // hyphens and case not counting: js/tags.js, fold), or whose whole name does.
-  const name = m[1].toLowerCase(), all = tagsShown().map((g) => g.tag.toLowerCase()), same = all.filter((t) => t === name);
-  const begins = (t) => t.startsWith(name) || tagLevels(t).some((l) => tagFold(l).startsWith(tagFold(name)));
-  return { name, words: m[2].trim(), tags: new Set(same.length ? tagsUnder(name, all) : name ? all.filter(begins) : []) };
+  const name = m[1], all = tagsShown().map((g) => g.tag.toLowerCase()), same = all.filter((t) => t === name);
+  return { name, words: m[2].trim(), tags: new Set(same.length ? same : name ? all.filter((t) => t.startsWith(name)) : []) };
 }
 // Look for what carries a tag, from a group's line.
 function findTagged(tag) {
@@ -15025,15 +14569,15 @@ pickBar.id = 'pickBar';
 pickBar.hidden = true;
 pickName.placeholder = 'name';
 pickName.setAttribute('aria-label', 'Name of the tag');
-pickName.maxLength = 170;   // a nested name: four levels of 40 and their colons (tagName cuts it)
+pickName.maxLength = 40;
 // The groups there are already are offered under the name, as marks to press: five, the most recently made or added
 // to first; once something is typed, the five whose names have it in them (those that begin with it first). Pressing
 // one writes its name, so what is picked joins that group. (The reader's own list, a browser's being hard to count on, on a phone least of all.)
 pickName.autocomplete = 'off';
 const pickHints = el('div', 'tags');
 function paintHints() {
-  const typed = tagName(pickName.value).toLowerCase();
-  const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => tagMatches(g.tag, typed));   // #fav is always offered; any level of a nested name (js/tags.js, matches)
+  const typed = pickName.value.replace(/^#+/, '').trim().replace(/\s+/g, '-').toLowerCase();
+  const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => g.tag.toLowerCase().includes(typed));   // #fav is always offered
   const list = [...has.filter((g) => g.tag.toLowerCase().startsWith(typed)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(typed))].slice(0, 5);
   pickHints.replaceChildren(...list.map((g) => {
     const same = g.tag.toLowerCase() === typed, b = el('button', 'tag', '#' + g.tag);
@@ -15222,7 +14766,7 @@ function endPick() {
 }
 function savePick() {
   if (pick.into) { const id = pick.into, n = putInCollection(id, pick.items.map((it) => it.target)); endPick(); if (!n) renderTree(); return; }
-  const tag = pick.tag || tagName(pickName.value);
+  const tag = pick.tag || pickName.value.replace(/^#+/, '').trim().replace(/\s+/g, '-');
   if (!tag) { pickName.focus(); return; }
   if (!pick.items.length) return;
   // A name already in use: the items join that group.
@@ -15361,9 +14905,7 @@ function addToTag(tag, items) {
   renderTree();
 }
 // A name typed for a tag, as tags are kept: no # before it, a dash for each run of spaces.
-// A tag's name as typed made one (ORGANIZATION.md, step 2): spaces within a level become hyphens, as they always have;
-// a colon starts a level ("mit-courseware:distributed-systems"), up to four of 40 characters each (js/tags.js, cleanName).
-const tagName = (s) => cleanName(String(s ?? '').replace(/^#+/, '').split(':').map((l) => l.trim().replace(/\s+/g, '-')).join(':'));
+const tagName = (s) => s.replace(/^#+/, '').trim().replace(/\s+/g, '-').slice(0, 40);
 
 // ---- a tag's own page ----------------------------------------------------------------------------------------------
 // Each tag has a page (25 October 2026; REVIEW.md 77), at a made-up path as a collection's is: what is under it, one
@@ -15396,16 +14938,6 @@ function tagBody(article, pane, tag) {
     : `${g.items.length} under it${shown.length < g.items.length ? ` (${g.items.length - shown.length} in locked folders, not named)` : ''}, ${rule.by === 'added' && rule.desc ? 'the latest put here first' : 'in the order chosen below'}.${files}`));
   // "+ Add…" first, where it is seen at once, as on a collection's page (askAddTag).
   article.append(tagAddBtn(g.tag, 'collAddB', '+ Add\u2026'));
-  // A nested tag (ORGANIZATION.md, step 2): the tags it is under, and those under it, each to its page. What is under
-  // those is this tag's as well wherever a tag stands for what it holds (a collection, auto-download, the find box).
-  const nest = tagNest(g.tag);
-  if (nest.up.length || nest.down.length) {
-    const box = el('div', 'tags tagNest');
-    const mark = (t, words) => { const b = el('button', 'tag', words); b.type = 'button'; b.dataset.chip = t.tag; b.title = `#${t.tag}'s page`; b.onclick = () => openDoc(tagPath(t.tag)); b.append(el('small', '', ' ' + tagCount(t))); return b; };
-    if (nest.up.length) box.append(el('small', 'from-files', 'under '), ...nest.up.map((t) => mark(t, '#' + t.tag)));
-    if (nest.down.length) box.append(el('small', 'from-files', nest.up.length ? ' · with ' : 'with '), ...nest.down.map((t) => mark(t, '#' + t.tag.slice(g.tag.length + 1))));
-    article.append(box);
-  }
   // Their order, and the button that turns it round: kept for this tag on this device.
   if (shown.length > 1) { const bar = el('div', 'listBar'); bar.append(sortSelect(sortKey, () => showDoc(pane, null, true), ['added', 'name', 'kind', 'opened'])); article.append(bar); }
   const list = el('div', 'listing tagList');
@@ -15483,19 +15015,14 @@ function tagActs(tag, pane) {
   keeps.push(autoBtn('#' + tag));
   // A tag only files give (fileTagged): things can be put under it as well, which makes it one of hub.json's; it is
   // not renamed or deleted here, since the files would still say it.
-  // Renaming one is a record (ORGANIZATION.md, step 2): the files keep their words, and are shown under the new name.
+  if (!g) return tagsShown().some((x) => x.tag === tag) ? [add, ...keeps] : [];
   rename.onclick = () => showGate(`Rename #${tag}`, (card) => {
     const [w, name] = field('Its name'), go = el('button', 'main', 'Rename');
     name.value = tag;
-    name.maxLength = 170;
-    const below = groups.filter((x) => x.tag.toLowerCase() !== tag.toLowerCase() && isUnder(x.tag, tag)).length, files = filesCarrying(tag);
-    if (below) card.append(el('p', 'sub', `${below} tag${below === 1 ? '' : 's'} under it ${below === 1 ? 'is' : 'are'} renamed with it.`));
-    if (files) card.append(el('p', 'sub', `${files} file${files === 1 ? ' carries' : 's carry'} this tag in ${files === 1 ? 'its' : 'their'} own front matter; ${files === 1 ? 'it keeps its' : 'they keep their'} words and ${files === 1 ? 'is' : 'are'} shown under the new name.`));
     go.onclick = () => { renameTag(tag, name.value); closeGate(); };
     onEnter(name, () => go.click());
     card.append(w, go);
   }, true);
-  if (!g) return tagsShown().some((x) => x.tag === tag) ? [add, ...keeps, rename] : [];
   drop.title = 'Take this tag away. Nothing under it is removed from the hub.';
   drop.onclick = () => {
     if (drop.textContent === 'delete tag') return (drop.textContent = 'really delete? (nothing under it is removed)');
@@ -15507,41 +15034,20 @@ function tagActs(tag, pane) {
 }
 // A new name for a tag: what is under it keeps it; a name in use already joins the two. Its page, where open, follows.
 // The highlights and notes that carry "#old" in their words keep it (they are the user's own writing).
-// A new name for a tag, and for every tag under it ("mit" renamed "mit-courseware" makes "mit:ds" "mit-courseware:ds"):
-// what is under them keeps it; a name in use already joins the two. A record of the rename goes with it ("tagLog"), so
-// that a device that was out of reach moves what it still has under the old names (js/tags.js, applyLog), and a tag
-// that files give themselves, which cannot be renamed here, is shown under the new name (aliasOf). Its page, and those
-// under it, where open, follow. The highlights and notes that carry "#old" in their words keep it (they are the
-// user's own writing).
 function renameTag(tag, typed) {
-  const name = tagName(typed);
-  if (!name || name === tag) return;
-  const own = groups.some((x) => isUnder(x.tag, tag)), files = [...fileTagged().values()].some((e) => isUnder(e.tag, tag));
-  if (!own && !files) return;
-  renamesNow.push({ op: 'rename', from: tag, to: name, ts: Date.now() });
-  const moved = groups.filter((x) => isUnder(x.tag, tag)).map((x) => x.tag);
-  groups = renameUnder(groups, tag, name);
-  for (const g of groups) if (g.tag.toLowerCase() === name.toLowerCase()) g.ts = Date.now();
-  const nowName = (t) => (isUnder(t, tag) ? name + t.slice(tag.length) : t);
-  const paths = new Map([tag, ...moved].map((t) => [tagPath(t), tagPath(groups.find((x) => x.tag.toLowerCase() === nowName(t).toLowerCase())?.tag || nowName(t))]));
-  for (const p of state.panes) { p.tabs = p.tabs.map((t) => paths.get(t) || t); if (paths.has(p.active)) p.active = paths.get(p.active); }
-  if (state.groupsOpen?.some((t) => isUnder(t, tag))) state.groupsOpen = state.groupsOpen.map(nowName);
+  const name = tagName(typed), g = groups.find((x) => x.tag === tag);
+  if (!g || !name || name === tag) return;
+  const into = groups.find((x) => x !== g && x.tag.toLowerCase() === name.toLowerCase());
+  if (into) { for (const it of g.items) if (!into.items.some((x) => x.target === it.target)) into.items.push(it); into.ts = Date.now(); groups = groups.filter((x) => x !== g); }
+  else { g.tag = name; g.ts = Date.now(); }
+  const was = tagPath(tag), now = tagPath(into ? into.tag : name);
+  for (const p of state.panes) { p.tabs = p.tabs.map((t) => (t === was ? now : t)); if (p.active === was) p.active = now; }
+  if (state.groupsOpen?.includes(tag)) state.groupsOpen = [into ? into.tag : name];
   save();
   saveGroups();
-  fileTagIdx = tagIdx = null;   // the files' own tags under the new name (fileTagged reads the record just kept)
-  registerTags();
   views.forEach((_, i) => renderTabs(i));
   renderTree();
 }
-// The tags shown that a tag is under (its parents there are, nearest last) and those under it, in reading order.
-function tagNest(tag) {
-  const all = tagsShown(), low = tag.toLowerCase();
-  const up = tagParent(tag) ? all.filter((t) => t.tag.toLowerCase() !== low && isUnder(tag, t.tag)).sort((a, b) => a.tag.length - b.tag.length) : [];
-  const down = all.filter((t) => t.tag.toLowerCase() !== low && isUnder(t.tag, tag)).sort((a, b) => a.tag.localeCompare(b.tag, undefined, { numeric: true, sensitivity: 'base' }));
-  return { up, down };
-}
-// How many files carry a tag (or one under it) in their own front matter: a rename shows them under the new name.
-const filesCarrying = (tag) => new Set([...fileTagged().values()].filter((e) => isUnder(e.tag, tag)).flatMap((e) => e.paths)).size;
 
 // ---- # on a document: a tag typed, the ones there are offered as it is typed ------------------------------------
 // The "#" beside #fav on the note box, and "Tag…" in any item's menu: a box to type a tag's name in, under it the
@@ -15623,7 +15129,7 @@ function askTag(item, at = null) {
     what: 'Tag: ' + (item.label || targetLabel(item.target)), label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
       const typed = tagName(raw), low = typed.toLowerCase();
-      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => tagMatches(g.tag, low));   // #fav first, always offered; any level of a nested name
+      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => g.tag.toLowerCase().includes(low));   // #fav first, always offered
       const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8)
         .map((g) => ({ tag: g.tag, text: '#' + g.tag, small: inTag(g) ? 'under it already' : String(g.items.length), in: inTag(g), inSays: `Under #${g.tag} already.` }));
       if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
@@ -15645,7 +15151,7 @@ function askTagMany(at = null) {
     what: n === 1 ? 'Tag: ' + (items[0].label || targetLabel(items[0].target)) : `Tag the ${n} selected`, label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
       const typed = tagName(raw), low = typed.toLowerCase();
-      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => tagMatches(g.tag, low));
+      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => g.tag.toLowerCase().includes(low));
       const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8).map((g) => ({ tag: g.tag, text: '#' + g.tag, small: String(g.items.length) }));
       if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
       return out;
@@ -15892,50 +15398,19 @@ function drawGroups(section, redraw = renderTree, subset = null) {
   const box = section(' group'), bar = el('div', 'tags'), open = state.groupsOpen || [];
   const where = redraw === renderTree ? 'nav' : 'seek';
   box.append(bar);
-  // Nested tags (ORGANIZATION.md, step 2) as a tree of marks: the first line has a mark for each tag at the top (one
-  // with tags under it says so, "▸"), and a mark opened that has tags under it puts a line of those under it, and so
-  // on down; a tag opened lists what is under it, as before. A parent nobody made ("a" where only "a:b" is) is a mark
-  // that opens its line and lists nothing of its own. The top marks run from the tag last added to (tagLatest; 19
-  // November 2026, asked: first with one open, its marks on one line over what is under it, then "the regular pill
-  // display before clicking one the same way"); a line under one is in reading order.
-  const byKey = new Map(every.map((t) => [t.tag.toLowerCase(), t])), nodes = new Map(tagTree(every.map((t) => t.tag)).map((n) => [n.name.toLowerCase(), n]));
-  const openPath = open[0] || '';
-  const countIn = (node) => (byKey.has(node.path.toLowerCase()) ? tagCount(byKey.get(node.path.toLowerCase())) : 0) + node.kids.reduce((a, k) => a + countIn(k), 0);
-  let openT = null;
-  const markOf = (node, line, top) => {
-    const t = byKey.get(node.path.toLowerCase()), n = countIn(node), on = !!openPath && isUnder(openPath, node.path), here = on && openPath.toLowerCase() === node.path.toLowerCase();
-    const mark = el('button', 'tag', '#' + (top ? node.path : node.name) + (node.kids.length ? ' \u25B8' : ''));
-    mark.append(el('small', '', ' ' + n));
-    if (t) mark.dataset.chip = t.tag;   // its menu: its page, keep all of it on this device, … (itemOf)
-    mark.setAttribute('aria-expanded', on);
-    mark.title = here ? 'Put the list of what is under this tag away' : node.kids.length ? `The ${countOf(node.kids.length, 'tag')} under #${node.path}` : `List the ${n} under this tag`;
-    mark.onclick = () => { forgetTagScrolls(where); state.groupsOpen = here ? (tagParent(node.path) ? [tagParent(node.path)] : []) : [node.path]; save(); redraw(); };
-    line.append(mark);
-    if (!on) return null;
-    line.classList.add('one-row');
-    holdTagScroll(line, `${where}|marks|${node.path}`, 'scrollLeft', () => showMark(line, mark));
-    if (here && t) openT = t;
-    return node;
-  };
-  const shownTop = new Set();
-  let down = null;
+  // The marks run from the tag last added to (tagLatest; 19 November 2026, asked: first with one open, its marks on one
+  // line over what is under it, then "the regular pill display before clicking one the same way").
   for (const t of byLatestAdded(every)) {
-    const first = tagLevels(t.tag)[0].toLowerCase();
-    if (shownTop.has(first) || !nodes.has(first)) continue;
-    shownTop.add(first);
-    down = markOf(nodes.get(first), bar, true) || down;
-  }
-  // The lines under the one opened, down to it.
-  for (let node = down; node && node.kids.length;) {
-    const line = el('div', 'tags tagLevel');
-    line.setAttribute('aria-label', `Tags under #${node.path}`);
-    box.append(line);
-    let next = null;
-    for (const kid of node.kids) next = markOf(kid, line, false) || next;
-    node = next;
-  }
-  for (const t of openT ? [openT] : []) {
-    const g = t.group || t;
+    const g = t.group || t, n = tagCount(t), on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
+    mark.append(el('small', '', ' ' + n));
+    mark.dataset.chip = g.tag;   // its menu: its page, keep all of it on this device, … (itemOf)
+    mark.setAttribute('aria-expanded', on);
+    mark.title = on ? 'Put the list of what is under this tag away' : `List the ${n} under this tag`;
+    mark.onclick = () => { forgetTagScrolls(where); state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
+    bar.append(mark);
+    if (!on) continue;
+    bar.classList.add('one-row');
+    holdTagScroll(bar, `${where}|marks|${g.tag}`, 'scrollLeft', () => showMark(bar, mark));
     const kids = el('div', 'tag-items'), open1 = el('div', 'kids tag-open');
     kids.setAttribute('role', 'group');
     kids.setAttribute('aria-label', `What is under #${g.tag}`);
@@ -18089,13 +17564,9 @@ $('moved').onclick = () => { location.href = '/'; };
 
   const want = new URLSearchParams(location.search).get('doc');
   const hash = decodeURIComponent(location.hash.slice(1));
-  const asked = !!want && !!docOf(want) && want !== activeDoc();   // opened at another document by its address, not a reload of where it was
-  if (asked) await openDoc(want, { hash, starting: true });
+  if (want && docOf(want) && want !== activeDoc()) await openDoc(want, { hash, starting: true });
   else { if (want && hash) goTo(state.active, hash); chrome(); }
   focusTree();   // the list starts short, at where you are
-  // In Search mode the reader opens on the search (21 November 2026, asked: "Search mode … opens to search modal"),
-  // unless it was opened at another document by its address. Not while the device is locked or a dialog is up.
-  if (seekOn() && !asked && gate.hidden) openSeek();
   renderNet();
   flush(); // anything left waiting from last time
   resumeHeard().catch(() => {});   // what was playing when the reader was last closed, ready again, paused

@@ -1256,26 +1256,6 @@
   }
   .library h5 { margin: 16px 0 6px; font: 400 var(--fs-xs) var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .library .thumbs.sets { margin: 0 0 4px; }
-  /* Kinds and the short home (21 November 2026; app.js, kindBody, shortHome, drawKinds). A Kind's tile on the front
-     page: its sign, its name, how many; a button of the plain kind, laid out in a grid that wraps. */
-  .kindTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 8px; margin: 0 0 4px; }
-  .kindTile { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 10px; text-align: left; font: 600 var(--fs-sm, 14px) var(--head); color: var(--ink); }
-  .kindTile svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
-  .kindTile b { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kindTile small { flex: none; font: 400 var(--fs-xs, 12px) var(--head); color: var(--muted); }
-  .library h5 small { letter-spacing: 0; text-transform: none; }
-  .library.home details.homeInbox > summary::after { content: none; }   /* it goes to its page: nothing opens out */
-  .library .panels.kindIn { margin: 0 8px 8px; }
-  .library .kindMore { margin: 0 8px 8px; }
-  .homeApps .tags { display: flex; flex-wrap: wrap; gap: 6px; }
-  .homeApps .tag .appOut { display: inline; margin: 0 0 0 6px; color: var(--muted); text-decoration: none; }
-  .homeFolders { clear: both; margin: 16px 0 8px; }
-  /* The front page's own words past its first lines: there, not shown, until "more" (never moved: the highlights on
-     them are found by the article's blocks). */
-  article.homeCut > .homeRest { display: none; }
-  .md .homeMoreB { margin: 0 0 12px; }
-  #tree .sect.kinds .file > .kind { flex: none; }
-  #tree .sect.kinds .file.appAdd .name { color: var(--muted); }
   /* over a folder page's title: the pages above it */
   .md .crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin: 0 0 -1.2em; font: 12px var(--head); color: var(--muted); }
   .md .crumbs button { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
@@ -1588,12 +1568,6 @@
   .tabs > .seekB svg, #mFiles svg { width: 16px; height: 16px; vertical-align: -3px; }
   #seek { position: absolute; z-index: 8; top: 40px; left: 50%; transform: translateX(-50%); width: min(640px, calc(100% - 28px)); max-height: min(72vh, calc(100% - 56px)); display: flex; flex-direction: column; padding: 10px 12px 8px; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--paper); box-shadow: 0 16px 40px rgba(0, 0, 0, .18); font: 14px var(--head); }
   #seek[hidden] { display: none; }
-  /* In Search mode the search is the page while it is open (21 November 2026, asked): a larger box, lower down, and
-     the page behind it blurred and dimmed. With "expand", and on a phone, it is the whole screen already. */
-  #seekShade { display: none; position: absolute; z-index: 7; inset: 0; background: color-mix(in srgb, var(--paper) 62%, transparent); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
-  body.seek.seeking #seekShade { display: block; }
-  body.seek #seek:not(.full) { top: min(14vh, 120px); width: min(760px, calc(100% - 28px)); max-height: min(76vh, calc(100% - min(14vh, 120px) - 16px)); padding: 16px 16px 10px; }
-  body.seek #seek:not(.full) #find { font-size: 18px; padding: 12px 40px 12px 16px; border-radius: 999px; }
   #seek.full { inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: 14px max(14px, calc(50% - 380px)) 10px; }
   #seek .seekHead { flex: none; display: flex; align-items: center; gap: 6px; }
   #seek #findWrap { flex: 1; margin: 0; }
@@ -1935,10 +1909,6 @@
   .latest.tagbox .chips small { opacity: .7; }
   .latest.tagbox .foot { margin-top: 6px; }
   /* the main front page's pictures (drawFrontPics): rows of pictures whole, each as wide as its shape asks */
-  /* The front page's pictures in the search opened empty (21 November 2026): small, in columns, each its own shape. */
-  #seek .seekPics { columns: 5 72px; column-gap: 6px; margin: 0 0 8px; }
-  #seek .seekPics .fp { display: block; width: 100%; margin: 0 0 6px; padding: 0; border: 0; border-radius: var(--r-card); overflow: hidden; background: var(--shade); break-inside: avoid; cursor: pointer; }
-  #seek .seekPics .fp img { display: block; width: 100%; height: auto; min-height: 24px; max-height: 128px; object-fit: cover; }
   .frontPics { position: relative; display: flex; flex-wrap: wrap; gap: 6px; max-width: 40em; margin: 16px auto 0; }
   .frontPics .fp { --ar: 1.5; flex: var(--ar) 1 calc(var(--ar) * 170px); max-width: calc(var(--ar) * 360px); padding: 0; border: 0; border-radius: var(--r-box); overflow: hidden; background: var(--shade); cursor: zoom-in; }
   .frontPics .fp img { display: block; width: 100%; height: auto; aspect-ratio: var(--ar); object-fit: cover; }
