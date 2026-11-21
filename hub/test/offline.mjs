@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,seek,kinds,names,way,outside,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,seek,kinds,names,way,outside,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1382,6 +1382,98 @@ async function tagOrderOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Nested tags and the guard (21 November 2026; ORGANIZATION.md, step 2): one phone, with the hub's process stopped,
+// opens the tree of tags (#mit ▸, then ds ▸, then week-one) and puts something under the child; meanwhile another
+// device renames the parent on the hub. Once the hub answers, the phone's whole list must not be written over the
+// rename: both must end with the new names and the thing added, nothing left under the old.
+async function nestedOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const now = Date.now();
+  let cfg = await json('/api/config', 'PUT', { tags: [
+    { tag: 'mit', ts: now - 9000, items: [{ label: 'song', target: 'kept/song.html', ts: now - 9000 }] },
+    { tag: 'mit:ds', ts: now - 8000, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: now - 8000 }] },
+    { tag: 'mit:ds:week-one', ts: now - 7000, items: [{ label: 'photo', target: 'kept/photo.png', ts: now - 7000 }] },
+  ] });
+  check(typeof cfg.rev === 'number' && cfg.tags?.length === 3, `the hub counts its settings' writes (rev ${cfg.rev})`);
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const marks = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((b) => b.textContent.replace(/\s+\d+$/, '').trim()), sel);
+  const pressMark = async (text) => {
+    await until((t) => [...document.querySelectorAll('#tree .sect.group .tag')].some((b) => b.textContent.startsWith(t)), text);
+    await p.evaluate((t) => [...document.querySelectorAll('#tree .sect.group .tag')].find((b) => b.textContent.startsWith(t)).click(), text);
+  };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.waitForTimeout(500);
+    await stopHub();
+    await start();
+    await p.tap('#mFiles');
+    await p.evaluate(() => { for (const d of document.querySelectorAll('#tree details.nav-tags')) d.open = true; });
+    await until(() => document.querySelectorAll('#tree .sect.group .tags > .tag').length >= 1);
+    const top = await marks('#tree .sect.group .tags:not(.tagLevel) > .tag');
+    check(top.length === 1 && /^#mit ▸/.test(top[0]), `with the hub off, the file list's tags are a tree: one mark at the top for the three (${top})`);
+    await pressMark('#mit ▸');
+    await until(() => document.querySelector('#tree .tags.tagLevel'));
+    const second = await marks('#tree .tags.tagLevel > .tag');
+    check(second.length === 1 && /^#ds ▸/.test(second[0]) && await p.evaluate(() => !!document.querySelector('#tree .tag-open')), `opened, its line of the tags under it (${second}), and what is under #mit itself`);
+    await pressMark('#ds ▸');
+    await until(() => document.querySelectorAll('#tree .tags.tagLevel').length === 2);
+    await pressMark('#week-one');
+    await until(() => document.querySelector('#tree .tag-open .tag-items [data-target="kept/photo.png"]'));
+    check(true, 'down to #week-one, its photo listed');
+    await shot('nested-tags-server-off-phone.png');
+    // Something put under the child with the hub off, from its "+ add…".
+    await p.evaluate(() => document.querySelector('#tree .tag-open .group-foot .qlink:nth-child(2)').click());
+    await until(() => !document.getElementById('tagAsk').hidden);
+    await p.keyboard.type('quiet');
+    await until(() => /quiet/.test(document.querySelector('#tagAsk .tagSug[aria-selected="true"]')?.textContent || ''));
+    await p.keyboard.press('Enter');
+    await until(() => document.querySelector('#tree .tag-open .tag-items [data-target="kept/quiet.wav"]'));
+    await p.keyboard.press('Escape');
+    const due = await p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { due: store.get('groupsDue:' + root), base: store.get('base:tags:' + root) }; });
+    check(due.due === true && typeof due.base === 'number', `kept here to be sent, with the rev it was last brought together with (${due.base})`);
+    // Meanwhile, another device renames the parent on the hub (as the reader does: the tags and a record).
+    await startHub();
+    cfg = await fetch(base + '/api/config').then((r) => r.json());
+    const renamed = cfg.tags.map((g) => ({ ...g, tag: g.tag.replace(/^mit(?=:|$)/, 'mit-courseware') }));
+    const r = await fetch(base + '/api/tags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: cfg.rev, set: renamed, drop: cfg.tags.map((g) => g.tag), log: [{ op: 'rename', from: 'mit', to: 'mit-courseware', ts: Date.now() }] }) });
+    check(r.ok, `another device renames #mit to #mit-courseware on the hub (${r.status})`);
+    await start();   // the phone with the hub in reach: what is due is sent, refused as changed since, brought together and sent again
+    let back;
+    for (let i = 0; i < 60; i++) { await p.waitForTimeout(500); back = (await fetch(base + '/api/config').then((x) => x.json())).tags || []; const w = back.find((g) => g.tag === 'mit-courseware:ds:week-one'); if (w?.items.length === 2 && !back.some((g) => /^mit(:|$)/.test(g.tag))) break; }
+    const week = back.find((g) => g.tag === 'mit-courseware:ds:week-one');
+    check(!back.some((g) => /^mit(:|$)/.test(g.tag)), `nothing put back under the old name (${back.map((g) => g.tag)})`);
+    check(week && week.items.map((it) => it.target).sort().join() === 'kept/photo.png,kept/quiet.wav', `the rename kept and the phone's addition with it (${JSON.stringify(week?.items.map((it) => it.target))})`);
+    const mine = await p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { tags: (store.get('groups:' + root) || []).map((g) => g.tag).sort(), due: store.get('groupsDue:' + root), mine: store.get('tagLogMine:' + root) }; });
+    check(mine.tags.join() === 'mit-courseware,mit-courseware:ds,mit-courseware:ds:week-one' && mine.due === false, `the phone has the same (${mine.tags}), nothing left to send`);
+    // The rename from the reader itself, with what is under it: on the phone, from #mit-courseware:ds's page.
+    await p.goto(base + '/?doc=' + encodeURIComponent('tag:' + encodeURIComponent('mit-courseware:ds') + '/'));
+    await until(() => [...document.querySelectorAll('#panes button')].some((b) => b.textContent === 'rename…'), null, 20000);
+    const nest = await p.evaluate(() => [...document.querySelectorAll('#panes .tagNest .tag')].map((b) => b.textContent.replace(/\s+\d+$/, '')));
+    check(nest.join() === '#mit-courseware,#week-one', `a nested tag's page names the tag it is under and those under it (${nest})`);
+    await p.evaluate(() => [...document.querySelectorAll('#panes button')].find((b) => b.textContent === 'rename…').click());
+    await until(() => document.querySelector('#gate input'));
+    check(/1 tag under it is renamed with it/.test(await p.evaluate(() => document.getElementById('gate').textContent)), 'the dialog says the tag under it goes with it');
+    await p.fill('#gate input', 'mit-courseware:distributed systems');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'Rename').click());
+    for (let i = 0; i < 40; i++) { await p.waitForTimeout(500); back = (await fetch(base + '/api/config').then((x) => x.json())); if (back.tags.some((g) => g.tag === 'mit-courseware:distributed-systems:week-one')) break; }
+    check(back.tags.map((g) => g.tag).sort().join() === 'mit-courseware,mit-courseware:distributed-systems,mit-courseware:distributed-systems:week-one', `renamed in the reader, the tag under it follows, on the hub too (${back.tags.map((g) => g.tag)})`);
+    check(back.tagLog?.some((x) => x.op === 'rename' && x.from === 'mit-courseware:ds' && x.to === 'mit-courseware:distributed-systems'), 'and the hub has a record of it, for a device still out of reach');
+  } catch (e) { check(false, 'nested tags: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // Long names (19 November 2026): in a collection's list and on a tag's page, a long name is one line cut short, its row
 // as tall as a short one's; with the hub stopped, the first tap on it shows it whole and the second opens it.
 async function namesOff(name, userAgent) {
@@ -1839,6 +1931,8 @@ try {
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
   if (runs('tags')) await tagOrderOff('[tags in order] ', null);
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
+  if (runs('nested')) await nestedOff('[nested tags] ', null);
+  if (runs('nested')) await nestedOff('[nested tags, as an iPhone] ', IPHONE);
   if (runs('seek')) await seekOff('[search panels] ', null);
   if (runs('seek')) await seekOff('[search panels, as an iPhone] ', IPHONE);
   if (runs('kinds')) await kindsOff('[kinds] ', null);

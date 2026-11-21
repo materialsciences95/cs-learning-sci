@@ -6,6 +6,7 @@ import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_F
 import { alikeSets, replacePlan } from './js/alike.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
+import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
@@ -135,7 +136,7 @@ async function homeCall(url, opts = {}) {
 const api = async (url, method = 'GET', body) => {
   const r = await call(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   const data = (r.headers.get('content-type') || '').includes('json') ? await r.json() : await r.text();
-  if (!r.ok) throw Object.assign(new Error(data?.error || 'The server answered ' + r.status), { status: r.status, refused: true });
+  if (!r.ok) throw Object.assign(new Error(data?.error || 'The server answered ' + r.status), { status: r.status, refused: true, data });   // `data`: what came with it (a 409 brings the settings as they are)
   return data;
 };
 
@@ -10784,12 +10785,29 @@ function kindBody(article, pane, id) {
   article.append(el('p', 'sub kindSays', `${countOf(items.length, k.one)}. ${!g.tags.length ? 'None carries a tag yet: “Tag…” in any item’s menu puts it under one.' : `${tagged} under ${countOf(g.tags.length, 'tag')}, the tag last added to first${g.untagged.length ? `; ${g.untagged.length} with no tag, last` : ''}.`}`));
   const box = el('div', 'library kindPage'), run = el('div', 'panels');
   box.append(sizeSlider(' auto'), run);
+  // Nested tags as a tree of panels (ORGANIZATION.md, step 2): a parent's panel holds a panel for each tag under it,
+  // then the cards of what carries the parent itself; a parent nobody made ("a" where only "a:b" is) is a line with
+  // no page and nothing of its own. The top lines in the order of the tag last added to under each.
+  const byName = new Map(g.tags.map((t) => [t.tag, t])), top = new Map(tagTree(g.tags.map((t) => t.name)).map((n) => [n.name.toLowerCase(), n]));
+  const allIn = (node, out = new Map()) => { for (const it of byName.get(node.path.toLowerCase())?.items || []) out.set(it.path, it); for (const kid of node.kids) allIn(kid, out); return out; };
+  const tagPanel = (node) => {
+    const own = node.made ? byName.get(node.path.toLowerCase()) : null, n = allIn(node).size;
+    return foldPanel({
+      key: `kind:${id}:#${node.path.toLowerCase()}`, opened: kindOpen, sign: HASH_SIGN, name: '#' + (node.path.includes(':') ? node.name : node.path),
+      sub: countOf(n, k.one) + (node.kids.length ? ` · ${countOf(node.kids.length, 'tag')} under it` : ''), data: own ? { tag: own.name } : {},
+      ...(own ? { go: (e) => openDoc(tagPath(own.name), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the tag’s own page: everything under it, of every Kind' } : {}),
+      fill: (det) => {
+        if (node.kids.length) { const inner = el('div', 'panels kindIn'); inner.append(...node.kids.map(tagPanel)); det.append(inner); }
+        if (own?.items.length) kindCards(det, own.items, pane);
+      },
+    });
+  };
+  const shownTop = new Set();
   for (const t of g.tags) {
-    run.append(foldPanel({
-      key: `kind:${id}:#${t.tag}`, opened: kindOpen, sign: HASH_SIGN, name: '#' + t.name, sub: countOf(t.items.length, k.one), data: { tag: t.name },
-      go: (e) => openDoc(tagPath(t.name), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the tag’s own page: everything under it, of every Kind',
-      fill: (det) => kindCards(det, t.items, pane),
-    }));
+    const first = tagLevels(t.name)[0].toLowerCase();
+    if (shownTop.has(first) || !top.has(first)) continue;
+    shownTop.add(first);
+    run.append(tagPanel(top.get(first)));
   }
   if (g.untagged.length) {
     const folders = g.untagged.length > FOLDERS_OVER ? byFolder(g.untagged) : [];
@@ -13646,51 +13664,133 @@ let groups = [];
 const pick = { on: false, items: [], into: null, tag: null, sel: false };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked; `sel`: selecting, on a phone or a touch screen (lines are tapped, the bar is a sheet at the foot)
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
-const saveGroups = () => { tagIdx = null; store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
+const saveGroups = () => { tagIdx = null; noteTagChanges(); store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
 // The tags (called groups in this code and in this device's store; "tags" in the reader and on the hub since 24 October
 // 2026, "groups" in hub.json before: the server reads either and writes the new name) are the workspace's, kept on the
 // hub so every device has the same ones; this device keeps a copy, for when the hub is out of reach. A change made then
 // is sent once it answers ("groupsDue"). The first time a device meets the tags on the hub, what it had of its own is
 // added to them, not lost ("groupsHub").
-const validGroups = (g) => (Array.isArray(g) ? g.filter((x) => x && typeof x.tag === 'string' && Array.isArray(x.items)) : null);
-function mergeGroups(a, b) {
-  const out = a.map((g) => ({ ...g, items: [...g.items] }));
-  for (const g of b) {
-    const had = out.find((x) => x.tag === g.tag);
-    if (!had) { out.push({ ...g, items: [...g.items] }); continue; }
-    for (const it of g.items) if (!had.items.some((x) => x.target === it.target)) had.items.push(it);
-    had.ts = Math.max(had.ts || 0, g.ts || 0);
+//
+// The guard (21 November 2026; ORGANIZATION.md, step 2, and its finding F1): a device that changed the tags while the hub
+// was out of reach used to send its whole list, which replaced the hub's, newer changes from elsewhere and all. Now the
+// hub counts every write of its settings ("rev") and each tag says at which it was last changed; this device keeps the
+// rev it last brought its tags together with (`base:tags`), and what each tag then held (`tagsSeen`, by name). It sends
+// only what changed since (/api/tags: the tags new or changed, the names gone, and the records of what was done), and
+// the hub refuses (409) a change to a tag changed there since `base`, with its settings as they are; the two lists are
+// then brought together (js/tags.js, bringTogether) and sent again. A rename, a tag deleted or an item taken out goes as
+// a record ("tagLog"), so that it survives being brought together with a list that still has the old: the records of
+// this device not yet taken (`tagLogMine`), and which of the hub's it has applied here (`tagLogSeen`).
+const baseKey = (list) => 'base:' + list + ':' + config.root;
+const baseOf = (list) => store.get(baseKey(list));
+const setBase = (list, c) => { if (typeof c?.rev === 'number') store.set(baseKey(list), c.rev); };
+const hubTagLog = () => validLog(config.tagLog);
+const myTagLog = () => validLog(store.get('tagLogMine:' + config.root));
+const unseenRecords = (log) => { const had = new Set(store.get('tagLogSeen:' + config.root) || []); return validLog(log).filter((r) => !had.has(recordKey(r))); };
+const markTagLogSeen = (log) => store.set('tagLogSeen:' + config.root, validLog(log).map(recordKey));
+// What the tags held when last saved here, by name, to tell what a save takes away (snapTags, tagRecordsOf).
+let tagsWere = new Map();
+const snapTags = () => { tagsWere = new Map(groups.map((g) => [g.tag.toLowerCase(), new Set(g.items.map((it) => it.target))])); };
+// The records a save makes: a tag that is gone was deleted, an item gone from a tag still there was taken out. A
+// rename (renameTag) writes its own record first, and what it moved is not counted as gone.
+function tagRecordsOf(renames = []) {
+  const now = new Map(groups.map((g) => [g.tag.toLowerCase(), new Set(g.items.map((it) => it.target))])), ts = Date.now(), out = [];
+  for (const [was, items] of tagsWere) {
+    const k = aliasOf(was, renames).toLowerCase();
+    if (!now.has(k)) { out.push({ op: 'delete', tag: was, ts }); continue; }
+    for (const target of items) if (!now.get(k).has(target)) out.push({ op: 'out', tag: k, target, ts });
   }
   return out;
 }
+let renamesNow = [];   // the renames of the save under way (renameTag)
+function noteTagChanges() {
+  const records = [...renamesNow, ...tagRecordsOf(renamesNow)];
+  renamesNow = [];
+  if (records.length) store.set('tagLogMine:' + config.root, [...myTagLog(), ...records].slice(-1000));
+  snapTags();
+}
+// The hub's tags taken as this device's: they are what it last saw, and its records are applied here.
+function adoptTags(c) {
+  groups = validGroups(c.tags ?? c.groups) || [];
+  store.set('groups:' + config.root, groups);
+  store.set('tagsSeen:' + config.root, seenOf(groups));
+  markTagLogSeen(c.tagLog);
+  setBase('tags', c);
+  snapTags();
+  tagIdx = null;
+}
+// The hub's tags and this device's brought together (a refusal, or a change made here while one was being sent).
+function bringTagsTogether(c) {
+  const theirs = validGroups(c.tags ?? c.groups) || [];
+  groups = bringTogether(theirs, groups, unseenRecords(c.tagLog), myTagLog());
+  store.set('groups:' + config.root, groups);
+  store.set('tagsSeen:' + config.root, seenOf(theirs));
+  markTagLogSeen(c.tagLog);
+  setBase('tags', c);
+  snapTags();
+  tagIdx = null;
+}
+let tagsSending = null, tagsAgain = false;
 async function sendGroups() {
   const root = config.root;
   store.set('groupsDue:' + root, true);
-  try {
-    const c = await api('/api/config', 'PUT', { tags: groups });
-    if (root !== config.root) return;
-    config = ours(c);
-    store.set(configSlot(), config);
-    store.set('groupsDue:' + root, false);
-    if (Array.isArray(c.tags) || Array.isArray(c.groups)) store.set('groupsHub:' + root, true);   // a server from before tags were kept there says nothing of them
-  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
+  if (tagsSending) { tagsAgain = true; return tagsSending; }   // one send at a time: a change made meanwhile goes after it
+  const was = JSON.stringify(groups);
+  tagsSending = (async () => {
+    for (let tries = 0; tries < 5; tries++) {
+      tagsAgain = false;
+      const base = baseOf('tags'), log = myTagLog();
+      let c;
+      try {
+        if (typeof base !== 'number') c = await api('/api/config', 'PUT', { tags: groups, tagLog: log });   // a hub from before revs: the whole list, as before
+        else {
+          const { drop, pieces } = changesOf(groups, store.get('tagsSeen:' + root) || {});
+          try {
+            for (let i = 0; i < pieces.length; i++) c = await api('/api/tags', 'POST', { base: i ? c.rev : base, set: pieces[i], drop: i ? [] : drop, log: i ? [] : log });
+          } catch (e) {
+            if (e.status === 409 && e.data?.root) { if (root !== config.root) return; config = ours(e.data); store.set(configSlot(), config); bringTagsTogether(config); continue; }   // changed on the hub since: brought together, sent again
+            if (e.status !== 404 && e.status !== 405) throw e;
+            c = await api('/api/config', 'PUT', { base, tags: groups, tagLog: log });   // a server not restarted since: the whole list, guarded by base
+          }
+        }
+      } catch (e) {
+        if (e.status === 409 && e.data?.root && root === config.root) { config = ours(e.data); store.set(configSlot(), config); bringTagsTogether(config); continue; }
+        return;   // still due: sent with the next change, or when the reader next starts with the hub in reach
+      }
+      if (root !== config.root) return;
+      config = ours(c);
+      store.set(configSlot(), config);
+      const taken = new Set(log.map(recordKey));
+      store.set('tagLogMine:' + root, myTagLog().filter((r) => !taken.has(recordKey(r))));
+      if (Array.isArray(c.tags) || Array.isArray(c.groups)) store.set('groupsHub:' + root, true);   // a server from before tags were kept there says nothing of them
+      if (tagsAgain) { bringTagsTogether(config); continue; }   // changed here while this went: the two together, and again
+      adoptTags(config);
+      store.set('groupsDue:' + root, false);
+      if (JSON.stringify(groups) !== was) tagsRedraw();   // the hub's had more (another device's, or its cleaning)
+      return;
+    }
+  })().finally(() => { tagsSending = null; });
+  return tagsSending;
 }
 function loadGroups() {
-  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = validGroups(config.tags ?? config.groups);
-  if (mine && store.get('groupsDue:' + root)) { groups = mine; sendGroups(); }   // changed here while the hub was out of reach
-  else if (mine?.length && !store.get('groupsHub:' + root)) { groups = mergeGroups(theirs || [], mine); sendGroups(); }   // kept here before the hub kept them
-  else groups = theirs || mine || [];
+  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = validGroups(config.tags ?? config.groups), due = store.get('groupsDue:' + root);
+  if (mine && due && typeof baseOf('tags') !== 'number' && theirs && typeof config.rev === 'number') {
+    // Changed here before this device kept a base (a reader from before the guard): the hub's and these joined, as the
+    // first meeting below does, then sent with the hub's rev as the base.
+    groups = mergeGroups(theirs, mine);
+    store.set('tagsSeen:' + root, seenOf(theirs));
+    markTagLogSeen(config.tagLog);
+    setBase('tags', config);
+    sendGroups();
+  } else if (mine && due) { groups = mine; sendGroups(); }   // changed here while the hub was out of reach: sent, and brought together if it changed there too
+  else if (mine?.length && !store.get('groupsHub:' + root)) { groups = mergeGroups(theirs || [], mine); store.set('tagsSeen:' + root, seenOf(theirs || [])); setBase('tags', config); sendGroups(); }   // kept here before the hub kept them
+  else if (theirs) { adoptTags(config); return; }
+  else groups = mine || [];
   store.set('groups:' + root, groups);
+  snapTags();
   tagIdx = null;
 }
-// The settings were read again because hub.json changed (on another device, perhaps): its groups, if they differ.
-function groupsChanged() {
-  if (store.get('groupsDue:' + config.root)) return;   // this device's own change is still to be sent, and goes first
-  const theirs = validGroups(config.tags ?? config.groups);
-  if (!theirs || JSON.stringify(theirs) === JSON.stringify(groups)) return;
-  groups = theirs;
-  store.set('groups:' + config.root, groups);
-  tagIdx = null;
+// Whatever shows the tags, drawn again.
+function tagsRedraw() {
   registerTags();
   refreshTagPages();
   paintFav();
@@ -13699,6 +13799,16 @@ function groupsChanged() {
   if (findTag) { findTag = tagQuery(finding); drawFound(); }
   for (let i = 0; i < views.length; i++) if (docOf(state.panes[i]?.active)?.front) showDoc(i, null, true);   // a front page lists the groups
   autoRun();
+}
+// The settings were read again because hub.json changed (on another device, perhaps): its groups, if they differ.
+function groupsChanged() {
+  if (store.get('groupsDue:' + config.root)) return;   // this device's own change is still to be sent, and goes first
+  const theirs = validGroups(config.tags ?? config.groups);
+  if (!theirs) return;
+  const same = JSON.stringify(theirs) === JSON.stringify(groups);
+  adoptTags(config);
+  fileTagIdx = null;   // a rename may show a file's own tag under another name (aliasOf)
+  if (!same) tagsRedraw();
 }
 
 // ---- collections: the user's own folders in the reader ------------------------------------------------------------
@@ -13723,8 +13833,10 @@ function expandTarget(target, seen = new Set()) {
   if (kind === 'tag') {
     if (seen.has(target)) return [];
     seen.add(target);
-    const name = target.slice(1).toLowerCase(), g = groups.find((x) => x.tag.toLowerCase() === name);
-    return [...(g?.items || []).flatMap((it) => expandTarget(it.target, seen)), ...(fileTagged().get(name)?.paths || [])];   // and the files tagged so in themselves
+    // The tag and every tag under it ("#a" brings "a:b" and "a:b:c": ORGANIZATION.md, step 2), and the files tagged
+    // so in themselves.
+    const name = target.slice(1).toLowerCase(), all = groups.filter((x) => isUnder(x.tag, name));
+    return [...all.flatMap((g) => g.items.flatMap((it) => expandTarget(it.target, seen))), ...[...fileTagged().values()].filter((e) => isUnder(e.tag, name)).flatMap((e) => e.paths)];
   }
   return [];
 }
@@ -13759,23 +13871,53 @@ function saveCollections() {
   refreshCollections();
   autoRun();
 }
-async function sendCollections() {
+// Sent with the rev of the hub's settings they were last brought together with (`base:collections`, the guard of
+// step 2): changed on the hub since, the hub refuses (409) with its settings, the two are merged (js/collections.js,
+// merge: nothing lost, though a collection or an item taken away here may come back) and sent again. One send at a
+// time; a change made meanwhile goes after it.
+let collSending = null, collAgain = false;
+function sendCollections() {
   const root = config.root;
   store.set('collectionsDue:' + root, true);
-  try {
-    const c = await api('/api/config', 'PUT', { collections });
-    if (root !== config.root) return;
+  if (collSending) { collAgain = true; return collSending; }
+  collSending = sendList('collections', () => collections, (theirs) => { collections = mergeCollections(validCollections(theirs) || [], collections); store.set('collections:' + root, collections); collMembers = new Map(); }, () => collAgain, (v) => { collAgain = v; })
+    .then((c) => { if (!c || root !== config.root) return; store.set('collectionsDue:' + root, false); if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true); })   // a server from before collections says nothing of them
+    .finally(() => { collSending = null; });
+  return collSending;
+}
+// One of the lists of hub.json ("collections", "sheets") sent whole, guarded by its base: `now()` the list here,
+// `merge(theirs)` brings the hub's into it after a refusal. Answers the settings it was taken with, or nothing if it
+// was not (still due: sent with the next change, or when the reader next starts with the hub in reach).
+async function sendList(name, now, merge, again, setAgain) {
+  const root = config.root;
+  for (let tries = 0; tries < 5; tries++) {
+    setAgain(false);
+    const base = baseOf(name);
+    let c;
+    try { c = await api('/api/config', 'PUT', typeof base === 'number' ? { base, [name]: now() } : { [name]: now() }); }
+    catch (e) {
+      if (e.status !== 409 || !e.data?.root || root !== config.root) return null;
+      config = ours(e.data);
+      store.set(configSlot(), config);
+      merge(config[name]);
+      setBase(name, config);
+      continue;
+    }
+    if (root !== config.root) return null;
     config = ours(c);
     store.set(configSlot(), config);
-    store.set('collectionsDue:' + root, false);
-    if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true);   // a server from before collections says nothing of them
-  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
+    setBase(name, config);
+    if (again()) continue;   // changed here while it went: this device's list, sent again (with the base just taken)
+    return config;
+  }
+  return null;
 }
 function loadCollections() {
-  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = validCollections(config.collections);
-  if (mine && store.get('collectionsDue:' + root)) { collections = mine; sendCollections(); }
-  else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); sendCollections(); }
-  else collections = theirs || mine || [];
+  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = validCollections(config.collections), due = store.get('collectionsDue:' + root);
+  if (mine && due && typeof baseOf('collections') !== 'number' && theirs && typeof config.rev === 'number') { collections = mergeCollections(theirs, mine); setBase('collections', config); sendCollections(); }   // changed here before the guard: joined, then sent
+  else if (mine && due) { collections = mine; sendCollections(); }
+  else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); setBase('collections', config); sendCollections(); }
+  else { collections = theirs || mine || []; if (theirs) setBase('collections', config); }
   // The starter material as a collection of its own, "cs-learning", made once where there are no collections yet
   // (the special case the file list and the library made of it goes with this).
   const starter = (config.starter || []).map((s) => s.replace(/\/$/, ''));
@@ -13792,6 +13934,7 @@ function loadCollections() {
 function collectionsChanged() {
   if (store.get('collectionsDue:' + config.root)) return;
   const theirs = validCollections(config.collections);
+  if (theirs) setBase('collections', config);
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
   collections = theirs;
   store.set('collections:' + config.root, collections);
@@ -14378,18 +14521,19 @@ function loadSheets() {
   const root = config.root, mine = validSheets(store.get('sheets:' + root)), theirs = validSheets(config.sheets), due = store.get('sheetsDue:' + root);
   sheets = due && mine ? mergeSheets(theirs || [], mine) : theirs || mine || [];
   store.set('sheets:' + root, sheets);
+  if (!due || typeof baseOf('sheets') !== 'number') setBase('sheets', config);   // merged with the hub's just now, or the hub's taken
   if (due) sendSheets();
 }
-async function sendSheets() {
+// Sent as the collections are, guarded by `base:sheets`; after a refusal, merged with the hub's (the later of each sheet).
+let sheetsSending = null, sheetsAgain = false;
+function sendSheets() {
   const root = config.root;
   store.set('sheetsDue:' + root, true);
-  try {
-    const c = await api('/api/config', 'PUT', { sheets });
-    if (root !== config.root) return;
-    config = ours(c);
-    store.set(configSlot(), config);
-    store.set('sheetsDue:' + root, false);
-  } catch { /* still due: sent with the next change, or when the reader next starts with the hub in reach */ }
+  if (sheetsSending) { sheetsAgain = true; return sheetsSending; }
+  sheetsSending = sendList('sheets', () => sheets, (theirs) => { sheets = mergeSheets(validSheets(theirs) || [], sheets); store.set('sheets:' + root, sheets); }, () => sheetsAgain, (v) => { sheetsAgain = v; })
+    .then((c) => { if (c && root === config.root) store.set('sheetsDue:' + root, false); })
+    .finally(() => { sheetsSending = null; });
+  return sheetsSending;
 }
 function saveSheets() {
   store.set('sheets:' + config.root, sheets);
@@ -14400,6 +14544,7 @@ function saveSheets() {
 // The settings were read again because hub.json changed (on another device, perhaps): the sheets, if they differ.
 function sheetsChanged() {
   if (store.get('sheetsDue:' + config.root)) return;
+  setBase('sheets', config);
   const theirs = validSheets(config.sheets) || [];
   if (JSON.stringify(theirs) === JSON.stringify(sheets)) return;
   sheets = theirs;
@@ -14798,8 +14943,9 @@ let fileTagIdx = null;
 function fileTagged() {
   if (fileTagIdx) return fileTagIdx;
   const out = new Map();   // tag -> { tag, paths, ts: when the latest of them changed }
+  const log = [...hubTagLog(), ...myTagLog()];   // a file's own tag renamed in the hub is shown under its new name (js/tags.js, aliasOf)
   for (const d of docs) for (const t of d.tags || []) {
-    const tag = String(t).toLowerCase(), e = out.get(tag) || out.set(tag, { tag, paths: [], ts: 0 }).get(tag);
+    const tag = aliasOf(String(t), log).toLowerCase(), e = out.get(tag) || out.set(tag, { tag, paths: [], ts: 0 }).get(tag);
     if (e.paths[e.paths.length - 1] !== d.path) e.paths.push(d.path);   // each document once (its tags differ, but may differ only in case)
     e.ts = Math.max(e.ts, (d.changed || 0) * 1000);
   }
@@ -14860,8 +15006,11 @@ const taggedNotes = (tags) => notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)
 function tagQuery(q) {
   const m = /^#+([^\s#]*)\s*(.*)$/.exec(q);
   if (!m) return null;
-  const name = m[1], all = tagsShown().map((g) => g.tag.toLowerCase()), same = all.filter((t) => t === name);
-  return { name, words: m[2].trim(), tags: new Set(same.length ? same : name ? all.filter((t) => t.startsWith(name)) : []) };
+  // A whole name brings it and every tag under it; one being typed, the tags with a level that begins so (spaces,
+  // hyphens and case not counting: js/tags.js, fold), or whose whole name does.
+  const name = m[1].toLowerCase(), all = tagsShown().map((g) => g.tag.toLowerCase()), same = all.filter((t) => t === name);
+  const begins = (t) => t.startsWith(name) || tagLevels(t).some((l) => tagFold(l).startsWith(tagFold(name)));
+  return { name, words: m[2].trim(), tags: new Set(same.length ? tagsUnder(name, all) : name ? all.filter(begins) : []) };
 }
 // Look for what carries a tag, from a group's line.
 function findTagged(tag) {
@@ -14876,15 +15025,15 @@ pickBar.id = 'pickBar';
 pickBar.hidden = true;
 pickName.placeholder = 'name';
 pickName.setAttribute('aria-label', 'Name of the tag');
-pickName.maxLength = 40;
+pickName.maxLength = 170;   // a nested name: four levels of 40 and their colons (tagName cuts it)
 // The groups there are already are offered under the name, as marks to press: five, the most recently made or added
 // to first; once something is typed, the five whose names have it in them (those that begin with it first). Pressing
 // one writes its name, so what is picked joins that group. (The reader's own list, a browser's being hard to count on, on a phone least of all.)
 pickName.autocomplete = 'off';
 const pickHints = el('div', 'tags');
 function paintHints() {
-  const typed = pickName.value.replace(/^#+/, '').trim().replace(/\s+/g, '-').toLowerCase();
-  const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => g.tag.toLowerCase().includes(typed));   // #fav is always offered
+  const typed = tagName(pickName.value).toLowerCase();
+  const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => tagMatches(g.tag, typed));   // #fav is always offered; any level of a nested name (js/tags.js, matches)
   const list = [...has.filter((g) => g.tag.toLowerCase().startsWith(typed)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(typed))].slice(0, 5);
   pickHints.replaceChildren(...list.map((g) => {
     const same = g.tag.toLowerCase() === typed, b = el('button', 'tag', '#' + g.tag);
@@ -15073,7 +15222,7 @@ function endPick() {
 }
 function savePick() {
   if (pick.into) { const id = pick.into, n = putInCollection(id, pick.items.map((it) => it.target)); endPick(); if (!n) renderTree(); return; }
-  const tag = pick.tag || pickName.value.replace(/^#+/, '').trim().replace(/\s+/g, '-');
+  const tag = pick.tag || tagName(pickName.value);
   if (!tag) { pickName.focus(); return; }
   if (!pick.items.length) return;
   // A name already in use: the items join that group.
@@ -15212,7 +15361,9 @@ function addToTag(tag, items) {
   renderTree();
 }
 // A name typed for a tag, as tags are kept: no # before it, a dash for each run of spaces.
-const tagName = (s) => s.replace(/^#+/, '').trim().replace(/\s+/g, '-').slice(0, 40);
+// A tag's name as typed made one (ORGANIZATION.md, step 2): spaces within a level become hyphens, as they always have;
+// a colon starts a level ("mit-courseware:distributed-systems"), up to four of 40 characters each (js/tags.js, cleanName).
+const tagName = (s) => cleanName(String(s ?? '').replace(/^#+/, '').split(':').map((l) => l.trim().replace(/\s+/g, '-')).join(':'));
 
 // ---- a tag's own page ----------------------------------------------------------------------------------------------
 // Each tag has a page (25 October 2026; REVIEW.md 77), at a made-up path as a collection's is: what is under it, one
@@ -15245,6 +15396,16 @@ function tagBody(article, pane, tag) {
     : `${g.items.length} under it${shown.length < g.items.length ? ` (${g.items.length - shown.length} in locked folders, not named)` : ''}, ${rule.by === 'added' && rule.desc ? 'the latest put here first' : 'in the order chosen below'}.${files}`));
   // "+ Add…" first, where it is seen at once, as on a collection's page (askAddTag).
   article.append(tagAddBtn(g.tag, 'collAddB', '+ Add\u2026'));
+  // A nested tag (ORGANIZATION.md, step 2): the tags it is under, and those under it, each to its page. What is under
+  // those is this tag's as well wherever a tag stands for what it holds (a collection, auto-download, the find box).
+  const nest = tagNest(g.tag);
+  if (nest.up.length || nest.down.length) {
+    const box = el('div', 'tags tagNest');
+    const mark = (t, words) => { const b = el('button', 'tag', words); b.type = 'button'; b.dataset.chip = t.tag; b.title = `#${t.tag}'s page`; b.onclick = () => openDoc(tagPath(t.tag)); b.append(el('small', '', ' ' + tagCount(t))); return b; };
+    if (nest.up.length) box.append(el('small', 'from-files', 'under '), ...nest.up.map((t) => mark(t, '#' + t.tag)));
+    if (nest.down.length) box.append(el('small', 'from-files', nest.up.length ? ' · with ' : 'with '), ...nest.down.map((t) => mark(t, '#' + t.tag.slice(g.tag.length + 1))));
+    article.append(box);
+  }
   // Their order, and the button that turns it round: kept for this tag on this device.
   if (shown.length > 1) { const bar = el('div', 'listBar'); bar.append(sortSelect(sortKey, () => showDoc(pane, null, true), ['added', 'name', 'kind', 'opened'])); article.append(bar); }
   const list = el('div', 'listing tagList');
@@ -15322,14 +15483,19 @@ function tagActs(tag, pane) {
   keeps.push(autoBtn('#' + tag));
   // A tag only files give (fileTagged): things can be put under it as well, which makes it one of hub.json's; it is
   // not renamed or deleted here, since the files would still say it.
-  if (!g) return tagsShown().some((x) => x.tag === tag) ? [add, ...keeps] : [];
+  // Renaming one is a record (ORGANIZATION.md, step 2): the files keep their words, and are shown under the new name.
   rename.onclick = () => showGate(`Rename #${tag}`, (card) => {
     const [w, name] = field('Its name'), go = el('button', 'main', 'Rename');
     name.value = tag;
+    name.maxLength = 170;
+    const below = groups.filter((x) => x.tag.toLowerCase() !== tag.toLowerCase() && isUnder(x.tag, tag)).length, files = filesCarrying(tag);
+    if (below) card.append(el('p', 'sub', `${below} tag${below === 1 ? '' : 's'} under it ${below === 1 ? 'is' : 'are'} renamed with it.`));
+    if (files) card.append(el('p', 'sub', `${files} file${files === 1 ? ' carries' : 's carry'} this tag in ${files === 1 ? 'its' : 'their'} own front matter; ${files === 1 ? 'it keeps its' : 'they keep their'} words and ${files === 1 ? 'is' : 'are'} shown under the new name.`));
     go.onclick = () => { renameTag(tag, name.value); closeGate(); };
     onEnter(name, () => go.click());
     card.append(w, go);
   }, true);
+  if (!g) return tagsShown().some((x) => x.tag === tag) ? [add, ...keeps, rename] : [];
   drop.title = 'Take this tag away. Nothing under it is removed from the hub.';
   drop.onclick = () => {
     if (drop.textContent === 'delete tag') return (drop.textContent = 'really delete? (nothing under it is removed)');
@@ -15341,20 +15507,41 @@ function tagActs(tag, pane) {
 }
 // A new name for a tag: what is under it keeps it; a name in use already joins the two. Its page, where open, follows.
 // The highlights and notes that carry "#old" in their words keep it (they are the user's own writing).
+// A new name for a tag, and for every tag under it ("mit" renamed "mit-courseware" makes "mit:ds" "mit-courseware:ds"):
+// what is under them keeps it; a name in use already joins the two. A record of the rename goes with it ("tagLog"), so
+// that a device that was out of reach moves what it still has under the old names (js/tags.js, applyLog), and a tag
+// that files give themselves, which cannot be renamed here, is shown under the new name (aliasOf). Its page, and those
+// under it, where open, follow. The highlights and notes that carry "#old" in their words keep it (they are the
+// user's own writing).
 function renameTag(tag, typed) {
-  const name = tagName(typed), g = groups.find((x) => x.tag === tag);
-  if (!g || !name || name === tag) return;
-  const into = groups.find((x) => x !== g && x.tag.toLowerCase() === name.toLowerCase());
-  if (into) { for (const it of g.items) if (!into.items.some((x) => x.target === it.target)) into.items.push(it); into.ts = Date.now(); groups = groups.filter((x) => x !== g); }
-  else { g.tag = name; g.ts = Date.now(); }
-  const was = tagPath(tag), now = tagPath(into ? into.tag : name);
-  for (const p of state.panes) { p.tabs = p.tabs.map((t) => (t === was ? now : t)); if (p.active === was) p.active = now; }
-  if (state.groupsOpen?.includes(tag)) state.groupsOpen = [into ? into.tag : name];
+  const name = tagName(typed);
+  if (!name || name === tag) return;
+  const own = groups.some((x) => isUnder(x.tag, tag)), files = [...fileTagged().values()].some((e) => isUnder(e.tag, tag));
+  if (!own && !files) return;
+  renamesNow.push({ op: 'rename', from: tag, to: name, ts: Date.now() });
+  const moved = groups.filter((x) => isUnder(x.tag, tag)).map((x) => x.tag);
+  groups = renameUnder(groups, tag, name);
+  for (const g of groups) if (g.tag.toLowerCase() === name.toLowerCase()) g.ts = Date.now();
+  const nowName = (t) => (isUnder(t, tag) ? name + t.slice(tag.length) : t);
+  const paths = new Map([tag, ...moved].map((t) => [tagPath(t), tagPath(groups.find((x) => x.tag.toLowerCase() === nowName(t).toLowerCase())?.tag || nowName(t))]));
+  for (const p of state.panes) { p.tabs = p.tabs.map((t) => paths.get(t) || t); if (paths.has(p.active)) p.active = paths.get(p.active); }
+  if (state.groupsOpen?.some((t) => isUnder(t, tag))) state.groupsOpen = state.groupsOpen.map(nowName);
   save();
   saveGroups();
+  fileTagIdx = tagIdx = null;   // the files' own tags under the new name (fileTagged reads the record just kept)
+  registerTags();
   views.forEach((_, i) => renderTabs(i));
   renderTree();
 }
+// The tags shown that a tag is under (its parents there are, nearest last) and those under it, in reading order.
+function tagNest(tag) {
+  const all = tagsShown(), low = tag.toLowerCase();
+  const up = tagParent(tag) ? all.filter((t) => t.tag.toLowerCase() !== low && isUnder(tag, t.tag)).sort((a, b) => a.tag.length - b.tag.length) : [];
+  const down = all.filter((t) => t.tag.toLowerCase() !== low && isUnder(t.tag, tag)).sort((a, b) => a.tag.localeCompare(b.tag, undefined, { numeric: true, sensitivity: 'base' }));
+  return { up, down };
+}
+// How many files carry a tag (or one under it) in their own front matter: a rename shows them under the new name.
+const filesCarrying = (tag) => new Set([...fileTagged().values()].filter((e) => isUnder(e.tag, tag)).flatMap((e) => e.paths)).size;
 
 // ---- # on a document: a tag typed, the ones there are offered as it is typed ------------------------------------
 // The "#" beside #fav on the note box, and "Tag…" in any item's menu: a box to type a tag's name in, under it the
@@ -15436,7 +15623,7 @@ function askTag(item, at = null) {
     what: 'Tag: ' + (item.label || targetLabel(item.target)), label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
       const typed = tagName(raw), low = typed.toLowerCase();
-      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => g.tag.toLowerCase().includes(low));   // #fav first, always offered
+      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => tagMatches(g.tag, low));   // #fav first, always offered; any level of a nested name
       const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8)
         .map((g) => ({ tag: g.tag, text: '#' + g.tag, small: inTag(g) ? 'under it already' : String(g.items.length), in: inTag(g), inSays: `Under #${g.tag} already.` }));
       if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
@@ -15458,7 +15645,7 @@ function askTagMany(at = null) {
     what: n === 1 ? 'Tag: ' + (items[0].label || targetLabel(items[0].target)) : `Tag the ${n} selected`, label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
       const typed = tagName(raw), low = typed.toLowerCase();
-      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => g.tag.toLowerCase().includes(low));
+      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => tagMatches(g.tag, low));
       const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8).map((g) => ({ tag: g.tag, text: '#' + g.tag, small: String(g.items.length) }));
       if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
       return out;
@@ -15705,19 +15892,50 @@ function drawGroups(section, redraw = renderTree, subset = null) {
   const box = section(' group'), bar = el('div', 'tags'), open = state.groupsOpen || [];
   const where = redraw === renderTree ? 'nav' : 'seek';
   box.append(bar);
-  // The marks run from the tag last added to (tagLatest; 19 November 2026, asked: first with one open, its marks on one
-  // line over what is under it, then "the regular pill display before clicking one the same way").
-  for (const t of byLatestAdded(every)) {
-    const g = t.group || t, n = tagCount(t), on = open.includes(g.tag), mark = el('button', 'tag', '#' + g.tag);
+  // Nested tags (ORGANIZATION.md, step 2) as a tree of marks: the first line has a mark for each tag at the top (one
+  // with tags under it says so, "▸"), and a mark opened that has tags under it puts a line of those under it, and so
+  // on down; a tag opened lists what is under it, as before. A parent nobody made ("a" where only "a:b" is) is a mark
+  // that opens its line and lists nothing of its own. The top marks run from the tag last added to (tagLatest; 19
+  // November 2026, asked: first with one open, its marks on one line over what is under it, then "the regular pill
+  // display before clicking one the same way"); a line under one is in reading order.
+  const byKey = new Map(every.map((t) => [t.tag.toLowerCase(), t])), nodes = new Map(tagTree(every.map((t) => t.tag)).map((n) => [n.name.toLowerCase(), n]));
+  const openPath = open[0] || '';
+  const countIn = (node) => (byKey.has(node.path.toLowerCase()) ? tagCount(byKey.get(node.path.toLowerCase())) : 0) + node.kids.reduce((a, k) => a + countIn(k), 0);
+  let openT = null;
+  const markOf = (node, line, top) => {
+    const t = byKey.get(node.path.toLowerCase()), n = countIn(node), on = !!openPath && isUnder(openPath, node.path), here = on && openPath.toLowerCase() === node.path.toLowerCase();
+    const mark = el('button', 'tag', '#' + (top ? node.path : node.name) + (node.kids.length ? ' \u25B8' : ''));
     mark.append(el('small', '', ' ' + n));
-    mark.dataset.chip = g.tag;   // its menu: its page, keep all of it on this device, … (itemOf)
+    if (t) mark.dataset.chip = t.tag;   // its menu: its page, keep all of it on this device, … (itemOf)
     mark.setAttribute('aria-expanded', on);
-    mark.title = on ? 'Put the list of what is under this tag away' : `List the ${n} under this tag`;
-    mark.onclick = () => { forgetTagScrolls(where); state.groupsOpen = on ? [] : [g.tag]; save(); redraw(); };
-    bar.append(mark);
-    if (!on) continue;
-    bar.classList.add('one-row');
-    holdTagScroll(bar, `${where}|marks|${g.tag}`, 'scrollLeft', () => showMark(bar, mark));
+    mark.title = here ? 'Put the list of what is under this tag away' : node.kids.length ? `The ${countOf(node.kids.length, 'tag')} under #${node.path}` : `List the ${n} under this tag`;
+    mark.onclick = () => { forgetTagScrolls(where); state.groupsOpen = here ? (tagParent(node.path) ? [tagParent(node.path)] : []) : [node.path]; save(); redraw(); };
+    line.append(mark);
+    if (!on) return null;
+    line.classList.add('one-row');
+    holdTagScroll(line, `${where}|marks|${node.path}`, 'scrollLeft', () => showMark(line, mark));
+    if (here && t) openT = t;
+    return node;
+  };
+  const shownTop = new Set();
+  let down = null;
+  for (const t of byLatestAdded(every)) {
+    const first = tagLevels(t.tag)[0].toLowerCase();
+    if (shownTop.has(first) || !nodes.has(first)) continue;
+    shownTop.add(first);
+    down = markOf(nodes.get(first), bar, true) || down;
+  }
+  // The lines under the one opened, down to it.
+  for (let node = down; node && node.kids.length;) {
+    const line = el('div', 'tags tagLevel');
+    line.setAttribute('aria-label', `Tags under #${node.path}`);
+    box.append(line);
+    let next = null;
+    for (const kid of node.kids) next = markOf(kid, line, false) || next;
+    node = next;
+  }
+  for (const t of openT ? [openT] : []) {
+    const g = t.group || t;
     const kids = el('div', 'tag-items'), open1 = el('div', 'kids tag-open');
     kids.setAttribute('role', 'group');
     kids.setAttribute('aria-label', `What is under #${g.tag}`);

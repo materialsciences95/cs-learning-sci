@@ -54,6 +54,17 @@ for b in range(20):
 for i in range(30):
     open(f'{d}/links/saved-{i:02d}.json', 'w').write('[' + ','.join('{"mediaUrl":"https://i.example/%d.jpg","title":"t%d"}' % (k, k) for k in range(50)) + ']')
     open(f'{d}/links/plain-{i:02d}.txt', 'w').write('no addresses here\n' * 100)
+# The tags at their most (ORGANIZATION.md, step 2): 2000 tags holding 40,000 items, in their own file as the server
+# writes it (a tag a line), each item the address of a file of a course.
+import json
+with open(d + '/.hub.tags.json', 'w') as f:
+    f.write('[\n')
+    for t in range(2000):
+        tag = {"tag": f"course-{t // 20:03d}:week-{t % 20:02d}", "ts": 1700000000000, "rev": 1,
+               "items": [{"label": "", "target": f"course-{t % 50:02d}-something-long-enough/{k:03d}-lesson.md", "ts": 1700000000000} for k in range(20)]}
+        f.write(json.dumps(tag, separators=(',', ':')) + (',\n' if t < 1999 else '\n'))
+    f.write(']\n')
+open(d + '/hub.json', 'w').write('{"rev": 1, "revs": {"tags": 1}}\n')
 PYEOF
 
 "${HUBD:-./hubd}" "$WORK/ws" --www ../hub --state "$WORK/state-desktop" --add-folder "$WORK/elsewhere/photos" > /dev/null || { echo "FAIL: could not serve the pictures where they are"; exit 1; }
@@ -91,6 +102,10 @@ for PROFILE in desktop small; do
   request $B/api/docs; step "the list after the upload"
   request "$B/api/search?q=findme"; step "a search"
   request "$B/api/files?path=photos/camera-roll"; step "a folder's files"
+  request $B/api/config; step "settings, 40,000 tagged"
+  request -X POST -H 'Content-Type: application/json' --data-binary '{"base":1000000,"set":[{"tag":"course-000:week-00","items":[{"target":"course-00-something-long-enough/000-lesson.md"}]}]}' $B/api/tags; step "one tag changed"
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary '{"base":0,"set":[{"tag":"course-000:week-00","items":[]}]}' $B/api/tags)" = 409 ] || { echo "FAIL: a stale change to a tag was not refused"; exit 1; }
+  step "a stale change refused"
   kill $EV 2>/dev/null
   wait "$EV" 2>/dev/null; EV=
   sleep 0.5; step "at rest"

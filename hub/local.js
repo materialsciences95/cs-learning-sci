@@ -98,7 +98,9 @@ async function putKv(k, json) {
 // lost on the next start. Unprotected, they are written to the larger store too, numbered, and at the start the newer
 // of the two is read: so a full small store loses none of them, and a write still lands at once wherever it fits.
 // (Protected, everything private is in the larger store already.)
-const MIRRORED = /^(notes|outbox|pending|refused|docs):/;
+// The tags, the collections and the sheets (21 November 2026; ORGANIZATION.md, step 2) as well: a list of thousands
+// of items is written to both stores at once, not left to a refusal of the small one to spill it.
+const MIRRORED = /^(notes|outbox|pending|refused|docs|groups|collections|sheets):/;
 function setMirrored(k, v) {
   const json = JSON.stringify(v), n = nextNumber();
   mirrors.set(k, json);

@@ -4035,7 +4035,8 @@ const checks = [
     await open(p, 'tag:linear-algebra/');
     await until(p, () => document.querySelector('.pane.active .tagList .item.from-file'));
     const only = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
-    check(t, only.files === 1 && !only.removes && only.acts[0] === 'add things…' && only.acts.slice(1).every((a) => /^(keep |auto-download)/.test(a)), `#linear-algebra's page: the clip, no "remove…", only "add things…" (and keeping it on this device, or auto-downloading it): ${JSON.stringify(only)}`);
+    // "rename…" since 21 November 2026 (ORGANIZATION.md, step 2): a record that shows the file's own tag under the new name; still no "delete tag".
+    check(t, only.files === 1 && !only.removes && only.acts[0] === 'add things…' && only.acts.slice(1).every((a) => /^(keep |auto-download|rename…$)/.test(a)) && !only.acts.includes('delete tag'), `#linear-algebra's page: the clip, no "remove…" or "delete tag", only "add things…" (keeping it on this device, auto-downloading it, renaming it): ${JSON.stringify(only)}`);
     await open(p, 'tag:eigen/');
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 3);
     const both = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
