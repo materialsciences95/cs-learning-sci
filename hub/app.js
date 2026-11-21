@@ -9061,6 +9061,7 @@ async function drawPdf(pane, path, box, bar, copy) {
       h.classList.toggle('recoloured', done);
       h.style.background = done ? `rgb(${theme.bg.join(' ')})` : '';
       h.prepend(canvas);
+      pdfLinks(h, page, flat);
       page.cleanup();
       proxies.set(h, page);
       enter(h);
@@ -9091,6 +9092,33 @@ async function drawPdf(pane, path, box, bar, copy) {
   scroller.append(...holders);
   for (const h of holders) { h.dataset.far = '1'; seen.observe(h); }
   const redraw = () => { for (const h of holders) if (canvasOf(h)) { drop(h); draw(h); } };
+  // The PDF's own links (21 November 2026, asked; REVIEW.md 152), laid over the page where they are, in hundredths of
+  // it so a zoom leaves them in place: one to the web is a link like any other in the reader, so it asks first
+  // (outsideLinks); one to a page of the same PDF goes there. Made once for each page, the first time it is drawn.
+  const pdfLinks = async (h, page, flat) => {
+    if (h.querySelector(':scope > .pdfLinks')) return;
+    let list;
+    try { list = (await page.getAnnotations({ intent: 'display' })).filter((a) => a.subtype === 'Link' && a.rect); } catch { return; }
+    if (!list.length || !h.isConnected || h.querySelector(':scope > .pdfLinks')) return;
+    const layer = el('div', 'pdfLinks');
+    for (const it of list) {
+      const href = it.url || it.unsafeUrl || '';
+      let to = null;
+      if (!href && it.dest) {
+        try {
+          const dest = typeof it.dest === 'string' ? await doc.getDestination(it.dest) : it.dest;
+          if (dest?.[0] != null) to = (typeof dest[0] === 'number' ? dest[0] : await doc.getPageIndex(dest[0])) + 1;
+        } catch { /* a link to nowhere */ }
+      }
+      if (!outsideUrl(href) && !to) continue;
+      const [ax, ay, bx, by] = flat.convertToViewportRectangle(it.rect), a = el('a');
+      Object.assign(a.style, { left: Math.min(ax, bx) / flat.width * 100 + '%', top: Math.min(ay, by) / flat.height * 100 + '%', width: Math.abs(bx - ax) / flat.width * 100 + '%', height: Math.abs(by - ay) / flat.height * 100 + '%' });
+      if (to) { a.href = '#'; a.title = 'Page ' + to; a.onclick = (e) => { e.preventDefault(); nav.go(to); }; }
+      else { a.href = outsideUrl(href).href; a.title = a.href; }
+      layer.append(a);
+    }
+    if (layer.childElementCount) h.append(layer);
+  };
   // Its pages, for the contents (renderOutline, openDial) and for a page keyed in (pageBox): the page a third of the way
   // down, going to a page, and the PDF's own contents (its bookmarks, else what the engine finds: drawPdf's engine, below).
   v.pdfNav = {

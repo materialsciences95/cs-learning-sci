@@ -106,6 +106,26 @@ const OUT = 'https://outside.example/a/long/path/to/somewhere?with=a&query=1#and
 mkdirSync(join(ws, 'outside'), { recursive: true });
 writeFileSync(join(ws, 'outside', 'FRONTPAGE.md'), `# Outside\n\n[To the web](${OUT}) · [Write](mailto:someone@outside.example) · [Within](../way/a/FRONTPAGE.md)\n`);
 writeFileSync(join(ws, 'outside', 'page.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Framed</title></head><body><p><a id="out" href="${OUT}">out of the frame</a></p></body></html>`);
+// A PDF of two pages: on the first, a link to the web and a link to page 2 (Link annotations, as a PDF's links are).
+function linkedPdf() {
+  const objs = [], add = (x) => objs.push(x), text = (t) => `BT /F1 24 Tf 72 700 Td (${t}) Tj ET`;
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> /Annots [8 0 R 9 0 R] >>');
+  add(`<< /Length ${text('To the web').length + text('').length + 30} >>\nstream\n${text('To the web')}\nBT /F1 24 Tf 72 600 Td (To page two) Tj ET\nendstream`);
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 3 0 R >> >> >>');
+  add(`<< /Length ${text('Page two').length} >>\nstream\n${text('Page two')}\nendstream`);
+  add('<< /Type /Annot /Subtype /Link /Rect [72 690 300 730] /Border [0 0 0] /A << /S /URI /URI (https://outside.example/from-a-pdf?page=1) >> >>');
+  add('<< /Type /Annot /Subtype /Link /Rect [72 590 300 630] /Border [0 0 0] /Dest [6 0 R /Fit] >>');
+  let out = '%PDF-1.4\n';
+  const at = [];
+  objs.forEach((o, i) => { at.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  return Buffer.from(out + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1');
+}
+writeFileSync(join(ws, 'outside', 'linked.pdf'), linkedPdf());
 writeFileSync(join(ws, 'outside', 'links.txt'), 'https://outside.example/a-saved-page\n');
 
 let server;
@@ -1589,6 +1609,22 @@ async function outsideOff(name, userAgent) {
       check(a?.url === 'https://outside.example/a-saved-page' && opened.length === 0, `a link in a file of links' gallery asks the reader first (${JSON.stringify(a)})`);
       await press('Cancel');
     } else check(false, 'the gallery of the file of links opened');
+    // A PDF drawn by the reader: its link to the web asks; its link to page 2 goes there.
+    opened.length = 0;
+    await start('outside/linked.pdf');
+    const pdfLink = await until(() => document.querySelector('#panes .pane.active .pdfpage .pdfLinks a[href^="https://outside.example"]') ? true : null, null, 20000).then(() => true, () => false);
+    if (pdfLink) {
+      await p.evaluate(() => document.querySelector('#panes .pane.active .pdfpage .pdfLinks a[href^="https://outside.example"]').click());
+      await settle();
+      const a = await asked();
+      check(a?.url === 'https://outside.example/from-a-pdf?page=1' && opened.length === 0, `a link in a PDF drawn by the reader asks first, with the whole address (${JSON.stringify(a)})`);
+      await press('Cancel');
+      const before = await p.evaluate(() => document.querySelector('#panes .pane.active .pdfv .pdfpage')?.parentNode.scrollTop);
+      await p.evaluate(() => document.querySelector('#panes .pane.active .pdfpage .pdfLinks a[title="Page 2"]').click());
+      await settle();
+      const after = await p.evaluate(() => { const two = document.querySelector('#panes .pane.active .pdfpage[data-n="2"]'), sc = two.parentNode; return { top: Math.round(two.getBoundingClientRect().top - sc.getBoundingClientRect().top), scrolled: sc.scrollTop, end: sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1 }; });
+      check(after.scrolled > before && (Math.abs(after.top) < 4 || after.end) && !(await asked()), `its link to page 2 goes there (as far as the last page can come up), with no question (${JSON.stringify({ before, ...after })})`);
+    } else check(false, 'the PDF\'s links are laid over its page');
     // The hub's process stopped: the front page, kept by itself.
     opened.length = 0;
     await start('outside/FRONTPAGE.md');
