@@ -225,10 +225,6 @@ const openAfresh = async (p, path) => {
   await open(p, path);
 };
 const until = (p, fn, arg, timeout = 8000) => p.waitForFunction(fn, arg, { timeout });
-// "/" opens the search; in Search mode the reader opens on it by itself (21 November 2026), where "/" is a letter typed.
-// The short front page (21 November 2026) has the folders, the versions and the browse behind "Folders, as before…".
-const asBefore = async (p) => { await p.waitForFunction(() => document.querySelector('.pane.active .homeFolders button'), null, { timeout: 8000 }); if (await p.evaluate(() => document.querySelector('.pane.active .homeFolders button').getAttribute('aria-expanded') !== 'true')) { await p.evaluate(() => document.querySelector('.pane.active .homeFolders button').click()); await p.waitForFunction(() => document.querySelector('.pane.active .homeFolders button')?.getAttribute('aria-expanded') === 'true', null, { timeout: 8000 }); } };
-const openSearch = async (p) => { if (await p.evaluate(() => document.getElementById('seek').hidden)) await p.keyboard.press('/'); };
 function check(t, ok, what) { t.done.push((ok ? 'ok    ' : 'FAIL  ') + what); if (!ok) t.failed = true; }
 // The lines of the file list that can be seen (inside open folders, not put aside behind "Show N more").
 const shownLines = (p) => p.evaluate(() => [...document.querySelectorAll('#tree summary, #tree .file')].filter((e) => {
@@ -296,9 +292,8 @@ const checks = [
     const p = await page(t);
     await open(p, 'docs/02-data-structures/lru-cache.md');
     await until(p, () => document.querySelectorAll('#tree .moreRow').length >= 2);
-    const lines = await shownLines(p), kinds = await p.evaluate(() => document.querySelectorAll('#tree .sect.kinds summary, #tree .sect.kinds .file').length);
-    // The Kinds, Lately and Apps under the inbox (21 November 2026) are the way around, a short run of their own: counted apart.
-    check(t, lines - kinds < 22, `the list opens short at the folder being read (${lines - kinds} lines, and ${kinds} of the Kinds; two of them the folded tags')`);
+    const lines = await shownLines(p);
+    check(t, lines < 22, `the list opens short at the folder being read (${lines} lines; two of them the folded tags')`);
     check(t, await p.evaluate(() => document.querySelectorAll('#tree .moreRow').length >= 2), 'the rest of each folder on the way is behind "Show N more"');
     await p.evaluate(() => [...document.querySelectorAll('#tree .moreRow')].find((m) => m.title.endsWith(' docs')).click());
     check(t, (await shownLines(p)) > lines, '"Show N more" brings the rest back');
@@ -323,14 +318,14 @@ const checks = [
     check(t, await p.evaluate(() => getComputedStyle(document.getElementById('side')).display === 'none'), 'chosen, there is no file list, and it stays so after a reload');
     // Two more documents, found and opened from the search, as they would be: "Lately" leaves out what is open and where you were.
     for (const [words, end] of [['relations', '4-relations.md'], ['induction', '5-induction.md']]) {
-      await openSearch(p);
+      await p.keyboard.press('/');
       await until(p, () => !document.getElementById('seek').hidden);
       await p.fill('#find', words);
       await until(p, (e) => document.querySelector(`#found .hit[data-path$="${e}"]`), end);
       await p.click(`#found .hit[data-path$="${end}"]`);
       await until(p, (e) => new URLSearchParams(location.search).get('doc')?.endsWith(e) && document.getElementById('seek').hidden, end);
     }
-    await openSearch(p);
+    await p.keyboard.press('/');
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
     // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the tags and the collections.
     const shut = await p.evaluate(() => [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')).concat(document.querySelector('#seekNow .hit, #seekNow .whereRow') ? ['listed'] : []));
@@ -343,7 +338,7 @@ const checks = [
     await p.evaluate(() => fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags: [{ tag: 'review', ts: 1, items: [{ label: 'Relations', target: 'discrete-math/lessons/4-relations.md' }] }] }) }));
     await p.reload();
     await started(p);
-    await openSearch(p);
+    await p.keyboard.press('/');
     await pressTag(p, 'review', '#seekNow');
     await until(p, () => document.querySelector('#seekNow .sect.group .kids .file'));
     check(t, await p.evaluate(() => document.querySelector('#seekNow .sect.group .kids .file .name').textContent === 'Relations'), 'its tags are listed, and pressing one lists what is under it');
@@ -362,7 +357,7 @@ const checks = [
     check(t, !s.settings && s.open, `using the search while its settings show switches back to it (${JSON.stringify(s)})`);
     await p.fill('#find', '');
     await p.keyboard.press('Escape');
-    await openSearch(p);
+    await p.keyboard.press('/');
     await until(p, () => !document.getElementById('seek').hidden);
     await p.keyboard.type('relations');
     await until(p, () => document.querySelector('#found .hit[data-path$="4-relations.md"]'));
@@ -370,7 +365,7 @@ const checks = [
     await until(p, () => new URLSearchParams(location.search).get('doc')?.endsWith('4-relations.md'));
     check(t, await p.evaluate(() => document.getElementById('seek').hidden), 'what is found opens, and the search closes');
     // "open on right" on a line found: beside what is open, in the other pane.
-    await openSearch(p);
+    await p.keyboard.press('/');
     await until(p, () => !document.getElementById('seek').hidden);
     await p.fill('#find', 'induction');
     await until(p, () => document.querySelector('#found .hit[data-path$="5-induction.md"]'));
@@ -499,9 +494,7 @@ const checks = [
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane .tab.active .keepB') && document.querySelector('#tree .file[data-path] .sideBtn'));
     for (const sel of ['.pane .tab.active', '#tree .file[data-path]:not(.active)']) {
-      const e = p.locator(sel).first();
-      await e.scrollIntoViewIfNeeded();   // the list is longer since the Kinds came under the inbox (21 November 2026)
-      const before = await e.boundingBox();
+      const e = p.locator(sel).first(), before = await e.boundingBox();
       await p.mouse.move(before.x + 8, before.y + before.height / 2);
       await until(p, () => !document.getElementById('itemDots').hidden);
       const after = await e.boundingBox();
@@ -2050,7 +2043,7 @@ const checks = [
     await until(s, () => document.querySelector('.thumb[data-path]'));
     await s.click('.tabs .seekB');
     await s.evaluate(() => document.getElementById('groupBtn').click());   // behind the list's one "+" since 12 November 2026
-    await s.mouse.click(12, 780);   // outside the search, which is larger since 21 November 2026
+    await s.mouse.click(600, 500);
     await until(s, () => document.querySelector('.thumb[data-path] .pickBtn'));
     await s.click('.thumb[data-path] .pickBtn');
     check(t, await shown(s, '#pickBar') && /1 picked/.test(await s.evaluate(() => document.querySelector('#pickBar span').textContent)), 'with the search, the bar to name a tag stays over the page while things on it are picked');
@@ -2954,11 +2947,8 @@ const checks = [
     check(t, await p.evaluate(() => !!document.querySelector('#tree summary[data-folder="trips"]') && !document.querySelector('#tree summary[data-folder="docs"]') && !!document.querySelector('#tree .file[data-path="styled.html"]')), 'Unfiled holds the uploads and loose files in no collection, not the starter material');
     await p.click('#settingsBtn');
     await open(p, '');
-    // The short front page (21 November 2026) has the folders behind "Folders, as before…".
-    await until(p, () => document.querySelector('.pane.active .homeFolders button'));
-    await p.click('.pane.active .homeFolders button');
-    await until(p, () => document.querySelector('.pane.active .library:not(.home) h5'));
-    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .library:not(.home) h5')].map((h) => h.textContent).join(',') === 'Collections,Unfiled'), 'the library: the collections and Unfiled, no kind');
+    await until(p, () => document.querySelector('.pane.active .library h5'));
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .library h5')].map((h) => h.textContent).join(',') === 'Collections,Unfiled'), 'the library: the collections and Unfiled, no kind');
     check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .tiles button').length > 0), 'the kinds live on as the tiles');
     await open(p, 'docs/02-data-structures/lru-cache.md');
     await until(p, () => document.querySelector('#tree summary[data-folder="docs/02-data-structures"]'));
@@ -3605,7 +3595,7 @@ const checks = [
     const front = (await api('/api/config')).front || 'FRONTPAGE.md';
     await open(p, front);
     await until(p, () => document.querySelector('.pane.active .library details.pinsPanel'));
-    const home = await p.evaluate(() => { const box = document.querySelector('.pane.active details.pinsPanel'), lib = box.closest('.library'); return { first: lib.querySelector('details') === box, open: box.open, says: box.querySelector('.fwords').textContent, folder: !!box.querySelector('details > summary[data-folder="shelf/notes-a"]'), coll: !!box.querySelector('details > summary[data-path="collection:pinc/"]'), file: !!box.querySelector('.thumbs.inner .thumb[data-path="trips/notes.md"]') }; });
+    const home = await p.evaluate(() => { const lib = document.querySelector('.pane.active .library'), box = lib.querySelector('details.pinsPanel'); return { first: lib.querySelector('details') === box, open: box.open, says: box.querySelector('.fwords').textContent, folder: !!box.querySelector('details > summary[data-folder="shelf/notes-a"]'), coll: !!box.querySelector('details > summary[data-path="collection:pinc/"]'), file: !!box.querySelector('.thumbs.inner .thumb[data-path="trips/notes.md"]') }; });
     check(t, home.first && home.open && home.says === 'Pinned3 items' && home.folder && home.coll && home.file, `the front page's library begins with “Pinned”, open: the folder and the collection as panels, the file a card (${JSON.stringify(home)})`);
     await p.click('.pane.active .library details.pinsPanel > summary .fwords');
     await until(p, () => !document.querySelector('.pane.active .library details.pinsPanel').open);
@@ -3618,7 +3608,6 @@ const checks = [
     // A phone: the same section, and nothing wider than the screen.
     const m = await page(t, PHONE);
     await open(m, front);
-    await asBefore(m);
     await until(m, () => document.querySelector('.pane.active .library summary[data-folder="trips"]'));
     await m.evaluate(() => document.querySelector('.pane.active .library summary[data-folder="trips"] .fwords').click());
     await until(m, () => document.querySelector('.pane.active .library .thumb[data-path="trips/notes.md"]'));
@@ -3642,10 +3631,9 @@ const checks = [
     await api('/api/config', 'PUT', { collections: [{ id: 'panelc', name: 'Panel set', ts: 1, items: [{ target: 'trips/', ts: 1 }, { target: 'trips/notes.md', ts: 2 }, { target: '#panelmark', ts: 3 }] }] });
     const m = await page(t, PHONE);
     await m.goto(base + '/');
-    await asBefore(m);
     const line = (f) => `.pane.active .library summary[data-folder="${f}"]`;
     await until(m, (q) => document.querySelector(q), line('trips'));
-    const shut = await m.evaluate((q) => { const d = document.querySelector(q).parentElement, lib = d.closest('.library'); return { open: d.open, cards: lib.querySelectorAll('.thumb').length, lines: lib.querySelectorAll('details.inboxFolder').length, words: d.querySelector('.fwords').textContent, w: Math.round(d.getBoundingClientRect().width), h: Math.round(d.getBoundingClientRect().height) }; }, line('trips'));
+    const shut = await m.evaluate((q) => { const d = document.querySelector(q).parentElement, lib = document.querySelector('.pane.active .library'); return { open: d.open, cards: lib.querySelectorAll('.thumb').length, lines: lib.querySelectorAll('details.inboxFolder').length, words: d.querySelector('.fwords').textContent, w: Math.round(d.getBoundingClientRect().width), h: Math.round(d.getBoundingClientRect().height) }; }, line('trips'));
     check(t, !shut.open && !shut.cards && shut.lines >= 3 && /\d/.test(shut.words) && shut.w > 300 && shut.h < 80, `the library's folders are closed lines the width of the screen, no card made (${JSON.stringify(shut)})`);
     await m.click(line('trips') + ' .fwords');
     await until(m, (q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb[data-path="trips/notes.md"]'), line('trips'));
@@ -3726,7 +3714,6 @@ const checks = [
     await fetch(base + '/api/upload?path=' + encodeURIComponent('twins/lru-cache.md'), { method: 'POST', body: orig });
     await fetch(base + '/api/upload?path=' + encodeURIComponent('twins/lru-cache (1).md'), { method: 'POST', body: orig + '\nOne more line.\n' });
     await open(p, '');
-    await asBefore(p);
     await until(p, () => document.querySelector('.pane.active details.alike'));
     check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active details.alike .item')].some((r) => /lru-cache/.test(r.dataset.path) && r.querySelector('.versions')?.textContent === '3 versions')), '"Same and alike" on the front page has the three as one set');
     await open(p, 'twins/');
@@ -4035,8 +4022,7 @@ const checks = [
     await open(p, 'tag:linear-algebra/');
     await until(p, () => document.querySelector('.pane.active .tagList .item.from-file'));
     const only = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
-    // "rename…" since 21 November 2026 (ORGANIZATION.md, step 2): a record that shows the file's own tag under the new name; still no "delete tag".
-    check(t, only.files === 1 && !only.removes && only.acts[0] === 'add things…' && only.acts.slice(1).every((a) => /^(keep |auto-download|rename…$)/.test(a)) && !only.acts.includes('delete tag'), `#linear-algebra's page: the clip, no "remove…" or "delete tag", only "add things…" (keeping it on this device, auto-downloading it, renaming it): ${JSON.stringify(only)}`);
+    check(t, only.files === 1 && !only.removes && only.acts[0] === 'add things…' && only.acts.slice(1).every((a) => /^(keep |auto-download)/.test(a)), `#linear-algebra's page: the clip, no "remove…", only "add things…" (and keeping it on this device, or auto-downloading it): ${JSON.stringify(only)}`);
     await open(p, 'tag:eigen/');
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 3);
     const both = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });

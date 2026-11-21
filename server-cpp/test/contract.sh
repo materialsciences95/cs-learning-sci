@@ -312,36 +312,9 @@ run() { # run <port> <root> <log>: the request script
   # Tags: cleaned and bounded; sent as "tags", or as "groups" by a page from before 24 October 2026; the file then has "tags" only.
   req "set tags"              body -X PUT "${J[@]}" -d '{"tags":[{"tag":"t1","ts":5,"items":[{"label":"One","target":"a/1-doc.md","ts":7},{"target":"b/","ts":-1},{"label":"no target"}]},{"tag":"","items":[]},{"tag":"bad\u0007","items":[]},{"tag":"noitems"}]}' "$B/api/config"
   req "set tags, old name"    body -X PUT "${J[@]}" -d '{"groups":[{"tag":"older","items":[{"label":"L","target":"a/2-doc.md"}]}]}' "$B/api/config"
-  # The guard and the tags a few at a time (21 November 2026; ORGANIZATION.md, step 2). A device says the rev it last saw
-  # ("base"); a list or a tag changed on the hub since is refused, 409, with the settings as they are, and nothing written.
-  req "tags: base needed"     body -X POST "${J[@]}" -d '{"set":[]}' "$B/api/tags"
-  req "tags: one set"         body -X POST "${J[@]}" -d '{"base":1000000,"set":[{"tag":"course:week-one","ts":3,"items":[{"label":"","target":"a/","ts":3}]},{"tag":"bad\u0007","items":[]}],"log":[{"op":"rename","from":"wk1","to":"course:week-one","ts":9},{"op":"rename","from":"wk1","ts":9},{"op":"out","tag":"course","target":"a/1-doc.md","ts":10},{"op":"other","tag":"x","ts":1}]}' "$B/api/tags"
-  req "tags: the same log once" status-only -X POST "${J[@]}" -d '{"base":1000000,"log":[{"op":"rename","from":"wk1","to":"course:week-one","ts":9}]}' "$B/api/tags"
-  echo "the log has each record once: $(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(len(json.load(sys.stdin)["tagLog"]))')"
-  req "tags: a stale change"  body -X POST "${J[@]}" -d '{"base":0,"set":[{"tag":"older","items":[]}]}' "$B/api/tags"
-  req "tags: a stale drop"    status-only -X POST "${J[@]}" -d '{"base":0,"drop":["OLDER"]}' "$B/api/tags"
-  req "tags: a new one, the tags changed since" status-only -X POST "${J[@]}" -d '{"base":0,"set":[{"tag":"brand-new","items":[]}]}' "$B/api/tags"
-  req "settings: stale tags"  status-only -X PUT "${J[@]}" -d '{"base":0,"tags":[]}' "$B/api/config"
-  echo "after the refusals, older is still there: $(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(any(t["tag"]=="older" for t in json.load(sys.stdin)["tags"]))')"
-  LONG="$("$PY" -c 'print(":".join(["a"*39]*4))')"   # 159 bytes: four levels of 39
-  req "tags: a long nested name kept, one too long left out" status-only -X POST "${J[@]}" -d "{\"base\":1000000,\"set\":[{\"tag\":\"$LONG\",\"items\":[]},{\"tag\":\"${LONG}xx\",\"items\":[]}]}" "$B/api/tags"
-  echo "names kept: $(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(sorted(len(t["tag"]) for t in json.load(sys.stdin)["tags"]))')"
-  # Up to 40,000 items in all: 30,000 in 15 tags, then 9,998 to make it 40,000 with the two there are, then one more,
-  # refused with nothing of it written. Each piece is under the body's 512 KB.
-  "$PY" -c 'import json; print(json.dumps({"base":1000000,"set":[{"tag":"bulk%d"%i,"items":[{"target":"x"}]*2000} for i in range(15)]}))' > "$WORK/bulk0.json"
-  "$PY" -c 'import json; print(json.dumps({"base":1000000,"set":[{"tag":"bulk%d"%i,"items":[{"target":"x"}]*(2000 if i<19 else 1998)} for i in range(15,20)]}))' > "$WORK/bulk1.json"
-  "$PY" -c 'import json; print(json.dumps({"base":1000000,"set":[{"tag":"bulk-more","items":[{"target":"x"}]}]}))' > "$WORK/bulk2.json"
-  req "tags: 30,000 items"    status-only -X POST "${J[@]}" -d @"$WORK/bulk0.json" "$B/api/tags"
-  req "tags: 40,000 in all"   status-only -X POST "${J[@]}" -d @"$WORK/bulk1.json" "$B/api/tags"
-  req "tags: one more refused" body -X POST "${J[@]}" -d @"$WORK/bulk2.json" "$B/api/tags"
-  echo "tags and items now: $(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; t=json.load(sys.stdin)["tags"]; print(len(t), sum(len(x["items"]) for x in t))')"
-  "$PY" -c 'import json; print(json.dumps({"base":1000000,"drop":["bulk%d"%i for i in range(20)]+["course:week-one","'"$LONG"'"],"log":[{"op":"delete","tag":"course:week-one","ts":11}]}))' > "$WORK/bulk3.json"
-  req "tags: dropped again"   body -X POST "${J[@]}" -d @"$WORK/bulk3.json" "$B/api/tags"
   # Collections: cleaned and bounded; a parent that is no collection, itself, or a loop becomes none; an id twice keeps the first.
   req "set collections"       body -X PUT "${J[@]}" -d '{"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"},{"label":"no target"},{"target":"bad\u0007"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","parent":"nope","items":[]},{"id":"c4","name":"Self","parent":"c4","items":[]},{"id":"c5","name":"Loop a","parent":"c6","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"bad id!","name":"Bad id","items":[]},{"id":"c1","name":"Twice","items":[]},{"id":"c7","name":"","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
   req "collections kept"      body "$B/api/config"
-  req "settings: stale collections" status-only -X PUT "${J[@]}" -d '{"base":0,"collections":[]}' "$B/api/config"
-  req "settings: collections, base seen" status-only -X PUT "${J[@]}" -d '{"base":1000000,"sheets":[]}' "$B/api/config"
   # Alike documents: what the user said ("same" lists, "apart" pairs), cleaned and bounded.
   req "set alike"             body -X PUT "${J[@]}" -d '{"alike":{"same":[["a/1-doc.md","a/2-doc.md"],["only-one.md"],["x.md","bad\u0007"]],"apart":[["a/1-doc.md","b/page.html"]],"other":1}}' "$B/api/config"
   # The front page's pictures: up to five paths, kept in order; anything not plain text left out.

@@ -105,7 +105,7 @@ Each line proves one piece. Stop at the first that fails; the error will point i
 
 The Pi runs Linux, where the POSIX half of the code applies: the same code as macOS, already tested there. The ARM processor makes no difference to the source. Two things to know:
 
-- **The encryption library must be version 3.** Check what the system offers with `apt-cache policy libmbedtls-dev`. If it shows 3.x, `sudo apt install build-essential libmbedtls-dev nodejs npm` is everything. If it shows 2.x (older Raspberry Pi OS releases), build mbedTLS 3.6 from its source first and point the Makefile at it with `make MBEDTLS=/path/to/it`, or run `make mbedtls` in `server-cpp/` (21 November 2026: clones 3.6.2 and builds it into `build/mbedtls`, which `make` then finds by itself; needs git and cmake).
+- **The encryption library must be version 3.** Check what the system offers with `apt-cache policy libmbedtls-dev`. If it shows 3.x, `sudo apt install build-essential libmbedtls-dev nodejs npm` is everything. If it shows 2.x (older Raspberry Pi OS releases), build mbedTLS 3.6 from its source first and point the Makefile at it with `make MBEDTLS=/path/to/it`.
 - **Limits are chosen from the machine's memory:** under 1 GB gets the "small" profile, anything larger (a Pi 5) gets the same limits as a desktop.
 
 Not yet tried on a Pi. The first-build checklist above applies, without the Windows-only lines.
@@ -126,5 +126,3 @@ Not yet tried on a Pi. The first-build checklist above applies, without the Wind
 - A packaged desktop app (Tauri) was the plan before this; it needed `hubd.exe` working first, which it now is.
 - Installing as a service that starts with Windows.
 - The certificate steps for Windows in `CERTIFICATES.md` are the standard procedure and also untried.
-
-**21 November 2026 (`ORGANIZATION.md`, step 2): not built or tested on Windows.** The tags moved to a file of their own (`.hub.tags.json`, written under a temporary name and put in place with `secure::replace`, as every other file is) and `POST /api/tags` was added: plain C++ and files, nothing in `platform.hpp`. The file is read in binary mode and a `\r` before a line's end is trimmed, so a file edited on Windows still reads. Build and run `npm run test:own:win` there before relying on it.
