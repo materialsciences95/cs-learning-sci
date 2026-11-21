@@ -1,5 +1,11 @@
 # Hub — to do
 
+## A port for Output Designr's phone app (20 November 2026)
+
+Asked (in `klyle-11/output-designr`'s thread): "Can it join cs-learning repos hub for https instead". Its phone app (`mobile/` there, a PWA) is served by `npm run phone:hub` there (`mobile/serve-hub.mjs`): this computer's certificate read from the hub's folder, this computer's name only, announced where no hub listens. Files only for now; nothing is accepted from a device, so nothing is paired. Nothing the hub serves changed, and nothing about who may connect to it.
+
+- [x] `SUITE.html`'s register: a row for it, port 47830 (`SUITE.pdf` printed again, two pages: to keep it to two, the print type went from 8.8pt to 8.6pt and the page margin from 11mm to 10mm).
+- [ ] Not tried against a folder the real hub made, or from the iPhone. Syncing its drafts between devices (section 6 of `SUITE.html`, pairing first) is not built.
 ## A transcript with its pictures in it opens on a phone (20 November 2026; `REVIEW.md` 151)
 
 Asked: "Getting a crash with most of these, the pwa just freezes and have to close and have to reopen, but it freezes again as soon as i try to open one of these bigger files in this folder, ig-rb-ext exported them, scraped a large video transcription in md that includes many screenshots, need a solution where these transcripts will be readable" (the files: `YT transcriptions - igrbext/`, 4 to 15 MB each, kept on the iPhone).
