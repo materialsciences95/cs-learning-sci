@@ -1,5 +1,12 @@
 # Hub — to do
 
+## The inbox in the search to get around (20 November 2026; `REVIEW.md` 151)
+
+Asked: "just need to add Inbox above where you've been as a nav option on the Search to get around search panel".
+
+- [x] Opened empty, the search's first line is "Inbox" (`drawNow` in `app.js`, `data-sect="inbox"`), the same look as the panels under it (`seekPanel`, `details.seekSect`) with the inbox's sign and how many items it holds; pressed, it closes the search and opens the inbox's page instead of opening out. Shown whenever the inbox exists.
+- [x] Checked: `npm run test:offline` part `seek` (hub's process stopped, phone size, as Chromium and as an iPhone): inbox, where, tags, collections in that order, and the inbox's line opens its page; `test/browser.mjs` "search to get around"; `test:scale`.
+- [ ] Not seen on the iPhone itself.
 ## A port for Output Designr's phone app (20 November 2026)
 
 Asked (in `klyle-11/output-designr`'s thread): "Can it join cs-learning repos hub for https instead". Its phone app (`mobile/` there, a PWA) is served by `npm run phone:hub` there (`mobile/serve-hub.mjs`): this computer's certificate read from the hub's folder, this computer's name only, announced where no hub listens. Files only for now; nothing is accepted from a device, so nothing is paired. Nothing the hub serves changed, and nothing about who may connect to it.

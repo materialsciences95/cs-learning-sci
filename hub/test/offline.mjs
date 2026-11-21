@@ -1407,6 +1407,8 @@ async function namesOff(name, userAgent) {
 async function seekOff(name, userAgent) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'inbox'), { recursive: true });   // something in the inbox, so the search has its line (taken away at the end)
+  writeFileSync(join(ws, 'inbox', 'arrived.md'), '# Arrived\n\nPut in the inbox.\n');
   await startHub();
   const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
   const now = Date.now();
@@ -1444,7 +1446,7 @@ async function seekOff(name, userAgent) {
     await p.keyboard.press('/');
     await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow > details.seekSect'));
     const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
-    check(shut.sects.join() === 'where,tags,colls' && !shut.listed, `with the hub off, the search opens on three closed panels, nothing listed (${shut.names.join(' | ')})`);
+    check(shut.sects.join() === 'inbox,where,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over three closed panels, nothing listed (${shut.names.join(' | ')})`);
     await p.evaluate(() => document.activeElement?.blur());
     await shot('closed-server-off-phone.png');
     const press = async (key) => {
@@ -1466,7 +1468,14 @@ async function seekOff(name, userAgent) {
     await shot('opened-server-off-phone.png');
     await p.tap('#seekNow [data-sect="colls"] .tag');
     await until(() => new URLSearchParams(location.search).get('doc') === 'collection:ctop/' && document.getElementById('seek').hidden).then(() => check(true, 'a collection there opens its page, the search closing'), () => check(false, 'a collection there opens its page, the search closing'));
+    // The inbox's line goes to the inbox's page rather than opening out (20 November 2026, asked).
+    await p.keyboard.press('/');
+    await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow > details.seekSect[data-sect="inbox"]'));
+    await p.tap('#seekNow details.seekSect[data-sect="inbox"] > summary');
+    await until(() => new URLSearchParams(location.search).get('doc') === 'inbox/' && document.getElementById('seek').hidden && document.querySelector('.pane.active h1')?.textContent === 'Inbox').then(() => check(true, 'the inbox\'s line opens the inbox, the search closing'), () => check(false, 'the inbox\'s line opens the inbox, the search closing'));
+    await shot('inbox-opened-server-off-phone.png');
   } catch (e) { check(false, 'search panels: ' + e.message.split('\n')[0]); }
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }

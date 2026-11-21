@@ -329,7 +329,7 @@ const checks = [
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
     // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the tags and the collections.
     const shut = await p.evaluate(() => [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')).concat(document.querySelector('#seekNow .hit, #seekNow .whereRow') ? ['listed'] : []));
-    check(t, shut[0] === 'where' && !shut.some((x) => x.endsWith(':open') || x === 'listed'), `"/" opens it on closed panels, nothing listed until one is pressed (${shut.join(', ')})`);
+    check(t, shut.filter((x) => x !== 'inbox')[0] === 'where' && !shut.slice(1).includes('inbox') && !shut.some((x) => x.endsWith(':open') || x === 'listed'), `"/" opens it on closed panels, nothing listed until one is pressed (${shut.join(', ')})`);
     await p.click('#seekNow details.seekSect[data-sect="where"] > summary');
     await until(p, () => document.querySelector('#seekNow .seekSect[data-sect="where"][open] .sub'));
     const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .seekSect[data-sect="where"] .sub')].map((e) => e.textContent));
