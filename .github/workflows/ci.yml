@@ -77,6 +77,10 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/aiff.mjs
       - name: Auto-download for tags and collections (hub/js/autokeep.js), what a device fetches by itself
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/autokeep.mjs
+      - name: Kinds (hub/js/kinds.js), what each thing is and how a Kind's page groups them
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/kinds.mjs
+      - name: Tags (hub/js/tags.js), nested names and the records that carry a rename or a removal across
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tags.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet

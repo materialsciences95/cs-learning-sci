@@ -5,7 +5,9 @@ CFLAGS   ?= -O2 -Wall
 LDFLAGS  ?= -pthread
 # mbedTLS 3.x: TLS, certificates, hashes and random numbers.
 #   macOS: brew install mbedtls      Debian/Ubuntu: apt install libmbedtls-dev
-MBEDTLS  ?= $(firstword $(wildcard /opt/homebrew/opt/mbedtls /usr/local/opt/mbedtls))
+#   Anywhere the system has none, or only 2.x (a container, an old Debian): `make mbedtls` builds 3.6.2 from its source
+#   into build/mbedtls (ignored by git), and every make here then finds it there.
+MBEDTLS  ?= $(firstword $(wildcard build/mbedtls /opt/homebrew/opt/mbedtls /usr/local/opt/mbedtls))
 ifneq ($(MBEDTLS),)
 CXXFLAGS += -I$(MBEDTLS)/include
 LDFLAGS  += -L$(MBEDTLS)/lib
@@ -46,6 +48,19 @@ build/cJSON.o: vendor/cJSON.c vendor/cJSON.h | build
 build:
 	mkdir -p build
 
+# mbedTLS 3.6.2 from its source, for a machine with no 3.x of its own (needs git, cmake and network): built once into
+# build/mbedtls, which the MBEDTLS line above then finds. Static libraries only; nothing is installed on the system.
+MBEDTLS_TAG ?= v3.6.2
+mbedtls: build/mbedtls/lib/libmbedtls.a
+build/mbedtls/lib/libmbedtls.a: | build
+	rm -rf build/mbedtls-src
+	git clone -q --depth 1 --branch $(MBEDTLS_TAG) https://github.com/Mbed-TLS/mbedtls.git build/mbedtls-src
+	cd build/mbedtls-src && git submodule update --init --depth 1 -q
+	cmake -S build/mbedtls-src -B build/mbedtls-src/b -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX=$(CURDIR)/build/mbedtls > /dev/null
+	cmake --build build/mbedtls-src/b -j4 > /dev/null
+	cmake --install build/mbedtls-src/b > /dev/null
+	@echo "mbedTLS $(MBEDTLS_TAG) is in build/mbedtls; make finds it there from now on."
+
 $(ENGINE)/marginalia-anchor.hpp:
 	@echo "No $@: the document engine is not installed (or is older than 0.2.1). Run npm install in hub/ first." >&2; exit 1
 
@@ -79,6 +94,6 @@ test-own: build/hubd-own$(EXE) units
 	HUBD=build/hubd-own$(EXE) ./test/served.sh
 
 clean:
-	rm -rf build hubd hubd.exe
+	find build -mindepth 1 -maxdepth 1 ! -name 'mbedtls*' -exec rm -rf {} + 2>/dev/null; rm -f hubd hubd.exe   # build/mbedtls, if made, stays
 
-.PHONY: check test test-own units memory clean
+.PHONY: check test test-own units memory clean mbedtls
