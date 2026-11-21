@@ -9,6 +9,7 @@ import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/au
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
+import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
@@ -2467,7 +2468,9 @@ async function docText(path) {
     const r = await call('/api/doc?path=' + encodeURIComponent(path), copy ? { wait: 2500 } : {});
     if (!r.ok) return '# Not found\n\nThis file is no longer in the folder.\n';
     const text = await r.text();
-    if (keepsItself(path)) rememberDoc(path, text);
+    // A kept copy is brought up to date; one that is the same already is not written again (a transcript with its
+    // pictures in it is 15 MB of text: written and read back at every opening, it was held three times over).
+    if (keepsItself(path)) { if (copy?.text === text) keepParts(path, text); else rememberDoc(path, text); }
     return text;
   } catch {
     return copy ? copy.text : null;
@@ -6445,7 +6448,8 @@ async function drawDoc(pane, hash, keepScroll) {
   const v = views[pane], path = state.panes[pane].active;
   const y = v.scroller ? v.scroller.scrollTop : 0;
   for (const u of v.urls || []) URL.revokeObjectURL(u);   // the pictures of a book's page drawn from the engine
-  Object.assign(v, { heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null });
+  v.held?.();   // the pictures written into a markdown document (heldPictures)
+  Object.assign(v, { held: null, heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null });
   sweepBooks();
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
   if (gateOf(path)) { showLock(pane, gateOf(path)); return; }
@@ -6711,7 +6715,10 @@ async function drawDoc(pane, hash, keepScroll) {
   const md = await fetchDoc(path);
   if (views[pane] !== v || state.panes[pane].active !== path) return; // changed while loading
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.replaceChildren(safeHtml(/\.md$/i.test(path) ? withoutFront(md) : md));
+  // Pictures written into the document itself (data: addresses: a transcript's frames, 15 MB of them) are taken out of
+  // the text before it is drawn, and shown only while near the screen (js/pictures.js; heldPictures).
+  const own = /\.md$/i.test(path) ? withoutFront(md) : md, lifted = /\.md$/i.test(path) ? liftPictures(own) : { text: own, pics: [] };
+  article.replaceChildren(safeHtml(lifted.text));
   if (isHtml(path)) {
     // Its code, being in a codebase: the page it makes, a press away.
     const says = el('p', 'viewAs', 'In a codebase, so shown as its code. '), page = el('button', 'link', 'show the page');
@@ -6737,11 +6744,14 @@ async function drawDoc(pane, hash, keepScroll) {
     v.heads.push(h);
   }
   // Relative picture, video and sound paths load from the same storage.
+  const held = [];
   for (const m of article.querySelectorAll('img, video, audio, source')) {
-    const src = m.getAttribute('src') || '';
+    const src = m.getAttribute('src') || '', pic = lifted.pics[placeOf(src)];
+    if (pic) { m.removeAttribute('src'); if (m.tagName === 'IMG') held.push([m, pic]); continue; }
     if (src && !/^([a-z]+:|\/)/i.test(src)) { m.dataset.path = resolve(path, src); m.removeAttribute('src'); mediaSrc(m.dataset.path).then((u) => { if (u) m.src = u; }); }   // the copy on this device, if there is one
     if (m.tagName === 'VIDEO') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; }
   }
+  if (held.length) v.held = heldPictures(scroller, own, held);
   colourCode(article);
   hideAnswers(article);
   labelTables(article);
@@ -6785,6 +6795,42 @@ async function drawDoc(pane, hash, keepScroll) {
   else if (hash) goTo(pane, hash);
   else scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
   track(pane);
+}
+
+// Pictures written into a markdown document (liftPictures in js/pictures.js): each is given its room on the page (its
+// size, read from its first bytes) and its bytes only while it is within a few screens of what is shown; scrolled
+// away from, it is let go and its room stays. So a transcript with a hundred of a video's frames holds a handful at a
+// time, on a phone as on a computer, and the page is as long as it will be from the start (a heading gone to is where
+// it was). `text`: what the pictures were lifted out of; `list`: [img, picture]. Gives back what lets them all go.
+function heldPictures(scroller, text, list) {
+  const pics = new Map(list), urls = new Map();
+  // Out of sight a picture is a blank one of its size (an <img> with no address is a line of its words, whatever size
+  // it is given), so the page is as long with it as without. 16 to 9 until its own size is known.
+  const blank = (w, h) => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'/%3E`;
+  const away = (img) => { img.classList.add('away'); img.src = blank(img.dataset.w || 1280, img.dataset.h || 720); };
+  // Its bytes are made once, the first time it comes near, and stay the browser's (a Blob, outside the page's memory);
+  // what is let go when it is left behind is the picture drawn from them, which is what takes the room.
+  const show = (img) => {
+    if (!img.classList.contains('away')) return;
+    if (!urls.has(img)) { try { urls.set(img, URL.createObjectURL(new Blob([pictureBytes(text, pics.get(img))], { type: pics.get(img).type }))); } catch { return; } }   // not base64 after all: its room stays empty
+    img.classList.remove('away');
+    img.src = urls.get(img);
+  };
+  const rest = (img) => {
+    if (img.classList.contains('away')) return;
+    if (img.naturalWidth) { img.dataset.w = img.naturalWidth; img.dataset.h = img.naturalHeight; }   // as it was drawn, where its first bytes did not say
+    away(img);
+  };
+  const near = new IntersectionObserver((seen) => { for (const e of seen) (e.isIntersecting ? show : rest)(e.target); }, { root: scroller, rootMargin: '200% 0px' });
+  for (const [img, pic] of list) {
+    const size = pictureSize(text, pic);
+    if (size) { img.dataset.w = size.w; img.dataset.h = size.h; }
+    img.classList.add('held');
+    img.decoding = 'async';
+    away(img);
+    near.observe(img);
+  }
+  return () => { near.disconnect(); for (const u of urls.values()) URL.revokeObjectURL(u); urls.clear(); };
 }
 
 // Colour fenced code by the language named on the fence (```c, ```python, …).
@@ -16109,6 +16155,7 @@ function docGallery(doc = notesDoc()) {
   const v = views.find((x, i) => state.panes[i]?.active === doc) || views[state.active], page = v?.surface;
   for (const m of page ? page.querySelectorAll('img, video') : []) {
     if (m.closest('#notes') || (m.tagName === 'IMG' && m.naturalWidth && m.naturalWidth < 48 && m.naturalHeight < 48)) continue;   // icons and the like
+    if (m.classList.contains('held')) continue;   // written into the document and held only while near (heldPictures): it has no address that lasts
     const path = m.dataset.path, src = m.currentSrc || m.src || m.querySelector?.('source')?.src;
     if (!path && !src) continue;
     add({ key: path ? 'p:' + path : 'u:' + src, path, src: path ? null : src, kind: m.tagName === 'VIDEO' ? 'video' : 'image', alt: m.alt || m.title || '' });

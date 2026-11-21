@@ -4203,6 +4203,41 @@ const checks = [
     const runner = await fetch(`${base}/vendor/devbox/${version}/runner.js`);
     check(t, runner.headers.get('content-security-policy') === "default-src 'none'; script-src 'unsafe-eval'", 'its runner is sent with eval and nothing else: ' + runner.headers.get('content-security-policy'));
   }],
+  // Pictures written into a markdown document as data: addresses (a transcript saved by page capture: a video's frames,
+  // 15 MB of them, which froze the reader on a phone): lifted out of the text before it is drawn (js/pictures.js), each
+  // given its room, and only those near the screen drawn (heldPictures in app.js). On a phone's screen.
+  ['pictures written into a document', async (t) => {
+    // A picture of 64 by 36 as a BMP (bytes Node can write and every browser draws), a colour of its own each.
+    const bmp = (k) => { const b = Buffer.alloc(54 + 64 * 36 * 3, (k * 37) & 255); b.write('BM', 0, 'latin1'); b.writeUInt32LE(b.length, 2); b.writeUInt32LE(0, 6); b.writeUInt32LE(54, 10); b.writeUInt32LE(40, 14); b.writeInt32LE(64, 18); b.writeInt32LE(36, 22); b.writeUInt16LE(1, 26); b.writeUInt16LE(24, 28); b.fill(0, 30, 54); return b.toString('base64'); };
+    const N = 12, words = Array.from({ length: 30 }, (_, k) => `Paragraph ${k + 1} of what was said, long enough to be a line or two on a phone.`).join('\n\n');
+    mkdirSync(join(ws, 'transcript'), { recursive: true });
+    writeFileSync(join(ws, 'transcript', 'lecture.md'), '# A lecture\n\n' + Array.from({ length: N }, (_, i) => `## Part ${i + 1}\n\n![The video at ${i}:00][frame-${i + 1}]\n\n${words}`).join('\n\n---\n\n') +
+      '\n\n' + Array.from({ length: N }, (_, i) => `[frame-${i + 1}]: data:image/bmp;base64,${bmp(i + 1)}`).join('\n') + '\n');
+    const p = await page(t, PHONE);
+    await open(p, 'transcript/lecture.md');
+    await until(p, () => { const m = document.querySelector('article.md img.held'); return m && m.naturalWidth === 64 && !m.classList.contains('away'); });
+    const look = () => p.evaluate(() => {
+      const imgs = [...document.querySelectorAll('article.md img')], sc = document.querySelector('.scroller');
+      return { n: imgs.length, held: imgs.filter((m) => m.classList.contains('held')).length, shown: imgs.map((m) => (m.classList.contains('away') ? '-' : m.src.startsWith('blob:') && m.naturalWidth === 64 ? 'x' : '?')).join(''),
+        blank: imgs.filter((m) => m.classList.contains('away')).every((m) => m.src.startsWith('data:image/svg+xml,')), sizes: [...new Set(imgs.map((m) => m.getBoundingClientRect().width + 'x' + m.getBoundingClientRect().height))].join(),
+        text: document.querySelector('article.md').innerHTML.includes('base64'), high: sc.scrollHeight, heads: document.querySelectorAll('article.md h2').length };
+    });
+    const top = await look();
+    check(t, top.n === N && top.held === N && top.heads === N, `the document is drawn whole: ${N} pictures and ${N} headings (${top.n}, ${top.held} held, ${top.heads})`);
+    check(t, !top.text, 'none of the pictures\' base64 is in the page');
+    check(t, /^x+-+$/.test(top.shown) && top.shown.endsWith('------') && top.blank, `only the pictures near the screen are drawn, the rest blank ones (${top.shown})`);
+    check(t, top.sizes === '64x36', `each has its room, drawn or not (${top.sizes})`);
+    await p.evaluate(() => [...document.querySelectorAll('article.md img')].pop().scrollIntoView());
+    await until(p, () => { const imgs = [...document.querySelectorAll('article.md img')], last = imgs[imgs.length - 1]; return last.naturalWidth === 64 && !last.classList.contains('away') && imgs[0].classList.contains('away'); });
+    const end = await look();
+    check(t, /^-+x+$/.test(end.shown) && end.shown.startsWith('------') && end.blank, `scrolled to the last one: it is drawn and the first let go (${end.shown})`);
+    check(t, end.high === top.high && end.sizes === '64x36', `the page is as long as it was (${top.high}, ${end.high})`);
+    // Another document in the pane, and back: drawn afresh, at the place left.
+    await open(p, 'attack.md');
+    await open(p, 'transcript/lecture.md');
+    await until(p, () => [...document.querySelectorAll('article.md img.held')].some((m) => !m.classList.contains('away') && m.naturalWidth === 64));
+    check(t, (await look()).held === N, 'opened again, it is drawn again');
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------
