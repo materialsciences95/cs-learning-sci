@@ -1606,7 +1606,8 @@ async function cameBack() {
   if (!net.online) return;
   if (store.get('thumbsOffDue:' + config.root)) sendThumbsOff();   // thumbnails hidden or brought back while out of reach
   if (store.get('folderPicsDue:' + config.root)) sendFolderPicks();   // a folder's picture chosen while out of reach
-  if (store.get('autoKeepDue:' + config.root)) sendAutoKeep();   // an auto-download turned on or off while out of reach
+  if (store.get('autoKeepDue:' + config.root)) sendAutoKeep();
+  for (const a of appDataDue()) appSend(a);   // what an app of the hub changed while out of reach (showHubApp)   // an auto-download turned on or off while out of reach
   autoFailed.clear();   // what failed out of reach is tried again (loadDocs, below, looks)
   // Started without the server: now it can say which device this is.
   if (!session) { try { const r = await call('/api/session', { quiet: true }); if (r.status === 401) return askToPair(); if (r.ok) session = await r.json(); } catch { return; } }
@@ -4281,6 +4282,9 @@ const gateOf = (path) => Object.keys(locks()).filter((f) => path.startsWith(f + 
 const frontOf = (folder) => folder + '/FRONTPAGE.md';
 const INBOX = 'inbox';   // the folder added files go to
 const CONSOLE = 'devbox:console';   // the console's page (no file: see showConsole), listed first in the Code section
+// The hub's own apps, each a page at app:<id> (see showHubApp, under "Apps").
+const HUB_APPS = [{ id: 'yt-shelf', name: 'YouTube Shelf', page: 'app:yt-shelf', src: '/apps/yt-shelf.html', data: 'Apps/YouTube Shelf/youtube-shelf.json' }];
+const hubAppOf = (path) => HUB_APPS.find((a) => a.page === path);
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
 // A folder's front page is its gallery and music page too: the tile it opens on.
@@ -4429,6 +4433,7 @@ function applyLocks() {
   if (!gateOf(frontOf(INBOX))) docMap.set(INBOX + '/', { path: INBOX + '/', title: 'Inbox', gallery: 'inbox', side: false, front: false });
   // The console likewise: a page that is no file, always there (see showConsole).
   docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
+  for (const a of HUB_APPS) docMap.set(a.page, { path: a.page, title: a.name, gallery: 'app', side: false, front: false });   // the hub's own apps (showHubApp)
   // Each Kind's page (see kindBody): what is of that Kind, under its tags.
   for (const k of ITEM_KINDS) docMap.set(kindPath(k.id), { path: kindPath(k.id), title: k.name, gallery: 'kind', side: false, front: false });
   // Each collection's page (see collectionBody).
@@ -5904,6 +5909,7 @@ function drawNow() {
   const pics = (config.frontPics || []).filter((p) => docOf(p) && isImage(p) && !gateOf(p));
   if (pics.length) {
     const box = el('div', 'seekPics');
+    box.style.setProperty('--n', String(Math.min(5, pics.length)));   // as many columns as pictures, up to five, centred (21 November 2026, asked)
     for (const p of pics) {
       const fig = el('button', 'fp'), img = el('img');
       fig.type = 'button';
@@ -6564,6 +6570,7 @@ async function drawDoc(pane, hash, keepScroll) {
   if (gateOf(path)) { showLock(pane, gateOf(path)); return; }
 
   if (path === CONSOLE) { showConsole(pane); return; }
+  if (hubAppOf(path)) { showHubApp(pane, hubAppOf(path)); return; }
   if (docOf(path)?.gallery) { showGallery(pane, path); return; }
   if (isAudio(path)) { showPlayer(pane, path); return; }
   if (docOf(path)?.links) { showLinks(pane, path, hash); return; }
@@ -10882,6 +10889,108 @@ function askApp(after) {
   }, true);
 }
 function dropApp(app, after) { store.set('apps:' + config.root, ownApps().filter((x) => x.url !== app.url)); after(); }
+// The hub's own apps (21 November 2026, asked: "add the new yt-shelf there as an app with its data kept with it"): a
+// page of its own in hub/apps/, served by the hub as a stranger (CSP_APP in hub.cpp: a sandbox without
+// allow-same-origin, so no cookie, storage or request of the reader's) and drawn in a pane, its line under "Apps". What
+// it keeps is one file of the workspace's, `data`, which the reader reads and writes for it, so it is on the hub, the
+// same on every device, and a file like any other (kept, downloaded, its earlier versions). Its preferences (a theme, a
+// key it may remember) are kept on this device by the reader and never sent. Asked by message (`showHubApp`, below):
+// only from that frame, and only with the token given in its address, so a page the frame was taken to cannot ask.
+const appDataKey = (a) => 'appdata:' + a.id + ':' + config.root;   // { text, base (the hub's SHA-256 when last the same), due }
+const appPrefsKey = (a) => 'appprefs:' + a.id;   // this device's, whatever the hub
+const APP_DATA_MOST = 20 * 1024 * 1024;   // as the app's own limit for a file it opens
+function showHubApp(pane, app) {
+  const v = views[pane], frame = el('iframe', 'hubApp'), token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  // As a gallery's frame (cardsFrame): same-origin allowed here only so that the service worker may answer for it with
+  // the hub out of reach; the page's own policy keeps it a stranger (sw.js hands over none without that sandbox).
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups');
+  frame.referrerPolicy = 'no-referrer';
+  frame.allow = 'clipboard-write';
+  frame.title = app.name;
+  frame.dataset.app = app.id;
+  frame.dataset.token = token;
+  frame.src = app.src + '?hub=1#t=' + token;
+  const box = el('div', 'viewer hubAppBox');
+  box.append(frame);
+  v.body.replaceChildren(box);
+}
+// What the app asks, and the answer. `load`: the file as the hub has it (else this device's copy), with the preferences;
+// `save`: the file written to the hub, guarded by what it was when last read (a change made on another device meanwhile
+// is left in place, and this one written beside it); `pref`: one preference, kept here.
+window.addEventListener('message', async (e) => {
+  const frame = [...document.querySelectorAll('iframe.hubApp')].find((f) => f.contentWindow === e.source), d = e.data;
+  if (!frame || !d || typeof d !== 'object' || d.t !== frame.dataset.token) return;
+  const app = HUB_APPS.find((a) => a.id === frame.dataset.app);
+  if (!app) return;
+  const answer = (x) => e.source.postMessage({ shelf: 'answer', id: d.id, ...x }, '*');
+  if (typeof d.openOutside === 'string' && outsideUrl(d.openOutside)) return goOutside(d.openOutside);   // a link out of the app: asked about first
+  if (d.shelf === 'pref' && typeof d.key === 'string' && d.key.length <= 100) {
+    const p = { ...(store.get(appPrefsKey(app)) || {}) };
+    if (typeof d.value === 'string' && d.value.length <= 2000) p[d.key] = d.value; else delete p[d.key];
+    store.set(appPrefsKey(app), p);
+    return;
+  }
+  if (d.shelf === 'load') return answer({ ...(await appLoad(app)), prefs: store.get(appPrefsKey(app)) || {} });
+  if (d.shelf === 'save' && typeof d.text === 'string') {
+    if (d.text.length > APP_DATA_MOST) return answer({ ok: false, say: 'Too large to keep on the hub (over 20 MB).' });
+    store.set(appDataKey(app), { ...(store.get(appDataKey(app)) || {}), text: d.text, due: true });
+    return answer(await appSend(app));
+  }
+});
+async function appLoad(app) {
+  const mine = store.get(appDataKey(app)) || {};
+  const where = app.data;
+  if (mine.due) {   // changed here and not yet on the hub: this device's is the newer, and is sent now
+    const sent = await appSend(app);
+    const now = store.get(appDataKey(app)) || {};
+    return { text: now.text, say: sent.say, where: sent.ok ? `On the hub · ${where}` : `On this device, to be sent · ${where}` };
+  }
+  try {
+    const r = await call(rawUrl(app.data), { cache: 'no-store', quiet: true });
+    if (r.status === 404) return { text: mine.text || null, say: mine.text ? 'On this device' : 'A new shelf: it is kept on the hub', where: `On the hub · ${where}` };
+    if (r.ok) {
+      const blob = await r.blob(), text = await blob.text();
+      store.set(appDataKey(app), { text, base: await sha256Of(blob), due: false });
+      return { text, say: 'From the hub', where: `On the hub · ${where}` };
+    }
+  } catch { /* out of reach: this device's copy */ }
+  return { text: mine.text || null, say: mine.text ? 'The hub is out of reach: this device’s copy' : 'The hub is out of reach, and nothing is kept on this device yet', where: `On this device · ${where}` };
+}
+// Send this device's copy, if it is due. The hub's file is replaced only if it is still what was last read here;
+// otherwise it is left, this device's is written beside it, and the hub's comes back to the app.
+let appSending = Promise.resolve();
+function appSend(app) {
+  const go = async () => {
+    const mine = store.get(appDataKey(app)) || {};
+    if (!mine.due) return { ok: true, say: 'Saved on the hub' };
+    try {
+      const blob = new Blob([mine.text], { type: 'application/json' });
+      const r0 = await call('/api/sha256?path=' + encodeURIComponent(app.data), { quiet: true });
+      if (r0.status === 404 || (r0.ok && (await r0.json()).sha256 === mine.base)) {
+        const r = await call('/api/upload?path=' + encodeURIComponent(app.data) + (r0.status === 404 ? '' : '&replace=1'), { method: 'POST', body: blob, quiet: true });
+        if (!r.ok) return { ok: false, say: 'Not saved on the hub: ' + ((await r.json().catch(() => ({}))).error || 'it answered ' + r.status) + '. Kept on this device.' };
+        const now = store.get(appDataKey(app)) || {};
+        store.set(appDataKey(app), { text: now.text, base: await sha256Of(blob), due: now.text !== mine.text });
+        if (now.text !== mine.text) return go();   // changed again while it was sent
+        return { ok: true, say: 'Saved on the hub' };
+      }
+      if (!r0.ok) return { ok: false, say: 'Kept on this device: the hub answered ' + r0.status + '.' };
+      // Changed on the hub by another device since it was read here.
+      const name = app.data.split('/').pop().replace(/\.json$/, ''), folder = app.data.split('/').slice(0, -1).join('/');
+      const aside = `${folder}/${name} (from this device, ${new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.')}).json`;
+      const r1 = await call('/api/upload?path=' + encodeURIComponent(aside), { method: 'POST', body: blob, quiet: true });
+      if (!r1.ok) return { ok: false, say: 'Changed on another device meanwhile, and this device’s could not be saved beside it. Kept on this device.' };
+      const r2 = await call(rawUrl(app.data), { cache: 'no-store', quiet: true }), hubBlob = await r2.blob(), text = await hubBlob.text();
+      store.set(appDataKey(app), { text, base: await sha256Of(hubBlob), due: false });
+      return { ok: true, reload: text, say: `Changed on another device meanwhile: that one is shown now, and this device’s is saved beside it as “${aside.split('/').pop()}”.` };
+    } catch {
+      return { ok: false, say: 'The hub is out of reach: kept on this device, and sent when it answers.' };
+    }
+  };
+  appSending = appSending.then(go, go);
+  return appSending;
+}
+const appDataDue = () => HUB_APPS.filter((a) => store.get(appDataKey(a))?.due);
 // The lines the file list has for these (renderTree, under the inbox): the Kinds, each to its page; the collections
 // last added to; the apps. Three sections that open and close, the first open until it is closed.
 function drawKinds(section) {
@@ -10932,6 +11041,7 @@ function drawKinds(section) {
   }
   part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
     sum.prepend(kSign('app'));
+    for (const a of HUB_APPS) kids.append(line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); }));   // the hub's own, first
     for (const a of appList()) { const row = line('', a.name, null, null, () => goOutside(a.url)); row.title = a.url; kids.append(row); }
     const add = line('', 'Add an app or a site…', null, null, () => askApp(renderTree));
     add.classList.add('appAdd');
@@ -10994,6 +11104,13 @@ function shortHome(article, pane) {
   addLibrary(article, pane, 'pins');   // what is pinned: a panel of its own, as it was
   const apps = el('div', 'library home homeApps'), row = el('div', 'tags');
   apps.append(el('h5', '', 'Apps'), row);
+  for (const a of HUB_APPS) {
+    const b = el('button', 'tag', a.name);
+    b.type = 'button';
+    b.title = 'An app of the hub: what it keeps is “' + a.data + '”, on the hub';
+    b.onclick = (e) => openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey });
+    row.append(b);
+  }
   for (const a of appList()) {
     const b = el('button', 'tag', a.name);
     b.type = 'button';
@@ -11839,6 +11956,7 @@ function showHereAct(it) {
   const label = 'Show on this device', off = (why) => [label, null, false, why];
   const path = it.path;
   if (path === CONSOLE) return off('The console is a page of the hub, not a file.');
+  if (hubAppOf(path)) return off('An app of the hub, not a file: what it keeps is “' + hubAppOf(path).data + '”.');
   if (!hub.url && session?.here) {
     if (isPending(path)) return off('It is still waiting to be sent to the hub, so it is not on this computer’s disk yet.');
     if (!net.online) return off('The hub’s server is not running: start it, and this shows it in the file manager.');
@@ -12982,6 +13100,7 @@ function markOutline() {
 // is the same with the hub out of reach.
 const OUTLINE_MAX = 200;   // lines: a folder of thousands is not a list of thousands
 const OUTLINE_SIGNS = {
+  app: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',   // an app of the hub's (showHubApp)
   doc: '<path d="M3 5h3M9 5h12M3 12h3M9 12h9M3 19h3M9 19h6"/>',
   home: '<path d="M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5"/>',
   folder: '<path d="M3 6h6l2 2h10v11H3z"/><path d="M7 12h10M7 15.5h6"/>',
@@ -13001,6 +13120,7 @@ function outlineKind(pane = state.active) {
   if (!path) return ['doc', 'document'];
   if (gateOf(path)) return ['lock', 'locked folder'];
   if (path === CONSOLE) return ['code', 'console'];
+  if (hubAppOf(path)) return ['app', 'app'];
   if (isFront(path) && !folderOf(path)) return ['home', 'front page'];
   if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'inbox') return [g, g];
   if (g === 'kind') return ['kind', 'Kind'];
@@ -13076,6 +13196,7 @@ function pageOutline(pane = state.active) {
   const scrolls = (s) => { o.top = () => { s.scrollTop = 0; }; o.end = () => { s.scrollTop = s.scrollHeight; }; };
   const through = (at, room) => { if (room > 40) o.says.push(Math.round(Math.min(1, Math.max(0, at / room)) * 100) + '% through'); };
   if (path === CONSOLE) { o.says.push('small programs, run on this device'); o.none = 'The console has no contents.'; return o; }
+  if (hubAppOf(path)) { o.says.push('an app of the hub; what it keeps is a file on the hub'); o.none = 'An app has no contents here.'; return o; }
   // A page the reader drew: a front page with what is under it, a folder, a collection, a tag, a sheet, the inbox.
   if ((of?.gallery || isFront(path)) && v.scroller) {
     const g = of?.gallery, art = v.scroller.querySelector('article');
@@ -15379,7 +15500,8 @@ const collectionHolding = (top) => collections.find((c) => c.items.some((it) => 
 // collection the folder is in (and those that one is in), else Unfiled.
 function sectionKeysFor(top) {
   if (!top) return [];
-  if (top === CONSOLE) return uploadsShown() ? [':cat:code'] : [];   // first in Code, or a line of its own
+  if (top === CONSOLE) return uploadsShown() ? [':cat:code'] : [];
+  if (hubAppOf(top)) return [':apps'];   // first in Code, or a line of its own
   if (!uploadsShown()) { const c = collectionHolding(top); return c ? [':colls', ...collectionChain(collections, c.id).map((x) => ':coll:' + x.id)] : [':unfiled']; }
   const starter = (config.starter || []).map((x) => x.replace(/\/$/, '')).includes(top);
   if (starter && !collById(STARTER_ID)) return [':starter'];

@@ -654,7 +654,7 @@ Read from the file you attached. It is one HTML page that keeps your playlists, 
 
 **Two ways, and I'd do them in this order:**
 
-1. **Now: an app in the nav.** It opens as its own page, with its data file kept in the hub as a Web archive item so it is on every device and backed up with everything else. One thing to check when built: a page uploaded into the hub runs in a sandbox, where it cannot save its file or reach YouTube, so yt-shelf would be served as an app from its own address like the others, not opened as an uploaded page.
+1. **Now: an app in the nav.** *Built 21 November 2026 (`TODO.md`, "YouTube Shelf, an app of the hub"): served by the hub as a stranger at `/apps/yt-shelf.html`, opened as a page of the reader, its data file `Apps/YouTube Shelf/youtube-shelf.json` read and written by the reader for it.* It opens as its own page, with its data file kept in the hub as a Web archive item so it is on every device and backed up with everything else. One thing to check when built: a page uploaded into the hub runs in a sandbox, where it cannot save its file or reach YouTube, so yt-shelf would be served as an app from its own address like the others, not opened as an uploaded page.
 2. **Later: fold it in.** Its data is close to what the hub's Web archive already shows as a gallery of cards. Its categories would become tags, its families Collections, and the hub's look would replace the one you don't love. Your existing data would be converted, not retyped. That is a piece of work of its own and waits until tags and Collections (steps 2 and 3) exist. *Open question B.*
 
 Links from the hub's phone app to your other installed apps are **not required** (your words: fine if they don't work).

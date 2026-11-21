@@ -1538,6 +1538,19 @@ About this folder.
 404 
 ## module, odd name
 404 
+## app headers
+200
+content-security-policy: sandbox allow-scripts allow-downloads allow-popups allow-modals allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data: blob:; media-src https: data: blob:; connect-src https:; frame-src https:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+content-type: text/html; charset=utf-8
+cross-origin-resource-policy: same-origin
+permissions-policy: microphone=()
+referrer-policy: no-referrer
+x-content-type-options: nosniff
+body: (the page)
+## app, none such
+404 
+## app, odd name
+404 
 ## other site posts a note
 403 {"error": "requests from other sites are not allowed"}
 ## other site uploads

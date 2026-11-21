@@ -1,0 +1,2539 @@
+<!doctype html>
+<html lang="en" data-theme="sunset">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Shelf — YouTube collections</title>
+    <meta name="description" content="Your YouTube playlists and videos, organized in a portable file.">
+    <link rel="icon"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff1493'/%3E%3Cpath d='M12 8l13 8-13 8z' fill='%23fffffc'/%3E%3C/svg%3E">
+    <!-- Two display faces. Without a connection the page falls back to the system's script and monospace faces. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ballet&family=DotGothic16&display=swap">
+    <style>
+        /* ---------- Tokens ----------
+           Three surfaces: the page (header, sidebar), the stage (the main panel) and cards
+           (items, tiles, dialogs, menus). Each sets --fg, --muted, --line, --hover and --on-hover,
+           and every component reads only those. */
+        :root {
+            --f-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --f-serif: Georgia, "Times New Roman", Times, serif;
+            --f-script: 'Ballet', 'Snell Roundhand', 'Apple Chancery', 'Segoe Script', cursive;
+            --f-ui: 'DotGothic16', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+            --tile: 230px;
+            --gap: 24px;
+            --sidebar-width: 224px;
+            --header-height: 64px
+        }
+
+        /* Sunset: the Focus Aid look. Beige page, a slowly drifting pink-to-orange stage, ink and paper chips. */
+        :root,
+        [data-theme="sunset"] {
+            color-scheme: light;
+            --page: #f5f5dc;
+            --page-fg: #2d2419;
+            --page-muted: #5a4228;
+            --page-line: rgba(150, 120, 80, .3);
+            --stage: linear-gradient(45deg, #ff69b4, #ff1493, #ff6347, #ff4500, #ffa500, #ff8c00, #ff69b4);
+            --stage-fg: #ffffff;
+            --stage-muted: rgba(255, 255, 255, .9);
+            --stage-line: rgba(255, 255, 255, .35);
+            --stage-radius: 25px;
+            --stage-shadow: none;
+            --card: #fffffc;
+            --card-fg: #2d2419;
+            --card-muted: #5a4228;
+            --card-line: rgba(150, 120, 80, .3);
+            --thumb: #f5f5dc;
+            --ink: #fffffc;
+            --on-ink: #2d2419;
+            --ink2: hsl(35 90% 55%);
+            --on-ink2: #2d2419;
+            --chip: #2d2419;
+            --on-chip: #fffffc;
+            --paper: #fffffc;
+            --on-paper: #2d2419;
+            --primary: #ff1493;
+            --on-primary: #ffffff;
+            --primary-press: hsl(328 100% 42%);
+            --outline: #2d2419;
+            --echo: rgba(45, 36, 25, .3);
+            --script: #ff1493;
+            --danger: #b3123f
+        }
+
+        /* Gold and Midnight: two of the panel themes. Flat surfaces, pixel outlines, one loud hover ink. */
+        [data-theme="gold"] {
+            color-scheme: light;
+            --page: #fffcf5;
+            --page-fg: #3d3020;
+            --page-muted: #5a4a35;
+            --page-line: rgba(180, 150, 100, .4);
+            --stage: #fffcf5;
+            --stage-fg: #3d3020;
+            --stage-muted: #5a4a35;
+            --stage-line: rgba(180, 150, 100, .4);
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #8a7a60, 0 2px 0 #8a7a60, -2px 0 0 #8a7a60, 2px 0 0 #8a7a60, 7px 7px 0 rgba(180, 150, 100, .25);
+            --card: #fbf4e3;
+            --card-fg: #3d3020;
+            --card-muted: #5a4a35;
+            --card-line: rgba(180, 150, 100, .4);
+            --thumb: #f1e7d2;
+            --ink: #002fa7;
+            --on-ink: #fff6e0;
+            --ink2: #002fa7;
+            --on-ink2: #fff6e0;
+            --chip: #3d3020;
+            --on-chip: #fffcf5;
+            --paper: #f1e6cf;
+            --on-paper: #3d3020;
+            --primary: #002fa7;
+            --on-primary: #fff6e0;
+            --primary-press: #00237d;
+            --outline: #8a7a60;
+            --echo: rgba(180, 150, 100, .3);
+            --script: #002fa7;
+            --danger: #b42318
+        }
+
+        [data-theme="midnight"] {
+            color-scheme: dark;
+            --page: #0f1327;
+            --page-fg: #e4e8ff;
+            --page-muted: #aab2d8;
+            --page-line: rgba(120, 140, 255, .36);
+            --stage: #0f1327;
+            --stage-fg: #e4e8ff;
+            --stage-muted: #aab2d8;
+            --stage-line: rgba(120, 140, 255, .36);
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #737ca8, 0 2px 0 #737ca8, -2px 0 0 #737ca8, 2px 0 0 #737ca8, 7px 7px 0 rgba(120, 140, 255, .25);
+            --card: #171c36;
+            --card-fg: #e4e8ff;
+            --card-muted: #aab2d8;
+            --card-line: rgba(120, 140, 255, .36);
+            --thumb: #1e2444;
+            --ink: #fff600;
+            --on-ink: #0f1428;
+            --ink2: #fff600;
+            --on-ink2: #0f1428;
+            --chip: #e4e8ff;
+            --on-chip: #0f1327;
+            --paper: #232a52;
+            --on-paper: #e4e8ff;
+            --primary: #fff600;
+            --on-primary: #0f1428;
+            --primary-press: #d9d100;
+            --outline: #737ca8;
+            --echo: rgba(120, 140, 255, .3);
+            --script: #fff600;
+            --danger: #ff8a7a
+        }
+
+        body.compact {
+            --tile: 172px;
+            --gap: 16px;
+            --sidebar-width: 200px
+        }
+
+        /* ---------- Base ---------- */
+        * {
+            box-sizing: border-box
+        }
+
+        html {
+            scroll-behavior: smooth;
+            scroll-padding-top: calc(var(--header-height) + 12px)
+        }
+
+        body {
+            margin: 0;
+            background: var(--page);
+            font: 15px/1.5 var(--f-sans);
+            -webkit-font-smoothing: antialiased;
+            --fg: var(--page-fg);
+            --muted: var(--page-muted);
+            --line: var(--page-line);
+            --hover: var(--ink2);
+            --on-hover: var(--on-ink2);
+            color: var(--fg)
+        }
+
+        body.compact {
+            font-size: 14px
+        }
+
+        .stage {
+            --fg: var(--stage-fg);
+            --muted: var(--stage-muted);
+            --line: var(--stage-line);
+            --hover: var(--ink);
+            --on-hover: var(--on-ink);
+            color: var(--fg)
+        }
+
+        .card,
+        .tile,
+        .panel,
+        .menu-list,
+        dialog,
+        #sidebar-preview,
+        .toast {
+            --fg: var(--card-fg);
+            --muted: var(--card-muted);
+            --line: var(--card-line);
+            --hover: var(--ink2);
+            --on-hover: var(--on-ink2);
+            color: var(--fg)
+        }
+
+        .hidden {
+            display: none !important
+        }
+
+        .sr-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+            border: 0
+        }
+
+        ::selection {
+            background: var(--primary);
+            color: var(--on-primary)
+        }
+
+        p {
+            margin: 6px 0
+        }
+
+        .hint {
+            font-size: 13px;
+            font-style: oblique;
+            color: var(--muted)
+        }
+
+        /* ---------- Controls ----------
+           Clickable text is an underlined word; on hover the word's own box fills with colour.
+           No borders, no shadows, square corners. */
+        button,
+        input,
+        select,
+        textarea {
+            font: inherit;
+            color: inherit
+        }
+
+        button,
+        a,
+        input,
+        select,
+        summary {
+            touch-action: manipulation
+        }
+
+        button,
+        a,
+        summary {
+            transition: background-color 150ms ease, color 150ms ease, text-decoration-color 150ms ease
+        }
+
+        button,
+        summary,
+        a {
+            cursor: pointer;
+            background: transparent;
+            border: 0;
+            border-radius: 0;
+            color: inherit;
+            padding: 1px 4px;
+            line-height: 1.25;
+            text-decoration: underline;
+            text-decoration-thickness: 1.5px;
+            text-underline-offset: 3px
+        }
+
+        button:not(:disabled):hover,
+        a:hover,
+        summary:hover {
+            background-color: var(--hover);
+            color: var(--on-hover);
+            text-decoration-color: transparent
+        }
+
+        button:disabled {
+            opacity: .35;
+            cursor: default
+        }
+
+        :focus-visible {
+            outline: 2px solid currentColor;
+            outline-offset: 2px
+        }
+
+        button.primary {
+            background: var(--primary);
+            color: var(--on-primary);
+            font-weight: 600;
+            padding: 5px 14px;
+            text-decoration: none
+        }
+
+        button.primary:not(:disabled):hover {
+            background: var(--primary-press);
+            color: var(--on-primary)
+        }
+
+        .danger {
+            color: var(--danger)
+        }
+
+        input,
+        select,
+        textarea {
+            background: var(--card);
+            color: var(--card-fg);
+            border: 0;
+            border-radius: 0;
+            padding: 7px 10px;
+            min-width: 0;
+            width: 100%;
+            box-shadow: 0 0 0 2px var(--line)
+        }
+
+        input:focus-visible,
+        select:focus-visible,
+        textarea:focus-visible {
+            outline: none;
+            box-shadow: 0 0 0 2px var(--primary)
+        }
+
+        input::placeholder {
+            color: var(--card-muted);
+            opacity: .75;
+            font-style: oblique
+        }
+
+        input[type=checkbox] {
+            width: 18px;
+            height: 18px;
+            padding: 0;
+            box-shadow: none;
+            accent-color: var(--primary);
+            flex-shrink: 0
+        }
+
+        /* Small labels, counts and action words use the pixel face. */
+        .act,
+        .count,
+        .badge,
+        .nav-count,
+        .eyebrow,
+        #status,
+        #totals,
+        .menu-list button,
+        .menu>summary {
+            font-family: var(--f-ui);
+            font-size: 13px;
+            font-style: normal
+        }
+
+        /* ---------- Chips: ink and paper, swapped on hover ---------- */
+        .chip-ink,
+        .chip-paper {
+            display: inline-block;
+            padding: .12rem .42rem;
+            line-height: 1.25;
+            transition: background-color 140ms ease, color 140ms ease
+        }
+
+        .chip-ink {
+            background: var(--chip);
+            color: var(--on-chip);
+            font-weight: 600
+        }
+
+        .chip-paper {
+            background: var(--paper);
+            color: var(--on-paper);
+            font-size: .82em;
+            font-style: italic
+        }
+
+        /* ---------- Header ---------- */
+        header {
+            position: sticky;
+            top: 0;
+            z-index: 90;
+            background: var(--page);
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px 14px;
+            padding: 8px 20px;
+            border-bottom: 1px solid var(--line)
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0
+        }
+
+        .brand-title {
+            font: 400 40px/1 var(--f-script);
+            color: var(--script);
+            padding: 6px 10px 0 4px;
+            margin: -4px 0 -10px
+        }
+
+        #toggle-sidebar {
+            font-size: 18px;
+            text-decoration: none;
+            padding: 2px 6px
+        }
+
+        #add-section {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex: 2 1 420px;
+            min-width: 0;
+            margin: 0
+        }
+
+        #add-section .url-entry {
+            flex: 1;
+            min-width: 120px
+        }
+
+        #add-section #add-category {
+            width: 150px;
+            flex: 0 1 150px
+        }
+
+        .header-search {
+            position: relative;
+            flex: 1 1 200px;
+            min-width: 150px
+        }
+
+        .header-search input {
+            padding-right: 30px
+        }
+
+        #clear-search {
+            position: absolute;
+            right: 4px;
+            top: 50%;
+            transform: translateY(-50%);
+            text-decoration: none;
+            font-size: 18px;
+            line-height: 1;
+            color: var(--card-fg)
+        }
+
+        .savebox {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-shrink: 0
+        }
+
+        #status {
+            color: var(--muted);
+            max-width: 26ch;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap
+        }
+
+        /* ---------- Menus (header and tiles) ---------- */
+        .menu {
+            position: relative
+        }
+
+        .menu>summary {
+            list-style: none;
+            text-decoration: none;
+            font-size: 18px;
+            line-height: 1;
+            padding: 3px 8px
+        }
+
+        .menu>summary::-webkit-details-marker {
+            display: none
+        }
+
+        .menu[open]>summary {
+            background: var(--hover);
+            color: var(--on-hover)
+        }
+
+        .menu-list {
+            position: absolute;
+            right: 0;
+            top: calc(100% + 6px);
+            z-index: 60;
+            min-width: 190px;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 6px;
+            padding: 12px;
+            background: var(--card);
+            box-shadow: 0 -2px 0 var(--outline), 0 2px 0 var(--outline), -2px 0 0 var(--outline), 2px 0 0 var(--outline), 5px 5px 0 var(--echo)
+        }
+
+        .menu-list hr {
+            width: 100%;
+            border: 0;
+            border-top: 1px solid var(--line);
+            margin: 2px 0
+        }
+
+        .menu-list label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+            white-space: nowrap
+        }
+
+        .menu-list select {
+            padding: 3px 6px
+        }
+
+        .menu-list .filename {
+            font-size: 12px;
+            font-style: oblique;
+            color: var(--muted);
+            max-width: 240px;
+            overflow-wrap: anywhere
+        }
+
+        /* ---------- Layout ---------- */
+        .app-layout {
+            display: grid;
+            grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+            align-items: start
+        }
+
+        body.sidebar-hidden .app-layout {
+            grid-template-columns: minmax(0, 1fr)
+        }
+
+        body.sidebar-hidden #shelf-sidebar {
+            display: none
+        }
+
+        .stage {
+            min-width: 0;
+            margin: 20px 24px 48px 8px;
+            padding: 28px 28px 36px;
+            border-radius: var(--stage-radius);
+            box-shadow: var(--stage-shadow);
+            background: var(--stage);
+            background-size: 400% 400%;
+            animation: stage-drift 60s ease-in-out infinite
+        }
+
+        body.sidebar-hidden .stage {
+            margin-left: 24px
+        }
+
+        @keyframes stage-drift {
+            0% {
+                background-position: 0% 50%
+            }
+
+            25% {
+                background-position: 100% 50%
+            }
+
+            50% {
+                background-position: 100% 100%
+            }
+
+            75% {
+                background-position: 0% 100%
+            }
+
+            100% {
+                background-position: 0% 50%
+            }
+        }
+
+        /* ---------- Sidebar ---------- */
+        #shelf-sidebar {
+            position: sticky;
+            top: var(--header-height);
+            height: calc(100dvh - var(--header-height));
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            padding: 20px 10px 30px 16px;
+            font-size: 13px;
+            scrollbar-width: thin;
+            z-index: 20
+        }
+
+        .sidebar-title {
+            font: 400 30px/1 var(--f-script);
+            color: var(--script);
+            padding: 8px 6px 0;
+            margin-bottom: 4px
+        }
+
+        #sidebar-nav {
+            display: flex;
+            flex-direction: column;
+            gap: 3px
+        }
+
+        .nav-row {
+            display: flex;
+            align-items: center;
+            gap: 2px
+        }
+
+        .nav-row>.nav-entry {
+            flex: 1;
+            min-width: 0
+        }
+
+        .nav-entry {
+            display: block;
+            min-width: 0
+        }
+
+        .nav-toggle {
+            width: 22px;
+            flex-shrink: 0;
+            text-decoration: none;
+            padding: 2px 0;
+            color: var(--muted)
+        }
+
+        .nav-link {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            width: 100%;
+            text-align: left;
+            text-decoration: none;
+            padding: 2px 4px
+        }
+
+        .nav-label {
+            overflow-wrap: anywhere
+        }
+
+        #sidebar-nav>.nav-group>.nav-row .nav-label {
+            font-weight: 600
+        }
+
+        .nav-count {
+            margin-left: auto;
+            font-size: 12px;
+            opacity: .75
+        }
+
+        .nav-subtree {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            margin: 2px 0 8px 10px;
+            padding-left: 10px;
+            border-left: 1px solid var(--line);
+            max-height: 55dvh;
+            overflow-y: auto;
+            scrollbar-width: thin
+        }
+
+        .nav-subtree .nav-label {
+            font-family: var(--f-serif);
+            font-style: italic
+        }
+
+        .nav-divider {
+            height: 1px;
+            background: var(--line);
+            margin: 8px 4px
+        }
+
+        .nav-empty {
+            font-size: 12px;
+            font-style: oblique;
+            color: var(--muted);
+            padding: 2px 4px
+        }
+
+        #sidebar-nav .nav-link.dropover {
+            outline: 2px dashed var(--primary);
+            outline-offset: 1px;
+            background: var(--hover);
+            color: var(--on-hover)
+        }
+
+        #sidebar-preview {
+            position: fixed;
+            width: 300px;
+            max-width: calc(100vw - 20px);
+            max-height: calc(100dvh - var(--header-height) - 24px);
+            overflow: auto;
+            z-index: 60;
+            background: var(--card);
+            padding: 12px;
+            box-shadow: 0 -2px 0 var(--outline), 0 2px 0 var(--outline), -2px 0 0 var(--outline), 2px 0 0 var(--outline), 5px 5px 0 var(--echo)
+        }
+
+        .preview-heading {
+            font-weight: 600;
+            margin: 0
+        }
+
+        .preview-subtitle {
+            font-size: 12px;
+            font-style: oblique;
+            color: var(--muted);
+            margin-bottom: 8px
+        }
+
+        .preview-item {
+            display: grid;
+            grid-template-columns: 62px minmax(0, 1fr);
+            align-items: center;
+            gap: 10px;
+            margin-top: 10px
+        }
+
+        .preview-item img,
+        .preview-thumb {
+            display: block;
+            width: 62px;
+            aspect-ratio: 16/9;
+            object-fit: cover;
+            background: var(--thumb)
+        }
+
+        .preview-item button {
+            font: 14px/1.35 var(--f-serif);
+            text-align: left;
+            overflow-wrap: anywhere
+        }
+
+        .preview-item small {
+            display: block;
+            font-size: 12px;
+            color: var(--muted);
+            padding-left: 4px
+        }
+
+        /* ---------- Stage: intro and section headers ---------- */
+        .filebar {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            font-size: 12px;
+            font-style: oblique;
+            color: var(--muted)
+        }
+
+        .file-notice {
+            display: flex;
+            gap: 14px;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            margin: 12px 0;
+            padding: 8px 12px;
+            background: var(--paper);
+            color: var(--on-paper);
+            --hover: var(--ink2);
+            --on-hover: var(--on-ink2)
+        }
+
+        /* The script title is pulled down over the line that follows it. */
+        .intro h1 {
+            font: 400 clamp(54px, 8vw, 84px)/1.1 var(--f-script);
+            margin: 6px 0 -26px -4px;
+            padding: 12px 8px 0;
+            position: relative;
+            z-index: 1;
+            pointer-events: none
+        }
+
+        .intro .chip-paper {
+            position: relative;
+            z-index: 2;
+            font-size: 14px
+        }
+
+        #totals {
+            display: inline-block;
+            position: relative;
+            z-index: 2;
+            margin-left: 10px;
+            color: var(--muted)
+        }
+
+        .sectionbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px 16px;
+            margin: 44px 0 18px;
+            padding-top: 16px;
+            border-top: 1px solid var(--line)
+        }
+
+        .sectionbar h2 {
+            margin: 0;
+            font-size: 1.05rem;
+            line-height: 1.25
+        }
+
+        .sectionbar h2 .chip-ink {
+            background: var(--paper);
+            color: var(--on-paper)
+        }
+
+        .section-left {
+            display: flex;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 4px 12px;
+            min-width: 0
+        }
+
+        .section-right {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px 14px
+        }
+
+        .section-right label {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px
+        }
+
+        .section-right select {
+            width: auto;
+            padding: 3px 6px
+        }
+
+        .inline-add {
+            display: flex;
+            align-items: center;
+            gap: 8px
+        }
+
+        .inline-add input {
+            width: 170px;
+            padding: 4px 8px
+        }
+
+        .more-row {
+            margin-top: 16px
+        }
+
+        .empty {
+            grid-column: 1/-1;
+            padding: 28px 16px;
+            border: 1px dashed var(--line);
+            text-align: center;
+            font-style: oblique;
+            color: var(--muted)
+        }
+
+        /* ---------- Grids, cards, tiles ---------- */
+        .grid,
+        .category-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr));
+            gap: var(--gap);
+            align-items: start
+        }
+
+        .card,
+        .tile,
+        .panel {
+            min-width: 0;
+            background: var(--card);
+            box-shadow: 0 -2px 0 var(--outline), 0 2px 0 var(--outline), -2px 0 0 var(--outline), 2px 0 0 var(--outline), 6px 6px 0 var(--echo);
+            transition: box-shadow 150ms ease
+        }
+
+        .card:hover,
+        .tile:hover {
+            box-shadow: 0 -2px 0 var(--outline), 0 2px 0 var(--outline), -2px 0 0 var(--outline), 2px 0 0 var(--outline), 6px 6px 0 var(--primary)
+        }
+
+        .card {
+            display: flex;
+            flex-direction: column;
+            align-self: stretch
+        }
+
+        .cover,
+        .tile-cover {
+            position: relative;
+            display: grid;
+            place-items: center;
+            aspect-ratio: 16/9;
+            overflow: hidden;
+            padding: 0;
+            background: var(--thumb);
+            color: var(--muted);
+            text-decoration: none
+        }
+
+        a.cover:hover {
+            background: var(--thumb);
+            color: var(--muted)
+        }
+
+        .cover img,
+        .tile-cover img {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover
+        }
+
+        .fallback,
+        .tile-symbol,
+        .channel-placeholder {
+            font-size: 30px
+        }
+
+        .badge {
+            position: absolute;
+            left: 0;
+            bottom: 0;
+            padding: 1px 7px;
+            font-size: 12px;
+            background: var(--chip);
+            color: var(--on-chip)
+        }
+
+        a.cover:hover .badge {
+            background: var(--primary);
+            color: var(--on-primary)
+        }
+
+        .card-body {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 5px;
+            padding: 10px 10px 8px
+        }
+
+        .card-title {
+            font: 16px/1.35 var(--f-serif);
+            padding: 0 2px;
+            margin: 0 -2px;
+            overflow-wrap: anywhere;
+            text-decoration-color: transparent;
+            box-decoration-break: clone;
+            -webkit-box-decoration-break: clone
+        }
+
+        body.compact .card-title {
+            font-size: 15px
+        }
+
+        .meta {
+            font-size: 12px;
+            color: var(--muted);
+            overflow-wrap: anywhere
+        }
+
+        .resume {
+            font-size: 12px;
+            font-style: oblique;
+            padding: 0 2px;
+            margin-left: -2px
+        }
+
+        .memberships {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px
+        }
+
+        .membership {
+            font: italic 12px/1.5 var(--f-serif);
+            background: var(--thumb);
+            padding: 0 6px;
+            overflow-wrap: anywhere
+        }
+
+        .card-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 2px 6px;
+            width: 100%;
+            margin-top: auto;
+            padding-top: 6px;
+            border-top: 1px solid var(--line)
+        }
+
+        .card-actions .spacer {
+            flex: 1
+        }
+
+        .act {
+            white-space: nowrap
+        }
+
+        .drag-handle {
+            cursor: grab;
+            text-decoration: none
+        }
+
+        /* "+ list": a word with the real select laid invisibly over it. */
+        .add-list {
+            position: relative;
+            display: inline-block;
+            padding: 1px 4px;
+            line-height: 1.25;
+            text-decoration: underline;
+            text-decoration-thickness: 1.5px;
+            text-underline-offset: 3px
+        }
+
+        .add-list select {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            padding: 0;
+            opacity: 0;
+            cursor: pointer
+        }
+
+        .add-list:hover,
+        .add-list:focus-within {
+            background: var(--hover);
+            color: var(--on-hover);
+            text-decoration-color: transparent
+        }
+
+        /* Tiles: a cover, then an ink title chip over a paper subtitle chip. */
+        .tile {
+            position: relative
+        }
+
+        .tile-open {
+            display: block;
+            width: 100%;
+            padding: 0;
+            text-align: left;
+            text-decoration: none
+        }
+
+        .tile-open:hover,
+        button.tile-open:not(:disabled):hover {
+            background: transparent;
+            color: inherit
+        }
+
+        .tile-cover {
+            aspect-ratio: 4/3
+        }
+
+        body.compact .tile-cover {
+            aspect-ratio: 16/9
+        }
+
+        .tile-caption {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 4px;
+            padding: 10px;
+            min-height: 62px
+        }
+
+        .tile-title {
+            font-size: 15px;
+            max-width: 100%;
+            overflow-wrap: break-word
+        }
+
+        .tile-open:hover .chip-ink,
+        .tile-open:focus-visible .chip-ink,
+        .tile-open[aria-expanded="true"] .chip-ink {
+            background: var(--paper);
+            color: var(--on-paper)
+        }
+
+        .tile-open:hover .chip-paper,
+        .tile-open:focus-visible .chip-paper,
+        .tile-open[aria-expanded="true"] .chip-paper {
+            background: var(--chip);
+            color: var(--on-chip)
+        }
+
+        .tile-tools {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 2px 6px;
+            padding: 6px 10px 8px;
+            border-top: 1px solid var(--line)
+        }
+
+        /* A tile with only a menu keeps it in the caption's corner. */
+        .tile-tools.corner {
+            position: absolute;
+            right: 4px;
+            bottom: 6px;
+            padding: 0;
+            border: 0
+        }
+
+        .family-selected,
+        .category-group.is-expanded>.tile {
+            box-shadow: 0 0 0 3px var(--outline), 6px 6px 0 var(--primary)
+        }
+
+        .dropover {
+            outline: 2px dashed var(--primary);
+            outline-offset: 4px
+        }
+
+        .jump-highlight {
+            outline: 3px solid var(--primary);
+            outline-offset: 4px
+        }
+
+        /* An open category: its tile on the left, its items as a list on the right. */
+        .category-group {
+            min-width: 0
+        }
+
+        .category-group.is-expanded {
+            grid-column: 1/-1;
+            display: grid;
+            grid-template-columns: minmax(150px, 220px) minmax(0, 1fr);
+            gap: var(--gap);
+            align-items: start
+        }
+
+        .panel-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--line)
+        }
+
+        .panel-head h2 {
+            margin: 0;
+            font-size: 15px;
+            overflow-wrap: anywhere
+        }
+
+        .category-list {
+            max-height: min(560px, 70dvh);
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            scrollbar-width: thin
+        }
+
+        .category-list .empty {
+            margin: 12px;
+            padding: 16px
+        }
+
+        .row {
+            display: grid;
+            grid-template-columns: 96px minmax(0, 1fr) auto;
+            align-items: center;
+            gap: 12px;
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--line)
+        }
+
+        .row:last-child {
+            border-bottom: 0
+        }
+
+        .row:hover {
+            background: var(--thumb)
+        }
+
+        .row-thumb {
+            aspect-ratio: 16/9
+        }
+
+        .row-thumb .fallback {
+            font-size: 18px
+        }
+
+        .row-main {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            min-width: 0
+        }
+
+        .row .card-actions {
+            width: auto;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            justify-content: flex-end
+        }
+
+        /* ---------- Details blocks at the foot ---------- */
+        .stage>details {
+            margin-top: 28px;
+            max-width: 850px;
+            font-size: 14px
+        }
+
+        .stage>details>summary {
+            width: fit-content
+        }
+
+        .stage>details p {
+            margin: 12px 0;
+            color: var(--muted)
+        }
+
+        .entry {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-top: 8px
+        }
+
+        .entry input {
+            flex: 1
+        }
+
+        .check {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 10px;
+            font-size: 13px
+        }
+
+        footer {
+            margin-top: 32px;
+            padding-top: 16px;
+            border-top: 1px solid var(--line);
+            font-size: 13px;
+            font-style: oblique;
+            color: var(--muted)
+        }
+
+        /* ---------- Dialogs ---------- */
+        dialog {
+            background: var(--card);
+            border: 0;
+            padding: 22px;
+            width: min(480px, calc(100% - 28px));
+            max-height: 90dvh;
+            overflow: auto;
+            box-shadow: 0 -2px 0 var(--outline), 0 2px 0 var(--outline), -2px 0 0 var(--outline), 2px 0 0 var(--outline), 8px 8px 0 var(--echo)
+        }
+
+        dialog::backdrop {
+            background: rgba(20, 16, 10, .45);
+            backdrop-filter: blur(3px)
+        }
+
+        dialog h2 {
+            font: 400 44px/1.1 var(--f-script);
+            color: var(--script);
+            margin: 0 0 6px;
+            padding-top: 8px;
+            overflow-wrap: anywhere
+        }
+
+        dialog label {
+            display: block;
+            font-size: 13px;
+            font-weight: 600;
+            margin: 14px 0 6px
+        }
+
+        dialog .tools {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 14px;
+            margin-top: 22px
+        }
+
+        dialog .tools .danger {
+            margin-right: auto
+        }
+
+        #edit-dialog {
+            padding: 0;
+            overflow: hidden
+        }
+
+        #edit-form {
+            display: flex;
+            flex-direction: column;
+            max-height: 90dvh;
+            min-height: 0
+        }
+
+        .edit-fields {
+            padding: 22px;
+            overflow-y: auto;
+            min-height: 0;
+            overscroll-behavior: contain
+        }
+
+        #edit-form>.tools {
+            flex-shrink: 0;
+            margin: 0;
+            padding: 12px 22px;
+            border-top: 1px solid var(--line)
+        }
+
+        fieldset,
+        #edit-category-dropdown {
+            margin: 14px 0;
+            padding: 10px 12px;
+            border: 1px solid var(--line)
+        }
+
+        legend {
+            padding: 0 6px;
+            font-size: 13px;
+            font-weight: 600
+        }
+
+        #edit-category-dropdown summary {
+            display: block;
+            width: 100%;
+            font-size: 13px;
+            font-weight: 600
+        }
+
+        #edit-categories,
+        #family-categories {
+            display: grid;
+            gap: 2px;
+            margin-top: 8px;
+            max-height: 230px;
+            overflow: auto
+        }
+
+        #edit-categories label,
+        #family-categories label {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 0;
+            padding: 4px 6px;
+            font-weight: 400;
+            cursor: pointer
+        }
+
+        #edit-categories label:hover,
+        #family-categories label:hover {
+            background: var(--hover);
+            color: var(--on-hover)
+        }
+
+        .thumbnail-preview {
+            display: block;
+            width: 100%;
+            max-height: 180px;
+            object-fit: contain;
+            margin: 12px 0
+        }
+
+        #copy-fallback-text {
+            min-height: 150px;
+            margin-top: 14px;
+            font-size: 16px
+        }
+
+        #playlist-dialog {
+            width: min(760px, calc(100% - 24px))
+        }
+
+        .playlist-dialog-head {
+            display: flex;
+            align-items: start;
+            justify-content: space-between;
+            gap: 20px
+        }
+
+        #playlist-videos {
+            list-style: none;
+            padding: 0;
+            margin: 16px 0
+        }
+
+        .playlist-video-row {
+            display: grid;
+            grid-template-columns: 30px 120px minmax(0, 1fr);
+            gap: 12px;
+            align-items: center;
+            border-top: 1px solid var(--line);
+            padding: 10px 4px
+        }
+
+        .playlist-video-row img,
+        .video-no-cover {
+            width: 120px;
+            aspect-ratio: 16/9;
+            object-fit: cover;
+            background: var(--thumb);
+            display: grid;
+            place-items: center
+        }
+
+        .playlist-video-row a {
+            font-family: var(--f-serif);
+            overflow-wrap: anywhere
+        }
+
+        .playlist-video-row small {
+            display: block;
+            font-size: 12px;
+            color: var(--muted);
+            padding-left: 4px
+        }
+
+        .playlist-video-row .start-marker {
+            color: var(--primary);
+            font-weight: 600
+        }
+
+        .video-number {
+            font: 13px var(--f-ui);
+            color: var(--muted)
+        }
+
+        /* ---------- The add button (21 November 2026): one round "+" at the foot of the screen, always there, with what
+           can be added or uploaded; the same as the header's box, the categories' and families' "+ add" and "Open file". */
+        .fab {
+            position: fixed;
+            right: max(18px, env(safe-area-inset-right));
+            bottom: max(18px, env(safe-area-inset-bottom));
+            z-index: 150
+        }
+
+        .fab>summary {
+            display: grid;
+            place-items: center;
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            background: var(--primary);
+            color: var(--on-primary);
+            font: 600 32px/1 var(--f-sans);
+            box-shadow: 0 -2px 0 var(--outline), 0 2px 0 var(--outline), -2px 0 0 var(--outline), 2px 0 0 var(--outline), 5px 5px 0 var(--echo)
+        }
+
+        .fab>summary:hover {
+            background: var(--primary-press)
+        }
+
+        .fab[open]>summary {
+            transform: rotate(45deg)
+        }
+
+        .fab .menu-list {
+            top: auto;
+            bottom: calc(100% + 12px);
+            min-width: 240px
+        }
+
+        .fab .menu-list button {
+            width: 100%;
+            text-align: left
+        }
+
+        #upload {
+            white-space: nowrap
+        }
+
+        /* ---------- Toast ---------- */
+        .toast {
+            position: fixed;
+            left: 50%;
+            bottom: 22px;
+            transform: translateX(-50%);
+            z-index: 200;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            max-width: min(640px, calc(100vw - 24px));
+            padding: 10px 14px;
+            font-size: 14px;
+            background: var(--chip);
+            color: var(--on-chip);
+            --hover: var(--primary);
+            --on-hover: var(--on-primary);
+            box-shadow: 6px 6px 0 var(--echo)
+        }
+
+        .toast button {
+            flex-shrink: 0;
+            font-weight: 600
+        }
+
+        /* ---------- Narrow screens ---------- */
+        @media(max-width:900px) {
+            #add-section {
+                order: 3;
+                flex-basis: 100%
+            }
+
+            .header-search {
+                order: 4;
+                flex-basis: 100%
+            }
+
+            .savebox {
+                margin-left: auto
+            }
+
+            .stage {
+                margin: 12px 14px 36px 4px;
+                padding: 20px 18px 28px
+            }
+
+            body.sidebar-hidden .stage {
+                margin-left: 14px
+            }
+        }
+
+        @media(max-width:700px) {
+            :root {
+                --tile: 150px;
+                --gap: 14px
+            }
+
+            header {
+                padding: 6px 12px
+            }
+
+            header input,
+            header select,
+            dialog input,
+            dialog select {
+                font-size: 16px
+            }
+
+            .app-layout {
+                display: block
+            }
+
+            #shelf-sidebar {
+                position: fixed;
+                left: 0;
+                top: var(--header-height);
+                width: min(280px, 84vw);
+                background: var(--page);
+                box-shadow: 2px 0 0 var(--outline), 8px 0 0 var(--echo)
+            }
+
+            .stage,
+            body.sidebar-hidden .stage {
+                margin: 10px 10px 28px;
+                padding: 16px 14px 24px;
+                border-radius: min(var(--stage-radius), 18px)
+            }
+
+            .category-group.is-expanded {
+                grid-template-columns: minmax(0, 1fr)
+            }
+
+            .category-group.is-expanded>.tile .tile-cover {
+                display: none
+            }
+
+            .row {
+                grid-template-columns: 72px minmax(0, 1fr)
+            }
+
+            .row .card-actions {
+                grid-column: 1/-1;
+                justify-content: flex-start
+            }
+
+            #status {
+                display: none
+            }
+
+            .playlist-video-row {
+                grid-template-columns: 24px 80px minmax(0, 1fr);
+                gap: 8px
+            }
+
+            .playlist-video-row img,
+            .video-no-cover {
+                width: 80px
+            }
+        }
+
+        @media(prefers-reduced-motion:reduce) {
+            html {
+                scroll-behavior: auto
+            }
+
+            .stage {
+                animation: none;
+                background-position: 0% 50%
+            }
+
+            button,
+            a,
+            summary,
+            .card,
+            .tile,
+            .chip-ink,
+            .chip-paper {
+                transition: none
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <header>
+        <div class="brand"><button id="toggle-sidebar" aria-expanded="true" aria-controls="shelf-sidebar"
+                aria-label="Sections" title="Show or hide sections">☰</button><span class="brand-title">Shelf</span>
+        </div>
+        <form id="add-section"><label for="add-url" class="sr-label">Add a YouTube playlist, video or
+                channel</label><input class="url-entry" id="add-url" type="text"
+                placeholder="Paste a playlist, video or channel link" required autocomplete="off"
+                aria-describedby="add-category-help"><label for="add-category" class="sr-label">Category for playlists
+                and videos</label><select id="add-category" title="Category for playlists and videos"
+                aria-describedby="add-category-help"></select><span id="add-category-help" class="sr-label">The kind of
+                link is detected automatically. The category applies to playlists and videos; channels go to Channels.
+                You can also paste a link anywhere on the page.</span><button class="primary"
+                type="submit">Add</button></form>
+        <div class="header-search" role="search"><label for="shelf-search" class="sr-label">Search your
+                shelf</label><input id="shelf-search" type="search" placeholder="Search ( / )" autocomplete="off"
+                title="Search names, links and categories. Press / to jump here."><button id="clear-search"
+                class="hidden" aria-label="Clear search">×</button><span id="search-status" role="status"
+                class="sr-label"></span></div>
+        <div class="savebox"><span id="status" role="status">Ready</span><button id="upload" type="button" title="Upload a Shelf collection file (.json) from this device">⇪ Upload</button><button id="save" class="primary">Save</button>
+            <details class="menu" id="app-menu">
+                <summary aria-label="File, theme and layout">⋯</summary>
+                <div class="menu-list">
+                    <span class="filename" id="filename">No file connected · Save your first collection to get
+                        started</span>
+                    <button id="open">Open file…</button>
+                    <button id="download" title="Download a portable JSON copy">Download a copy</button>
+                    <hr>
+                    <label for="theme">Theme <select id="theme">
+                            <option value="sunset">Sunset</option>
+                            <option value="gold">Gold</option>
+                            <option value="midnight">Midnight</option>
+                        </select></label>
+                    <button id="toggle-density" aria-pressed="false">Compact mode</button>
+                </div>
+            </details>
+        </div>
+    </header>
+    <div class="app-layout">
+        <aside id="shelf-sidebar" aria-label="Shelf sections">
+            <div class="sidebar-title">On your shelf</div>
+            <nav id="sidebar-nav"></nav>
+        </aside>
+        <main class="stage" id="shelf-main">
+            <div id="reconnectbar" class="file-notice hidden"><span id="reconnectlabel">Reopen your last
+                    collection</span><button id="reconnect">Reconnect file</button></div>
+            <div class="intro" id="file-section">
+                <h1>Your collections</h1>
+                <span class="chip-paper">Good things to come back to.</span><span id="totals">0 playlists · 0
+                    videos</span>
+            </div>
+
+            <section id="recent-section">
+                <div class="sectionbar">
+                    <div class="section-left">
+                        <h2><span class="chip-ink">Recently added</span></h2>
+                        <span class="hint">Playlists and videos from across your shelf.</span>
+                    </div>
+                    <div class="section-right"><label for="recent-sort">Sort <select id="recent-sort">
+                                <option value="latest">Latest added first</option>
+                                <option value="custom">Custom order</option>
+                            </select></label></div>
+                </div>
+                <div id="recent-grid" class="grid"></div>
+                <div class="more-row"><button id="show-recent" class="hidden">Show all items</button></div>
+            </section>
+            <div class="sectionbar" id="categories-section">
+                <div class="section-left">
+                    <h2><span class="chip-ink">Categories</span></h2>
+                    <button id="expand">open all</button><button id="collapse">close all</button>
+                </div>
+                <form id="category-form" class="inline-add"><input id="category-name" placeholder="New category"
+                        aria-label="New category name" maxlength="100" required><button type="submit">+ add</button>
+                </form>
+            </div>
+            <div id="family-filter" class="file-notice hidden"><span id="family-filter-label"></span><button
+                    id="clear-family">Show all categories</button></div>
+            <div id="gallery"></div>
+            <section id="families-section">
+                <div class="sectionbar">
+                    <div class="section-left">
+                        <h2><span class="chip-ink">Families</span></h2>
+                        <span class="hint">Groups of categories. Pick one to narrow the list above.</span>
+                    </div>
+                    <form id="family-form" class="inline-add"><input id="family-name" placeholder="New family"
+                            aria-label="New family name" maxlength="100" required><button>+ add</button></form>
+                </div>
+                <div id="families-grid" class="category-grid"></div>
+            </section>
+            <section id="channels-section">
+                <div class="sectionbar">
+                    <div class="section-left">
+                        <h2><span class="chip-ink">Channels</span></h2>
+                        <span class="hint">The creators you come back to.</span>
+                    </div>
+                    <div class="section-right"><label for="channel-sort">Sort <select id="channel-sort">
+                                <option value="latest">Latest added first</option>
+                                <option value="custom">Custom order</option>
+                            </select></label></div>
+                </div>
+                <div id="channels-grid" class="category-grid"></div>
+                <div class="more-row"><button id="show-channels" class="hidden">Show all channels</button></div>
+            </section>
+
+            <details id="metadata-settings">
+                <summary>Automatic YouTube names</summary>
+                <p>Shelf tries to get names when you add links. For playlist names, covers and the list of a
+                    playlist’s videos through the official YouTube API, enter a YouTube Data API v3 key. The key is
+                    never included in your collection file.</p><label for="youtube-key">YouTube API key
+                    (optional)</label>
+                <div class="entry"><input id="youtube-key" type="password" autocomplete="off" spellcheck="false"
+                        placeholder="Paste your API key"><button id="fill-names" type="button">Fill missing
+                        names</button></div>
+                <label class="check"><input id="remember-key" type="checkbox"> Remember the key in this browser</label>
+                <p id="metadata-status" role="status"></p>
+                <p>Unless you tick the box, the key is held only while this page is open. Ticked, it is kept in this
+                    browser’s storage for this page, readable by anyone using this browser profile. Private playlists
+                    and special lists such as Watch Later may not be accessible. A failed lookup leaves the link
+                    available to rename manually. Restrict your key to YouTube Data API v3. Keys restricted to website
+                    addresses may not work when opening this HTML directly from disk.</p>
+                <p><a href="https://developers.google.com/youtube/v3/getting-started" target="_blank"
+                        rel="noopener noreferrer">YouTube API setup instructions</a></p>
+            </details>
+            <details id="help-section">
+                <summary>How Shelf works</summary>
+                <p><strong>Your HTML is the app; your JSON file is the collection.</strong> Save creates a readable
+                    text file with your links, names, categories, ordering, and starting videos. Open file loads it.
+                    Keep both files wherever you like.</p>
+                <p><strong>Playlists open as playlists.</strong> A playlist’s cover and title open the playlist’s own
+                    page on YouTube, so the whole playlist is what lands in your history. If you saved it from a
+                    particular video, “resume at video” opens that video inside the playlist. YouTube mixes have no
+                    page of their own and open at their video. Copy gives the playlist’s link.</p>
+                <p><strong>Quick ways in.</strong> Paste a YouTube link anywhere on the page to add it to the category
+                    chosen in the header. Press / to search and Esc to clear it. Deleting an item offers Undo for a few
+                    seconds.</p>
+                <p>When direct file access is available, Shelf remembers the file connection in this browser and reads
+                    the file again when you return. If access needs renewing, use Reconnect file. Changes save
+                    automatically after you connect a writable file; watch the save status. Your collection and pending
+                    edits are backed up in this browser and restored on refresh, including imported JSON files. Browser
+                    backups do not update the JSON on disk; use Save or Download a copy for a portable copy. Clearing
+                    browser data removes the recovery copy.</p>
+                <p>Organization works offline; YouTube playback, titles, thumbnails and the two display fonts need
+                    internet access. Drag an item’s ⠿ handle onto a category, in the list or in the sidebar, to add it
+                    while keeping its other categories; drop it on a sidebar family to choose a category inside it.
+                    Drag a category’s ⠿ handle onto a family to add the category to it. Within an open category, the
+                    arrows or a drag reorder only that category. “edit” sets your own title, categories and cover. A
+                    category’s ⋯ menu renames it, copies its links and sets its cover. Uploaded images are resized
+                    locally and included in the JSON, so they travel with your collection. Older Shelf JSON files are
+                    upgraded automatically when opened.</p>
+            </details>
+            <footer>Your collection, in your own file. No account or installation required.</footer>
+        </main>
+    </div>
+    <div id="sidebar-preview" class="hidden" role="region" aria-label="Latest items preview"></div>
+    <details class="menu fab" id="add-menu">
+        <summary aria-label="Add or upload" title="Add or upload">+</summary>
+        <div class="menu-list">
+            <button type="button" data-add="link">Add a YouTube link</button>
+            <button type="button" data-add="category">New category</button>
+            <button type="button" data-add="family">New family</button>
+            <hr>
+            <button type="button" data-add="upload">Upload a collection file…</button>
+        </div>
+    </details>
+    <div id="message" class="toast hidden" role="status" aria-live="polite"></div>
+    <input id="category-image" class="hidden" type="file" accept="image/jpeg,image/png,image/webp">
+    <input id="file-input" class="hidden" type="file" accept=".json,.txt,application/json,text/plain">
+    <dialog id="edit-dialog">
+        <form id="edit-form">
+            <div class="edit-fields">
+                <h2>Edit item</h2><label for="edit-title">Title</label><input id="edit-title" maxlength="300"
+                    required>
+                <p class="hint">Your name is shared across every category. This does not rename anything on YouTube.
+                </p>
+                <button id="fetch-title" type="button">Get YouTube name</button>
+                <details id="edit-category-dropdown" open>
+                    <summary>Categories <span id="edit-category-count"></span></summary>
+                    <div id="edit-categories"></div>
+                    <p class="hint">Choose any number. With none selected, this appears in Uncategorized.</p>
+                </details><label for="item-image-url">Custom thumbnail URL</label><input id="item-image-url" type="url"
+                    placeholder="https://example.com/image.jpg">
+                <p class="hint">Use a direct HTTPS image URL, or upload an image below.</p><label
+                    for="item-image">Upload thumbnail (optional)</label><input id="item-image" type="file"
+                    accept="image/jpeg,image/png,image/webp"><img id="item-preview" class="thumbnail-preview hidden"
+                    alt="Custom thumbnail preview"><button id="clear-item-image" type="button">Use YouTube
+                    thumbnail</button><label for="edit-cover">Cover video URL (optional)</label><input id="edit-cover"
+                    placeholder="https://www.youtube.com/watch?v=…">
+                <p class="hint">Only changes the thumbnail, not where the playlist starts.</p>
+                <p id="edit-error" role="alert" class="hint"></p>
+            </div>
+            <div class="tools"><button type="button" id="remove" class="danger">Delete</button><button
+                    type="button" id="cancel-edit">Cancel</button><button class="primary" type="submit">Done</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="family-drop-dialog">
+        <form id="family-drop-form">
+            <h2 id="family-drop-title">Add to family</h2>
+            <p>Choose a category in this family. Existing memberships are kept.</p><label
+                for="family-drop-category">Category</label><select id="family-drop-category"></select><label
+                for="family-drop-new">Or create a category in this family</label><input id="family-drop-new"
+                maxlength="100" placeholder="New category name">
+            <p id="family-drop-status" role="status"></p>
+            <div class="tools"><button type="button" id="family-drop-cancel">Cancel</button><button class="primary">Add
+                    item</button></div>
+        </form>
+    </dialog>
+    <dialog id="family-dialog">
+        <form id="family-edit-form">
+            <h2>Edit family</h2><label for="family-edit-name">Family name</label><input id="family-edit-name"
+                maxlength="100" required>
+            <fieldset>
+                <legend>Categories in this family</legend>
+                <div id="family-categories"></div>
+                <p class="hint">A category can belong to more than one family. Uncategorized stays separate.</p>
+            </fieldset><label for="family-image-url">Custom cover URL</label><input id="family-image-url" type="url"
+                placeholder="https://example.com/image.jpg"><label for="family-image-file">Or upload a
+                cover</label><input id="family-image-file" type="file" accept="image/jpeg,image/png,image/webp"><button
+                id="family-auto-image" type="button">Use first category cover</button>
+            <p id="family-edit-status" class="hint" role="status"></p>
+            <div class="tools"><button id="family-delete" class="danger" type="button">Delete family</button><button
+                    id="family-cancel" type="button">Cancel</button><button type="submit" class="primary">Done</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="channel-dialog">
+        <form id="channel-edit-form">
+            <h2>Edit channel</h2><label for="channel-title">Channel name</label><input id="channel-title"
+                maxlength="300" required><label for="channel-image-url">Custom thumbnail URL</label><input
+                id="channel-image-url" type="url" placeholder="https://example.com/image.jpg"><label
+                for="channel-image-file">Or upload an image</label><input id="channel-image-file" type="file"
+                accept="image/jpeg,image/png,image/webp">
+            <p id="channel-edit-status" class="hint" role="status"></p><button id="channel-auto-image" type="button">Use
+                automatic thumbnail</button>
+            <div class="tools"><button id="channel-delete" class="danger" type="button">Remove channel</button><button
+                    id="channel-cancel" type="button">Cancel</button><button type="submit" class="primary">Done</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="copy-fallback">
+        <h2>Copy URLs</h2>
+        <p class="hint">Select the text and copy it using your device’s copy command.</p><textarea
+            id="copy-fallback-text" aria-label="URLs to copy" readonly></textarea>
+        <div class="tools"><button id="close-copy">Done</button></div>
+    </dialog>
+    <dialog id="playlist-dialog" aria-labelledby="playlist-heading">
+        <div class="playlist-dialog-head">
+            <h2 id="playlist-heading">Playlist videos</h2><button id="close-playlist"
+                aria-label="Close playlist videos">×</button>
+        </div>
+        <p id="playlist-status" class="hint" role="status"></p>
+        <div id="playlist-key-prompt" class="hidden">
+            <p>Enter your YouTube Data API key under Automatic YouTube names to see this playlist’s contents.</p><button
+                id="playlist-settings">Open API settings</button>
+        </div>
+        <ol id="playlist-videos"></ol>
+        <div class="tools"><button id="retry-playlist" class="hidden">Retry</button><button id="more-playlist"
+                class="hidden">Load more videos</button><a id="playlist-external" target="_blank"
+                rel="noopener noreferrer">Open playlist on YouTube ↗</a></div>
+    </dialog>
+    <script>
+        'use strict';
+        const $ = s => document.querySelector(s), uid = () => crypto.randomUUID(), esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        let state = { version: 6, lastAddCategory: 'inbox', recentSort: 'latest', recentOrder: [], families: [], channels: [], channelSort: 'latest', categories: [{ id: 'inbox', name: 'Uncategorized', collapsed: true, order: [] }], items: [] };
+        let handle = null, remembered = null, lastText = null, dirty = false, revision = 0, timer = null, writing = false, editing = null, drag = null, ready = false;
+        const canFiles = !!(window.showOpenFilePicker && window.showSaveFilePicker && window.isSecureContext);
+        const fileOptions = { types: [{ description: 'Shelf collection (JSON text)', accept: { 'application/json': ['.json'], 'text/plain': ['.txt'] } }] };
+        // In the hub (21 November 2026): the cs-learning hub serves this page as an app of its own (hub/apps/) and frames
+        // it as a stranger, with no storage here. The collection is a file on the hub, which the hub's reader reads and
+        // writes for it, and the preferences (theme, layout, a key remembered) are kept by the reader on the device. Each
+        // message carries the token the reader put in this page's address, so only this page is answered. A link out of
+        // the page is opened by the reader, which shows its address first. Opened by itself, the page is as it was.
+        const hubToken = new URLSearchParams(location.hash.slice(1)).get('t') || '';
+        const inHub = window.parent !== window && new URLSearchParams(location.search).has('hub') && /^[0-9a-f]{32}$/.test(hubToken);
+        const prefsHeld = new Map();
+        const prefs = inHub ? {
+            getItem: k => prefsHeld.has(k) ? prefsHeld.get(k) : null,
+            setItem: (k, v) => { prefsHeld.set(k, String(v)); parent.postMessage({ shelf: 'pref', key: k, value: String(v), t: hubToken }, '*'); },
+            removeItem: k => { prefsHeld.delete(k); parent.postMessage({ shelf: 'pref', key: k, value: null, t: hubToken }, '*'); }
+        } : { getItem: k => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v), removeItem: k => localStorage.removeItem(k) };
+        let hubAsked = 0; const hubWaiting = new Map();
+        function askHub(msg) { return new Promise(resolve => { const id = ++hubAsked; hubWaiting.set(id, resolve); parent.postMessage({ ...msg, id, t: hubToken }, '*'); }); }
+        if (inHub) {
+            window.addEventListener('message', e => { const d = e.data; if (e.source !== parent || !d || d.shelf !== 'answer' || !hubWaiting.has(d.id)) return; hubWaiting.get(d.id)(d); hubWaiting.delete(d.id); });
+            document.addEventListener('click', e => {
+                const a = e.target.closest?.('a[href]'); if (!a || a.hasAttribute('download')) return;
+                let u; try { u = new URL(a.getAttribute('href'), location.href); } catch { return; }
+                if (!/^https?:$/.test(u.protocol)) return;
+                e.preventDefault(); e.stopImmediatePropagation(); parent.postMessage({ openOutside: u.href, t: hubToken }, '*');
+            }, true);
+        }
+        async function hubSave() {
+            if (writing) { clearTimeout(timer); timer = setTimeout(hubSave, 400); return; }
+            writing = true; const rev = revision; status('Saving to the hub…');
+            try {
+                const a = await askHub({ shelf: 'save', text: snapshot() });
+                if (a.reload) { try { state = validate(JSON.parse(a.reload)); revision++; render(); } catch { } message(a.say); }
+                else if (!a.ok) message(a.say);
+                if (revision === rev || a.reload) dirty = !a.ok;
+                status(a.ok ? (dirty ? 'Unsaved changes · saving…' : 'Saved on the hub') : 'Kept on this device');
+            } finally { writing = false; if (dirty && revision !== rev) { clearTimeout(timer); timer = setTimeout(hubSave, 600); } }
+        }
+        const copyIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>';
+        let toastTimer = null;
+        function message(t = '', action = null) {
+            const box = $('#message'); clearTimeout(toastTimer); box.textContent = ''; if (!t) { box.classList.add('hidden'); return; }
+            const text = document.createElement('span'); text.textContent = t; box.append(text);
+            if (action) { const b = document.createElement('button'); b.type = 'button'; b.textContent = action.label; b.onclick = () => { message(); action.run(); }; box.append(b); }
+            const x = document.createElement('button'); x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Dismiss'); x.onclick = () => message(); box.append(x);
+            box.classList.remove('hidden'); toastTimer = setTimeout(() => message(), action ? 9000 : 6000);
+        }
+        function status(t) { $('#status').textContent = t; }
+        function parseYouTube(raw, mode = 'video') {
+            let u; try { u = new URL(/^https?:\/\//i.test(raw.trim()) ? raw.trim() : 'https://' + raw.trim()); } catch { throw Error('Enter a valid YouTube URL.'); }
+            if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) throw Error('Enter a valid YouTube URL.');
+            const host = u.hostname.toLowerCase(); if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be'].includes(host)) throw Error('Use a youtube.com or youtu.be link.');
+            const parts = u.pathname.split('/').filter(Boolean);
+            let videoId = (host.endsWith('youtu.be') ? parts[0] : u.searchParams.get('v') || (['shorts', 'embed', 'live'].includes(parts[0]) ? parts[1] : '')) || '';
+            let playlistId = u.searchParams.get('list') || '';
+            if (videoId && !/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw Error('That video ID looks incomplete. Copy the full YouTube link.');
+            if (playlistId && !/^[A-Za-z0-9_-]{2,200}$/.test(playlistId)) throw Error('That playlist ID is invalid.');
+            if (!playlistId && mode === 'playlist') throw Error('A playlist link needs a list= value. Use Add a video for a single video.');
+            if (!playlistId && !videoId) throw Error('This link does not contain a video or playlist.');
+            const url = new URL(videoId ? 'https://www.youtube.com/watch' : 'https://www.youtube.com/playlist');
+            if (videoId) url.searchParams.set('v', videoId); if (playlistId) url.searchParams.set('list', playlistId);
+            for (const key of ['index', 't', 'start']) { const v = u.searchParams.get(key); if (v && /^[0-9hms.]{1,30}$/.test(v)) url.searchParams.set(key, v); }
+            if (!url.searchParams.has('t') && /^#t=[0-9hms.]+$/.test(u.hash)) url.searchParams.set('t', u.hash.slice(3));
+            return { url: url.href, videoId, playlistId, kind: playlistId ? 'playlist' : 'video', index: url.searchParams.get('index') || '' };
+        }
+        function openUrl(i) { return i.playlistId && !(/^RD/.test(i.playlistId) && i.videoId) ? 'https://www.youtube.com/playlist?list=' + encodeURIComponent(i.playlistId) : i.url; }
+        function resumeLink(i) { return i.playlistId && i.videoId && openUrl(i) !== i.url ? `<a class="resume" href="${esc(i.url)}" target="_blank" rel="noopener noreferrer" title="Open this video inside the playlist">resume at video${i.index ? ' ' + esc(i.index) : ''} ↗</a>` : ''; }
+        function coverImg(url) { return url ? `<img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''; }
+        function menu(label, body) { return `<details class="menu"><summary aria-label="${esc(label)}" title="${esc(label)}">⋯</summary><div class="menu-list">${body}</div></details>`; }
+        function safeThumbnail(value) {
+            if (typeof value !== 'string' || !value) return '';
+            try { const u = new URL(value); return u.protocol === 'https:' && ['i.ytimg.com', 'i9.ytimg.com', 'img.youtube.com'].includes(u.hostname) && !u.username && !u.password ? u.href : ''; } catch { return ''; }
+        }
+        function safeCustomImage(value) { if (typeof value !== 'string') return ''; if (value.length <= 1500000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value; try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password && value.length <= 4096 ? u.href : ''; } catch { return ''; } }
+        function itemImage(i) { return safeCustomImage(i.customImage) || (i.coverVideoId ? 'https://i.ytimg.com/vi/' + i.coverVideoId + '/hqdefault.jpg' : safeThumbnail(i.thumbnail) || (i.videoId ? 'https://i.ytimg.com/vi/' + i.videoId + '/hqdefault.jpg' : '')); }
+        function categoryImage(c) { const items = itemsFor(c.id), first = items.find(i => i.kind === 'playlist') || items[0]; return safeCustomImage(c.customImage) || (first ? itemImage(first) : ''); }
+        function validate(data) {
+            if (!data || ![1, 2, 3, 4, 5, 6].includes(data.version) || !Array.isArray(data.categories) || !Array.isArray(data.items) || data.categories.length > 1000 || data.items.length > 20000) throw Error('This is not a supported Shelf collection file.');
+            const ids = new Set(), itemIds = new Set();
+            const categories = data.categories.map(c => { if (!c || typeof c.id !== 'string' || !c.id || ids.has(c.id) || typeof c.name !== 'string' || !c.name.trim() || c.name.length > 100) throw Error('Invalid or duplicate category.'); ids.add(c.id); return { id: c.id, name: c.id === 'inbox' ? 'Uncategorized' : c.name, customImage: safeCustomImage(c.customImage), lastAddedAt: Number.isFinite(c.lastAddedAt) && c.lastAddedAt >= 0 ? c.lastAddedAt : null, collapsed: true, order: Array.isArray(c.order) ? c.order.filter(x => typeof x === 'string') : [] }; });
+            if (!ids.has('inbox')) { categories.push({ id: 'inbox', name: 'Uncategorized', collapsed: true, order: [], customImage: '' }); ids.add('inbox'); }
+            const items = data.items.map((i, itemIndex) => {
+                if (!i || typeof i.id !== 'string' || !i.id || itemIds.has(i.id) || typeof i.title !== 'string' || !i.title.trim() || i.title.length > 300 || typeof i.url !== 'string') throw Error('Invalid collection entry.');
+                const memberships = data.version === 1 ? [i.category] : i.categories;
+                if (!Array.isArray(memberships) || memberships.some(c => !ids.has(c))) throw Error('An entry has invalid list memberships.');
+                itemIds.add(i.id); const parsed = parseYouTube(i.url);
+                if (i.coverVideoId && (typeof i.coverVideoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(i.coverVideoId))) throw Error('Invalid cover video.');
+                const fallback = parsed.playlistId ? 'Playlist ' + parsed.playlistId : 'Video ' + parsed.videoId;
+                return { id: i.id, createdAt: Number.isFinite(i.createdAt) ? i.createdAt : itemIndex, categories: [...new Set(memberships)].filter(id => id !== 'inbox'), customImage: safeCustomImage(i.customImage), title: i.title, ...parsed, coverVideoId: i.coverVideoId || '', thumbnail: safeThumbnail(i.thumbnail), customTitle: typeof i.customTitle === 'boolean' ? i.customTitle : i.title !== fallback, author: typeof i.author === 'string' ? i.author.slice(0, 200) : '' };
+            });
+            for (const c of categories) { if (c.lastAddedAt == null) c.lastAddedAt = items.filter(i => c.id === 'inbox' ? i.categories.length === 0 : i.categories.includes(c.id)).reduce((latest, i) => Math.max(latest, i.createdAt || 0), 0); const members = items.filter(i => c.id === 'inbox' ? i.categories.length === 0 : i.categories.includes(c.id)).map(i => i.id), valid = new Set(members); c.order = [...new Set([...c.order.filter(id => valid.has(id)), ...members])]; }
+            const channels = validateChannels(data.channels || []), families = validateFamilies(data.families || [], categories); const recentOrder = [...new Set([...(Array.isArray(data.recentOrder) ? data.recentOrder.filter(id => itemIds.has(id)) : []), ...items.map(i => i.id)])]; return { version: 6, lastAddCategory: ids.has(data.lastAddCategory) ? data.lastAddCategory : 'inbox', categories, items, channels, families, recentOrder, recentSort: data.recentSort === 'custom' ? 'custom' : 'latest', channelSort: data.channelSort === 'custom' ? 'custom' : 'latest' };
+        }
+        function itemsFor(category) { const c = state.categories.find(c => c.id === category); if (!c) return []; const members = state.items.filter(i => category === 'inbox' ? i.categories.length === 0 : i.categories.includes(category)); if (category === 'inbox') return members.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); const byId = new Map(members.map(i => [i.id, i])); return [...new Set([...(c.order || []), ...members.map(i => i.id)])].map(id => byId.get(id)).filter(Boolean); }
+        function setMemberships(item, ids) {
+            const unique = [...new Set(ids)].filter(id => id !== 'inbox'); if (unique.some(id => !state.categories.some(c => c.id === id))) throw Error('Unknown category.');
+            const addedAt = Math.max(Date.now(), ...state.categories.map(c => (c.lastAddedAt || 0) + 1));
+            item.categories = unique;
+            for (const c of state.categories) { const belongs = c.id === 'inbox' ? unique.length === 0 : unique.includes(c.id); c.order = (c.order || []).filter(id => id !== item.id || belongs); if (belongs && !c.order.includes(item.id)) { c.order.push(item.id); c.lastAddedAt = addedAt; } }
+        }
+        function placeItem(id, category, beforeId = null) {
+            const item = state.items.find(i => i.id === id), c = state.categories.find(c => c.id === category); if (!item || !c || beforeId === id) return;
+            if (category === 'inbox' && item.categories.length) { message('To move this to Uncategorized, untick its categories in edit.'); return; } setMemberships(item, category === 'inbox' ? [] : [...item.categories, category]); const order = itemsFor(category).map(i => i.id).filter(x => x !== id), n = order.indexOf(beforeId); order.splice(n < 0 ? order.length : n, 0, id); c.order = order; c.collapsed = false;
+        }
+        function snapshot() { return JSON.stringify(state, null, 2) + '\n'; }
+        function changed() { dirty = true; revision++; render(); if (inHub) { status('Unsaved changes · saving…'); clearTimeout(timer); timer = setTimeout(hubSave, 600); return; } status(handle ? 'Unsaved changes · saving…' : 'Saving browser backup…'); void backupCollection(); clearTimeout(timer); if (handle) timer = setTimeout(() => save(false), 600); }
+        function categoriesByRecentUse() { return [...state.categories].sort((a, b) => (b.lastAddedAt || 0) - (a.lastAddedAt || 0)); }
+        function categoryOptions(item) { return categoriesByRecentUse().filter(c => c.id !== 'inbox').map(c => '<option value="' + esc(c.id) + '" ' + (item.categories.includes(c.id) ? 'disabled' : '') + '>' + esc(c.name) + (item.categories.includes(c.id) ? ' ✓' : '') + '</option>').join(''); }
+        function addToList(item) { return '<span class="act add-list" title="Add to a category">+ list<select data-add-category="' + esc(item.id) + '" aria-label="Add ' + esc(item.title) + ' to a category"><option value="">Add to category…</option>' + categoryOptions(item) + '</select></span>'; }
+        function renderAddCategory() { if (!state.categories.some(c => c.id === state.lastAddCategory)) state.lastAddCategory = 'inbox'; $('#add-category').innerHTML = categoriesByRecentUse().map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join(''); $('#add-category').value = state.lastAddCategory; }
+        $('#add-category').onchange = e => { state.lastAddCategory = e.target.value; changed(); };
+        function render() {
+            renderAddCategory();
+            const playlists = state.items.filter(x => x.kind === 'playlist').length; $('#totals').textContent = `${playlists} playlists · ${state.items.length - playlists} videos`;
+            renderFamilies(); const active = searchQuery ? null : state.families.find(f => f.id === selectedFamily); const visibleCategories = (active ? state.categories.filter(c => active.categoryIds.includes(c.id)) : state.categories).filter(categoryMatches);
+            const scrollPositions = new Map([...$('#gallery').querySelectorAll('.category-list')].map(el => [el.closest('[data-category]').dataset.category, el.scrollTop]));
+            $('#gallery').innerHTML = '<div class="category-grid">' + (visibleCategories.map(c => '<div class="category-group' + (c.collapsed ? '' : ' is-expanded') + '">' + categoryTile(c, state.categories.indexOf(c)) + (c.collapsed ? '' : categoryPanel(c)) + '</div>').join('') || '<div class="empty">No categories to show. Clear the search or edit the selected family to choose categories.</div>') + '</div>';
+            $('#gallery').querySelectorAll('.category-list').forEach(el => el.scrollTop = scrollPositions.get(el.closest('[data-category]').dataset.category) || 0);
+            $('#gallery').querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove())); renderChannels(); renderRecent(); renderSidebar(); updateSearchStatus();
+        }
+        function categoryPanel(c) {
+            const items = visibleItemsFor(c.id);
+            return '<section id="panel-' + esc(c.id) + '" class="panel category-panel" data-category="' + esc(c.id) + '"><div class="panel-head"><h2>' + esc(c.name) + ' <span class="count">' + items.length + '</span></h2><button class="act" data-toggle="' + esc(c.id) + '">close</button></div><div class="category-list" tabindex="0" aria-label="' + esc(c.name) + ' items">' + (items.length ? items.map((i, n) => itemRow(i, n, items.length, c)).join('') : '<div class="empty">Nothing here yet. Choose this category in the header and paste a link, or drag an item onto it.</div>') + '</div></section>';
+        }
+        function itemActions(i, n, total, canReorder, earlier = '←', later = '→') {
+            return `<button class="act" data-edit="${esc(i.id)}">edit</button><button class="act" data-copy-item="${esc(i.id)}" title="Copy ${i.playlistId ? 'the playlist’s' : 'the'} link" aria-label="Copy link for ${esc(i.title)}">copy</button>${i.playlistId ? `<button class="act" data-view-playlist="${esc(i.id)}">videos</button>` : ''}${addToList(i)}<span class="spacer"></span>${canReorder ? `<button class="act" data-left="${esc(i.id)}" aria-label="Move ${esc(i.title)} earlier" ${n === 0 ? 'disabled' : ''}>${earlier}</button><button class="act" data-right="${esc(i.id)}" aria-label="Move ${esc(i.title)} later" ${n === total - 1 ? 'disabled' : ''}>${later}</button>` : ''}<button class="act drag-handle" draggable="true" data-item-drag="${esc(i.id)}" title="Drag onto a category" aria-label="Drag ${esc(i.title)}">⠿</button>`;
+        }
+        function itemRow(i, n, total, c) {
+            const href = esc(openUrl(i)), pl = i.kind === 'playlist';
+            return `<div class="row" data-item="${esc(i.id)}"><a class="cover row-thumb" href="${href}" target="_blank" rel="noopener noreferrer" draggable="false" tabindex="-1" aria-hidden="true"><span class="fallback">${pl ? '▤' : '▷'}</span>${coverImg(itemImage(i))}</a><div class="row-main"><a class="card-title" href="${href}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a><span class="meta">${pl ? 'Playlist' : 'Video'}${i.author ? ' · ' + esc(i.author) : ''}</span>${resumeLink(i)}</div><div class="card-actions">${itemActions(i, n, total, c.id !== 'inbox' && !searchQuery, '↑', '↓')}</div></div>`;
+        }
+        function categoryTile(c, ci) {
+            const items = visibleItemsFor(c.id), id = esc(c.id), name = esc(c.name), own = c.id !== 'inbox';
+            const actions = (own ? `<button data-rename="${id}">Rename…</button>` : '') + `<button data-copy-category="${id}" title="Copy every link, comma separated" ${!items.length ? 'disabled' : ''}>Copy all links</button><hr><button data-upload-cover="${id}">Upload a cover…</button><button data-cover-url="${id}">Cover from an image URL…</button>${c.customImage ? `<button data-auto-cover="${id}">Automatic cover</button>` : ''}<hr><button data-cat-up="${id}" ${ci === 0 ? 'disabled' : ''}>Move earlier</button><button data-cat-down="${id}" ${ci === state.categories.length - 1 ? 'disabled' : ''}>Move later</button>${own && !items.length ? `<hr><button class="danger" data-delete-category="${id}">Delete empty category</button>` : ''}`;
+            return `<article class="tile category-tile" data-category="${id}"><button class="tile-open" data-toggle="${id}" aria-expanded="${!c.collapsed}" aria-controls="panel-${id}"><span class="tile-cover"><span class="tile-symbol" aria-hidden="true">${own ? '▤' : '▧'}</span>${coverImg(categoryImage(c))}</span><span class="tile-caption"><span class="chip-ink tile-title">${name}</span><span class="chip-paper">${items.length} ${items.length === 1 ? 'item' : 'items'} ${c.collapsed ? '▸' : '▾'}</span></span></button><div class="tile-tools corner"><button class="act drag-handle" draggable="true" data-cat-drag="${id}" title="Drag to reorder, or onto a family" aria-label="Drag category ${name}">⠿</button>${menu('More for ' + c.name, actions)}</div></article>`;
+        }
+        function card(i, n, total, canReorder = true) {
+            const href = esc(openUrl(i)), pl = i.kind === 'playlist';
+            return `<article class="card" data-item="${esc(i.id)}"><a class="cover" href="${href}" target="_blank" rel="noopener noreferrer" draggable="false" tabindex="-1" aria-hidden="true"><span class="fallback">${pl ? '▤' : '▷'}</span>${coverImg(itemImage(i))}<span class="badge">${pl ? 'playlist' : 'video'}</span></a><div class="card-body"><a class="card-title" href="${href}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>${i.author ? `<span class="meta">${esc(i.author)}</span>` : ''}${resumeLink(i)}${i.categories.length ? `<div class="memberships">${i.categories.map(id => `<span class="membership">${esc(state.categories.find(c => c.id === id)?.name || id)}</span>`).join('')}</div>` : ''}<div class="card-actions">${itemActions(i, n, total, canReorder)}</div></div></article>`;
+        }
+        async function requestMetadata(item) {
+            const key = $('#youtube-key').value.trim(); let data;
+            if (key) {
+                const u = new URL('https://www.googleapis.com/youtube/v3/' + (item.playlistId ? 'playlists' : 'videos'));
+                u.search = new URLSearchParams({ part: 'snippet', id: item.playlistId || item.videoId, key }).toString();
+                const r = await fetch(u.href, { signal: AbortSignal.timeout(10000), credentials: 'omit' });
+                if (!r.ok) throw Error('YouTube API lookup failed. Check the key, API restrictions, quota, and playlist visibility.');
+                const json = await r.json(), snippet = json.items?.[0]?.snippet; if (!snippet) throw Error('YouTube did not return this playlist or video. It may be private, removed, or unsupported.');
+                data = { title: snippet.title, author: snippet.channelTitle, thumbnail: snippet.thumbnails?.high?.url || snippet.thumbnails?.medium?.url || snippet.thumbnails?.default?.url };
+            } else {
+                // A playlist request uses only its list ID, never its starting video's title.
+                const url = item.playlistId ? 'https://www.youtube.com/playlist?list=' + item.playlistId : 'https://www.youtube.com/watch?v=' + item.videoId;
+                const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url), { signal: AbortSignal.timeout(6000), credentials: 'omit' });
+                if (!r.ok) throw Error('No name was returned. Try an API key under Automatic YouTube names, or rename manually.');
+                const m = await r.json(); data = { title: m.title, author: m.author_name, thumbnail: m.thumbnail_url };
+            }
+            if (typeof data.title !== 'string' || !data.title.trim()) throw Error('YouTube returned no title.');
+            return { title: data.title.slice(0, 300), author: typeof data.author === 'string' ? data.author.slice(0, 200) : '', thumbnail: safeThumbnail(data.thumbnail) };
+        }
+        async function fillMetadata(item) {
+            const data = await requestMetadata(item); if (!state.items.includes(item)) return false;
+            if (!item.customTitle) item.title = data.title; item.author = data.author; item.thumbnail = data.thumbnail; changed(); return true;
+        }
+        async function add(raw, mode) {
+            const parsed = parseYouTube(raw, mode); const twin = state.items.find(i => parsed.playlistId ? i.playlistId === parsed.playlistId : !i.playlistId && i.videoId === parsed.videoId); if (twin) throw Error('“' + twin.title + '” is already on your shelf. Use its “+ list” to put it in more categories.');
+            const c = state.categories.find(c => c.id === state.lastAddCategory) || state.categories.find(c => c.id === 'inbox'), id = uid(); state.lastAddCategory = c.id; if (selectedFamily && !state.families.find(f => f.id === selectedFamily)?.categoryIds.includes(c.id)) selectedFamily = null;
+            const item = { id, ...parsed, createdAt: Math.max(Date.now(), ...state.items.map(i => (i.createdAt || 0) + 1)), categories: [], title: parsed.playlistId ? 'Playlist ' + parsed.playlistId : 'Video ' + parsed.videoId, customTitle: false, thumbnail: '', coverVideoId: '', author: '' };
+            state.items.push(item); state.recentOrder.push(item.id); setMemberships(item, c.id === 'inbox' ? [] : [c.id]); changed(); message('Added. Looking up its YouTube name…');
+            try { if (await fillMetadata(item)) message('Added “' + item.title + '” to ' + c.name + '.'); } catch { if (state.items.includes(item)) message('Link saved; automatic name lookup was unavailable. Use edit to name it, or add an API key under Automatic YouTube names.'); }
+            return id;
+        }
+        $('#fill-names').onclick = async () => {
+            const button = $('#fill-names'); button.disabled = true; const items = state.items.filter(i => !i.customTitle && /^(Playlist|Video) [A-Za-z0-9_-]+$/.test(i.title)); let found = 0, failed = 0;
+            try { for (const item of items) { $('#metadata-status').textContent = `Looking up ${found + failed + 1} of ${items.length}…`; try { if (await fillMetadata(item)) found++; } catch { failed++; } } $('#metadata-status').textContent = `${found} names filled${failed ? '; ' + failed + ' unavailable — check the key or rename manually.' : '.'} Custom names were kept.`; } finally { button.disabled = false; }
+        };
+        document.addEventListener('change', e => {
+            const select = e.target.closest('[data-add-category]'); if (!select || !select.value) return;
+            const item = state.items.find(i => i.id === select.dataset.addCategory), category = state.categories.find(c => c.id === select.value && c.id !== 'inbox'); if (!item || !category) return;
+            setMemberships(item, [...item.categories, category.id]); changed(); message('Added to ' + category.name + '.');
+        });
+        function updateEditCategoryCount() { const count = $('#edit-categories').querySelectorAll('input:checked').length; $('#edit-category-count').textContent = count ? '· ' + count + ' selected' : '· Uncategorized'; }
+        $('#edit-categories').addEventListener('change', updateEditCategoryCount);
+        let editSession = 0, editOriginalTitle = '', draftImage = '', imageTask = 0, categoryCoverTarget = null;
+        function openEditor(id) {
+            const i = state.items.find(i => i.id === id); if (!i) return; editing = id; editSession++; editOriginalTitle = i.title; $('#edit-title').value = i.title;
+            $('#edit-categories').innerHTML = categoriesByRecentUse().filter(c => c.id !== 'inbox').map(c => `<label><input type="checkbox" value="${esc(c.id)}" ${i.categories.includes(c.id) ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('');
+            $('#edit-category-dropdown').open = true; updateEditCategoryCount();
+            draftImage = i.customImage || ''; $('#item-image-url').value = draftImage.startsWith('https:') ? draftImage : ''; imageTask++; showDraftImage(); $('#item-image').value = ''; $('#edit-form button[type=submit]').disabled = false; $('#edit-cover').value = i.coverVideoId ? 'https://www.youtube.com/watch?v=' + i.coverVideoId : ''; $('#edit-error').textContent = ''; $('#fetch-title').disabled = false; $('#edit-dialog').showModal();
+        }
+        $('#fetch-title').onclick = async () => {
+            const item = state.items.find(i => i.id === editing), session = editSession, title = $('#edit-title').value; if (!item) return; $('#fetch-title').disabled = true; $('#edit-error').textContent = 'Looking up YouTube name…';
+            try { const data = await requestMetadata(item); if (session !== editSession || !$('#edit-dialog').open) return; if ($('#edit-title').value !== title) { $('#edit-error').textContent = 'Your name was kept because you edited it during the lookup.'; return; } $('#edit-title').value = data.title; $('#edit-error').textContent = 'YouTube name loaded. Click Done to save it.'; } catch { $('#edit-error').textContent = session === editSession ? 'Name lookup unavailable. Add an API key under Automatic YouTube names, or enter a name.' : ''; } finally { if (session === editSession) $('#fetch-title').disabled = false; }
+        };
+        function detectYouTube(raw) {
+            let u; try { u = new URL(/^https?:\/\//i.test(raw.trim()) ? raw.trim() : 'https://' + raw.trim()); } catch { throw Error('Enter a valid YouTube playlist, video or channel URL.'); }
+            const parts = u.pathname.split('/').filter(Boolean);
+            if (parts[0]?.startsWith('@') || ['channel', 'user', 'c'].includes(parts[0])) return { kind: 'channel', ...parseChannel(raw) };
+            return parseYouTube(raw);
+        }
+        $('#add-section').onsubmit = async e => {
+            e.preventDefault(); if (!ready) return; const input = $('#add-url'), button = e.currentTarget.querySelector('button');
+            try {
+                const raw = input.value, parsed = detectYouTube(raw), collection = parsed.kind === 'channel' ? state.channels : state.items, count = collection.length; button.disabled = true;
+                const pending = parsed.kind === 'channel' ? addChannel(raw) : add(raw); if (collection.length > count) input.value = ''; await pending;
+            } catch (err) { message(err.message); } finally { button.disabled = false; }
+        };
+        $('#category-form').onsubmit = e => { e.preventDefault(); const name = $('#category-name').value.trim(); if (!name) return; if (state.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) return message('A category with that name already exists.'); const category = { id: uid(), name, collapsed: true, order: [], customImage: '' }; state.categories.push(category); const family = state.families.find(f => f.id === selectedFamily); if (family) family.categoryIds.push(category.id); $('#category-name').value = ''; changed(); };
+        function moveCat(id, delta) { const n = state.categories.findIndex(c => c.id === id), next = n + delta; if (n < 0 || next < 0 || next >= state.categories.length) return;[state.categories[n], state.categories[next]] = [state.categories[next], state.categories[n]]; changed(); }
+        function moveItem(id, delta, category) { if (category === 'inbox') return; const c = state.categories.find(c => c.id === category); if (!c) return; const order = itemsFor(category).map(i => i.id), a = order.indexOf(id), b = a + delta; if (a < 0 || b < 0 || b >= order.length) return;[order[a], order[b]] = [order[b], order[a]]; c.order = order; changed(); }
+        $('#gallery').onclick = e => {
+            const b = e.target.closest('button'); if (!b) return; const d = b.dataset, category = b.closest('[data-category]')?.dataset.category, cat = id => state.categories.find(c => c.id === id);
+            if (d.toggle) { cat(d.toggle).collapsed = !cat(d.toggle).collapsed; render(); if (!cat(d.toggle).collapsed) document.getElementById('panel-' + d.toggle)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+            if (d.catUp) moveCat(d.catUp, -1); if (d.catDown) moveCat(d.catDown, 1); if (d.left) moveItem(d.left, -1, category); if (d.right) moveItem(d.right, 1, category);
+            if (d.coverUrl) { const c = cat(d.coverUrl), value = prompt('Direct HTTPS image URL (leave blank for automatic cover)', c.customImage?.startsWith('https:') ? c.customImage : ''); if (value !== null) { if (value.trim() && (!value.trim().startsWith('https://') || !safeCustomImage(value.trim()))) return message('Use a direct HTTPS image URL.'); c.customImage = safeCustomImage(value.trim()); changed(); } }
+            if (d.uploadCover) { categoryCoverTarget = cat(d.uploadCover); $('#category-image').click(); } if (d.autoCover) { cat(d.autoCover).customImage = ''; changed(); }
+            if (d.rename && d.rename !== 'inbox') { const c = cat(d.rename), name = prompt('Category name', c.name); if (name?.trim()) { if (name.trim().length > 100) return message('Use a category name of 100 characters or fewer.'); c.name = name.trim(); changed(); } }
+            if (d.deleteCategory && d.deleteCategory !== 'inbox' && !itemsFor(d.deleteCategory).length) { state.categories = state.categories.filter(c => c.id !== d.deleteCategory); state.families.forEach(f => f.categoryIds = f.categoryIds.filter(id => id !== d.deleteCategory)); changed(); }
+            if (d.edit) openEditor(d.edit);
+        };
+        $('#edit-form').onsubmit = e => {
+            e.preventDefault(); try {
+                const i = state.items.find(i => i.id === editing); if (!i) throw Error('This item is no longer on the shelf.');
+                let cover = ''; if ($('#edit-cover').value.trim()) { cover = parseYouTube($('#edit-cover').value).videoId; if (!cover) throw Error('Use a link to a single video for the cover.'); }
+                const title = $('#edit-title').value.trim(); if (!title) throw Error('Enter a title.');
+                const imageUrl = $('#item-image-url').value.trim(); if (imageUrl) { if (!imageUrl.startsWith('https://') || !safeCustomImage(imageUrl)) throw Error('Use a direct HTTPS image URL.'); draftImage = safeCustomImage(imageUrl); } else if (draftImage.startsWith('https:')) draftImage = '';
+                const ids = [...$('#edit-categories').querySelectorAll('input:checked')].map(el => el.value); setMemberships(i, ids);
+                if (title !== editOriginalTitle) { i.title = title; i.customTitle = true; } i.coverVideoId = cover; i.customImage = draftImage; changed(); $('#edit-dialog').close(); editSession++;
+            } catch (err) { $('#edit-error').textContent = err.message; }
+        };
+        $('#cancel-edit').onclick = () => { $('#edit-dialog').close(); editSession++; };
+        $('#remove').onclick = () => { const gone = state.items.find(i => i.id === editing); if (!gone) return; const before = snapshot(), open = new Set(state.categories.filter(c => !c.collapsed).map(c => c.id)); state.items = state.items.filter(i => i.id !== editing); state.recentOrder = state.recentOrder.filter(id => id !== editing); state.categories.forEach(c => c.order = (c.order || []).filter(id => id !== editing)); changed(); $('#edit-dialog').close(); editSession++; message('Deleted “' + gone.title + '” from every category.', { label: 'Undo', run: () => { state = validate(JSON.parse(before)); state.categories.forEach(c => c.collapsed = !open.has(c.id)); changed(); } }); };
+        $('#expand').onclick = () => { state.categories.forEach(c => c.collapsed = false); render(); }; $('#collapse').onclick = () => { state.categories.forEach(c => c.collapsed = true); render(); };
+        $('#gallery').ondragstart = e => { const el = e.target.closest('[data-item-drag],[data-cat-drag]'); if (!el || (searchQuery && el.dataset.catDrag)) return; hideSidebarPreview(); drag = el.dataset.itemDrag ? { type: 'item', id: el.dataset.itemDrag } : { type: 'cat', id: el.dataset.catDrag }; e.dataTransfer.setData('text/plain', JSON.stringify(drag)); e.dataTransfer.effectAllowed = 'copyMove'; };
+        $('#gallery').ondragover = e => { if (!drag || searchQuery) return; const target = e.target.closest(drag.type === 'cat' ? '.category-tile' : '[data-item],[data-category]'); if (!target) return; e.preventDefault(); document.querySelectorAll('.dropover').forEach(n => n.classList.remove('dropover')); target.classList.add('dropover'); };
+        $('#gallery').ondragend = () => { drag = null; document.querySelectorAll('.dropover').forEach(n => n.classList.remove('dropover')); };
+        $('#gallery').ondrop = e => { if (!drag || searchQuery) return; e.preventDefault(); const c = e.target.closest('[data-category]'), target = e.target.closest('[data-item]'); if (!c) return; const category = c.dataset.category; if (drag.type === 'cat') { const a = state.categories.findIndex(c => c.id === drag.id), b = state.categories.findIndex(c => c.id === category); if (a !== b) { const [m] = state.categories.splice(a, 1); state.categories.splice(b, 0, m); } } else { placeItem(drag.id, category, target?.dataset.item || null); } drag = null; changed(); };
+
+        function showDraftImage() { const img = $('#item-preview'); if (draftImage) { img.src = draftImage; img.classList.remove('hidden'); } else { img.removeAttribute('src'); img.classList.add('hidden'); } }
+        async function resizeUpload(file) {
+            if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw Error('Choose a JPEG, PNG, or WebP image.');
+            if (file.size > 12 * 1024 * 1024) throw Error('Choose an image smaller than 12 MB.');
+            const url = URL.createObjectURL(file);
+            try {
+                const img = new Image(); await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(Error('This image could not be opened. Try a JPEG or PNG.')); img.src = url; });
+                const scale = Math.min(1, 640 / Math.max(img.naturalWidth, img.naturalHeight)), canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(img.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(img.naturalHeight * scale)); const ctx = canvas.getContext('2d'); if (!ctx) throw Error('Image conversion is unavailable.'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height); const result = canvas.toDataURL('image/jpeg', .84); if (!safeCustomImage(result)) throw Error('Image could not be saved. Choose a smaller image.'); return result;
+            } finally { URL.revokeObjectURL(url); }
+        }
+        $('#category-image').onchange = async e => { const file = e.target.files[0], target = categoryCoverTarget; e.target.value = ''; if (!file || !target) return; try { const image = await resizeUpload(file); if (!state.categories.includes(target)) return; target.customImage = image; changed(); message('Custom category cover saved in your collection.'); } catch (err) { message(err.message); } };
+        $('#item-image').onchange = async e => { const file = e.target.files[0], session = editSession, task = ++imageTask; if (!file) return; $('#edit-form button[type=submit]').disabled = true; $('#edit-error').textContent = 'Preparing thumbnail…'; try { const image = await resizeUpload(file); if (session !== editSession || task !== imageTask || !$('#edit-dialog').open) return; draftImage = image; $('#item-image-url').value = ''; showDraftImage(); $('#edit-error').textContent = 'Thumbnail ready. Click Done to save.'; } catch (err) { if (session === editSession && task === imageTask) $('#edit-error').textContent = err.message; } finally { if (session === editSession && task === imageTask) $('#edit-form button[type=submit]').disabled = false; } };
+        $('#clear-item-image').onclick = () => { imageTask++; draftImage = ''; $('#item-image-url').value = ''; $('#item-image').value = ''; showDraftImage(); $('#edit-form button[type=submit]').disabled = false; $('#edit-error').textContent = 'Automatic thumbnail restored. Click Done to save.'; };
+
+
+        function parseChannel(raw) {
+            let u; try { u = new URL(/^https?:\/\//i.test(raw.trim()) ? raw.trim() : 'https://' + raw.trim()); } catch { throw Error('Enter a YouTube channel URL.'); }
+            if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password || !['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(u.hostname)) throw Error('Use a YouTube channel URL.');
+            const parts = u.pathname.split('/').filter(Boolean); let type, value;
+            if (parts[0]?.startsWith('@') && parts[0].length > 1) { type = 'handle'; value = parts[0]; }
+            else if (['channel', 'user', 'c'].includes(parts[0]) && parts[1]) { type = parts[0]; value = parts[1]; }
+            else throw Error('Use a channel link such as youtube.com/@name or youtube.com/channel/UC…');
+            if (type === 'channel' && !/^UC[A-Za-z0-9_-]{22}$/.test(value)) throw Error('Copy the full channel URL.');
+            return { url: 'https://www.youtube.com/' + (type === 'handle' ? value : type + '/' + value), lookupType: type, lookupValue: value };
+        }
+        function validateChannels(channels) {
+            if (!Array.isArray(channels) || channels.length > 10000) throw Error('Invalid channel collection.'); const ids = new Set();
+            return channels.map((c, n) => { if (!c || typeof c.id !== 'string' || !c.id || ids.has(c.id) || typeof c.title !== 'string' || !c.title.trim() || c.title.length > 300 || typeof c.url !== 'string') throw Error('Invalid channel entry.'); ids.add(c.id); return { id: c.id, ...parseChannel(c.url), title: c.title, customTitle: !!c.customTitle, customImage: safeCustomImage(c.customImage), thumbnail: safeCustomImage(c.thumbnail), createdAt: Number.isFinite(c.createdAt) ? c.createdAt : n }; });
+        }
+        let channelsExpanded = false, channelEditing = null, channelDraftImage = '', channelEditSession = 0, channelImageTask = 0, channelDrag = null;
+        function sortedChannels() { return state.channelSort === 'custom' ? [...state.channels] : [...state.channels].sort((a, b) => b.createdAt - a.createdAt); }
+        function renderChannels() {
+            const all = sortedChannels().filter(channelMatches), visible = channelsExpanded ? all : all.slice(0, 5), custom = state.channelSort === 'custom' && !searchQuery; $('#channel-sort').value = state.channelSort;
+            $('#channels-grid').innerHTML = visible.length ? visible.map((c, n) => { const cover = safeCustomImage(c.customImage) || safeCustomImage(c.thumbnail); return `<article class="tile channel-card" data-channel="${esc(c.id)}"><a class="tile-open channel-link" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer" draggable="false"><span class="tile-cover"><span class="channel-placeholder" aria-hidden="true">${esc(c.title.replace(/^@/, '').slice(0, 1).toUpperCase())}</span>${coverImg(cover)}</span><span class="tile-caption"><span class="chip-ink tile-title">${esc(c.title)}</span><span class="chip-paper">channel ↗</span></span></a><div class="tile-tools"><button class="act" data-channel-edit="${esc(c.id)}">edit</button><button class="act" data-copy-channel="${esc(c.id)}" aria-label="Copy link for ${esc(c.title)}">copy</button><span class="spacer"></span>${custom ? `<button class="act" data-channel-left="${esc(c.id)}" aria-label="Move ${esc(c.title)} earlier" ${n === 0 ? 'disabled' : ''}>←</button><button class="act" data-channel-right="${esc(c.id)}" aria-label="Move ${esc(c.title)} later" ${n === all.length - 1 ? 'disabled' : ''}>→</button><button class="act drag-handle" data-channel-drag="${esc(c.id)}" draggable="true" aria-label="Drag ${esc(c.title)}">⠿</button>` : ''}</div></article>`; }).join('') : '<div class="empty">Paste a YouTube channel link in the header to add your first channel.</div>';
+            const show = $('#show-channels'); show.classList.toggle('hidden', all.length <= 5); show.textContent = channelsExpanded ? 'Show fewer' : `Show all ${all.length} channels`;
+            $('#channels-grid').querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove()));
+        }
+        async function channelMetadata(c) {
+            const key = $('#youtube-key').value.trim(); if (!key || c.lookupType === 'c') return false;
+            const param = c.lookupType === 'handle' ? 'forHandle' : c.lookupType === 'user' ? 'forUsername' : 'id', u = new URL('https://www.googleapis.com/youtube/v3/channels'); u.search = new URLSearchParams({ part: 'snippet', [param]: c.lookupValue, key }).toString();
+            const r = await fetch(u.href, { signal: AbortSignal.timeout(10000), credentials: 'omit' }); if (!r.ok) throw Error('Channel lookup unavailable.'); const data = await r.json(), snippet = data.items?.[0]?.snippet; if (!snippet || !state.channels.includes(c)) return false;
+            if (typeof snippet.title === 'string' && !c.customTitle) c.title = snippet.title.slice(0, 300); c.thumbnail = safeCustomImage(snippet.thumbnails?.high?.url || snippet.thumbnails?.default?.url); changed(); return true;
+        }
+        async function addChannel(raw) {
+            const parsed = parseChannel(raw); if (state.channels.some(c => c.url.toLowerCase() === parsed.url.toLowerCase())) throw Error('This channel is already on your shelf.');
+            const c = { id: uid(), ...parsed, title: decodeURIComponent(parsed.lookupValue).slice(0, 300), customTitle: false, customImage: '', thumbnail: '', createdAt: Math.max(Date.now(), ...state.channels.map(c => c.createdAt + 1)) }; state.channels.push(c); changed();
+            message('Channel added. Use Edit for its name or image; an optional YouTube API key enables automatic lookup.');
+            try { if (await channelMetadata(c)) message('Channel name and thumbnail loaded.'); } catch { message('Channel saved. Automatic lookup unavailable; use Edit to set its name and image.'); } return c.id;
+        }
+        $('#channel-sort').onchange = e => { state.channelSort = e.target.value === 'custom' ? 'custom' : 'latest'; changed(); };
+        $('#show-channels').onclick = () => { channelsExpanded = !channelsExpanded; renderChannels(); };
+        function reorderChannel(id, delta) { if (state.channelSort !== 'custom') return; const n = state.channels.findIndex(c => c.id === id), next = n + delta; if (n < 0 || next < 0 || next >= state.channels.length) return;[state.channels[n], state.channels[next]] = [state.channels[next], state.channels[n]]; changed(); }
+        function openChannelEditor(id) { const c = state.channels.find(c => c.id === id); if (!c) return; channelEditing = c; channelEditSession++; channelImageTask++; channelDraftImage = c.customImage || ''; $('#channel-title').value = c.title; $('#channel-image-url').value = channelDraftImage.startsWith('https:') ? channelDraftImage : ''; $('#channel-image-file').value = ''; $('#channel-edit-status').textContent = ''; $('#channel-edit-form button[type=submit]').disabled = false; $('#channel-dialog').showModal(); }
+        $('#channels-grid').onclick = e => { const b = e.target.closest('button'); if (!b) return; const d = b.dataset; if (d.channelEdit) openChannelEditor(d.channelEdit); if (d.channelLeft) reorderChannel(d.channelLeft, -1); if (d.channelRight) reorderChannel(d.channelRight, 1); };
+        $('#channels-grid').ondragstart = e => { const b = e.target.closest('[data-channel-drag]'); if (!b || state.channelSort !== 'custom' || searchQuery) return; channelDrag = b.dataset.channelDrag; e.dataTransfer.setData('text/plain', channelDrag); e.dataTransfer.effectAllowed = 'move'; };
+        $('#channels-grid').ondragover = e => { if (channelDrag && e.target.closest('[data-channel]')) e.preventDefault(); };
+        $('#channels-grid').ondrop = e => { if (!channelDrag || state.channelSort !== 'custom') return; e.preventDefault(); const target = e.target.closest('[data-channel]')?.dataset.channel, id = channelDrag; channelDrag = null; if (!target || target === id) return; const from = state.channels.findIndex(c => c.id === id); if (from < 0) return; const [item] = state.channels.splice(from, 1), to = state.channels.findIndex(c => c.id === target); state.channels.splice(to < 0 ? state.channels.length : to, 0, item); changed(); };
+        $('#channels-grid').ondragend = () => { channelDrag = null; };
+        $('#channel-edit-form').onsubmit = e => { e.preventDefault(); try { if (!state.channels.includes(channelEditing)) throw Error('Channel no longer available.'); const title = $('#channel-title').value.trim(), url = $('#channel-image-url').value.trim(); if (!title) throw Error('Enter a channel name.'); if (url && (!url.startsWith('https://') || !safeCustomImage(url))) throw Error('Use a direct HTTPS image URL.'); if (title !== channelEditing.title) channelEditing.customTitle = true; channelEditing.title = title; channelEditing.customImage = url ? safeCustomImage(url) : channelDraftImage.startsWith('https:') ? '' : channelDraftImage; changed(); $('#channel-dialog').close(); channelEditSession++; } catch (err) { $('#channel-edit-status').textContent = err.message; } };
+        $('#channel-image-file').onchange = async e => { const file = e.target.files[0], session = channelEditSession, task = ++channelImageTask; if (!file) return; $('#channel-edit-form button[type=submit]').disabled = true; try { const image = await resizeUpload(file); if (session !== channelEditSession || task !== channelImageTask || !$('#channel-dialog').open) return; channelDraftImage = image; $('#channel-image-url').value = ''; $('#channel-edit-status').textContent = 'Image ready. Click Done to save.'; } catch (err) { if (session === channelEditSession) $('#channel-edit-status').textContent = err.message; } finally { if (session === channelEditSession && task === channelImageTask) $('#channel-edit-form button[type=submit]').disabled = false; } };
+        $('#channel-auto-image').onclick = () => { channelImageTask++; channelDraftImage = ''; $('#channel-image-url').value = ''; $('#channel-image-file').value = ''; $('#channel-edit-form button[type=submit]').disabled = false; $('#channel-edit-status').textContent = 'Automatic thumbnail selected. Click Done to save.'; };
+        $('#channel-cancel').onclick = () => { $('#channel-dialog').close(); channelEditSession++; };
+        $('#channel-delete').onclick = () => { if (!confirm('Remove this channel from Shelf?')) return; state.channels = state.channels.filter(c => c !== channelEditing); changed(); $('#channel-dialog').close(); channelEditSession++; };
+
+
+        let selectedFamily = null, familyEditing = null, familyDraftImage = '', familyEditSession = 0, familyImageTask = 0, familyDrag = null;
+        function validateFamilies(families, categories) {
+            if (!Array.isArray(families) || families.length > 1000) throw Error('Invalid category families.'); const ids = new Set(), cats = new Set(categories.filter(c => c.id !== 'inbox').map(c => c.id));
+            return families.map(f => { if (!f || typeof f.id !== 'string' || !f.id || ids.has(f.id) || typeof f.name !== 'string' || !f.name.trim() || f.name.length > 100 || !Array.isArray(f.categoryIds) || f.categoryIds.some(id => !cats.has(id))) throw Error('Invalid family or category reference.'); ids.add(f.id); return { id: f.id, name: f.name, categoryIds: [...new Set(f.categoryIds)], customImage: safeCustomImage(f.customImage) }; });
+        }
+        function familyImage(f) { const first = state.categories.find(c => f.categoryIds.includes(c.id)); return safeCustomImage(f.customImage) || (first ? categoryImage(first) : ''); }
+        function renderFamilies() {
+            if (selectedFamily && !state.families.some(f => f.id === selectedFamily)) selectedFamily = null;
+            const active = state.families.find(f => f.id === selectedFamily); $('#family-filter').classList.toggle('hidden', !active || !!searchQuery); $('#family-filter-label').textContent = active ? 'Showing categories in ' + active.name : '';
+            const shownFamilies = state.families.filter(familyMatches); $('#families-grid').innerHTML = shownFamilies.length ? shownFamilies.map((f) => { const n = state.families.indexOf(f); return familyTile(f, n); }).join('') : `<div class="empty">${searchQuery ? 'No matching families.' : 'Group your categories into families — for example, Learning, Music, or Projects.'}</div>`;
+            $('#families-grid').querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove()));
+        }
+        function familyTile(f, n) { const on = selectedFamily === f.id, id = esc(f.id); return `<article class="tile ${on ? 'family-selected' : ''}" data-family="${id}"><button class="tile-open" data-family-open="${id}" aria-pressed="${on}" aria-expanded="${on}" aria-controls="gallery"><span class="tile-cover"><span class="tile-symbol" aria-hidden="true">▦</span>${coverImg(familyImage(f))}</span><span class="tile-caption"><span class="chip-ink tile-title">${esc(f.name)}</span><span class="chip-paper">${f.categoryIds.length} ${f.categoryIds.length === 1 ? 'category' : 'categories'} ${on ? '▾' : '▸'}</span></span></button><div class="tile-tools"><button class="act" data-family-edit="${id}">edit</button><span class="spacer"></span><button class="act" data-family-left="${id}" aria-label="Move ${esc(f.name)} earlier" ${n === 0 ? 'disabled' : ''}>←</button><button class="act" data-family-right="${id}" aria-label="Move ${esc(f.name)} later" ${n === state.families.length - 1 ? 'disabled' : ''}>→</button><button class="act drag-handle" draggable="true" data-family-drag="${id}" aria-label="Drag ${esc(f.name)}">⠿</button></div></article>`; }
+        function openFamilyEditor(id) { const f = state.families.find(f => f.id === id); if (!f) return; familyEditing = f; familyEditSession++; familyImageTask++; familyDraftImage = f.customImage || ''; $('#family-edit-name').value = f.name; $('#family-image-url').value = familyDraftImage.startsWith('https:') ? familyDraftImage : ''; $('#family-image-file').value = ''; $('#family-categories').innerHTML = state.categories.filter(c => c.id !== 'inbox').map(c => `<label><input type="checkbox" value="${esc(c.id)}" ${f.categoryIds.includes(c.id) ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('') || '<p>Create a category first, then add it to this family.</p>'; $('#family-edit-status').textContent = ''; $('#family-edit-form button[type=submit]').disabled = false; $('#family-dialog').showModal(); }
+        $('#family-form').onsubmit = e => { e.preventDefault(); const name = $('#family-name').value.trim(); if (!name) return; if (state.families.some(f => f.name.toLowerCase() === name.toLowerCase())) return message('A family with that name already exists.'); const f = { id: uid(), name, categoryIds: [], customImage: '' }; state.families.push(f); $('#family-name').value = ''; changed(); openFamilyEditor(f.id); };
+        function moveFamily(id, delta) { const n = state.families.findIndex(f => f.id === id), next = n + delta; if (n < 0 || next < 0 || next >= state.families.length) return;[state.families[n], state.families[next]] = [state.families[next], state.families[n]]; changed(); }
+        $('#families-grid').onclick = e => { const b = e.target.closest('button'); if (!b) return; const d = b.dataset; if (d.familyOpen) { selectedFamily = selectedFamily === d.familyOpen ? null : d.familyOpen; render(); if (selectedFamily) document.getElementById('categories-section').scrollIntoView({ block: 'start', behavior: 'smooth' }); } if (d.familyEdit) openFamilyEditor(d.familyEdit); if (d.familyLeft) moveFamily(d.familyLeft, -1); if (d.familyRight) moveFamily(d.familyRight, 1); };
+        $('#clear-family').onclick = () => { selectedFamily = null; render(); };
+        $('#family-edit-form').onsubmit = e => { e.preventDefault(); try { if (!state.families.includes(familyEditing)) throw Error('Family no longer available.'); const name = $('#family-edit-name').value.trim(), url = $('#family-image-url').value.trim(); if (!name) throw Error('Enter a family name.'); if (url && (!url.startsWith('https://') || !safeCustomImage(url))) throw Error('Use a direct HTTPS image URL.'); familyEditing.name = name; familyEditing.categoryIds = [...$('#family-categories').querySelectorAll('input:checked')].map(el => el.value).filter(id => state.categories.some(c => c.id === id && id !== 'inbox')); familyEditing.customImage = url ? safeCustomImage(url) : familyDraftImage.startsWith('https:') ? '' : familyDraftImage; changed(); $('#family-dialog').close(); familyEditSession++; } catch (err) { $('#family-edit-status').textContent = err.message; } };
+        $('#family-image-file').onchange = async e => { const file = e.target.files[0], session = familyEditSession, task = ++familyImageTask; if (!file) return; $('#family-edit-form button[type=submit]').disabled = true; try { const image = await resizeUpload(file); if (session !== familyEditSession || task !== familyImageTask || !$('#family-dialog').open) return; familyDraftImage = image; $('#family-image-url').value = ''; $('#family-edit-status').textContent = 'Cover ready. Click Done to save.'; } catch (err) { if (session === familyEditSession) $('#family-edit-status').textContent = err.message; } finally { if (session === familyEditSession && task === familyImageTask) $('#family-edit-form button[type=submit]').disabled = false; } };
+        $('#family-auto-image').onclick = () => { familyImageTask++; familyDraftImage = ''; $('#family-image-url').value = ''; $('#family-image-file').value = ''; $('#family-edit-form button[type=submit]').disabled = false; $('#family-edit-status').textContent = 'First category cover selected. Click Done to save.'; };
+        $('#family-cancel').onclick = () => { $('#family-dialog').close(); familyEditSession++; };
+        $('#family-delete').onclick = () => { if (!confirm('Delete this family? Its categories, playlists and videos will stay on the shelf.')) return; state.families = state.families.filter(f => f !== familyEditing); changed(); $('#family-dialog').close(); familyEditSession++; };
+        $('#families-grid').ondragstart = e => { const b = e.target.closest('[data-family-drag]'); if (!b) return; familyDrag = b.dataset.familyDrag; e.dataTransfer.setData('text/plain', familyDrag); e.dataTransfer.effectAllowed = 'move'; };
+        $('#families-grid').ondragover = e => { if (familyDrag && e.target.closest('[data-family]')) e.preventDefault(); };
+        $('#families-grid').ondrop = e => { if (!familyDrag) return; e.preventDefault(); const target = e.target.closest('[data-family]')?.dataset.family, id = familyDrag; familyDrag = null; if (!target || target === id) return; const from = state.families.findIndex(f => f.id === id); if (from < 0) return; const [f] = state.families.splice(from, 1), to = state.families.findIndex(f => f.id === target); state.families.splice(to < 0 ? state.families.length : to, 0, f); changed(); };
+        $('#families-grid').ondragend = () => { familyDrag = null; };
+
+
+        let recentExpanded = false, recentDrag = null;
+        function recentItems() { if (state.recentSort === 'latest') return [...state.items].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); const byId = new Map(state.items.map(i => [i.id, i])); return [...new Set([...state.recentOrder, ...state.items.map(i => i.id)])].map(id => byId.get(id)).filter(Boolean); }
+        function renderRecent() {
+            const all = recentItems().filter(itemMatches), visible = recentExpanded ? all : all.slice(0, 5), custom = state.recentSort === 'custom' && !searchQuery; $('#recent-sort').value = state.recentSort;
+            $('#recent-grid').innerHTML = visible.length ? visible.map((i, n) => card(i, n, all.length, custom)).join('') : '<div class="empty">Your newly added playlists and videos will appear here.</div>';
+            $('#recent-grid').querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove()));
+            $('#show-recent').classList.toggle('hidden', all.length <= 5); $('#show-recent').textContent = recentExpanded ? 'Show fewer' : `Show all ${all.length} items`;
+        }
+        $('#recent-sort').onchange = e => { state.recentSort = e.target.value === 'custom' ? 'custom' : 'latest'; changed(); };
+        $('#show-recent').onclick = () => { recentExpanded = !recentExpanded; renderRecent(); };
+        function moveRecent(id, delta) { if (state.recentSort !== 'custom') return; const order = recentItems().map(i => i.id), a = order.indexOf(id), b = a + delta; if (a < 0 || b < 0 || b >= order.length) return;[order[a], order[b]] = [order[b], order[a]]; state.recentOrder = order; changed(); }
+        $('#recent-grid').onclick = e => { const b = e.target.closest('button'); if (!b) return; const d = b.dataset; if (d.edit) openEditor(d.edit); if (d.left) moveRecent(d.left, -1); if (d.right) moveRecent(d.right, 1); };
+        $('#recent-grid').ondragstart = e => { const b = e.target.closest('[data-item-drag]'); if (!b) return; hideSidebarPreview(); recentDrag = b.dataset.itemDrag; drag = { type: 'item', id: recentDrag }; e.dataTransfer.setData('text/plain', recentDrag); e.dataTransfer.effectAllowed = 'copyMove'; };
+        $('#recent-grid').ondragover = e => { if (recentDrag && !searchQuery && state.recentSort === 'custom' && e.target.closest('[data-item]')) e.preventDefault(); };
+        $('#recent-grid').ondrop = e => { if (!recentDrag || searchQuery || state.recentSort !== 'custom') return; e.preventDefault(); const target = e.target.closest('[data-item]')?.dataset.item, id = recentDrag; recentDrag = null; drag = null; if (!target || target === id) return; const order = recentItems().map(i => i.id).filter(x => x !== id), n = order.indexOf(target); order.splice(n < 0 ? order.length : n, 0, id); state.recentOrder = order; changed(); };
+        $('#recent-grid').ondragend = () => { recentDrag = null; drag = null; document.querySelectorAll('.dropover').forEach(n => n.classList.remove('dropover')); };
+
+
+        async function copyText(text, button, label) {
+            if (!text) { message('There are no URLs to copy.'); return; }
+            try {
+                let copied = false;
+                if (navigator.clipboard?.writeText) { try { await navigator.clipboard.writeText(text); copied = true; } catch { } }
+                if (!copied) {
+                    const previous = document.activeElement, input = document.createElement('textarea'); input.value = text; input.setAttribute('readonly', ''); input.style.cssText = 'position:fixed;top:0;left:-9999px;font-size:16px'; document.body.appendChild(input); input.focus(); input.select(); input.setSelectionRange(0, input.value.length);
+                    try { copied = document.execCommand('copy'); } finally { input.remove(); previous?.focus(); }
+                }
+                if (!copied) throw Error('Clipboard access is blocked.');
+                message(label + ' copied.'); if (button && !button.querySelector('*')) { const word = button.textContent; button.textContent = 'copied'; setTimeout(() => { if (button.isConnected) button.textContent = word; }, 1400); }
+            } catch { message('Automatic copying is unavailable. Select and copy the URLs below.'); $('#copy-fallback-text').value = text; $('#copy-fallback').showModal(); $('#copy-fallback-text').focus(); $('#copy-fallback-text').select(); }
+        }
+        function categoryURLs(id) { return [...new Set(itemsFor(id).map(openUrl))].join(', '); }
+        document.addEventListener('click', e => {
+            const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;
+            if (d.copyCategory) void copyText(categoryURLs(d.copyCategory), b, 'Category links');
+            if (d.copyItem) { const item = state.items.find(i => i.id === d.copyItem); if (item) void copyText(openUrl(item), b, item.playlistId ? 'Playlist link' : 'Link'); }
+            if (d.copyChannel) { const channel = state.channels.find(c => c.id === d.copyChannel); if (channel) void copyText(channel.url, b, 'Channel link'); }
+        });
+        $('#close-copy').onclick = () => $('#copy-fallback').close();
+
+
+        let playlistViewer = null, playlistRequest = null;
+        function renderPlaylistVideos() {
+            if (!playlistViewer) return; const viewer = playlistViewer;
+            $('#playlist-videos').innerHTML = viewer.videos.map(v => { const selected = v.videoId === viewer.item.videoId, link = v.videoId ? 'https://www.youtube.com/watch?v=' + v.videoId + '&list=' + encodeURIComponent(viewer.item.playlistId) + '&index=' + (v.position + 1) : ''; return `<li class="playlist-video-row"><span class="video-number">${v.position + 1}</span>${v.thumbnail ? `<img src="${esc(v.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="video-no-cover" aria-hidden="true">▷</span>'}<div>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(v.title)}</a>` : `<span>${esc(v.title)}</span>`}<small>${esc(v.author)}</small>${selected ? '<small class="start-marker">Saved starting video</small>' : ''}</div></li>`; }).join('');
+            $('#playlist-videos').querySelectorAll('img').forEach(img => img.addEventListener('error', () => { img.style.visibility = 'hidden'; }));
+            $('#more-playlist').classList.toggle('hidden', !viewer.nextPage); $('#more-playlist').disabled = viewer.loading;
+        }
+        async function openPlaylist(id) {
+            const item = state.items.find(i => i.id === id); if (!item?.playlistId) return; playlistRequest?.abort(); playlistViewer = { item, videos: [], nextPage: '', loading: false, loaded: false, total: null };
+            $('#playlist-heading').textContent = item.title; $('#playlist-external').href = 'https://www.youtube.com/playlist?list=' + encodeURIComponent(item.playlistId); $('#playlist-status').textContent = ''; $('#playlist-key-prompt').classList.add('hidden'); $('#retry-playlist').classList.add('hidden'); renderPlaylistVideos(); $('#playlist-dialog').showModal(); await loadPlaylistPage();
+        }
+        async function loadPlaylistPage() {
+            const viewer = playlistViewer; if (!viewer || viewer.loading || viewer.loaded && !viewer.nextPage) return;
+            const key = $('#youtube-key').value.trim(); if (!key) { $('#playlist-key-prompt').classList.remove('hidden'); $('#playlist-status').textContent = 'An API key is required for the video list.'; return; }
+            $('#playlist-key-prompt').classList.add('hidden'); $('#retry-playlist').classList.add('hidden'); viewer.loading = true; $('#playlist-status').textContent = viewer.videos.length ? 'Loading more videos…' : 'Loading playlist videos…'; renderPlaylistVideos();
+            const controller = new AbortController(); playlistRequest = controller; const timeout = setTimeout(() => controller.abort(), 12000);
+            try {
+                const u = new URL('https://www.googleapis.com/youtube/v3/playlistItems'); u.search = new URLSearchParams({ part: 'snippet,contentDetails', playlistId: viewer.item.playlistId, maxResults: '50', key, ...(viewer.nextPage ? { pageToken: viewer.nextPage } : {}) }).toString();
+                const r = await fetch(u.href, { signal: controller.signal, credentials: 'omit' }); if (!r.ok) throw Error(r.status === 404 ? 'Playlist not found.' : r.status === 403 ? 'YouTube could not provide this playlist. Check the API key, quota and playlist visibility.' : 'Could not load this playlist. Please try again.');
+                const data = await r.json(); if (playlistViewer !== viewer || !$('#playlist-dialog').open) return; if (!Array.isArray(data.items)) throw Error('YouTube returned an invalid playlist response.');
+                const offset = viewer.videos.length; const rows = data.items.map((entry, n) => { const snippet = entry.snippet || {}, rawId = entry.contentDetails?.videoId || snippet.resourceId?.videoId; return { rowId: typeof entry.id === 'string' ? entry.id : '', videoId: typeof rawId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(rawId) ? rawId : '', title: typeof snippet.title === 'string' ? snippet.title : 'Unavailable video', author: typeof snippet.videoOwnerChannelTitle === 'string' ? snippet.videoOwnerChannelTitle : '', position: Number.isInteger(snippet.position) && snippet.position >= 0 ? snippet.position : offset + n, thumbnail: safeThumbnail(snippet.thumbnails?.medium?.url || snippet.thumbnails?.default?.url) }; });
+                const seen = new Set(viewer.videos.filter(v => v.rowId).map(v => v.rowId)); viewer.videos.push(...rows.filter(v => !v.rowId || !seen.has(v.rowId))); viewer.nextPage = typeof data.nextPageToken === 'string' ? data.nextPageToken : ''; viewer.loaded = true; viewer.total = Number.isFinite(data.pageInfo?.totalResults) ? data.pageInfo.totalResults : null;
+                $('#playlist-status').textContent = viewer.videos.length ? `${viewer.videos.length}${viewer.total !== null ? ' of ' + viewer.total : ''} videos loaded. Click a title to watch on YouTube.` : 'This playlist returned no videos.';
+            } catch (err) { if (playlistViewer === viewer && $('#playlist-dialog').open) { $('#playlist-status').textContent = err.name === 'AbortError' ? 'The request timed out. Try again.' : err.message || 'Could not load playlist videos.'; $('#retry-playlist').classList.remove('hidden'); } }
+            finally { clearTimeout(timeout); viewer.loading = false; if (playlistViewer === viewer) renderPlaylistVideos(); }
+        }
+        function closePlaylist() { playlistRequest?.abort(); playlistRequest = null; playlistViewer = null; $('#playlist-dialog').close(); }
+        $('#close-playlist').onclick = closePlaylist;
+        $('#playlist-dialog').addEventListener('cancel', () => { playlistRequest?.abort(); playlistViewer = null; });
+        $('#more-playlist').onclick = () => loadPlaylistPage(); $('#retry-playlist').onclick = () => loadPlaylistPage();
+        $('#playlist-settings').onclick = () => { closePlaylist(); $('#metadata-settings').open = true; $('#youtube-key').focus(); $('#metadata-settings').scrollIntoView({ block: 'center' }); };
+        document.addEventListener('click', e => { const b = e.target.closest('[data-view-playlist]'); if (b) void openPlaylist(b.dataset.viewPlaylist); });
+
+
+        let searchQuery = '';
+        let densityMode = 'compact', sidebarHidden = false, previewTimer = null, previewSource = null, theme = 'sunset';
+        function applyLayout() {
+            document.body.classList.toggle('compact', densityMode === 'compact'); document.body.classList.toggle('sidebar-hidden', sidebarHidden); document.documentElement.dataset.theme = theme; $('#theme').value = theme;
+            $('#toggle-density').textContent = densityMode === 'compact' ? 'Comfortable mode' : 'Compact mode'; $('#toggle-density').setAttribute('aria-pressed', String(densityMode === 'compact'));
+            $('#toggle-sidebar').setAttribute('aria-expanded', String(!sidebarHidden));
+        }
+        function syncHeaderHeight() { document.documentElement.style.setProperty('--header-height', Math.ceil(document.querySelector('header').getBoundingClientRect().height) + 'px'); }
+        function loadLayout() { try { densityMode = prefs.getItem('shelf-density') === 'comfortable' ? 'comfortable' : 'compact'; } catch { } try { const saved = prefs.getItem('shelf-theme'); if (['sunset', 'gold', 'midnight'].includes(saved)) theme = saved; const key = prefs.getItem('shelf-youtube-key'); if (key) { $('#youtube-key').value = key; $('#remember-key').checked = true; } } catch { } sidebarHidden = window.innerWidth <= 700; applyLayout(); syncHeaderHeight(); if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncHeaderHeight).observe(document.querySelector('header')); }
+        $('#toggle-density').onclick = () => { densityMode = densityMode === 'compact' ? 'comfortable' : 'compact'; try { prefs.setItem('shelf-density', densityMode); } catch { } hideSidebarPreview(); applyLayout(); };
+        $('#toggle-sidebar').onclick = () => { sidebarHidden = !sidebarHidden; hideSidebarPreview(); applyLayout(); };
+        $('#theme').onchange = e => { theme = e.target.value; try { prefs.setItem('shelf-theme', theme); } catch { } applyLayout(); };
+        function rememberKey() { try { const key = $('#youtube-key').value.trim(); if ($('#remember-key').checked && key) prefs.setItem('shelf-youtube-key', key); else prefs.removeItem('shelf-youtube-key'); } catch { } }
+        $('#remember-key').onchange = rememberKey; $('#youtube-key').addEventListener('input', rememberKey);
+        // Menus close on a choice, a click elsewhere, or Escape.
+        document.addEventListener('click', e => { document.querySelectorAll('details.menu[open]').forEach(m => { if (!m.contains(e.target) || e.target.closest('.menu-list button')) m.open = false; }); });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); }); });
+        function navLink(kind, id, label, count = null, scope = '') {
+            const href = kind === 'section' ? '#' + id : kind === 'family' ? '#gallery' : kind === 'category' ? '#panel-' + id : '#recent-section';
+            return `<div class="nav-entry"><a class="nav-link" href="${esc(href)}" data-nav-kind="${kind}" data-nav-id="${esc(id)}" data-nav-scope="${esc(scope)}"><span class="nav-label">${esc(label)}</span>${count === null ? '' : `<span class="nav-count">${count}</span>`}</a></div>`;
+        }
+        const expandedNav = new Set();
+        function navGroup(key, link, children, label) {
+            const open = expandedNav.has(key), id = 'nav-group-' + encodeURIComponent(key);
+            return '<div class="nav-group"><div class="nav-row"><button class="nav-toggle" type="button" data-nav-toggle="' + esc(key) + '" aria-expanded="' + open + '" aria-controls="' + esc(id) + '" aria-label="' + esc((open ? 'Collapse ' : 'Expand ') + label) + '">' + (open ? '▾' : '▸') + '</button>' + link + '</div><div id="' + esc(id) + '" class="nav-subtree' + (open ? '' : ' hidden') + '">' + children + '</div></div>';
+        }
+        function navCategory(c, scope = '') {
+            const items = visibleItemsFor(c.id);
+            return navGroup('category:' + scope + ':' + c.id, navLink('category', c.id, c.name, items.length, scope), items.map(i => navLink('item', i.id, i.title)).join('') || '<span class="nav-empty">No items yet</span>', c.name);
+        }
+        function renderSidebar() {
+            const empty = '<span class="nav-empty">No items yet</span>';
+            const families = state.families.filter(familyMatches).map(f => navGroup('family:' + f.id, navLink('family', f.id, f.name, f.categoryIds.length), state.categories.filter(c => f.categoryIds.includes(c.id) && categoryMatches(c)).map(c => navCategory(c, f.id)).join('') || empty, f.name)).join('');
+            const section = (key, id, label, count, children) => navGroup(key, navLink('section', id, label, count), children || empty, label);
+            const action = (id, label) => '<button class="nav-link" data-nav-action="' + id + '"><span class="nav-label">' + label + '</span></button>';
+            $('#sidebar-nav').innerHTML =
+                section('files', 'file-section', 'Files', null, action('open', 'Open file') + action('save', 'Save') + action('download', 'Download a copy')) +
+                '<div class="nav-divider"></div>' +
+                section('recent', 'recent-section', 'Recently added', state.items.length, latestItems(state.items.filter(itemMatches)).map(i => navLink('item', i.id, i.title)).join('')) +
+                section('categories', 'categories-section', 'All categories', state.categories.length, state.categories.filter(categoryMatches).map(c => navCategory(c)).join('')) +
+                section('families', 'families-section', 'Families', state.families.length, families) +
+                section('channels', 'channels-section', 'Channels', state.channels.length, state.channels.filter(channelMatches).map(c => navLink('channel', c.id, c.title)).join('')) + '<div class="nav-divider"></div>' +
+                section('metadata', 'metadata-settings', 'YouTube names & API', null, navLink('section', 'metadata-settings', 'Manage names and API key')) +
+                section('help', 'help-section', 'How Shelf works', null, navLink('section', 'help-section', 'Read the help'));
+        }
+        function latestItems(items) { return [...items].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 5); }
+        function previewItems(kind, id) {
+            if (kind === 'category') return latestItems(visibleItemsFor(id)).map(item => ({ item, type: 'item' }));
+            if (kind === 'family') { const family = state.families.find(f => f.id === id); return latestItems(state.items.filter(i => itemMatches(i) && i.categories.some(c => family?.categoryIds.includes(c)))).map(item => ({ item, type: 'item' })); }
+            if (id === 'channels-section') return latestItems(state.channels.filter(channelMatches)).map(item => ({ item, type: 'channel' }));
+            if (id === 'families-section') { const ids = new Set(state.families.flatMap(f => f.categoryIds)); return latestItems(state.items.filter(i => itemMatches(i) && i.categories.some(c => ids.has(c)))).map(item => ({ item, type: 'item' })); }
+            if (['recent-section', 'categories-section', 'add-section'].includes(id)) return latestItems(state.items.filter(itemMatches)).map(item => ({ item, type: 'item' }));
+            return [];
+        }
+        function hideSidebarPreview() { clearTimeout(previewTimer); previewSource = null; $('#sidebar-preview').classList.add('hidden'); }
+        function showSidebarPreview(link) {
+            clearTimeout(previewTimer); if (!link || sidebarHidden) return; previewSource = link; const { navKind: kind, navId: id } = link.dataset, entries = previewItems(kind, id), label = link.querySelector('.nav-label')?.textContent || 'Latest items';
+            if (!entries.length && !['family', 'category'].includes(kind) && !['channels-section', 'families-section', 'recent-section', 'categories-section'].includes(id)) { hideSidebarPreview(); return; }
+            const box = $('#sidebar-preview'); box.innerHTML = `<p class="preview-heading">${esc(label)}</p><div class="preview-subtitle">Latest added · click an item to jump to it</div>${entries.length ? entries.map(({ item, type }) => { const image = type === 'channel' ? safeCustomImage(item.customImage) || safeCustomImage(item.thumbnail) : itemImage(item); return `<div class="preview-item">${image ? `<img src="${esc(image)}" alt="" referrerpolicy="no-referrer">` : '<span class="preview-thumb" aria-hidden="true"></span>'}<div><button data-jump-kind="${type}" data-jump-id="${esc(item.id)}">${esc(item.title)}</button><small>${type === 'channel' ? 'Channel' : item.kind === 'playlist' ? 'Playlist' : 'Video'}</small></div></div>`; }).join('') : '<p class="hint">No items here yet.</p>'}`;
+            box.classList.remove('hidden'); const rect = link.getBoundingClientRect(), side = $('#shelf-sidebar').getBoundingClientRect(); box.style.left = Math.max(8, Math.min(side.right + 8, window.innerWidth - box.offsetWidth - 8)) + 'px'; box.style.top = Math.max(document.querySelector('header').getBoundingClientRect().bottom + 8, Math.min(rect.top, window.innerHeight - box.offsetHeight - 8)) + 'px'; box.querySelectorAll('img').forEach(img => img.addEventListener('error', () => { img.style.visibility = 'hidden'; }));
+        }
+        $('#sidebar-nav').addEventListener('pointerover', e => { if (e.pointerType === 'touch') return; const link = e.target.closest('.nav-link'); if (link && link !== previewSource) showSidebarPreview(link); });
+        $('#sidebar-nav').addEventListener('pointerout', e => { if (e.relatedTarget?.closest?.('#sidebar-nav,#sidebar-preview')) return; previewTimer = setTimeout(hideSidebarPreview, 220); });
+        $('#sidebar-nav').addEventListener('focusin', e => showSidebarPreview(e.target.closest('.nav-link')));
+        $('#sidebar-nav').addEventListener('focusout', e => { if (e.relatedTarget?.closest?.('#sidebar-nav,#sidebar-preview')) return; previewTimer = setTimeout(hideSidebarPreview, 220); });
+        $('#sidebar-preview').addEventListener('pointerenter', () => clearTimeout(previewTimer));
+        $('#sidebar-preview').addEventListener('pointerleave', () => { previewTimer = setTimeout(hideSidebarPreview, 220); });
+        $('#sidebar-preview').addEventListener('focusin', () => clearTimeout(previewTimer));
+        $('#sidebar-preview').addEventListener('focusout', e => { if (!e.relatedTarget?.closest?.('#sidebar-preview,#sidebar-nav')) hideSidebarPreview(); });
+        $('#shelf-sidebar').addEventListener('scroll', hideSidebarPreview);
+        window.addEventListener('resize', hideSidebarPreview);
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') hideSidebarPreview(); });
+        function jumpElement(element) {
+            if (!element) return; hideSidebarPreview(); if (window.innerWidth <= 700) { sidebarHidden = true; applyLayout(); }
+            element.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); element.classList.add('jump-highlight'); if (!element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1'); element.focus({ preventScroll: true }); setTimeout(() => element.classList.remove('jump-highlight'), 1600);
+        }
+        function navigateShelf(kind, id, scope = '') {
+            if (kind === 'section' && id === 'add-section') { hideSidebarPreview(); $('#add-url').focus(); return; }
+            let target = null;
+            if (kind === 'category') { selectedFamily = scope || null; const category = state.categories.find(c => c.id === id); if (!category) return; category.collapsed = false; render(); target = document.getElementById('panel-' + id); }
+            else if (kind === 'family') { selectedFamily = id; render(); target = document.getElementById('categories-section'); }
+            else if (kind === 'item') { recentExpanded = true; renderRecent(); target = [...$('#recent-grid').querySelectorAll('[data-item]')].find(el => el.dataset.item === id); }
+            else if (kind === 'channel') { channelsExpanded = true; renderChannels(); target = [...$('#channels-grid').querySelectorAll('[data-channel]')].find(el => el.dataset.channel === id); }
+            else { if (id === 'categories-section') { selectedFamily = null; render(); } target = document.getElementById(id); if (target?.tagName === 'DETAILS') target.open = true; }
+            jumpElement(target);
+        }
+        let pendingFamilyDrop = null;
+        function addItemMembership(itemId, categoryId) {
+            const item = state.items.find(i => i.id === itemId), category = state.categories.find(c => c.id === categoryId && c.id !== 'inbox');
+            if (!item || !category) return false; if (!item.categories.includes(categoryId)) setMemberships(item, [...item.categories, categoryId]); return true;
+        }
+        function sidebarDropTarget(e) {
+            const link = e.target.closest('.nav-link'); if (!drag || !link) return null;
+            const { navKind: kind, navId: id } = link.dataset;
+            return kind === 'family' && (drag.type === 'item' || drag.type === 'cat' && drag.id !== 'inbox') || kind === 'category' && id !== 'inbox' && drag.type === 'item' ? link : null;
+        }
+        function clearDropHighlights() { document.querySelectorAll('.dropover').forEach(n => n.classList.remove('dropover')); }
+        $('#sidebar-nav').addEventListener('dragover', e => { const link = sidebarDropTarget(e); clearDropHighlights(); if (!link) return; e.preventDefault(); hideSidebarPreview(); e.dataTransfer.dropEffect = 'copy'; link.classList.add('dropover'); });
+        $('#sidebar-nav').addEventListener('dragleave', e => { if (!e.relatedTarget?.closest?.('#sidebar-nav')) clearDropHighlights(); });
+        $('#sidebar-nav').addEventListener('drop', e => {
+            const link = sidebarDropTarget(e); if (!link) return; e.preventDefault(); const source = drag; drag = null; recentDrag = null; clearDropHighlights(); hideSidebarPreview();
+            const { navKind: kind, navId: id } = link.dataset;
+            if (kind === 'category') { if (addItemMembership(source.id, id)) { changed(); message('Added to category. Existing memberships kept.'); } return; }
+            const family = state.families.find(f => f.id === id); if (!family) return;
+            if (source.type === 'cat') { if (!state.categories.some(c => c.id === source.id)) return; if (!family.categoryIds.includes(source.id)) family.categoryIds.push(source.id); changed(); message('Category added to family.'); return; }
+            pendingFamilyDrop = { itemId: source.id, familyId: id }; $('#family-drop-title').textContent = 'Add item to ' + family.name;
+            const categories = state.categories.filter(c => c.id !== 'inbox' && family.categoryIds.includes(c.id));
+            $('#family-drop-category').innerHTML = categories.length ? categories.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('') : '<option value="">Create a category below</option>';
+            $('#family-drop-category').disabled = !categories.length; $('#family-drop-new').value = ''; $('#family-drop-status').textContent = ''; $('#family-drop-dialog').showModal();
+        });
+        $('#family-drop-form').onsubmit = e => {
+            e.preventDefault(); if (!pendingFamilyDrop) return; const family = state.families.find(f => f.id === pendingFamilyDrop.familyId); if (!family || !state.items.some(i => i.id === pendingFamilyDrop.itemId)) return;
+            const name = $('#family-drop-new').value.trim(); let categoryId = $('#family-drop-category').value;
+            if (name) { let category = state.categories.find(c => c.id !== 'inbox' && c.name.toLowerCase() === name.toLowerCase()); if (!category) { category = { id: uid(), name, collapsed: true, order: [], customImage: '' }; state.categories.push(category); } categoryId = category.id; if (!family.categoryIds.includes(categoryId)) family.categoryIds.push(categoryId); }
+            if (!family.categoryIds.includes(categoryId) || !addItemMembership(pendingFamilyDrop.itemId, categoryId)) { $('#family-drop-status').textContent = 'Choose a category or enter a new category name.'; return; }
+            pendingFamilyDrop = null; $('#family-drop-dialog').close(); changed(); message('Item added to the family’s category. Existing memberships kept.');
+        };
+        $('#family-drop-cancel').onclick = () => { pendingFamilyDrop = null; $('#family-drop-dialog').close(); };
+        $('#family-drop-dialog').addEventListener('cancel', () => { pendingFamilyDrop = null; });
+        document.addEventListener('dragend', () => { drag = null; recentDrag = null; clearDropHighlights(); });
+        $('#sidebar-nav').addEventListener('click', e => { const action = e.target.closest('[data-nav-action]'); if (action) { hideSidebarPreview(); document.getElementById(action.dataset.navAction)?.click(); return; } const toggle = e.target.closest('[data-nav-toggle]'); if (toggle) { const key = toggle.dataset.navToggle; expandedNav.has(key) ? expandedNav.delete(key) : expandedNav.add(key); hideSidebarPreview(); renderSidebar();[...$('#sidebar-nav').querySelectorAll('[data-nav-toggle]')].find(b => b.dataset.navToggle === key)?.focus(); return; } const link = e.target.closest('.nav-link'); if (!link) return; e.preventDefault(); navigateShelf(link.dataset.navKind, link.dataset.navId, link.dataset.navScope); });
+        $('#sidebar-preview').addEventListener('click', e => { const b = e.target.closest('[data-jump-kind]'); if (b) navigateShelf(b.dataset.jumpKind, b.dataset.jumpId); });
+
+
+        function includesQuery(values) { return values.some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(searchQuery)); }
+        function categoryNameMatches(c) { return includesQuery([c.name, ...state.families.filter(f => f.categoryIds.includes(c.id)).map(f => f.name)]); }
+        function itemMatches(i) { if (!searchQuery) return true; return includesQuery([i.title, i.url, i.author, ...state.categories.filter(c => i.categories.includes(c.id) || c.id === 'inbox' && !i.categories.length).map(c => c.name), ...state.families.filter(f => i.categories.some(id => f.categoryIds.includes(id))).map(f => f.name)]); }
+        function channelMatches(c) { return !searchQuery || includesQuery([c.title, c.url]); }
+        function visibleItemsFor(id) { return itemsFor(id).filter(itemMatches); }
+        function categoryMatches(c) { return !searchQuery || categoryNameMatches(c) || visibleItemsFor(c.id).length > 0; }
+        function familyMatches(f) { return !searchQuery || includesQuery([f.name]) || state.categories.some(c => f.categoryIds.includes(c.id) && categoryMatches(c)); }
+        function updateSearchStatus() { const count = state.items.filter(itemMatches).length, channels = state.channels.filter(channelMatches).length; $('#search-status').textContent = searchQuery ? `${count} matching playlists and videos; ${channels} matching channels.` : ''; $('#clear-search').classList.toggle('hidden', !searchQuery); }
+        $('#shelf-search').addEventListener('input', e => { searchQuery = e.target.value.trim().toLocaleLowerCase(); hideSidebarPreview(); render(); updateSearchStatus(); });
+        $('#clear-search').onclick = () => { searchQuery = ''; $('#shelf-search').value = ''; hideSidebarPreview(); render(); updateSearchStatus(); $('#shelf-search').focus(); };
+        $('#shelf-search').addEventListener('keydown', e => { if (e.key === 'Escape' && searchQuery) { e.preventDefault(); $('#clear-search').click(); } });
+        const typing = el => !!el?.closest?.('input,textarea,select,[contenteditable]');
+        document.addEventListener('keydown', e => { if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing(e.target) && !document.querySelector('dialog[open]')) { e.preventDefault(); $('#shelf-search').focus(); } });
+        document.addEventListener('paste', e => {
+            if (!ready || typing(e.target) || document.querySelector('dialog[open]')) return; const text = (e.clipboardData?.getData('text') || '').trim(); if (!text || /\s/.test(text)) return;
+            try { detectYouTube(text); } catch { return; } e.preventDefault(); $('#add-url').value = text; $('#add-section').requestSubmit();
+        });
+
+        async function dbHandle(action, value, key = 'handle') {
+            return new Promise((resolve, reject) => {
+                const req = indexedDB.open('youtube-shelf-file', 1);
+                req.onupgradeneeded = () => req.result.createObjectStore('settings'); req.onerror = () => reject(req.error); req.onblocked = () => reject(Error('Browser storage is blocked.'));
+                req.onsuccess = () => {
+                    const db = req.result; let result;
+                    try {
+                        const tx = db.transaction('settings', action === 'get' ? 'readonly' : 'readwrite'), store = tx.objectStore('settings'), request = action === 'get' ? store.get(key) : store.put(value, key);
+                        request.onsuccess = () => { result = request.result; }; tx.oncomplete = () => { db.close(); resolve(result); }; tx.onerror = tx.onabort = () => { db.close(); reject(tx.error || Error('Browser storage failed.')); };
+                    } catch (err) { db.close(); reject(err); }
+                };
+            });
+        }
+        const recoveryKey = 'shelf-recovery-v1';
+        let backedUpRevision = -1, backupQueue = Promise.resolve(), backupTime = 0;
+        function backupCollection() {
+            if (inHub) return Promise.resolve();   // the reader keeps this device's copy
+            const rev = revision, record = { savedAt: backupTime = Math.max(Date.now(), backupTime + 1), state, dirty, lastText, connected: !!(handle || remembered), filename: $('#filename').textContent };
+            // Serialize immediately so subsequent edits cannot change a queued backup.
+            const text = JSON.stringify(record), copy = JSON.parse(text); let local = false;
+            try { localStorage.setItem(recoveryKey, text); local = true; backedUpRevision = rev; } catch { }
+            const finish = () => { if (revision === rev) { backedUpRevision = rev; if (!handle && dirty) status('In this browser · Save to write your file'); } };
+            if (local) finish();
+            backupQueue = backupQueue.catch(() => { }).then(() => dbHandle('put', copy, 'recovery')).then(finish).catch(() => { if (!local && revision === rev) { status('Browser backup unavailable'); message('Browser storage is unavailable or full. Save or Download a copy before closing.'); } });
+            return backupQueue;
+        }
+        async function readRecovery() {
+            const candidates = []; try { const text = localStorage.getItem(recoveryKey); if (text) candidates.push(JSON.parse(text)); } catch { }
+            try { const record = await dbHandle('get', undefined, 'recovery'); if (record) candidates.push(record); } catch { }
+            for (const record of candidates.sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))) { try { const data = validate(record.state); return { ...record, state: data }; } catch { } }
+            return null;
+        }
+        async function remember(h) { try { await dbHandle('put', h); } catch { message('File connected for this session. This browser cannot remember the connection; use Open file next time.'); } }
+        async function loadHandle(h) { const f = await h.getFile(); if (f.size > 20 * 1024 * 1024) throw Error('Choose a collection file smaller than 20 MB.'); const text = await f.text(), data = validate(JSON.parse(text)); clearTimeout(timer); state = data; handle = h; lastText = text; dirty = false; revision++; $('#filename').textContent = f.name + ' · Connected file'; $('#reconnectbar').classList.add('hidden'); render(); status('Loaded from file'); remembered = h; await remember(h); await backupCollection(); }
+        async function save(ask = true) {
+            if (inHub) { clearTimeout(timer); return hubSave(); }
+            if (writing) return; if (!handle) { if (!ask) return; if (!canFiles) { download(); return; } try { const h = await showSaveFilePicker({ ...fileOptions, suggestedName: 'youtube-shelf.json' }); handle = h; lastText = await (await h.getFile()).text(); } catch (err) { if (err.name !== 'AbortError') message('Direct saving is unavailable here. Use Download a copy. ' + err.message); return; } }
+            writing = true; clearTimeout(timer); let successful = false; try {
+                const permission = { mode: 'readwrite' }; if (await handle.queryPermission(permission) !== 'granted') { if (!ask) { status('Unsaved changes · click Save to allow access'); return; } if (await handle.requestPermission(permission) !== 'granted') throw Error('Write access was not granted. Your changes are still here; use Download a copy.'); }
+                const disk = await (await handle.getFile()).text(); if (lastText !== null && disk !== lastText) throw Error('The file changed outside Shelf. Download a copy of your changes, then use Open file to reload the external version.');
+                const rev = revision, text = snapshot(); status('Saving…'); const w = await handle.createWritable(); try { await w.write(text); await w.close(); } catch (err) { try { await w.abort(); } catch { } throw err; } lastText = text; successful = true; dirty = rev !== revision; $('#filename').textContent = handle.name + ' · Auto-save connected'; status(dirty ? 'Unsaved changes · saving…' : 'Saved to file'); remembered = handle; await remember(handle); await backupCollection();
+            } catch (err) { status('Not saved'); message(err.message || 'Could not save. Download a copy to preserve your changes.'); } finally { writing = false; if (successful && dirty) timer = setTimeout(() => save(false), 600); }
+        }
+        function download() { const text = snapshot(), blob = new Blob([text], { type: 'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = 'youtube-shelf.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); status('Copy downloaded · original file unchanged'); message('Copy downloaded. Your collection also restores from this browser; the original JSON file is unchanged.'); }
+        $('#save').onclick = () => save(true); $('#download').onclick = download;
+        function mayOpen() { if (writing) { message('Wait for the current save to finish.'); return false; } return !dirty || confirm('There are changes not saved to the connected file. Open another file and discard those changes? Download a copy first if you want to keep them.'); }
+        $('#open').onclick = async () => { if (inHub) { $('#file-input').click(); return; } if (!mayOpen()) return; if (!canFiles) { $('#file-input').click(); return; } try { const [h] = await showOpenFilePicker(fileOptions); await loadHandle(h); message(); } catch (err) { if (err.name !== 'AbortError') { message('Could not open with direct access. Choose your JSON file using the regular picker.'); $('#file-input').click(); } } };
+        $('#file-input').onchange = async e => { const file = e.target.files[0]; if (!file) return; if (inHub) { e.target.value = ''; return uploadToHub(file); } try { if (file.size > 20 * 1024 * 1024) throw Error('Choose a collection file smaller than 20 MB.'); const data = validate(JSON.parse(await file.text())); clearTimeout(timer); state = data; handle = null; remembered = null; lastText = null; dirty = false; revision++; await dbHandle('put', null).catch(() => { }); $('#filename').textContent = file.name + ' · Import mode — download to save changes'; $('#reconnectbar').classList.add('hidden'); render(); status('Loaded from file'); await backupCollection(); message(); } catch (err) { message('File not loaded: ' + err.message); } e.target.value = ''; };
+        $('#reconnect').onclick = async () => { if (writing || !remembered) return; try { if (await remembered.requestPermission({ mode: 'readwrite' }) !== 'granted') throw Error('Access was not granted. You can still use Open file.'); if (dirty) { handle = remembered; $('#reconnectbar').classList.add('hidden'); await save(true); } else { await loadHandle(remembered); message(); } } catch (err) { message(err.message); } };
+        // In the hub: a file uploaded takes the place of what is on the shelf, after asking, and is saved on the hub.
+        async function uploadToHub(file) {
+            try {
+                if (file.size > 20 * 1024 * 1024) throw Error('Choose a collection file smaller than 20 MB.');
+                const data = validate(JSON.parse(await file.text()));
+                const n = data.items.length, here = state.items.length;
+                if (here && !confirm(`Put “${file.name}” (${n} item${n === 1 ? '' : 's'}) in place of what is on this shelf now (${here} item${here === 1 ? '' : 's'})? The hub keeps the version before.`)) return;
+                state = data; changed(); message(`“${file.name}” is on the shelf, and is being saved on the hub.`);
+            } catch (err) { message('File not loaded: ' + err.message); }
+        }
+        $('#upload').onclick = () => $('#open').click();
+        // The add button's menu: each line goes to what it names.
+        document.querySelectorAll('#add-menu [data-add]').forEach(b => b.addEventListener('click', () => {
+            const to = { link: '#add-url', category: '#category-name', family: '#family-name' }[b.dataset.add];
+            if (b.dataset.add === 'upload') { $('#open').click(); return; }
+            const field = $(to); field.scrollIntoView({ block: 'center', behavior: 'smooth' }); field.focus({ preventScroll: true });
+        }));
+        window.addEventListener('beforeunload', e => { if (inHub) return; if ((dirty && backedUpRevision !== revision) || writing) { e.preventDefault(); e.returnValue = ''; } });
+        async function init() {
+            if (inHub) {
+                $('#open').textContent = 'Upload a file…'; $('#download').title = 'Download the collection as a JSON file';
+                const a = await askHub({ shelf: 'load' });
+                for (const [k, v] of Object.entries(a.prefs || {})) if (typeof v === 'string') prefsHeld.set(k, v);
+                loadLayout();
+                if (a.text) { try { state = validate(JSON.parse(a.text)); } catch (err) { message('The shelf on the hub could not be read: ' + err.message); } }
+                revision++; render(); $('#filename').textContent = a.where || 'On the hub'; status(a.say || 'Ready'); ready = true;
+                return;
+            }
+            loadLayout(); render(); let recovered = false;
+            try {
+                const recovery = await readRecovery();
+                if (recovery) { state = recovery.state; dirty = !!recovery.dirty; lastText = typeof recovery.lastText === 'string' ? recovery.lastText : null; backupTime = recovery.savedAt || 0; revision++; backedUpRevision = revision; recovered = true; $('#filename').textContent = recovery.filename || 'Restored collection'; render(); status(dirty ? 'Restored browser backup · JSON has unsaved changes' : 'Restored from this browser'); }
+                remembered = await dbHandle('get').catch(() => null);
+                // An imported collection must never reconnect to an older collection's file.
+                if (recovery && !recovery.connected) remembered = null;
+                if (remembered && canFiles) {
+                    if (await remembered.queryPermission({ mode: 'readwrite' }) === 'granted') {
+                        if (recovered && dirty) { handle = remembered; await save(false); } else await loadHandle(remembered);
+                    } else { $('#reconnectlabel').textContent = (recovered ? 'Collection restored. Reconnect to save to ' : 'Last collection: ') + remembered.name; $('#reconnectbar').classList.remove('hidden'); }
+                }
+            } catch { message(recovered ? 'Your browser copy is restored. Reconnect or open the file to restore disk access.' : 'Use Open file to load your collection.'); }
+            finally { ready = true; }
+            if (!recovered && !handle && !canFiles) $('#filename').textContent = 'Portable mode · Open JSON to load; Download copy to save';
+        }
+
+        init();
+    </script>
+</body>
+
+</html>

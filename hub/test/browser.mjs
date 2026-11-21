@@ -1184,6 +1184,50 @@ const checks = [
     check(t, notesOnDisk().some((n) => n.text === text), 'a note made with the small store full survives a reload and is sent');
   }],
 
+  // YouTube Shelf, an app of the hub (21 November 2026, asked): served as a stranger, framed in a pane, its collection a
+  // file on the hub written by the reader for it; an add button at the foot and Upload in its bar; a link out asked about.
+  ['YouTube Shelf, an app of the hub', async (t) => {
+    const data = join(ws, 'Apps', 'YouTube Shelf', 'youtube-shelf.json');
+    rmSync(join(ws, 'Apps'), { recursive: true, force: true });
+    const p = await page(t);
+    const head = await p.request.get(base + '/apps/yt-shelf.html');
+    const csp = head.headers()['content-security-policy'] || '';
+    check(t, head.ok() && /(^|;)\s*sandbox\b/.test(csp) && !/allow-same-origin/.test(csp) && /connect-src https:/.test(csp), `served as a stranger: a sandbox without allow-same-origin (${csp.slice(0, 90)}…)`);
+    await open(p, 'app:yt-shelf');
+    await until(p, () => document.querySelector('.pane.active iframe.hubApp'));
+    const frame = await (await p.$('.pane.active iframe.hubApp')).contentFrame();
+    await frame.waitForFunction(() => /new shelf|From the hub|On this device/.test(document.getElementById('status').textContent), null, { timeout: 8000 });
+    const alone = await frame.evaluate(() => { try { localStorage.length; return 'storage'; } catch { return 'none'; } });
+    await frame.fill('#category-name', 'Lectures to watch');
+    await frame.press('#category-name', 'Enter');
+    await frame.waitForFunction(() => document.getElementById('status').textContent === 'Saved on the hub', null, { timeout: 8000 });
+    const onHub = existsSync(data) && readFileSync(data, 'utf8').includes('Lectures to watch');
+    check(t, alone === 'none' && onHub, `with no storage of its own (${alone}), a category added is saved on the hub as “Apps/YouTube Shelf/youtube-shelf.json” (${onHub})`);
+    // The add button at the foot, and Upload in the bar.
+    const fab = await frame.evaluate(() => { const s = document.querySelector('#add-menu > summary'), r = s.getBoundingClientRect(); s.click(); const items = [...document.querySelectorAll('#add-menu .menu-list button')].filter((b) => b.getClientRects().length).map((b) => b.textContent); const up = document.getElementById('upload'); return { inView: r.bottom <= innerHeight && r.right <= innerWidth && r.width >= 44, items, upload: up.getClientRects().length > 0 && up.textContent }; });
+    check(t, fab.inView && fab.items.join('|') === 'Add a YouTube link|New category|New family|Upload a collection file…' && /Upload/.test(fab.upload), `a "+" at the foot with what can be added or uploaded, and "Upload" in the bar (${JSON.stringify(fab)})`);
+    // A file uploaded takes the shelf's place, after asking, and is saved on the hub.
+    const upload = { version: 6, lastAddCategory: 'inbox', recentSort: 'latest', recentOrder: [], families: [], channels: [], channelSort: 'latest', categories: [{ id: 'inbox', name: 'Uncategorized', collapsed: true, order: [] }, { id: 'c2', name: 'From my file', collapsed: false, order: [] }], items: [] };
+    frame.page().once('dialog', (d) => d.accept());
+    await frame.setInputFiles('#file-input', { name: 'mine.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(upload)) });
+    await frame.waitForFunction(() => document.body.textContent.includes('From my file') && document.getElementById('status').textContent === 'Saved on the hub', null, { timeout: 8000 });
+    check(t, readFileSync(data, 'utf8').includes('From my file'), 'a collection file uploaded is on the shelf and saved on the hub');
+    // Opened again: from the hub.
+    await p.reload();
+    await until(p, () => document.querySelector('.pane.active iframe.hubApp'));
+    const again = await (await p.$('.pane.active iframe.hubApp')).contentFrame();
+    await again.waitForFunction(() => document.getElementById('status').textContent === 'From the hub' && document.body.textContent.includes('From my file'), null, { timeout: 8000 });
+    // Asked without the token: no answer. A link out: the reader's dialog with its address.
+    const unasked = await again.evaluate(() => new Promise((res) => { const on = (e) => { if (e.data?.id === 4242) res('answered'); }; addEventListener('message', on); parent.postMessage({ shelf: 'load', id: 4242 }, '*'); setTimeout(() => res('no answer'), 800); }));
+    await again.evaluate(() => { const a = document.createElement('a'); a.href = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'; a.target = '_blank'; a.textContent = 'out'; document.body.append(a); a.click(); });
+    await until(p, () => /youtube\.com\/watch/.test(document.querySelector('.outAsk .outUrl')?.textContent || ''));
+    check(t, unasked === 'no answer', `opened again it reads the hub's file; a message without the page's token is not answered (${unasked}); a link out shows the reader's dialog with its address`);
+    await p.evaluate(() => document.querySelector('.outAsk button:not(.main)')?.click());
+    // Under "Apps" in the file list.
+    const listed = await p.evaluate(() => [...document.querySelectorAll('#tree [data-page="app:yt-shelf"]')].length);
+    check(t, listed >= 1, `a line for it under "Apps" (${listed})`);
+  }],
+
   // With search to get around, the notices laid over the page (here "a newer version of the reader is ready") come into
   // the search while it is open, under its box, where they are not hidden by it; and go back over the page when it closes.
   ['newer version, in the search', async (t) => {

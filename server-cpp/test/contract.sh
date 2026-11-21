@@ -133,9 +133,9 @@ run() { # run <port> <root> <log>: the request script
   hreq() { # like req, but also shows the headers that matter for partial downloads
     local label="$1"; shift
     echo "## $label"
-    curl -s -m 5 -b "$JAR" -D - -o "$WORK/body" "$@" | tr -d '\r' | grep -iE '^(HTTP/|content-range|accept-ranges|content-type|content-length|content-security-policy|x-content-type-options|x-frame-options|referrer-policy|permissions-policy|cross-origin-)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/' | tr 'A-Z' 'a-z' | sort | { if [ "$label" = "page headers" ]; then grep -v '^content-length'; else cat; fi; }
+    curl -s -m 5 -b "$JAR" -D - -o "$WORK/body" "$@" | tr -d '\r' | grep -iE '^(HTTP/|content-range|accept-ranges|content-type|content-length|content-security-policy|x-content-type-options|x-frame-options|referrer-policy|permissions-policy|cross-origin-)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/' | tr 'A-Z' 'a-z' | sort | { if [ "$label" = "page headers" ] || [ "$label" = "app headers" ]; then grep -v '^content-length'; else cat; fi; }
     # The page itself changes whenever the reader does: its headers are the contract, not its text.
-    if [ "$label" = "page headers" ]; then echo "body: (the page)"; else echo "body: $(cat "$WORK/body")"; fi
+    if [ "$label" = "page headers" ] || [ "$label" = "app headers" ]; then echo "body: (the page)"; else echo "body: $(cat "$WORK/body")"; fi
   }
   J=(-H 'Content-Type: application/json')
   # Before pairing: the page itself is public, nothing else is.
@@ -465,6 +465,9 @@ print(sorted((d['title'].replace(sys.argv[1], '<long>'), d.get('asked', '').repl
   req "files, escape"         body "$B/api/files?path=../.."
   req "module, none such"     status-only "$B/js/nope.js"
   req "module, odd name"      status-only "$B/js/..%2Fapp.js"
+  hreq "app headers"          "$B/apps/yt-shelf.html"
+  req "app, none such"        status-only "$B/apps/nope.html"
+  req "app, odd name"         status-only "$B/apps/..%2Findex.html"
   req "other site posts a note" body -X POST "${J[@]}" -H 'Origin: http://evil.example' -d '{"doc":"a/1-doc.md","text":"planted"}' "$B/api/notes"
   req "other site uploads"      body -X POST -H 'Origin: https://evil.example' --data-binary 'x' "$B/api/upload?path=planted.md"
   req "sandboxed page posts"    body -X POST "${J[@]}" -H 'Origin: null' -d '{"doc":"a/1-doc.md","text":"planted"}' "$B/api/notes"

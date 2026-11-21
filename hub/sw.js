@@ -85,6 +85,9 @@ self.addEventListener('fetch', (e) => {
   // A page that runs its own scripts apart from the reader (/raw/<page>?app=1: runsItself in app.js), likewise kept once
   // the reader has kept the file, so it opens and runs with the hub out of reach. See page().
   if (e.request.method === 'GET' && url.origin === location.origin && url.pathname.startsWith('/raw/') && url.searchParams.get('app') === '1') { e.respondWith(page(url)); return; }
+  // An app of the hub's own (/apps/<name>.html: showHubApp in app.js): kept the first time it is opened, as such a page
+  // is, so it opens with the hub out of reach.
+  if (e.request.method === 'GET' && url.origin === location.origin && /^\/apps\/[a-z0-9-]+\.html$/.test(url.pathname)) { url.searchParams.set('keep', '1'); e.respondWith(page(url, url.pathname)); return; }
   if (e.request.method !== 'GET' || url.origin !== location.origin || !(SHELL.includes(url.pathname) || LATER.includes(url.pathname) || url.pathname.startsWith(ENGINE) || url.pathname.startsWith(DEVBOX) || url.pathname.startsWith(OCR))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE), held = await cache.match(url.pathname);
@@ -175,8 +178,8 @@ async function cards(url) {
 // frame lets this worker answer for it, so it is the page's policy that keeps it a stranger to the reader: a copy is
 // kept and handed over only with the hub's `sandbox` and no `allow-same-origin` in it. An answer of the hub's that has
 // another policy (the page no longer runs) is passed on as it is, and any copy let go; one with none is not shown.
-async function page(url) {
-  const cache = await caches.open(CACHE), key = url.pathname + '?app=1', held = await cache.match(key), keep = url.searchParams.get('keep') === '1';
+async function page(url, under = url.pathname + '?app=1') {
+  const cache = await caches.open(CACHE), key = under, held = await cache.match(key), keep = url.searchParams.get('keep') === '1';
   const ctl = new AbortController(), timer = held ? setTimeout(() => ctl.abort(), CARDS_WAIT) : 0;
   try {
     const r = await fetch(url.pathname, { signal: ctl.signal, credentials: 'same-origin' });

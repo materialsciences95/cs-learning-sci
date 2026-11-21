@@ -62,7 +62,7 @@ Asked: "Continue next phase". On `feature/step-3`, its pull request into `claude
 - [ ] 6. Metadata: read from the file, the user's edits in the hub win, the file never changed, many edited at once. The Music page for listening; a quick voice memo button; the Studio page (Songs, Ideas, My tracks, Studying, built from tags).
 - [ ] 7. Sheets as the note view of a collection; clips in sheets, replies on a sheet's passages; Focus Aid on the suite's certificate with rules on both sides for what goes in and out (`ORGANIZATION.md`, Section 12). The decision of 25 October (nothing goes back to Focus Aid) stands except between the user's own paired suite apps: replies on a Focus Aid clip show in both. The clipboard is never sent to the hub.
 - [ ] 8. Works: one id for a document with its addresses and its files; the engine's work id.
-- [ ] yt-shelf: an app in the nav now (it is one HTML page with its data in a JSON file; add it under "Apps" by its address), folded into Web archive later with its data converted.
+- [x] yt-shelf: an app in the nav now (built 21 November 2026: "YouTube Shelf, an app of the hub", below; `REVIEW.md` 156). [ ] Folded into Web archive later with its data converted.
 
 ## The newer version's button in the open search (21 November 2026)
 
@@ -70,6 +70,23 @@ Asked: "'A new version - click to reload' button should show on the search mode 
 
 - [x] While the search is open they are in it, under its box, and go back over the page when it closes (`SEEK_NOTICES`, `seekNoticesIn` in `app.js`, called by `openSeek` and `closeSeek`). Browser check "newer version, in the search": over the page with the search closed, under the box and the topmost thing where it is drawn while open, back after Escape; "search to get around" and "full storage, in the search" pass run again. `test:scale` passes.
 - [ ] Not seen on the iPhone (checked in Chromium at a computer's size only).
+
+## Search mode: the front page's pictures centred (21 November 2026, asked)
+
+Asked: "center the chosen frontpage images on the search mode modal also, not left aligned".
+
+- [x] The pictures in the open search take as many columns as there are pictures, up to five, and the block is centred (`--n` on `.seekPics`, set in `drawNow`). Seen in Chromium; not on the iPhone.
+
+## YouTube Shelf, an app of the hub (21 November 2026; `REVIEW.md` 156)
+
+Asked: "add the new yt-shelf there as an app with its data kept with it? Make the +, upload easier to find on youtube-shelf html while we're at it", pushed straight to `claude/new-system`. `ORGANIZATION.md`, Section 11, "yt-shelf", way 1.
+
+- [x] **The app** is `hub/apps/yt-shelf.html`, the user's page as attached, with a hub mode added: served at `/apps/yt-shelf.html` (`/apps/<name>.html`, plain names only) as a stranger, the policy a page named under `"scripts"` has (`CSP_APP` in `hub.cpp`: a sandbox without allow-same-origin, its own inline script, connections and pictures over `https:` for YouTube's titles and thumbnails; no request to the hub, no cookie, no storage of the reader's). Its page in the reader is `app:yt-shelf` (`HUB_APPS`, `showHubApp` in `app.js`), first under "Apps" in the file list and on the short home; the contents button calls it an app.
+- [x] **Its data kept with it, on the hub**: the collection is `Apps/YouTube Shelf/youtube-shelf.json` in the workspace, the same JSON the page opens and saves by itself, so it can be downloaded, kept on a device or opened by the page alone. The app asks the reader by message (`load`, `save`, `pref`), each with the token the reader put in its address (a page the frame were taken to would not have it); the reader reads it from `/raw/`, writes it with `POST /api/upload` (`&replace=1`), replacing only the version it last read (`/api/sha256`): changed on another device meanwhile, the hub's is kept and shown, this device's written beside it as "youtube-shelf (from this device, <time>).json". With the hub out of reach, this device's copy is kept (`appdata:<id>:<root>`) and sent when it answers (`cameBack`). Its preferences (theme, layout, the YouTube key if "remember" is ticked) are kept on the device by the reader (`appprefs:<id>`), never sent. A link out of the app opens through `goOutside`, with its address shown.
+- [x] **The "+" and Upload easier to find** (in the page itself, alone or in the hub): a round "+" at the foot of the screen, always there, with "Add a YouTube link", "New category", "New family" and "Upload a collection file…"; and "⇪ Upload" in the bar beside Save (it was "Open file…" in the ⋯ menu). In the hub an upload takes the shelf's place after asking, and is saved on the hub (its version before kept by the hub's replace).
+- [x] Offline: the service worker keeps `/apps/<name>.html` when first opened and hands it over only with its sandbox (`page` in `sw.js`, as for a scripted page).
+- [x] Checked in Chromium against the real `hubd`: browser suite "YouTube Shelf, an app of the hub" (the policy; no storage of its own; a category added saved on the hub as the file; the "+" at the foot and its four lines, Upload in the bar; a file uploaded saved on the hub; opened again from the hub; a message without the token not answered; a link out asks; its line under "Apps"); the page opened by itself from disk runs with no error, as before; `make test` (342 requests: the app's headers, a name that is not there and one that climbs out, recorded; the small profile differs only in the quota).
+- [ ] Not tried with the hub out of reach in the offline suite (the page kept, this device's copy shown and sent later): written, not checked. Not seen on the iPhone or in any WebKit. The two display faces of the page (Ballet, DotGothic16, from Google Fonts) are not loaded in the hub (its policy loads no stylesheet from elsewhere): it falls back to the device's script and monospace faces, which on a computer without Snell Roundhand makes the big title run into the line under it; serving the two faces from the hub would mend it. Folding it into Web archive is still to do (`ORGANIZATION.md`, way 2).
 
 ## Ask before opening a link outside the hub (21 November 2026; `REVIEW.md` 152)
 

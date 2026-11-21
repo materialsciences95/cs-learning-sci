@@ -2907,6 +2907,16 @@ static http::Response answer(http::Request &req) {
     }
     if (p == "/manifest.webmanifest") return asset_response(WWW + p, "application/manifest+json");
     if (p == "/icon-192.png" || p == "/icon-512.png" || p == "/apple-touch-icon.png") return asset_response(WWW + p, "image/png");
+    // The hub's own apps (hub/apps/<name>.html, 21 November 2026: YouTube Shelf first): pages of their own that the
+    // reader frames, by plain names only. Each runs as a stranger, as a page named under "scripts" does (CSP_APP: a
+    // sandbox without allow-same-origin, so no cookie, storage or request of the reader's); what it keeps on the hub
+    // it hands to the reader, which writes it as any file (`showHubApp` in hub/app.js).
+    if (starts_with(p, "/apps/") && p.size() > 11 && p.compare(p.size() - 5, 5, ".html") == 0 &&
+        std::all_of(p.begin() + 6, p.end() - 5, [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-'; })) {
+      http::Response r = asset_response(WWW + p, "text/html");
+      if (r.status < 400) r.extra += CSP_APP;
+      return r;
+    }
     // The reader's own modules: hub/js/<name>.js, by plain names only.
     if (starts_with(p, "/js/") && p.size() > 7 && p.compare(p.size() - 3, 3, ".js") == 0 &&
         std::all_of(p.begin() + 4, p.end() - 3, [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-'; })) {
