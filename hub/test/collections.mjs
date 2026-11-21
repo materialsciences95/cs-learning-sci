@@ -1,7 +1,7 @@
 // The collections' helpers (hub/js/collections.js) on their own, in Node: the tree with a loop and an orphan, the way
 // down, the merge of two lists made apart, the members through a reference, and which uploads are filed.
 //   node test/collections.mjs
-import { validCollections, tree, chain, below, merge, membersOf, filedTops, targetKind, targetPath, collPath, collIdOf, isCollPath, newId, ID } from '../js/collections.js';
+import { validCollections, tree, chain, below, merge, membersOf, filedTops, targetKind, targetPath, collPath, collIdOf, isCollPath, newId, ID, isGroup, groupMembers, tagsFor, translate, placeIn, cleanTags } from '../js/collections.js';
 
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
@@ -57,6 +57,80 @@ check(targetKind('#fav') === 'tag' && targetKind('collection:p') === 'collection
 check(targetPath('a%20b/') === 'a b' && targetPath('a.md#note:1') === 'a.md' && targetPath('#t') === '' && targetPath('%E0%A4%A') === '%E0%A4%A', 'the path in a target, decoded, or as it is when it cannot be');
 check(collPath('p') === 'collection:p/' && isCollPath('collection:p/') && !isCollPath('collection:p') && collIdOf('collection:p/') === 'p' && collIdOf('collection:p') === 'p' && collIdOf('x/') === '', 'a collection\'s page path and the id in it');
 check(same([...filedTops([{ id: 'a', name: 'A', items: [{ target: 'docs/' }, { target: 'deep/inner/' }, { target: 'loose.md' }, { target: '#t' }] }])], ['docs']), 'filed tops: only a top folder\'s own line counts');
+
+
+// ---- a collection as a group of tags (ORGANIZATION.md, step 3) ----
+// Validity: a group keeps its tags, own tag, rules and keep, cleaned; never a parent.
+{
+  const g = validCollections([{ id: 'g', name: 'G', v: 2, parent: 'x', own: 'RAFT', tags: ['raft', '#Raft', 'mit:ds', ''], rule: { kinds: ['video'], nope: 1 }, except: {}, keep: ['a.md', 'a.md', ''], items: [] }])[0];
+  check(isGroup(g) && same(g.tags, ['raft', 'mit:ds']) && g.own === 'raft' && same(g.rule, { kinds: ['video'] }) && !('except' in g) && same(g.keep, ['a.md']) && !('parent' in g), 'group: tags each once, own one of them as written there, an empty exclusion and a parent dropped: ' + JSON.stringify(g));
+  check(!('own' in validCollections([{ id: 'g', name: 'G', v: 2, own: 'other', tags: ['raft'], items: [] }])[0]), 'group: an own tag that is not among its tags is dropped');
+  check(!isGroup(validCollections([{ id: 'o', name: 'O', tags: ['raft'], items: [] }])[0]) && !('tags' in validCollections([{ id: 'o', name: 'O', tags: ['raft'], items: [] }])[0]), 'an old collection (no v) keeps no tags');
+  check(cleanTags(Array.from({ length: 70 }, (_, i) => 't' + i)).length === 50, 'at most 50 tags');
+}
+// Members: any of its tags, a parent bringing what is under it, the rule added, the exclusion taken away, keep winning.
+{
+  const facts = {
+    'mit/l1.md': { kind: 'document', tags: ['mit:ds:week-one'] }, 'mit/talk.mp4': { kind: 'video', tags: ['mit:ds'] },
+    'raft.pdf': { kind: 'document', tags: ['raft'] }, 'draft.md': { kind: 'document', tags: ['raft', 'draft'] },
+    'loose/paxos.md': { kind: 'document', tags: [], name: 'paxos notes.md' }, 'other.md': { kind: 'document', tags: ['other'] },
+  };
+  const tagged = (name) => Object.keys(facts).filter((p) => facts[p].tags.some((t) => t === name || t.startsWith(name + ':')));
+  const ex = (target) => (target.startsWith('#') ? tagged(target.slice(1)) : targetKind(target) === 'file' ? (facts[targetPath(target)] ? [targetPath(target)] : []) : []);
+  const ctx = { expand: ex, universe: () => Object.keys(facts), factsOf: (p) => ({ path: p, name: p, ...facts[p] }), now: 0, within: (t) => new Set(ex(t)) };
+  const g = { id: 'g', name: 'G', v: 2, tags: ['mit', 'raft'], items: [] };
+  check(same([...groupMembers(g, ctx).members].sort(), ['draft.md', 'mit/l1.md', 'mit/talk.mp4', 'raft.pdf']), 'members: any of its tags, a parent bringing what is under it');
+  const withRule = { ...g, rule: { words: 'paxos', untagged: true } };
+  const m2 = groupMembers(withRule, ctx);
+  check(m2.members.has('loose/paxos.md') && m2.found.has('loose/paxos.md') && m2.found.size === 1, 'members: the rule adds what no tag holds, every part holding, and says it found it');
+  const withExcept = { ...withRule, except: { kinds: ['video'], tags: ['draft'] } };
+  const m3 = groupMembers(withExcept, ctx);
+  check(!m3.members.has('mit/talk.mp4') && !m3.members.has('draft.md') && same(m3.excluded.get('mit/talk.mp4'), ['kinds']) && same(m3.excluded.get('draft.md'), ['tags']) && m3.members.size === 3, 'members: the exclusion takes away what any part catches, saying which part');
+  const kept = groupMembers({ ...withExcept, keep: ['draft.md'] }, ctx);
+  check(kept.members.has('draft.md') && !kept.excluded.has('draft.md') && kept.excluded.size === 1, 'members: keep wins over the exclusion');
+  check(groupMembers({ ...g, items: [{ target: 'other.md' }, { target: 'collection:x' }] }, ctx).members.has('other.md'), 'members: an item still in it (a heading, a note) counts; a collection named in it is not followed');
+  check(same([...membersOf([g], 'g', ex)].sort(), ['draft.md', 'mit/l1.md', 'mit/talk.mp4', 'raft.pdf']) && membersOf([withExcept], 'g', ex, new Set(), ctx).size === 3, 'membersOf: a group with the context worked out in full, without it from its tags alone');
+  const outer = [{ id: 'o', name: 'O', items: [{ target: 'collection:g' }] }, withExcept];
+  check(membersOf(outer, 'o', ex, new Set(), ctx).size === 3, 'membersOf: an old collection referring to a group takes what the group holds');
+}
+// Translating today's collections: #tag items become tags, files and folders go under the tag made from its name,
+// a collection it refers to and one inside it become their tags, a loop is cut; headings and notes stay as items.
+{
+  const tagFor = (name) => name.trim().toLowerCase().replace(/\s+/g, '-');
+  const list = [
+    { id: 'ds', name: 'Distributed systems', ts: 1, items: [{ target: '#raft', ts: 1 }, { target: 'papers/', ts: 1 }, { target: 'a.md', ts: 1 }, { target: 'collection:cons', ts: 1 }, { target: 'b.md#note:n1', ts: 1 }, { target: 'b.md#intro', ts: 1 }] },
+    { id: 'cons', name: 'Consensus', items: [{ target: 'paxos.md' }, { target: '#paxos' }, { target: 'collection:ds' }, { target: 'c.md#note:n2' }] },
+    { id: 'kid', name: 'Week one', parent: 'ds', items: [{ target: 'w1/' }] },
+    { id: 'g', name: 'Grouped', v: 2, own: 'grouped', tags: ['grouped', 'x:y'], items: [] },
+  ];
+  const t = translate(list, 'ds', tagFor, null, 99);
+  check(t.coll.v === 2 && t.coll.id === 'ds' && t.coll.ts === 99 && t.coll.own === 'distributed-systems', 'translate: the id kept, the own tag from its name: ' + JSON.stringify(t.coll));
+  check(same(t.coll.tags, ['distributed-systems', 'raft', 'consensus', 'paxos', 'week-one']), 'translate: its tags in order: its own, its #tags, those a collection it refers to stands for, those of one inside it: ' + JSON.stringify(t.coll.tags));
+  const under = Object.fromEntries(t.under.map((u) => [u.tag, u.targets]));
+  check(same(under, { 'distributed-systems': ['papers/', 'a.md'], consensus: ['paxos.md'], 'week-one': ['w1/'] }), 'translate: what goes under each tag made: ' + JSON.stringify(under));
+  check(same(t.coll.items.map((i) => i.target), ['b.md#note:n1', 'b.md#intro']), 'translate: its own headings and notes stay as items; those of the one it refers to stay there');
+  check(same(t.freed, ['kid']) && same(t.followed, ['cons', 'kid']), 'translate: the collection inside let out to the top; what was followed, the loop back to itself cut');
+  check(same(translate(list, 'ds', tagFor, 'ds:all', 1).coll.tags[0], 'ds:all') && translate(list, 'ds', tagFor, 'ds:all', 1).under[0].tag === 'ds:all', 'translate: the user\'s own name for its tag is taken');
+  check(translate(list, 'g', tagFor) === null && translate(list, 'nope', tagFor) === null, 'translate: a group, or no such collection: nothing');
+  const via = tagsFor(list, 'g', tagFor);
+  check(same(via.tags, ['grouped', 'x:y']) && via.under.size === 0, 'tagsFor: a group stands for its own tags');
+  const t2 = translate([{ id: 'r', name: 'Raft', items: [{ target: '#raft' }] }], 'r', tagFor);
+  check(same(t2.coll.tags, ['raft']), 'translate: a collection named as a tag it holds joins that tag (the clash, joined)');
+  // Placing things into a group by hand.
+  const p = placeIn(list, list[3], ['#new', 'f.md', 'dir/', 'f.md#note:z', 'collection:cons', 'collection:g', 'https://x'], tagFor);
+  check(same(p.tags.slice(0, 3), ['new', 'consensus', 'paxos']) && p.tags.includes('distributed-systems'), 'placeIn: a tag joins, a collection by what it stands for (and what that refers to): ' + JSON.stringify(p.tags));
+  check(same(p.under, ['f.md', 'dir/']) && same(p.items, ['f.md#note:z', 'https://x']) && p.alsoUnder.some((u) => u.tag === 'consensus' && u.targets.includes('paxos.md')), 'placeIn: files and folders under its own tag, a note as an item, an old collection\'s files under its name\'s tag');
+  check(tree([{ id: 'g', name: 'G', v: 2, tags: [], items: [] }, { id: 'k', name: 'K', parent: 'g', items: [] }]).roots.length === 2 && chain([{ id: 'g', name: 'G', v: 2, tags: [], items: [] }, { id: 'k', name: 'K', parent: 'g', items: [] }], 'k').length === 1, 'a collection whose parent is a group is at the top: a group holds none inside it');
+}
+// Merging where one side is a group: the group changed later is taken whole; an old-shaped side adds only what it was given after.
+{
+  const old = [{ id: 'm', name: 'M', ts: 5, items: [{ target: 'a.md', ts: 1 }, { target: 'late.md', ts: 20 }] }];
+  const grp = [{ id: 'm', name: 'M', ts: 10, v: 2, own: 'm', tags: ['m'], except: { kinds: ['video'] }, items: [] }];
+  const m1 = merge(old, grp), m2 = merge(grp, old);
+  check(isGroup(m1[0]) && same(m1[0].items.map((i) => i.target), ['late.md']) && same(m2, m1), 'merge: a group and an old shape: the group, with only what was added after it was made, in either order: ' + JSON.stringify(m1));
+  const g1 = [{ id: 'g', name: 'G', ts: 1, v: 2, tags: ['a', 'b'], items: [] }], g2 = [{ id: 'g', name: 'G2', ts: 2, v: 2, tags: ['a'], items: [] }];
+  check(same(merge(g1, g2)[0].tags, ['a']) && same(merge(g2, g1)[0].tags, ['a']) && merge(g1, g2)[0].name === 'G2', 'merge: two groups: the later whole (a tag taken out stays out)');
+}
 
 console.log(`collections: ${n - bad} of ${n} checks ok`);
 if (bad) process.exit(1);

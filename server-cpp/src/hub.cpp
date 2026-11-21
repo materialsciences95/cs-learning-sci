@@ -1282,6 +1282,59 @@ static bool plain_text(const cJSON *v, size_t most) {
   const string t = v->valuestring;
   return !t.empty() && t.size() <= most && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
 }
+
+// ---- rules (a sheet's, and a collection's rule and exclusion) -------------------------------------------------------
+// A rule as a page sent it, cleaned (13 November 2026 for sheets; 21 November 2026 for collections, ORGANIZATION.md,
+// step 3: one rule language, the reader's js/rules.js). Every part optional, each left out when empty: "where"
+// (targets as a collection's items are, up to 1000 bytes), up to 50 of each list; "days" (the last so many, 1 to 36500)
+// or "since" (a time); "words" (text, up to 200 bytes). For a sheet ("notes"): "types" (highlight type ids) and "kinds"
+// ("note", "highlight"). For a collection: "tags" (tag names, text up to 160 bytes, each once in lower case), "kinds"
+// (Kind ids: 1 to 20 small letters) and "untagged" (true). Data, never code: the server reads nothing in it beyond this.
+// A tag's name as a list of a collection gives it: any "#" before it is not part of it (as the reader's cleanName).
+static string unhash(const char *t) { string s = t ? t : ""; size_t at = s.find_first_not_of('#'); return at == string::npos ? "" : s.substr(at); }
+static cJSON *clean_rule(const cJSON *rule, bool notes) {
+  cJSON *r = cJSON_CreateObject();
+  if (!cJSON_IsObject(rule)) return r;
+  const auto is_id = [](const cJSON *v) {
+    if (!cJSON_IsString(v) || !v->valuestring) return false;
+    const string t = v->valuestring;
+    return !t.empty() && t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
+  };
+  const auto kind_id = [](const cJSON *v) {
+    if (!cJSON_IsString(v) || !v->valuestring) return false;
+    const string t = v->valuestring;
+    return !t.empty() && t.size() <= 20 && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return ch >= 'a' && ch <= 'z'; });
+  };
+  const std::vector<const char *> keys = notes ? std::vector<const char *>{"types", "kinds", "where"} : std::vector<const char *>{"tags", "kinds", "where"};
+  for (const char *key : keys) {
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(rule, key), *v;
+    if (!cJSON_IsArray(list)) continue;
+    cJSON *out = cJSON_CreateArray();
+    std::set<string> seen;
+    int n = 0;
+    cJSON_ArrayForEach(v, list) {
+      if (n >= 50) break;
+      const string k = key;
+      bool ok = k == "types" ? is_id(v)
+              : k == "where" ? plain_text(v, 1000)
+              : k == "tags" ? plain_text(v, TAG_NAME_MOST)
+              : notes ? cJSON_IsString(v) && v->valuestring && (!strcmp(v->valuestring, "note") || !strcmp(v->valuestring, "highlight"))
+              : kind_id(v);
+      const string value = k == "tags" ? unhash(v->valuestring) : string(v->valuestring);
+      if (!ok || value.empty() || !seen.insert(k == "tags" ? lower(value) : value).second) continue;
+      cJSON_AddItemToArray(out, cJSON_CreateString(value.c_str()));
+      n++;
+    }
+    if (n) cJSON_AddItemToObject(r, key, out); else cJSON_Delete(out);
+  }
+  if (!notes && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rule, "untagged"))) cJSON_AddBoolToObject(r, "untagged", true);
+  const cJSON *days = cJSON_GetObjectItemCaseSensitive(rule, "days"), *since = cJSON_GetObjectItemCaseSensitive(rule, "since"), *words = cJSON_GetObjectItemCaseSensitive(rule, "words");
+  if (cJSON_IsNumber(days) && days->valuedouble >= 1 && days->valuedouble <= 36500) cJSON_AddNumberToObject(r, "days", static_cast<double>(static_cast<long>(days->valuedouble)));
+  else if (cJSON_IsNumber(since) && since->valuedouble >= 0) cJSON_AddNumberToObject(r, "since", since->valuedouble);
+  if (plain_text(words, 200)) cJSON_AddStringToObject(r, "words", words->valuestring);
+  return r;
+}
+
 // A tag as a page sent it, cleaned: its name (text without control characters, up to 160 bytes: up to four levels
 // joined by ":"), when it was last added to, and its items, each what it is called and the address of what it is, and
 // when it was put there; up to 2000 items, and no more than `left` (counted down). Null when it is not a tag.
@@ -3438,6 +3491,11 @@ static http::Response answer(http::Request &req) {
     // bytes) and when it was put there. Up to 500 collections and 20,000 items in all. An id seen twice keeps the
     // first; a parent that names no collection, the collection itself, or one that leads back to it (a loop) becomes
     // none. The whole list is replaced; the server reads nothing in it beyond this.
+    // A collection as a group of tags (21 November 2026; ORGANIZATION.md, step 3) has "v": 2 and also "tags" (tag
+    // names, up to 50, each once in lower case), "own" (one of them), "rule" and "except" (clean_rule; each kept only
+    // when it says something) and "keep" (targets, up to 500, counted with the items); it has no parent (collections
+    // do not nest). A body that sends a collection with no "v" whose stored one is a group (a reader from before step
+    // 3) keeps the stored group's fields: an older reader cannot turn a group back into a folder by not knowing of it.
     const cJSON *colls = cJSON_GetObjectItemCaseSensitive(body.p, "collections");
     if (cJSON_IsArray(colls)) {
       auto plain = [](const cJSON *v, size_t most) {
@@ -3452,17 +3510,58 @@ static http::Response answer(http::Request &req) {
       };
       cJSON *clean = cJSON_CreateArray();
       std::map<string, string> parent_of;   // id -> parent id (only parents that are ids; checked below)
+      std::map<string, const cJSON *> stored_groups;   // id -> the stored collection, where it is a group of tags
+      const auto is_group = [](const cJSON *x) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(x, "v"); return cJSON_IsNumber(v) && v->valuedouble == 2; };
+      {
+        const cJSON *x;
+        cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(file.p, "collections")) if (is_group(x) && !str_of(x, "id").empty()) stored_groups[str_of(x, "id")] = x;
+      }
+      std::set<string> group_ids;   // the groups kept: no collection is inside one
       int kept = 0, all_items = 0;
       const cJSON *c;
       cJSON_ArrayForEach(c, colls) {
         const cJSON *id = cJSON_GetObjectItemCaseSensitive(c, "id"), *name = cJSON_GetObjectItemCaseSensitive(c, "name"), *parent = cJSON_GetObjectItemCaseSensitive(c, "parent");
         const cJSON *ts = cJSON_GetObjectItemCaseSensitive(c, "ts"), *items = cJSON_GetObjectItemCaseSensitive(c, "items");
         if (kept >= 500 || !is_id(id) || !plain(name, 100) || parent_of.count(id->valuestring)) continue;
+        // Where its group's fields come from: itself when it says it is one; the stored one when it says nothing of
+        // "v" and the stored one is a group (a reader from before); none otherwise.
+        const cJSON *gv = cJSON_GetObjectItemCaseSensitive(c, "v");
+        const cJSON *from = is_group(c) ? c : !gv && stored_groups.count(id->valuestring) ? stored_groups[id->valuestring] : nullptr;
         cJSON *o = cJSON_CreateObject(), *list = cJSON_CreateArray();
         cJSON_AddStringToObject(o, "id", id->valuestring);
         cJSON_AddStringToObject(o, "name", name->valuestring);
-        if (is_id(parent)) cJSON_AddStringToObject(o, "parent", parent->valuestring);
+        if (is_id(parent) && !from) cJSON_AddStringToObject(o, "parent", parent->valuestring);
         if (cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
+        if (from) {
+          cJSON_AddNumberToObject(o, "v", 2);
+          cJSON *tags = cJSON_CreateArray();
+          std::set<string> seen_tags;
+          string own;
+          const string want = lower(unhash(str_of(from, "own").c_str()));
+          const cJSON *t;
+          cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(from, "tags")) {
+            const string name = plain_text(t, TAG_NAME_MOST) ? unhash(t->valuestring) : "";
+            if (seen_tags.size() >= 50 || name.empty() || !seen_tags.insert(lower(name)).second) continue;
+            cJSON_AddItemToArray(tags, cJSON_CreateString(name.c_str()));
+            if (own.empty() && !want.empty() && lower(name) == want) own = name;
+          }
+          if (!own.empty()) cJSON_AddStringToObject(o, "own", own.c_str());
+          cJSON_AddItemToObject(o, "tags", tags);
+          for (const char *key : {"rule", "except"}) {
+            cJSON *r = clean_rule(cJSON_GetObjectItemCaseSensitive(from, key), false);
+            if (cJSON_GetArraySize(r)) cJSON_AddItemToObject(o, key, r); else cJSON_Delete(r);
+          }
+          cJSON *keep = cJSON_CreateArray();
+          std::set<string> seen_keep;
+          int nk = 0;
+          cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(from, "keep")) {
+            if (nk >= 500 || all_items >= 20000 || !plain(t, 1000) || !seen_keep.insert(t->valuestring).second) continue;
+            cJSON_AddItemToArray(keep, cJSON_CreateString(t->valuestring));
+            nk++;
+            all_items++;
+          }
+          if (nk) cJSON_AddItemToObject(o, "keep", keep); else cJSON_Delete(keep);
+        }
         const cJSON *it;
         if (cJSON_IsArray(items)) cJSON_ArrayForEach(it, items) {
           const cJSON *target = cJSON_GetObjectItemCaseSensitive(it, "target"), *its = cJSON_GetObjectItemCaseSensitive(it, "ts");
@@ -3475,15 +3574,17 @@ static http::Response answer(http::Request &req) {
         }
         cJSON_AddItemToObject(o, "items", list);
         cJSON_AddItemToArray(clean, o);
-        parent_of[id->valuestring] = is_id(parent) ? parent->valuestring : "";
+        parent_of[id->valuestring] = is_id(parent) && !from ? parent->valuestring : "";
+        if (from) group_ids.insert(id->valuestring);
         kept++;
       }
-      // A parent must be a kept collection other than itself, and following parents up must not come back: otherwise none.
+      // A parent must be a kept collection other than itself and not a group, and following parents up must not come
+      // back: otherwise none.
       cJSON *o;
       cJSON_ArrayForEach(o, clean) {
         const string id = str_of(o, "id");
         const string par = parent_of[id];
-        bool ok = !par.empty() && par != id && parent_of.count(par) > 0;
+        bool ok = !par.empty() && par != id && parent_of.count(par) > 0 && !group_ids.count(par);
         for (string at = par; ok && !at.empty(); at = parent_of[at]) if (at == id) ok = false;
         if (!ok) { cJSON_DeleteItemFromObjectCaseSensitive(o, "parent"); parent_of[id] = ""; }
       }
@@ -3697,32 +3798,10 @@ static http::Response answer(http::Request &req) {
         const cJSON *rule = cJSON_GetObjectItemCaseSensitive(s, "rule"), *group = cJSON_GetObjectItemCaseSensitive(s, "group");
         if (kept >= 200 || !is_id(id) || !plain(name, 100) || ids.count(id->valuestring)) continue;
         ids.insert(id->valuestring);
-        cJSON *o = cJSON_CreateObject(), *r = cJSON_CreateObject();
+        cJSON *o = cJSON_CreateObject(), *r = clean_rule(rule, true);
         cJSON_AddStringToObject(o, "id", id->valuestring);
         cJSON_AddStringToObject(o, "name", name->valuestring);
         if (cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
-        if (cJSON_IsObject(rule)) {
-          const cJSON *v;
-          for (const char *key : {"types", "kinds", "where"}) {
-            const cJSON *list = cJSON_GetObjectItemCaseSensitive(rule, key);
-            if (!cJSON_IsArray(list)) continue;
-            cJSON *out = cJSON_CreateArray();
-            int n = 0;
-            cJSON_ArrayForEach(v, list) {
-              if (n >= 50) break;
-              const string k = key;
-              bool ok = k == "types" ? is_id(v) : k == "where" ? plain(v, 1000) : cJSON_IsString(v) && v->valuestring && (!strcmp(v->valuestring, "note") || !strcmp(v->valuestring, "highlight"));
-              if (!ok) continue;
-              cJSON_AddItemToArray(out, cJSON_CreateString(v->valuestring));
-              n++;
-            }
-            if (n) cJSON_AddItemToObject(r, key, out); else cJSON_Delete(out);
-          }
-          const cJSON *days = cJSON_GetObjectItemCaseSensitive(rule, "days"), *since = cJSON_GetObjectItemCaseSensitive(rule, "since"), *words = cJSON_GetObjectItemCaseSensitive(rule, "words");
-          if (cJSON_IsNumber(days) && days->valuedouble >= 1 && days->valuedouble <= 36500) cJSON_AddNumberToObject(r, "days", static_cast<double>(static_cast<long>(days->valuedouble)));
-          else if (cJSON_IsNumber(since) && since->valuedouble >= 0) cJSON_AddNumberToObject(r, "since", since->valuedouble);
-          if (plain(words, 200)) cJSON_AddStringToObject(r, "words", words->valuestring);
-        }
         cJSON_AddItemToObject(o, "rule", r);
         const string lay = cJSON_IsString(group) && group->valuestring ? group->valuestring : "";
         cJSON_AddStringToObject(o, "group", lay == "type" || lay == "date" ? lay.c_str() : "doc");

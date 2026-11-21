@@ -13,7 +13,8 @@ import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRow
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
-import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf } from './js/collections.js';
+import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
+import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -4436,7 +4437,7 @@ function applyLocks() {
   for (const x of sheets) docMap.set(sheetPath(x.id), { path: sheetPath(x.id), title: x.name, gallery: 'sheet', side: false, front: false });
   fileTagIdx = tagIdx = null;   // the tags files give themselves are the list's (see fileTagged), so before the tags' pages
   registerTags();
-  collMembers = new Map();
+  forgetMembers();
   alikeIdx = null;
 }
 // After a lock is opened, closed, set or removed: redraw everything that could show the folder.
@@ -5753,6 +5754,7 @@ const seekEl = el('div'), seekHead = el('div', 'seekHead'), seekBody = el('div',
 seekEl.id = 'seek';
 seekNow.id = 'seekNow';
 seekNotices.id = 'seekNotices';
+const SEEK_NOTICES = ['fresh', 'moved', 'keptOnly'];   // laid over the page; in the search while it is open (seekNoticesIn)
 seekEl.hidden = true;
 seekEl.setAttribute('role', 'dialog');
 seekEl.setAttribute('aria-label', 'Search');
@@ -5819,7 +5821,7 @@ function applySeek() {
     seekTake($('netBrief'), seekBody, true);
     seekTake($('settings'), seekBody, true);   // first: the gear above opens them
     for (const id of ['treeTools', 'hubSel', 'workspace']) seekTake($(id), seekFoot);
-    for (const id of ['fresh', 'moved', 'keptOnly']) seekTake($(id), seekNotices);
+    for (const id of SEEK_NOTICES) seekTake($(id), seekNotices);
   } else {
     closeSeek();
     for (const [node, m] of seekMarks) m.replaceWith(node);
@@ -5831,9 +5833,18 @@ function applySeek() {
 }
 // While a group is being made (see startPick), its bar (what is picked, the name, save) is in the search while that is
 // open, and over the page while it is closed: the things to pick are on the page too, and pressing there closes it.
+// The notices laid over the page (a newer reader, another workspace opened, only what is kept shown) would be under
+// the search while it is open, which covers the top of the page: so they come into it, under its box, and go back over
+// the page when it closes (21 November 2026, asked: the newer version's button "should show on the search mode modal
+// also").
+function seekNoticesIn(open) {
+  const nodes = SEEK_NOTICES.map((id) => $(id)).filter(Boolean);
+  if (open) seekHead.after(...nodes); else seekNotices.prepend(...nodes);
+}
 function openSeek() {
   if (!seekOn()) return;
   if (!pick.sel) seekNow.before($('pickBar'));
+  seekNoticesIn(true);
   seekEl.hidden = false;
   document.body.classList.add('seeking');
   drawNow();
@@ -5845,6 +5856,7 @@ function openSeek() {
 function closeSeek() {
   if (seekEl.hidden) return;
   seekEl.hidden = true;
+  seekNoticesIn(false);
   seekEl.classList.remove('full');
   paintSeekFull();
   if (!$('settings').hidden) setSettingsOpen(false);   // asked for each time: the search opens on what is found
@@ -5863,9 +5875,12 @@ const seekOpen = new Set();
 const CLOCK_SIGN = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>';
 // When a collection was last added to: the latest `ts` of an item in it or in the collections under it (items carry
 // one since putInCollection began writing it), else its own `ts`, which adding to it has always moved.
+// A group of tags is not "added to" by its items: the latest of what was put under its tags counts as well
+// (ORGANIZATION.md, step 3), and its own `ts` (changed when its tags or rules are).
 function collLatest(c) {
   let at = 0;
   for (const x of [c, ...collectionsBelow(collections, c.id).map(collById)]) for (const it of x?.items || []) if (typeof it.ts === 'number' && it.ts > at) at = it.ts;
+  if (isGroup(c)) { for (const g of groups) if ((c.tags || []).some((t) => isUnder(g.tag, t))) { const n = tagLatest(g); if (n > at) at = n; } if ((c.ts || 0) > at) at = c.ts; }
   return at || c.ts || 0;
 }
 const collsByLatest = (list) => list.map((c, i) => [c, collLatest(c), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([c]) => c);
@@ -5956,7 +5971,7 @@ function drawNow() {
   if (roots.length) {
     seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
       const bar = el('div', 'tags seekIn');
-      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + c.items.length)); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
+      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
       det.append(bar);
     });
   }
@@ -10912,7 +10927,7 @@ function drawKinds(section) {
     part(':lately', 'Lately', 'The collections last made, changed or added to', false, (kids, sum) => {
       sum.prepend(kSign('coll'));
       sum.append(el('small', '', ' · ' + lately.length));
-      for (const c of lately) kids.append(line(collPath(c.id), c.name, c.items.length, null, (e) => { away(); openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
+      for (const c of lately) kids.append(line(collPath(c.id), c.name, collCount(c), null, (e) => { away(); openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
     });
   }
   part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
@@ -11431,7 +11446,7 @@ function folderPanel(pane, path) {
   });
 }
 function collectionPanel(pane, c) {
-  const tree = collectionTree(collections), n = c.items.length + (tree.kids.get(c.id) || []).length;
+  const tree = collectionTree(collections), n = collCount(c);
   return foldPanel({
     key: 'collection:' + c.id, opened: homeOpen, sign: KIND_ICONS.coll, data: { path: collPath(c.id) },
     cover: () => collCoverUrl(c.id),
@@ -11441,7 +11456,9 @@ function collectionPanel(pane, c) {
     fill: (det) => {
       det.dataset.inColl = c.id;   // each card's menu: "Remove from collection" (collectionOut), by its `data-item`
       const colls = [...(tree.kids.get(c.id) || [])], folders = [], files = [], tags = [], as = new Map();   // as: a card's collection, folder or file -> its target
-      for (const it of c.items) {
+      // A group of tags: what it gathers, as cards (each a file's, named in it as its path), its tags as marks under them.
+      if (isGroup(c)) for (const d of asItems([...membersIn(c.id)].map(docOf).filter((d) => d && !d.gallery && !gateOf(d.path) && inView(d) && (asideShown.on || !putAway(d.path))))) { files.push(d); as.set(d, encPath(d.path)); }
+      for (const it of isGroup(c) ? shownItems(c).filter((x) => targetKind(x.target) === 'tag') : c.items) {
         const kind = targetKind(it.target), path = targetPath(it.target);
         if (!targetThere(it.target)) continue;
         if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && x.id !== c.id && !colls.includes(x)) { colls.push(x); as.set(x, it.target); } }
@@ -11912,6 +11929,7 @@ function collectionOut(it) {
   const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, c = inColl && collById(inColl);
   if (!c) return null;
   const label = `Remove from collection “${c.name}”`, as = it.el.dataset.item;
+  if (as && isGroup(c)) return inGroup(c, as) ? [label, () => takeOutOf(c.id, as), true] : null;
   if (as) return c.items.some((x) => x.target === as) ? [label, () => takeOutOf(c.id, as), true] : null;
   if (it.kind === 'collection' && it.id !== c.id && collById(it.id)?.parent === c.id) return [label, () => moveCollection(it.id, c.parent || null), true];
   return null;
@@ -13664,7 +13682,7 @@ let groups = [];
 const pick = { on: false, items: [], into: null, tag: null, sel: false };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked; `sel`: selecting, on a phone or a touch screen (lines are tapped, the bar is a sheet at the foot)
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
-const saveGroups = () => { tagIdx = null; noteTagChanges(); store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
+const saveGroups = () => { tagIdx = null; forgetMembers(); noteTagChanges(); store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
 // The tags (called groups in this code and in this device's store; "tags" in the reader and on the hub since 24 October
 // 2026, "groups" in hub.json before: the server reads either and writes the new name) are the workspace's, kept on the
 // hub so every device has the same ones; this device keeps a copy, for when the hub is out of reach. A change made then
@@ -13717,6 +13735,7 @@ function adoptTags(c) {
   setBase('tags', c);
   snapTags();
   tagIdx = null;
+  forgetMembers();   // a collection that gathers tags holds what they hold
 }
 // The hub's tags and this device's brought together (a refusal, or a change made here while one was being sent).
 function bringTagsTogether(c) {
@@ -13728,6 +13747,7 @@ function bringTagsTogether(c) {
   setBase('tags', c);
   snapTags();
   tagIdx = null;
+  forgetMembers();   // a collection that gathers tags holds what they hold
 }
 let tagsSending = null, tagsAgain = false;
 async function sendGroups() {
@@ -13826,7 +13846,7 @@ const targetPath = (target) => { const p = targetPathAsGiven(target); return p ?
 // The paths a file, folder, book or tag target stands for (collections are followed by membersOf itself).
 function expandTarget(target, seen = new Set()) {
   const kind = targetKind(target), path = targetPath(target);
-  if (kind === 'collection') return [...membersOf(collections, collIdOf(target), (t) => expandTarget(t, seen), seen)];
+  if (kind === 'collection') { const id = collIdOf(target); if (isGroup(collById(id))) { if (seen.has(id)) return []; seen.add(id); return [...membersIn(id)]; } return [...membersOf(collections, id, (t) => expandTarget(t, seen), seen, ruleCtx())]; }
   const under = (f) => docs.filter((d) => d.path.startsWith(f + '/') && !isFront(d.path) && !d.gallery && !d.front).map((d) => d.path);
   if (kind === 'folder') return under(path);
   if (kind === 'file' || kind === 'heading' || kind === 'note') { const d = docOf(path); return d && !d.gallery ? [path] : bookSet.has(path) || tally.has(path) ? under(path) : []; }   // a book is a folder of pages
@@ -13841,7 +13861,41 @@ function expandTarget(target, seen = new Set()) {
   return [];
 }
 let collMembers = new Map();   // id -> the documents in it (membersOf); forgotten when the collections or the list of documents change
-const membersIn = (id) => { if (!collMembers.has(id)) collMembers.set(id, membersOf(collections, id, expandTarget)); return collMembers.get(id); };
+const membersIn = (id) => { if (!collMembers.has(id)) collMembers.set(id, isGroup(collById(id)) ? groupIn(id).members : membersOf(collections, id, expandTarget, new Set(), ruleCtx())); return collMembers.get(id); };
+// A collection that gathers tags (ORGANIZATION.md, step 3; js/collections.js, groupMembers): what it holds, what its
+// exclusion leaves out and by which part, what its rule found. Worked out on this device from the lists it holds, so
+// its page, its count and its review all work with the hub out of reach.
+let collGroups = new Map();   // id -> groupMembers' answer; forgotten with collMembers
+function groupIn(id) {
+  const c = collById(id);
+  if (!isGroup(c)) return { members: new Set(), excluded: new Map(), found: new Set() };
+  if (!collGroups.has(id)) collGroups.set(id, groupMembers(c, { ...ruleCtx(), expand: (t) => expandTarget(t) }));
+  return collGroups.get(id);
+}
+// What a rule reads of a thing (js/rules.js): its Kind (a page of a book is of the book's), the tags it carries, its
+// name and title, when it changed. And every thing a rule may find: what the lists show, nothing locked.
+let ruleFacts = null, ruleWithin = null;
+function ruleCtx() {
+  ruleFacts ||= new Map();
+  ruleWithin ||= new Map();
+  return { universe: ruleUniverse, factsOf: factsOfPath, now: Date.now(), within: (t) => ruleWithin.get(t) || ruleWithin.set(t, new Set(expandTarget(t))).get(t) };
+}
+const ruleUniverse = () => docs.filter((d) => !d.gallery && !d.front && !d.made && !isFront(d.path) && !gateOf(d.path)).map((d) => d.path);
+function factsOfPath(path) {
+  if (ruleFacts?.has(path)) return ruleFacts.get(path);
+  const d = docOf(path), at = path.search(/\.epub\//i), whole = at >= 0 ? path.slice(0, at + 5) : path;
+  const f = { path, kind: itemKind({ path: whole, links: !!d?.links, source: at < 0 && isSource(path) }), tags: docTags(path), name: at >= 0 ? givenName(whole) : showName(path), title: d?.title || '', ts: (d?.changed || 0) * 1000 };
+  ruleFacts?.set(path, f);
+  return f;
+}
+// Everything worked out from the collections, the tags and the documents, forgotten when any of them changes.
+function forgetMembers() { collMembers = new Map(); collGroups = new Map(); ruleFacts = null; ruleWithin = null; }
+// How many things a collection holds, as its line, card and panel say: a group what it gathers, an old one its items
+// and the collections inside it.
+const collCount = (c) => (isGroup(c) ? membersIn(c.id).size : c.items.length + (collectionTree(collections).kids.get(c.id) || []).length);
+// What a collection lists as its own, for the file list and the panels: a group its tags (as marks) and what it still
+// holds as items; an old one its items.
+const shownItems = (c) => (isGroup(c) ? [...(c.tags || []).map((t) => ({ target: '#' + t })), ...c.items] : c.items);
 // Whether what a target names is on the hub now (an upload removed on the hub leaves its item, said to be gone).
 function targetThere(target) {
   const kind = targetKind(target), path = targetPath(target);
@@ -13863,7 +13917,7 @@ function targetLabel(target) {
   return d ? (isBinary(path) ? showName(path) : titleOf(d)) : bookSet.has(path) ? givenName(path).replace(/\.epub$/i, '') : tally.has(path) ? lineName(path) : path.split('/').pop();
 }
 function saveCollections() {
-  collMembers = new Map();
+  forgetMembers();
   tagIdx = null;
   store.set('collections:' + config.root, collections);
   sendCollections();
@@ -13880,7 +13934,7 @@ function sendCollections() {
   const root = config.root;
   store.set('collectionsDue:' + root, true);
   if (collSending) { collAgain = true; return collSending; }
-  collSending = sendList('collections', () => collections, (theirs) => { collections = mergeCollections(validCollections(theirs) || [], collections); store.set('collections:' + root, collections); collMembers = new Map(); }, () => collAgain, (v) => { collAgain = v; })
+  collSending = sendList('collections', () => collections, (theirs) => { collections = mergeCollections(validCollections(theirs) || [], collections); store.set('collections:' + root, collections); forgetMembers(); }, () => collAgain, (v) => { collAgain = v; })
     .then((c) => { if (!c || root !== config.root) return; store.set('collectionsDue:' + root, false); if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true); })   // a server from before collections says nothing of them
     .finally(() => { collSending = null; });
   return collSending;
@@ -13928,7 +13982,7 @@ function loadCollections() {
     sendCollections();
   }
   store.set('collections:' + root, collections);
-  collMembers = new Map();
+  forgetMembers();
 }
 // The settings were read again because hub.json changed (on another device, perhaps): the collections, if they differ.
 function collectionsChanged() {
@@ -13938,7 +13992,7 @@ function collectionsChanged() {
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
   collections = theirs;
   store.set('collections:' + config.root, collections);
-  collMembers = new Map();
+  forgetMembers();
   tagIdx = null;
   applyLocks();   // each collection's page is registered there
   refreshCollections();
@@ -13950,11 +14004,14 @@ function refreshCollections() {
   renderTree();
   for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (docOf(p)?.front || isCollPath(p)) showDoc(i, null, true); }
 }
-function makeCollection(name, parent = null, targets = []) {
-  const now = Date.now(), c = { id: newCollectionId(), name: name.trim().slice(0, 100), ts: now, items: targets.map((t) => ({ target: t, ts: now })) };
-  if (parent && collById(parent)) c.parent = parent;
+// `group`: made as a group of tags (ORGANIZATION.md, step 3), its own tag from its name, `targets` placed by putInGroup.
+function makeCollection(name, parent = null, targets = [], group = false) {
+  const now = Date.now(), c = { id: newCollectionId(), name: name.trim().slice(0, 100), ts: now, items: group ? [] : targets.map((t) => ({ target: t, ts: now })) };
+  if (group) { const own = tagName(c.name) || 'collection'; Object.assign(c, { v: 2, own, tags: [own] }); }
+  else if (parent && collById(parent)) c.parent = parent;
   collections = [...collections, c];
-  saveCollections();
+  if (group && targets.length) putInGroup(c, targets);
+  else saveCollections();
   return c;
 }
 function renameCollection(id, name) {
@@ -13986,6 +14043,7 @@ function moveCollection(id, parent) {
 function putInCollection(id, targets) {
   const c = collById(id);
   if (!c) return 0;
+  if (isGroup(c)) return putInGroup(c, targets);   // a group of tags: by a tag (putInGroup)
   const now = Date.now();
   let n = 0;
   for (const t of targets) if (t && !c.items.some((x) => x.target === t)) { c.items.push({ target: t, ts: now }); n++; }
@@ -14003,8 +14061,410 @@ function putInCollection(id, targets) {
 function takeOutOf(id, target) {
   const c = collById(id);
   if (!c) return;
+  if (isGroup(c)) return takeOutOfGroup(c, target);
   c.items = c.items.filter((x) => x.target !== target);
   saveCollections();
+}
+// ---- a collection as a group of tags (21 November 2026; ORGANIZATION.md, step 3) ------------------------------------
+// A collection marked `v: 2` gathers tags: it shows everything carrying any of them (a parent bringing what is under
+// it), with what its rule finds as well, minus what its exclusion leaves out, plus what was kept from that by hand
+// (js/collections.js, groupMembers; js/rules.js). Its page says how many and how many are left out, and the review shows
+// those by the part of the exclusion that caught each. What is put in it by hand goes under its own tag (`own`), so a
+// thing is in it the way it is in anything else: by a tag. A collection of the old shape is read and shown as before,
+// and turned into one of these by "make it a group of tags…", which says first what it will show and what
+// auto-download would fetch. An exclusion only hides things from this view: it is not a lock, and is never said to be one.
+const lowEq = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const groupSayers = { kindName: (k) => kindById(k)?.name || k, targetName: (t) => targetLabel(t) };
+// A part of a rule in words; the places left out by hand ("where", in an exclusion) as how many.
+const partSays = (rule, part, except = false) => (except && part === 'where' ? `left out by hand (${rule.where.length})` : saysPart(rule, part, groupSayers));
+// Whether a target is in a group as itself, for "Remove from collection": one of its tags, an item of it, one it keeps,
+// or something it gathers (a folder, when anything in it is).
+function inGroup(c, target) {
+  if (targetKind(target) === 'tag') return (c.tags || []).some((t) => lowEq(t, target.slice(1)));
+  if (c.items.some((x) => x.target === target) || (c.keep || []).includes(target)) return true;
+  const p = targetPath(target), m = membersIn(c.id);
+  return !!p && (m.has(p) || [...m].some((x) => x.startsWith(p + '/')));
+}
+const labelOf = (t) => refLabel(targetLabel(t)) + (targetKind(t) === 'folder' ? '/' : '');
+// Several tags given things at once, in one save (each tag made if there is none of that name).
+function putUnderTags(list) {
+  const now = Date.now();
+  for (const [tag, targets] of list) {
+    let g = groups.find((x) => lowEq(x.tag, tag));
+    if (!g) { g = { tag, items: [], ts: now }; groups.push(g); }
+    for (const t of targets) if (!g.items.some((x) => x.target === t)) g.items.push({ label: labelOf(t), target: t, ts: now });
+    g.ts = now;
+  }
+  saveGroups();
+}
+// Its own tag, made from its name the first time something is put in it by hand.
+function ownTagOf(c) {
+  if (c.own) return c.own;
+  const name = tagName(c.name) || 'collection', had = (c.tags || []).find((t) => lowEq(t, name));
+  c.own = had || name;
+  if (!had) c.tags = [name, ...(c.tags || [])];
+  return c.own;
+}
+// Things put in a group by hand (js/collections.js, placeIn): a tag joins its tags, a collection joins by what it
+// stands for, a file or a folder goes under its own tag, a heading or a note is an item. How many were new to it.
+function putInGroup(c, targets) {
+  const now = Date.now(), p = placeInGroup(collections, c, targets, tagName), tagged = [];
+  let n = 0;
+  for (const t of p.tags) if (!c.tags.some((x) => lowEq(x, t))) { c.tags.push(t); n++; }
+  if (p.under.length) {
+    const own = ownTagOf(c), g = groups.find((x) => lowEq(x.tag, own)), had = new Set((g?.items || []).map((x) => x.target));
+    const fresh = p.under.filter((t) => !had.has(t) && !inGroup(c, t));
+    if (fresh.length) tagged.push([g?.tag || own, fresh]);
+    n += fresh.length;
+  }
+  for (const u of p.alsoUnder) tagged.push([u.tag, u.targets]);
+  for (const t of p.items) if (!c.items.some((x) => x.target === t)) { c.items.push({ target: t, ts: now }); n++; }
+  c.tags = cleanTags(c.tags);
+  if (tagged.length) putUnderTags(tagged);
+  if (n || tagged.length) { c.ts = now; saveCollections(); }
+  return n;
+}
+// "Remove from collection" on a group: a tag of it stops being gathered; an item, or one kept, goes; a thing under its
+// own tag is taken from under it; and anything still gathered after that (by another of its tags, or its rule) is left
+// out by hand (its exclusion's `where`), which the review lists and can bring back. Nothing is removed from the hub.
+function takeOutOfGroup(c, target) {
+  const kind = targetKind(target);
+  if (kind === 'tag') {
+    c.tags = c.tags.filter((t) => !lowEq(t, target.slice(1)));
+    if (c.own && lowEq(c.own, target.slice(1))) delete c.own;
+  } else if (c.items.some((x) => x.target === target)) c.items = c.items.filter((x) => x.target !== target);
+  else {
+    if ((c.keep || []).includes(target)) { c.keep = c.keep.filter((x) => x !== target); if (!c.keep.length) delete c.keep; }
+    const own = c.own && groups.find((x) => lowEq(x.tag, c.own));
+    if (own?.items.some((x) => x.target === target)) untag(own.tag, target, true);
+    forgetMembers();
+    if (inGroup(c, target)) c.except = validCollRule({ ...(c.except || {}), where: [...(c.except?.where || []), target] });
+  }
+  c.ts = Date.now();
+  saveCollections();
+}
+// What a group shows on its page: each thing it gathers once (a book as one), as a file's card; then what it holds as
+// items (a heading, a note), as before. Folders are not shown as folders here: a group gathers things, wherever kept.
+function groupEntries(c) {
+  const g = groupIn(c.id), out = [], list = [];
+  let away = 0;
+  for (const p of g.members) {
+    const d = docOf(p);
+    if (!d || d.gallery || d.front || gateOf(p) || !inView(d)) continue;
+    if (!asideShown.on && putAway(p)) { away++; continue; }
+    list.push(d);
+  }
+  for (const it of asItems(list)) {
+    if (it.book) out.push({ kind: 'book', target: encPath(it.path), path: it.path, d: it, name: it.title, type: 'EPUB', rank: 3 });
+    else out.push({ kind: 'file', target: encPath(it.path), path: it.path, d: it, name: sortName(it), type: sortKind(it) || '—', rank: 3 });
+  }
+  const gone = [];
+  for (const it of c.items) {
+    const kind = targetKind(it.target), path = targetPath(it.target), d = docOf(path);
+    if (kind !== 'note' && kind !== 'heading' && kind !== 'web') continue;
+    if (!targetThere(it.target)) { gone.push(it); continue; }
+    if (d && !gateOf(path) && inView(d)) out.push({ kind: 'ref', target: it.target, path, d, name: targetLabel(it.target), type: kind === 'note' ? 'Note' : 'Heading', rank: 3 });
+  }
+  return { entries: out, gone, away, tags: [], group: g };
+}
+// Over a group's things: the tags it gathers (each a mark to its page), its rule and its exclusion in words, and the
+// count, "84 items · 12 excluded (review)".
+function groupHead(pane, id) {
+  const c = collById(id), g = groupIn(id), box = el('div', 'groupHead');
+  const tags = el('p', 'tags groupTags');
+  tags.append(el('small', 'sub', c.tags.length ? 'Gathers ' : 'Gathers no tag yet: “tags and rules…” below chooses them. '));
+  const shown = tagsShown();
+  for (const t of c.tags) {
+    const real = shown.find((x) => lowEq(x.tag, t)), b = el('button', 'tag', '#' + t);
+    b.type = 'button';
+    b.dataset.chip = t;
+    b.title = c.own && lowEq(t, c.own) ? `Its own tag: what is put in this collection goes under #${t}` : `Everything carrying #${t}`;
+    b.onclick = (e) => (real ? openDoc(tagPath(real.tag), { pane, side: aside(e) }) : findTagged(t));
+    tags.append(b, ' ');
+  }
+  box.append(tags);
+  if (c.rule) box.append(el('p', 'sub groupRule', 'Also anything ' + ruleParts(c.rule).map((p) => partSays(c.rule, p)).join(', and ') + '.'));
+  if (c.except) box.append(el('p', 'sub groupRule', 'Leaving out anything ' + ruleParts(c.except).map((p) => partSays(c.except, p, true)).join(', or ') + '.'));
+  const count = el('p', 'groupCount');
+  count.append(countOf(g.members.size, 'item'));
+  if (g.excluded.size) {
+    const r = el('button', 'qlink', `${g.excluded.size} excluded (review)`);
+    r.type = 'button';
+    r.title = 'See what the exclusion leaves out, by the part of it that caught each; keep one, or drop a part';
+    r.onclick = () => reviewExcluded(id);
+    count.append(' · ', r);
+  }
+  box.append(count);
+  return box;
+}
+// The sizes of what would be fetched: the server's, for the folders at the top of them (eight at most, as a
+// collection's list asks); unknown for the rest. → Map path -> { size }.
+async function sizesFor(paths) {
+  const tops = [...new Set(paths.map((p) => p.split('/')[0]).filter((f) => tally.has(f)))].slice(0, 8), all = new Map();
+  for (const m of await Promise.all(tops.map(sizesIn))) for (const [k, v] of m) all.set(k, v);
+  return all;
+}
+// Before a collection's membership changes (its rule edited, an exclusion reviewed, made a group of tags), what
+// auto-download would do, said first (ORGANIZATION.md, step 3, "Memory and storage"): how many of it are kept here,
+// how many it would cover, how many to fetch and their size, and how many it would no longer cover, which simply stay
+// on this device as copies kept by hand: a change of rule never removes a kept copy. Against the room the browser
+// reports, so a fetch that will not fit is said rather than started and stopped. Null when it does not auto-download.
+// `next`: the collection as it would be; `nextGroups`: the tags as they would be (a translation puts things under some).
+async function keepImpact(id, next, nextGroups = null) {
+  const target = 'collection:' + id, entry = autoKeeps.find((e) => e.target === target && e.on);
+  if (!entry) return null;
+  const now = new Set(autoExpand(target)), was = collections, wasGroups = groups;
+  let after;
+  collections = collections.map((x) => (x.id === id ? next : x));
+  if (nextGroups) groups = nextGroups;
+  forgetMembers(); tagIdx = null;
+  try { after = new Set(autoExpand(target)); } finally { collections = was; groups = wasGroups; forgetMembers(); tagIdx = null; }
+  const keptNow = [...now].filter((p) => kept.has(p)).length, due = dueOf([entry], { expand: () => [...after], keepable: keepablePath, kept, letGo: autoLetGo });
+  const left = [...now].filter((p) => !after.has(p) && kept.has(p)).length;
+  const sizes = due.length ? await sizesFor(due) : new Map();
+  let bytes = 0, unknown = 0, room = null;
+  for (const p of due) { const n = sizes.get(p)?.size; if (typeof n === 'number') bytes += n; else unknown++; }
+  try { const e = await navigator.storage?.estimate?.(); if (e?.quota) room = Math.max(0, e.quota - (e.usage || 0)); } catch { /* not said */ }
+  const fits = room == null || bytes <= room;
+  const size = due.length ? ` (${[bytes ? mb(bytes) : '', unknown ? `${unknown} of unknown size` : ''].filter(Boolean).join(', ')})` : '';
+  let line = `Auto-download: ${keptNow} kept on this device now; it would cover ${after.size}, ${due.length} to fetch${size}; ${left ? `${left} no longer covered stay here as copies kept by hand` : 'none let go'}.`;
+  if (!fits) line += ` That will not fit: the browser reports ${mb(room)} free for the reader here, so nothing is fetched by itself until room is made.`;
+  return { line, fits, due: due.length };
+}
+// A changed group put in place: the tags it needs first (one save), then the collections (one save), and what
+// auto-download said. Out of room, auto-download is held (as after a refusal) rather than started.
+function commitGroup(id, next, { nextGroups = null, impact = null, said = '' } = {}) {
+  if (nextGroups) { groups = nextGroups; saveGroups(); }
+  collections = collections.map((x) => (x.id === id ? next : x));
+  saveCollections();
+  if (impact && !impact.fits) { autoRoom = true; sayHere(`${said ? said + ' ' : ''}Not downloading what it adds by itself: it would not fit in the room the browser reports.`); }
+  else if (said) sayHere(said);
+}
+// A line in a dialog that says what auto-download would do, worked out again whenever `draft()` changes.
+function impactLine(id) {
+  const line = el('p', 'sub groupImpact');
+  line.hidden = true;
+  let turn = 0, last = null;
+  const redo = async (next, nextGroups) => {
+    const mine = ++turn;
+    if (!isAutoOn('collection:' + id)) return null;
+    line.hidden = false;
+    line.textContent = 'Working out what auto-download would do…';
+    const got = await keepImpact(id, next, nextGroups);
+    if (mine !== turn) return last;
+    last = got;
+    line.textContent = got?.line || '';
+    line.hidden = !got;
+    return got;
+  };
+  return { line, redo, last: () => last };
+}
+// How many a draft of a group would hold, and leave out (worked out as it would be, then put back).
+function draftCount(id, next, nextGroups = null) {
+  const was = collections, wasGroups = groups;
+  collections = collections.map((x) => (x.id === id ? next : x));
+  if (nextGroups) groups = nextGroups;
+  forgetMembers(); tagIdx = null;
+  try { const g = groupIn(id); return { n: g.members.size, out: g.excluded.size }; }
+  finally { collections = was; groups = wasGroups; forgetMembers(); tagIdx = null; }
+}
+// "tags and rules…": the tags it gathers, what its rule takes in as well (every part holding), and what its exclusion
+// leaves out (any part). Saved as one write, after saying what auto-download would do.
+function editGroup(id) {
+  const c = collById(id);
+  if (!isGroup(c)) return;
+  const rule = structuredClone(c.rule || {}), except = structuredClone(c.except || {});
+  rule.kinds ||= []; except.kinds ||= [];
+  showGate(`“${c.name}”: tags and rules`, (card) => {
+    card.classList.add('sheetAsk', 'groupAsk');
+    const tf = tagField(c.tags), count = el('p', 'sub sheetFound'), imp = impactLine(id), go = el('button', 'main', 'Save');
+    const draft = () => {
+      const tags = tf.tags(), own = c.own && tags.find((t) => lowEq(t, c.own));
+      const next = { ...c, tags, rule: validCollRule({ ...rule, kinds: rule.kinds }), except: validCollRule({ ...except, kinds: except.kinds, tags: (exTags.value.split(/[\s,]+/).map(tagName).filter(Boolean)) }) };
+      if (own) next.own = own; else delete next.own;
+      if (ruleEmpty(next.rule)) delete next.rule;
+      if (ruleEmpty(next.except)) delete next.except;
+      return next;
+    };
+    const paint = () => { const d = draft(), k = draftCount(id, d); count.textContent = `${countOf(k.n, 'item')} with these${k.out ? `, ${k.out} left out` : ''}.`; imp.redo(d); };
+    const kinds = (label, list) => {
+      const row = el('div', 'tags sheetChips');
+      for (const k of ITEM_KINDS) {
+        const b = el('button', 'tag', k.name);
+        b.type = 'button';
+        const draw = () => b.setAttribute('aria-pressed', String(list.includes(k.id)));
+        b.onclick = () => { if (list.includes(k.id)) list.splice(list.indexOf(k.id), 1); else list.push(k.id); draw(); paint(); };
+        draw();
+        row.append(b);
+      }
+      const wrap = el('div', 'sheetPart');
+      wrap.append(el('h5', '', label), row);
+      return wrap;
+    };
+    const tagsWrap = el('div', 'sheetPart');
+    tagsWrap.append(el('h5', '', 'Tags it gathers (anything carrying one, or a tag under one)'), ...tf.els);
+    for (const x of tf.els) x.addEventListener('input', paint);
+    tf.els[1].addEventListener('click', () => setTimeout(paint, 0));
+    // Also: a rule that takes things in, every part holding.
+    const alsoWrap = el('div', 'sheetPart');
+    const untagged = el('label', 'checkRow'), untaggedBox = el('input');
+    untaggedBox.type = 'checkbox';
+    untaggedBox.checked = rule.untagged === true;
+    untaggedBox.onchange = () => { if (untaggedBox.checked) rule.untagged = true; else delete rule.untagged; paint(); };
+    untagged.append(untaggedBox, ' carrying no tag');
+    const [daysWrap, days] = field('changed in the last so many days', 'number');
+    days.min = '1'; days.max = '36500';
+    days.value = rule.days || '';
+    days.oninput = () => { const n = Number(days.value); if (n >= 1) { rule.days = n; delete rule.since; } else delete rule.days; paint(); };
+    const [wordsWrap, words] = field('named with these words');
+    words.value = rule.words || '';
+    words.maxLength = 200;
+    words.oninput = () => { if (words.value.trim()) rule.words = words.value; else delete rule.words; paint(); };
+    alsoWrap.append(el('h5', '', 'Also bring in anything that is all of these (leave empty for none)'), kinds('of these Kinds', rule.kinds), untagged, daysWrap, wordsWrap);
+    // Leave out: any part catches.
+    const outWrap = el('div', 'sheetPart');
+    const [exTagsWrap, exTags] = field('tagged (names, a space between)');
+    exTags.value = (except.tags || []).map((t) => '#' + t).join(' ');
+    exTags.oninput = paint;
+    const [exWordsWrap, exWords] = field('named with these words');
+    exWords.value = except.words || '';
+    exWords.maxLength = 200;
+    exWords.oninput = () => { if (exWords.value.trim()) except.words = exWords.value; else delete except.words; paint(); };
+    outWrap.append(el('h5', '', 'Leave out anything that is one of these (it is only hidden here, not locked)'), kinds('of these Kinds', except.kinds), exTagsWrap, exWordsWrap);
+    if (except.where?.length) {
+      const back = el('label', 'checkRow'), box = el('input');
+      box.type = 'checkbox';
+      box.onchange = () => { if (box.checked) delete except.where; else except.where = [...c.except.where]; paint(); };
+      back.append(box, ` bring back the ${except.where.length} left out by hand`);
+      outWrap.append(back);
+    }
+    go.onclick = async () => {
+      const next = draft();
+      if (!next.tags.length && !next.rule && !next.items.length) { tf.els[0].querySelector('input')?.focus(); count.textContent = 'Give it a tag to gather, or something its rule brings in.'; return; }
+      next.ts = Date.now();
+      go.disabled = true;
+      const impact = await imp.redo(next);
+      closeGate();
+      commitGroup(id, next, { impact, said: `“${c.name}” saved.` });
+    };
+    card.append(el('p', 'sub', 'What it shows is worked out on this device from the tags, the Kinds and the names it already has, so it holds with the hub out of reach.'), tagsWrap, alsoWrap, outWrap, count, imp.line, go);
+    paint();
+  }, true);
+}
+// "N excluded (review)": what the exclusion leaves out, under the part of it that caught each (one caught by two is
+// under both), each with "keep this one", and each part with "drop this part". Nothing changes until "Done", and then
+// in one write, after saying what auto-download would do.
+function reviewExcluded(id) {
+  const c = collById(id);
+  if (!isGroup(c) || !c.except) return;
+  const g = groupIn(id), drop = new Set(), keepNow = new Set();
+  showGate(`Left out of “${c.name}”`, (card) => {
+    card.classList.add('sheetAsk', 'groupReview');
+    const body = el('div', 'reviewParts'), imp = impactLine(id), done = el('button', 'main', 'Done');
+    const draft = () => {
+      let ex = c.except;
+      for (const p of drop) ex = dropPart(ex, p);
+      const next = { ...c, keep: [...new Set([...(c.keep || []), ...[...keepNow].map(encPath)])].slice(0, 500) };
+      if (ruleEmpty(ex)) delete next.except; else next.except = ex;
+      if (!next.keep.length) delete next.keep;
+      return next;
+    };
+    const draw = () => {
+      body.replaceChildren();
+      for (const part of ruleParts(c.except)) {
+        const caught = [...g.excluded].filter(([, by]) => by.includes(part)).map(([p]) => p);
+        const sec = el('section', 'sheetPart reviewPart'), head = el('h5', '', `${partSays(c.except, part, true)} · ${caught.length}`);
+        const dp = el('button', 'quiet', drop.has(part) ? 'dropped: undo' : 'drop this part');
+        dp.type = 'button';
+        dp.setAttribute('aria-pressed', String(drop.has(part)));
+        dp.onclick = () => { if (drop.has(part)) drop.delete(part); else drop.add(part); draw(); };
+        sec.append(head, dp);
+        const ul = el('ul', 'reviewList');
+        for (const p of caught.slice(0, 200)) {
+          const li = el('li'), k = el('button', 'qlink', keepNow.has(p) ? 'kept: undo' : 'keep this one');
+          k.type = 'button';
+          k.onclick = () => { if (keepNow.has(p)) keepNow.delete(p); else keepNow.add(p); draw(); };
+          li.dataset.path = p;
+          li.append(el('span', 'nm', docOf(p) ? (isBinary(p) ? showName(p) : titleOf(docOf(p))) : p.split('/').pop()), ' ', k);
+          ul.append(li);
+        }
+        if (caught.length > 200) ul.append(el('li', 'sub', `and ${caught.length - 200} more`));
+        sec.append(ul);
+        body.append(sec);
+      }
+      imp.redo(draft());
+    };
+    done.onclick = async () => {
+      if (!drop.size && !keepNow.size) { closeGate(); return; }
+      const next = { ...draft(), ts: Date.now() };
+      done.disabled = true;
+      const impact = await imp.redo(next);
+      closeGate();
+      commitGroup(id, next, { impact, said: `“${c.name}”: ${[keepNow.size ? countOf(keepNow.size, 'thing') + ' kept' : '', drop.size ? countOf(drop.size, 'part') + ' of the exclusion dropped' : ''].filter(Boolean).join(', ')}.` });
+    };
+    card.append(el('p', 'sub', `${countOf(g.excluded.size, 'thing')} left out, by the part of the exclusion that caught each. Keep one, or drop a part; nothing changes until “Done”.`), body, imp.line, done);
+    draw();
+  }, true);
+}
+// "make it a group of tags…" (ORGANIZATION.md, step 3, "Translating today's"), for a collection of the old shape:
+// its files and folders go under a tag of its own (named here; one that exists already is joined, and said so: a
+// tag that exists warns and lets you join it or rename, decision 9), its #tags stay, what it refers to and the
+// collections inside it come in by their tags (those inside are let out to the top, unchanged), and its headings
+// and notes stay as they are. Its id is kept, so pins, auto-download and open tabs go on working. Said first: what it
+// shows now and would show, and what auto-download would fetch.
+function askTranslate(id) {
+  const c = collById(id);
+  if (!c || isGroup(c)) return;
+  showGate(`Make “${c.name}” a group of tags`, (card) => {
+    card.classList.add('sheetAsk', 'groupAsk');
+    const [nameWrap, name] = field('The tag for what is in it');
+    name.value = tagName(c.name);
+    const clash = el('p', 'sub groupClash'), plan = el('ul', 'groupPlan'), count = el('p', 'sub sheetFound'), imp = impactLine(id), go = el('button', 'main', 'Make it a group of tags');
+    const now = membersIn(id).size;
+    const draft = () => {
+      const t = translateCollection(collections, id, tagName, tagName(name.value) || tagName(c.name));
+      if (!t) return null;
+      const nextGroups = groups.map((g) => ({ ...g, items: [...g.items] })), at = Date.now();
+      for (const u of t.under) {
+        let g = nextGroups.find((x) => lowEq(x.tag, u.tag));
+        if (!g) { g = { tag: u.tag, items: [], ts: at }; nextGroups.push(g); }
+        for (const target of u.targets) if (!g.items.some((x) => x.target === target)) g.items.push({ label: labelOf(target), target, ts: at });
+      }
+      return { t, nextGroups };
+    };
+    const paint = () => {
+      const d = draft();
+      if (!d) return;
+      const own = d.t.coll.own, had = tagsShown().find((x) => lowEq(x.tag, own));
+      clash.textContent = had ? `#${had.tag} is a tag already, with ${countOf(tagCount(had), 'thing')}: what is in this collection joins it, and the collection shows those too. Type another name to keep them apart.` : '';
+      clash.hidden = !had;
+      const files = d.t.under.find((u) => lowEq(u.tag, own))?.targets.length || 0, others = d.t.coll.tags.filter((x) => !lowEq(x, own));
+      const lines = [
+        files ? `${countOf(files, 'file or folder', 'files and folders')} in it go under #${own}.` : `What is put in it from now on goes under #${own}.`,
+        others.length ? `It gathers ${others.map((x) => '#' + x).join(' ')} as well (the tags in it, and those of what it refers to).` : '',
+        d.t.followed.length ? `${d.t.followed.map((x) => `“${collName(x)}”`).join(', ')} ${d.t.followed.length === 1 ? 'comes' : 'come'} in by ${d.t.followed.length === 1 ? 'its' : 'their'} tags${d.t.freed.length ? `; ${d.t.freed.map((x) => `“${collName(x)}”`).join(', ')}, inside it, ${d.t.freed.length === 1 ? 'is' : 'are'} let out to the top, as ${d.t.freed.length === 1 ? 'it is' : 'they are'} (collections no longer go inside each other)` : ''}.` : '',
+        d.t.coll.items.length ? `${countOf(d.t.coll.items.length, 'heading or note', 'headings and notes')} in it ${d.t.coll.items.length === 1 ? 'stays' : 'stay'} as ${d.t.coll.items.length === 1 ? 'it is' : 'they are'}.` : '',
+        'Nothing on the hub moves, and nothing is taken off this device.',
+      ].filter(Boolean);
+      plan.replaceChildren(...lines.map((x) => el('li', '', x)));
+      const k = draftCount(id, d.t.coll, d.nextGroups);
+      count.textContent = `It shows ${countOf(now, 'thing')} now; as a group of tags, ${k.n}.`;
+      imp.redo(d.t.coll, d.nextGroups);
+    };
+    name.oninput = paint;
+    go.onclick = async () => {
+      const d = draft();
+      if (!d || !d.t.coll.own) { name.focus(); return; }
+      go.disabled = true;
+      const impact = await imp.redo(d.t.coll, d.nextGroups);
+      closeGate();
+      for (const k of collections) if (d.t.freed.includes(k.id)) { delete k.parent; k.ts = Date.now(); }
+      commitGroup(id, d.t.coll, { nextGroups: d.t.under.length ? d.nextGroups : null, impact, said: `“${c.name}” gathers ${d.t.coll.tags.map((x) => '#' + x).join(' ')} now.` });
+    };
+    onEnter(name, () => go.click());
+    card.append(el('p', 'sub', 'A collection is to be a group of tags: it shows everything carrying any of them, and can leave some out by a rule. This one is turned over as it is; nothing in it is lost.'), nameWrap, clash, plan, count, imp.line, go);
+    paint();
+  }, true);
 }
 // A list of the collections to choose one from, as a tree, each a button: `exclude` ids (and what is under them)
 // are not offered; `top`, if given, is one more choice, for the top of the tree. Then, for `make`, a name for a new one.
@@ -14037,9 +14497,15 @@ function chooseCollection(targets, after = null) {
 function askNewCollection(parent = null) {
   showGate(parent ? `A new collection in “${collById(parent)?.name}”` : 'A new collection', (card) => {
     const [nameWrap, name] = field('Its name'), go = el('button', 'main', 'Make it');
-    go.onclick = () => { if (!name.value.trim()) { name.focus(); return; } const c = makeCollection(name.value, parent); closeGate(); openDoc(collPath(c.id)); };
+    // At the top, it may be a group of tags from the start (ORGANIZATION.md, step 3): what is put in it then goes under
+    // a tag of its name, and it can gather other tags and leave things out by a rule.
+    const asGroup = el('label', 'checkRow'), groupBox = el('input');
+    groupBox.type = 'checkbox';
+    asGroup.title = 'It shows everything carrying any of its tags; what is put in it goes under a tag of its name';
+    asGroup.append(groupBox, ' a group of tags (what is put in goes under a tag of its name)');
+    go.onclick = () => { if (!name.value.trim()) { name.focus(); return; } const c = makeCollection(name.value, parent, [], !parent && groupBox.checked); closeGate(); openDoc(collPath(c.id)); };
     onEnter(name, () => go.click());
-    card.append(nameWrap, go);
+    card.append(nameWrap, ...(parent ? [] : [asGroup]), go);
   }, true);
 }
 // Collections as cards (the library on the front page; a collection's page for those inside it): a sign, the name,
@@ -14049,7 +14515,7 @@ function collectionCards(pane, list, into = null) {   // `into`: as folderCards
   grid.style.setProperty('--card', cardSize() + 'px');
   const t = collectionTree(collections);
   for (const c of list) {
-    const card = el('div', 'thumb unit coll'), sign = el('i'), n = c.items.length + (t.kids.get(c.id) || []).length, label = el('b');
+    const card = el('div', 'thumb unit coll'), sign = el('i'), n = collCount(c), label = el('b');
     sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.coll}</svg>`;
     label.append(el('span', 'nm', c.name), el('small', '', `${n} item${n === 1 ? '' : 's'}`));   // as a folder's card: the count under the name
     card.dataset.path = collPath(c.id);
@@ -14088,13 +14554,14 @@ function collectionCards(pane, list, into = null) {   // `into`: as folderCards
 // What is in it: [{ kind: 'collection' | 'folder' | 'book' | 'file' | 'ref', target (none for a collection that
 // is inside it rather than referred to), name, type (said in the list), rank (for "by kind"), path, d, coll, sub }], and its tags' targets.
 function collectionEntries(id) {
+  if (isGroup(collById(id))) return groupEntries(collById(id));
   const c = collById(id), t = collectionTree(collections), out = [], gone = [], tags = [], seen = new Set([id]);
   let away = 0;
   const count = (n) => `${n} item${n === 1 ? '' : 's'}`;
   const coll = (x, target) => {
     if (!x || seen.has(x.id)) return;
     seen.add(x.id);
-    out.push({ kind: 'collection', target, coll: x, name: x.name, type: 'Collection', rank: 0, sub: count(x.items.length + (t.kids.get(x.id) || []).length), changed: x.ts > 1e11 ? x.ts / 1000 : 0 });   // when it was last added to or renamed
+    out.push({ kind: 'collection', target, coll: x, name: x.name, type: 'Collection', rank: 0, sub: count(collCount(x)), changed: x.ts > 1e11 ? x.ts / 1000 : 0 });   // when it was last added to or renamed
   };
   for (const k of t.kids.get(id) || []) coll(k, null);
   for (const it of c.items) {
@@ -14208,7 +14675,7 @@ function viaOf(path, peek = false) {   // peek: only looks (the place of a page 
   if (!v || typeof v.root !== 'string' || !path) return null;
   if (path !== v.root && !path.startsWith(v.root + '/')) { if (!peek) clearVia(); return null; }
   const c = collById(v.id);
-  return c && c.items.some((it) => targetPath(it.target) === v.root) ? v : null;
+  return c && (isGroup(c) ? inGroup(c, encPath(v.root)) : c.items.some((it) => targetPath(it.target) === v.root)) ? v : null;
 }
 treeEl.addEventListener('click', clearVia, true);   // opened from the file list: its place on the disk is the way to it
 const NESTED_SIGN = '<path d="M3 9h5l2 2h9v9H3z"/><path d="M6 9V5h5l2 2h8v10h-2"/>';
@@ -14329,9 +14796,11 @@ function collectionBody(article, pane, id) {
   addB.title = 'Add a file, a folder, a tag or another collection: type its name';
   addB.onclick = () => (tagAsk.hidden ? askAdd(id, addB.getBoundingClientRect()) : closeTagAsk());
   article.append(addB, ' ', autoBtn('collection:' + id, 'collAddB'));
+  const group = isGroup(c);
+  if (group) article.append(groupHead(pane, id));
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   const listing = el('div', 'listing collItems');
-  let sizes = new Map(), asked = false;
+  let sizes = new Map(), asked = false, room = group ? CARDS_AT_ONCE * 2 : Infinity;   // a group may gather thousands: so many at a time
   const draw = () => {
     const rule = sortFor(key), listed = !!state.tables?.[key];
     // The sizes are asked for when they are shown (the list) or sorted by, once, and the page drawn again with them.
@@ -14353,13 +14822,18 @@ function collectionBody(article, pane, id) {
     if (entries.length > 1) bar.append(sortSelect(key, draw, COLL_SORTS));
     bar.append(el('small', 'count', `${entries.length} item${entries.length === 1 ? '' : 's'}`));
     new ResizeObserver(() => listing.style.setProperty('--barH', bar.offsetHeight + 'px')).observe(bar);
-    if (listed) { listing.replaceChildren(bar, collectionTable(shown, pane, key, draw)); return; }
+    const part = shown.slice(0, room), more = el('button', 'qlink kindMore');
+    more.type = 'button';
+    more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, shown.length - part.length)} more (${shown.length - part.length} left)`;
+    more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
+    const rest = part.length < shown.length ? [more] : [];
+    if (listed) { listing.replaceChildren(bar, collectionTable(part, pane, key, draw), ...rest); return; }
     // The folders and collections in it are tiles lying down, in a run of their own over the files' cards (tileOf);
     // each run in the order chosen.
     const tiles = el('div', 'folderTiles'), grid = el('div', 'thumbs');
     grid.style.setProperty('--card', cardSize() + 'px');
-    for (const e of shown) (e.kind === 'collection' || e.kind === 'folder' ? tiles : grid).append(collectionCard(e, pane));
-    listing.replaceChildren(bar, ...[tiles, grid].filter((g) => g.children.length));
+    for (const e of part) (e.kind === 'collection' || e.kind === 'folder' ? tiles : grid).append(collectionCard(e, pane));
+    listing.replaceChildren(bar, ...[tiles, grid].filter((g) => g.children.length), ...rest);
   };
   // What is pressed here is reached through this collection: the page it opens says so over its title (setVia).
   const came = (ev) => { const as = ev.target.closest?.('[data-item]')?.dataset.item; if (as) setVia(as, id); };
@@ -14367,7 +14841,7 @@ function collectionBody(article, pane, id) {
   listing.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') came(ev); }, true);
   if (entries.length) { draw(); article.append(listing); }
   if (tags.length) { const run = el('div', 'panels collTags'); run.append(...tags.map((t) => collectionTagPanel(pane, id, t))); article.append(run); }
-  if (!entries.length && !tags.length) article.append(el('p', 'sub', 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
+  if (!entries.length && !tags.length) article.append(el('p', 'sub', group ? 'Nothing gathered yet. “+ Add…” above puts things in (under its own tag); “tags and rules…” below chooses the tags it gathers.' : 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
   if (gone.length) {
     const box = el('div', 'listing');
     box.append(el('h5', '', 'Not on the hub now'));
@@ -14396,6 +14870,9 @@ function collectionActs(id) {
   const c = collById(id);
   if (!c) return [];
   const add = el('button', '', 'add things…'), inside = el('button', '', 'new collection inside…'), rename = el('button', '', 'rename…'), move = el('button', '', 'move to…'), drop = el('button', '', 'delete collection');
+  const rules = el('button', '', isGroup(c) ? 'tags and rules…' : 'make it a group of tags…');
+  rules.title = isGroup(c) ? 'The tags it gathers, what its rule brings in as well, and what it leaves out' : 'Turn it into a group of tags: its files and folders under a tag of its own, what it refers to by its tags. Says first what it will show.';
+  rules.onclick = () => (isGroup(c) ? editGroup(id) : askTranslate(id));
   add.title = 'Pick files, folders, headings, notes or tags anywhere in the reader; they go in here';
   add.onclick = () => startPick([], id);
   inside.onclick = () => askNewCollection(id);
@@ -14408,8 +14885,9 @@ function collectionActs(id) {
   }, true);
   move.onclick = () => showGate(`Move “${c.name}” to`, (card) => collectionChoice(card, { exclude: [id], top: 'The top', chosen: (parent) => { closeGate(); moveCollection(id, parent); } }), true);
   drop.title = 'Take this collection out of the list. Nothing in it is removed from the hub.';
-  drop.onclick = () => { if (drop.textContent === 'delete collection') return (drop.textContent = 'really delete? (nothing in it is removed)'); const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(id); if (up && docOf(up)) openDoc(up); };
-  return [add, inside, rename, move, drop];
+  drop.onclick = () => { if (drop.textContent === 'delete collection') return (drop.textContent = isGroup(c) ? 'really delete? (its tags and what carries them stay)' : 'really delete? (nothing in it is removed)'); const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(id); if (up && docOf(up)) openDoc(up); };
+  // A group of tags does not nest (decided 21 November 2026): nothing goes inside it, and it is not moved into another.
+  return isGroup(c) ? [add, rules, rename, drop] : [add, inside, rename, move, rules, drop];
 }
 // The collections, in the file list: one section, each collection a line that opens out to the collections in it and
 // then its items (a folder as its lines, a file as its line, a tag as a mark, another collection as a line to its page).
@@ -14439,7 +14917,7 @@ function drawCollections(section, draw, root, counts) {
     return row;
   };
   const drawColl = (c, into) => {
-    const d = el('details'), s = el('summary', '', c.name), k = el('div', 'kids'), n = c.items.length + (t.kids.get(c.id) || []).length, csign = kindIcon('coll');
+    const d = el('details'), s = el('summary', '', c.name), k = el('div', 'kids'), n = collCount(c), csign = kindIcon('coll');
     s.prepend(csign);
     coverInto(csign, () => collCoverUrl(c.id));   // its picture, where something in it has one (collCoverUrl)
     s.dataset.name = c.name;
@@ -14453,7 +14931,7 @@ function drawCollections(section, draw, root, counts) {
     k.dataset.inColl = c.id;   // a line's menu: "Remove from collection" (collectionOut), by its `data-item`
     fillOnOpen(d, () => {
       for (const kid of t.kids.get(c.id) || []) { const sec = el('div', 'sect up'); k.append(sec); drawColl(kid, sec); }
-      for (const it of c.items) {
+      for (const it of shownItems(c)) {
         const kind = targetKind(it.target), path = targetPath(it.target);
         if (kind === 'folder' || (kind === 'file' && !docOf(path) && bookSet.has(path))) {
           const node = nodeAt(path);
@@ -14916,7 +15394,7 @@ let tagIdx = null;
 function tagIndex() {
   if (tagIdx) return tagIdx;
   const put = (map, key, tag) => (map.get(key) || map.set(key, new Set()).get(key)).add(tag);
-  const docsT = new Map(), heads = new Map(), partly = new Map(), noteIds = new Map(), dirs = [];
+  const docsT = new Map(), heads = new Map(), partly = new Map(), noteIds = new Map(), dirs = [], colls = [];
   for (const g of groups) {
     const tag = g.tag.toLowerCase();
     for (const it of g.items) {
@@ -14925,14 +15403,19 @@ function tagIndex() {
       try { path = decodeURIComponent(cut < 0 ? it.target || '' : it.target.slice(0, cut)); } catch { continue; }
       if (!path) continue;
       if (hash.startsWith('note:')) put(noteIds, hash.slice(5), tag);
-      else if (path.startsWith('collection:')) { for (const p of membersIn(collIdOf(path))) put(docsT, p, tag); }   // a collection: every document in it, through what it refers to
+      else if (path.startsWith('collection:')) colls.push([collIdOf(path), tag]);   // a collection: every document in it, through what it refers to (below)
       else if (path.endsWith('/')) dirs.push([path, tag]);
       else if (hash && !hash.includes('=')) { put(heads, path + '#' + hash, tag); put(partly, path, tag); }   // a heading ("item=", "page=": a place in the whole)
       else put(docsT, path, tag);
     }
   }
   for (const [tag, e] of fileTagged()) for (const p of e.paths) put(docsT, p, tag);   // and those the files give themselves
-  return (tagIdx = { docs: docsT, heads, partly, noteIds, dirs });
+  // A collection under a tag is opened out last, the index already in place: a collection that gathers tags reads the
+  // tags of what it may hold (its rule, its exclusion: docTags), and those are this index. So the tags a thing has only
+  // through a collection put under a tag are not seen by a rule; everything else is.
+  tagIdx = { docs: docsT, heads, partly, noteIds, dirs };
+  for (const [id, tag] of colls) for (const p of membersIn(id)) put(docsT, p, tag);
+  return tagIdx;
 }
 // The tags a file gives itself: a markdown file's front matter (`tags: [a, b]`), which the server lists as the
 // document's `tags` (read_front in server-cpp/src/hub.cpp; a clip exported from Focus Aid carries its tags so). They
@@ -15529,6 +16012,7 @@ function renameTag(tag, typed) {
   save();
   saveGroups();
   fileTagIdx = tagIdx = null;   // the files' own tags under the new name (fileTagged reads the record just kept)
+  forgetMembers();
   registerTags();
   views.forEach((_, i) => renderTabs(i));
   renderTree();
@@ -15660,7 +16144,7 @@ function askTagMany(at = null) {
 function askAdd(id, at = null) {
   const c = collById(id);
   if (!c) return;
-  const inIt = (target) => c.items.some((x) => x.target === target);
+  const inIt = (target) => (isGroup(c) ? inGroup(c, target) : c.items.some((x) => x.target === target));
   const pick = el('button', 'qlink', 'or pick from the lists…');
   pick.title = 'Press + on files, folders, headings, notes or tags anywhere in the reader; they go in here';
   pick.onclick = () => { closeTagAsk(); startPick([], id); };
@@ -15668,7 +16152,7 @@ function askAdd(id, at = null) {
     what: `Add to “${c.name}”`, label: 'Find what to add', sign: '+', placeholder: 'a file, folder, tag or collection',
     offer: (typed) => addables(typed, id).map((o) => ({ ...o, text: o.label, small: inIt(o.target) ? 'in it already' : o.where, in: inIt(o.target), inSays: `“${o.label}” is in it already.` })),
     take: (o) => { putInCollection(id, [o.target]); return `Added “${o.label}”.`; },
-    said: () => [`${c.items.length} in it.`],
+    said: () => [`${collCount(c)} in it.`],
     foot: [pick],
   }, at);
 }
@@ -15805,7 +16289,7 @@ function accBook(pane, b) {
   return row;
 }
 function accColl(pane, c, seen) {
-  const kids = collectionTree(collections).kids.get(c.id) || [], n = c.items.length + kids.length;
+  const n = collCount(c);
   const csign = svgSign(KIND_ICONS.coll);
   coverInto(csign, () => collCoverUrl(c.id));
   const [d, sum] = accLine('c:' + c.id, csign, c.name, n ? String(n) : '', (e) => openDoc(collPath(c.id), { pane, side: aside(e) }), (body) => collInside(pane, body, c.id, new Set([...seen, c.id]), false));
@@ -15818,7 +16302,7 @@ function collInside(pane, body, id, seen, top) {
   const c = collById(id);
   if (!c) return;
   for (const k of collectionTree(collections).kids.get(id) || []) if (!seen.has(k.id)) body.append(accColl(pane, k, seen));
-  for (const it of c.items) {
+  for (const it of shownItems(c)) {
     const kind = targetKind(it.target), path = targetPath(it.target);
     if (!targetThere(it.target)) continue;
     if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && !seen.has(x.id)) { const line = accColl(pane, x, seen); line.querySelector('summary').title = 'In here as well'; body.append(line); } }

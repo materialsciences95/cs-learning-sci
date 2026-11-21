@@ -342,6 +342,15 @@ run() { # run <port> <root> <log>: the request script
   req "collections kept"      body "$B/api/config"
   req "settings: stale collections" status-only -X PUT "${J[@]}" -d '{"base":0,"collections":[]}' "$B/api/config"
   req "settings: collections, base seen" status-only -X PUT "${J[@]}" -d '{"base":1000000,"sheets":[]}' "$B/api/config"
+  # Collections as groups of tags (ORGANIZATION.md, step 3): "v": 2 keeps its tags (each once in lower case, a name up
+  # to 160 bytes), its own tag only if among them, a rule and an exclusion cleaned as a rule is (a Kind id, "untagged",
+  # tags; a sheet's "types" not), "keep" (each once); never a parent. Then a body from a reader before step 3 (no "v")
+  # keeps what the stored group has, and one that says "v": 1 is an old collection again.
+  "$PY" -c 'import json; print(json.dumps({"base":1000000,"collections":[{"id":"g1","name":"Distributed","ts":5,"v":2,"parent":"c1","own":"RAFT","tags":["Raft","raft","mit:ds","bad\u0007","x"*161,"#odd"],"rule":{"kinds":["video","Video","x y","music"],"untagged":True,"tags":["paxos","Paxos"],"types":["question"],"words":"consensus","days":7.5,"where":["papers/"]},"except":{"nothing":1},"keep":["a/1-doc.md","a/1-doc.md","bad\u0007"],"items":[{"target":"b.md#note:n1","ts":6}]},{"id":"g2","name":"Own not among","v":2,"own":"elsewhere","tags":["one"],"except":{"kinds":["video"]},"items":[]},{"id":"k1","name":"Inside a group","parent":"g1","items":[]}]}))' > "$WORK/groups.json"
+  req "set collection groups"  body -X PUT "${J[@]}" -d @"$WORK/groups.json" "$B/api/config"
+  req "groups: an older reader keeps them" body -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"g1","name":"Renamed by an old reader","ts":9,"parent":"g2","items":[{"target":"c.md","ts":9}]},{"id":"g2","name":"Own not among","v":1,"items":[]}]}' "$B/api/config"
+  # Back to the collections set above, for what follows.
+  req "collections as before" status-only -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","items":[]},{"id":"c4","name":"Self","items":[]},{"id":"c5","name":"Loop a","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
   # Alike documents: what the user said ("same" lists, "apart" pairs), cleaned and bounded.
   req "set alike"             body -X PUT "${J[@]}" -d '{"alike":{"same":[["a/1-doc.md","a/2-doc.md"],["only-one.md"],["x.md","bad\u0007"]],"apart":[["a/1-doc.md","b/page.html"]],"other":1}}' "$B/api/config"
   # The front page's pictures: up to five paths, kept in order; anything not plain text left out.

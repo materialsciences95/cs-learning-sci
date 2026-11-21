@@ -1184,6 +1184,24 @@ const checks = [
     check(t, notesOnDisk().some((n) => n.text === text), 'a note made with the small store full survives a reload and is sent');
   }],
 
+  // With search to get around, the notices laid over the page (here "a newer version of the reader is ready") come into
+  // the search while it is open, under its box, where they are not hidden by it; and go back over the page when it closes.
+  ['newer version, in the search', async (t) => {
+    const p = await page(t);
+    await p.addInitScript(() => { try { localStorage.setItem('view', JSON.stringify({ nav: 'search' })); } catch {} });
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.body.classList.contains('seek'));
+    await p.evaluate(() => { document.getElementById('fresh').hidden = false; });
+    const closed = await p.evaluate(() => { const b = document.getElementById('fresh'), r = b.getBoundingClientRect(); return { over: !!b.closest('#seekNotices'), top: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b }; });
+    await p.evaluate(() => document.querySelector('.tabs .seekB').click());
+    await until(p, () => !document.getElementById('seek').hidden);
+    const open_ = await p.evaluate(() => { const b = document.getElementById('fresh'), r = b.getBoundingClientRect(); return { inSearch: b.parentElement?.id === 'seek' && b.previousElementSibling?.classList.contains('seekHead'), top: r.height > 0 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b }; });
+    await p.keyboard.press('Escape');
+    await until(p, () => document.getElementById('seek').hidden);
+    const back = await p.evaluate(() => !!document.getElementById('fresh').closest('#seekNotices'));
+    check(t, closed.over && closed.top && open_.inSearch && open_.top && back, `"a newer version … Reload" over the page with the search closed, under the search's box while it is open and pressable there, and back over the page after (${JSON.stringify({ closed, open: open_, back })})`);
+  }],
+
   // With search to get around, what needs attention (here: the store full) is in the search, under its settings, and its
   // gear has a dot; nothing hangs over the page.
   ['full storage, in the search', async (t) => {
