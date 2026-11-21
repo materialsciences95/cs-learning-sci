@@ -6,6 +6,7 @@ import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_F
 import { alikeSets, replacePlan } from './js/alike.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
+import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
@@ -4426,6 +4427,8 @@ function applyLocks() {
   if (!gateOf(frontOf(INBOX))) docMap.set(INBOX + '/', { path: INBOX + '/', title: 'Inbox', gallery: 'inbox', side: false, front: false });
   // The console likewise: a page that is no file, always there (see showConsole).
   docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
+  // Each Kind's page (see kindBody): what is of that Kind, under its tags.
+  for (const k of ITEM_KINDS) docMap.set(kindPath(k.id), { path: kindPath(k.id), title: k.name, gallery: 'kind', side: false, front: false });
   // Each collection's page (see collectionBody).
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
   // Each sheet's page (see sheetBody).
@@ -4994,6 +4997,9 @@ const KIND_ICONS = {
   pin: '<path d="M9 3h6l-1 7 3 3H7l3-3zM12 13v8"/>',
   inbox: '<path d="M3 13l3-9h12l3 9v7H3zM3 13h5l1 3h6l1-3h5"/>',
   sheet: '<path d="M5 3h14v18H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  mic: '<path d="M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5.5 11.5a6.5 6.5 0 0013 0M12 18v3M8.5 21h7"/>',
+  web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  app: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/><path d="M16.5 14v5M14 16.5h5"/>',
   coll: '<path d="M3 7h6l2 2h10v11H3zM3 7V4h6l2 2"/><path d="M12 11.5l1.1 2.3 2.5.3-1.8 1.7.5 2.5-2.3-1.2-2.3 1.2.5-2.5-1.8-1.7 2.5-.3z"/>',
 };
 // Notes: a folder where more than this share of what is in it, its folders' contents counted too, is markdown.
@@ -5231,6 +5237,7 @@ function renderTree() {
     det.append(sum);
     section(' cat').append(det);
   }
+  drawKinds(section);   // the Kinds, the collections last added to, the apps (21 November 2026)
   // What is pinned, right under the inbox: one section that opens and closes, the
   // folders as their lines, then the collections, books and files, in the order they were pinned.
   const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
@@ -5380,7 +5387,7 @@ function focusTree() {
   renderTree();
   // A section opened above that does not lead there after all (the inbox and a pinned folder have lines of their own): closed again.
   const marks = focusMarks(treeFocus);
-  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned" stays as it was left (state.pinsShut)
+  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox, .kindsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned" and "Kinds" stay as they were left (state.pinsShut, state.kindsShut)
   (marks[0]?.matches('details') ? marks[0].querySelector(':scope > summary') : marks[0])?.scrollIntoView({ block: 'nearest' });
 }
 // What stands for the place in the list: the folder's own line, or else the line of what is open in it (a file, a
@@ -5397,7 +5404,7 @@ function trimTree() {
   for (const m of marks) for (let det = m.parentNode.closest('details'); det && treeEl.contains(det); det = det.parentNode.closest('details')) {
     const kids = det.querySelector(':scope > .kids'), sum = det.querySelector(':scope > summary');
     const key = sum.dataset.folder || ':' + sum.dataset.name;
-    if (!det.open || !kids || f.shown.has(key) || kids.querySelector(':scope > .moreRow')) continue;
+    if (!det.open || !kids || f.shown.has(key) || kids.querySelector(':scope > .moreRow') || det.classList.contains('kindsBox')) continue;   // the Kinds are few, and all of them are the way around
     const rest = [...kids.children].filter((c) => !keep.has(c));
     if (!rest.length) continue;
     for (const c of rest) c.hidden = true;
@@ -5749,7 +5756,12 @@ seekEl.hidden = true;
 seekEl.setAttribute('role', 'dialog');
 seekEl.setAttribute('aria-label', 'Search');
 seekEl.append(seekHead, seekBody, seekFoot);
-$('work').append(seekEl, seekNotices);
+// Behind the search while it is open in Search mode: the page blurred and dimmed, so the box stands alone as a search
+// engine's does (21 November 2026, asked: "blur or blank out whats behind it and make it larger like google home page
+// search"). A press on it closes the search, as a press on the page did (the pointerdown listener below).
+const seekShade = el('div');
+seekShade.id = 'seekShade';
+$('work').append(seekShade, seekEl, seekNotices);
 const seekX = el('button', 'ic seekX', '×');
 seekX.type = 'button';
 seekX.title = 'Close (Escape)';
@@ -5896,6 +5908,15 @@ function drawNow() {
         body.append(r);
       }
       det.append(body);
+    });
+  }
+  // The Kinds (21 November 2026): each a mark that opens its page, what there is most of first in words.
+  const byKind = kindItems(), kinds = ITEM_KINDS.filter((k) => byKind.get(k.id).length);
+  if (kinds.length) {
+    seekPanel('kinds', KIND_ICONS.mixed, 'Kinds', kinds.slice(0, 4).map((k) => `${k.name} ${byKind.get(k.id).length}`).join(' · ') + (kinds.length > 4 ? ' · …' : ''), (det) => {
+      const bar = el('div', 'tags seekIn');
+      for (const k of kinds) { const b = el('button', 'tag', k.name); b.dataset.path = kindPath(k.id); b.append(el('small', '', ' ' + byKind.get(k.id).length)); b.onclick = () => { closeSeek(); openDoc(kindPath(k.id)); }; bar.append(b); }
+      det.append(bar);
     });
   }
   // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
@@ -6813,7 +6834,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // Under a front page: for the workspace's own, everything in it by kind; for a folder's, what the folder is (see folderBody).
   if (isFront(path)) {
     if (folderOf(path)) { folderBody(article, pane, folderOf(path), frontTile(folderOf(path))); addCrumbs(article, pane, path); }
-    else { addLibrary(article, pane); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+    else shortHome(article, pane);
     ensureSlider(article);
   }
   if (isFront(path)) {
@@ -10684,7 +10705,269 @@ function folderCards(pane, kids, into = null) {   // `into`: a run of cards to a
 // The library, on the workspace's front page: every folder at the top of the workspace as a panel (folderPanel), under
 // the same headings as the file list (the pinned ones, the starter material, then each kind), so any of them is one
 // press from the front page, and what is in it is seen without leaving the page.
-function addLibrary(article, pane) {
+// Kinds, and the short home (21 November 2026, asked; TODO.md, "The hub's organization: Kinds, tags, collections", step
+// 1; js/kinds.js has the part that needs no page). "What we've built here is great but its growing to the point it
+// needs to get serious about organization systems": the plan is that tags, collections and Kinds are how the hub is
+// got around, and folders only where things are kept. This first step moves nothing and keeps nothing new: a Kind is
+// worked out from the list of documents each time, so it can be taken out again with no trace.
+// - A Kind's page (`kind:<id>/`, kindBody): what is of that Kind under the tags it carries, each tag a panel that opens
+//   where it is (foldPanel), the one last added to first; last "Untagged", what carries none, which is never out of
+//   reach for want of a tag ("I guess untagged items are organized by their Kind? so that's fine"). A long run of the
+//   untagged is apart by the folder it is kept in, while there are folders: an album, a course.
+// - The file list has the Kinds under the inbox (drawKinds), with the collections last added to ("Lately") and the
+//   other apps of the suite ("Apps").
+// - The main front page is short (shortHome): its own top as it was, then the inbox, the Kinds, the collections last
+//   added to, what is pinned and the apps. The folders it listed are one press away ("Folders, as before"), kept on
+//   this device.
+// Not in this step: changing a thing's Kind by hand, telling a lesson or an app's own page from a saved web page (both
+// need the server), a page for notes, and the Kinds' own layouts (albums by their metadata).
+const kindOpen = new Set();   // which panels of the Kinds' pages are open, while the reader is
+// A sign for a line of the list, as kindIcon draws one, without that one's words (they say what a folder holds).
+function kSign(name) { const x = kindIcon(name); x.removeAttribute('title'); return x; }
+// Everything in sight of each Kind: Map id -> [items as asItems gives them (a book once)]. Not what is locked, put
+// away, or (with "only on this device") not kept.
+function kindItems() {
+  const out = new Map(ITEM_KINDS.map((k) => [k.id, []]));
+  for (const it of asItems(docs.filter((d) => !d.gallery && !d.front && !d.made && !isFront(d.path) && inView(d) && !gateOf(d.path)))) {
+    out.get(itemKind({ path: it.path, links: !!it.links, source: !it.book && isSource(it.path) })).push(it);
+  }
+  return out;
+}
+const kindNameOf = (it) => (it.book ? it.title : isBinary(it.path) ? showName(it.path) : it.title || givenName(it.path));
+// A Kind's items under their tags (js/kinds.js, byTag): the tags as they are written, and when each was last added to.
+function kindGroups(items) {
+  const shown = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t]));
+  const g = byTag(items, { tagsOf: (it) => docTags(it.path), nameOf: kindNameOf, latest: (tag) => (shown.has(tag) ? tagLatest(shown.get(tag)) : 0) });
+  for (const t of g.tags) t.name = shown.get(t.tag)?.tag || t.tag;
+  return g;
+}
+// Cards for a run of items in an opened panel, so many at a time (a Kind may hold thousands).
+function kindCards(into, list, pane) {
+  const grid = innerGrid();
+  let at = 0;
+  const more = el('button', 'qlink kindMore');
+  more.type = 'button';
+  const draw = () => {
+    for (const it of list.slice(at, at + CARDS_AT_ONCE)) grid.append(inboxCard(it, pane));
+    at = Math.min(list.length, at + CARDS_AT_ONCE);
+    if (at < list.length) more.textContent = `show ${Math.min(CARDS_AT_ONCE, list.length - at)} more (${list.length - at} left)`; else more.remove();
+  };
+  more.onclick = draw;
+  into.append(grid);
+  if (list.length > CARDS_AT_ONCE) into.append(more);
+  draw();
+}
+function kindBody(article, pane, id) {
+  const k = kindById(id), items = kindItems().get(id) || [];
+  if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
+  if (!items.length) { article.append(el('p', 'sub', `No ${k.one}s in the hub yet${view.onlyKept ? ' that are kept on this device' : ''}.`)); return; }
+  const g = kindGroups(items), tagged = items.length - g.untagged.length;
+  article.append(el('p', 'sub kindSays', `${countOf(items.length, k.one)}. ${!g.tags.length ? 'None carries a tag yet: “Tag…” in any item’s menu puts it under one.' : `${tagged} under ${countOf(g.tags.length, 'tag')}, the tag last added to first${g.untagged.length ? `; ${g.untagged.length} with no tag, last` : ''}.`}`));
+  const box = el('div', 'library kindPage'), run = el('div', 'panels');
+  box.append(sizeSlider(' auto'), run);
+  for (const t of g.tags) {
+    run.append(foldPanel({
+      key: `kind:${id}:#${t.tag}`, opened: kindOpen, sign: HASH_SIGN, name: '#' + t.name, sub: countOf(t.items.length, k.one), data: { tag: t.name },
+      go: (e) => openDoc(tagPath(t.name), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the tag’s own page: everything under it, of every Kind',
+      fill: (det) => kindCards(det, t.items, pane),
+    }));
+  }
+  if (g.untagged.length) {
+    const folders = g.untagged.length > FOLDERS_OVER ? byFolder(g.untagged) : [];
+    const det = foldPanel({
+      key: `kind:${id}:untagged`, opened: kindOpen, sign: KIND_ICONS[k.sign], name: 'Untagged', sub: countOf(g.untagged.length, k.one) + (folders.length > 1 ? `, by the ${countOf(folders.length, 'folder')} they are kept in` : ''),
+      fill: (d) => {
+        if (folders.length < 2) return kindCards(d, g.untagged, pane);
+        const inner = el('div', 'panels kindIn');
+        for (const f of folders) {
+          inner.append(foldPanel({
+            key: `kind:${id}:in:${f.folder}`, opened: kindOpen, sign: FOLDER_SIGN, name: f.folder ? lineName(f.folder) : 'Not in a folder', sub: [countOf(f.items.length, k.one), folderOf(f.folder).split('/').filter(Boolean).join(' / ')].filter(Boolean).join(' · '),
+            data: f.folder ? { folder: f.folder } : {}, fill: (x) => kindCards(x, f.items, pane),
+          }));
+        }
+        d.append(inner);
+      },
+    });
+    det.classList.add('kindUntagged');
+    if (!g.tags.length) { kindOpen.add(`kind:${id}:untagged`); det.open = true; det.ontoggle(); }   // the page's only panel: open, so it is not a page of one closed line
+    run.append(det);
+  }
+  article.append(box);
+}
+// The other apps of the suite (SUITE.html's register: each serves at this computer's suite name, on its own port), and
+// addresses added on this device. Only links: nothing of the hub's is sent to them, and each is opened through
+// goOutside, which shows the whole address first (REVIEW.md 152). Kept on this device for now (`apps:<root>`); the
+// plan keeps them in hub.json, the same on every device, with the server's part.
+const suiteApps = () => [['Time and Money', 47822], ['Job app', 8787], ['Page capture', CAPTURE_PORT], ['Output Designr', 47830]];   // asked for when drawn: CAPTURE_PORT is set further down
+const suiteHost = () => (/(^|\.)learner-servr\.local$/.test(location.hostname) ? location.hostname : 'learner-servr.local');
+const ownApps = () => { const a = store.get('apps:' + config.root); return Array.isArray(a) ? a.filter((x) => x && typeof x.name === 'string' && x.name && typeof x.url === 'string' && /^https?:\/\//i.test(x.url)).slice(0, 40) : []; };
+const appList = () => [...suiteApps().map(([name, port]) => ({ name, url: `https://${suiteHost()}:${port}/`, suite: true })), ...ownApps()];
+function askApp(after) {
+  showGate('Add an app or a site', (card) => {
+    card.append(el('p', 'sub', 'A line for it under “Apps”, on this device. It opens in a tab of its own, after showing its address.'));
+    const name = el('input'), url = el('input'), say = el('p', 'sub'), ok = el('button', 'main', 'Add'), no = el('button', '', 'Cancel');
+    name.placeholder = 'Its name';
+    name.setAttribute('aria-label', 'Its name');
+    name.maxLength = 60;
+    url.placeholder = 'https://…';
+    url.setAttribute('aria-label', 'Its address');
+    url.inputMode = 'url';
+    url.autocapitalize = 'off';
+    url.spellcheck = false;
+    ok.onclick = () => {
+      let at;
+      try { at = new URL(url.value.trim()); } catch { at = null; }
+      if (!name.value.trim()) { say.textContent = 'Give it a name.'; return name.focus(); }
+      if (!at || !/^https?:$/.test(at.protocol)) { say.textContent = 'That is not an address the reader can open: it begins with https:// (or http://).'; return url.focus(); }
+      store.set('apps:' + config.root, [...ownApps().filter((x) => x.url !== at.href), { name: name.value.trim().slice(0, 60), url: at.href }]);
+      closeGate();
+      after();
+    };
+    no.onclick = closeGate;
+    for (const i of [name, url]) i.onkeydown = (e) => { if (e.key === 'Enter') ok.click(); };
+    card.append(name, url, say, ok, no);
+    queueMicrotask(() => name.focus());
+  }, true);
+}
+function dropApp(app, after) { store.set('apps:' + config.root, ownApps().filter((x) => x.url !== app.url)); after(); }
+// The lines the file list has for these (renderTree, under the inbox): the Kinds, each to its page; the collections
+// last added to; the apps. Three sections that open and close, the first open until it is closed.
+function drawKinds(section) {
+  if (finding) return;
+  const by = kindItems(), sect = section(' cat kinds');
+  const part = (key, label, title, open, fill) => {
+    const det = el('details'), sum = el('summary', '', label), kids = el('div', 'kids');
+    sum.dataset.name = label;
+    sum.title = title;
+    // The first is open until it is closed, and then closed until it is opened: kept by itself (`state.kindsShut`), as
+    // the pins' is, not with the folders opened (`state.opened`), which the list forgets each time it is opened.
+    if (open) { det.classList.add('kindsBox'); det.open = !state.kindsShut; det.addEventListener('toggle', () => { state.kindsShut = !det.open; stickFolders(); save(); }); }
+    else holdOpen(det, key);
+    det.append(sum, kids);
+    fill(kids, sum);
+    sect.append(det);
+    return det;
+  };
+  const line = (path, name, n, sign, press) => {
+    const row = el('div', 'file');
+    row.tabIndex = 0;
+    row.setAttribute('role', 'button');
+    if (path) row.dataset.path = path;
+    row.dataset.name = name;
+    if (sign) row.append(sign);
+    row.append(el('span', 'name', name));
+    if (n != null) row.append(el('small', '', String(n)));
+    if (path && state.panes.some((p) => p.tabs.includes(path))) row.classList.add('open');
+    if (path && activeDoc() === path) row.classList.add('active');
+    row.onclick = press;
+    row.onkeydown = (e) => { if (e.key === 'Enter' && e.target === row) press(e); };
+    return row;
+  };
+  const kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
+  if (kinds.length) {
+    part(':kinds', 'Kinds', 'Everything in the hub by what it is: a page for each Kind', true, (kids, sum) => {
+      sum.prepend(kSign('mixed'));
+      for (const k of kinds) kids.append(line(kindPath(k.id), k.name, by.get(k.id).length, kSign(k.sign), (e) => { away(); openDoc(kindPath(k.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
+    });
+  }
+  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
+  if (lately.length) {
+    part(':lately', 'Lately', 'The collections last made, changed or added to', false, (kids, sum) => {
+      sum.prepend(kSign('coll'));
+      sum.append(el('small', '', ' · ' + lately.length));
+      for (const c of lately) kids.append(line(collPath(c.id), c.name, c.items.length, null, (e) => { away(); openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
+    });
+  }
+  part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
+    sum.prepend(kSign('app'));
+    for (const a of appList()) { const row = line('', a.name, null, null, () => goOutside(a.url)); row.title = a.url; kids.append(row); }
+    const add = line('', 'Add an app or a site…', null, null, () => askApp(renderTree));
+    add.classList.add('appAdd');
+    kids.append(add);
+  });
+}
+const COLLS_LATELY = 5;   // collections under "Lately"
+// The main front page under its own top (21 November 2026, asked: "maybe a short home - I still like the front page
+// general concept - really just the top, I hardly ever scroll down and use the rest of the page - inbox is still
+// useful also"). What the front page says of itself is cut after its first lines, with "more" for the rest; then the
+// inbox, the Kinds, the collections last added to, what is pinned, the apps. Each a line or a panel that opens where
+// it is; nothing here leaves out a thing, since every thing has a Kind.
+const HOME_LINES = 3;   // blocks of the front page's own text shown before "more"
+function shortHome(article, pane) {
+  // Its own words, cut: by a class, never by moving them (the engine reads the article's blocks for the highlights on it).
+  const own = [...article.children].filter((n) => n.tagName !== 'H1' && !n.matches('nav, details.searches, .editFront'));
+  if (own.length > HOME_LINES) {
+    for (const n of own.slice(HOME_LINES)) n.classList.add('homeRest');
+    const more = el('button', 'qlink homeMoreB');
+    more.type = 'button';
+    const paint = () => { article.classList.toggle('homeCut', !state.homeWhole); more.textContent = state.homeWhole ? 'less' : `more (${own.length - HOME_LINES} more ${own.length - HOME_LINES === 1 ? 'paragraph' : 'paragraphs'})`; more.setAttribute('aria-expanded', !!state.homeWhole); };
+    more.onclick = () => { state.homeWhole = !state.homeWhole; save(); paint(); };
+    own[own.length - 1].after(more);
+    paint();
+  }
+  const box = el('div', 'library home'), panels = (list) => { const run = el('div', 'panels'); run.append(...list); return run; };
+  // The inbox: a line like the panels, but pressing it goes to its page (as in the search: drawNow).
+  if (docOf(INBOX + '/')) {
+    const n = asItems(docs.filter((d) => d.path.startsWith(INBOX + '/') && !isFront(d.path) && inView(d))).length;
+    const det = foldPanel({ key: 'home:inbox', opened: new Set(), sign: KIND_ICONS.inbox, name: 'Inbox', sub: n ? `${countOf(n, 'item')} came in lately` : 'Nothing in it yet', fill: () => {} });
+    const sum = det.querySelector('summary');
+    sum.setAttribute('role', 'button');
+    sum.dataset.path = INBOX + '/';
+    sum.onclick = (e) => { e.preventDefault(); openDoc(INBOX + '/', { pane, side: e.metaKey || e.ctrlKey || e.altKey }); };
+    det.classList.add('homeInbox');
+    box.append(panels([det]));
+  }
+  // The Kinds: a tile each, to its page.
+  const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
+  if (kinds.length) {
+    let bare = 0;
+    for (const k of kinds) for (const it of by.get(k.id)) if (!docTags(it.path).size) bare++;
+    const h = el('h5', '', 'Kinds'), tiles = el('div', 'kindTiles');
+    if (bare) h.append(el('small', '', ` · ${bare} with no tag, each under its Kind`));
+    for (const k of kinds) {
+      const b = el('button', 'kindTile'), n = by.get(k.id).length;
+      b.type = 'button';
+      b.dataset.path = kindPath(k.id);
+      b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[k.sign]}</svg>`;
+      b.append(el('b', '', k.name), el('small', '', String(n)));
+      b.title = `${k.name}: ${countOf(n, k.one)}`;
+      b.onclick = (e) => openDoc(kindPath(k.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey });
+      tiles.append(b);
+    }
+    box.append(h, tiles);
+  }
+  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
+  if (lately.length) box.append(el('h5', '', 'Lately'), sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
+  article.append(box);
+  addLibrary(article, pane, 'pins');   // what is pinned: a panel of its own, as it was
+  const apps = el('div', 'library home homeApps'), row = el('div', 'tags');
+  apps.append(el('h5', '', 'Apps'), row);
+  for (const a of appList()) {
+    const b = el('button', 'tag', a.name);
+    b.type = 'button';
+    b.title = a.url;
+    b.onclick = () => goOutside(a.url);
+    if (!a.suite) { const x = el('button', 'qlink appOut', '×'); x.type = 'button'; x.title = `Take “${a.name}” off this list`; x.setAttribute('aria-label', x.title); x.onclick = (e) => { e.stopPropagation(); dropApp(a, () => { showDoc(pane, null, true); renderTree(); }); }; b.append(x); }
+    row.append(b);
+  }
+  const add = el('button', 'tag appAdd', '+ Add…');
+  add.type = 'button';
+  add.onclick = () => askApp(() => { showDoc(pane, null, true); renderTree(); });
+  row.append(add);
+  article.append(apps);
+  // The folders, as the front page had them: one press away, and it stays as it is set on this device.
+  const foot = el('div', 'homeFolders'), sw = el('button', 'qlink');
+  sw.type = 'button';
+  sw.textContent = state.homeFolders ? 'hide the folders' : 'Folders, as before…';
+  sw.title = state.homeFolders ? 'Back to the short front page' : 'Every folder at the top of the hub, by what is in it, as this page listed them';
+  sw.setAttribute('aria-expanded', !!state.homeFolders);
+  sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
+  foot.append(sw);
+  article.append(foot);
+  if (state.homeFolders) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+}
+// `part`: 'pins', what is pinned alone (the short home has it); 'rest', everything but that (the folders, as before).
+function addLibrary(article, pane, part = 'all') {
   const tops = new Map();   // folder at the top -> when something in it last changed
   for (const d of docs) {
     const cut = d.path.indexOf('/'), top = cut < 0 ? '' : d.path.slice(0, cut);
@@ -10696,13 +10979,14 @@ function addLibrary(article, pane) {
   const rest = [...tops].filter(([n]) => (collById(STARTER_ID) || !starter.has(n)) && !pins.includes(n)).sort(([a, x], [b, y]) => (b === 'inbox') - (a === 'inbox') || y - x).map(([n]) => n);
   const starterLine = !collById(STARTER_ID);   // the starter material has its own heading until it is a collection
   const pinned = pinnedItems();
-  const groups = [['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
-  const roots = collectionTree(collections).roots, loose = uploadsShown() ? [] : unfiled().folders.filter((f) => tops.has(f));
+  if (part === 'rest') { pins.length = 0; pinned.length = 0; }
+  const groups = part === 'pins' ? [] : [['cs-learning', starterLine ? [...tops.keys()].filter((n) => starter.has(n) && !pins.includes(n)) : []], ...CATS.map(([cat, label]) => [label, rest.filter((n) => catOf(n) === cat)])].filter(([, list]) => list.length);
+  const roots = part === 'pins' ? [] : collectionTree(collections).roots, loose = part === 'pins' || uploadsShown() ? [] : unfiled().folders.filter((f) => tops.has(f));
   if (!groups.length && !roots.length && !loose.length && !pins.length && !pinned.length) return;
   // Each a panel that opens where it is (foldPanel; 14 November 2026, asked), not a card that leaves the page.
   const box = el('div', 'library');
   const panels = (list) => { const run = el('div', 'panels'); run.append(...list); return run; };
-  box.append(sizeSlider(' auto'));   // for the cards inside a panel opened
+  if (part === 'all') box.append(sizeSlider(' auto'));   // for the cards inside a panel opened (the short home has its own)
   // What is pinned, first: one panel that opens and closes (open until it is closed), the folders and collections in
   // it panels of their own, the books and files small cards under them.
   if (pins.length + pinned.length) {
@@ -10744,7 +11028,7 @@ function addLibrary(article, pane) {
 // was: the engine reads every word in the article into the map highlights are anchored by, and `nav` is one of its blocks.
 function placeSteps(path, peek = false) {
   const g = docOf(path)?.gallery, steps = [];
-  if (g === 'collection' || g === 'tag' || g === 'sheet') {
+  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind') {
     if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
     const way = g === 'collection' ? collectionChain(collections, collIdOf(path)) : [];
     for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
@@ -10764,6 +11048,7 @@ function stepName(path) {
   if (g === 'sheet') return sheetById(sheetIdOf(path))?.name || 'Sheet';
   if (g === 'tag') return '#' + tagOfPath(path);
   if (g === 'inbox') return 'Inbox';
+  if (g === 'kind') return kindById(kindIdOf(path))?.name || 'Kind';
   if (isFront(path) && d?.title) return d.title;   // a folder's front page, by the title it was seen with
   if (g || isFront(path)) { const f = folderOf(path); return f ? f.split('/').pop() : tabName(path); }
   return tabName(path);
@@ -10890,7 +11175,7 @@ async function showConsole(pane) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : lineName(folder)));
   scroller.append(article);
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
@@ -10898,6 +11183,7 @@ function showGallery(pane, path) {
   if (kind === 'collection') collectionBody(article, pane, collIdOf(path));
   else if (kind === 'sheet') sheetBody(article, pane, sheetIdOf(path));
   else if (kind === 'tag') tagBody(article, pane, tagOfPath(path));
+  else if (kind === 'kind') kindBody(article, pane, kindIdOf(path));
   else if (kind === 'inbox') inboxBody(article, pane, folder);
   else if (path.endsWith('/')) folderBody(article, pane, folder, ['one', 'set', 'folder'].includes(kind) ? null : kind);
   else {
@@ -10910,14 +11196,14 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection' || kind === 'tag' || kind === 'sheet') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
+  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
   // A collection's page has what is done to it under its title, as a folder's has; so has a tag's and a sheet's
   // (they were at the page's foot until 14 November 2026, far from the title they act on: REVIEW.md 132).
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); actsTop(article, acts); }
   if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); actsTop(article, acts); }
   if (kind === 'sheet') { const acts = el('div', 'editFront'); acts.append(...sheetActs(sheetIdOf(path))); actsTop(article, acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet') {
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind') {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
@@ -10927,7 +11213,7 @@ function showGallery(pane, path) {
     actsTop(article, acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet') { addLockTop(article, folder); addKeepTop(article, folder); }
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
@@ -11338,6 +11624,7 @@ function itemFromPath(path) {
   if (!path) return null;
   if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path) };
   if (isSheetPath(path)) return sheetById(sheetIdOf(path)) ? { kind: 'sheet', id: sheetIdOf(path) } : null;
+  if (isKindPath(path)) return null;   // a Kind's page is the reader's own: nothing to keep, tag or remove
   if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6) };
   if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1) };
   const at = path.search(/\.epub\//i);
@@ -12647,7 +12934,7 @@ const OUTLINE_SIGNS = {
   settings: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   lock: '<path d="M6 11h12v10H6zM8.5 11V7.5a3.5 3.5 0 017 0V11"/>',
   book: KIND_ICONS.docs, pdf: KIND_ICONS.notes, audio: KIND_ICONS.audio, video: KIND_ICONS.video, picture: KIND_ICONS.pics,
-  collection: KIND_ICONS.coll, sheet: KIND_ICONS.sheet, inbox: KIND_ICONS.inbox, code: KIND_ICONS.code, links: KIND_ICONS.pics,
+  collection: KIND_ICONS.coll, sheet: KIND_ICONS.sheet, inbox: KIND_ICONS.inbox, code: KIND_ICONS.code, links: KIND_ICONS.pics, kind: KIND_ICONS.mixed,
 };
 const countOf = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 // The settings, when they are what is in front: on a phone their drawer covers the page, so the button is theirs.
@@ -12661,6 +12948,7 @@ function outlineKind(pane = state.active) {
   if (path === CONSOLE) return ['code', 'console'];
   if (isFront(path) && !folderOf(path)) return ['home', 'front page'];
   if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'inbox') return [g, g];
+  if (g === 'kind') return ['kind', 'Kind'];
   if (g === 'music') return ['audio', 'music'];
   if (g || isFront(path)) return ['folder', 'folder'];
   if (isAudio(path)) return ['audio', 'sound'];
@@ -12739,7 +13027,7 @@ function pageOutline(pane = state.active) {
     o.title ||= art?.querySelector('h1')?.textContent.trim() || '';
     o.lines = landmarks(v.scroller, v.scroller);
     // What the page itself says of how much is here and how much of it is on this device.
-    for (const say of [art?.querySelector('.sheetCount'), art?.querySelector('.keepTop > span'), g === 'tag' ? art?.querySelector('p.sub') : null, g === 'sheet' ? art?.querySelector('.sheetKeep') : null]) {
+    for (const say of [art?.querySelector('.sheetCount'), art?.querySelector('.keepTop > span'), g === 'tag' ? art?.querySelector('p.sub') : null, g === 'kind' ? art?.querySelector('p.kindSays') : null, g === 'sheet' ? art?.querySelector('.sheetKeep') : null]) {
       const t = say?.getClientRects().length ? [...say.childNodes].filter((x) => x.nodeType === 3 || !x.matches?.('button, select, a')).map((x) => x.textContent).join('').replace(/^[○◐●\s]+/, '').trim() : '';
       if (t) o.says.push(t.length > 90 ? t.slice(0, 88) + '…' : t);
     }
@@ -17564,9 +17852,13 @@ $('moved').onclick = () => { location.href = '/'; };
 
   const want = new URLSearchParams(location.search).get('doc');
   const hash = decodeURIComponent(location.hash.slice(1));
-  if (want && docOf(want) && want !== activeDoc()) await openDoc(want, { hash, starting: true });
+  const asked = !!want && !!docOf(want) && want !== activeDoc();   // opened at another document by its address, not a reload of where it was
+  if (asked) await openDoc(want, { hash, starting: true });
   else { if (want && hash) goTo(state.active, hash); chrome(); }
   focusTree();   // the list starts short, at where you are
+  // In Search mode the reader opens on the search (21 November 2026, asked: "Search mode … opens to search modal"),
+  // unless it was opened at another document by its address. Not while the device is locked or a dialog is up.
+  if (seekOn() && !asked && gate.hidden) openSeek();
   renderNet();
   flush(); // anything left waiting from last time
   resumeHeard().catch(() => {});   // what was playing when the reader was last closed, ready again, paused

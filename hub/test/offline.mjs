@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,seek,names,way,outside,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,seek,kinds,names,way,outside,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -384,7 +384,7 @@ async function run(name, userAgent, roomToo) {
     };
     const drawn = () => document.querySelector('#panes article h1');
     for (const [path, ready, kind, want, what] of [
-      ['FRONTPAGE.md', drawn, 'home', (o) => o.lines.includes('kept') && /documents/.test(o.says), 'the front page: its sections and its folders, and how much of it is on this device'],
+      ['FRONTPAGE.md', drawn, 'home', (o) => o.lines.includes('Kinds') && o.lines.includes('Inbox') && !o.lines.includes('kept') && /documents/.test(o.says), 'the front page: its sections, the inbox and the Kinds (no folder: the short home), and how much of it is on this device'],
       ['kept/', drawn, 'folder', (o) => o.lines.includes('photo') && o.lines.includes('Documents') && /on this device/i.test(o.says), 'a folder: what is in it, by kind, and that it is on this device'],
       ['inbox/', drawn, 'inbox', (o) => o.lines[0] === 'Inbox' && o.lines.length > 1, 'the inbox: what came, by folder'],
       ['tag:reading/', drawn, 'tag', (o) => o.lines.includes('paper.pdf'), 'a tag: what is under it'],
@@ -1034,8 +1034,11 @@ async function pinned(name, userAgent) {
     const off = await fly('Server not reachable');
     check(/Last connected (just now|a minute ago|\d+ minutes ago)/.test(off) && /always stays on this device/.test(off), `the flyout says the server is not reachable, and when it last answered (${off})`);
     await p.tap('#statusFly .sfX');
-    // Its folders are panels that open where they are (14 November 2026): with the hub stopped, one still opens to its cards.
+    // Its folders are panels that open where they are (14 November 2026): with the hub stopped, one still opens to its
+    // cards. Since the short home (21 November 2026) they are behind "Folders, as before…" at its foot.
     const panel = '#panes .pane.active .library summary[data-folder="kept"]';
+    check(!(await p.$(panel)), 'the short front page lists no folder');
+    await p.tap('#panes .pane.active .homeFolders button');
     await until((q) => document.querySelector(q), panel);
     await p.tap(panel + ' .fwords');
     await until((q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb[data-path="kept/paper.pdf"]'), panel).then(() => check(true, 'with the hub off, a folder on the front page opens where it is, its files as cards'), () => check(false, 'with the hub off, a folder on the front page opens where it is, its files as cards'));
@@ -1472,10 +1475,12 @@ async function seekOff(name, userAgent) {
     await stopHub();
     await p.reload();
     await until(() => document.body.classList.contains('seek'), null, 20000);
-    await p.keyboard.press('/');
-    await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow > details.seekSect'));
+    // In Search mode the reader opens on the search by itself (21 November 2026, asked): no key is pressed.
+    await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow > details.seekSect')).then(() => check(true, 'in Search mode the reader opens on the search, the hub off'), () => check(false, 'in Search mode the reader opens on the search, the hub off'));
+    const big = await p.evaluate(() => ({ shade: getComputedStyle(document.getElementById('seekShade')).display, focus: document.activeElement?.id }));
+    check(big.focus === 'find', `its box has the keys (${big.focus}); behind it the page is ${big.shade === 'none' ? 'the search itself, the whole screen on a phone' : 'dimmed'}`);
     const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
-    check(shut.sects.join() === 'inbox,where,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over three closed panels, nothing listed (${shut.names.join(' | ')})`);
+    check(shut.sects.join() === 'inbox,where,kinds,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over four closed panels, nothing listed (${shut.names.join(' | ')})`);
     await p.evaluate(() => document.activeElement?.blur());
     await shot('closed-server-off-phone.png');
     const press = async (key) => {
@@ -1505,6 +1510,107 @@ async function seekOff(name, userAgent) {
     await shot('inbox-opened-server-off-phone.png');
   } catch (e) { check(false, 'search panels: ' + e.message.split('\n')[0]); }
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
+// Kinds and the short home (21 November 2026, asked; app.js, kindBody, shortHome, drawKinds; js/kinds.js), with the
+// hub's process stopped, on a phone: the front page is short (the inbox's line, a tile for each Kind, the collections
+// last added to, the apps) with the folders one press away; a Kind's page has what is of that Kind under its tags, the
+// tag last added to first, and "Untagged" last, nothing left out; a card there opens the file from this device.
+async function kindsOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'inbox'), { recursive: true });
+  writeFileSync(join(ws, 'inbox', 'arrived.md'), '# Arrived\n\nPut in the inbox.\n');
+  mkdirSync(join(ws, 'Voice memos'), { recursive: true });
+  writeFileSync(join(ws, 'Voice memos', 'memo.wav'), silence(1));
+  mkdirSync(join(ws, 'Focus Aid clips', 'laptop'), { recursive: true });
+  writeFileSync(join(ws, 'Focus Aid clips', 'laptop', 'clip.md'), '---\ntitle: A clip\ntags: [raft]\n---\n\n> A passage clipped.\n');
+  await startHub();
+  const now = Date.now();
+  await fetch(base + '/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    tags: [
+      { tag: 'older', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }, { target: 'names/short.md', ts: 1000 }] },
+      { tag: 'Newer', ts: now, items: [{ target: 'names/short.md', ts: now }, { target: 'kept/quiet.wav', ts: now }] },
+    ],
+    collections: [{ id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }] }, { id: 'cnew', name: 'Added to now', ts: 2000, items: [{ target: 'README.md', ts: now }] }],
+  }) });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const at = (doc) => until((d) => new URLSearchParams(location.search).get('doc') === d, doc, 20000);
+  try {
+    await p.goto(base + '/');
+    await until(() => document.querySelector('#tree .file, #tree summary') && document.querySelector('.pane.active .kindTile'), null, 20000);
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    // One document kept from its card on a Kind's page, to open from there once the hub is off.
+    await p.goto(base + '/?doc=' + encodeURIComponent('kind:document/'));
+    await until(() => document.querySelector('.pane.active .kindPage > .panels > details > summary'), null, 20000);
+    await p.tap('.pane.active .kindPage > .panels > details:first-child > summary .fwords');
+    await until(() => document.querySelector('.pane.active .kindPage > .panels > details[open] .thumb .keepB'));
+    await p.tap('.pane.active .kindPage > .panels > details[open] .thumb .keepB');
+    const here = await p.evaluate(async () => { const { idb } = await import('/local.js'); for (let i = 0; i < 60; i++) { if (((await idb.keys('docs')) || []).some((k) => String(k).includes('names/short.md'))) return true; await new Promise((ok) => setTimeout(ok, 250)); } return false; });
+    check(here, 'a card on a Kind\'s page keeps its document on this device, read back from its store');
+    await p.waitForTimeout(500);
+    await stopHub();
+    await p.goto(base + '/?doc=FRONTPAGE.md');
+    await until(() => document.querySelector('.pane.active .kindTile'), null, 20000);
+    const home = await p.evaluate(() => {
+      const a = document.querySelector('.pane.active article');
+      return { tiles: [...a.querySelectorAll('.kindTile')].map((b) => [b.dataset.path, b.querySelector('b').textContent, Number(b.querySelector('small').textContent)]),
+        inbox: a.querySelector('details.homeInbox .fwords')?.textContent || '', heads: [...a.querySelectorAll('.library h5')].map((h) => h.firstChild.textContent),
+        lately: [...a.querySelectorAll('.library.home details.inboxFolder:not(.homeInbox) > summary b')].map((b) => b.textContent), apps: [...a.querySelectorAll('.homeApps .tag')].map((b) => b.firstChild.textContent),
+        folders: a.querySelectorAll('summary[data-folder]').length, sw: a.querySelector('.homeFolders button')?.textContent || '', wide: document.documentElement.scrollWidth > innerWidth + 1 };
+    });
+    const count = Object.fromEntries(home.tiles.map(([path, , n]) => [path, n]));
+    check(home.tiles.length >= 6 && home.tiles.every(([path, nm, n]) => /^kind:[a-z]+\/$/.test(path) && nm && n > 0) && count['kind:recording/'] === 1 && count['kind:clip/'] === 1 && count['kind:book/'] >= 1,
+      `with the hub off, the front page has a tile for each Kind with what is in it (${home.tiles.map(([, nm, n]) => nm + ' ' + n).join(', ')})`);
+    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Kinds,Lately,Apps' && home.lately.join() === 'Added to now,Made long ago' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
+      `the inbox's line, then Kinds, the collections last added to, the apps (${home.heads}; ${home.lately}; ${home.apps.length} apps)`);
+    check(home.folders === 0 && /Folders, as before/.test(home.sw) && !home.wide, 'no folder is listed on it; "Folders, as before…" is one press away; nothing wider than the screen');
+    await shot('home-server-off-phone.png');
+    // A Kind's page.
+    await p.tap('.pane.active .kindTile[data-path="kind:document/"]');
+    await at('kind:document/');
+    await until(() => document.querySelector('.pane.active .kindPage details.inboxFolder'));
+    const page = await p.evaluate(() => {
+      const a = document.querySelector('.pane.active article');
+      return { title: a.querySelector('h1').textContent, says: a.querySelector('.kindSays').textContent, panels: [...a.querySelectorAll('.kindPage > .panels > details')].map((d) => [d.querySelector('summary b').textContent, parseInt(d.querySelector('summary small').textContent, 10), d.open]) };
+    });
+    const total = parseInt(page.says, 10), untagged = page.panels.find(([n]) => n === 'Untagged')?.[1] || 0;
+    check(page.title === 'Documents' && total === count['kind:document/'] && page.panels.map(([n]) => n).join() === '#Newer,#older,Untagged' && page.panels.every(([, , open]) => !open),
+      `the Documents' page: its tags, the one last added to first, then Untagged, all closed (${page.panels.map(([n, c]) => n + ' ' + c).join(', ')} of ${total})`);
+    check(page.panels[0][1] === 1 && page.panels[1][1] === 2 && untagged === total - 2, `one document under two tags is under both, and counted once: ${total} = 2 tagged + ${untagged} untagged`);
+    await p.tap('.pane.active .kindPage > .panels > details:first-child > summary .fwords');
+    await until(() => document.querySelector('.pane.active .kindPage > .panels > details[open] .thumb'));
+    const cards = await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindPage > .panels > details[open] .thumb')].map((t) => t.dataset.path));
+    check(cards.join() === 'names/short.md', `a tag opened where it is shows its documents as cards (${cards})`);
+    await shot('kind-page-server-off-phone.png');
+    await p.tap('.pane.active .kindPage > .panels > details[open] .thumb');
+    await until(() => document.querySelector('.pane.active article h1')?.textContent === 'Short', null, 20000).then(() => check(true, 'a card there opens the document from this device, the hub still off'), () => check(false, 'a card there opens the document from this device, the hub still off'));
+    // Music and recordings apart; a clip by the tag its file gives it.
+    await p.goto(base + '/?doc=' + encodeURIComponent('kind:clip/'));
+    await until(() => document.querySelector('.pane.active .kindPage details.inboxFolder'), null, 20000);
+    const clip = await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindPage > .panels > details > summary b')].map((b) => b.textContent));
+    check(clip.join() === '#raft', `a Focus Aid clip is a Clip, under the tag its own file gives it (${clip})`);
+    await p.goto(base + '/?doc=' + encodeURIComponent('kind:music/'));
+    await until(() => document.querySelector('.pane.active .kindPage details.inboxFolder'), null, 20000);
+    const music = await p.evaluate(() => ({ says: document.querySelector('.pane.active .kindSays').textContent, cards: [...document.querySelectorAll('.pane.active .kindPage .thumb')].map((t) => t.dataset.path) }));
+    check(parseInt(music.says, 10) === count['kind:music/'] && !music.cards.some((c) => c.startsWith('Voice memos/')), `a voice memo is a Recording, not Music (${music.says.split('.')[0]})`);
+    // The way over a Kind's page leads back to the front page.
+    const way = await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button, .pane.active nav.crumbs a')].map((b) => b.textContent.trim()).filter(Boolean));
+    check(way.length >= 1, `the line over its title is the way back (${way.join(' › ')})`);
+    // The file list has the Kinds too.
+    await p.tap('#mFiles');
+    await until(() => document.querySelector('#tree .sect.kinds .kindsBox'));
+    const nav = await p.evaluate(() => ({ open: document.querySelector('#tree .kindsBox').open, lines: [...document.querySelectorAll('#tree .kindsBox .file')].map((r) => r.dataset.path), parts: [...document.querySelectorAll('#tree .sect.kinds > details > summary')].map((s) => s.dataset.name) }));
+    check(nav.open && nav.lines.length === home.tiles.length && nav.lines.includes('kind:document/') && nav.parts.join() === 'Kinds,Lately,Apps', `the file list has them under the inbox, open: ${nav.lines.length} Kinds, then ${nav.parts.slice(1)}`);
+    await shot('nav-server-off-phone.png');
+  } catch (e) { check(false, 'kinds: ' + e.message.split('\n')[0] + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  for (const d of ['inbox', 'Voice memos', 'Focus Aid clips']) rmSync(join(ws, d), { recursive: true, force: true });
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
@@ -1718,6 +1824,8 @@ try {
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
   if (runs('seek')) await seekOff('[search panels] ', null);
   if (runs('seek')) await seekOff('[search panels, as an iPhone] ', IPHONE);
+  if (runs('kinds')) await kindsOff('[kinds] ', null);
+  if (runs('kinds')) await kindsOff('[kinds, as an iPhone] ', IPHONE);
   if (runs('names')) await namesOff('[long names] ', null);
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('way')) await wayOff('[the way back] ', null);
