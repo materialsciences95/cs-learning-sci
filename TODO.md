@@ -1,5 +1,15 @@
 # Hub — to do
 
+## Themes: Greyscale over everything, Greyscale dark, more themes, a theme for the frame (21 November 2026, asked)
+
+Asked: "greater control over the outer theme of the nav and all of that, more themes from theme panel as well"; "can greyscale theme … actually make everything inside the app greyscale? Full filter over everything?"; "and maybe a greyscale dark also"; "if greyscale theme is only set to one panel, then the filter only applies to one panel as well"; and to have these on `main` as well as `claude/new-system`.
+
+- [x] **Greyscale, a filter over everything**: Greyscale (and the new Greyscale dark) draw the whole reader without colour, pictures, PDFs, pages in frames and highlights too (`filter: grayscale(1)` on the root, which moves nothing fixed), when every part of the reader is in it; when it is the theme of one pane or of the frame only, that part alone is filtered (`applyGrey` in `app.js`, `data-grey`).
+- [x] **Greyscale dark**, in "For reading comfort"; and a group **More**: Sepia, Sage, Snow, Slate, Dusk, Black. Each meets the bars of the themes for reading comfort (measured by the browser suite's "reading comfort", which now measures these too).
+- [x] **The frame's theme** ("Frame: …", `#themeFrame`, beside the panes' menus, always shown): the tabs over each pane, a phone's title bar, the list on the left when its pane has no theme of its own, the search, the contents dial and the sidebar's edge (`frameTargets`, `applyFrameTheme`); kept on this device and in the hub's `look` (`themeFrame`), with high contrast over it as over a pane. The server keeps 16 values of `look` now, not 12 (13 are sent; the 13th, `contrast`, would have been dropped).
+- [x] Checked in Chromium: the browser suite's new "greyscale over everything, and the frame" (the filter on the root for Greyscale and Greyscale dark, none for Dim, nothing moved; Greyscale on the middle pane alone filters that pane and nothing else; "Frame: Slate" over Snow puts the tabs and the list in Slate, kept over a reload, "same" undoes it), "reading comfort" and "high contrast over any theme"; the whole browser suite, 86 checks ("panel themes" expected the old list of themes, now the new one, and passes run again); `make test`; `test:scale`.
+- [ ] Not seen on the iPhone or in any WebKit (a filter on the root of a home-screen app is the thing to look at there); not built on Windows (the server change is one number).
+
 ## The organization work lives on `claude/new-system` (21 November 2026, asked)
 
 Asked: "I want all of this on a separate branch - feature/step-x branch merge into claude/new-system type thing". PR 71 (steps 1 and 2 of `ORGANIZATION.md`, the plan itself among them) was merged into `main` by mistake and is reverted here; the work is on `claude/new-system`, made at that merge (`2604bca`).

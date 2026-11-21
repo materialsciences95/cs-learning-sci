@@ -234,7 +234,7 @@ const resolve = (base, rel) => decodeURIComponent(new URL(rel, 'http://x/' + bas
 // the server has. So the look outlasts a browser that forgets it. `fresh` notes, before anything is written,
 // which of them this device has not chosen; what it has chosen is never overruled by the server.
 const fresh = { theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null, contrast: store.get('contrast') == null,
-  panes: store.get('themeMode') == null && store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null };
+  panes: store.get('themeMode') == null && store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null && store.get('themeFrame') == null };
 let lookReady = false, lookTimer = 0;   // nothing is sent while the reader is starting: nothing has been chosen yet
 function pushLook() {
   if (!lookReady) return;
@@ -242,7 +242,7 @@ function pushLook() {
   lookTimer = setTimeout(() => {
     if (!net.online || hub.url) return;
     const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeMode,
-      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast };
+      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, themeFrame: $('themeFrame').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast };
     api('/api/config', 'PUT', { look }).catch(() => {});
   }, 1200);
 }
@@ -254,7 +254,7 @@ function adoptLook() {
     if (fresh.theme && (look.theme === HC_FROM || [...$('theme').options].some((o) => o.value === look.theme))) setTheme(look.theme);
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
     if (fresh.panes) {
-      for (const [id] of paneThemes) if (look[id] === HC_FROM) { $(id).value = 'plain'; store.set(id, 'plain'); setContrast(true); } else if (typeof look[id] === 'string' && [...$(id).options].some((o) => o.value === look[id])) { $(id).value = look[id]; store.set(id, look[id]); }
+      for (const id of [...paneThemes.map(([i]) => i), 'themeFrame']) if (look[id] === HC_FROM) { $(id).value = 'plain'; store.set(id, 'plain'); setContrast(true); } else if (typeof look[id] === 'string' && [...$(id).options].some((o) => o.value === look[id])) { $(id).value = look[id]; store.set(id, look[id]); }
       const m = PANE_MODES.includes(look.themeMode) ? look.themeMode : typeof look.themeOne === 'boolean' ? (look.themeOne ? 'one' : 'each') : null;   // themeOne: as sent before 14 November 2026
       if (m) { themeMode = m; store.set('themeMode', m); }
       applyPaneThemes();
@@ -536,6 +536,8 @@ function applyContrast() {
   $('contrastToggle').setAttribute('aria-pressed', contrast);
   hcDress(document.documentElement);
   for (const id of ['side', 'work', 'right']) { const e = $(id); if (e) hcDress(e); }
+  for (const e of frameTargets()) if (e.dataset.theme) hcDress(e); else for (const k of HC_SET) e.style.removeProperty('--' + k);   // the frame, with a theme of its own
+  applyGrey();
 }
 function setContrast(on, keep = true) {
   contrast = on;
@@ -575,18 +577,40 @@ function applyPaneThemes() {
   for (const [id, target] of paneThemes) {
     const sel = $(id), used = themeMode === 'each' || (themeMode === 'sides' && id === 'themeSide');
     const from = themeMode === 'sides' && id === 'themeRight' ? $('themeSide') : sel;   // the right pane follows the left
-    const t = themeMode === 'one' || (themeMode === 'sides' && id === 'themeMiddle') ? '' : from.value;
+    let t = themeMode === 'one' || (themeMode === 'sides' && id === 'themeMiddle') ? '' : from.value;
+    if (!t && id === 'themeSide') t = $('themeFrame').value;   // the list on the left is part of the frame, unless it has a theme of its own
     sel.hidden = !used;
     if (id === 'themeSide') sel.title = themeMode === 'sides' ? 'Theme of the left and right panes (files and outline; the side document and notes). The middle has the one above' : 'Theme of the left pane (files and outline)';
     const name = paneLabel(id);
     for (const o of sel.options) o.text = name + ': ' + (o.value ? $('theme').querySelector(`option[value="${o.value}"]`).text : 'same');
     if (t) $(target).dataset.theme = t; else delete $(target).dataset.theme;
   }
+  $('themeFrame').options[0].text = 'Frame: same';
+  for (const o of [...$('themeFrame').options].slice(1)) o.text = 'Frame: ' + $('theme').querySelector(`option[value="${o.value}"]`).text;
+  applyFrameTheme();
   applyContrast();
   dressBooks();
   pushLook();
 }
-for (const [id] of paneThemes) {
+// The frame (21 November 2026, asked: "greater control over the outer theme of the nav and all of that"): the bars at
+// the top (the tabs over each pane, a phone's title bar), the list on the left when it has no theme of its own, the
+// search, the contents dial and the sidebar's edge, in a theme of their own whatever the panes' mode ('' : as the pane
+// each is in). Parts drawn later take it as they are made (`frameTheme`).
+function frameTargets() { return [$('mobileBar'), $('sideEdge'), $('dial'), document.getElementById('seek'), ...document.querySelectorAll('.pane > .tabs')].filter(Boolean); }   // declarations: setTheme, above, asks them first
+function frameTheme() { return $('themeFrame').value; }
+// Greyscale draws without colour wherever it is the theme (see index.html): the whole reader when every part is in it,
+// else each part that is by itself, the panes and the frame's parts, each with what it shows (pictures, pages in frames).
+function applyGrey() {
+  const g = (t) => t === 'greyscale' || t === 'greyscale-dark', of = (e) => e.closest('[data-theme]')?.dataset.theme;
+  const parts = [$('side'), $('work'), $('right'), ...frameTargets()].filter(Boolean), all = parts.every((e) => g(of(e)));
+  if (all && g(document.documentElement.dataset.theme)) document.documentElement.dataset.grey = 'all'; else delete document.documentElement.dataset.grey;
+  for (const e of parts) if (!all && g(of(e)) && !e.parentElement?.closest('[data-grey="part"]')) e.dataset.grey = 'part'; else delete e.dataset.grey;
+}
+function applyFrameTheme() {
+  const t = frameTheme();
+  for (const e of frameTargets()) { if (t) e.dataset.theme = t; else delete e.dataset.theme; }
+}
+for (const id of [...paneThemes.map(([i]) => i), 'themeFrame']) {
   const sel = $(id);
   sel.append(new Option('', ''), ...[...$('theme').options].map((o) => new Option('', o.value)));
   sel.value = store.get(id) === HC_FROM ? (store.set(id, 'plain'), setContrast(true), 'plain') : store.get(id) || '';   // the old High contrast theme, as for the reader's
@@ -5743,6 +5767,7 @@ const SEEK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 function seekOn() { return view.nav === 'search'; }   // a declaration: the list and the drawers ask it from the start
 const seekEl = el('div'), seekHead = el('div', 'seekHead'), seekBody = el('div', 'seekBody'), seekNow = el('div'), seekFoot = el('div', 'seekFoot'), seekNotices = el('div');
 seekEl.id = 'seek';
+if (frameTheme()) { seekEl.dataset.theme = frameTheme(); queueMicrotask(applyGrey); }   // the frame's theme (applyFrameTheme)
 seekNow.id = 'seekNow';
 seekNotices.id = 'seekNotices';
 seekEl.hidden = true;
@@ -6228,6 +6253,7 @@ async function buildPanes() {
   views.length = 0;
   state.panes.forEach((_, i) => {
     const root = el('section', 'pane'), tabsEl = el('div', 'tabs'), body = el('div', 'body');
+    if (frameTheme()) { tabsEl.dataset.theme = frameTheme(); queueMicrotask(() => { if (contrast) hcDress(tabsEl); applyGrey(); }); }   // the frame's theme (applyFrameTheme)
     const bar = el('div', 'progress');
     bar.append(el('i'));
     root.append(tabsEl, bar, body);

@@ -2092,13 +2092,49 @@ const checks = [
     check(t, (await q.evaluate(() => document.querySelector('.viewer.lb .lbFiles').getAttribute('aria-label'))) === 'Search' && await shown(q, '#seek'), 'with the search, a phone\'s lightbox has the search where the list was, and it opens');
   }],
 
+  // Greyscale, light or dark, draws the whole reader without colour (21 November 2026, asked: "Full filter over
+  // everything"); and the frame (the tabs, the list, the search) takes a theme of its own ("outer theme of the nav").
+  ['greyscale over everything, and the frame', async (t) => {
+    const p = await page(t);
+    await open(p, 'c-lessons-project/README.md');
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const before = await p.evaluate(() => { const d = document.getElementById('dial') || document.body; return document.querySelector('.pane .tabs').getBoundingClientRect().top; });
+    const grey = await p.evaluate(async () => {
+      const out = {};
+      for (const th of ['greyscale', 'greyscale-dark', 'dim']) { const s = document.getElementById('theme'); s.value = th; s.dispatchEvent(new Event('change')); out[th] = getComputedStyle(document.documentElement).filter; }
+      // Greyscale on one pane only: that pane alone is filtered.
+      const m = document.getElementById('themeMode'); m.value = 'each'; m.dispatchEvent(new Event('change'));
+      const mid = document.getElementById('themeMiddle'); mid.value = 'greyscale'; mid.dispatchEvent(new Event('change'));
+      const f = (id) => getComputedStyle(document.getElementById(id)).filter;
+      out.one = { root: getComputedStyle(document.documentElement).filter, work: f('work'), side: f('side') };
+      mid.value = ''; mid.dispatchEvent(new Event('change')); m.value = 'one'; m.dispatchEvent(new Event('change'));
+      return out;
+    });
+    const after = await p.evaluate(() => document.querySelector('.pane .tabs').getBoundingClientRect().top);
+    check(t, grey.greyscale === 'grayscale(1)' && grey['greyscale-dark'] === 'grayscale(1)' && grey.dim === 'none' && after === before, `Greyscale and Greyscale dark filter the whole reader, nothing moved; another theme does not (${JSON.stringify(grey)})`);
+    check(t, grey.one.root === 'none' && grey.one.work === 'grayscale(1)' && grey.one.side === 'none', `Greyscale on the middle pane alone: that pane is filtered, and nothing else (${JSON.stringify(grey.one)})`);
+    const frame = await p.evaluate(() => {
+      const t = document.getElementById('theme'); t.value = 'snow'; t.dispatchEvent(new Event('change'));
+      const f = document.getElementById('themeFrame'); f.value = 'slate'; f.dispatchEvent(new Event('change'));
+      const bg = (e) => getComputedStyle(e).backgroundColor, tabs = document.querySelector('.pane > .tabs');
+      return { shown: !f.hidden, label: f.options[f.selectedIndex].text, tabs: tabs.dataset.theme, side: document.getElementById('side').dataset.theme, tabsBg: bg(tabs), page: bg(document.querySelector('.pane .body')) || '', kept: localStorage.getItem('themeFrame') };
+    });
+    check(t, frame.shown && frame.label === 'Frame: Slate' && frame.tabs === 'slate' && frame.side === 'slate' && frame.tabsBg === 'rgb(38, 48, 64)' && /slate/.test(frame.kept || ''), `"Frame: Slate" over Snow: the tabs and the list in Slate, kept on this device (${JSON.stringify(frame)})`);
+    await p.reload();
+    await until(p, () => document.querySelector('.pane .md h1'));
+    const again = await p.evaluate(() => ({ tabs: document.querySelector('.pane > .tabs')?.dataset.theme, root: document.documentElement.dataset.theme }));
+    await p.evaluate(() => { const f = document.getElementById('themeFrame'); f.value = ''; f.dispatchEvent(new Event('change')); const t = document.getElementById('theme'); t.value = 'plain'; t.dispatchEvent(new Event('change')); });
+    const off = await p.evaluate(() => ({ tabs: document.querySelector('.pane > .tabs').dataset.theme ?? null, side: document.getElementById('side').dataset.theme ?? null }));
+    check(t, again.tabs === 'slate' && again.root === 'snow' && off.tabs === null && off.side === null, `after a reload the frame is still Slate; set to "same", it follows its pane again (${JSON.stringify({ again, off })})`);
+  }],
+
   ['reading comfort', async (t) => {
     // The themes for reading comfort (29 October 2026; REVIEW.md 97): in the menu, and each meets EVALUATION.md's bars.
     const p = await page(t);
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane .md h1'));
-    const themes = await p.evaluate(() => [...document.querySelectorAll('#theme optgroup[label="For reading comfort"] option')].map((o) => o.value));
-    check(t, themes.join() === 'quiet,cream,rosetint,dim,greyscale', `the five themes for reading comfort are in the menu, High contrast now a switch over any of them (${themes})`);
+    const themes = await p.evaluate(() => [...document.querySelectorAll('#theme optgroup[label="For reading comfort"] option, #theme optgroup[label="More"] option')].map((o) => o.value));
+    check(t, themes.join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black', `the themes for reading comfort and the more of 21 November 2026 are in the menu, High contrast now a switch over any of them (${themes})`);
     const ratios = await p.evaluate((list) => {
       const probe = document.createElement('span'); document.body.append(probe);
       const rgb = (css) => { probe.style.color = ''; probe.style.color = css; return getComputedStyle(probe).color.match(/[\d.]+/g).map(Number).slice(0, 3); };
@@ -2599,7 +2635,7 @@ const checks = [
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
     const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
-    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,greyscale', `the panel themes come after the reader's own, which are as they were, and the reading-comfort ones last (${values})`);
+    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black', `the panel themes come after the reader's own, which are as they were, then the reading-comfort ones and the more of 21 November 2026 last (${values})`);
     const plainBefore = await look();
     const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, cut: t.overflow + ' ' + t.textOverflow + ' ' + t.position + ' ' + t.pointerEvents, behind: f.content, behindInk: f.color }; });
     const sideBefore = await side();
