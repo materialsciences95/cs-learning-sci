@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,seek,names,way,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,seek,names,way,outside,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -98,6 +98,35 @@ for (const [f, title, next] of [['a', 'Alpha', 'b'], ['b', 'Beta', 'c'], ['c', '
   mkdirSync(join(ws, 'way', f), { recursive: true });
   writeFileSync(join(ws, 'way', f, 'FRONTPAGE.md'), `# ${title}\n\n${next ? `[On to the next](../${next}/FRONTPAGE.md)` : 'The end of the way.'}\n`);
 }
+
+// Links out of the hub (part "outside", 21 November 2026): a front page (kept by itself) with a link to the web, an
+// email address and a link within the hub; an HTML page (drawn in a frame) and a file of links (its gallery, the hub's
+// own page in a sandboxed frame) with a link out each.
+const OUT = 'https://outside.example/a/long/path/to/somewhere?with=a&query=1#and-a-place';
+mkdirSync(join(ws, 'outside'), { recursive: true });
+writeFileSync(join(ws, 'outside', 'FRONTPAGE.md'), `# Outside\n\n[To the web](${OUT}) · [Write](mailto:someone@outside.example) · [Within](../way/a/FRONTPAGE.md)\n`);
+writeFileSync(join(ws, 'outside', 'page.html'), `<!doctype html><html><head><meta charset="utf-8"><title>Framed</title></head><body><p><a id="out" href="${OUT}">out of the frame</a></p></body></html>`);
+// A PDF of two pages: on the first, a link to the web and a link to page 2 (Link annotations, as a PDF's links are).
+function linkedPdf() {
+  const objs = [], add = (x) => objs.push(x), text = (t) => `BT /F1 24 Tf 72 700 Td (${t}) Tj ET`;
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> /Annots [8 0 R 9 0 R] >>');
+  add(`<< /Length ${text('To the web').length + text('').length + 30} >>\nstream\n${text('To the web')}\nBT /F1 24 Tf 72 600 Td (To page two) Tj ET\nendstream`);
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 3 0 R >> >> >>');
+  add(`<< /Length ${text('Page two').length} >>\nstream\n${text('Page two')}\nendstream`);
+  add('<< /Type /Annot /Subtype /Link /Rect [72 690 300 730] /Border [0 0 0] /A << /S /URI /URI (https://outside.example/from-a-pdf?page=1) >> >>');
+  add('<< /Type /Annot /Subtype /Link /Rect [72 590 300 630] /Border [0 0 0] /Dest [6 0 R /Fit] >>');
+  let out = '%PDF-1.4\n';
+  const at = [];
+  objs.forEach((o, i) => { at.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  return Buffer.from(out + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1');
+}
+writeFileSync(join(ws, 'outside', 'linked.pdf'), linkedPdf());
+writeFileSync(join(ws, 'outside', 'links.txt'), 'https://outside.example/a-saved-page\n');
 
 let server;
 async function startHub() {
@@ -1526,6 +1555,108 @@ async function wayOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Links out of the hub (21 November 2026, asked; REVIEW.md 152): before anything outside the hub's address is opened, a
+// dialog shows the whole address; "Cancel" opens nothing and "Open" opens it in a tab of its own. A link in the reader's
+// page with the hub's process stopped (the front page, kept by itself), and, with the hub up, a link in an HTML page's
+// frame and in a file of links' gallery. A link within the hub is followed as before, with no question.
+async function outsideOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  await ctx.route(/outside\.example/, (r) => r.fulfill({ contentType: 'text/html', body: '<p>outside</p>' }));
+  const opened = [];
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  // What was opened in a tab of its own: the address it went to (a popup starts blank, then goes).
+  p.on('popup', (pg) => { if (/outside/.test(pg.url())) opened.push(pg.url()); else pg.waitForURL(/outside/, { timeout: 5000 }).then(() => opened.push(pg.url()), () => {}); });
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const asked = () => p.evaluate(() => { const c = document.querySelector('#gate:not([hidden]) .card.outAsk'); return c && { title: c.querySelector('h2').textContent, url: c.querySelector('.outUrl').textContent, buttons: [...c.querySelectorAll('button')].map((b) => b.textContent) }; });
+  const press = (what) => p.evaluate((what) => [...document.querySelectorAll('#gate .card.outAsk button')].find((b) => b.textContent === what).click(), what);
+  const tapIn = (sel) => p.evaluate((sel) => document.querySelector('#panes .pane.active article').querySelector(sel).click(), sel);
+  const settle = () => p.waitForTimeout(600);
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // With the hub up: an HTML page's frame, and a file of links' gallery.
+    await start('outside/page.html');
+    const inFrame = await until(() => { const f = document.querySelector('#panes .pane.active iframe'); return f?.contentDocument?.getElementById('out') ? true : null; }, null, 20000).then(() => true, () => false);
+    if (inFrame) {
+      await p.evaluate(() => document.querySelector('#panes .pane.active iframe').contentDocument.getElementById('out').click());
+      await settle();
+      const a = await asked();
+      check(a?.url === OUT && opened.length === 0, `a link in an HTML page's frame asks first, with the whole address (${JSON.stringify(a)})`);
+      await press('Open');
+      await settle();
+      check(opened.some((u) => u === OUT), `"Open" opens it in a tab of its own (${opened.join(', ')})`);
+    } else check(false, 'the HTML page was drawn in its frame');
+    opened.length = 0;
+    await start('outside/links.txt');
+    await until(() => [...document.querySelectorAll('#panes .pane.active button')].some((b) => /Show the pictures and media/.test(b.textContent)) || document.querySelector('#panes iframe.cards'), null, 20000);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active button')].find((b) => /Show the pictures and media/.test(b.textContent))?.click());
+    const gallery = await until(() => document.querySelector('#panes iframe.cards'), null, 20000).then(() => true, () => false);
+    let frame = null;
+    for (let i = 0; gallery && !frame && i < 50; i++) { frame = p.frames().find((f) => f.url().includes('/cards/')); if (!frame) await p.waitForTimeout(200); }
+    if (frame) {
+      await frame.waitForSelector('a[href^="https://outside.example"]', { state: 'attached', timeout: 15000 });
+      await frame.evaluate(() => document.querySelector('a[href^="https://outside.example"]').click());
+      await settle();
+      const a = await asked();
+      check(a?.url === 'https://outside.example/a-saved-page' && opened.length === 0, `a link in a file of links' gallery asks the reader first (${JSON.stringify(a)})`);
+      await press('Cancel');
+    } else check(false, 'the gallery of the file of links opened');
+    // A PDF drawn by the reader: its link to the web asks; its link to page 2 goes there.
+    opened.length = 0;
+    await start('outside/linked.pdf');
+    const pdfLink = await until(() => document.querySelector('#panes .pane.active .pdfpage .pdfLinks a[href^="https://outside.example"]') ? true : null, null, 20000).then(() => true, () => false);
+    if (pdfLink) {
+      await p.evaluate(() => document.querySelector('#panes .pane.active .pdfpage .pdfLinks a[href^="https://outside.example"]').click());
+      await settle();
+      const a = await asked();
+      check(a?.url === 'https://outside.example/from-a-pdf?page=1' && opened.length === 0, `a link in a PDF drawn by the reader asks first, with the whole address (${JSON.stringify(a)})`);
+      await press('Cancel');
+      const before = await p.evaluate(() => document.querySelector('#panes .pane.active .pdfv .pdfpage')?.parentNode.scrollTop);
+      await p.evaluate(() => document.querySelector('#panes .pane.active .pdfpage .pdfLinks a[title="Page 2"]').click());
+      await settle();
+      const after = await p.evaluate(() => { const two = document.querySelector('#panes .pane.active .pdfpage[data-n="2"]'), sc = two.parentNode; return { top: Math.round(two.getBoundingClientRect().top - sc.getBoundingClientRect().top), scrolled: sc.scrollTop, end: sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1 }; });
+      check(after.scrolled > before && (Math.abs(after.top) < 4 || after.end) && !(await asked()), `its link to page 2 goes there (as far as the last page can come up), with no question (${JSON.stringify({ before, ...after })})`);
+    } else check(false, 'the PDF\'s links are laid over its page');
+    // The hub's process stopped: the front page, kept by itself.
+    opened.length = 0;
+    await start('outside/FRONTPAGE.md');
+    await until(() => /Outside/.test(document.querySelector('#panes .pane.active article h1')?.textContent || ''), null, 20000);
+    await tapIn('a[href*="way/a"]');
+    await until(() => document.querySelector('#panes .pane.active article h1')?.textContent === 'Alpha', null, 20000).then(() => true, () => false).then(async (ok) => check(ok && !(await asked()), 'a link within the hub is followed with no question'));
+    await start('outside/FRONTPAGE.md');
+    await until(() => /Outside/.test(document.querySelector('#panes .pane.active article h1')?.textContent || ''), null, 20000);
+    await p.waitForTimeout(800);
+    await stopHub();
+    await start('outside/FRONTPAGE.md');
+    await until(() => /Outside/.test(document.querySelector('#panes .pane.active article h1')?.textContent || ''), null, 20000);
+    await tapIn(`a[href^="https://outside.example"]`);
+    await settle();
+    const a = await asked();
+    check(a?.title === 'Open a link outside the hub?' && a.url === OUT && a.buttons.join() === 'Open,Cancel,close' && opened.length === 0, `with the hub off, a link to the web asks first, the whole address shown, nothing opened yet (${JSON.stringify(a)})`);
+    const fits = await p.evaluate(() => { const u = document.querySelector('#gate .outUrl'), c = u.closest('.card'); return u.scrollWidth <= u.clientWidth + 1 && c.getBoundingClientRect().right <= innerWidth + 1; });
+    check(fits, 'the address is broken to fit the screen, not cut');
+    await shot('ask-server-off-phone.png');
+    await press('Cancel');
+    await settle();
+    check(!(await asked()) && opened.length === 0, '"Cancel" closes it and opens nothing');
+    await tapIn('a[href^="mailto:"]');
+    await settle();
+    const m = await asked();
+    check(m?.title === 'Write an email?' && m.url === 'mailto:someone@outside.example', `an email address asks too (${JSON.stringify(m)})`);
+    await p.keyboard.press('Escape').catch(() => {});
+    await p.evaluate(() => { if (!document.getElementById('gate').hidden) document.querySelector('#gate .card.outAsk button.x')?.click(); });
+  } catch (e) { check(false, 'links out of the hub: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // Auto-download nested (19 November 2026, asked): a tag set to auto-download that holds a folder's front page keeps
 // everything in that folder, however far down, and what is added to the folder later, with nothing pressed; opened with
 // the hub's process stopped.
@@ -1591,6 +1722,8 @@ try {
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('way')) await wayOff('[the way back] ', null);
   if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
+  if (runs('outside')) await outsideOff('[links out] ', null);
+  if (runs('outside')) await outsideOff('[links out, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoKeepOff('[auto-download] ', null);
   if (runs('auto')) await autoKeepOff('[auto-download, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoNested('[auto-download nested] ', null);

@@ -1697,6 +1697,49 @@ function showGate(title, build, canClose) {
   card.querySelector('input, button')?.focus();
 }
 function closeGate() { gate.hidden = true; gate.replaceChildren(); }
+// Leaving the hub (21 November 2026, asked; REVIEW.md 152): before any link to somewhere outside the hub's own address
+// is followed, a small dialog shows the whole address, and only "Open" opens it (in a tab of its own, with nothing of
+// the hub's address sent along). Every way out goes through here: links in the reader's own page are caught by one
+// listener (outsideLinks, below), and links in a page drawn in a frame, a book's or an HTML page's, and the places that
+// open an address themselves call goOutside. Not covered: links inside a PDF shown by the browser's own viewer.
+function outsideUrl(href, base = location.href) {
+  let url;
+  try { url = new URL(href, base); } catch { return null; }
+  if (!/^(https?|mailto|tel):$/.test(url.protocol)) return null;   // javascript:, blob:, data: and the like are not a way out
+  if (url.origin === location.origin) return null;
+  try { if (hub.url && url.origin === new URL(hub.url).origin) return null; } catch {}
+  return url;
+}
+function goOutside(href) {
+  const url = outsideUrl(href);
+  if (!url) return void window.open(href, '_blank', 'noopener');
+  const leave = url.protocol === 'mailto:' ? 'Write an email?' : url.protocol === 'tel:' ? 'Call this number?' : 'Open a link outside the hub?';
+  showGate(leave, (card) => {
+    card.classList.add('outAsk');
+    card.append(el('p', 'sub', url.protocol === 'mailto:' || url.protocol === 'tel:' ? 'This opens another app with:' : 'This opens in a tab of its own:'));
+    const at = el('p', 'outUrl', url.href);
+    at.title = url.href;
+    const go = el('button', 'main', 'Open'), no = el('button', '', 'Cancel');
+    go.onclick = () => { closeGate(); window.open(url.href, '_blank', 'noopener,noreferrer'); };
+    no.onclick = closeGate;
+    card.append(at, go, no);
+    queueMicrotask(() => go.focus());
+  }, true);
+}
+// One listener for every link of the reader's own page, before any of the link's own: one that leaves the hub is asked
+// about first. A download (a link with download) is not a way out.
+function outsideLinks(e) {
+  if (e.defaultPrevented || (e.type === 'click' && e.button !== 0)) return;
+  const a = e.target.closest?.('a[href]');
+  if (!a || a.hasAttribute('download')) return;
+  const url = outsideUrl(a.getAttribute('href'), a.baseURI);
+  if (!url) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  goOutside(url.href);
+}
+document.addEventListener('click', outsideLinks, true);
+document.addEventListener('auxclick', (e) => { if (e.button === 1) outsideLinks(e); }, true);
 // On a phone the dialogs, the box that adds by name and the bar of what is selected are sheets that rise from the foot
 // of the screen, where a thumb is (12 November 2026; index.html, "sheets"). A sheet is swiped down to close it: the
 // finger takes it along, and let go 80 px down or more it closes; less, and it goes back. Not from a box of text, nor
@@ -6617,7 +6660,7 @@ async function drawDoc(pane, hash, keepScroll) {
           if (link) {
             e.preventDefault();
             const out = link.getAttribute('data-mg-external');
-            if (out) { window.open(out, '_blank', 'noopener,noreferrer'); return; }
+            if (out) { goOutside(out); return; }
             const [file, frag = ''] = link.getAttribute('data-mg-href').split('#');
             let id = frag;
             try { id = decodeURIComponent(frag); } catch { /* as written */ }
@@ -6646,7 +6689,7 @@ async function drawDoc(pane, hash, keepScroll) {
           if (url.origin === location.origin && url.pathname === here.pathname && url.hash) return; // a jump within this page
           e.preventDefault();
           if (url.origin !== location.origin) {
-            if (/^https?:$/.test(url.protocol) || url.protocol === 'mailto:') window.open(url.href, '_blank', 'noopener,noreferrer');
+            if (/^https?:$/.test(url.protocol) || url.protocol === 'mailto:') goOutside(url.href);
             return;
           }
           const rel = url.pathname.startsWith('/raw/') ? decodeURIComponent(url.pathname.slice(5)) : null;
@@ -9018,6 +9061,7 @@ async function drawPdf(pane, path, box, bar, copy) {
       h.classList.toggle('recoloured', done);
       h.style.background = done ? `rgb(${theme.bg.join(' ')})` : '';
       h.prepend(canvas);
+      pdfLinks(h, page, flat);
       page.cleanup();
       proxies.set(h, page);
       enter(h);
@@ -9048,6 +9092,33 @@ async function drawPdf(pane, path, box, bar, copy) {
   scroller.append(...holders);
   for (const h of holders) { h.dataset.far = '1'; seen.observe(h); }
   const redraw = () => { for (const h of holders) if (canvasOf(h)) { drop(h); draw(h); } };
+  // The PDF's own links (21 November 2026, asked; REVIEW.md 152), laid over the page where they are, in hundredths of
+  // it so a zoom leaves them in place: one to the web is a link like any other in the reader, so it asks first
+  // (outsideLinks); one to a page of the same PDF goes there. Made once for each page, the first time it is drawn.
+  const pdfLinks = async (h, page, flat) => {
+    if (h.querySelector(':scope > .pdfLinks')) return;
+    let list;
+    try { list = (await page.getAnnotations({ intent: 'display' })).filter((a) => a.subtype === 'Link' && a.rect); } catch { return; }
+    if (!list.length || !h.isConnected || h.querySelector(':scope > .pdfLinks')) return;
+    const layer = el('div', 'pdfLinks');
+    for (const it of list) {
+      const href = it.url || it.unsafeUrl || '';
+      let to = null;
+      if (!href && it.dest) {
+        try {
+          const dest = typeof it.dest === 'string' ? await doc.getDestination(it.dest) : it.dest;
+          if (dest?.[0] != null) to = (typeof dest[0] === 'number' ? dest[0] : await doc.getPageIndex(dest[0])) + 1;
+        } catch { /* a link to nowhere */ }
+      }
+      if (!outsideUrl(href) && !to) continue;
+      const [ax, ay, bx, by] = flat.convertToViewportRectangle(it.rect), a = el('a');
+      Object.assign(a.style, { left: Math.min(ax, bx) / flat.width * 100 + '%', top: Math.min(ay, by) / flat.height * 100 + '%', width: Math.abs(bx - ax) / flat.width * 100 + '%', height: Math.abs(by - ay) / flat.height * 100 + '%' });
+      if (to) { a.href = '#'; a.title = 'Page ' + to; a.onclick = (e) => { e.preventDefault(); nav.go(to); }; }
+      else { a.href = outsideUrl(href).href; a.title = a.href; }
+      layer.append(a);
+    }
+    if (layer.childElementCount) h.append(layer);
+  };
   // Its pages, for the contents (renderOutline, openDial) and for a page keyed in (pageBox): the page a third of the way
   // down, going to a page, and the PDF's own contents (its bookmarks, else what the engine finds: drawPdf's engine, below).
   v.pdfNav = {
@@ -9643,6 +9714,7 @@ window.addEventListener('message', (e) => {
     if (state.cardsReversed !== was) { u.searchParams.delete('item'); from.src = u.href; }   // turned round, it opens at its top
   }
   if (typeof e.data?.cardSize === 'number') setCardSize(e.data.cardSize);
+  if (typeof e.data?.openOutside === 'string' && outsideUrl(e.data.openOutside)) goOutside(e.data.openOutside);   // a link out of the gallery: asked about first
 });
 // A card takes the shape of its picture once that is known (kept within reason).
 const shapeCard = (m) => { const w = m.naturalWidth || m.videoWidth, h = m.naturalHeight || m.videoHeight; if (w && h) m.parentNode.style.aspectRatio = String(Math.min(2.5, Math.max(0.4, w / h))); };
@@ -14608,7 +14680,7 @@ newBtn.setAttribute('aria-haspopup', 'menu');
 newBtn.onclick = () => {
   const r = newBtn.getBoundingClientRect();
   showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()],
-    ['Capture a page…', () => window.open(captureAddress(), '_blank', 'noopener,noreferrer')]], r.left, r.bottom > innerHeight - 280 ? r.top - 250 : r.bottom + 4);
+    ['Capture a page…', () => goOutside(captureAddress())]], r.left, r.bottom > innerHeight - 280 ? r.top - 250 : r.bottom + 4);
 };
 groupBtn.before(newBtn);
 // What is in the collection, or under the tag, that is being added to (pick.into, pick.tag) already.
@@ -16251,7 +16323,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopImmediatePropagation(); gallery.show(gallery.at + (e.key === 'ArrowLeft' ? -1 : 1)); }
 }, true);
 async function openRef(target, side) {
-  if (/^https?:/i.test(target)) return void window.open(target, '_blank', 'noopener');
+  if (/^https?:/i.test(target)) return void goOutside(target);
   const cut = target.indexOf('#'), hash = cut < 0 ? '' : target.slice(cut + 1), id = hash.startsWith('note:') ? hash.slice(5) : '';
   let path;
   try { path = decodeURIComponent(cut < 0 ? target : target.slice(0, cut)); } catch { return; }
