@@ -5237,7 +5237,6 @@ function renderTree() {
     det.append(sum);
     section(' cat').append(det);
   }
-  drawKinds(section);   // the Kinds, the collections last added to, the apps (21 November 2026)
   // What is pinned, right under the inbox: one section that opens and closes, the
   // folders as their lines, then the collections, books and files, in the order they were pinned.
   const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
@@ -5275,6 +5274,7 @@ function renderTree() {
     });
     section(' cat pins').append(det);
   }
+  drawKinds(section);   // under what is pinned: the Kinds, the collections last added to, the apps (21 November 2026)
   if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
   drawCollections(section, draw, root, counts);
   drawSheets(section);
@@ -5882,6 +5882,25 @@ function drawNow() {
   const full = seekEl.classList.contains('full'), front = (p) => docOf(p)?.front;
   const where = whereParts(), at = store.get('where:' + config.root)?.path;
   const lately = (state.recent || []).filter((p) => docOf(p) && !gateOf(p) && !front(p) && p !== at && p !== activeDoc()).slice(0, full ? 12 : 5);
+  // The front page's own pictures first (21 November 2026, asked: "Search mode front modal should have the hub's
+  // pictures also, in a sort of masonry grid", "the hub's front page chosen pictures"): the same as drawFrontPics
+  // takes (hub.json's "frontPics"), small, laid in columns each its own shape (`.seekPics`); a press opens one.
+  const pics = (config.frontPics || []).filter((p) => docOf(p) && isImage(p) && !gateOf(p));
+  if (pics.length) {
+    const box = el('div', 'seekPics');
+    for (const p of pics) {
+      const fig = el('button', 'fp'), img = el('img');
+      fig.type = 'button';
+      fig.title = img.alt = showName(p);
+      fig.dataset.path = p;
+      img.loading = 'lazy';
+      pictureSrc(p).then((u) => { if (u) img.src = u; });
+      fig.append(img);
+      fig.onclick = (e) => { closeSeek(); openDoc(p, { side: e.metaKey || e.ctrlKey || e.altKey }); };
+      box.append(fig);
+    }
+    seekNow.append(box);
+  }
   // The inbox first (20 November 2026, asked: "add Inbox above where you've been as a nav option"): a line like the
   // panels below, but pressing it goes to the inbox's page rather than opening out (its › stays as it is).
   if (docOf(INBOX + '/')) {
@@ -10852,7 +10871,7 @@ function drawKinds(section) {
     const row = el('div', 'file');
     row.tabIndex = 0;
     row.setAttribute('role', 'button');
-    if (path) row.dataset.path = path;
+    if (path) row.dataset.page = path;   // not data-path: that marks a file's line, with its keep mark and its menu
     row.dataset.name = name;
     if (sign) row.append(sign);
     row.append(el('span', 'name', name));

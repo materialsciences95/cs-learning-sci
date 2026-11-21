@@ -1935,6 +1935,10 @@
   .latest.tagbox .chips small { opacity: .7; }
   .latest.tagbox .foot { margin-top: 6px; }
   /* the main front page's pictures (drawFrontPics): rows of pictures whole, each as wide as its shape asks */
+  /* The front page's pictures in the search opened empty (21 November 2026): small, in columns, each its own shape. */
+  #seek .seekPics { columns: 5 72px; column-gap: 6px; margin: 0 0 8px; }
+  #seek .seekPics .fp { display: block; width: 100%; margin: 0 0 6px; padding: 0; border: 0; border-radius: var(--r-card); overflow: hidden; background: var(--shade); break-inside: avoid; cursor: pointer; }
+  #seek .seekPics .fp img { display: block; width: 100%; height: auto; min-height: 24px; max-height: 128px; object-fit: cover; }
   .frontPics { position: relative; display: flex; flex-wrap: wrap; gap: 6px; max-width: 40em; margin: 16px auto 0; }
   .frontPics .fp { --ar: 1.5; flex: var(--ar) 1 calc(var(--ar) * 170px); max-width: calc(var(--ar) * 360px); padding: 0; border: 0; border-radius: var(--r-box); overflow: hidden; background: var(--shade); cursor: zoom-in; }
   .frontPics .fp img { display: block; width: 100%; height: auto; aspect-ratio: var(--ar); object-fit: cover; }

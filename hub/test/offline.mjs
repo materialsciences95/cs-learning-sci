@@ -1445,6 +1445,7 @@ async function seekOff(name, userAgent) {
   const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
   const now = Date.now();
   await json('/api/config', 'PUT', {
+    frontPics: ['kept/photo.png'],   // the front page's picture, shown in the search too (21 November 2026)
     tags: [
       { tag: 'quiet-one', ts: 500, items: [{ label: 'song', target: 'kept/song.html', ts: 500 }] },   // kept first: the order shown is not the kept one
       { tag: 'middle', ts: now - 3600000, items: [{ label: 'photo', target: 'kept/photo.png' }] },   // no item times: the tag's own
@@ -1471,6 +1472,13 @@ async function seekOff(name, userAgent) {
     // Search to get around, chosen as from the settings; then a few documents read, so there is a where and a lately.
     await p.evaluate(async () => { const { store } = await import('/local.js'); store.set('view', { ...(store.get('view') || {}), nav: 'search' }); });
     for (const d of ['kept/other.html', 'kept/song.html', 'README.md']) await opened(d);
+    // The front page's picture kept on this device, so the search can show it with the hub off.
+    await p.goto(base + '/?doc=' + encodeURIComponent('kept/'));
+    await until(() => document.querySelector('#panes .pane.active button[data-keep="kept/photo.png"]'), null, 20000);
+    await p.evaluate(() => document.querySelector('#panes .pane.active button[data-keep="kept/photo.png"]').click());
+    const kept = await p.evaluate(async () => { const { idb } = await import('/local.js'); for (let i = 0; i < 60; i++) { if (((await idb.keys('docs')) || []).some((k) => String(k).includes('kept/photo.png'))) return true; await new Promise((ok) => setTimeout(ok, 250)); } return false; });
+    check(kept, 'the front page\'s picture is kept on this device, read back from its store');
+    await opened('README.md');
     await p.waitForTimeout(500);
     await stopHub();
     await p.reload();
@@ -1481,6 +1489,10 @@ async function seekOff(name, userAgent) {
     check(big.focus === 'find', `its box has the keys (${big.focus}); behind it the page is ${big.shade === 'none' ? 'the search itself, the whole screen on a phone' : 'dimmed'}`);
     const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
     check(shut.sects.join() === 'inbox,where,kinds,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over four closed panels, nothing listed (${shut.names.join(' | ')})`);
+    // The front page's chosen pictures over the panels, small, in columns (21 November 2026, asked), from this device.
+    const pics = await until(() => { const f = [...document.querySelectorAll('#seekNow > .seekPics .fp')]; return f.length && f.every((x) => x.querySelector('img').complete && x.querySelector('img').naturalWidth > 0) && f.map((x) => x.dataset.path); }).then((h) => h.jsonValue(), () => null);
+    const first = await p.evaluate(() => document.querySelector('#seekNow').firstElementChild?.className);
+    check(pics?.join() === 'kept/photo.png' && first === 'seekPics', `the front page's pictures are first in the search, drawn from this device (${pics}; first: ${first})`);
     await p.evaluate(() => document.activeElement?.blur());
     await shot('closed-server-off-phone.png');
     const press = async (key) => {
@@ -1508,6 +1520,11 @@ async function seekOff(name, userAgent) {
     await p.tap('#seekNow details.seekSect[data-sect="inbox"] > summary');
     await until(() => new URLSearchParams(location.search).get('doc') === 'inbox/' && document.getElementById('seek').hidden && document.querySelector('.pane.active h1')?.textContent === 'Inbox').then(() => check(true, 'the inbox\'s line opens the inbox, the search closing'), () => check(false, 'the inbox\'s line opens the inbox, the search closing'));
     await shot('inbox-opened-server-off-phone.png');
+    // A picture there opens it, the search closing.
+    await p.keyboard.press('/');
+    await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow .seekPics .fp'));
+    await p.tap('#seekNow .seekPics .fp');
+    await until(() => new URLSearchParams(location.search).get('doc') === 'kept/photo.png' && document.getElementById('seek').hidden).then(() => check(true, 'a picture there opens it, the search closing'), () => check(false, 'a picture there opens it, the search closing'));
   } catch (e) { check(false, 'search panels: ' + e.message.split('\n')[0]); }
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   await ctx.close();
@@ -1606,7 +1623,7 @@ async function kindsOff(name, userAgent) {
     // The file list has the Kinds too.
     await p.tap('#mFiles');
     await until(() => document.querySelector('#tree .sect.kinds .kindsBox'));
-    const nav = await p.evaluate(() => ({ open: document.querySelector('#tree .kindsBox').open, lines: [...document.querySelectorAll('#tree .kindsBox .file')].map((r) => r.dataset.path), parts: [...document.querySelectorAll('#tree .sect.kinds > details > summary')].map((s) => s.dataset.name) }));
+    const nav = await p.evaluate(() => ({ open: document.querySelector('#tree .kindsBox').open, lines: [...document.querySelectorAll('#tree .kindsBox .file')].map((r) => r.dataset.page), parts: [...document.querySelectorAll('#tree .sect.kinds > details > summary')].map((s) => s.dataset.name) }));
     check(nav.open && nav.lines.length === home.tiles.length && nav.lines.includes('kind:document/') && nav.parts.join() === 'Kinds,Lately,Apps', `the file list has them under the inbox, open: ${nav.lines.length} Kinds, then ${nav.parts.slice(1)}`);
     await shot('nav-server-off-phone.png');
   } catch (e) { check(false, 'kinds: ' + e.message.split('\n')[0] + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }

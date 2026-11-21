@@ -6,6 +6,8 @@ Read Section 13 first: it lists what the user decided and what is still open, an
 
 **Where it stands (21 November, afternoon):** most of the questions are answered. Section 13 is the list of what you decided and what is still open, and it wins wherever an earlier section still says "proposed" or points at an old question number.
 
+**Going deeper (21 November, evening):** each step of the work order now has a second level under it, for whoever builds it: approach, design, security, memory and storage, checks, and the holes found while reading the code. It is in Section 10 ("The steps in depth") and Section 12 ("These steps in depth"). Nothing decided was changed; what the reading turned up that needs your word is listed at the end of Section 13.
+
 **How to read it.** Each section says what was **decided** (your words), what is **proposed** (mine or the coordinator's, not yet confirmed by you), and what it means for the hub as it is built today. Open questions are collected at the end, with a recommendation for each.
 
 ---
@@ -292,6 +294,297 @@ Each step is usable on its own and can be undone. Nothing deletes or moves a fil
 
 Each step updates `TODO.md`, `REVIEW.md`, `server-cpp/API.md` and `CLAUDE.md`, as the repository requires, and is checked with the server stopped.
 
+### The steps in depth (added 21 November, evening)
+
+A second level under each step above, for whoever builds it. Nothing decided is reopened here. Each step has the same parts: **Approach** (the order to build in), **Design** (shapes and names), **Security**, **Memory and storage** (the hub's computer, the Raspberry Pi, and the phone), **Checks**, and **Holes found** where reading the code turned up something the plan did not say. Read from `main` and from step 1's branch (`claude/project-thread-a5ht06`) on 21 November 2026. Nothing here has been built or run; where a number is from the code it says where.
+
+#### What every step runs into (read this first)
+
+These come from the code as it is, and several steps trip on the same ones.
+
+1. **Settings travel as whole lists, in a body of at most 1 MB.** `PUT /api/config` replaces `"tags"`, `"collections"`, `"sheets"` each as a whole list, and every JSON body is capped at 1 MB (`MAX_JSON` in `server-cpp/src/hub.cpp`). `hub.json` is read whole and parsed with cJSON for each settings request. The limits written in `API.md` (200 tags of 2000 items, each target up to 1000 bytes) already describe more than 1 MB could carry, so the body cap is the real limit today.
+2. **The server's memory ceiling is 6 MB at the most and 2 MB at rest, on both profiles** (`PEAK` and `RESTKB` in `server-cpp/test/memory.sh`, measured on 20,000 files). A parsed JSON tree costs several times its text. So no list may grow just by raising a number: anything that grows with the number of files needs its own file, read a piece at a time, and its own step in `memory.sh`.
+3. **A device that changed a list while out of reach sends its whole list back, and it replaces the hub's.** `loadGroups` in `app.js`: with `groupsDue` set, `groups = mine; sendGroups()`. Collections and sheets do the same (`collectionsDue`, `sheetsDue`). And the merges used elsewhere (`mergeGroups`, `merge` in `collections.js`) add and never take away: "a removal made on one side is not carried to the other". Today that is a small risk. After a rename of a parent tag, a translation of the Collections, or the Move over, it is a large one: one stale phone would put the old shapes back over the new. **This needs fixing in step 2, before any step rewrites a list** (see "A guard on the settings" there).
+4. **A lock is asked by the reader and enforced by nothing else.** `API.md`: "The server only stores these: the reader does the asking, and the files are stored as they are." Any paired device can fetch a locked folder's files by `/raw/`. The gate in the reader is by path prefix (`gateOf` in `app.js`). Decision 7 (locks move to the tag) keeps that nature unless the server is changed too; step 5 says what to do.
+5. **Everything on the phone is keyed by path.** Kept copies are in IndexedDB `docs` under `root|path` (`keyOf` in `app.js`); the document list is one JSON value, `docs:<root>`, in localStorage with a mirror in IndexedDB `kv` (`local.js`, `MIRRORED`). localStorage holds about 5 MB for the whole site. Anything added per file to `/api/docs` is paid for there on every device.
+6. **A tag's name is cut at 40 characters by the reader** (`tagName`, and `pickName.maxLength = 40`), 60 bytes by the server, and 60 bytes for a tag a file gives itself (`read_front`). A nested tag is one name, so three levels will not fit.
+7. **The reader's page may frame only itself** (`frame-src 'self'` in `CSP_PAGE`), and every other app of the suite is another origin (another port).
+8. **Step 1 keeps nothing.** A Kind is worked out each time from the path and the server's `links` mark (`hub/js/kinds.js`). The first step that lets a Kind be changed by hand, or tells a Song from a saved page, has to add the store for it.
+
+For every step: a module of its own in `hub/js/` with "nothing of the reader in it" and a Node test (`npm run test:<name>`), as `kinds.js`, `collections.js` and `autokeep.js` are; the new file added to `SHELL` in `hub/sw.js` or the reader will not start offline; `npm run test:scale` for any new style; `npm run test:offline` with a new part, the server's process stopped; `make test` and `HUBD_ARGS="--profile small" ./test/contract.sh` and `make memory` for any server change; Windows built and tested or said not to be. Not seen on the iPhone until it has been.
+
+#### Step 1 in depth. Kinds, the short home, the nav by Kind, Lately, search, Apps
+
+**Where it stands.** Built on `claude/project-thread-a5ht06` and recorded in its `TODO.md`: `hub/js/kinds.js` (`kindOf`, `byTag`, `byFolder`), a page per Kind at `kind:<id>/` (`kindBody`), `drawKinds` in the file list, `shortHome`, the search opening by itself in Search mode, and Apps kept per device (`apps:<root>`), each opened through `goOutside`. What follows is what is left of this step.
+
+**Approach.** Finish in this order, each small: (a) a Kind changed by hand; (b) the server telling a lesson and a Song from a saved page; (c) a page for Notes; (d) the apps kept in `hub.json`; (e) an app opened inside the hub on a computer. The per-Kind layouts (Music by artist and album, Books by author) wait for step 6, since they need metadata.
+
+**Design.**
+- *A Kind by hand.* `hub.json` `"kinds": [{ "target", "kind", "ts" }]`, shaped and merged exactly as `"thumbsOff"` is (a target seen twice keeps the later `ts`; up to 5000; an entry is kept when set back to the guess, so a later word outvotes an earlier one). `kindOf(item)` takes the override first. "Change Kind…" goes in the item's menu after "Open", and in the selection bar's "More" for many at once.
+- *Lesson, Song, saved page.* The server already looks at a file's start for the list (`'d'`, `'l'`, `'n'` in the cache of titles, `server-cpp/src/hub.cpp` near "Each line: stamp, tab, path, tab, kind") and already hashes a page's inline scripts for the Chordbook player (`TRUSTED_SCRIPTS`). Add a mark to the list entry, `"made": "gauntlet" | "chordbook"`, found in the same first read (a Gauntlet page has `data-skin` on its `<html>`, as `isGauntlet` in `app.js` checks; a Chordbook song holds the trusted script). `kindOf` then gives Document for the first and Song for the second. Add `{ id: 'song', name: 'Songs' }` to `KINDS`.
+- *Notes.* A Kind's page lists documents; notes are not documents. Give Notes a made-up page (`kind:note/`) that reuses the sheet's drawing (`sheetBody`, `matching` in `sheets.js`) with an empty rule, grouped by document, so there is one way of drawing a run of notes.
+- *Apps in `hub.json`.* `"apps": [{ "name", "url", "ts", "off"? }]`, cleaned by the server as `/api/hubs` cleans an address (cut down to its origin, `http(s)` only, each once, at most 24), merged as `thumbsOff` is. The four from `SUITE.html` stay built in.
+- *An app inside the hub.* A tab whose page is `app:<n>/` holding an `<iframe sandbox="allow-scripts allow-same-origin allow-forms allow-downloads">` (no `allow-top-navigation`), on a computer only. It needs the app's origin in the page's `frame-src`, which the server writes per answer, as it already does for other hubs in `connect-src` (`route()` in `hub.cpp`).
+
+**Security.**
+- Widening `frame-src` is a change to what the page may load: a line in `REVIEW.md`. Allow in it only origins whose host is `learner-servr.local` or a name under it (the suite's own). Any other address on the list opens in its own browser tab, never in a frame.
+- "Apps on your list open without asking" (Section 9) should hold only for entries that are in `hub.json`, since a paired device put them there. Anything else still goes through `goOutside`. Step 1 as built asks for every one; change that only together with the move to `hub.json`.
+- An app in a frame is another origin: it cannot read the reader's storage, cookie or page. Do not add any `postMessage` listener for it. The hub's cookie is `SameSite=Strict` and named for its port, so the app's requests do not carry it.
+- The `"made"` mark comes from a file's own content. It only chooses a Kind; it must never widen what a page may run (that stays with `TRUSTED_SCRIPTS` and `"scripts"`).
+
+**Memory and storage.**
+- `"kinds"` and `"apps"` are small and bounded. `"made"` adds a few bytes to a few entries of `/api/docs`.
+- The page's ETag must change when the apps list does (as it does for the hubs list), so each device is offered the new page once. The shell cache (`hub-shell-v1`) is re-fetched then; that is the page only, a few hundred KB.
+- The hub cannot keep another app for offline use. An app's line shows greyed with the reason when its address does not answer; do not probe on a timer (one `fetch` with `mode: 'no-cors'` when the section is opened is enough).
+
+**Checks.** `test:kinds` for overrides and the new marks; contract tests "set kinds", "set apps"; `test:offline` part `kinds` extended: a Kind changed while the server is stopped is still changed after a restart of the reader and is sent when the hub answers.
+
+**Holes found.**
+- Recording is told by its folder (`Voice memos/`). A lecture recorded elsewhere and uploaded is Music until changed by hand. The override covers it; metadata (step 6) can improve the guess (no artist and no album, one long track).
+- Clip is told by its folder too (`Focus Aid clips/`). Page capture's markdown transcripts are decided to be Clips (decision 11) but arrive in `~/Captures`, served where it is, so today they are Documents. The guess needs the served folder's name, or front matter (`source:`), which means `read_front` passing one more key through.
+
+#### Step 2 in depth. Tags that carry the load
+
+**Approach.** Three parts, in this order: (a) the guard on the settings, since every later step depends on it; (b) nesting, which is almost all in the reader; (c) the limits, which is where the server and the Pi come in.
+
+**Design.**
+- *A guard on the settings (new; see "What every step runs into", 3).* `hub.json` gets `"rev"`, a number the server adds one to on every write. `GET /api/config` gives it. `PUT /api/config` may carry `"base": <rev the device last saw>`; when the lists it sends were changed on the hub since that `rev`, the server answers 409 with the current config and writes nothing. The reader then merges (below) and sends again. A body without `"base"` (an older reader) is treated as before for one release, then refused for the three lists. This replaces "`groups = mine; sendGroups()`".
+- *Removals and renames that survive a merge.* Give tags what `autoKeep` and `thumbsOff` already have: a record that says "gone". Shape: `"tagLog": [{ "op": "rename", "from", "to", "ts" } | { "op": "delete", "tag", "ts" } | { "op": "out", "tag", "target", "ts" }]`, the last 2000, oldest dropped. `mergeGroups` applies the log after joining the two lists: a tag deleted later than it was last added to stays deleted; a rename moves what the stale device still has under the old name. Put this in a new `hub/js/tags.js` (pure, tested in Node), and move `mergeGroups` and `validGroups` there.
+- *Nesting.* A tag stays one string; the colon is only read, never stored apart. In `tags.js`: `levels(tag)` (split on `:`), `parentOf`, `under(tag, all)` (itself and every tag that begins with `tag + ':'`, compared in lower case), `fold(name)` for matching (lower case, spaces and hyphens dropped, as Section 5 says), `renameUnder(groups, from, to)`. Then:
+  - `expandTarget('#a')` in `app.js` gathers the items of `a` and of every tag under it. That one change makes a parent match everything below it everywhere that goes through `expandTarget`: Collections, auto-download, sheets' `where`, a Kind's page.
+  - `tagQuery` matches a typed name against any level (`fold` of each level and of the whole), and results show the whole path.
+  - The file list and a Kind's page draw tags as a tree, closed until pressed, using the panels there are (`foldPanel`).
+  - A parent that was never made by hand (only `a:b` exists) is shown as a line and has no page of its own until something is put under it.
+- *Names.* Each level 1 to 40 characters, at most 4 levels, the whole at most 160 bytes. No empty level, no leading or trailing colon; `::` collapses. `tagName` and `pickName.maxLength` change in the reader, the `60` in the server's cleaning of `"tags"` and in `read_front`. A tag's page is `tag:<encodeURIComponent(tag)>/` already, so a colon in it is safe.
+- *Limits.* Do not raise "200 tags of 2000 items" by itself. Two changes instead:
+  1. Keep tags pointing at **folders** wherever they can (`target` ending in `/`, as `tagFolders` already writes at upload). A course of 400 files under one tag is then one item, not 400. Step 4 and step 5 are designed around this.
+  2. Move the tags out of the one big PUT: `PUT /api/tags/<name>` with one tag (its items, its `ts`, and `base`), and `DELETE`. The server edits `hub.json` under `store_lock` as now. One tag of 2000 items of typical size fits the 1 MB body; the whole set no longer has to. Then the count can go to 2000 tags, with a total of 40,000 items across all of them (the same total Collections and sheets use), refused past that with a message the reader shows.
+  If the measured `hub.json` passes about 1 MB in `memory.sh`, split the tags into their own file (`tags.json` beside `hub.json`, kept with `keep_earlier` as `hub.json` is) rather than raising a ceiling.
+
+**Security.**
+- A tag's name is text typed by the user or read from a file's front matter, and it is drawn in many places. Keep to `textContent`; the colon adds no new risk, but the tree builder must not use a name as an object key without a `Map` (`__proto__` as a level).
+- The new routes need the same three checks as every write: a paired device, the workspace header (412 when another workspace is open), and the damaged-file rule (a `hub.json` that does not parse is never written over).
+- The 409 answer returns the settings to a device that is already paired; nothing new is disclosed.
+- Limits are a protection as well as a budget: a paired device gone wrong must not be able to grow `hub.json` without bound. Keep a hard total.
+
+**Memory and storage.**
+- *Server.* Add to `memory.sh`: a `hub.json` with 2000 tags and 40,000 items, then `GET /api/config`, one `PUT /api/tags/<name>`, and the 409 path, on both profiles. Expect the peak to be the parse of `hub.json`; if it passes the 6 MB ceiling, the split into `tags.json` is the answer, not a higher ceiling.
+- *Phone.* `groups:<root>` is in localStorage and is not one of the mirrored keys (`MIRRORED` in `local.js` covers notes, outbox, pending, refused, docs). A value localStorage refuses does spill to IndexedDB (`spill`), so nothing is lost, but add `groups`, `collections` and `sheets` to `MIRRORED` so a large list is written to both at once instead of relying on the refusal.
+- `tagIdx` (the index from tag to documents) is rebuilt whenever tags change. With parents matching children, build it once per change, bottom up, not once per parent.
+
+**Checks.** `test:tags` (new): levels, folding, rename of a parent, the log applied in either order giving the same lists (the suite's rule for merges), `__proto__` as a name. Contract: "set one tag", "tag conflict" (409), "a long nested name kept", "too many items refused". `test:offline` new part: rename a parent on one reader while another, with the server stopped, adds to a child; start the server; both end with the new name and the added item.
+
+**Holes found.**
+- **Tags a file gives itself cannot be renamed in the hub** (they are the file's: `fileTagged`). Renaming `ch-6` to `linear-algebra:ch-6` would leave every Focus Aid clip under the old name. The rename record in `tagLog` can double as an alias: a file-given tag that matches a `from` is shown under its `to`. Say so on the rename dialog ("38 clips carry this tag in their own file; they will be shown under the new name").
+- A folder under a tag cannot have one file taken out from under it. Offer "except this one" as an `out` record against the tag, rather than replacing the folder by a list of its files.
+- "Search matches any level" is the reader's search of names. `/api/search` reads document text and knows nothing of tags; leave it so.
+
+#### Step 3 in depth. Collections as groups of tags, with the exclusion rule
+
+**Approach.** (a) One rule language, in a module of its own, used by Collections now and sheets in step 7. (b) The new shape of a Collection, read alongside the old. (c) The count and the review. (d) Translating today's Collections, which is best run from the Move over page (step 5) even though the code lands here. (e) Auto-download told about the new membership.
+
+**Design.**
+- *The rule language* (`hub/js/rules.js`, pure). A rule is `{ tags: [], kinds: [], untagged: bool, days | since, words }`: every part optional, any one within a part is enough, all parts must hold (the sheet's rule works this way already: `matches` in `sheets.js`). `test(rule, item, ctx)` answers `{ hit: bool, by: 'tags' | 'kinds' | … }`, so the review can say which part caught an item. `words` here matches an item's name and title only; it cannot match text inside files, because that needs the server and would not work offline.
+- *A Collection, new shape.* `{ id, name, ts, v: 2, tags: ["a:b", "raft"], rule?: {…}, except?: {…}, keep?: [targets], items?: [...] }`.
+  - Members = (items under any of `tags`, parents matching children) ∪ (items the `rule` finds, decision 12) − (items `except` catches) ∪ `keep` (the per-item exceptions made in the review).
+  - `items` stays readable for the old shape; a `v: 2` Collection does not use it once translated.
+  - `parent` is read and ignored (decision 4), and dropped on the next write.
+- *In the reader.* `membersIn(id)` in `app.js` is the one place membership is worked out (`collMembers` caches it); change it to the formula above and everything that shows a Collection follows: its page (`collectionEntries`), its panel, auto-download (`autoExpand`), the Kind pages' "Lately". Add `excludedIn(id)` giving `[{ path, by }]`.
+- *The count and review.* Under a Collection's title: "84 items · 12 excluded (review)". The review is a sheet at the foot on a phone and a dialog on a computer, listing the 12 grouped by the part that caught them, each with "keep this one" (adds to `keep`) and each part with "drop this part". Changes apply when "done" is pressed, as one write.
+- *Translating today's.* For each Collection: every `#tag` item becomes an entry of `tags`. Every file and folder item is put under a tag named after the Collection (`tagName(name)`), pointing at the same target, and that tag joins `tags`. Every `collection:<id>` item is replaced by that Collection's own `tags` (followed once, loops cut as `membersOf` cuts them). The id is kept, so pins (`collection:<id>` in `state.pinItems`), auto-download targets and open tabs keep working.
+- *The server.* Its cleaning of `"collections"` builds each one from the fields it knows, so today it would drop `tags`, `rule`, `except` and `keep`. Extend it: `tags` as tag names are cleaned (up to 50), the two rules as a sheet's rule is cleaned (reuse that function, adding `tags`, `kinds` as Kind ids, `untagged`), `keep` up to 500 targets. Move Collections to `PUT /api/collections/<id>` with `base`, as tags in step 2.
+
+**Security.**
+- The rule is data, never code: fixed keys, fixed kinds of value, cleaned on both sides. `words` is compared with `includes` after folding, never made into a regular expression.
+- An older reader still on a phone would send Collections without the new fields, and the server would save them so. Two protections, both needed: the `rev` guard of step 2, and the server keeping a stored Collection's `tags`, `rule`, `except` and `keep` when a body has no `v` for that id.
+- An exclusion rule hides things from a view; it is not a lock and must not be described as one in the reader.
+
+**Memory and storage.**
+- *Server.* Collections stay within "500 collections, 20,000 items"; `keep` and the rules are small. No new cost on the Pi beyond the per-id route.
+- *Phone, the important part.* Auto-download follows membership. When a Collection's membership changes (by translation, or by editing its rule), work out before applying: how many kept now, how many it would cover, what would be fetched and its size (sizes from `GET /api/files`, asked once), and what would no longer be covered. Show it ("was 80 kept, now 84, 4 to fetch (12 MB), none let go"). Then:
+  - Fetch through `keepAll`/`keepCopy` as now, so each is read back before it is counted, and stop at the first refusal for want of room, saying what the browser reports (`noteRefusal`).
+  - **Never remove a kept copy because a rule changed.** A copy that is no longer covered simply stays, as a copy kept by hand. Only "turn off auto-download" asks about removing, as it does today.
+  - Check `navigator.storage.estimate()` against the total to fetch before starting, and say when it will not fit rather than starting and stopping.
+- Membership is worked out on the device from lists it already holds, so a Collection's page, its count and its review all work with the server stopped.
+
+**Checks.** `test:rules` (new) and `test:collections` extended: any-of, parent matching child, the rule added, the exclusion taken away, `keep` winning over `except`, and the translation of each old kind of item, including a Collection inside another and a loop. `test:autokeep`: a change of rule never puts a kept path in "to remove". `test:offline` new part: edit an exclusion with the server stopped, see the count change, start the server, see it sent once.
+
+**Holes found.**
+- **A translated Collection's tag may clash with a tag that exists** (a Collection "Raft" and a tag `raft`). Decision 9 says a clash warns and lets you join or rename; a translation of many at once cannot ask each time. List the clashes in the Move over report and default to joining, since the Collection already meant "these belong with that name".
+- A Collection that held single **notes or headings** (targets with `#note:` or a heading) has nothing in the new shape to become, since a tag on a note is step 7's business. Keep those in `items` and show them, untranslated, until step 7.
+- "Lately" orders Collections by `ts` (when last added to). A Collection fed by tags never gets "added to". Use the latest `ts` of its tags' items as well (`collLatest` already does something close for the search).
+
+#### Step 4 in depth. Uploads flattened
+
+**Approach.** The upload dialogs already have a "Tags" box (`tagField`) and already put an uploaded folder under a tag as one folder target (`tagFolders`). So: (a) turn that box into the one input the plan describes, filled with the folder's name; (b) inner folders as ticks; (c) the warning when the tag exists; (d) merge by content, which is the only part that needs the server.
+
+**Design.**
+- *On disk nothing changes.* An uploaded folder is still written as `Name/inner/file`, a single file still goes to the inbox (`addOrScan`). The folder on disk is the storage detail; the tag is what is shown.
+- *The tag input* (`offerUpload`, `offerUploads`, `addOrScan` in `app.js`). For a folder: one box, filled with `tagName(folder's name)`, editable, never empty by accident (clearing it asks "add with no tag?"). For single files: the same box, empty and optional, as Section 9 decided. The tag's one item is the folder (`Name/`), so a thousand files cost one entry.
+- *Inner folders.* Under the box, "Also tag by inner folder", listing the first level of inner folders with a tick each, and one choice for all of them: nested (`course:week-1`) or on their own (`week-1`), decision 5. Each ticked inner folder becomes a tag whose item is that inner folder (`Name/week-1/`). Off for a folder that is mostly sound files (`isAudio`), since Music orders itself.
+- *A tag that exists* (decision 9). When the name typed is already a tag, say so in the dialog with what is under it now ("#rosen has 212 items") and offer "add to it" or a changed name. Compare with `fold` from step 2, so "Week-One" and "week one" are seen as the same.
+- *Merge by content.* The server hashes the body as it arrives: `req.save_body` already moves it in pieces to a temporary file, so feed each piece to SHA-256 on the way. Then, before the temporary file is put in place:
+  - the same hash is already in the workspace at another path: discard the temporary file and answer `{ "same": "<that path>", "sha256" }`. The reader puts the existing file under the upload's tag (a file target) and counts it as merged.
+  - the path is taken by a file with other bytes: today this is `{ "skipped": true }` and the reader sends it again under the next free name (`sendFile`). Keep that, and add the pair to the versions the user confirmed (`"alike"` `same`), so the new one joins the old one's set as the newest (decision 1).
+  - otherwise save as now, and record the hash.
+- *Knowing a hash is here already.* The server keeps hashes only for the last 64 files asked about, in memory (`prints` in `hub.cpp`). Merging needs an index that lasts: see step 8, where it is designed. Step 4 can ship the dialog first and turn on merge when that index exists; say so in `TODO.md` rather than building a second, temporary index.
+- *Where it came from* (decision 2). With each saved file, the index records the device (the paired device's id, which the server knows from the token) and the path as sent. A browser gives only the path inside the folder that was picked (`rel`), never the full path on the drive, and the name of the device is whatever it was paired as. So "came from the old hard drive" is only as good as the device's name and the folder's name. An optional "from" line in the upload dialog ("old hard drive"), kept with the batch, makes it real.
+
+**Security.**
+- Every rule the upload has now stays: no path into `notes/` or over `hub.json`, no hidden names, no `..`, no control characters, nothing through a link out, nothing into a folder served where it is, the size limit decided from `Content-Length` before the body is read, 507 when it would not fit.
+- "Same" must mean the same SHA-256 and the same size, never the same name or the same size alone. The reader's rule for offline uploads stays: a skip counts as sent only when the bytes are the same.
+- The answer `{ "same": path }` tells a paired device that a file with those bytes exists and where. Paired devices can already list everything, so nothing new is disclosed; but if scoped devices are added (Section 12, step 5), this answer must not name a path outside that device's scope.
+- Where a file came from is the user's own information. It stays in a hidden file of the workspace, is given only to paired devices, and is never put into the file.
+
+**Memory and storage.**
+- *Server.* Hashing as the body arrives costs one SHA-256 state and no second read of the file, which is what makes it cheap on the Pi. A duplicate is still received before it is refused, so it costs the network and a temporary file but no lasting room; `room_in` must still be checked first, since the temporary file is real until it is discarded.
+- *Phone.* Do not hash on the phone before sending as a rule: WebCrypto's `digest` takes the whole file in memory at once, and a phone will not hold a 200 MB file twice. For files under about 16 MB a pre-check is fine (`GET /api/have?sha256=&size=`, new) and saves sending a duplicate over wifi; over that, send and let the server decide.
+- *Offline.* A file added with the hub away waits in IndexedDB `files` and is sent later (`sendFile`). Its tag must wait with it: queue the tagging beside the file (the folder target does not exist on the hub until it arrives) and apply it when the send is confirmed. A merged answer (`same`) means the waiting copy can be let go and the tag applied to the path the hub named. The local copy already kept under the path the device chose must be re-keyed to the hub's path, read back, and only then is the old key removed.
+- Storage on the phone is counted by the browser for the queue too. The dialog already says "kept on this device now, and sent when the hub is in reach"; add the room the browser reports when the batch is large.
+
+**Checks.** Contract: "upload the same bytes under another name" (answers `same`, nothing new on disk), "upload other bytes under a taken name" (skipped as now), "hash recorded", on both profiles. `memory.sh`: a 50 MB upload on the small profile stays under the ceiling with hashing on. `test:offline` new part: add a folder with the server stopped, choosing a tag; start the server; the files arrive, the tag holds the folder, and a duplicate among them is merged and still opens with the server stopped again.
+
+**Holes found.**
+- **"Re-uploading merges" and "update…" overlap.** A folder uploaded again today offers "update…" (only new and changed files are sent, `replace=1` for the changed). With merge by content, a changed file should arrive as a new version beside the old, not replace it. Decision 1 says versions are kept, so "update…" should stop using `replace=1` for anything but an edited scan (which replaces on purpose and moves its notes).
+- An uploaded folder whose name is taken ("Music" twice, from two computers) is the plan's opening complaint. Today the dialog asks for another name. With the flat view it can go to `Music 2/` on disk without asking, since the tag is what the user named and both folders can sit under the one tag.
+
+#### Step 5 in depth. Existing folders become tags: the "Move over" page
+
+**Approach.** The page is almost all reader. It reads lists the reader already holds, writes tags and Collections through the routes of steps 2 and 3, and needs two small things from the server: a named copy of `hub.json`, and putting that copy back. Build the report first and ship it alone; it changes nothing and shows what the later parts must handle.
+
+**Design.**
+- *The page* is a made-up page, `moveover:/`, opened from Settings and from a line on the short home until it is done. One per workspace: it works on the workspace that is open, and the list of workspaces (`GET /api/workspaces`) shows which are done. "Per hub" follows from that, since each hub is moved over from its own reader.
+- *The report* is worked out on the device from `docs`, `groups`, `collections`, the sheets, the locks, `"served"`, and `alikeSets`: items per Kind (`countKinds`), each top folder with the tag it would become, Collections that translate cleanly and those that do not, sheets whose `where` names folders, locked folders, two folders with one name, sets of versions, files in a folder served where it is.
+- *The review, a folder at a time,* reuses step 4's input: the tag's name, the inner folders to tick, nested or on their own. "Accept all as suggested" for the rest. What has been reviewed is kept as it goes: `hub.json` `"moveOver": { "state": "report" | "review" | "applied", "at", "by", "folders": { "<folder>": { "tag", "inner": [...], "nested": bool, "skip": bool } }, "copy": "<name of the settings copy>" }`, small and bounded by the number of top folders (cap 2000).
+- *Applying* is a short, fixed list of writes, in this order, each of which can be run twice without harm: (1) the server keeps a named copy of `hub.json`; (2) the tags are written, each a folder target; (3) Collections are translated (step 3); (4) folder pictures and front pages are pointed at their tags (below); (5) locks gain their tag entries; (6) `"moveOver".state = "applied"`. If the reader is closed part way, opening the page again continues from the first write not done.
+- *Front pages and pictures.* A folder's `FRONTPAGE.md` stays where it is on disk; `hub.json` gains `"tagFronts": [{ "tag", "path", "ts" }]`, and a tag's page shows that file at its top. `"folderPics"` stays as it is and the tag's picture is looked up through the folder it was made from (`"tagFrom": [{ "tag", "folder" }]`), so nothing is copied.
+- *Locks* (decision 7). `hub.json` `"tagLocks": { "<tag>": { "salt", "hash" } }` with the folder's own salt and hash, so the password is the one already chosen. The reader's gate changes from a path prefix (`gateOf`) to a set: every path under a locked tag that has not been unlocked. Everything that asks `gateOf(path)` (kept lists, pinned, auto-download, the list of documents in `applyLocks`) keeps asking the same question and gets its answer from the set.
+- *"Show storage folders".* A switch on this device (`state.homeFolders` is step 1's version of it). With it on, the file list shows the folders as today. Leave it in place after the move.
+- *Undo.* "Put it back as it was" restores the named copy. It also puts back every setting changed since, so it says how many days old the copy is and what else it would undo (tags made since, counted) before doing it.
+
+**Security.**
+- *The copy and the restore.* `POST /api/config/copy` → `{ "copy": "<name>" }`, writing `.hub.moveover.<time>.json` beside `hub.json` (hidden, so not listed or served); `POST /api/config/restore { "copy" }` puts it back, keeping the present file with `keep_earlier` first. Names are made by the server and matched against a fixed pattern, never a path from the request. At most three copies are kept. Restore is the one request here that can destroy work, so it takes `base` (step 2) and is refused when `hub.json` is damaged.
+- **A lock on a tag is still only asked by the reader.** With folders, that weakness was at least bounded by a path. With tags it is easier to get wrong: an item under a locked tag and an open one must be hidden under both (decision 7 says "hidden everywhere"), in every list, search result, thumbnail, "Where you were", the contents button (`pageOutline` already names nothing in a locked folder), and auto-download. Write that as one function and a test that walks every list. If the lock is meant to keep another paired device out, that is new server work (the server refusing `/raw/` and the list for locked paths until a token is unlocked) and should be asked of Klyle as its own piece; it is not part of this step, and the reader must not claim more than it does.
+- A tag that a file gives itself can be a locked tag's name. Then a Focus Aid clip carrying `private` in its front matter is hidden by a lock on `private`. That is probably wanted; say it in the lock's dialog.
+- Kept copies of locked items are on the phone as they are unless protection is on (`vault.js`). Unchanged by this step, but the Move over report should say how many kept copies are under folders that are locked.
+
+**Memory and storage.**
+- *Server.* One tag per folder ticked, each with one item: a workspace of 300 folders adds 300 small tags. The copies of `hub.json` are bounded at three. No file is moved or read.
+- *Phone.* Paths do not change, so every kept copy stays kept and opens with the server stopped; nothing is fetched or evicted by the move itself. Auto-download is the only thing that can move bytes: for each tag or Collection with auto-download on, show the before and after counts from step 3 on the "before it applies" screen, and fetch only after "apply".
+- *A phone that was away during the move.* With step 2's guard it cannot write the old lists back: its PUT is answered 409, it merges with the hub's (the tag log applied), and sends again. Keep the old shapes readable (a Collection without `v`, a sheet, `locks` by folder) for as long as any paired device has not started on the new reader. The server can tell: have the reader send its version (`X-Hub-Reader: <n>`) and keep the last one seen per device in `devices.json`; the Move over record page lists devices not yet seen on the new reader.
+- The page needs the hub in reach to apply. With the server stopped it shows the report from what the device holds and says that applying waits.
+
+**Checks.** `test:moveover` (new, Node): the report and the plan of writes from a made-up list, including two folders with one name, a Collection in a Collection, a locked folder, a served folder. Contract: "copy settings", "restore settings", "restore a name that is not a copy" (404), "restore with a stale base" (409). `test:offline` new part: move over a scratch workspace; stop the server; every document kept before still opens; a second reader that was offline with a pending tag change comes back and neither loses its change nor undoes the move.
+
+**Holes found.**
+- **The loose files at the top of the workspace and the inbox.** They become untagged items (decided). But `inbox/` is itself a top folder; it must be skipped by name, as must `notes/`, `responses/`, `Voice memos/` and `Focus Aid clips/` (the last two are told as Kinds by their folder, so a tag would only repeat that).
+- **The starter set** becomes the tag `cs-learning` (Section 8, 7). It is a Collection today (`STARTER_ID = 'starter'`), so step 3's translation would name its tag after the Collection's name. Special-case it to `cs-learning`.
+- A folder served where it is can have its link removed and added again under another name (`served.json`), which changes every path under it. Tags, notes and kept copies on those files already break when that happens today; the report should list served folders and say so.
+
+#### Step 6 in depth. Metadata, the Music page, the quick memo, the Studio
+
+**Approach.** (a) Read on the device first, since the code is there: `hub/js/thumbs.js` already walks ID3, MP4, FLAC and Ogg by ranges to find artwork (`audioArt(read, size)`). (b) The store for the user's edits, and editing many at once. (c) The Music page on top of it. (d) The memo button and the Studio page, which need only tags and Kinds. (e) Reading on the server last, as its own piece of C++.
+
+**Design.**
+- *Reading.* A new `hub/js/meta.js` (pure): `audioMeta(read, size)` → `{ artist, album, title, track, disc, year, seconds? }`, sharing the container walking with `thumbs.js` (move the shared parts into `meta.js` and have `thumbs.js` import them, rather than two parsers). For PDFs the reader has PDF.js and the engine; for EPUB the server already reads the package file (`epub.hpp`) and can pass `author` beside `bookTitle`. A picture's date taken is EXIF, which is new parsing: leave it for later and use the file's time.
+- *Where what was read is kept.* Not in `/api/docs` (see "What every step runs into", 5). A route of its own: `GET /api/meta?since=<rev>` → the entries changed since, each `{ "path", "size", "changed", "read": {…}, "mine": {…}, "at": {field: stamp} }`. The server keeps them in `meta.jsonl` at the top of the workspace under a hidden name, one line a file, appended and compacted now and then, never parsed whole.
+- *The user's edits win, field by field.* `PUT /api/meta` with `{ "items": [{ "path", "fields": { "album": "…" }, "at" }] }`, up to 500 items in one body, so twenty tracks are one request. Each field has its own stamp, the same hybrid clock notes use (`at`, see `API.md` "Stamps"), and a later stamp wins per field, as a note's parts do. A field set to empty is kept as empty with its stamp (it means "none", and must outvote an older value).
+- *Editing many at once.* The selection bar there is (`pick.sel`, the bar at the foot on a phone) gains "Details…" under "More": a dialog with the fields of the selection's Kind, each showing the shared value or "several", and only the fields touched are sent.
+- *Who fills `read`.* At first the device that uploads (it has the file in hand and can read ranges of a `File` for free) sends what it read with the upload's tags. For files already in the hub, the reader fills it as files are opened or played, and the Move over report can offer "read the details of 3,400 tracks now" with a bar. The server version (below) replaces both when built.
+- *The Music page* (`kind:music/`). Top to bottom: carry on (the queue and place the player already remembers), recently added (by `changed`), recently played (kept on the device), then artists and albums as panels that open where they are (`foldPanel`). An album is the files sharing artist and album; its cover is the one `artOf`/`folderArt` already find; track order is `track`, else a leading number in the name, else `natural`. A switch "mine / everything" is the tag `mine`.
+- *Rules that stay* (`CLAUDE.md`): the file's own bytes are played, one sound element on a phone, nothing awaited between a track's end and `play()`, no Web Audio. Grouping and ordering happen before play is pressed; `readyNext` must take the next track from the album's order, worked out when the queue is made, not when a track ends.
+- *The quick memo.* A microphone on the short home and the file list's top row calling `openMemo` with "start at once". The recorder's rules stay: the microphone is asked for on that press and let go at once after, the memo is added to `Voice memos/` and read back before it is said to be saved.
+- *The Studio* (decided, A): a made-up page `studio:/` with four panels drawn from `rules.js`: Songs (Kind Song), Ideas (Kind Recording, tag `idea`), My tracks (Kind Music, tag `mine`), Studying (Kind Music, tag `studying`, with each track's timestamps from `momentsOf`). Its memo button records straight into `idea`. It is four fixed rules and no store of its own.
+- *The server reading tags, later.* In `hub.cpp` behind `platform.hpp` for file access: read at most 256 KB a file, by seeking, never the artwork (skip an ID3 `APIC` frame by its length; walk MP4 atoms and seek past `mdat`; read FLAC's comment block and stop; the first two Ogg pages). Run in the background at low priority, one file at a time, writing `meta.jsonl` as it goes, resuming after a restart from the last line.
+
+**Security.**
+- **A file's tags are untrusted text.** They come from anywhere a song came from. Bound every field (300 bytes, no control characters), draw them only as text, never as HTML, and never use one as part of a path or an address. The parsers must take a hostile file: every length checked against the bytes in hand, no length trusted to allocate (cap at the 256 KB), a nesting limit on MP4 atoms, synchsafe sizes checked. This is the main new attack surface of the whole plan, in C++ on the server; fuzz it (`make check` has the sanitizer build) and keep it behind the "one file held whole" limit.
+- The file is never written (decision 6). The edit store is a file the server owns; uploads may not write over it (add `meta.jsonl` to the names an upload refuses, with `hub.json`).
+- The microphone: `Permissions-Policy` gives it to the reader's page only, and it needs the https name or localhost. A one-press button must still only start on a press (never on load), and must show that it is recording wherever the user goes in the reader.
+- The Studio's tag names (`idea`, `mine`, `studying`) are ordinary tags. Nothing is trusted because of them.
+
+**Memory and storage.**
+- *Server.* `meta.jsonl` is read a line at a time and never held whole. `GET /api/meta?since=` streams. Add to `memory.sh`: 5,000 small sound files with tags, the background read, and one `GET /api/meta`, on both profiles. On the Pi the reader of tags must not hold more than its 256 KB and one line.
+- *Phone.* Keep the device's copy of the metadata in IndexedDB `kv`, not localStorage: 20,000 tracks at about 150 bytes is 3 MB, most of localStorage's room. Fetch only what changed (`since`). The Music page must draw from that copy with the server stopped; an album whose tracks are not kept shows greyed, as files do.
+- Reading ranges of a kept copy on the phone is free. Reading ranges of a file not kept costs requests: do it only for what is opened or played, never for a whole library in the background on a phone.
+- Recently played is this device's (`store`), small, capped at 200.
+- Artwork is already kept beside copies as a small picture (`keepArt`, keys beginning `art `). An album's cover on the Music page comes from there offline; do not add a second cache of covers.
+- A memo is held in memory while recording (`MediaRecorder` chunks). The limits there are stay: an hour, half the room the browser reports, the upload limit. The quick button must check the room before starting and say what the browser reports when it is short.
+
+**Checks.** `test:meta` (new): each container's fields from small made files, a truncated file, a frame whose length runs past the end, a tag of 10 MB. Contract: "set meta", "an older stamp loses field by field", "empty outvotes older". `test:playback` extended: an album plays in track order with the server stopped, with nothing awaited between tracks. `test:offline`: the Music page and the Studio drawn with the server stopped; a memo from the quick button read back.
+
+**Holes found.**
+- **Edits are kept by path, and step 8 makes the same bytes one item.** Keep the file's size and time beside each entry now, and add its SHA-256 when step 8's index exists, so an edit follows the item to its other copies and to a newer version.
+- A compilation ("Various Artists") splits into as many artists as it has tracks unless "album artist" is read too (ID3 `TPE2`, MP4 `aART`). Read it and group albums by it first.
+- "Recently played" on the phone and on the computer will differ, since it is per device. If Klyle wants one list, it has to go in `hub.json` with stamps; ask before building it.
+- On an iPhone, recording stops when the app leaves the screen. Not seen; say so on the button's first use until it has been.
+
+#### Step 7 in depth. Sheets folded into Collections; Clip as a Kind
+
+**Approach.** After step 3 there is one rule language and Collections that carry rules. A sheet then is a Collection with one more field saying it shows notes. Do it in this order: (a) Section 12's first two steps (clips in sheets, replies on a sheet's passages), which the plan says can be built on `main` before anything else; (b) the note-only parts added to `rules.js`; (c) sheets translated into Collections; (d) the sheet's page and the Collection's page made one page with two views.
+
+**Design.**
+- *The rule for notes.* `rules.js` gains the parts a sheet has that a Collection lacks: `types` (highlight types) and `noteKinds` (`note`, `highlight`). A note is tested against the note parts itself and against the item parts through its document (`n.doc`). Tags on a note itself (a tag's target may be `path#note:<id>`) count as that note's tags.
+- *A Collection that shows notes.* `{ …, show: "items" | "notes" | "both", group: "doc" | "type" | "date", curated?, items?, hidden? }`. `curated`, `items` (a sheet's hand order) and `hidden` are carried over unchanged.
+- *Translating a sheet.* Its id is kept (a sheet's id is a valid Collection id), so `sheet:<id>/` in open tabs, pins and trails is redirected to `collection:<id>/` with the notes view. `rule.where` (targets: folders, files, `#tag`, `collection:`) becomes `tags` where each target is a tag or a folder that step 5 made a tag, and stays in the Collection's `rule` as `where` when it is not. A sheet with only types, time or words becomes a Collection with a rule and no tags (decision 12).
+- *One page.* `collectionBody` and `sheetBody` in `app.js` become one, with a switch "Items | Notes" in the bar the Collection's page has for grid or list. The exclusion count and review apply to whichever is shown.
+- *Clip as a Kind* is step 1's already (by folder). What is added here: a clip with no note shows in the notes view as a bare highlight, its passage being the clip's own text.
+
+**Security.**
+- A sheet shows notes, which are the most private thing in the hub. Nothing in this step sends a note anywhere: the translation happens on the device and writes Collections through the same settings routes. Section 12's replies are the one exception to "no feature sends a note anywhere", and are specified there, apart.
+- Clip text is markdown from another app. It is drawn by the reader's own renderer and sanitizer as any document is; a row in a sheet must not draw it by any other path.
+- A Collection that shows notes and is under auto-download keeps documents, not notes; the notes are on every device already.
+
+**Memory and storage.**
+- *Phone.* Showing a clip's text in a sheet means having that text. For a kept clip it is read from IndexedDB; for one not kept it is a request per clip. Draw rows as they come near the screen (the way `pictures.js` holds pictures back) and fetch only those, at most four at a time. With the server stopped, a clip that is not kept shows its title and "not on this device", never an empty row.
+- A sheet of every Focus Aid clip is over a thousand rows. Draw 60 at a time (`CARDS_AT_ONCE` in `kinds.js`) behind "show more".
+- *Server.* Sheets become Collections, so the count moves under "500 collections". 200 sheets and today's Collections fit; the 20,000 total for `items` and `hidden` is shared and should be stated as shared in `API.md`.
+- `notes.json` is read whole by the server and held whole by the reader today. This step does not change that, but a notes view over everything makes it more visible: measure the reader with 20,000 notes before calling it done.
+
+**Checks.** `test:sheets` and `test:rules`: each old rule translated and finding the same notes as before (take the present tests' expectations as the oracle). `test:offline`: a sheet turned Collection opens with the server stopped, clips kept show their text, clips not kept say so.
+
+**Holes found.**
+- **A clip file is replaced by Focus Aid's next export**, and a note on it is held by path. If an export renames a clip's file, its replies are orphaned. Section 12 says the clip's id is in its front matter; the server's `read_front` passes only `title` and `tags` through. It must pass `id` too (`"clip": "<id>"` on the list entry), and a reply must carry it, so the reply finds its clip wherever the file is. That is a server change that belongs to this step, and it is cheap (the same read, the same cache line).
+- The decision that the reader no longer draws old answers (`status: "answered"`) stands; a notes view must not bring them back.
+
+#### Step 8 in depth. Content identity everywhere, and works
+
+**Approach.** (a) The index of hashes that lasts, on the server. (b) Merge at upload turned on (step 4). (c) The reader treating the same bytes as one item. (d) Where each file came from shown. (e) Works, which is this plus addresses, and needs the engine.
+
+**Design.**
+- *The index.* The server's cache of the list (`.hub-cache/`) is remade at each start, so hashes cannot live there: hashing 20,000 files at every start is hours on a Pi. A folder of its own, `.hub-index/` at the top of the workspace (hidden, so not listed, watched or served), kept across starts:
+  - `by-path.jsonl`: one line a file, `{ path, size, mtime, sha256, from?: { device, rel, label, at } }`.
+  - `by-hash/<first two hex digits>`: 256 small files of `sha256<TAB>path` lines, so "is this hash here, and where" reads one small file and nothing else.
+  A line is trusted only while the file's size and time match, exactly as the 64-entry cache does now (`file_sha256`).
+- *Filling it.* New files are hashed as they arrive (step 4). Files already there are hashed by a background pass: one file at a time, in 32 KB pieces as `file_sha256` reads now, pausing while requests are being served, resuming from where it stopped after a restart. `GET /api/index` gives `{ "files", "hashed", "busy" }` so the reader can say "identifying files: 3,100 of 20,000".
+- *In the list.* Do not add 64 hex digits to every entry of `/api/docs`. Give the reader the duplicates only: `GET /api/same` → `[[path, path, …]]`, the sets of paths with one hash. The reader folds each set into one item.
+- *One item, several paths.* Paths stay the keys of everything (Section 8). An item is its set of paths with one **shown path**: the one kept on this device if any, else the newest. Its notes are the notes of every path in the set; its tags the tags of every path; its Kind the override on any of them. `alikeSets` already makes sets from names and confirmed pairs; exact sets from the index join them as `exactPairs` that need no asking.
+- *Versions* (decision 1). A set of versions ("alike", by name or said by the user) is ordered newest first by the file's time, the newest shown and opened first, the rest behind "versions" as now. "Carry them here" (`POST /api/notes/carry`) stays the way notes follow to a newer version; nothing is carried without being asked.
+- *Where it came from.* Shown in an item's "details": the device, the folder it was in, the label given at upload, the day. "These 40 came from the old hard drive" is then a rule part (`from`) in `rules.js`.
+- *Works* (Section 12, step 6). `hub.json` `"works": [{ "id", "title", "files": [sha256…], "addresses": [{ "kind": "url" | "focus-aid" | "isbn", "value" }], "ts" }]`, bounded (5000 works, 20 files and 10 addresses each), written through a route of its own with `base`. A work is the item above plus its addresses, so a clip that names a document by Focus Aid's id or a URL finds whichever file of it the hub holds. The engine side is its own plan (`klyle-11/annotation-engine`, `TODO.md`, "Annotations that outlive their file": a work id taken on open, records for other files of the work no longer refused, re-anchoring on another copy). The hub keeps the mapping; the engine takes the id. A change there is written up in both repositories.
+
+**Security.**
+- SHA-256 over the whole file, compared whole, with the size. Never a shorter hash for identity. (The 16-digit FNV hash in `/api/blocks` is for anchors and must not be reused here.)
+- The index is the server's. An upload may not write into `.hub-index/` (hidden names are refused already; keep it so), and a damaged index is rebuilt, never trusted: a line that does not parse is dropped and its file hashed again.
+- **A folder served where it is is never written into.** Its files are hashed (read-only) and indexed in the workspace's own `.hub-index/`, not beside the files.
+- Folding two paths into one item must not fold across a lock: a copy inside a locked tag and one outside are shown as one item only while unlocked, and the locked path is never named while locked.
+- An address in a work is text. A URL is kept only if `https:`, is never fetched by the hub, and opens only through `goOutside`.
+- Removing "the others" stays the careful path it is (`replaceOthers`): each taken off the hub first and kept seven days, the dialog listing every file. Identity makes duplicates visible; it must not delete them by itself.
+
+**Memory and storage.**
+- *Server.* Nothing of the index is held in memory beyond one line or one bucket. At 20,000 files a bucket is about 80 lines. Add to `memory.sh`: the background pass over the 20,000-file fixture, `GET /api/same`, and an upload that is merged, on both profiles. Disk: about 150 bytes a file, 3 MB at 20,000, counted in the quota.
+- The background pass reads every byte once. On a Pi with a card, 50 GB of music is hours; it must be niced, pausable from Settings, and must not run while an upload is arriving.
+- *Phone.* **Keep one copy of the same bytes.** Before `keepCopy` fetches a path, look for a kept path in the same set; if there is one, the item is kept already. Auto-download's count (`dueOf`) must count items, not paths, or it will fetch every duplicate. A set where two paths are both kept today (before this step) offers "free 212 MB of second copies", removing one only after the other has been read back.
+- The device's copy of `/api/same` is small (only duplicates) and lives in IndexedDB `kv`.
+- Offline, the device cannot learn that two files are the same; it uses the sets it last had. Say nothing has changed, do not guess from names.
+
+**Checks.** Contract: "index a file", "the same bytes at two paths listed by `/api/same`", "a changed file hashed again", "a damaged index line rebuilt", on both profiles. `test:versions` extended. `test:autokeep`: duplicates counted once. `test:offline`: an item with two paths, one kept, opens with the server stopped from either path; freeing the second copy leaves it openable.
+
+**Holes found.**
+- **Notes on a PDF or a book already name the file by SHA-256** (`mg.doc`), and notes on markdown name it by path with a block anchor. So the same PDF at two paths already shares highlights in the engine's eyes but not in the reader's lists, which filter by `doc` path. The "one item" fold above fixes the lists; check the notes panel does not then show each highlight twice (once per path).
+- An EPUB is listed as a folder of its pages, and kept on the phone as its pages, not its file. Its hash is the `.epub`'s. "One copy of the same bytes" for a book therefore means comparing the book's path, and keeping must be decided per book, not per page.
+- The same file in two **workspaces** is two files; the index is per workspace. That matches "per hub and per workspace" in Section 8, but "the same song from my laptop and my desktop is one item" only holds inside one workspace.
+
 ---
 
 ## 11. Music, the studio, and apps that are HTML (added 21 November, afternoon)
@@ -419,6 +712,128 @@ Your clips are mixed, so nothing should flow by default. **Proposed, one rule la
 
 Steps 1 to 3 need nothing from the certificate, so the sync can be designed while they are built.
 
+### These steps in depth (added 21 November, evening)
+
+The same second level as Section 10's, for the six steps above. **Focus Aid's repository is still unread from here** (`klyle-11/focus-aidd` is not one this thread can open), so its half of every step is what it would have to do to meet the hub, written from the hub's code, `SUITE.html` and Klyle's notes. Whoever builds steps 3 to 5 must read `docs/hub-clip-export.md` there first and correct this where it differs.
+
+What the hub has today, from its code: a clip is a markdown file under `Focus Aid clips/<device>/`; the server reads its front matter in the first 64 KB for `title` and `tags` only (`read_front` in `server-cpp/src/hub.cpp`) and lists the tags on the document; the reader treats those tags as the file's own (`fileTagged` in `app.js`: nothing can be taken out from under them here); the files are carried over by hand and replaced by the next export.
+
+#### Step 1 in depth. Clips in sheets (hub only, on `main`)
+
+**Approach.** All in the reader. A sheet today finds notes (`matching` in `hub/js/sheets.js`); teach it to find clips as well and show each as a passage.
+
+**Design.**
+- A sheet's rule gains `clips: true` (default off for sheets that exist, so none changes by itself; a new sheet's dialog has "Include clips").
+- A clip that matches the rule's `where` (a place or tag), `days`/`since` (the file's `changed`) and `words` (its title; its text too when the text is on the device) is shown as a row: the passage is the clip's own text, with no note. It counts as a bare highlight (`kinds: ['highlight']`), as Section 12 says.
+- The row is not a note and has no id of a note. Give it a made-up key, `clip:<path>`, used only for the page's own order (`curated` `items`) and `hidden`. Step 7 of Section 10 changes that key to the clip's own id.
+- `threads()` already puts replies under their note. A reply to a clip (step 2) is a note whose `doc` is the clip's path with no `replyTo`; show such notes under the clip's row.
+
+**Security.** Clip text is drawn by the reader's markdown renderer and sanitizer and by nothing else. A clip is a file of the workspace like any other, so nothing new is served. Nothing is sent anywhere.
+
+**Memory and storage.** A thousand clips are a thousand small files. Their titles and tags are in the list already; their text is not. Fetch a clip's text only when its row comes near the screen, from the kept copy first (IndexedDB `docs`), at most four requests at a time, and draw 60 rows at a time. With the server stopped, a clip that is kept shows whole and one that is not shows its title and "not on this device". Auto-download on a Focus Aid tag is how a phone gets them all; that works today.
+
+**Checks.** `test:sheets`: clips found by tag, time and words; `clips: false` unchanged from today. `test:offline` new part: a sheet with kept and not-kept clips, server stopped.
+
+**Holes found.** A sheet's `words` cannot search clip text that is not on the device. Say "searched in the clips on this device" on the sheet when the hub is out of reach, rather than showing fewer rows silently.
+
+#### Step 2 in depth. Replies on a sheet's passages
+
+**Approach.** A reply is an ordinary note (`POST /api/notes` with `replyTo`), written from the sheet's page instead of the document's.
+
+**Design.**
+- Under each row, "reply", using the note box there is. For a highlight or note: `{ doc, replyTo: <the note's id>, text }`. For a clip: `{ doc: <the clip's path>, text }` with no `replyTo`.
+- "Remembering the sheet it was written on": add `via: { sheet: "<id>" }` to a note. The server keeps only the keys it knows on a new note, so `via` must be added there (an object with one id, cleaned as `replyTo` is).
+- Replies under replies collapsed with their count ("3 replies"), pictures as thumbnails opening in the lightbox of the clip's own pictures (Section 12, the holes): that is drawing only, with the functions the notes panel has.
+
+**Security.** These are the user's notes, kept in `notes/notes.json` as every note is, and they go nowhere in this step. `via` is an id, checked against the id pattern, and names nothing outside the hub.
+
+**Memory and storage.** A reply written with the hub out of reach goes through the outbox the notes already use and is sent later with its stamp. Nothing new is kept. A picture pasted into a reply is a file in `inbox/` as now, and counts against the quota and the upload limit.
+
+**Checks.** Contract: "a note with `via` kept", "a bad `via` dropped". `test:offline`: reply on a sheet with the server stopped, restart, the reply is under its row once.
+
+**Holes found.**
+- **A reply on a clip is held by the clip's path, and the export replaces the files.** If Focus Aid ever writes a clip under another name, the reply is on nothing. Until step 3 gives the hub the clip's id, show a reply whose `doc` is gone as "its clip is not here" and never drop it.
+- Deleting a note removes it from `notes.json` outright (`DELETE /api/notes/<id>`); no record of the deletion is kept. That is fine while notes stay in the hub. It is not fine once replies sync (step 5): see there.
+
+#### Step 3 in depth. Focus Aid exports the document's id and its URL
+
+**Approach.** Small on both sides: more front matter from Focus Aid, more of it passed through by the hub.
+
+**Design.**
+- Front matter keys, proposed (to be matched to what Focus Aid can write): `id` (the clip's own id, made on its device, never reused), `doc_id` (Focus Aid's id for the document the clip came from), `url` (where that document is on the web, if anywhere), `source` (`focus-aid`), `updated` (a stamp).
+- `read_front` passes them through on the list entry as `"clip": { "id", "doc", "url" }`: each up to 200 bytes (the URL 2000), no control characters, the URL kept only when it begins `https://`. They go in the cache line beside the tags, so an unchanged file costs nothing more.
+- The reader keys a clip's row and its replies by `clip.id` from then on (a reply gains `clip: "<id>"`, added to what the server keeps), and shows "from: <the document>" as a link, opened through `goOutside` when it is a URL, or to the hub's own copy when a work names one (step 6).
+
+**Security.** Front matter is text from another app's file. The URL is never fetched by the hub, is drawn as text, and opens only through the dialog that shows the whole address (`goOutside`). An `id` is used as a key in a `Map`, never as a path.
+
+**Memory and storage.** About 100 bytes more per clip in the list, and so in `docs:<root>` on every device: a thousand clips, 100 KB. Acceptable; do not add the clip's text or an excerpt to the list.
+
+**Checks.** Contract, the fixture's `fm/` folder extended: the new keys in each way YAML writes them, an `http:` URL left out, an over-long id left out.
+
+**Holes found.** Two clips with one `id` (a copy made by hand, or an export from two devices of the same clip) must be shown as one, the later `updated` winning. This is also what makes "two ways in at once" (the hand export and the sync) safe.
+
+#### Step 4 in depth. Focus Aid joins the suite
+
+**Approach.** Almost nothing in the hub. Focus Aid follows `SUITE.html` as Time and Money and the job app did.
+
+**Design, hub side.** A row in `SUITE.html`'s table with Focus Aid's port (one not in the table: 4321, 8765, 8766, 8787, 47820 to 47823 and 47830 are taken), then `SUITE.pdf` printed again from it. Focus Aid's line is added to the built-in apps of step 1. A line in `REVIEW.md`, since the register is part of who serves under the hub's name.
+
+**Design, Focus Aid side (from `SUITE.html`).** It reads `cert.pem`, `key.pem` and `cert.names` from the state folder of the computer it runs on and writes nothing there; serves at this computer's own name on its own port; announces only that name, and stays quiet for the hub's name while something listens on `127.0.0.1:4321`; pairs each device inside the app with a short code before anything is sent or accepted; every record has an id made on its device and a stamp, a deletion is a kept record, and merging is the same in any order.
+
+**Security.** From `SUITE.html`, section 7, and worth repeating because the clipboard is involved: the certificate proves which computer answered, not which app or which person. Any program on a suite computer can read the key. So Focus Aid's own pairing secret, per pair of devices, is what protects its sync, and the lock on a pinned clipboard item must be checked on the sending device before anything is encrypted or queued. The hub's certificates, its authority and its paired devices are not changed by this step; nothing is made, replaced or deleted in `~/.config/hub`.
+
+**Memory and storage.** None in the hub. On the phone, Focus Aid's app is another installed page at another address (another port), with its own storage and its own quota; it does not share the hub's kept copies and the hub cannot keep it for offline use.
+
+**Checks.** `npm run suite:check` on each computer; `npm run test:suite` after the table changes; the suite's own list (section 9), including "tested with the server's process stopped, and with a certificate for the wrong name".
+
+**Holes found.** None on the hub's side. Not seen: Focus Aid as a phone app does not exist yet as far as this thread can tell.
+
+#### Step 5 in depth. Clips delivered to the hub by rule
+
+**Approach.** This is the step with real security work in the hub, because for the first time a program that is not the reader writes to the hub by itself, and for the first time some notes leave it. Build it narrow: (a) a kind of paired device that can do only this; (b) delivery and withdrawal; (c) the hub's own accept rules; (d) replies in both directions.
+
+**Design.**
+- *A delivering device.* Focus Aid pairs with the hub as a device does (`POST /api/pair` with a code from Settings), and is recorded in `devices.json` with `"scope": "clips"` and its own folder, `Focus Aid clips/<device>/`. A device with that scope may call only the routes below; every other route answers 403 for it. Today a paired device may do everything, so this is new: the check goes where the token is checked, before any route.
+- *Delivery.* `PUT /api/clips/<id>` with the clip's markdown as the body. The server writes `Focus Aid clips/<device>/<id>.md` (the name made by the server from the id, which must be 1 to 64 letters, digits, `_` or `-`), through the same temporary file and the same limits as an upload, and answers only after reading the file back from disk (Section 12: "a clip counts as arrived only when the hub has read it back"). The same id again with a later `updated` replaces it; an older one is answered `{ "kept": "newer" }` and changes nothing.
+- *Withdrawal.* `DELETE /api/clips/<id>` moves the file to `.removed/` as `DELETE /api/file` does (kept seven days), and records the withdrawal. Replies stay in `notes.json` and are shown as "its clip was withdrawn".
+- *The hub's accept rules.* `hub.json` `"clipsIn": [{ "device", "accept": bool, "refuse": ["tag", …], "hold": bool, "ts" }]`, set in Settings on a reader (not by the delivering device). The server applies them at delivery, since it is the one receiving: not accepted → 403; a refused tag in the clip's front matter → `{ "refused": "tag" }` and nothing is written; `hold` → written to `Focus Aid clips/<device>/.held/` (a hidden name, so not listed, served or searched) until accepted from the Inbox, which moves it.
+- *Replies out and in.* Two routes for the delivering device and nothing else of the notes: `GET /api/clips/replies?since=<stamp>` gives `[{ "id", "clip", "replyTo", "text", "ts", "at", "gone"? }]` for notes whose `clip` is one of that device's clips; `PUT /api/clips/replies` takes the same shape from Focus Aid and stores each as an ordinary note with `clip` and its stamp. A later stamp wins per reply; the same reply sent twice changes nothing.
+- *Deletions kept.* For clip replies only, a deleted reply is kept as `{ "id", "clip", "gone": true, "at" }` instead of being removed, so the deletion reaches the other side and an old copy cannot bring the reply back (the suite's rule). Ordinary notes are unchanged.
+- *A reply's pictures and voice memos* are files in the hub (`inbox/pasted ….png`, `Voice memos/…`). `GET /api/clips/file?reply=<id>&name=<…>` serves a file only if that reply's text names it. Files Focus Aid sends with a reply arrive through `PUT /api/clips/file` into its own folder.
+
+**Security.**
+- **This changes the standing rule** ("no feature sends a note, a highlight or a document anywhere"; `CLAUDE.md`, "Notes") in exactly the way decided on 21 November: replies on Focus Aid clips, to the user's own paired Focus Aid devices, and nothing else. Write that sentence into `CLAUDE.md` and `REVIEW.md` in the same commit as the code, with the routes named. The test for it is as important as the feature: a scoped device asking for `/api/notes`, `/api/docs`, `/raw/…`, `/api/config` or a reply on a document that is not its clip gets 403 or nothing, in `test/contract.sh`.
+- The scope is checked by the server from `devices.json`, never from anything the device sends. A scoped token cannot pair another device, make a pairing code, see the device list, or change settings.
+- The file name is made by the server from the id; the id pattern excludes `/`, `.` and anything else that could leave the folder. The device's folder name is fixed at pairing.
+- Delivery is a write by a program, so limit what it can cost: the upload limit per clip (clips are small: cap at 2 MB), a count per minute, and the quota as for any upload (507, and Focus Aid must show it as "the hub is full", not as a failure).
+- Focus Aid, as a program and not a browser page, sends no `Origin`; the hub's rule against other websites does not stand in its way, and the token is the proof. If its phone app is a web page at another port, it is another origin and uses the bearer token path that a reader loaded from another hub uses, which is already limited to pages on the home network.
+- The clipboard never comes here (decided). The hub has no route that would take it; the delivering scope is the guarantee, since it can write clips and replies only.
+- A change to who may connect and what they may do: `REVIEW.md`, and `CERTIFICATES.md` if anything about devices is said there.
+
+**Memory and storage.**
+- *Server.* A clip is written in pieces as an upload is. The replies route reads `notes.json`, which the server parses whole today; with many replies asked for often this is the most expensive thing here on a Pi. Answer `since` from a small index kept beside the notes (reply id, clip, stamp) and read `notes.json` only when something is newer. Add both routes to `memory.sh`.
+- Held clips count against the quota; show how many are held and their size in Settings, and let them go after 30 days unaccepted.
+- *Phone.* Clips arrive in the Inbox as Clips with Focus Aid's tags, and a tag set to auto-download fetches them as anything else (`autoRun` is called when the list changes). Each is counted as kept only when read back from the phone's storage. A phone fetching a thousand clips at once must stop at the first refusal for want of room and say what the browser reports, as now.
+- A withdrawn clip that is kept on a phone: the copy is not removed by itself (a copy removed by the hub while the phone is offline would be a surprise). It is marked "withdrawn" when the phone next hears from the hub and offered for removal.
+- Focus Aid's tags stay Focus Aid's and are replaced with the file; tags added in the hub are the hub's, held against the clip's id (so they survive a replaced file). Keep them apart in the reader as `fileTagged` already does.
+
+**Checks.** Contract: pair with scope; deliver, deliver again older and newer, withdraw; every forbidden route refused; a held clip not listed; a refused tag; replies out filtered to the device's own clips; a reply's deletion kept and sent. `test:offline`: clips delivered while a phone is away arrive in its Inbox when it returns, and those under an auto-download tag are kept and open with the server stopped.
+
+**Holes found.**
+- **A reply written on both sides while apart** is two replies with two ids, both kept in time order (Section 12 says so). But an *edit* of the same reply on both sides is one id with two texts: the later stamp wins and the other text is lost. Say that in both apps' docs; if it matters, keep the losing text as a hidden earlier version, as the server already keeps earlier copies of `notes.json`.
+- **The reader's device clock.** Notes use a hybrid clock that takes the later of the device's clock and the latest stamp it has seen. Focus Aid must make stamps that compare with the hub's as text in the same way (16 digits of milliseconds, 4 of a counter, a device name), or one side will always win. This has to be agreed before either side is built; it is the most likely place for the two apps to disagree.
+- Refusing by tag at the hub and sending by tag at Focus Aid can disagree for ever (Focus Aid sends, the hub refuses, Focus Aid sends again). The `refused` answer must be remembered by Focus Aid against that clip's `updated`, and not sent again until the clip or either rule changes.
+
+#### Step 6 in depth. Works, and the engine's work id
+
+This is Section 10's step 8, (e): see "Step 8 in depth" there for the shape of `"works"`, the index of hashes it stands on, and what the engine has to change. What Section 12 adds:
+
+- A clip's `doc_id` and `url` (step 3) are two of a work's addresses. When a clip arrives, the hub looks for a work with that address; if there is one, the clip's row links to the hub's own copy of the document, whichever file of it is there. If there is none, nothing is made by itself: the clip shows its `url`, and "this is the same as…" in the clip's menu lets the user name the document once, which adds the address to that work.
+- A work's id is made on the device that makes the work, random, as the suite's rule for records says, so two hubs or Focus Aid can each make one and merge later by address.
+- **Security.** An address is text and never fetched. A work joins files only by their SHA-256 or by the user saying so, never by a title alone, since a wrong join would put one book's highlights on another.
+- **Memory and storage.** Bounded as written in step 8. On the phone the works list is small and lives with the settings; finding a clip's document needs no request.
+- **Hole found.** The engine today refuses annotations whose `doc` is not the open file's hash. Until its work id exists, "one work, several files" in the hub is a link between items, not shared highlights. Say that in the reader ("highlights are on the copy they were made on") rather than letting it look broken.
+
 ---
 
 ## 13. Decided, and still open
@@ -446,3 +861,15 @@ Steps 1 to 3 need nothing from the certificate, so the sync can be designed whil
 - **C. Focus Aid** (Section 12): *answered.* Clipboard stays among Focus Aid's devices, with a lock per pinned item and palettes syncing; replies on clips show in both apps; the order of Section 12 is agreed. Left: Focus Aid's own repository has not been read from this thread, so its side of the plan needs checking there.
 - **D. Your real drives:** later, the hub can list what you use and where it came from. Not part of this plan.
 - **E. What on today's front page below the top** goes behind the Kinds: the pictures and the library's panels, unless you say otherwise.
+
+**Found while going deeper (21 November, evening), not decided:**
+
+These came from reading the code for the second level. Each is written up under its step; the ones here are those that change what a step costs or what it promises.
+
+- **F1. A phone that was offline can write old tags and Collections back over new ones.** Today a device with a change waiting sends its whole list and it replaces the hub's. Before any step renames or translates a list, the settings need a guard (Section 10, step 2 in depth). Proposed as the first thing built in step 2.
+- **F2. A lock is asked by the reader only.** Any paired device can fetch a locked folder's files. Moving locks to tags (decision 7) keeps that unless the server is changed. Is the lock meant to hide things on a device you hand to someone, or to keep another paired device out? The first is what it does now.
+- **F3. Raising the tag limits is not a number to change.** Settings are sent whole in at most 1 MB and the Pi's ceiling is 6 MB. Tags should point at folders where they can, and be saved one at a time (step 2 in depth).
+- **F4. Merge by content needs an index of hashes that lasts across restarts** (step 8 in depth). Step 4's dialog can ship before it; the merging itself waits for it.
+- **F5. Clips delivered by Focus Aid need a kind of paired device that can do only that** (Section 12, step 5 in depth). Today every paired device can read everything.
+- **F6. Synced replies need deletions kept as records, and the two apps' stamps must compare the same way.** Both have to be agreed with Focus Aid's side before either is built.
+- **F7. "Recently played" would differ per device** unless it is kept on the hub. Say if you want one list.
