@@ -3822,10 +3822,19 @@ const checks = [
     await p.click('#newBtn');
     const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
     check(t, tools.join() === 'newBtn' && menu.join('|') === 'Add files…|Scan pages…|Record a voice memo…|Upload a folder…|Make a tag…|Capture a page…', `one “+” over the list, its menu the six ways to add (${tools}: ${menu.join(', ')})`);
-    // "Capture a page…" opens page capture (another app, SUITE.html's port 8765) in a tab of its own, sending it nothing.
-    const [opened, shut] = await p.evaluate(() => { const was = window.open; let asked; window.open = (...a) => { asked = a; return null; }; [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Capture a page…').click(); window.open = was; return [asked, document.getElementById('itemMenu').hidden]; });
-    check(t, opened?.[0] === 'https://learner-servr.local:8765/' && opened[1] === '_blank' && /noopener/.test(opened[2]) && /noreferrer/.test(opened[2]) && shut,
-      `“Capture a page…” opens page capture at the suite's name, in a new tab, with no opener or referrer, and the menu closes (${opened}, ${shut})`);
+    // "Capture a page…" opens page capture (another app, SUITE.html's port 8765) in a tab of its own, sending it nothing,
+    // once its whole address is shown and "Open" pressed (21 November 2026: every link out asks first; REVIEW.md 152).
+    const [opened, shut, said] = await p.evaluate(() => {
+      const was = window.open; let asked;
+      window.open = (...a) => { asked = a; return null; };
+      [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Capture a page…').click();
+      const before = asked, url = document.querySelector('#gate:not([hidden]) .outAsk .outUrl')?.textContent;
+      [...document.querySelectorAll('#gate .outAsk button')].find((b) => b.textContent === 'Open')?.click();
+      window.open = was;
+      return [before ? null : asked, document.getElementById('itemMenu').hidden, url];
+    });
+    check(t, said === 'https://learner-servr.local:8765/' && opened?.[0] === 'https://learner-servr.local:8765/' && opened[1] === '_blank' && /noopener/.test(opened[2]) && /noreferrer/.test(opened[2]) && shut,
+      `“Capture a page…” asks with the address first, then opens page capture at the suite's name, in a new tab, with no opener or referrer, and the menu closes (${said}; ${opened}, ${shut})`);
     // Files added: the dialog, with tags; nothing is added until it says so.
     await p.setInputFiles('#fileInput', [{ name: 'graph notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Graphs\n\nText.\n') }, { name: 'left out.md', mimeType: 'text/markdown', buffer: Buffer.from('# No\n') }]);
     await until(p, () => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 2);

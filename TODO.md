@@ -1,5 +1,13 @@
 # Hub — to do
 
+## Ask before opening a link outside the hub (21 November 2026; `REVIEW.md` 152)
+
+Asked: "before sending users to external links, small confirmation modal displaying the full url".
+
+- [x] Every way out of the hub goes through `goOutside` in `app.js`: a dialog (the gate, so a sheet from the foot on a phone, swiped down to close) titled "Open a link outside the hub?" ("Write an email?" for `mailto:`, "Call this number?" for `tel:`), the whole address in a box that breaks it anywhere to fit (`.outAsk .outUrl` in `index.html`), "Open" (opens it in a tab of its own, `noopener,noreferrer`) and "Cancel". Outside means `http:`, `https:`, `mailto:` or `tel:` at another origin than the page's and the hub's (`outsideUrl`); `blob:`, `data:`, downloads and the hub's own addresses are not asked about.
+- [x] Where links come from: one capture listener on the reader's page for every `<a>` (markdown documents, notes, a note's picture from the web, the front page; `outsideLinks`); the places that opened an address themselves (a book's link out, an HTML page's frame, "Capture a page…", `openRef`) call `goOutside`; the gallery of a file of links (a sandboxed page the server makes, `links.hpp`) posts `{ openOutside }` to the reader when framed, which asks (`server-cpp/API.md`).
+- [x] Checked: `npm run test:offline` part `outside` (as Chromium and as an iPhone by its user agent, a phone's size): with the hub up, a link in an HTML page's frame asks and "Open" opens it, a link in a gallery asks; a link within the hub is followed with no question; with the hub's process stopped, a link on the kept front page asks with the whole address, broken to fit, "Cancel" opens nothing, and `mailto:` asks too (`HUB_TEST_SHOTS` leaves `ask-server-off-phone.png`). `make test` (the gallery's script, recorded), the small profile (only the quota differs), `test:scale`, the browser suite.
+- [ ] Not covered: a link inside a PDF drawn by the browser's own viewer (the installed app's "open" of a raw file), and links in the engine's own pieces if one ever has any. Not seen on the iPhone itself: in the installed app "Open" hands the address to the system as before.
 ## The inbox in the search to get around (20 November 2026; `REVIEW.md` 151)
 
 Asked: "just need to add Inbox above where you've been as a nav option on the Search to get around search panel".

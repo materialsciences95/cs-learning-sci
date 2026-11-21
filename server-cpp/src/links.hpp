@@ -558,6 +558,19 @@ document.addEventListener('click', (e) => {
   if (b.classList.contains('shut')) { const t = b.closest('.card'); shut(); t.querySelector('.play')?.focus(); }
   if (b.dataset.url) { if (b.classList.contains('on')) shut(); else playHere(b.closest('.card'), b); }
 });
+// A link out to the web, in the reader's frame (21 November 2026; REVIEW.md 152): the reader shows the whole address
+// and asks before opening it (goOutside in app.js). Opened in a tab of its own, as before, when this page is not framed.
+if (parent !== window) document.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0) return;
+  const a = e.target.closest('a[href]'), href = a ? a.getAttribute('href') : '';
+  if (!href || href.charAt(0) === '#' || a.hasAttribute('download')) return;
+  let u;
+  try { u = new URL(href, document.baseURI); } catch (x) { return; }
+  if (!/^(https?|mailto):$/.test(u.protocol) || u.host === location.host) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  parent.postMessage({ openOutside: u.href }, '*');
+}, true);
 // The "Order" menu. By name, by kind and shuffled move the cards themselves (ties keep the file's order), then the
 // filters and pages are made again. The file's order last first is the server's (the table of pages and the list turn
 // round with it), so choosing it, or leaving it, asks the reader to load the page again; this page may not ask the

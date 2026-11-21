@@ -534,6 +534,9 @@
   #gate .replacePlan li.failed small.warn { color: var(--bad); }
   #gate .replaceSay { font-size: 14px; }
   #gate .replaceAsk > button.danger { margin: 0 8px 0 0; }
+  /* Leaving the hub (goOutside in app.js; REVIEW.md 152): the whole address, every character of it, broken anywhere to fit */
+  #gate .outAsk .outUrl { margin: 0 0 4px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--shade); font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; word-break: break-all; max-height: 40vh; overflow-y: auto; user-select: all; }
+  #gate .card.outAsk > button { display: inline-block; margin: 12px 8px 0 0; }
   details.alike > .listing .item { display: flex; align-items: center; gap: 10px; }
   .carryBox { margin: 0 0 10px; padding: 6px 8px; border-left: 3px solid var(--accent); background: var(--shade); }
   .carryBox .sub { font-size: 13px; line-height: 1.5; }
