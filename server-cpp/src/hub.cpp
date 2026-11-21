@@ -3425,7 +3425,7 @@ static http::Response answer(http::Request &req) {
     // How the reader looks (its theme, its typeface, its reading settings), as the device that
     // last changed it left it. A device with no choice of its own yet starts from this, so the
     // look outlasts a browser that forgets, and is the same at another address. Only short,
-    // plain values are kept: up to 12, names and text of letters, digits and hyphens.
+    // plain values are kept: up to 16 (13 sent since the frame's theme, 21 November 2026), names and text of letters, digits and hyphens.
     const cJSON *look = cJSON_GetObjectItemCaseSensitive(body.p, "look");
     if (cJSON_IsObject(look)) {
       auto plain = [](const char *chars, size_t most, bool or_empty) {
@@ -3436,7 +3436,7 @@ static http::Response answer(http::Request &req) {
       int kept = 0;
       const cJSON *v;
       cJSON_ArrayForEach(v, look) {
-        if (kept >= 12 || !plain(v->string, 20, false)) continue;
+        if (kept >= 16 || !plain(v->string, 20, false)) continue;
         if (cJSON_IsString(v) && plain(v->valuestring, 40, true)) cJSON_AddStringToObject(clean, v->string, v->valuestring);
         else if (cJSON_IsBool(v)) cJSON_AddBoolToObject(clean, v->string, cJSON_IsTrue(v));
         else if (cJSON_IsNumber(v)) cJSON_AddNumberToObject(clean, v->string, v->valuedouble);

@@ -63,6 +63,7 @@
   }
   /* Themes. Each one only redefines the colour tokens above. */
   #side[data-theme], #work[data-theme], #right[data-theme] { background: var(--paper); color: var(--ink); }   /* a pane with a theme of its own */
+  :is(#mobileBar, .pane > .tabs, #seek, #sideEdge, #dial)[data-theme] { color: var(--ink); }   /* the frame with a theme of its own (themeFrame); each keeps its own background, in the frame's colours */
   [data-theme="selenized"] { /* Selenized Light */
     --paper: #fbf3db; --shade: #ece3cc; --ink: #3a4d53; --muted: #53676d; --rule: #d5cdb6;
     --accent: #0072d4; --mark: #f1dc9a; --reply: #e6ebcb; --field: #fffaea; --quote: #53676d;
@@ -265,11 +266,73 @@
     --c-kw: #1a1a1a; --c-str: #404040; --c-com: #575757; --c-num: #333333; --c-fn: #1a1a1a; --c-type: #404040;
     --ok: #1a1a1a; --warn: #fafafa; --wait: #404040; --bad: #1a1a1a; --field-edge: #7a7a7a; --warn-edge: #545454;
   }
+  [data-theme="greyscale-dark"] { /* Greyscale dark (21 November 2026, asked): Greyscale at night, a dark grey and a light grey ink, about 13:1; the whole reader without colour (below) */
+    color-scheme: dark;
+    --paper: #1c1c1c; --shade: #262626; --ink: #e0e0e0; --muted: #a8a8a8; --rule: #3a3a3a;
+    --accent: #e0e0e0; --mark: #e8d48a; --reply: #2a2a2a; --field: #141414; --quote: #cccccc;
+    --press: #e0e0e0; --press-ink: #1c1c1c;
+    --c-kw: #e0e0e0; --c-str: #c4c4c4; --c-com: #a8a8a8; --c-num: #d0d0d0; --c-fn: #e0e0e0; --c-type: #c4c4c4;
+    --ok: #e0e0e0; --warn: #1c1c1c; --wait: #c4c4c4; --bad: #e0e0e0; --field-edge: #8a8a8a; --warn-edge: #a8a8a8;
+  }
+  /* Greyscale, light or dark (21 November 2026, asked: "make everything inside the app greyscale? Full filter over
+     everything"): the whole reader drawn without colour, pictures, PDFs, pages in frames and highlights too, by a filter
+     on the root (which, being the root, moves nothing fixed), when every part of it is in Greyscale; otherwise only the
+     parts that are, each by itself ("if greyscale theme is only set to one panel, then the filter only applies to one
+     panel as well"). `applyGrey` in app.js says which. */
+  :root[data-grey="all"], [data-grey="part"] { filter: grayscale(1); }
+  /* More themes (21 November 2026, asked: "more themes from theme panel"). Each meets the bars the themes for reading
+     comfort meet (EVALUATION.md: text 7:1, secondary text, links, code comments and wrong 4.5:1, field edges and marks
+     3:1), measured by the browser suite ("reading comfort"). */
+  [data-theme="sepia"] { /* Sepia: old paper, brown ink */
+    color-scheme: light;
+    --paper: #f3e9d2; --shade: #e9dcc0; --ink: #3b2f1e; --muted: #5a4830; --rule: #d6c49f;
+    --accent: #7a3e12; --mark: #f0d98a; --reply: #e3e3c8; --field: #faf3e2; --quote: #4a3b26;
+    --c-kw: #7c2e1a; --c-str: #3f5a28; --c-com: #5a4c3c; --c-num: #744610; --c-fn: #2f4a6a; --c-type: #5a3f6e;
+    --ok: #2e6a33; --warn: #d39b1a; --wait: #7a4a0c; --bad: #9e2f1a; --field-edge: #8f7a55;
+  }
+  [data-theme="sage"] { /* Sage: a soft grey-green, dark green ink */
+    color-scheme: light;
+    --paper: #eef2ea; --shade: #e1e8dc; --ink: #1f2a20; --muted: #475748; --rule: #c9d4c3;
+    --accent: #2f5d3a; --mark: #f1e3a0; --reply: #e2ebe6; --field: #f8faf6; --quote: #2f3d30;
+    --c-kw: #6b2f3a; --c-str: #2f5d3a; --c-com: #4b5a4c; --c-num: #6e4a14; --c-fn: #2c4c6e; --c-type: #573f74;
+    --ok: #2c6b37; --warn: #c99a1c; --wait: #74500f; --bad: #9a2f25; --field-edge: #7d8c7c;
+  }
+  [data-theme="snow"] { /* Snow: white and crisp, a blue accent */
+    color-scheme: light;
+    --paper: #ffffff; --shade: #f2f4f7; --ink: #15181d; --muted: #4b5361; --rule: #dde1e7;
+    --accent: #1d4fb8; --mark: #fff0a8; --reply: #eef4ee; --field: #ffffff; --quote: #2a2f37;
+    --c-kw: #a3214a; --c-str: #1f6a3a; --c-com: #565e6b; --c-num: #8a4b00; --c-fn: #1d4fb8; --c-type: #6a35a8;
+    --ok: #23733c; --warn: #d9a300; --wait: #8a5200; --bad: #b3261e; --field-edge: #7c8594;
+  }
+  [data-theme="slate"] { /* Slate: a dark blue-grey, for night */
+    color-scheme: dark;
+    --paper: #1e2530; --shade: #263040; --ink: #dde3ea; --muted: #a7b2bf; --rule: #36435a;
+    --accent: #8fb8ff; --mark: #e8d48a; --reply: #233529; --field: #18202a; --quote: #c7cfd8;
+    --press: #dde3ea; --press-ink: #1e2530;
+    --c-kw: #f0a6c6; --c-str: #a6d9a8; --c-com: #a3aebb; --c-num: #f1bd85; --c-fn: #8fb8ff; --c-type: #c8b5f2;
+    --ok: #7fcf93; --warn: #e8c24f; --wait: #eab26c; --bad: #ff9a8c; --field-edge: #7a879a;
+  }
+  [data-theme="dusk"] { /* Dusk: a dark plum, a pink accent */
+    color-scheme: dark;
+    --paper: #251e2b; --shade: #2f2636; --ink: #e8dfe9; --muted: #b6a9b9; --rule: #43384b;
+    --accent: #f0b6d8; --mark: #e8d48a; --reply: #2a3229; --field: #1e1823; --quote: #d3c8d5;
+    --press: #e8dfe9; --press-ink: #251e2b;
+    --c-kw: #f3a4c4; --c-str: #a9d6a5; --c-com: #b0a3b4; --c-num: #f0bf87; --c-fn: #a9c2f0; --c-type: #cdb7f3;
+    --ok: #84cf95; --warn: #e9c452; --wait: #ecb46f; --bad: #ff9c90; --field-edge: #84768a;
+  }
+  [data-theme="black"] { /* Black: true black, for a phone's screen at night (its pixels off), a grey ink, not white */
+    color-scheme: dark;
+    --paper: #000000; --shade: #121212; --ink: #d8d8d8; --muted: #a0a0a0; --rule: #2c2c2c;
+    --accent: #ffb86b; --mark: #e8d48a; --reply: #142218; --field: #0a0a0a; --quote: #c4c4c4;
+    --press: #d8d8d8; --press-ink: #000000;
+    --c-kw: #f2a1c3; --c-str: #9fd8a6; --c-com: #9a9a9a; --c-num: #f2bb82; --c-fn: #9cc3f5; --c-type: #c9b4f4;
+    --ok: #7ccf8e; --warn: #e6c04f; --wait: #e8b06a; --bad: #ff8f82; --field-edge: #6e6e6e;
+  }
   /* their fields' edges at 3:1 (the other themes draw them in the rule colour, as before) */
-  :is([data-theme="quiet"], [data-theme="cream"], [data-theme="rosetint"], [data-theme="dim"], [data-theme="greyscale"], [data-contrast="high"]) :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"]), select, textarea) { border-color: var(--field-edge); }
+  :is([data-theme="quiet"], [data-theme="cream"], [data-theme="rosetint"], [data-theme="dim"], [data-theme="greyscale"], [data-theme="greyscale-dark"], [data-theme="sepia"], [data-theme="sage"], [data-theme="snow"], [data-theme="slate"], [data-theme="dusk"], [data-theme="black"], [data-contrast="high"]) :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"]), select, textarea) { border-color: var(--field-edge); }
   /* Greyscale and high contrast (the switch, over any theme; `applyContrast` in app.js sets the colours): a link is underlined
      (in Greyscale its colour is the ink's); high contrast: the focus ring doubled, ink, a band of paper, ink again */
-  :is([data-theme="greyscale"], [data-contrast="high"]) :is(a, .crumbs button, .note .meta button) { text-decoration: underline; text-underline-offset: 2px; }
+  :is([data-theme="greyscale"], [data-theme="greyscale-dark"], [data-contrast="high"]) :is(a, .crumbs button, .note .meta button) { text-decoration: underline; text-underline-offset: 2px; }
   [data-contrast="high"] :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 6px var(--paper), 0 0 0 8px var(--ink); }
   :root[data-font="sans"] { --body: var(--sans); --head: var(--serif); }
   small { font-size: max(var(--fs-xs), .83em); }   /* a small inside small text stops at the floor */
@@ -2461,7 +2524,7 @@
     <div id="settings" hidden>
       <div id="sideTools">
         <div class="label">Look</div>
-        <div class="setGroup"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option></optgroup></select><select id="themeMode" title="Whether the panes share the reader's theme. Sides and middle: the left and right panes take one theme, the middle (the document being read) the one above. Each its own: the left, the middle and the right a theme each"><option value="one">Panes: one theme</option><option value="sides">Panes: sides and middle</option><option value="each">Panes: each its own</option></select><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><div class="setSwitches" role="group"><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button></div></div>
+        <div class="setGroup"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option><option value="greyscale-dark">Greyscale dark</option></optgroup><optgroup label="More"><option value="sepia">Sepia</option><option value="sage">Sage</option><option value="snow">Snow</option><option value="slate">Slate</option><option value="dusk">Dusk</option><option value="black">Black</option></optgroup></select><select id="themeMode" title="Whether the panes share the reader's theme. Sides and middle: the left and right panes take one theme, the middle (the document being read) the one above. Each its own: the left, the middle and the right a theme each"><option value="one">Panes: one theme</option><option value="sides">Panes: sides and middle</option><option value="each">Panes: each its own</option></select><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="themeFrame" title="Theme of the frame around what is read: the bars at the top (the tabs, a phone's title bar), the list on the left and the search. Same: as the pane it is in"></select><div class="setSwitches" role="group"><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="pagesToggle" title="Web pages (HTML files) take the reader's colours and typeface, as books do, instead of their own. Their layout stays as their author made it">pages in theme</button></div></div>
         <div class="label">Text</div>
         <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
         <div class="label">Getting around</div>
