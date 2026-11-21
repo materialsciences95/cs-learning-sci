@@ -128,3 +128,5 @@ Not yet tried on a Pi. The first-build checklist above applies, without the Wind
 - The certificate steps for Windows in `CERTIFICATES.md` are the standard procedure and also untried.
 
 **21 November 2026 (`ORGANIZATION.md`, step 2): not built or tested on Windows.** The tags moved to a file of their own (`.hub.tags.json`, written under a temporary name and put in place with `secure::replace`, as every other file is) and `POST /api/tags` was added: plain C++ and files, nothing in `platform.hpp`. The file is read in binary mode and a `\r` before a line's end is trimmed, so a file edited on Windows still reads. Build and run `npm run test:own:win` there before relying on it.
+
+**21 November 2026 (`ORGANIZATION.md`, step 3): not built or tested on Windows.** The cleaning of `"collections"` in `hub.json` keeps a group of tags (`tags`, `own`, `rule`, `except`, `keep`) and a sheet's rule and a collection's go through one function (`clean_rule`): plain C++ over cJSON, nothing in `platform.hpp`, no new file. Run `npm run test:own:win` there before relying on it.

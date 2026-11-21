@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,seek,kinds,names,way,outside,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1912,6 +1912,101 @@ async function autoNested(name, userAgent) {
   if (server.exitCode === null && server.signalCode === null) await stopHub();
   rmSync(dir, { recursive: true, force: true });
 }
+// Collections as groups of tags (21 November 2026; ORGANIZATION.md, step 3): with the hub's process stopped, on a
+// phone, a group's page from what the device holds: the tags it gathers, its count and what its exclusion leaves out;
+// the review keeps one of those; an old collection that auto-downloads is made a group of tags, the dialog first saying
+// what auto-download would do; a kept copy is never taken off for it. The hub back, both reach it once, and the files
+// of the old one are under the tag made from its name.
+async function groupsOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const now = Date.now();
+  await json('/api/config', 'PUT', {
+    tags: [
+      { tag: 'raft', ts: now - 9000, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: now - 9000 }, { label: 'quiet', target: 'kept/quiet.wav', ts: now - 9000 }] },
+      { tag: 'raft:audio', ts: now - 8000, items: [{ label: 'tone', target: 'kept/tone.aiff', ts: now - 8000 }] },
+      { tag: 'pics', ts: now - 7000, items: [{ label: 'photo', target: 'kept/photo.png', ts: now - 7000 }] },
+    ],
+    collections: [
+      { id: 'g1', name: 'Distributed', ts: now - 5000, v: 2, own: 'distributed', tags: ['distributed', 'raft', 'pics'], except: { kinds: ['music'] }, items: [] },
+      // "v": 1: an old collection again, whatever a run before made of it (a body that says nothing of "v" keeps a
+      // stored group's fields: the server's guard for a reader from before step 3).
+      { id: 'old1', name: 'Old shelf', ts: now - 4000, v: 1, items: [{ target: 'kept/song.html', ts: now - 4000 }, { target: '#pics', ts: now - 4000 }] },
+      { id: 'kid1', name: 'Tones', parent: 'old1', ts: now - 4000, items: [{ target: 'kept/tone.aiff', ts: now - 4000 }] },
+    ],
+    autoKeep: [{ target: 'collection:old1', on: true, ts: now - 3000 }],
+  });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const head = () => p.evaluate(() => { const h = document.querySelector('#panes .pane.active .groupHead'); return h && { tags: [...h.querySelectorAll('.groupTags .tag')].map((b) => b.textContent), count: h.querySelector('.groupCount')?.textContent || '', rule: [...h.querySelectorAll('.groupRule')].map((x) => x.textContent) }; });
+  const cards = () => p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .collItems .thumb')].map((t) => t.dataset.item).sort());
+  const kept = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); return (await idb.size('docs', store.get('hub:config')?.root + '|' + path)) || 0; }, path);
+  const local = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { due: store.get('collectionsDue:' + root), colls: store.get('collections:' + root) }; });
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // Auto-download keeps the old collection's song first (read back from this device).
+    for (let i = 0; i < 100 && !(await kept('kept/song.html')); i++) await p.waitForTimeout(200);
+    check(await kept('kept/song.html') > 0, 'the old collection auto-downloads: its page is kept on this device, read back');
+    await start('collection:g1/');
+    await until(() => document.querySelector('#panes .pane.active .groupHead'));
+    await p.waitForTimeout(500);
+    await stopHub();
+    // The hub's process stopped: the group's page from what this device holds.
+    await start('collection:g1/');
+    await until(() => document.querySelector('#panes .pane.active .groupHead .groupCount'), null, 20000);
+    let h = await head();
+    check(h.tags.join() === '#distributed,#raft,#pics' && /^2 items · 2 excluded \(review\)$/.test(h.count) && /Leaving out anything Music/.test(h.rule.join()), `with the hub off, a group's page: the tags it gathers, "2 items · 2 excluded (review)", its exclusion in words (${JSON.stringify(h)})`);
+    check((await cards()).join() === 'kept/paper.pdf,kept/photo.png', `what it gathers, a parent bringing what is under it, minus what is left out (${await cards()})`);
+    await shot('group-page-server-off-phone.png');
+    await p.tap('#panes .pane.active .groupCount .qlink');
+    await until(() => document.querySelector('#gate:not([hidden]) .card.groupReview'));
+    const review = await p.evaluate(() => [...document.querySelectorAll('#gate .reviewPart')].map((s) => [s.querySelector('h5').textContent, [...s.querySelectorAll('li[data-path]')].map((li) => li.dataset.path).sort().join()]));
+    check(review.length === 1 && /^Music · 2$/.test(review[0][0]) && review[0][1] === 'kept/quiet.wav,kept/tone.aiff', `the review: what is left out, under the part that caught it (${JSON.stringify(review)})`);
+    await shot('group-review-server-off-phone.png');
+    await p.evaluate(() => document.querySelector('#gate li[data-path="kept/quiet.wav"] button').click());
+    await p.evaluate(() => [...document.querySelectorAll('#gate .card.groupReview button')].find((b) => b.textContent === 'Done').click());
+    await until(() => /^3 items · 1 excluded/.test(document.querySelector('#panes .pane.active .groupCount')?.textContent || ''));
+    let mine = await local();
+    check(mine.due === true && JSON.stringify(mine.colls.find((c) => c.id === 'g1').keep) === '["kept/quiet.wav"]', `"keep this one", then "Done": 3 items, 1 left out, kept here to be sent (${JSON.stringify(mine.colls.find((c) => c.id === 'g1').keep)})`);
+    // The old collection made a group of tags, with the hub off: the dialog says first what auto-download would do.
+    await start('collection:old1/');
+    await until(() => [...document.querySelectorAll('#panes .pane.active button')].some((b) => b.textContent === 'make it a group of tags…'), null, 20000);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active button')].find((b) => b.textContent === 'make it a group of tags…').click());
+    await until(() => /Auto-download: /.test(document.querySelector('#gate .groupImpact')?.textContent || ''));
+    const ask = await p.evaluate(() => ({ plan: [...document.querySelectorAll('#gate .groupPlan li')].map((l) => l.textContent), count: document.querySelector('#gate .sheetFound').textContent, impact: document.querySelector('#gate .groupImpact').textContent, name: document.querySelector('#gate input').value }));
+    check(ask.name === 'Old-shelf' && /go under #Old-shelf/.test(ask.plan[0]) && /#pics #Tones/.test(ask.plan[1]) && /“Tones” comes in by its tags; “Tones”, inside it, is let out to the top/.test(ask.plan[2]) && /It shows 2 things now; as a group of tags, 3\./.test(ask.count), `the dialog: its tag from its name, what goes under it, what it gathers, what it shows now and would (${JSON.stringify(ask)})`);
+    check(/2 kept on this device now; it would cover 3, 1 to fetch \(1 of unknown size\); none let go/.test(ask.impact), `and what auto-download would do, before anything is done; the hub out of reach, its size is said to be unknown (${ask.impact})`);
+    await shot('group-translate-server-off-phone.png');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'Make it a group of tags').click());
+    await until(() => document.querySelector('#panes .pane.active .groupHead'));
+    h = await head();
+    check(h.tags.join() === '#Old-shelf,#pics,#Tones' && /^3 items$/.test(h.count), `made one: its page gathers #Old-shelf, #pics and #Tones, 3 items (${JSON.stringify(h)})`);
+    check(await kept('kept/song.html') > 0 && await kept('kept/photo.png') > 0, 'the copies kept on this device are still here: a change of membership never takes one off');
+    // The hub back: both reach it, once; the old one's file is under the tag made from its name.
+    await startHub();
+    await start('collection:old1/');
+    let cfg;
+    for (let i = 0; i < 60; i++) { await p.waitForTimeout(500); cfg = await fetch(base + '/api/config').then((r) => r.json()); const o = cfg.collections?.find((c) => c.id === 'old1'); if (o?.v === 2 && cfg.tags?.some((g) => g.tag === 'Old-shelf')) break; }
+    const g1 = cfg.collections.find((c) => c.id === 'g1'), o1 = cfg.collections.find((c) => c.id === 'old1'), shelf = cfg.tags.find((g) => g.tag === 'Old-shelf');
+    check(JSON.stringify(g1?.keep) === '["kept/quiet.wav"]' && JSON.stringify(g1?.except) === '{"kinds":["music"]}', `the hub back, the review reached it (${JSON.stringify(g1)})`);
+    check(o1?.v === 2 && o1.own === 'Old-shelf' && o1.tags.join() === 'Old-shelf,pics,Tones' && !o1.items.length && shelf?.items.map((it) => it.target).join() === 'kept/song.html' && cfg.tags.find((g) => g.tag === 'Tones')?.items[0]?.target === 'kept/tone.aiff' && !cfg.collections.find((c) => c.id === 'kid1').parent, `and the translation: a group of tags, its file under #Old-shelf (${JSON.stringify(o1)}; ${JSON.stringify(shelf?.items)})`);
+    for (let i = 0; i < 20 && (await local()).due; i++) await p.waitForTimeout(250);
+    mine = await local();
+    check(mine.due === false && cfg.autoKeep?.some((e) => e.target === 'collection:old1' && e.on), 'nothing left to send, and it still auto-downloads by its id');
+  } catch (e) { check(false, 'groups of tags: ' + e.message.split('\n')[0] + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ') + ' ' + (await p.evaluate(() => (document.querySelector('#gate:not([hidden])')?.textContent || '') + ' | ' + (document.querySelector('#panes .pane.active article')?.textContent || '').slice(0, 300)).catch(() => ''))); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -1933,6 +2028,8 @@ try {
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
   if (runs('nested')) await nestedOff('[nested tags] ', null);
   if (runs('nested')) await nestedOff('[nested tags, as an iPhone] ', IPHONE);
+  if (runs('groups')) await groupsOff('[groups of tags] ', null);
+  if (runs('groups')) await groupsOff('[groups of tags, as an iPhone] ', IPHONE);
   if (runs('seek')) await seekOff('[search panels] ', null);
   if (runs('seek')) await seekOff('[search panels, as an iPhone] ', IPHONE);
   if (runs('kinds')) await kindsOff('[kinds] ', null);
