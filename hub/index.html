@@ -999,6 +999,8 @@
   .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .92em; }
   .md td, .md th { border: 1px solid var(--rule); padding: 6px 10px; vertical-align: top; }
   .md img { max-width: 100%; }
+  .md img.held { height: auto; cursor: default; }   /* a picture written into the document (heldPictures in app.js): its room is kept while it is out of sight */
+  .md img.held.away { background: var(--shade); }
   .md hr { border: 0; border-top: 1px solid var(--rule); margin: 2em 0; }
   .md summary { cursor: pointer; color: var(--accent); font: 14px var(--head); }
   mark { background: var(--mark); color: #1d1b16; cursor: pointer; }

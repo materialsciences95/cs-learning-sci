@@ -1,5 +1,22 @@
 # Hub — to do
 
+## A transcript with its pictures in it opens on a phone (20 November 2026; `REVIEW.md` 151)
+
+Asked: "Getting a crash with most of these, the pwa just freezes and have to close and have to reopen, but it freezes again as soon as i try to open one of these bigger files in this folder, ig-rb-ext exported them, scraped a large video transcription in md that includes many screenshots, need a solution where these transcripts will be readable" (the files: `YT transcriptions - igrbext/`, 4 to 15 MB each, kept on the iPhone).
+
+What they are: page capture's "Save slides (.md)" (`klyle-11/ig-rb-ext`, `slidesMarkdown` in `src/lib/slides.ts`): the words, each paragraph under the video's frame at that moment, and the frames in the file itself, `data:` JPEGs 1280 wide named at its end (`[frame-3]: data:image/jpeg;base64,…`). A lecture is a hundred frames or more, so 15 MB of text of which the words are about 100 KB. The reader drew it as any markdown: the whole text through marked and DOMPurify, every frame in the page as text in an attribute, every frame handed to the browser at once.
+
+- [x] Measured before changing anything (a transcript made like them, 110 frames, 36 MB, at a phone's size in Chromium on a computer): the page's markup 35.8 MB, the script's memory 189 MB, the page's process 398 MB once drawn (165 MB before the document was opened). A phone gives a page less than that.
+- [x] The pictures are lifted out of the text before it is drawn (`hub/js/pictures.js`, nothing of the reader in it: `liftPictures`): each `data:image/(png|jpeg|gif|webp|avif|bmp);base64,…` of 4 KB or more, wherever it is written (named at the file's end, in a picture's brackets, in an `<img>`), leaves `#hub-picture-<n>` in its place and is kept as where its base64 is in the file's text, not as a copy. The renderer and the cleaner are given the words alone. An SVG and anything smaller stay as written.
+- [x] Each picture then has its room on the page and is drawn only while within two screens of what is shown (`heldPictures` in `app.js`, from `drawDoc`; an `IntersectionObserver` on the pane's scroller): its size is read from its first bytes (`sizeOf`: PNG, GIF, BMP, JPEG; 16 to 9 until drawn where they do not say), out of sight it is a blank picture of that size (`img.held.away`), so the page is as long from the start as it will be and a heading gone to stays where it was. Its bytes are made into a Blob once, the first time it comes near; all are let go when the pane draws something else (`v.held`).
+- [x] A kept copy that is the same as what the hub sends is no longer written to the device again at every opening (`docText`): 15 MB written and read back each time, for nothing.
+- [x] After, the same file: drawn in 0.5 s (1.2 s before), the page's markup 0.1 MB, the script's memory 45 MB, the page's process 238 MB; three of the 110 pictures drawn at a time.
+- [x] Checked: `npm run test:pictures` (25: which are lifted, what is left, the bytes, the sizes, 15 MB in well under a second); the browser suite's "pictures written into a document" (a phone's size: 12 pictures, only those near drawn, each with its room, the last drawn and the first let go when scrolled to, the page as long as it was; fails on the code before). In CI.
+- [ ] **Not seen on the iPhone, and not in any WebKit** (none could be had where this was made): checked in Chromium only. The freeze was not reproduced as a freeze either: Chromium on a computer has the room, and only what it cost was measured. Open one of the 15 MB ones on the phone and say whether it reads.
+- [ ] A picture written into the document is not in the gallery of its pictures (`docGallery` skips `img.held`: it has no address that lasts), and does not open in the viewer when pressed (it never did: only a picture that is a file does).
+- [ ] The same slides saved as HTML ("Save slides (.html)") are shown in a frame, as they are, every frame in the page: not changed here, not measured on a phone.
+- [ ] Nothing was changed in `ig-rb-ext`: its files open as they are written. Should the exports be smaller (frames as files beside the text, or narrower), that is its to do.
+
 ## Auto-download nested: a folder's front page brings its folder (19 November 2026; `REVIEW.md` 150)
 
 Asked: "auto download should be nested - like if I auto download a tag that includes a folders front page, it should auto download all the items on that folder".
