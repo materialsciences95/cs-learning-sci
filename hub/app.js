@@ -8,6 +8,7 @@ import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
 import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
+import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
@@ -295,9 +296,9 @@ const FACES = [['Atkinson Hyperlegible', 'atkinson-hyperlegible', true], ['OpenD
     ...(ext ? [['latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF']] : [])]
     .map(([set, range]) => `@font-face { font-family: "${family}"; font-weight: ${cut.slice(0, 3)}; font-style: ${cut.slice(4)}; font-display: swap; src: url(/vendor/fonts/${file}-${set}-${cut}.woff2) format("woff2"); unicode-range: ${range}; }`))).join('\n');
 // The panel themes' faces (25 October 2026): seven for the controls and headings (the "UI" menu) and Ballet, the script
-// of those themes' titles; regular only, Latin and Latin Extended, each scaled as the panel scales it (size-adjust), so
+// of those themes' titles; and Pinyon Script, TAATAP's (the affirmations, 22 November 2026); regular only, Latin and Latin Extended, each scaled as the panel scales it (size-adjust), so
 // a face set small or large by its maker reads at the size of the rest.
-const PANEL_FACES = [['DotGothic16', 'dotgothic16', 100], ['Jersey 10', 'jersey-10', 135], ['Handjet', 'handjet', 115], ['Space Grotesk', 'space-grotesk', 100], ['DM Mono', 'dm-mono', 95], ['Space Mono', 'space-mono', 95], ['Syne Mono', 'syne-mono', 100], ['Ballet', 'ballet', 100]]
+const PANEL_FACES = [['DotGothic16', 'dotgothic16', 100], ['Jersey 10', 'jersey-10', 135], ['Handjet', 'handjet', 115], ['Space Grotesk', 'space-grotesk', 100], ['DM Mono', 'dm-mono', 95], ['Space Mono', 'space-mono', 95], ['Syne Mono', 'syne-mono', 100], ['Ballet', 'ballet', 100], ['Pinyon Script', 'pinyon-script', 100]]
   .flatMap(([family, file, size]) => [['latin', 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD'], ['latin-ext', 'U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF']]
     .map(([set, range]) => `@font-face { font-family: "${family}"; font-weight: 400; font-style: normal; font-display: swap; size-adjust: ${size}%; src: url(/vendor/fonts/${file}-${set}-400-normal.woff2) format("woff2"); unicode-range: ${range}; }`)).join('\n');
 document.head.append(Object.assign(document.createElement('style'), { textContent: FACES + '\n' + PANEL_FACES }));
@@ -1774,6 +1775,7 @@ async function cameBack() {
   if (store.get('autoKeepDue:' + config.root)) sendAutoKeep();
   for (const a of appDataDue()) appSend(a);   // what an app of the hub changed while out of reach (showHubApp)   // an auto-download turned on or off while out of reach
   wrLocal().then((w) => w.due && wrSend(), () => {});   // what Writings kept here while the hub was out of reach
+  syncAffirmations();   // TAATAP's affirmations: what was added or removed out of reach, and what other apps did
   autoFailed.clear();   // what failed out of reach is tried again (loadDocs, below, looks)
   // Started without the server: now it can say which device this is.
   if (!session) { try { const r = await call('/api/session', { quiet: true }); if (r.status === 401) return askToPair(); if (r.ok) session = await r.json(); } catch { return; } }
@@ -10796,6 +10798,98 @@ function setAutoKeep(target, on, before = null) {
   autoRun(0);
 }
 const saveLetGo = () => store.set('autoLetGo:' + config.root, [...autoLetGo].slice(-20000));
+
+// ---- TAATAP: the affirmations (22 November 2026) ------------------------------------------------------------------
+// The job app's TAATAP, here too: the word in script, faint, at the top of the page (#taatap, index.html), opens the
+// affirmations (#affirmFly: add one, × to remove one, ▶ to play them full screen until pressed; js/affirm.js draws
+// both). One list for every app of the suite, kept by the hub (/api/affirmations, in its state folder, so the same
+// whichever workspace is open; the job app's companion and Time and Money's desktop app trade with it when they sync).
+// On this device it is kept for every hub and workspace alike (`affirmations`), so it is there out of reach; a change
+// made then is sent when the hub answers (`affirmationsDue`). What is sent is merged in, never put in place of the
+// hub's: a removal is kept as one and wins, so no device or app brings back what was removed elsewhere.
+let affirmations = validAffirmations(store.get('affirmations'));
+let affirmSaid = '', affirmAsking = null, affirmStop = null;
+const affirmFly = $('affirmFly'), taatap = $('taatap');
+function keepAffirmations(list, due) {
+  affirmations = list;
+  store.set('affirmations', list);
+  store.set('affirmationsDue', due);
+  if (!affirmFly.hidden) drawAffirmFly();
+}
+// Sends what is due here (or only asks, when nothing is), and takes the answer merged with what this device has.
+function syncAffirmations() {
+  return (affirmAsking ||= (async () => {
+    try {
+      for (let round = 0; round < 2; round++) {
+        const due = store.get('affirmationsDue') === true;
+        const answer = validAffirmations(due ? await api('/api/affirmations', 'POST', affirmations) : await api('/api/affirmations'));
+        const both = mergeAffirmations(affirmations, answer);
+        const still = !affirmationsCover(answer, both);   // added here meanwhile, or a hub that had not had this list
+        keepAffirmations(both, still);
+        affirmSaid = '';
+        if (!still) break;
+      }
+    } catch (e) {
+      affirmSaid = e.status === 404 ? 'This hub is older and keeps no affirmations: they are kept on this device until it is brought up to date.'
+        : e.offline ? 'Kept on this device; sent to the hub when it is in reach.' : 'Kept on this device; the hub did not take them (' + e.message + ').';
+    } finally { affirmAsking = null; }
+    if (!affirmFly.hidden) drawAffirmFly();
+  })());
+}
+const affirmOn = {
+  add(words) {
+    const next = affirmationAdded(affirmations, words);
+    if (!next) return false;
+    keepAffirmations(next, true);
+    syncAffirmations();
+    return true;
+  },
+  remove(id) { keepAffirmations(affirmationWithout(affirmations, id), true); syncAffirmations(); },
+  play() {
+    if (!affirmations.items.length) return;
+    closeAffirmations();
+    taatap.classList.add('playing');
+    affirmStop = playAffirmations(affirmations.items.map((i) => i.text), { onStop: () => { affirmStop = null; taatap.classList.remove('playing'); taatap.focus({ preventScroll: true }); } });
+  },
+  close: () => closeAffirmations(true),
+};
+function drawAffirmFly() {
+  drawAffirmations(affirmFly, affirmations, affirmOn, affirmSaid || (store.get('affirmationsDue') === true ? 'Kept on this device; sent to the hub when it is in reach.' : 'On the hub: the job app and Time and Money have them after their next sync.'));
+}
+// Under the word on a computer, kept inside the window; a sheet at the foot on a phone (index.html places it).
+function placeAffirmFly() {
+  if (phone.matches) { affirmFly.style.left = affirmFly.style.top = ''; return; }
+  const r = taatap.getBoundingClientRect(), w = affirmFly.offsetWidth;
+  affirmFly.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  affirmFly.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - affirmFly.offsetHeight - 8)) + 'px';
+}
+function openAffirmations() {
+  drawAffirmFly();
+  affirmFly.hidden = false;
+  taatap.setAttribute('aria-expanded', 'true');
+  placeAffirmFly();
+  if (!touch.matches) affirmFly.querySelector('input')?.focus();
+  if (net.online) syncAffirmations();
+}
+function closeAffirmations(back = false) {
+  if (affirmFly.hidden) return;
+  affirmFly.hidden = true;
+  affirmFly.replaceChildren();
+  taatap.setAttribute('aria-expanded', 'false');
+  if (back) taatap.focus({ preventScroll: true });
+}
+taatap.onclick = () => (affirmFly.hidden ? openAffirmations() : closeAffirmations());
+document.addEventListener('pointerdown', (e) => { if (!affirmFly.hidden && !affirmFly.contains(e.target) && !taatap.contains(e.target)) closeAffirmations(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !affirmFly.hidden) { e.stopPropagation(); closeAffirmations(true); } }, true);
+addEventListener('resize', () => { if (!affirmFly.hidden) placeAffirmFly(); });
+swipeDown(affirmFly, () => closeAffirmations());
+// The word is at the top of the page and goes with it: once the page being read is scrolled on, it is put away, and
+// it is back at the top. (It sits over the page's first lines; out of the way of the reading below them.)
+document.addEventListener('scroll', (e) => {
+  const at = e.target, pane = at?.closest?.('#panes .pane');   // what scrolls is the page's own scroller (.scroller, .pdfpages…)
+  if (!pane || (!pane.classList.contains('active') && document.querySelectorAll('#panes .pane').length > 1)) return;
+  taatap.classList.toggle('away', at.scrollTop > 48);
+}, true);
 // Every path auto-downloaded here now (asked for again after any change: autoRun forgets it).
 const autoCovers = () => (autoCover ||= coveredBy(autoKeeps, autoExpand));
 // A copy removed by hand: let go of, if auto-downloading would bring it back. Kept by hand again: no longer.
@@ -20615,6 +20709,7 @@ function listen() {
   events.onopen = () => setOnline(true);
   events.onmessage = onFileChange;
   events.addEventListener('storage', invalidateStorage);
+  events.addEventListener('affirmations', () => syncAffirmations());   // another device or app changed the list
 }
 // Changes come in bursts (a folder of files uploaded, a notes file rewritten
 // twice), and every list fetched means the server looks over the whole folder,
@@ -20715,6 +20810,7 @@ $('moved').onclick = () => { location.href = '/'; };
   loadThumbsOff();
   loadFolderPicks();
   loadAutoKeep();
+  syncAffirmations();   // the list on the hub, and what was added or removed here out of reach
   pendingFiles = store.get('pending:' + config.root) || [];
   kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
   if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();

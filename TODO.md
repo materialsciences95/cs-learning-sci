@@ -26,6 +26,20 @@ Asked: add `klyle-11/writings-11` as an app, "a text editor for writing articles
 - [ ] The published page's `ann:` links are not yet counted in the note's "linked from".
 - [ ] Two devices typing in the same paragraph apart: the later one's paragraph stands (the other's kept in the versions only if saved); words merged within a paragraph would need a text CRDT.
 - [ ] Up to 350 ms of typing could be lost if a pane is rebuilt under the frame between a key and its save (the search button saves first).
+## TAATAP's affirmations, shared by the suite (22 November 2026, asked; `REVIEW.md` 163)
+
+The job app's TAATAP (a script word over its top bar; pressed, the affirmations; ▶ plays them full screen until pressed) is now in the reader and in Time and Money's phone app too, and the three share one list: what is added or removed in one reaches the others when they sync. The hub keeps the list (`/api/affirmations`, `affirmations.json` in its state folder); each app trades with it from the hub's computer, removals kept as removals so none comes back.
+
+- [x] The hub: `GET`/`POST /api/affirmations`, a union merge with removals winning (`merge_affirmations` in `hub.cpp`; `server-cpp/API.md`, "Affirmations"); `event: affirmations` to open pages; contract test entries (written by hand: see below).
+- [x] The reader: `#taatap` in Pinyon Script at the top right of the page, faint in the accent, put away when the page is scrolled on; `#affirmFly` under it on a computer, a sheet at the foot on a phone (`swipeDown`); the player (`hub/js/affirm.js`). Kept on the device for every hub and workspace, sent when the hub answers (`syncAffirmations`, from the start, `cameBack`, the event and opening the flyout).
+- [x] Pinyon Script served under `/vendor/fonts/` (`@fontsource/pinyon-script` 5.3.0 in `hub/package.json`; the lockfile entry written by hand from the registry's, its integrity checked against `npm pack`).
+- [x] The job app (`klyle-11/job-app-app`): its companion trades its workspace's list with the hub at each device's sync (`frontend/scripts/hub-affirmations.mjs`); see its `pwa.md`.
+- [x] Time and Money (`klyle-11/inventory-and-schedule`, branch from `time-and-money`): its desktop app trades its affirmation notes with the hub; its phone app has the word, the flyout and the player; see its `README.md`.
+- [ ] Build `hubd` and run `make test` (and the small profile): the six new answers in `server-cpp/test/expected.txt` were written from the code, not recorded. Read any difference, then `UPDATE=1`.
+- [ ] Windows: build and test (`npm run test:own:win`). Nothing system-specific was added (the file is written with `secure::spit`, as `hubs.json` is).
+- [ ] `npm run test:offline` and the browser suite with the real reader; a part for the affirmations (add with the hub's process stopped, then back).
+- [ ] Seen on the iPhone: the word's place over the page's first lines, the sheet, the player.
+- [ ] Not built: editing an affirmation (none of the apps has it; it would need a stamp per item, not only add and remove), and the player's order or speed as settings.
 
 ## Themes: Greyscale over everything, Greyscale dark, more themes, a theme for the frame (21 November 2026, asked)
 

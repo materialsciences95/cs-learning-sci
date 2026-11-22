@@ -26,6 +26,7 @@
 #include <set>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <mbedtls/pkcs5.h>
@@ -1761,6 +1762,106 @@ static cJSON *hubs_json(const std::vector<Hub> &hubs) {
   }
   return arr;
 }
+// TAATAP's affirmations, one list shared by every app of the suite (the job app's companion, Time and Money's desktop
+// app, this reader): kept in the state folder, like the list of hubs, so it is the same whichever workspace is open.
+// Only added and removed, never edited. A removed id is kept with the time it was removed and wins for ever, so an
+// app that had not yet heard of the removal cannot bring it back; merging is a union of each, in any order, any number
+// of times (SUITE.html, "Syncing"). API.md, "Affirmations".
+struct Affirmation { string id, text, created; };
+static std::mutex affirm_lock;
+static const size_t AFFIRM_ITEMS = 2000, AFFIRM_REMOVED = 10000, AFFIRM_TEXT = 2000;
+static bool affirm_id(const string &v) {
+  return !v.empty() && v.size() <= 100 && std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '_' || c == ':' || c == '-'; });
+}
+static bool affirm_time(const string &v) {
+  if (v.size() < 11 || v.size() > 40 || v[4] != '-' || v[7] != '-' || v[10] != 'T') return false;
+  for (int i : {0, 1, 2, 3, 5, 6, 8, 9}) if (!std::isdigit(static_cast<unsigned char>(v[i]))) return false;
+  return std::all_of(v.begin(), v.end(), [](unsigned char c) { return c > 32 && c < 127; });
+}
+// Not empty, no control characters but newline and tab, at most 2000 UTF-16 units (as the apps count, in JavaScript).
+static bool affirm_text(const string &v) {
+  size_t units = 0;
+  bool seen = false;
+  for (unsigned char c : v) {
+    if ((c < 32 && c != '\n' && c != '\t') || c == 127) return false;
+    if ((c & 0xC0) != 0x80) units += c >= 0xF0 ? 2 : 1;
+    if (!std::isspace(c)) seen = true;
+  }
+  return seen && units <= AFFIRM_TEXT;
+}
+// `intact` is false for a file there that cannot be read: it is then neither shown as empty nor written over.
+static void read_affirmations(std::map<string, Affirmation> &items, std::map<string, string> &removed, bool &intact) {
+  string text;
+  intact = true;
+  if (!secure::slurp(STATE + "/affirmations.json", text)) return;
+  Json file(cJSON_Parse(text.c_str()));
+  if (!cJSON_IsObject(file.p)) { intact = false; return; }
+  const cJSON *e;
+  cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(file.p, "removed")) {
+    const string id = str_of(e, "id"), at = str_of(e, "at");
+    if (affirm_id(id) && affirm_time(at)) removed[id] = at;
+  }
+  cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(file.p, "items")) {
+    Affirmation a{str_of(e, "id"), str_of(e, "text"), str_of(e, "createdAt")};
+    if (affirm_id(a.id) && affirm_text(a.text) && affirm_time(a.created) && !removed.count(a.id)) items[a.id] = a;
+  }
+}
+// Merges what was sent into what is kept; true if anything changed. Each kind is a union: an id removed is taken out
+// of the items; the earliest time it was removed is kept; for one id sent twice with different words (no app does
+// that) the earlier, then the smaller, wins, so the order things arrive in never matters.
+static bool merge_affirmations(std::map<string, Affirmation> &items, std::map<string, string> &removed, const cJSON *body) {
+  bool changed = false;
+  const cJSON *e;
+  size_t seen = 0;
+  cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(body, "removed")) {
+    if (++seen > AFFIRM_REMOVED) break;
+    const string id = str_of(e, "id"), at = str_of(e, "at");
+    if (!affirm_id(id) || !affirm_time(at)) continue;
+    auto r = removed.find(id);
+    if (r == removed.end() || at < r->second) { removed[id] = at; changed = true; }
+    if (items.erase(id)) changed = true;
+  }
+  seen = 0;
+  cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(body, "items")) {
+    if (++seen > AFFIRM_ITEMS) break;
+    Affirmation a{str_of(e, "id"), str_of(e, "text"), str_of(e, "createdAt")};
+    if (!affirm_id(a.id) || !affirm_text(a.text) || !affirm_time(a.created) || removed.count(a.id)) continue;
+    auto have = items.find(a.id);
+    if (have == items.end()) { if (items.size() < AFFIRM_ITEMS) { items[a.id] = a; changed = true; } continue; }
+    if (std::tie(a.created, a.text) < std::tie(have->second.created, have->second.text)) { have->second = a; changed = true; }
+  }
+  // Past the limit the removals longest ago are let go of; an app that kept one of those that long is the only loss.
+  while (removed.size() > AFFIRM_REMOVED) {
+    auto oldest = std::min_element(removed.begin(), removed.end(), [](const auto &x, const auto &y) { return x.second < y.second; });
+    removed.erase(oldest);
+    changed = true;
+  }
+  return changed;
+}
+static cJSON *affirmations_json(const std::map<string, Affirmation> &items, const std::map<string, string> &removed) {
+  cJSON *out = cJSON_CreateObject();
+  std::vector<const Affirmation *> order;
+  for (const auto &i : items) order.push_back(&i.second);
+  // Newest first, as the apps list them.
+  std::sort(order.begin(), order.end(), [](const Affirmation *x, const Affirmation *y) { return std::tie(y->created, x->id) < std::tie(x->created, y->id); });
+  cJSON *arr = cJSON_AddArrayToObject(out, "items");
+  for (const Affirmation *a : order) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "id", a->id.c_str());
+    cJSON_AddStringToObject(o, "text", a->text.c_str());
+    cJSON_AddStringToObject(o, "createdAt", a->created.c_str());
+    cJSON_AddItemToArray(arr, o);
+  }
+  cJSON *gone = cJSON_AddArrayToObject(out, "removed");
+  for (const auto &r : removed) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "id", r.first.c_str());
+    cJSON_AddStringToObject(o, "at", r.second.c_str());
+    cJSON_AddItemToArray(gone, o);
+  }
+  return out;
+}
+
 // What a typed address comes down to: scheme and host in lower case, the
 // port unless it is the usual one, and nothing after it. "" if it is no address.
 static string origin_of(const string &typed) {
@@ -3739,7 +3840,8 @@ static http::Response answer(http::Request &req) {
     // Two typefaces made for reading, offered beside the reader's serif and sans: Atkinson Hyperlegible and OpenDyslexic;
     // and, since 25 October 2026, the faces of the panel themes: seven for the reader's controls and headings
     // (DotGothic16, Jersey 10, Handjet, Space Grotesk, DM Mono, Space Mono, Syne Mono) and Ballet, the script of those
-    // themes' titles (all under the SIL Open Font License, from @fontsource in node_modules, or beside the page). A
+    // themes' titles, and Pinyon Script, the script of TAATAP over the page (the affirmations; 22 November 2026)
+    // (all under the SIL Open Font License, from @fontsource in node_modules, or beside the page). A
     // browser fetches one only when it is chosen. Their files by the names @fontsource gives them, and nothing else:
     // for each family its Latin cuts (and Latin Extended where named), the reading faces in four, the others regular.
     if (starts_with(p, "/vendor/fonts/")) {
@@ -3749,6 +3851,7 @@ static http::Response answer(http::Request &req) {
         {"atkinson-hyperlegible", true, true}, {"opendyslexic", false, true},
         {"dotgothic16", true, false}, {"jersey-10", true, false}, {"handjet", true, false}, {"space-grotesk", true, false},
         {"dm-mono", true, false}, {"space-mono", true, false}, {"syne-mono", true, false}, {"ballet", true, false},
+        {"pinyon-script", true, false},   // TAATAP, the affirmations' word (22 November 2026)
       };
       static const std::set<string> CUTS = {"400-normal.woff2", "400-italic.woff2", "700-normal.woff2", "700-italic.woff2"};
       for (const Face &f : FACES) {
@@ -4345,6 +4448,34 @@ static http::Response answer(http::Request &req) {
     if (!write_settings(back.p)) return http::error(500, "could not save");
     touch_tree();
     return config_response(device);
+  }
+
+  // TAATAP's affirmations: the list, or what a device or another app sends merged into it, answered with the whole list.
+  if (p == "/api/affirmations" && (m == "GET" || m == "POST")) {
+    Json body(nullptr);
+    if (m == "POST") {
+      string text;
+      if (int bad = json_body(req, text)) return body_error(bad);
+      body.p = cJSON_Parse(text.c_str());
+      if (!cJSON_IsObject(body.p)) return http::error(400, "json object required");
+    }
+    std::map<string, Affirmation> items;
+    std::map<string, string> removed;
+    bool intact, changed = false;
+    {
+      std::lock_guard<std::mutex> g(affirm_lock);
+      read_affirmations(items, removed, intact);
+      if (!intact) return http::error(500, "affirmations.json in the hub's state folder cannot be read: it was left as it is");
+      if (body.p && merge_affirmations(items, removed, body.p)) {
+        Json file(affirmations_json(items, removed));
+        if (!secure::spit(STATE + "/affirmations.json", dump(file.p, true) + "\n", 0600)) return http::error(500, "could not save");
+        changed = true;
+      }
+    }
+    // Other open readers fetch the list again.
+    if (changed) tell_clients("event: affirmations\ndata: {}\n\n");
+    Json out(affirmations_json(items, removed));
+    return json_response(out.p);
   }
 
   // A damaged settings file is not papered over with defaults: those would drop the folder locks.

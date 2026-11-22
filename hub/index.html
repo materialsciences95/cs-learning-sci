@@ -376,10 +376,10 @@
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
   [role="button"] { cursor: pointer; }
   /* Buttons and links show they are being pressed; with a mouse, also when pointed at.
-     Colour swatches and the drag handles keep their own look. */
-  button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):active, a:active { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
+     Colour swatches, the drag handles and TAATAP (the script word over the page) keep their own look. */
+  button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):not(#taatap):active, a:active { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
   @media (hover: hover) and (pointer: fine) {
-    button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):hover, a:hover { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
+    button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):not(#taatap):hover, a:hover { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
   }
 
   /* Roomier text: more space between lines, words and paragraphs. */
@@ -478,6 +478,33 @@
   #flourish { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
   #flourish::before { content: var(--panel-on) attr(data-text); position: absolute; right: -.06em; bottom: .25em; font: 400 clamp(120px, 17vw, 240px)/1.1 "Ballet", var(--head); color: color-mix(in srgb, var(--ink) 9%, transparent); white-space: nowrap; }
   @media (max-width: 760px) { #flourish::before { font-size: 120px; bottom: .6em; } }
+  /* TAATAP (22 November 2026): the job app's word for the affirmations, here too, at the top of the page in Pinyon
+     Script, faint, in the accent: over the top of the page being read, its right side, under the tab bar (a phone's bar),
+     and put away once the page is scrolled on (.away; app.js). It is the button: pressed, the affirmations (#affirmFly,
+     under it on a computer, a sheet at the foot on a phone); ▶ there plays them full screen (.affirmPlayer). */
+  #taatap { position: absolute; z-index: 6; top: 40px; right: 24px; margin: 0; padding: 0 8px; border: 0; background: none; font: 400 32px/1.2 "Pinyon Script", var(--head); letter-spacing: .02em; color: color-mix(in srgb, var(--accent) 34%, transparent); transition: color .2s, opacity .3s; white-space: nowrap; }
+  #taatap:hover, #taatap[aria-expanded="true"], #taatap:focus-visible { color: var(--accent); background: none; }
+  #taatap.away:not([aria-expanded="true"]) { opacity: 0; pointer-events: none; }
+  #taatap.playing { opacity: 0; }
+  #affirmFly { position: fixed; z-index: 39; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 520px); padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 14px var(--head); }
+  #affirmFly[hidden] { display: none; }
+  #affirmFly .aHead { display: flex; align-items: center; gap: 8px; }
+  #affirmFly .aHead b { flex: 1; }
+  #affirmFly .aTools { display: flex; gap: 4px; }
+  #affirmFly .x { flex: none; min-width: 32px; min-height: 32px; padding: 0 8px; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; }
+  #affirmFly .aPlay { min-width: 32px; min-height: 32px; padding: 0 10px; font-size: 14px; color: var(--accent); }
+  #affirmFly .aAdd { display: flex; gap: 8px; }
+  #affirmFly .aAdd input { flex: 1; min-width: 0; padding: 6px 8px; font: 14px var(--head); }
+  #affirmFly .aList { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
+  #affirmFly .aList li { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 0 4px 8px; border-top: 1px solid var(--rule); line-height: 1.4; }
+  #affirmFly .aList li span { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  #affirmFly .aNone { margin: 4px 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  #affirmFly .aSaid { color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
+  .affirmPlayer { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 40px; background: radial-gradient(ellipse at 50% 40%, #1d1b22, #050506 75%); cursor: pointer; outline: none; }
+  .affirmPlayer p { max-width: min(80%, 900px); margin: 0; font: 400 32px/1.5 var(--serif); color: #fff; text-align: center; opacity: 0; transition: opacity 1.5s ease-in-out; overflow-wrap: anywhere; white-space: pre-line; }
+  .affirmPlayer p.on { opacity: 1; }
+  .affirmPlayer small { position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); color: rgba(255, 255, 255, .4); font: 13px var(--head); }
+  @media (prefers-reduced-motion: reduce) { .affirmPlayer p { transition: none; } #taatap { transition: none; } }
   #hubHome svg { flex: none; width: 17px; height: 17px; color: var(--muted); }
   #hubHome:hover, #hubHome:hover svg { color: var(--accent); }
   #hubHome .st { flex: none; border: 0; padding: 0 2px; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }   /* the front page's keep mark (see renderTree) */
@@ -2204,6 +2231,11 @@
     #mobileBar #mFind svg { width: 20px; height: 20px; vertical-align: middle; }
     #mobileBar #mWhere[hidden] { display: none; }
     #mobileBar #mTools { display: none !important; }   /* a PDF's controls are in ⋯ */
+    /* TAATAP on a phone: under the bar, smaller; its flyout a sheet at the foot, swiped down to close (swipeDown). */
+    #taatap { top: 4px; right: 8px; font-size: 28px; }
+    #affirmFly { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 75vh; padding: 12px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 0; }
+    #affirmFly .aAdd input { font-size: 16px; }   /* 16 px: an iPhone does not zoom into the field */
+    .affirmPlayer p { max-width: 100%; font-size: 24px; }
     .tabs { display: none !important; }
     #mobileBar .pageAsk { font-size: 13px; }
     /* The button that brings a PDF's own bar out: that bar is put away here, for the room. The page being read is said on the PDF's tab, whose name is cut shorter for it. */
@@ -2624,6 +2656,8 @@
     <div id="mini" hidden></div>
   </nav>
   <div id="work" role="main"><div id="flourish" aria-hidden="true"></div>
+    <button id="taatap" type="button" aria-label="TAATAP: affirmations" aria-expanded="false" aria-controls="affirmFly" title="Affirmations">TAATAP</button>
+    <div id="affirmFly" role="dialog" aria-label="Affirmations" hidden></div>
     <div id="panes"></div>
     <button id="tocBtn" type="button" aria-label="Contents of this document" aria-expanded="false" title="Contents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M3 5h3M9 5h12M3 12h3M9 12h9M3 19h3M9 19h6"/></svg></button>
     <div id="dial" hidden></div>
