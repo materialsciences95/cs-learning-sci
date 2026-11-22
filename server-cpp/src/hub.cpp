@@ -6078,7 +6078,10 @@ static http::Response answer(http::Request &req) {
     struct stat st;
     if (::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return http::error(404, "no such file");
     const unsigned long long size = static_cast<unsigned long long>(st.st_size);
-    const string hex = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
+    // The index's answer when it has this file as it is now (a folder's bucket read, not the file): asked once for each
+    // copy a device would rather not fetch again (step 8b), which on a Raspberry Pi must not mean reading every file whole.
+    string hex = indexed_hex(ROOT, join(parts), size, static_cast<long long>(st.st_mtime));
+    if (hex.empty()) hex = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
     if (hex.empty()) return http::error(500, "could not read the file");
     Json out(cJSON_CreateObject());
     cJSON_AddStringToObject(out.p, "path", join(parts).c_str());

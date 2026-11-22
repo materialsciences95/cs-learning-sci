@@ -1650,6 +1650,8 @@ mg/by hand.md 65a18cf9a07a False False
 mg/other.md 5b31751d7ad9 True ['device', 'label'] old drive
 ## origin of a file of the index
 up/fresh.md 65a18cf9a07a True ['device'] None
+## sha256 from the index
+up/fresh.md 7 True
 ## origin, hidden
 404 
 ## origin, no such file
