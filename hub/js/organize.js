@@ -24,7 +24,9 @@ export const HASHES_MOST = 5000;         // what "check by content" found, kept 
 export const SELECTED_MOST = 2000;       // the rows picked, kept for picking up
 export const TABS = ['files', 'folders', 'tags', 'same', 'changes'];
 export const SHOWS = ['all', 'untagged', 'changed', 'exact', 'similar'];
-export const COLUMNS = ['name', 'folder', 'kind', 'type', 'size', 'changed', 'tags'];
+export const COLUMNS = ['name', 'folder', 'kind', 'type', 'size', 'changed', 'added', 'opened', 'tags'];
+// The columns whose value may be unknown (no size, no time): those go last whichever way the order runs.
+const MAY_BE_UNKNOWN = new Set(['size', 'added', 'opened']);
 
 const low = (s) => String(s).toLowerCase();
 const plain = (s, most = 1000) => typeof s === 'string' && s.length > 0 && s.length <= most && !/[\u0000-\u001f\u007f]/.test(s);
@@ -231,7 +233,8 @@ export const typeOf = (path) => { const m = /\.([a-z0-9]{1,8})$/i.exec(String(pa
 export const topOf = (path) => { const at = String(path).indexOf('/'); return at < 0 ? '' : path.slice(0, at); };
 export const folderOf = (path) => { const at = String(path).lastIndexOf('/'); return at < 0 ? '' : path.slice(0, at); };
 // One line of the table, from what the caller knows of a file:
-//   item   { path, name (as shown), changed (seconds), size (bytes or null) }
+//   item   { path, name (as shown), changed, added (made on the hub's disk), opened (last opened on this device): seconds,
+//            0 or absent when not known; size (bytes or null) }
 //   ctx    { kind(item) → Kind id, tags(path) → [{ tag, how: 'own' | 'folder' | 'file' }], details(path) → { field },
 //            exact(path) → set number or -1, similar(path) → set number or -1, draft,
 //            removing, inColl: Sets of the draft's copies to remove and files put in its collections (rowSets), so a
@@ -247,6 +250,7 @@ export function rowOf(item, ctx) {
   return {
     path, name: item.name || path.split('/').pop(), folder: folderOf(path), top: topOf(path),
     kind: ctx.kind?.(item) || '', type: typeOf(path), size: Number.isFinite(item.size) ? item.size : null, changed: item.changed || 0,
+    added: Number.isFinite(item.added) && item.added > 0 ? item.added : null, opened: Number.isFinite(item.opened) && item.opened > 0 ? item.opened : null,
     tags, adds, details: { ...now, ...mine }, edited: Object.keys(mine),
     exact: ctx.exact?.(path) ?? -1, similar: ctx.similar?.(path) ?? -1,
     remove: removing,
@@ -279,17 +283,17 @@ export function filterRows(rows, f = {}) {
     return true;
   });
 }
-// In the order asked: `sort` { col (one of COLUMNS), dir (1 or -1) }. Sizes not known go last either way; ties by the
-// path, so the order is the same each time.
+// In the order asked: `sort` { col (one of COLUMNS), dir (1 or -1) }. A size or a time not known goes last either way;
+// ties by the path, so the order is the same each time.
 export function sortRows(rows, sort = { col: 'folder', dir: 1 }) {
   const dir = sort.dir === -1 ? -1 : 1, col = COLUMNS.includes(sort.col) ? sort.col : 'folder';
   const key = {
     name: (r) => r.name, folder: (r) => r.folder + '\u0000' + r.name, kind: (r) => r.kind, type: (r) => r.type,
-    size: (r) => r.size, changed: (r) => r.changed, tags: (r) => r.tags.filter((t) => !t.off).length + r.adds.length,
+    size: (r) => r.size, changed: (r) => r.changed, added: (r) => r.added, opened: (r) => r.opened, tags: (r) => r.tags.filter((t) => !t.off).length + r.adds.length,
   }[col];
   return [...rows].sort((a, b) => {
     const x = key(a), y = key(b);
-    if (col === 'size') { if (x == null && y == null) return natural(a.path, b.path); if (x == null) return 1; if (y == null) return -1; }
+    if (MAY_BE_UNKNOWN.has(col)) { if (x == null && y == null) return natural(a.path, b.path); if (x == null) return 1; if (y == null) return -1; }
     const c = typeof x === 'number' && typeof y === 'number' ? x - y : natural(x, y);
     return c * dir || natural(a.path, b.path);
   });

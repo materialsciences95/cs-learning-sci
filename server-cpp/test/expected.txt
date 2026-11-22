@@ -1617,6 +1617,8 @@ About this folder.
 200 {"root": "<root>", "saved": true, "sha256": "65a18cf9a07a95506b5f317d3150ab3df9830f96d73e2b2d8c5cfa2c4bc738a8"}
 ## files of a folder
 200 [{"changed": "<changed>", "path": "up/fresh.md", "size": 7}, {"changed": "<changed>", "path": "up/new file.md", "size": 19}]
+## files: when each was added
+True
 ## upload the same bytes, merged
 200 {"root": "<root>", "same": "up/fresh.md", "sha256": "65a18cf9a07a95506b5f317d3150ab3df9830f96d73e2b2d8c5cfa2c4bc738a8"}
 ## the merged copy not written

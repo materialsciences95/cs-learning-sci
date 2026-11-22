@@ -77,6 +77,11 @@ const bySize = sortRows(rows, { col: 'size', dir: -1 }).map((r) => r.path);
 check(bySize[0] === 'm/1.mp3' && bySize[bySize.length - 1] === 'b/3.md', 'by size, largest first, an unknown size last');
 check(sortRows(rows, { col: 'size', dir: 1 }).pop().path === 'b/3.md', 'an unknown size is last the other way too');
 check(eq(sortRows([{ path: 'f/10', name: '10', folder: 'f' }, { path: 'f/2', name: '2', folder: 'f' }].map((x) => ({ ...x, tags: [], adds: [] })), { col: 'name', dir: 1 }).map((r) => r.name), ['2', '10']), 'names with numbers by their value');
+const timed = [{ path: 'x/a', added: 300, opened: 0 }, { path: 'x/b', added: 0, opened: 50 }, { path: 'x/c', added: 100, opened: 900 }].map((it) => rowOf(it, { draft: emptyDraft() }));
+check(timed[1].added === null && timed[0].opened === null && timed[2].opened === 900, 'a time not known is none, not 1970');
+check(eq(sortRows(timed, { col: 'added', dir: -1 }).map((r) => r.path), ['x/a', 'x/c', 'x/b']) && eq(sortRows(timed, { col: 'added', dir: 1 }).map((r) => r.path), ['x/c', 'x/a', 'x/b']), 'by when added, the latest first or last, one not known last either way');
+check(eq(sortRows(timed, { col: 'opened', dir: -1 }).map((r) => r.path), ['x/c', 'x/b', 'x/a']), 'by when opened here, the latest first, one never opened last');
+check(validDraft({ view: { sort: { col: 'opened', dir: -1 } } }).view.sort.col === 'opened', 'the order by when opened is kept for picking up');
 
 // ---- duplicates -----------------------------------------------------------------------------------------------------
 const ss = sameSize(rows);

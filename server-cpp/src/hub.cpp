@@ -1197,6 +1197,8 @@ static void walk_files(const string &dir, const string &rel, const cJSON *names,
     char num[64];
     std::snprintf(num, sizeof num, ",\"size\":%llu,\"changed\":%lld", static_cast<unsigned long long>(size), static_cast<long long>(time));
     out.put(num);
+    // When it was made on this disk (for an upload: when it arrived), where the system keeps it (fs::born).
+    if (const int64_t made = fs::born(abs); made > 0) { std::snprintf(num, sizeof num, ",\"added\":%lld", static_cast<long long>(made)); out.put(num); }
     const string asked = str_of(names, r.c_str());
     if (!asked.empty()) { out.put(",\"asked\":"); out.str(asked); }
     out.put("}");

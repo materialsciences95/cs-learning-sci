@@ -983,8 +983,9 @@
   #organize .orgSelBar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px; padding: 6px 8px; border-radius: var(--r-box); background: var(--shade); }
   #organize .orgSelBar[hidden] { display: none; }
   #organize .orgTable { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0 0 4px; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
-  #organize .orgRow { display: grid; grid-template-columns: 24px minmax(160px, 2.2fr) minmax(100px, 1.5fr) 84px 56px 76px 104px minmax(140px, 1.8fr); align-items: center; gap: 8px; height: 34px; padding: 0 8px; box-sizing: border-box; border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
-  #organize .orgHead { flex: none; background: var(--shade); border-bottom-color: var(--rule); }
+  #organize .orgRow { display: grid; grid-template-columns: 24px minmax(150px, 2.2fr) minmax(90px, 1.3fr) 76px 52px 64px 104px 104px 104px minmax(120px, 1.6fr); align-items: center; gap: 8px; height: 34px; padding: 0 8px; box-sizing: border-box; border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
+  #organize :is(.orgHead, .orgSpace) { min-width: 1000px; }   /* ten columns: a narrower window scrolls the table sideways, its heading with it */
+  #organize .orgHead { position: sticky; top: 0; z-index: 1; background: var(--shade); border-bottom-color: var(--rule); }
   #organize .orgSort { border: 0; padding: 0; text-align: left; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; }
   #organize .orgSort.on { color: var(--ink); font-weight: 600; }
   #organize .orgSort[aria-sort="ascending"]::after { content: " ↑"; }
@@ -1013,6 +1014,7 @@
   #organize .orgSide { position: relative; grid-column: 2; grid-row: 3 / 5; overflow: auto; overscroll-behavior: contain; padding: 12px 16px 16px; border-left: 1px solid var(--rule); background: var(--paper); }
   #organize .orgSide[hidden] { display: none; }
   #organize .orgSide h3 { margin: 0 32px 4px 0; font-size: 16px; overflow-wrap: anywhere; }
+  #organize .orgDates { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px; font-size: 13px; }
   #organize .orgSideX { position: absolute; top: 8px; right: 8px; font-size: 18px; }
   #organize .orgPath { margin: 0 0 4px; font-size: 13px; overflow-wrap: anywhere; }
   #organize .orgChips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
@@ -1061,6 +1063,7 @@
     #organize :is(input[type="search"], input[type="text"], input:not([type])) { font-size: 16px; }
     #organize .orgRow { grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: auto auto; row-gap: 2px; height: 56px; }
     #organize .orgHead { height: 34px; grid-template-rows: auto; }
+    #organize :is(.orgHead, .orgSpace) { min-width: 0; }
     #organize .orgHead .orgSort:not([data-col="name"]) { display: none; }
     #organize .orgSpace > .orgRow > :is(.orgDir, .orgKind, .orgType, .orgSize, .orgDate, .orgTags) { display: none; }
     #organize .orgSpace > .orgRow > .orgCk { grid-row: 1 / 3; }

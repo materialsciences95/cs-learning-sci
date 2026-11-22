@@ -6556,6 +6556,7 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   }
   if (!back && (p.active !== path || hash)) leave(pane);
   state.recent = [...new Set([path, p.active, ...(state.recent || [])])].filter(Boolean).slice(0, 12);   // the latest opened (and what was left for it), for the list beside back
+  noteOpened(path);
   for (let f = folderOf(path); f; f = folderOf(f)) (state.last ||= {})[f] = path;   // the last opened in each folder it is in: the folder's quick open
   p.active = path;
   state.active = pane;
@@ -11455,6 +11456,7 @@ async function askDetails(paths) {
 const PLAYED_MOST = 200;
 const playedKey = () => 'played:' + config.root;
 function notePlayed(path) {
+  noteOpened(path);
   const was = (store.get(playedKey()) || []).filter((x) => x?.path && x.path !== path);
   store.set(playedKey(), [{ path, at: Date.now() }, ...was].slice(0, PLAYED_MOST));
 }
@@ -16387,6 +16389,35 @@ async function askMoveBack(pane, want = '') {
     };
   }, true);
 }
+// When each file was last opened on this device (22 November 2026, asked: "sorts by … datetime uploaded and accessed"):
+// Organize's "Opened" column. A document opened in a pane, a book by any of its pages (kept under the book's file),
+// a track played. Not the disk's access time, which the hub's own reads (thumbnails, search, hashing) would move.
+// This device's alone, like "recently played" (one list for every device would be kept on the hub: ORGANIZATION.md,
+// Section 13, F7). The latest OPENED_MOST, in both stores (`opened:` in local.js's MIRRORED); written a moment later.
+const OPENED_MOST = 5000;
+const openedKey = () => 'opened:' + config.root;
+let openedNow = null, openedRoot = null, openedAt = 0;
+function openedAll() {
+  if (!openedNow || openedRoot !== config.root) {
+    const raw = store.get(openedKey());
+    openedNow = new Map(raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.entries(raw).filter(([p, t]) => typeof p === 'string' && Number.isFinite(t)) : []);
+    openedRoot = config.root;
+  }
+  return openedNow;
+}
+function noteOpened(path) {
+  const d = typeof path === 'string' ? docOf(path) : null;
+  if (!d || d.gallery || d.made || d.front) return;   // the reader's own pages (a collection's, a Kind's, Move over…) and the front page are not files to sort
+  const at = path.search(/\.epub\//i), key = at >= 0 ? path.slice(0, at + 5) : path, all = openedAll();
+  all.delete(key);
+  all.set(key, Date.now());
+  while (all.size > OPENED_MOST) all.delete(all.keys().next().value);
+  clearTimeout(openedAt);
+  const root = openedRoot;
+  openedAt = setTimeout(() => { if (root === config.root) store.set('opened:' + root, Object.fromEntries(openedAll())); }, 800);
+}
+const openedOf = (path) => openedAll().get(path) || 0;
+
 // ---- Organize: the migration dialog (22 November 2026, asked; TODO.md, "Organize: the migration dialog") -------------
 // A dialog over the reader, opened from the settings ("organize…" under Hubs), for the occasional big sort-out: every
 // file of this workspace in one table (its name, folder, Kind, type, size, when it changed, its tags), what to change
@@ -16493,7 +16524,7 @@ function orgRows() {
     ...rowSets(d), draft: d, kind: (it) => (it.unlisted ? 'other' : itemKind({ path: it.path, links: !!it.links, source: !it.book && isSource(it.path) })),
     tags: (p) => orgTagsOf(ix, p), details: (p) => detailsFor(p), exact: (p) => exact.get(p) ?? -1, similar: (p) => similar.get(p) ?? -1,
   };
-  orgRowsCache = items.map((it) => rowOf({ path: it.path, name: it.book ? it.title : showName(it.path), changed: it.changed || it.pages?.[0]?.changed || 0, size: orgSizeOf(it) }, ctx));
+  orgRowsCache = items.map((it) => rowOf({ path: it.path, name: it.book ? it.title : showName(it.path), changed: it.changed || it.pages?.[0]?.changed || 0, size: orgSizeOf(it), added: orgSizes.got.get(it.path)?.added || 0, opened: Math.floor(openedOf(it.path) / 1000) }, ctx));
   orgRowsAt = key;
   return orgRowsCache;
 }
@@ -16638,10 +16669,16 @@ const orgSelect = (label, options, value, onchange, title = '') => {
 const orgBtn = (text, cls, go, title = '') => { const b = el('button', cls, text); b.type = 'button'; if (title) b.title = title; b.onclick = go; return b; };
 const sizeText = (n) => (n == null ? '—' : n < 1024 ? n + ' B' : n < 1 << 20 ? Math.round(n / 1024) + ' KB' : n < 1 << 30 ? (n / (1 << 20)).toFixed(1) + ' MB' : (n / (1 << 30)).toFixed(2) + ' GB');
 const dayText = (s) => (s ? new Date(s * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+// A time in the table: this year's with its hour and minute (files of one day still show their order), an older one by its day.
+const whenText = (s) => { if (!s) return ''; const d = new Date(s * 1000); return d.getFullYear() === new Date().getFullYear() ? d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : dayText(s); };
 const kindText = (id) => (id === 'other' ? 'not read here' : kindById(id)?.one || id || '');
 
 // ---- Files: the table ------------------------------------------------------------------------------------------------
-const ORG_COLS = [['name', 'Name'], ['folder', 'Folder'], ['kind', 'Kind'], ['type', 'Type'], ['size', 'Size'], ['changed', 'Changed'], ['tags', 'Tags']];
+// Changed: when the file was last written (on the hub, or where a folder served where it is keeps it). Added: when it
+// was made on the hub's disk, for an upload when it arrived (/api/files' "added", where the disk keeps it). Opened:
+// when it was last opened on this device (noteOpened).
+const ORG_COLS = [['name', 'Name'], ['folder', 'Folder'], ['kind', 'Kind'], ['type', 'Type'], ['size', 'Size'], ['changed', 'Changed'], ['added', 'Added'], ['opened', 'Opened'], ['tags', 'Tags']];
+const ORG_COL_SAYS = { changed: 'When it was last written', added: 'When it came to the hub (made on the hub’s disk; not every disk keeps this)', opened: 'When it was last opened on this device' };
 function orgFiles(host) {
   const d = orgDraft(), v = d.view, all = orgRows();
   const bar = el('div', 'orgBar'), find = el('input');
@@ -16660,6 +16697,7 @@ function orgFiles(host) {
     orgSelect('Folder', [['', 'Every folder'], ...(all.some((r) => !r.top) ? [['/', 'At the top']] : []), ...tops.map((t) => [t, t + '/'])], v.top, (x) => { v.top = x; orgView(); }),
     orgSelect('Show', [['all', 'Everything'], ['untagged', 'No tag'], ['changed', 'Changed in the draft'], ['exact', 'Exact copies'], ['similar', 'Alike by name']], v.show, (x) => { v.show = x; orgView(); }),
     orgSelect('Order', ORG_COLS.flatMap(([c, n]) => [[c + ':1', `${n} ↑`], [c + ':-1', `${n} ↓`]]), `${v.sort.col}:${v.sort.dir}`, (x) => { const [col, dir] = x.split(':'); v.sort = { col, dir: Number(dir) }; orgView(); }, 'The order of the table (or press a column’s heading)'));
+  const orderSel = bar.lastChild;
   const count = el('p', 'sub orgCount'), selBar = el('div', 'orgSelBar');
   const table = el('div', 'orgTable'), headRow = el('div', 'orgRow orgHead'), scroll = el('div', 'orgScroll'), space = el('div', 'orgSpace');
   const allBox = el('input');
@@ -16670,12 +16708,12 @@ function orgFiles(host) {
   boxCell.append(allBox);
   headRow.append(boxCell);
   for (const [c, n] of ORG_COLS) {
-    const b = orgBtn(n, 'orgSort', () => { v.sort = { col: c, dir: v.sort.col === c ? -v.sort.dir : 1 }; orgView(); }, 'Order by ' + n.toLowerCase());
+    const b = orgBtn(n, 'orgSort', () => { v.sort = { col: c, dir: v.sort.col === c ? -v.sort.dir : ['size', 'changed', 'added', 'opened'].includes(c) ? -1 : 1 }; orgView(); }, `Order by ${n.toLowerCase()}${ORG_COL_SAYS[c] ? ': ' + ORG_COL_SAYS[c].toLowerCase() : ''} (pressed again, the other way)`);
     b.dataset.col = c;
     headRow.append(b);
   }
-  scroll.append(space);
-  table.append(headRow, scroll);
+  scroll.append(headRow, space);   // the heading in the scrolling box, held at its top: a narrow window scrolls both sideways together
+  table.append(scroll);
   host.append(bar, count, selBar, table);
   const ROW = () => (phone.matches ? 56 : 34);
   let shown = [], drawn = new Map(), last = -1;
@@ -16725,13 +16763,16 @@ function orgFiles(host) {
     const name = cell('orgName', r.name, r.path);
     if (r.exact >= 0) name.prepend(el('span', 'orgMark', '='));
     else if (r.similar >= 0) name.prepend(el('span', 'orgMark', '≈'));
-    row.append(c0, name, cell('orgDir', r.folder ? r.folder + '/' : 'at the top', r.folder), cell('orgKind', kindText(r.kind)), cell('orgType', r.type), cell('orgSize', sizeText(r.size)), cell('orgDate', dayText(r.changed)), tags);
-    row.append(cell('orgLine2', [kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' ')].filter(Boolean).join(' · ')));
+    const when = (t) => cell('orgDate', whenText(t), t ? new Date(t * 1000).toLocaleString() : '');
+    row.append(c0, name, cell('orgDir', r.folder ? r.folder + '/' : 'at the top', r.folder), cell('orgKind', kindText(r.kind)), cell('orgType', r.type), cell('orgSize', sizeText(r.size)), when(r.changed), when(r.added), when(r.opened), tags);
+    // On a phone, one line under the name: the time ordered by first, when the order is by one.
+    const byTime = ({ changed: 'changed', added: 'added', opened: 'opened' })[v.sort.col], first = byTime ? (r[byTime] ? `${byTime} ${whenText(r[byTime])}` : `not ${byTime === 'opened' ? 'opened here' : byTime === 'added' ? 'known when added' : 'dated'}`) : '';
+    row.append(cell('orgLine2', [first, kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' ')].filter(Boolean).join(' · ')));
     row.onclick = () => orgOpenSide(r.path);
     return row;
   };
   const paint = () => {
-    const h = ROW(), top = scroll.scrollTop, a = Math.max(0, Math.floor(top / h) - 12), b = Math.min(shown.length, Math.ceil((top + scroll.clientHeight) / h) + 12);
+    const h = ROW(), top = Math.max(0, scroll.scrollTop - headRow.offsetHeight), a = Math.max(0, Math.floor(top / h) - 12), b = Math.min(shown.length, Math.ceil((top + scroll.clientHeight) / h) + 12);
     for (const [i, node] of drawn) if (i < a || i >= b) { node.remove(); drawn.delete(i); }
     for (let i = a; i < b; i++) if (!drawn.has(i)) { const node = line(shown[i], i); space.append(node); drawn.set(i, node); }
   };
@@ -16739,6 +16780,7 @@ function orgFiles(host) {
   org.paintTable = () => {
     const rows = orgRows(), s = sel();
     shown = sortRows(filterRows(rows, v), v.sort);
+    orderSel.value = `${v.sort.col}:${v.sort.dir}`;   // the menu follows a heading pressed
     for (const b of headRow.querySelectorAll('.orgSort')) { b.classList.toggle('on', b.dataset.col === v.sort.col); b.setAttribute('aria-sort', b.dataset.col === v.sort.col ? (v.sort.dir === 1 ? 'ascending' : 'descending') : 'none'); }
     space.style.height = shown.length * ROW() + 'px';
     for (const node of drawn.values()) node.remove();
@@ -16770,7 +16812,10 @@ function orgOpenSide(path, again = false) {
   const x = orgBtn('×', 'quiet orgSideX', () => orgCloseSide(), 'Close this side');
   x.setAttribute('aria-label', 'Close');
   side.append(x, el('h3', '', r.name), el('p', 'sub orgPath', r.path));
-  side.append(el('p', 'sub', [kindText(r.kind), r.type, sizeText(r.size), dayText(r.changed)].filter((t) => t && t !== '—').join(' · ')));
+  side.append(el('p', 'sub', [kindText(r.kind), r.type, sizeText(r.size)].filter((t) => t && t !== '—').join(' · ')));
+  const dates = el('p', 'sub orgDates');
+  for (const [k, label] of [['changed', 'Changed'], ['added', 'Added'], ['opened', 'Opened here']]) if (r[k]) dates.append(el('span', '', `${label} ${new Date(r[k] * 1000).toLocaleString()}`));
+  if (dates.childNodes.length) side.append(dates);
   // Tags.
   side.append(el('h5', '', 'Tags'));
   const chips = el('div', 'orgChips');

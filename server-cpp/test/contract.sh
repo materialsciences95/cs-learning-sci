@@ -108,7 +108,9 @@ status, root = sys.argv[1], sys.argv[2]
 raw = sys.stdin.read()
 def scrub(v):
     if isinstance(v, dict):
-        return {k: ("<" + k + ">" if k in ("id", "ts", "code", "created", "seen", "used", "free", "changed", "workspace", "undo", "at") else "<id>" if k == "replyTo" and isinstance(x, str) and len(x) == 12 else scrub(x)) for k, x in v.items()}
+        # "added" (when a file was made on this disk, /api/files) is left out: not every disk keeps it, so it would make the
+        # answers differ between machines; "files: when each was added" checks it where it is.
+        return {k: ("<" + k + ">" if k in ("id", "ts", "code", "created", "seen", "used", "free", "changed", "workspace", "undo", "at") else "<id>" if k == "replyTo" and isinstance(x, str) and len(x) == 12 else scrub(x)) for k, x in v.items() if k != "added"}
     if isinstance(v, list): return [scrub(x) for x in v]
     if isinstance(v, str): return v.replace(root, "<root>")
     return v
@@ -524,6 +526,9 @@ print(sorted((d['title'].replace(sys.argv[1], '<long>'), d.get('asked', '').repl
   req "replaced content"      body "$B/api/doc?path=up/new%20file.md"
   req "replace, nothing there" body -X POST --data-binary '# Fresh' "$B/api/upload?path=up/fresh.md&replace=1"
   req "files of a folder"     body "$B/api/files?path=up"
+  # When each was made on the hub's disk (an upload: when it arrived), where the disk keeps it: a whole number of seconds,
+  # never after the time it was last written (give or take a second's rounding), never ahead of now.
+  echo "## files: when each was added"; curl -s -b "$JAR" "$B/api/files?path=up" | "$PY" -c 'import sys,json,time; L=json.load(sys.stdin); print(len(L) > 0 and all(type(e["added"]) is int and 0 < e["added"] <= e["changed"] + 1 and e["added"] <= time.time() + 5 for e in L if "added" in e))'
   # The same bytes are one item (ORGANIZATION.md, step 4): an upload that asks to merge is not written again.
   FRESH_SHA=$(printf '# Fresh' | sha256sum | cut -c1-64)
   req "upload the same bytes, merged" body -X POST --data-binary '# Fresh' "$B/api/upload?path=mg/fresh%20copy.md&merge=1"

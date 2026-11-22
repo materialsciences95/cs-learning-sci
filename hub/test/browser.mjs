@@ -4377,7 +4377,20 @@ const checks = [
     const rowsOf = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].map((r) => r.dataset.path));
     const drawn = (await rowsOf()).length, total = await p.evaluate(() => Number(/(\d+) files?/.exec(document.querySelector('#organize .orgCount').textContent)?.[1] || 0));
     check(t, total > drawn && drawn > 5, `opened from the settings: every file in one table, counted, only the lines in sight drawn (${drawn} of ${total})`);
-    check(t, await p.evaluate(() => [...document.querySelectorAll('#organize .orgHead .orgSort')].map((b) => b.textContent).join() === 'Name,Folder,Kind,Type,Size,Changed,Tags'), 'its columns: name, folder, Kind, type, size, when it changed, tags');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#organize .orgHead .orgSort')].map((b) => b.textContent).join() === 'Name,Folder,Kind,Type,Size,Changed,Added,Opened,Tags'), 'its columns: name, folder, Kind, type, size, when it changed, when it was added, when it was opened here, tags');
+    // Sorted by a heading: when opened on this device (attack.md was, just now), and when added to the hub (the files
+    // uploaded by this check are the newest), the latest first on the first press.
+    const sortBy = async (col) => { await p.evaluate((c) => document.querySelector(`#organize .orgHead .orgSort[data-col="${c}"]`).click(), col); await until(p, (c) => document.querySelector(`#organize .orgHead .orgSort[data-col="${c}"]`).getAttribute('aria-sort') === 'descending', col); };
+    await sortBy('opened');
+    await until(p, () => document.querySelector('#organize .orgSpace > .orgRow')?.dataset.path === 'attack.md');
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow').children[8].textContent !== ''), 'by when opened here: the file just opened first, its day shown');
+    const disk = (await api('/api/files?path=Sorting')).some((f) => typeof f.added === 'number');
+    await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 10000);
+    await sortBy('added');
+    const firstAdded = await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow').dataset.path);
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-by-added.png') });
+    check(t, !disk || ['Sorting/ch1/a.md', 'Sorting/ch2/b.md', 'Sorting/dup one.txt', 'Elsewhere/dup two.txt', 'Elsewhere/about.md', 'Tunes/01 song.wav'].includes(firstAdded), `by when added: one of the files just uploaded first (${disk ? firstAdded : 'this disk keeps no time a file was made'})`);
+    await p.evaluate(() => document.querySelector('#organize .orgHead .orgSort[data-col="folder"]').click());
     await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Sorting/')) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
     check(t, true, 'words typed narrow the table');
