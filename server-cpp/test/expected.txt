@@ -1741,6 +1741,18 @@ x-content-type-options: nosniff
 body: FORM
 ## sound: listed
 sound/tone.AIF sound/tone.aac sound/tone.aiff sound/tone.flac sound/tone.oga sound/tone.opus
+## affirmations, none yet
+200 {"items": [], "removed": []}
+## add affirmations
+200 {"items": [{"createdAt": "2026-11-02T10:00:00Z", "id": "<id>", "text": "Breathe\nslowly"}, {"createdAt": "2026-11-01T10:00:00Z", "id": "<id>", "text": "I am calm"}], "removed": []}
+## remove an affirmation
+200 {"items": [{"createdAt": "2026-11-02T10:00:00Z", "id": "<id>", "text": "Breathe\nslowly"}], "removed": [{"at": "<at>", "id": "<id>"}]}
+## an old copy brings none back
+200 {"items": [{"createdAt": "2026-11-02T10:00:00Z", "id": "<id>", "text": "Breathe\nslowly"}], "removed": [{"at": "<at>", "id": "<id>"}]}
+## affirmations kept
+200 {"items": [{"createdAt": "2026-11-02T10:00:00Z", "id": "<id>", "text": "Breathe\nslowly"}], "removed": [{"at": "<at>", "id": "<id>"}]}
+## affirmations, not an object
+400 {"error": "json object required"}
 ## unpair
 200 {"ok": true}
 ## after unpairing
