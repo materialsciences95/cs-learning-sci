@@ -14,6 +14,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { barsOut } from './phone-bars.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 'ws');
@@ -150,6 +151,7 @@ for (const t of [process.env.HUB_TEST_BROWSER && { executablePath: process.env.H
   try { browser = await chromium.launch({ headless: true, ...t }); break; } catch { /* the next */ }
 }
 if (!browser) throw new Error('no browser found');
+barsOut(browser);   // phones start with documents' full screen off: see phone-bars.mjs
 const errors = [];
 // An iPhone's browser as it names itself: the reader then reads a kept file into memory before showing it, as it does on
 // WebKit (keptBlob in app.js). Chromium still does the work; what is tried is the reader's way through.

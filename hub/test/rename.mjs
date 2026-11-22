@@ -18,7 +18,21 @@ check(eq(format('{year} {publisher} - {title:upper} [{code}]', parts), '2019 Pen
 check(eq(format('{title:title}', { title: 'the art of sorting', ext: 'pdf' }), 'The Art Of Sorting.pdf') && eq(format('{author:lower}', parts), 'ada lovelace.pdf'), 'each word capitalised, and small letters');
 check(eq(format('{author} - {title}.{ext}', parts), 'Ada Lovelace - The Art of Sorting.pdf') && eq(format('{title}.pdf', parts), 'The Art of Sorting.pdf'), '{ext} placed by the template; an ending written into it not doubled');
 check(eq(format('{author} - {title} ({year}) [{site}]', { title: 'T', ext: 'epub' }), 'T.epub'), 'parts with nothing in them leave no empty brackets or dangling dashes');
-check(eq(format('{author} -  - {title}', { author: 'A', title: 'B', ext: '' }), 'A - B'), 'a separator doubled by an empty part is one');
+check(eq(format('{author} - {year} - {title}', { author: 'A', title: 'B', ext: '' }), 'A - B'), 'a separator doubled by an empty part is one');
+// The review of pull request 85 (REVIEW.md 166): only what an empty part leaves is tidied, never a part's own text or the
+// template's; the folder goes before an ending the template writes itself; title case after an apostrophe; a name kept
+// within the 300 bytes a detail holds, its ending with it; "İ" leaves every part where it was.
+check(eq(format('{code} --- -- [{publisher}] - {title}', { code: '123456', publisher: 'P', title: 'T', ext: 'pdf' }), '123456 --- -- [P] - T.pdf'), 'the template\'s own separators kept as written ("--- --")');
+check(eq(format('{code} --- -- [{publisher}] - {title}', { code: '123456', title: 'T', ext: 'pdf' }), '123456 --- -- T.pdf'), '  an empty part in brackets between them: the first separator kept');
+check(eq(format('{title} ({year})', { title: 'Using select() and poll()', year: '2019', ext: 'pdf' }), 'Using select() and poll() (2019).pdf') && eq(format('{title}', { title: 'Arrays: int[] and String[]', ext: 'pdf' }), 'Arrays: int[] and String[].pdf') && eq(format('{title}', { title: '.NET in Action', ext: 'pdf' }), '.NET in Action.pdf') && eq(format('{title}', { title: 'C-- a portable assembly', ext: 'pdf' }), 'C-- a portable assembly.pdf'), 'a part\'s own brackets, dashes and dot kept');
+check(eq(format('{author} - {title}', { title: 'T', ext: 'pdf' }), 'T.pdf') && eq(format('{title} - {author}', { title: 'T', ext: 'pdf' }), 'T.pdf'), '  an empty part at either end takes its separator with it');
+check(eq(format('{title:title}', { title: "the hitchhiker's guide", ext: 'pdf' }), "The Hitchhiker's Guide.pdf") && eq(format('{title:title}', { title: "'tis don't panic", ext: '' }), "'Tis Don't Panic"), 'title case: not after an apostrophe inside a word');
+check(eq(plan([{ path: 'Books/Computing/A - T.pdf' }], '{a} - {b}', '{b}.pdf', { tail: 'folder' }).renamed[0]?.to, 'T - Computing.pdf'), 'the folder before an ending the template writes itself, not after it');
+check(eq(partsOf(compile('{a} - {b}'), 'İstanbul - Hatıralar ve Şehir.pdf')?.b, 'Hatıralar ve Şehir') && eq(partsOf(compile('{author} - {title}'), 'İlber Ortaylı - İmparatorluğun En Uzun Yüzyılı.pdf')?.title, 'İmparatorluğun En Uzun Yüzyılı'), '"İ" (two small letters) moves no part');
+{
+  const long = cleanName('作'.repeat(150) + ' (Books)', 'pdf'), bytes = new TextEncoder().encode(long).length;
+  check(bytes <= 300 && long.endsWith('.pdf') && [...long].length > 90, `a name in CJK kept within 300 bytes, its ending kept (${bytes} bytes)`);
+}
 check(partsOf(c, '48291 --- -- [P] - [2019] T --- -- [s]-x [A].pdf') === null, 'five digits where six are asked: no match');
 check(partsOf(c, '482913 --- -- [p] - [2019] T --- -- [s]-x [A]') !== null, 'a name with no ending matches too');
 check(partsOf(compile('{a} - {b}'), 'One_-_Two.md')?.b === 'Two', 'a space in the pattern matches underscores too');

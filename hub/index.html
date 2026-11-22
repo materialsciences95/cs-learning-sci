@@ -453,6 +453,7 @@
   #sideTools .setSwitches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; padding: 4px 8px; border-radius: var(--r-ctl, 0); background: var(--shade); }
   #sideTools .setSwitches > button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 4px 2px 2px; border-color: transparent; background: none; color: inherit; text-align: left; line-height: 1.2; }
   #sideTools .setSwitches > button:hover { color: var(--accent); }
+  #sideTools .setSwitches > #fullToggle { display: none; }   /* a phone's (below) */
   #sideTools .setSwitches > button[aria-pressed]::before { content: ''; flex: none; display: grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: var(--r-xs); box-sizing: border-box; font: 700 12px/1 system-ui, sans-serif; }
   #sideTools .setSwitches > button[aria-pressed="true"]::before { content: '✓'; border-color: var(--ink); background: var(--ink); color: var(--paper); }
   /* the text size: A−, the size now, A+, as one control on a line of its own */
@@ -1997,6 +1998,8 @@
   #bare .in, #bare[aria-pressed="true"] .out { display: none; }
   #bare[aria-pressed="true"] .in { display: inline; }
   #bare[aria-pressed="true"] { color: var(--accent); }
+  #bareFull .in, #bareFull[aria-pressed="true"] .out { display: none; }   /* full screen's toggle on a phone (readingKey in app.js): the corners out, or in */
+  #bareFull[aria-pressed="true"] .in { display: inline; }
   body.bare #mobileBar, body.bare .tabs { display: none; }
   /* over the page's top left corner while the bars are away: a gear (settings, and the bars back) and a PDF's page, both muted */
   #bareBar { display: none; position: absolute; z-index: 4; top: 6px; left: 8px; align-items: center; gap: 4px; color: var(--muted); opacity: .6; pointer-events: none; }
@@ -2013,6 +2016,7 @@
   #bareBar button[hidden] { display: none; }
   #bareLess, #bareMore { font: 600 16px/1 var(--head); }
   #bareBar #bareFind { width: auto; padding: 0 10px; border-radius: var(--r-panel); font: 600 12px/1 var(--head); }
+  #bareFind svg { display: none; }
   #bareBar small { padding: 2px 8px; border-radius: var(--r-box); background: color-mix(in srgb, var(--paper) 78%, transparent); font: var(--fs-xs) var(--head); white-space: nowrap; }
   #bareBar small:empty { display: none; }
   /* A PDF's page, pressed, becomes a box to key another page into (pageBox); the outline has one too, above its pages. */
@@ -2379,6 +2383,16 @@
     #bareBar #bareTools:not([hidden]) { display: block; }
     #work { grid-row: 2; padding-left: 0 !important; }
     #tocBtn { display: block; right: 6px; }
+    /* Full screen on a phone (22 November 2026; readingKey in app.js): with a document or a book in front its toggle is
+       over the page's top left, first of the small things there while the bars are away and alone while they are out;
+       the crumbs come down clear of it (as on a phone on its side, below). */
+    body.fullable:not(.lightbox) #bareBar { display: flex; }   /* a picture over the page has its own full screen */
+    #bareBar #bareFind { width: 30px; padding: 6px; border-radius: 50%; }   /* the magnifier, as in the top bar: the row is short, TAATAP at its right */
+    #bareFind span { display: none; }
+    #bareFind svg { display: block; }
+    body.fullable:not(.bare) #bareBar > :not(#bareFull) { display: none; }
+    body:is(.fullable, .bare) #work .md { padding-top: 32px; }   /* the toggle is 6 to 36 px down */
+    #sideTools .setSwitches > #fullToggle { display: flex; }
     body:has(.devboxHost) #tocBtn { display: none; }   /* the console has no contents, and its first line is where the button would be */
     .pageCover { display: none; }   /* on a phone: #coverBtn, beside the contents button */
     #coverBtn:not([hidden]) { display: block; }
@@ -2529,6 +2543,7 @@
     .tab { padding: 4px 8px 4px 12px; }
     .scroller { padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
     .md { max-width: 46em; padding-top: 4px; }
+    body:is(.fullable, .bare) #work .md { padding-top: 24px; }   /* on its side, as before: the height is short */
     #composer { padding: 2px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left)); }
     #grip { height: 10px; margin: -2px auto 0; }
     #ctxRow { margin-bottom: 2px; }
@@ -2762,7 +2777,7 @@
         <div class="label">Text</div>
         <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
         <div class="label">Getting around</div>
-        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button></div></div>
+        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="fullToggle" title="On a phone, a document or a book opens full screen: the top bar away. The corners over the page's top left bring it back for that document, or put it away again. This device only">documents full screen</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button></div></div>
       </div>
       <div class="label">Connection</div>
       <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>

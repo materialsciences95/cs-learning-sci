@@ -20,8 +20,9 @@ import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, fo
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
-import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind } from './js/find.js';
-import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, withTail } from './js/rename.js';
+import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
+const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
+import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { CLIPS_DIR } from './js/kinds.js';
@@ -645,7 +646,7 @@ applyPaneThemes();
 // Reading aids: text size, roomier spacing, and a focus mode that fades
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
-const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, ...(store.get('view') || {}) };
+const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, ...(store.get('view') || {}) };
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
   $('fsNow').textContent = view.fs + ' px';
@@ -657,6 +658,7 @@ function applyView() {
   $('pagesToggle').setAttribute('aria-pressed', view.pages);
   $('focusToggle').setAttribute('aria-pressed', view.focus);
   $('turnToggle').setAttribute('aria-pressed', view.scrollTurn);
+  $('fullToggle').setAttribute('aria-pressed', view.phoneFull !== false);
   store.set('view', view);
   dressBooks();
   if (!view.scrollTurn) for (const v of views) if (v.frame?.hint) v.frame.hint.hidden = true;   // nothing to scroll on to
@@ -669,6 +671,7 @@ $('pagesToggle').onclick = () => { view.pages = !view.pages; applyView(); };
 $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
+$('fullToggle').onclick = () => { view.phoneFull = view.phoneFull === false; applyView(); paintBare(); };   // see readingKey
 $('smaller').onclick = () => { view.fs = Math.max(14, view.fs - 1); applyView(); };
 $('bigger').onclick = () => { view.fs = Math.min(28, view.fs + 1); applyView(); };
 applyView();
@@ -762,15 +765,48 @@ function setNotesOpen(open) {
 // (state.bareSide, kept apart from the choice made upright, state.bare), and a press on the strip along the page's top
 // edge (#bareEdge), or the gear, brings them back.
 const sidewaysNow = () => matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').matches;
-const bareOn = () => (sidewaysNow() ? state.bareSide ?? true : !!state.bare);
-function setBare(on) { if (sidewaysNow()) state.bareSide = on; else state.bare = on; save(); paintBare(); }
+// Full screen on a phone (22 November 2026, asked: "Open books docs in phone in fullscreen by default, with a
+// transparent button on top with the others. Actually just a toggle fullscreen button not menu button"). A document or a
+// book comes in front with the bars put away, whichever way the phone is held; the toggle over the page's top left
+// (#bareFull, first of the small things there, and there too while the bars are out) or the note box's (#bare) brings
+// them back, for as long as that document is in front (a book: any of its pages), and the next document opened is full
+// screen again. The choice is the reading's (state.fullHere: { key, on }), kept with the layout so a reload keeps it. A
+// page that is not a document (the front page, a folder's, a collection's, a tag's, a Kind's, an app, a picture, sound)
+// keeps the choice made for pages as before (state.bare upright, state.bareSide on its side): there the top bar is the
+// way about. A computer and a tablet are as they were. The settings' "documents full screen" (view.phoneFull, this
+// device's, on unless switched off) is the default: switched off, a document's bars are as a page's, as before, and the
+// toggle over the page is the note box's button brought up there.
+function readingKey(path = activeDoc()) {
+  if (!path || !phone.matches || gateOf(path) || path === CONSOLE || hubAppOf(path) || isFront(path) || isMedia(path)) return null;
+  const of = docOf(path);
+  if (!of || of.gallery || of.links) return null;
+  return isBookPage(path) ? 'book:' + bookOf(path) : path;
+}
+const fullKey = () => (view.phoneFull !== false ? readingKey() : null);   // the reading whose own choice it is, if any
+const bareOn = () => {
+  const key = fullKey();
+  if (key) return state.fullHere?.key === key ? !!state.fullHere.on : true;
+  return sidewaysNow() ? state.bareSide ?? true : !!state.bare;
+};
+// Where the choice is kept: the reading's, or the pages'. setBare also keeps it and draws it.
+function putBare(on) {
+  const key = fullKey();
+  if (key) state.fullHere = { key, on };
+  else if (sidewaysNow()) state.bareSide = on; else state.bare = on;
+}
+function setBare(on) { putBare(on); save(); paintBare(); }
 function paintBare() {
-  const on = bareOn(), b = $('bare');
+  const on = bareOn(), b = $('bare'), reading = !!readingKey();
   document.body.classList.toggle('bare', on);
+  document.body.classList.toggle('fullable', reading);   // a phone with a document in front: the toggle over the page is there either way
   b.setAttribute('aria-pressed', on);
   b.title = on ? 'Show the tabs and the top bar again' : 'Put the tabs and the top bar away, for more room to read';
   b.setAttribute('aria-label', b.title);
-  if (on) paintBareWhere();
+  bareFull.hidden = !reading;   // made a little further down: paintBare is first called once the page has started
+  bareFull.setAttribute('aria-pressed', on);
+  bareFull.title = on ? 'Leave full screen: the top bar back' : 'Full screen: the top bar away';
+  bareFull.setAttribute('aria-label', bareFull.title);
+  if (on || reading) paintBareWhere();
 }
 $('bare').onclick = () => setBare(!bareOn());
 // The skip buttons, first in the order Tab goes in: to what the pane in use shows (a document's text, a book's or a page's
@@ -841,10 +877,18 @@ bareFind.onclick = () => openFind();
 bareWhere.title = 'Go to a page';
 bareWhere.onclick = () => pageBox(bareWhere, state.active);
 $('mFind').onclick = () => openFind();
-bareBar.append(bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
+// Full screen's toggle on a phone, first over the page's top left (see readingKey): drawn as the note box's (#bare), the
+// corners out or in. While the bars are out it is there alone (the rest of this bar is in the top bar then).
+const bareFull = el('button', 'ic');
+bareFull.id = 'bareFull';
+bareFull.type = 'button';
+bareFull.hidden = true;
+bareFull.append($('bare').querySelector('svg').cloneNode(true));
+bareFull.onclick = () => setBare(!bareOn());
+bareBar.append(bareFull, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
-  if (sidewaysNow()) state.bareSide = false; else state.bare = false;
+  putBare(false);
   paintBare();
   if (seekOn()) { save(); openSeek(); setSettingsOpen(true); return; }
   setSideOpen(true);
@@ -858,7 +902,9 @@ function paintBareWhere() {
   const v = views[state.active], w = v?.where, bar = v?.body?.querySelector('.viewbar'), shown = !!bar?.offsetHeight;
   bareBar.style.top = (shown ? bar.getBoundingClientRect().bottom - $('work').getBoundingClientRect().top : 0) + 6 + 'px';
   const open = state.panes[state.active]?.active, said = shown && !!bar.querySelector('.pdfwhere')?.offsetHeight;   // `said`: the PDF's own bar is showing, page, − and + and all
-  bareWhere.textContent = w && w.path === open && !said ? w.text : '';
+  const at = w && w.path === open && !said ? w.text : '';
+  bareWhere.textContent = phone.matches ? at.replace(/^page (\d+) of (\d+)$/, '$1 / $2') : at;   // a phone's row is short: TAATAP has its top right corner
+  bareWhere.title = at ? at + ': go to a page' : 'Go to a page';
   bareLess.hidden = bareMore.hidden = !(v?.zoom?.path === open && isPdf(open || '')) || said;
   bareTools.hidden = !isPdf(open || '');
   bareFind.hidden = !(isPdf(open || '') ? v?.pdfFind?.path === open : findable(open));
@@ -1622,6 +1668,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
 // A phone: a narrow window, or a touch screen turned on its side (wider than a narrow window, but short). On its side its
 // drawers sit beside the page (`docked`), so choosing something in one leaves it open.
 const phone = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)'), touch = matchMedia('(pointer: coarse)');
+phone.addEventListener('change', () => paintBare());   // full screen is a phone's (readingKey)
 const docked = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)');
 const away = () => { if (!docked.matches) drawer(null); };   // a drawer goes once something in it is chosen, unless it is beside the page
 // A pinch on a picture or a video makes that larger or smaller, where the reader as a whole stays as it is: the
@@ -5189,9 +5236,11 @@ const clearFind = () => { findBox.value = ''; asideShown.on = false; findBox.dis
 findBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { clearFind(); findBox.blur(); } });
 findClear.onclick = () => { clearFind(); findBox.focus(); };   // the × over the end of the box
 async function findInside(q, terms = parseFind(q), any = findAny()) {
+  const asked = [...q].slice(0, QUERY_MOST).join('');   // the hub reads 200 characters, as js/find.js does
   try {
-    const r = await call('/api/search?q=' + encodeURIComponent(q) + (any ? '&any=1' : ''), { quiet: true });
+    const r = await call('/api/search?q=' + encodeURIComponent(asked) + (any ? '&any=1' : ''), { quiet: true });
     if (r.ok) return await r.json();
+    if (r.status === 400) return [];   // nothing to look for in it (commas, letters alone): not "out of reach", which would answer from the copies alone
   } catch { /* out of reach: fall through to what is kept here */ }
   // The copies kept on this device, read the way the server reads (js/find.js): a document is found when every term
   // (or one) is in it; its lines that hold a term, or a word of one, are shown, three at most.
@@ -5201,7 +5250,8 @@ async function findInside(q, terms = parseFind(q), any = findAny()) {
     if (isBinary(d.path) || !kept.has(d.path) || gateOf(d.path)) continue;
     const copy = await idb.get('docs', keyOf(d.path));
     if (!copy?.text) continue;
-    const text = isHtml(d.path) ? markupAway(copy.text) : copy.text;
+    const start = copy.text.length > FIND_HEAD ? copy.text.slice(0, FIND_HEAD) : copy.text;   // its first 2 MB, as the hub searches (REVIEW.md 167)
+    const text = isHtml(d.path) ? markupAway(start) : start;
     if (!foundFind(terms, text, any)) continue;
     const lines = text.split('\n');
     let n = 0;
@@ -5295,8 +5345,9 @@ function drawFound() {
     const typed = findTag ? [findTag.name].filter(Boolean) : findTerms.map((t) => t.text);
     const tagsFound = findTag ? tagsShown().filter((g) => findTag.tags.has(g.tag.toLowerCase())) : typed.length && finding.length >= 2 ? tagsShown().filter((g) => (findAny() ? typed.some : typed.every).call(typed, (w) => tagMatches(g.tag, w))) : [];
     const collsFound = typed.length && finding.length >= 2 ? collections.filter((c) => c.name && foundFind(parseFind(typed.join(', ')), c.name, findAny() || !!findTag)) : [];
-    for (const g of tagsFound.slice(0, 8)) row('#' + g.tag, 'tag', `${countOf(tagCount(g), 'thing')}${Object.keys(tagLocks()).some((k) => k.toLowerCase() === g.tag.toLowerCase()) ? ' · locked' : ''}`, (e) => openDoc(tagPath(g.tag), { side: aside(e) }), { path: tagPath(g.tag) });
-    for (const c of collsFound.slice(0, 6)) row(c.name, 'collection', isGroup(c) ? `a group of ${countOf((c.tags || []).length, 'tag')}` : countOf((c.items || []).length, 'item'), (e) => openDoc(collPath(c.id), { side: aside(e) }), { path: collPath(c.id) });
+    // A locked one says so and nothing of what it holds (the hub sends it shut: a count would be 0, or tell too much).
+    for (const g of tagsFound.slice(0, 8)) row('#' + g.tag, 'tag', Object.keys(tagLocks()).some((k) => k.toLowerCase() === g.tag.toLowerCase()) ? 'locked' : countOf(tagCount(g), 'thing'), (e) => openDoc(tagPath(g.tag), { side: aside(e) }), { path: tagPath(g.tag) });
+    for (const c of collsFound.slice(0, 6)) row(c.name, 'collection', collLocks()[c.id] ? 'locked' : isGroup(c) ? `a group of ${countOf((c.tags || []).length, 'tag')}` : countOf((c.items || []).length, 'item'), (e) => openDoc(collPath(c.id), { side: aside(e) }), { path: collPath(c.id) });
     if (tagsFound.length > 8 || collsFound.length > 6) foundEl.append(el('div', 'sub', `and ${[tagsFound.length > 8 ? countOf(tagsFound.length - 8, 'tag') : '', collsFound.length > 6 ? countOf(collsFound.length - 6, 'collection') : ''].filter(Boolean).join(' and ')} more: type more of the name`));
   }
   const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path, findAny()));
@@ -6440,7 +6491,7 @@ bareSeek.setAttribute('aria-label', 'Search');
 bareSeek.innerHTML = SEEK_ICON;
 bareSeek.hidden = true;
 bareSeek.onclick = () => openSeek();
-bareBar.prepend(bareSeek);
+bareFull.after(bareSeek);   // after full screen's toggle, which is first while a document is in front on a phone
 // Switched on from the sidebar's settings, the sidebar goes: the search opens on the settings, to show where they went.
 // Switched off from the search, the sidebar comes back on them.
 $('navToggle').onclick = () => {
@@ -13895,6 +13946,7 @@ function paintPhoneBar() {
   b.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, b); };
   b.onclick = () => { if (listed) listed = false; else goBack(state.active); };
   $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
+  bareFind.innerHTML = '<span>find</span>' + SEEK_ICON;   // the word on a computer; on a phone the magnifier, as in its top bar (the row over the page is short there)
   $('mHead').onclick = (e) => {
     if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
     if (!$('tocBtn').hidden && getComputedStyle($('tocBtn')).display !== 'none') $('tocBtn').click();
@@ -14817,6 +14869,7 @@ function chrome({ notes: withNotes = true } = {}) {
   }
   renderOutline();
   paintTocBtn();
+  paintBare();   // on a phone a document in front is full screen by its own choice (readingKey), a page by the pages'
   renderContext();
   if (withNotes || moved) renderNotes(false);
   paintWay();   // the way back along links followed, over the page now in front
@@ -16792,7 +16845,7 @@ function orgFiles(host) {
   // Each file's parts by the pattern, with where it is ({folder}, {path}: its folders by the names the reader gives them).
   const placeOfRow = (r) => namePlace(r.path, givenName);
   const patOf = (r) => { if (!patMatch.has(r.path)) { const parts = patC?.tokens ? nameParts(patC, r.path.split('/').pop()) : null; patMatch.set(r.path, parts && Object.assign(parts, placeOfRow(r))); } return patMatch.get(r.path); };
-  const newNameOf = (parts) => (parts && patT && !patT.error ? formatName(withTail(pat.to, pat.tail), parts) : '');
+  const newNameOf = (parts) => (parts && patT && !patT.error ? formatName(pat.to, parts, nameTail(parts, pat.tail)) : '');
   const patSay = el('p', 'sub orgPatSay'), patParts = el('p', 'sub orgPatParts');
   const readPattern = () => { patC = compileName(pat.match); patT = templateNames(pat.to); patMatch = new Map(); };
   if (pat.on) {
@@ -16925,7 +16978,7 @@ function orgFiles(host) {
   scroll.addEventListener('scroll', () => requestAnimationFrame(paint), { passive: true });
   org.paintTable = () => {
     const rows = orgRows(), s = sel();
-    shown = sortRows(filterRows(rows, v), v.sort);
+    shown = sortRows(filterRows(rows, v), v.sort, pat.on ? { tags: (r) => newNameOf(patOf(r)) || null } : {});   // with the pattern, the last column is the new name
     if (pat.on) {
       const before = shown.length;
       const matching = patC?.tokens ? shown.filter((r) => patOf(r)) : [];

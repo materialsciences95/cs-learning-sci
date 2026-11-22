@@ -528,7 +528,15 @@ print(sorted((d['title'].replace(sys.argv[1], '<long>'), d.get('asked', '').repl
   req "files of a folder"     body "$B/api/files?path=up"
   # When each was made on the hub's disk (an upload: when it arrived), where the disk keeps it: a whole number of seconds,
   # never after the time it was last written (give or take a second's rounding), never ahead of now.
-  echo "## files: when each was added"; curl -s -b "$JAR" "$B/api/files?path=up" | "$PY" -c 'import sys,json,time; L=json.load(sys.stdin); print(len(L) > 0 and all(type(e["added"]) is int and 0 < e["added"] <= e["changed"] + 1 and e["added"] <= time.time() + 5 for e in L if "added" in e))'
+  # Whether this disk keeps when a file was made (Windows and macOS do; Linux by `stat -c %W`, 0 or "-" where it does
+  # not, as on tmpfs): "added" must then be on every file, and on none where it does not. True either way, so the line is
+  # the same on every machine, and the field missing where the disk keeps it fails (the review of pull request 85: it
+  # passed with no "added" at all, which proved nothing of the Windows half).
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|Darwin) BORN=1 ;;
+    *) BF="$(ls "$WORK/cpp/ws/up" | head -1)"; BW="$(stat -c %W "$WORK/cpp/ws/up/$BF" 2>/dev/null)"; case "$BW" in ''|0|-|*[!0-9]*) BORN=0 ;; *) BORN=1 ;; esac ;;
+  esac
+  echo "## files: when each was added"; curl -s -b "$JAR" "$B/api/files?path=up" | "$PY" -c 'import sys,json,time; L=json.load(sys.stdin); kept=sys.argv[1]=="1"; print(len(L) > 0 and all(type(e["added"]) is int and 0 < e["added"] <= e["changed"] + 1 and e["added"] <= time.time() + 5 for e in L if "added" in e) and (all("added" in e for e in L) if kept else not any("added" in e for e in L)))' "$BORN"
   # The same bytes are one item (ORGANIZATION.md, step 4): an upload that asks to merge is not written again.
   FRESH_SHA=$(printf '# Fresh' | sha256sum | cut -c1-64)
   req "upload the same bytes, merged" body -X POST --data-binary '# Fresh' "$B/api/upload?path=mg/fresh%20copy.md&merge=1"
@@ -602,6 +610,23 @@ for l in open(sys.argv[1]):
   req "search: keywords in any order"       body "$B/api/search?q=one%20body"
   req "search: a comma with no space after" body "$B/api/search?q=first,body"
   req "search: nothing but commas"          body "$B/api/search?q=,%20,%20,"
+  # The review of pull request 85 (REVIEW.md 167): capitals past ASCII folded (hub/js/find.js the same), a word after a
+  # curly quote or a dash, three different lines of a document though a term is three times on one, the length in
+  # characters, and with any term a document holding every term not crowded out by those holding one. The files are
+  # there only for these requests.
+  mkdir -p "$WORK/cpp/ws/srch"
+  printf 'ÜBER ALLES und ИСТИНА, Ωμέγα\n' > "$WORK/cpp/ws/srch/uni.md"
+  printf 'the \xe2\x80\x9cquorum\xe2\x80\x9d grows\nvote\xe2\x80\x94quorum\n' > "$WORK/cpp/ws/srch/quotes.md"
+  printf 'line one\nrepeat repeat repeat\nline three\nline four repeat\nline five\nrepeat at six\n' > "$WORK/cpp/ws/srch/repeat.md"
+  for i in $(seq 1 25); do printf 'crowd one\ncrowd two\ncrowd three\n' > "$WORK/cpp/ws/srch/c$i.md"; done
+  printf 'crowd here\nand the lone ranger\n' > "$WORK/cpp/ws/srch/zz-both.md"
+  req "search: a capital past ASCII"        body "$B/api/search?q=%C3%BCber,%20%D0%B8%D1%81%D1%82%D0%B8%D0%BD%D0%B0,%20%CF%89%CE%BC%CE%AD%CE%B3%CE%B1"
+  req "search: a word after a curly quote"  body "$B/api/search?q=grows%20quorum,%20quorum%20vote"
+  req "search: three lines, not one"        body "$B/api/search?q=repeat"
+  req "search: 70 characters of 3 bytes"    body "$B/api/search?q=$(printf '%%E6%%96%%87%.0s' $(seq 1 70))"
+  req "search: 201 characters"              body "$B/api/search?q=$(printf 'a%.0s' $(seq 1 201))"
+  echo "## search: any term, every term first"; curl -s -b "$JAR" "$B/api/search?q=crowd,%20lone%20ranger&any=1" | "$PY" -c 'import sys,json; h=json.load(sys.stdin); print(len(h), "srch/zz-both.md" in [x["path"] for x in h], h[0]["path"] if h else None)'
+  rm -rf "$WORK/cpp/ws/srch"
   req "raw hidden file"         body "$B/raw/.hidden.md"
   req "doc hidden file"         body "$B/api/doc?path=.hidden.md"
   TAG="$(curl -s -o /dev/null -D - "$B/app.js" | tr -d '\r' | awk -F': ' 'tolower($1)=="etag"{print $2}')"

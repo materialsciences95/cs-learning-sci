@@ -56,8 +56,10 @@ inline bool info(const std::string &path, bool &dir, uint64_t &size) {
 inline bool file_size(const std::string &path, uint64_t &size) { bool dir; return info(path, dir, size) && !dir; }
 
 // When `path` was made on this disk (its creation, or "birth", time), in seconds since 1970; 0 when the system or the
-// disk does not keep it. A file the hub wrote (an upload) was made when it arrived, which no later change moves, unlike
-// the time it was last written (`Entry::time`). Linux: statx's STATX_BTIME (glibc 2.28, a disk that keeps it: ext4,
+// disk does not keep it. A file the hub wrote (an upload) was made when it arrived, unlike the time it was last written
+// (`Entry::time`); but a file written anew in its place (an upload with replace=1, an edited scan, a published piece:
+// every write goes to a new file renamed over the old) is a new file on Linux and macOS, made then; Windows may keep
+// the old file's time (NTFS carries it over a rename to a name just taken away), so the two can differ there. Linux: statx's STATX_BTIME (glibc 2.28, a disk that keeps it: ext4,
 // btrfs, xfs; not tmpfs or some network disks); macOS: st_birthtimespec; Windows: the creation time of the file's
 // attributes. Follows links, as stat() does. (22 November 2026: Organize's "Added" column; REVIEW.md 165.)
 inline int64_t born(const std::string &path) {

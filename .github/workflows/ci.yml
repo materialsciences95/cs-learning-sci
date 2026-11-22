@@ -93,6 +93,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet
         run: node hub/test/scale.mjs
+      - name: Every module the page loads kept by the service worker, so it starts with the hub out of reach
+        run: node hub/test/shell.mjs
       - name: Build the server
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" hubd
       - name: Server tests (unit checks, recorded answers, links, folders served where they are)

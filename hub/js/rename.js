@@ -18,12 +18,20 @@
 // the file is in) and {path} (every folder it is in, " - " between them: "Books - Computing"). A part with nothing in
 // it leaves no empty brackets or dangling dashes behind. And, asked the same day ("append the folder name (last slug or
 // whole path) to the end of the new in hub filename"), the folder or the whole path can be put at the end of every
-// new name, before its ending, by `tail` ('folder' or 'path': withTail).
+// new name, before its ending, by `tail` ('folder' or 'path': format's `tail`, tailOf).
 //
 // The name made is the name the hub shows for the file (its "name" detail): the file on the disk keeps its own, so
 // nothing that names it by its path (notes, tags, kept copies) is touched.
 
 export const PATTERN_MOST = 300, FIELDS_MOST = 12, NAME_MOST = 200;
+// A name is kept as a detail of at most 300 bytes of UTF-8 (meta.js FIELD_MOST, the server's META_FIELD_MOST): a
+// longer one was cut there, its ending with it, or refused by the hub. So a name is cut to that too, here, its ending
+// kept (the review of pull request 85; REVIEW.md 166).
+export const NAME_BYTES = 300;
+// Small letters with every character where it was ("İ", whose small letter is two characters, made "i"): the parts
+// are cut out of the name by where they were found in this.
+const lowKeep = (x) => String(x).replace(/\u0130/g, 'i').toLowerCase();
+const bytesOf = (x) => new TextEncoder().encode(x).length;
 const NAME = /^[A-Za-z][A-Za-z0-9_]{0,23}$/;
 const BUILT_IN = new Set(['name', 'ext', 'folder', 'path']);
 
@@ -48,7 +56,7 @@ export function compile(pattern) {
     const open = p.indexOf('{', i);
     const lit = p.slice(i, open < 0 ? p.length : open);
     if (lit.includes('}')) return fail('A “}” with no “{” before it.');
-    if (lit) tokens.push({ kind: 'lit', text: lit.toLowerCase() });
+    if (lit) tokens.push({ kind: 'lit', text: lowKeep(lit) });
     if (open < 0) break;
     const close = p.indexOf('}', open);
     if (close < 0) return fail('A “{” that is not closed.');
@@ -92,7 +100,7 @@ const isDigit = (c) => c >= '0' && c <= '9';
 // The parts of one file name, or null when it does not match: { name: the old stem, ext, …each named part, trimmed }.
 export function partsOf(compiled, file) {
   if (!compiled?.tokens) return null;
-  const [stem, ext] = splitName(file), raw = stem.trim(), s = raw.toLowerCase(), T = compiled.tokens, tried = new Set(), got = [];
+  const [stem, ext] = splitName(file), raw = stem.trim(), s = lowKeep(raw), T = compiled.tokens, tried = new Set(), got = [];
   // Whether the pieces from `k` on can take s from `at` to its end; what each named part took is put in `got`.
   const go = (k, at) => {
     if (k === T.length) return at === s.length;
@@ -117,7 +125,9 @@ export function partsOf(compiled, file) {
   return out;
 }
 
-const caps = (s) => s.toLowerCase().replace(/(^|[\s\-–—(\[{"'“‘/])(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
+// Each word capitalised: after a space, a dash, a bracket, a quote or a slash; after a straight apostrophe only where it
+// opens a quotation ("'Tis", not "Hitchhiker'S").
+const caps = (s) => s.toLowerCase().replace(/(^|[\s\-–—(\[{"“‘/]|(?<![\p{L}\p{N}])')(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
 // Which names a template asks for, and whether it can be read: { names, error }.
 export function templateNames(template) {
   const t = String(template ?? ''), names = [];
@@ -132,36 +142,54 @@ export function templateNames(template) {
   if (/[{}]/.test(t.replace(/\{[^{}]*\}/g, ''))) return { names, error: 'A brace that is not closed.' };
   return { names, error: '' };
 }
-// A name with nothing a name may not have: no slash, no control character, at most NAME_MOST characters (its ending kept).
+// A name with nothing a name may not have: no slash, no control character, at most NAME_MOST characters and NAME_BYTES
+// bytes (its ending kept: the rest is cut, a whole character at a time).
 export function cleanName(s, ext = '') {
   let t = String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[/\\]/g, '-').replace(/\s+/g, ' ').trim();
   const tail = ext ? '.' + ext : '';
   if (tail && t.toLowerCase().endsWith(tail.toLowerCase())) t = t.slice(0, -tail.length).trim();
-  t = [...t].slice(0, Math.max(1, NAME_MOST - tail.length)).join('').trim();
+  const cs = [...t].slice(0, Math.max(1, NAME_MOST - tail.length)), room = NAME_BYTES - bytesOf(tail);
+  let used = bytesOf(cs.join(''));
+  while (cs.length > 1 && used > room) used -= bytesOf(cs.pop());
+  t = cs.join('').trim();
   return t ? t + tail : '';
 }
-// The new name for a file's parts. Unknown parts are empty; then brackets with nothing in them go, as do separators
-// left at either end or doubled ("Smith -  - Title" → "Smith - Title"). The ending is put back unless the template
-// placed {ext} itself.
-export function format(template, parts) {
+// The new name for a file's parts. Unknown parts are empty; then what an empty part leaves behind goes: brackets with
+// nothing else in them, a separator doubled by it ("Smith - {year} - Title" with no year → "Smith - Title"), and one left
+// at either end. Only there: a part's own text and the template's own (its "--- --", "select()", ".NET") are never
+// rewritten (the review of pull request 85; REVIEW.md 166). The ending is put back unless the template placed {ext}
+// itself; `tail` (the folder's or the path's name, withTail) goes after the rest, before the ending.
+const GONE = '\u0001';   // where an empty part was, while what it left is tidied
+const SEP = '[-–—|·,;]';
+export function format(template, parts, tail = '') {
   const t = String(template ?? '');
-  const lookup = new Map(Object.entries(parts || {}).map(([k, v]) => [k.toLowerCase(), String(v ?? '')]));
+  const lookup = new Map(Object.entries(parts || {}).map(([k, v]) => [k.toLowerCase(), String(v ?? '').replace(/\u0001/g, '')]));
   let out = t.replace(/\{([^{}]*)\}/g, (_, body) => {
     const [name, how = ''] = body.split(':').map((x) => x.trim());
     const v = lookup.get(name.toLowerCase()) ?? '';
     const h = how.toLowerCase();
-    return h === 'upper' ? v.toUpperCase() : h === 'lower' ? v.toLowerCase() : h === 'title' ? caps(v) : v;
+    return !v.trim() ? GONE : h === 'upper' ? v.toUpperCase() : h === 'lower' ? v.toLowerCase() : h === 'title' ? caps(v) : v;
   });
   for (let n = 0; n < 4; n++) {
     const before = out;
-    out = out.replace(/\(\s*\)|\[\s*\]|“\s*”|"\s*"/g, '')                       // brackets left empty
-      .replace(/\s*([-–—|·,;])\s*(?:[-–—|·,;]\s*)+/g, ' $1 ')                   // a separator doubled by an empty part
-      .replace(/\s+/g, ' ').trim()
-      .replace(/^[-–—|·,;:._\s]+|[-–—|·,;:_\s]+$/g, '');                        // and at either end
+    out = out.replace(/\u0001(?:\s*\u0001)+/g, GONE)                                               // empty parts side by side: one
+      .replace(/\(\s*\u0001\s*\)|\[\s*\u0001\s*\]|\{\s*\u0001\s*\}|“\s*\u0001\s*”|"\s*\u0001\s*"|'\s*\u0001\s*'/g, GONE)   // brackets round nothing
+      .replace(new RegExp(`(${SEP}(?:[\\s]*${SEP})*)\\s*\u0001\\s*${SEP}(?:\\s*${SEP})*`, 'g'), '$1 ')   // a separator doubled by it: the first kept
+      .replace(new RegExp(`^\\s*\u0001\\s*(?:${SEP}|[:._])*\\s*|\\s*(?:${SEP}|[:_])*\\s*\u0001\\s*$`, 'g'), '');   // and at either end
     if (out === before) break;
   }
-  const ext = parts?.ext || '';
-  return /\{\s*ext\s*(:[^}]*)?\}/i.test(t) ? cleanName(out) : cleanName(out, ext);
+  out = out.replace(/\s*\u0001\s*/g, ' ').trim();
+  const ext = parts?.ext || '', own = /\{\s*ext\s*(:[^}]*)?\}/i.test(t);
+  out = own ? cleanName(out) : cleanName(out, ext);
+  return tail ? withTailOf(out, own ? '' : ext, tail) : out;
+}
+// A name with `name` put at its end, before its ending (the file's, or one the template wrote itself: ".pdf").
+function withTailOf(made, ext, name) {
+  const v = String(name ?? '').trim();
+  if (!v) return made;
+  const end = ext && made.toLowerCase().endsWith('.' + ext.toLowerCase()) ? '.' + ext : (/\.[A-Za-z0-9]{1,8}$/.exec(made)?.[0] || '');
+  const stem = end ? made.slice(0, -end.length) : made;
+  return cleanName(`${stem} - ${v}`, end.slice(1));
 }
 
 // Where a file is, as parts of every name: { folder: the folder it is in, path: every folder it is in, " - " between
@@ -172,7 +200,10 @@ export function placeOf(path, nameOf = (f) => f.split('/').pop()) {
   return { folder: names[names.length - 1] || '', path: names.join(' - ') };
 }
 // The template with the folder ('folder') or the whole path ('path') put at its end, before ".{ext}" where it ends so.
+// What a name is given is made by `format` with the folder's or the path's name as its `tail` (tailOf), which also puts
+// it before an ending the template writes itself ("{title}.pdf"): this is the template as it reads, to show it.
 export const TAILS = ['', 'folder', 'path'];
+export const tailOf = (parts, tail) => (tail === 'folder' ? parts?.folder || '' : tail === 'path' ? parts?.path || '' : '');
 export function withTail(template, tail) {
   const t = String(template ?? '');
   if (tail !== 'folder' && tail !== 'path') return t;
@@ -184,7 +215,6 @@ export function withTail(template, tail) {
 // or the path put at the end of each (withTail). → { renamed: [{ path, from, to, parts }], same: n (the name would
 // not change), missed: [paths], clashes: [[paths]] (two or more given one name in one folder), error }.
 export function plan(files, pattern, template, { tail = '' } = {}) {
-  template = withTail(template, tail);
   const c = compile(pattern), t = templateNames(template);
   const out = { renamed: [], same: 0, missed: [], clashes: [], error: c.error || t.error };
   if (out.error) return out;
@@ -195,7 +225,7 @@ export function plan(files, pattern, template, { tail = '' } = {}) {
     const from = f.name || String(f.path).split('/').pop(), parts = partsOf(c, from);
     if (!parts) { out.missed.push(f.path); continue; }
     Object.assign(parts, f.place || placeOf(f.path));
-    const to = format(template, parts);
+    const to = format(template, parts, tailOf(parts, tail));
     if (!to || to === from) { out.same++; continue; }
     out.renamed.push({ path: f.path, from, to, parts });
     const key = String(f.path).slice(0, Math.max(0, String(f.path).lastIndexOf('/') + 1)) + to.toLowerCase();

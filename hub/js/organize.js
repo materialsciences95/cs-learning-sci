@@ -317,18 +317,24 @@ export function filterRows(rows, f = {}) {
 }
 // In the order asked: `sort` { col (one of COLUMNS), dir (1 or -1) }. A size or a time not known goes last either way;
 // ties by the path, so the order is the same each time.
-export function sortRows(rows, sort = { col: 'folder', dir: 1 }) {
+export function sortRows(rows, sort = { col: 'folder', dir: 1 }, keys = {}) {
   const dir = sort.dir === -1 ? -1 : 1, col = COLUMNS.includes(sort.col) ? sort.col : 'folder';
-  const key = {
-    name: (r) => r.name, folder: (r) => r.folder + '\u0000' + r.name, kind: (r) => r.kind, type: (r) => r.type,
+  // What each column shows is what it sorts by: a name given in the draft is the Name column's (the review of pull
+  // request 85: it sorted by the old name under the new one). `keys` gives a column another key (the names-by-pattern
+  // panel shows the new name the pattern makes where the tags are); null there is a value not known, last either way.
+  const key = keys[col] || {
+    name: (r) => r.newName || r.name, folder: (r) => r.folder, kind: (r) => r.kind, type: (r) => r.type,
     size: (r) => r.size, changed: (r) => r.changed, added: (r) => r.added, opened: (r) => r.opened, tags: (r) => r.tags.filter((t) => !t.off).length + r.adds.length,
   }[col];
-  return [...rows].sort((a, b) => {
-    const x = key(a), y = key(b);
-    if (MAY_BE_UNKNOWN.has(col)) { if (x == null && y == null) return natural(a.path, b.path); if (x == null) return 1; if (y == null) return -1; }
+  const unknown = MAY_BE_UNKNOWN.has(col) || !!keys[col];
+  // The folder, then the name within it: never the two joined by a character the collator passes over (U+0000 was,
+  // and "Java" and "JavaScript" went in among each other).
+  const then = col === 'folder' ? (a, b) => natural(a.newName || a.name, b.newName || b.name) : () => 0;
+  return rows.map((r) => [r, key(r)]).sort(([a, x], [b, y]) => {
+    if (unknown) { if (x == null && y == null) return natural(a.path, b.path); if (x == null) return 1; if (y == null) return -1; }
     const c = typeof x === 'number' && typeof y === 'number' ? x - y : natural(x, y);
-    return c * dir || natural(a.path, b.path);
-  });
+    return c * dir || then(a, b) * dir || natural(a.path, b.path);
+  }).map(([r]) => r);
 }
 
 // ---- duplicates ----------------------------------------------------------------------------------------------------

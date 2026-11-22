@@ -3236,11 +3236,63 @@ static bool in_page_folder(const string &abs) { return abs == WWW || starts_with
 // after it is part of a term ("1,000"). A term is found in a text as a string (as typed, anywhere) or as keywords (each
 // of its words of two characters or more at the start of a word, in any order); a string ranks above keywords. A
 // document (or a saved link) is found when every term is, or, with `any`, when one is. Terms of fewer than two
-// characters are left out; at most eight. Letter case: the text and the terms are lowered (ASCII letters, as before).
+// characters are left out; at most eight.
+// Letter case (since the review of pull request 85, 22 November 2026; REVIEW.md 167): the text and the terms are folded
+// for ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic, each letter to a small letter of as many bytes (fold_utf8),
+// so a place found in the folded text is the same place in the text; "İ" (U+0130) is left as it is. find.js's `fold`
+// is the same table. A word starts after anything that is not a letter or a digit (word_before): past ASCII, Latin-1's
+// punctuation and signs, general punctuation (dashes, curly quotes, the thin and no-break spaces), arrows, CJK and
+// full-width punctuation are not letters.
 struct SearchTerm { string text; Strings words; };
-static const size_t SEARCH_TERMS_MOST = 8;
+static const size_t SEARCH_TERMS_MOST = 8, SEARCH_QUERY_MOST = 200;   // terms; characters asked
 static size_t chars_of(const string &s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
-static bool word_char(unsigned char c) { return std::isalnum(c) || c >= 0x80; }
+static uint32_t fold_cp(uint32_t c) {
+  if (c >= 0x41 && c <= 0x5a) return c + 0x20;
+  if (c >= 0xc0 && c <= 0xde && c != 0xd7) return c + 0x20;
+  if (c >= 0x100 && c <= 0x137 && c % 2 == 0 && c != 0x130) return c + 1;
+  if (c >= 0x139 && c <= 0x148 && c % 2 == 1) return c + 1;
+  if (c >= 0x14a && c <= 0x177 && c % 2 == 0) return c + 1;
+  if (c == 0x178) return 0xff;
+  if (c >= 0x179 && c <= 0x17e && c % 2 == 1) return c + 1;
+  if (c == 0x386) return 0x3ac;
+  if (c >= 0x388 && c <= 0x38a) return c + 0x25;
+  if (c == 0x38c) return 0x3cc;
+  if (c == 0x38e || c == 0x38f) return c + 0x3f;
+  if (c >= 0x391 && c <= 0x3ab && c != 0x3a2) return c + 0x20;
+  if (c >= 0x400 && c <= 0x40f) return c + 0x50;
+  if (c >= 0x410 && c <= 0x42f) return c + 0x20;
+  return c;
+}
+// In place: every letter of the table above made small. A two-byte letter stays two bytes (each one the table folds is
+// between U+0080 and U+07FF, and so is what it becomes), so nothing moves.
+static void fold_utf8(string &s) {
+  for (size_t i = 0; i < s.size(); i++) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) { if (c >= 'A' && c <= 'Z') s[i] = static_cast<char>(c + 0x20); continue; }
+    if ((c & 0xE0) != 0xC0 || i + 1 >= s.size() || (static_cast<unsigned char>(s[i + 1]) & 0xC0) != 0x80) continue;
+    const uint32_t cp = ((c & 0x1Fu) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3Fu), to = fold_cp(cp);
+    if (to != cp) { s[i] = static_cast<char>(0xC0 | (to >> 6)); s[i + 1] = static_cast<char>(0x80 | (to & 0x3F)); }
+    i++;
+  }
+}
+static string folded(string s) { fold_utf8(s); return s; }
+static bool not_word(uint32_t c) {
+  return (c >= 0xa0 && c <= 0xbf) || c == 0xd7 || c == 0xf7 || (c >= 0x2000 && c <= 0x206f) || (c >= 0x2190 && c <= 0x21ff) || (c >= 0x3000 && c <= 0x303f) || (c >= 0xff01 && c <= 0xff0f);
+}
+// Whether the character that ends just before `at` is a letter or a digit (so `at` is not the start of a word).
+static bool word_before(const string &hay, size_t at) {
+  if (at == 0) return false;
+  const unsigned char last = static_cast<unsigned char>(hay[at - 1]);
+  if (last < 0x80) return std::isalnum(last) != 0;
+  size_t k = at - 1;
+  while (k > 0 && at - k < 4 && (static_cast<unsigned char>(hay[k]) & 0xC0) == 0x80) k--;
+  const unsigned char lead = static_cast<unsigned char>(hay[k]);
+  const int extra = (lead & 0xE0) == 0xC0 ? 1 : (lead & 0xF0) == 0xE0 ? 2 : (lead & 0xF8) == 0xF0 ? 3 : -1;
+  if (extra < 0 || k + extra != at - 1) return true;   // not a whole character: taken for a letter, as before
+  uint32_t cp = lead & (extra == 1 ? 0x1Fu : extra == 2 ? 0x0Fu : 0x07u);
+  for (size_t j = k + 1; j < at; j++) cp = (cp << 6) | (static_cast<unsigned char>(hay[j]) & 0x3Fu);
+  return !not_word(cp);
+}
 static std::vector<SearchTerm> search_terms(const string &q) {
   std::vector<SearchTerm> out;
   size_t at = 0;
@@ -3275,7 +3327,7 @@ static std::vector<SearchTerm> search_terms(const string &q) {
 // Where `word` starts a word in `hay`, from `from`, or npos.
 static size_t word_at(const string &hay, const string &word, size_t from = 0) {
   for (size_t at = hay.find(word, from); at != string::npos; at = hay.find(word, at + 1))
-    if (at == 0 || !word_char(static_cast<unsigned char>(hay[at - 1]))) return at;
+    if (!word_before(hay, at)) return at;
   return string::npos;
 }
 // 2: the term as a string; 1: as keywords; 0: not there.
@@ -3285,15 +3337,17 @@ static int term_in(const SearchTerm &t, const string &hay) {
   for (const string &w : t.words) if (word_at(hay, w) == string::npos) return 0;
   return 1;
 }
-// 0: not found (every term, or with `any` one, is wanted); 1: found, some term only as keywords; 2: found, each term
-// that was found as a string (the closer finds, put first).
+// 0: not found (every term, or with `any` one, is wanted); 1: found, some term only as keywords or (with `any`) not
+// at all; 2: found, every term as a string (the closer finds, put first). With `any`, a document holding one term as
+// typed is not a closer find than one holding them all: it was, and 60 of them could crowd that one out (the review of
+// pull request 85).
 static int terms_found(const std::vector<SearchTerm> &terms, const string &hay, bool any) {
   bool one = false, strings = true;
   for (const SearchTerm &t : terms) {
     const int in = term_in(t, hay);
     if (!in && !any) return 0;
     one = one || in > 0;
-    strings = strings && in != 1;
+    strings = strings && in == 2;
   }
   return one ? (strings ? 2 : 1) : 0;
 }
@@ -3386,8 +3440,9 @@ static void search_links(const string &abs, const string &name, const string &re
     hay.reserve(text.size());
     for (size_t i = 0; i < text.size(); i++) {
       if (text[i] == '\\' && i + 1 < text.size() && text[i + 1] == '/') continue;
-      hay += static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
+      hay += text[i];
     }
+    fold_utf8(hay);
     if (!terms_found(terms, hay, any)) return;
   }
   bool more = false;
@@ -3403,12 +3458,12 @@ static void search_links(const string &abs, const string &name, const string &re
     where.push_back(&it.page);
     for (const links::Link &l : it.media) where.push_back(&l.url);
     string all;   // the item as one text: found when every term (or one) is in it
-    for (const string *s : where) { all += lower(*s); all += '\n'; }
+    for (const string *s : where) { all += folded(*s); all += '\n'; }
     const int strength = terms_found(terms, all, any);
     if (!strength || !out.room(strength)) continue;
     for (const string *s : where) {
       size_t at = 0, len = 0;
-      if (!term_where(terms, lower(*s), at, len)) continue;
+      if (!term_where(terms, folded(*s), at, len)) continue;
       cJSON *hit = cJSON_CreateObject();
       cJSON_AddStringToObject(hit, "path", rel.c_str());
       cJSON_AddNumberToObject(hit, "item", static_cast<double>(k));
@@ -3436,15 +3491,17 @@ static void search_tree(const string &dir, const string &rel, const Strings &ign
     string text;
     if (!read_start(abs, text, static_cast<size_t>(std::min<uint64_t>(size, std::min<size_t>(2u << 20, most_in_memory()))))) return;
     if (is_html(name)) markup_away(text);   // its words, not its markup
-    const string low = lower(text);
+    const string low = folded(text);
     const int strength = terms_found(terms, low, any);   // the document as a whole: every term (or one) somewhere in it
     if (!strength || !out.room(strength)) return;
     // Its lines that hold a term as a string or a word of one, in their order, three at most: the first few places of
     // each, put in order, one hit a line.
     std::vector<std::pair<size_t, size_t>> places;   // where, how long
+    // Each term's (and each word's) first places on three different lines: three on one line hid the lines after it.
+    const auto next_line = [&low](size_t a) { const size_t e = low.find('\n', a); return e == string::npos ? low.size() : e + 1; };
     for (const SearchTerm &t : terms) {
-      for (size_t a = low.find(t.text), k = 0; a != string::npos && k < 3; a = low.find(t.text, a + 1), k++) places.push_back({a, t.text.size()});
-      for (const string &w : t.words) for (size_t a = word_at(low, w), k = 0; a != string::npos && k < 3; a = word_at(low, w, a + 1), k++) places.push_back({a, w.size()});
+      for (size_t a = low.find(t.text), k = 0; a != string::npos && k < 3; a = low.find(t.text, next_line(a)), k++) places.push_back({a, t.text.size()});
+      for (const string &w : t.words) for (size_t a = word_at(low, w), k = 0; a != string::npos && k < 3; a = word_at(low, w, next_line(a)), k++) places.push_back({a, w.size()});
     }
     std::sort(places.begin(), places.end());
     int line = 1, in_file = 0;
@@ -4393,8 +4450,8 @@ static http::Response answer(http::Request &req) {
 
   if (p == "/api/search" && m == "GET") {
     auto it = req.query.find("q");
-    string q = it == req.query.end() ? "" : lower(squeeze(it->second));
-    if (q.size() < 2 || q.size() > 200) return http::error(400, "search for 2 to 200 characters");
+    string q = it == req.query.end() ? "" : folded(squeeze(it->second));
+    if (chars_of(q) < 2 || chars_of(q) > SEARCH_QUERY_MOST) return http::error(400, "search for 2 to 200 characters");   // characters, not bytes
     const std::vector<SearchTerm> terms = search_terms(q);
     if (terms.empty()) return http::error(400, "search for 2 to 200 characters");   // nothing but commas and letters alone
     auto any = req.query.find("any");

@@ -1752,6 +1752,18 @@ connect-src 'self' https://desk.local:4321 https://pi.local
 200 []
 ## search: nothing but commas
 400 {"error": "search for 2 to 200 characters"}
+## search: a capital past ASCII
+200 [{"line": 1, "path": "srch/uni.md", "text": "\u00dcBER ALLES und \u0418\u0421\u0422\u0418\u041d\u0410, \u03a9\u03bc\u03ad\u03b3\u03b1"}]
+## search: a word after a curly quote
+200 [{"line": 1, "path": "srch/quotes.md", "text": "the \u201cquorum\u201d grows"}, {"line": 2, "path": "srch/quotes.md", "text": "vote\u2014quorum"}]
+## search: three lines, not one
+200 [{"line": 2, "path": "srch/repeat.md", "text": "repeat repeat repeat"}, {"line": 4, "path": "srch/repeat.md", "text": "line four repeat"}, {"line": 6, "path": "srch/repeat.md", "text": "repeat at six"}]
+## search: 70 characters of 3 bytes
+200 []
+## search: 201 characters
+400 {"error": "search for 2 to 200 characters"}
+## search: any term, every term first
+60 True srch/zz-both.md
 ## raw hidden file
 404 {"error": "not found"}
 ## doc hidden file

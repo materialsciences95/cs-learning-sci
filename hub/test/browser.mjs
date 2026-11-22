@@ -15,6 +15,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, re
 import { dirname, join, resolve } from 'node:path';
 import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { barsOut } from './phone-bars.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
@@ -1157,6 +1158,74 @@ const checks = [
     check(t, true, '  a press at the top brings them back');
     await m.setViewportSize({ width: 390, height: 844 });
     check(t, await m.evaluate(() => !document.body.classList.contains('bare')), '  upright, as they were chosen there');
+  }],
+
+  ['documents full screen on a phone', async (t) => {
+    // Asked 22 November 2026: "Open books docs in phone in fullscreen by default, with a transparent button on top with
+    // the others. Actually just a toggle fullscreen button not menu button" (readingKey in app.js). The default is kept
+    // here (fullScreen: true; every other phone check starts with it off, phone-bars.mjs).
+    const m = await page(t, { ...PHONE, fullScreen: true });
+    const look = () => m.evaluate(() => {
+      const shown = (e) => !!e && !e.hidden && getComputedStyle(e).display !== 'none' && !!e.getClientRects().length;
+      const b = document.getElementById('bareFull'), bar = document.getElementById('bareBar'), on = [...bar.children].filter(shown);
+      const crumbs = document.querySelector('.pane.active .md .crumbs'), bb = b.getBoundingClientRect(), cr = crumbs?.getBoundingClientRect();
+      return { full: document.body.classList.contains('bare'), topBar: shown(document.getElementById('mobileBar')), toggle: shown(b), first: on[0] === b,
+        pressed: b.getAttribute('aria-pressed'), shown: on.map((e) => e.id), clear: !shown(b) || !cr || cr.top >= bb.bottom - 1 };
+    });
+    const md = 'discrete-math/sources/1-functions-and-proofs.md', other = 'discrete-math/lessons/4-relations.md';
+    await open(m, md);
+    await until(m, () => document.body.classList.contains('bare') && document.querySelector('.pane.active .md h1'));
+    let s = await look();
+    check(t, s.full && !s.topBar && s.toggle && s.first && s.pressed === 'true' && s.clear, `a document opens full screen: the top bar away, the toggle first over the page's top left, the crumbs clear of it (${JSON.stringify(s)})`);
+    await m.tap('#bareFull');
+    await until(m, () => !document.body.classList.contains('bare'));
+    s = await look();
+    check(t, s.topBar && s.toggle && s.shown.join() === 'bareFull' && s.pressed === 'false' && s.clear, `  pressed, the top bar is back and the toggle stays there, alone (${JSON.stringify(s)})`);
+    await m.tap('#bareFull');
+    await until(m, () => document.body.classList.contains('bare'));
+    check(t, !(await look()).topBar, '  pressed again, full screen again');
+    await m.tap('#bareFull');
+    await until(m, () => !document.body.classList.contains('bare'));
+    await open(m, md);   // loaded again: the choice is the document's, kept with the layout
+    await until(m, () => document.querySelector('.pane.active .md h1') && document.getElementById('bareFull').getAttribute('aria-pressed') === 'false');
+    await m.waitForTimeout(300);
+    check(t, !(await look()).full, '  the choice is kept for that document across a reload');
+    await open(m, other);
+    await until(m, () => document.body.classList.contains('bare') && document.querySelector('.pane.active .md h1'));
+    check(t, !(await look()).topBar, '  another document opens full screen again');
+    // A book: the choice is the book's, any page of it.
+    const page2 = 'cs-learning.epub/EPUB/text/ch002.xhtml', page3 = 'cs-learning.epub/EPUB/text/ch003.xhtml';
+    const bookIn = () => until(m, () => [...document.querySelectorAll('iframe')].some((x) => x.srcdoc && x.contentDocument?.body?.innerText.length > 100), null, 15000);
+    await open(m, page2);
+    await bookIn();
+    await until(m, () => document.body.classList.contains('bare'));
+    check(t, (await look()).toggle, 'a page of a book opens full screen too, the toggle over it');
+    await m.tap('#bareFull');
+    await until(m, () => !document.body.classList.contains('bare'));
+    await open(m, page3);
+    await bookIn();
+    await m.waitForTimeout(300);
+    s = await look();
+    check(t, !s.full && s.topBar, `  another page of the same book keeps the book's choice (${JSON.stringify(s)})`);
+    // A page that is not a document: the top bar, which is the way about there, and no toggle.
+    await open(m, 'FRONTPAGE.md');
+    await until(m, () => document.querySelector('.pane.active .md, .pane.active .home'));
+    await m.waitForTimeout(500);
+    s = await look();
+    check(t, !s.full && s.topBar && !s.toggle, `the front page keeps its top bar, with no toggle (${JSON.stringify(s)})`);
+    // The setting switched off: a document opens with its bar, as a page does, and the toggle is still over it.
+    await m.evaluate(() => document.getElementById('fullToggle').click());
+    check(t, await m.evaluate(() => document.getElementById('fullToggle').getAttribute('aria-pressed') === 'false'), 'the settings\' "documents full screen", switched off');
+    await open(m, 'discrete-math/lessons/5-induction.md');
+    await until(m, () => document.querySelector('.pane.active .md h1'));
+    await m.waitForTimeout(300);
+    s = await look();
+    check(t, !s.full && s.topBar && s.toggle, `  a document then opens with its top bar, the toggle over it (${JSON.stringify(s)})`);
+    // A computer: as it was.
+    const c = await page(t);
+    await open(c, md);
+    await until(c, () => document.querySelector('.pane.active .md h1'));
+    check(t, await c.evaluate(() => !document.body.classList.contains('bare') && document.getElementById('bareFull').hidden && getComputedStyle(document.getElementById('fullToggle')).display === 'none'), 'a computer: no full screen by itself, no toggle, no switch');
   }],
 
   ['outbox', async (t) => {
@@ -5131,7 +5200,7 @@ let failed = 0;
 try {
   prepare();
   await startHub();
-  browser = await launch();
+  browser = barsOut(await launch());   // phones start with documents' full screen off: see phone-bars.mjs
   console.log(`browser: ${browser.version()} | hub: ${base} on ${ws}`);
   for (const [name, fn] of run) {
     const t = { contexts: [], errors: [], done: [], failed: false };

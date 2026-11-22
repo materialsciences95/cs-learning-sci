@@ -85,6 +85,17 @@ check(eq(sortRows([{ path: 'f/10', name: '10', folder: 'f' }, { path: 'f/2', nam
 const timed = [{ path: 'x/a', added: 300, opened: 0 }, { path: 'x/b', added: 0, opened: 50 }, { path: 'x/c', added: 100, opened: 900 }].map((it) => rowOf(it, { draft: emptyDraft() }));
 check(timed[1].added === null && timed[0].opened === null && timed[2].opened === 900, 'a time not known is none, not 1970');
 check(eq(sortRows(timed, { col: 'added', dir: -1 }).map((r) => r.path), ['x/a', 'x/c', 'x/b']) && eq(sortRows(timed, { col: 'added', dir: 1 }).map((r) => r.path), ['x/c', 'x/a', 'x/b']), 'by when added, the latest first or last, one not known last either way');
+// The review of pull request 85: a folder whose name begins another's is not mixed with it; Name sorts by the name
+// shown (one given in the draft); a column given its own key (the pattern's new names) sorts by it, unknown last.
+{
+  const mk = (path, extra = {}) => ({ path, folder: path.split('/')[0], name: path.split('/')[1], tags: [], adds: [], ...extra });
+  const js = [mk('Java/Arrays.md'), mk('JavaScript/Basics.md'), mk('Java/Threads.md'), mk('JavaScript/Closures.md')];
+  check(eq(sortRows(js, { col: 'folder', dir: 1 }).map((r) => r.path), ['Java/Arrays.md', 'Java/Threads.md', 'JavaScript/Basics.md', 'JavaScript/Closures.md']), 'by folder: "Java" whole before "JavaScript", not mixed');
+  const named = [mk('b/a.pdf', { newName: 'Zeta.pdf' }), mk('b/m.pdf'), mk('b/z.pdf', { newName: 'Alpha.pdf' })];
+  check(eq(sortRows(named, { col: 'name', dir: 1 }).map((r) => r.newName || r.name), ['Alpha.pdf', 'm.pdf', 'Zeta.pdf']), 'by name: the name shown, one given in the draft');
+  const to = { 'b/a.pdf': 'Q', 'b/z.pdf': 'B' };
+  check(eq(sortRows(named, { col: 'tags', dir: 1 }, { tags: (r) => to[r.path] || null }).map((r) => r.path), ['b/z.pdf', 'b/a.pdf', 'b/m.pdf']), 'a column with a key of its own (the new names) by it, one without last');
+}
 check(eq(sortRows(timed, { col: 'opened', dir: -1 }).map((r) => r.path), ['x/c', 'x/b', 'x/a']), 'by when opened here, the latest first, one never opened last');
 check(validDraft({ view: { sort: { col: 'opened', dir: -1 } } }).view.sort.col === 'opened', 'the order by when opened is kept for picking up');
 
