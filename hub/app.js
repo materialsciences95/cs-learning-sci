@@ -20,6 +20,7 @@ import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, fo
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
+import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind } from './js/find.js';
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, withTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
@@ -5152,15 +5153,22 @@ $('keptOnly').onclick = () => setOnlyKept(false);
 // folders in the list stay as they were left, open or closed.
 // "#name" finds what carries that tag instead (see tagQuery): the documents in the group, or in a folder or book in
 // it, and every highlight and note on them, at once and without the server; words after it narrow both.
-let finding = '', findTimer = 0, findRun = 0;
+// Since 22 November 2026 (asked: "search by both keyword and string matching in the same search bar, search terms
+// separated by ", " comma and any given comma separated term is treated as a keyword or string match"; js/find.js):
+// what is typed is terms between ", ", each found as a string or as keywords; every term must be found, or any one
+// (state.findAny, the switch over what was found). The server's search reads the same way (/api/search, any=1).
+let finding = '', findTimer = 0, findRun = 0, findTerms = [];
+const findAny = () => !!state.findAny;
 let findTag = null;   // what "#name" in the box asks for (tagQuery), or null for words
 let inside = null;   // what was last found inside the documents and notes, and for which words: { q, hits, mine }
 const findBox = $('find'), findClear = $('findClear'), foundEl = $('found');
 const matchesFind = (d) => !finding || (findTag
   ? !gateOf(d.path) && hasTag(docTags(d.path, true), findTag.tags) && (d.title + ' ' + d.path).toLowerCase().includes(findTag.words)   // nothing in a locked folder is named for its tags
-  : ((gateOf(d.path) ? '' : d.title + ' ') + d.path).toLowerCase().includes(finding));   // a locked folder's title is not matched
+  : findTerms.length ? foundFind(findTerms, (gateOf(d.path) ? '' : d.title + ' ' + givenName(d.path) + ' ') + d.path, findAny()) > 0
+    : ((gateOf(d.path) ? '' : d.title + ' ') + d.path).toLowerCase().includes(finding));   // a locked folder's title (and a name given it in the hub) is not matched
 findBox.addEventListener('input', () => {
   finding = findBox.value.trim().toLowerCase();
+  findTerms = parseFind(finding);
   findTag = tagQuery(finding);
   findClear.hidden = !findBox.value;
   renderTree();
@@ -5172,23 +5180,27 @@ findBox.addEventListener('input', () => {
 const clearFind = () => { findBox.value = ''; asideShown.on = false; findBox.dispatchEvent(new Event('input')); };
 findBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { clearFind(); findBox.blur(); } });
 findClear.onclick = () => { clearFind(); findBox.focus(); };   // the × over the end of the box
-async function findInside(q) {
+async function findInside(q, terms = parseFind(q), any = findAny()) {
   try {
-    const r = await call('/api/search?q=' + encodeURIComponent(q), { quiet: true });
+    const r = await call('/api/search?q=' + encodeURIComponent(q) + (any ? '&any=1' : ''), { quiet: true });
     if (r.ok) return await r.json();
   } catch { /* out of reach: fall through to what is kept here */ }
+  // The copies kept on this device, read the way the server reads (js/find.js): a document is found when every term
+  // (or one) is in it; its lines that hold a term, or a word of one, are shown, three at most.
   const hits = [];
   for (const d of docs) {
     if (hits.length >= 60) break;
     if (isBinary(d.path) || !kept.has(d.path) || gateOf(d.path)) continue;
     const copy = await idb.get('docs', keyOf(d.path));
     if (!copy?.text) continue;
-    const lines = copy.text.split('\n');
+    const text = isHtml(d.path) ? markupAway(copy.text) : copy.text;
+    if (!foundFind(terms, text, any)) continue;
+    const lines = text.split('\n');
     let n = 0;
     for (let i = 0; i < lines.length && n < 3; i++) {
-      const at = lines[i].toLowerCase().indexOf(q);
-      if (at < 0) continue;
-      hits.push({ path: d.path, line: i + 1, text: lines[i].slice(Math.max(0, at - 60), at + q.length + 100).trim() });
+      const w = whereFind(terms, lines[i]);
+      if (w.at < 0) continue;
+      hits.push({ path: d.path, line: i + 1, text: lines[i].slice(Math.max(0, w.at - 60), w.at + w.len + 100).replace(/\s+/g, ' ').trim() });
       n++;
     }
   }
@@ -5197,9 +5209,10 @@ async function findInside(q) {
 async function runFind() {
   const q = finding, run = ++findRun;
   if (findTag) return;   // worked out as it is drawn (drawFound), so it follows the notes and the groups as they change
-  const hits = (await findInside(q)).filter((h) => docOf(h.path) && !gateOf(h.path));   // nothing from a locked folder, its front page included
+  const terms = findTerms, any = findAny();
+  const hits = (await findInside(q, terms, any)).filter((h) => docOf(h.path) && !gateOf(h.path));   // nothing from a locked folder, its front page included
   if (run !== findRun || q !== finding) return;                       // typed on since: this answer is out of date
-  const mine = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc) && ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(q)).slice(0, 20);
+  const mine = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc) && foundFind(terms, (n.text || '') + ' ' + (n.quote || ''), any)).slice(0, 20);
   inside = { q, hits, mine };
   drawFound();
 }
@@ -5266,11 +5279,12 @@ function drawFound() {
     return;
   }
   const fresh = freshness(), byFresh = (a, b) => fresh(b) - fresh(a);
-  const names = asItems(docs.filter((d) => matchesFind(d) && inView(d))).sort((a, b) => byFresh(a.path, b.path)), most = findTag ? 50 : 20;
+  const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path, findAny()));
+  const names = asItems(docs.filter((d) => matchesFind(d) && inView(d))).sort((a, b) => nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
   for (const d of names.slice(0, most)) {
     // A book is one line: found by its own name, it opens where it was last read; found by a page's name, at that page.
     if (d.book) {
-      const page = d.book.toLowerCase().includes(finding) ? null : d.pages[0], to = page ? page.path : bookTarget({ book: d.book, pages: docs.filter((x) => inBook(d.book, x.path) && inView(x)) });
+      const page = (findTerms.length ? foundFind(findTerms, d.book + ' ' + d.title, findAny()) : d.book.toLowerCase().includes(finding)) ? null : d.pages[0], to = page ? page.path : bookTarget({ book: d.book, pages: docs.filter((x) => inBook(d.book, x.path) && inView(x)) });
       row(d.title, shortPath(folderOf(d.path)), page ? page.title : 'Book', (e) => openDoc(to, { side: e.metaKey || e.ctrlKey || e.altKey }), { path: to });
       continue;
     }
@@ -5278,7 +5292,9 @@ function drawFound() {
     row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path });
   }
   // Lines in the same document stay in their order; the documents go by freshness. Notes: by their document, then the newest first.
-  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => byFresh(a.path, b.path) || i - j).map(([h]) => h);
+  // A line that holds a term as typed comes before one found by keywords alone; then by the document's freshness.
+  const strong = (h) => (findTerms.some((t) => h.text.toLowerCase().includes(t.text)) ? 1 : 0);
+  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h);
   const newest = (a, b) => byFresh(a.doc, b.doc) || String(b.ts || '').localeCompare(String(a.ts || ''));
   const mine = (inside?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
   if (findTag) {
@@ -5293,7 +5309,7 @@ function drawFound() {
   for (const h of hits) {
     // A line of a document opens it there. What was found in a file of saved links is one of its items: the file opens at that item's card, or its row.
     if (h.item != null) row(titleOf(docOf(h.path)), shortPath(h.path) + ', saved link', h.text, (e) => openDoc(h.path, { hash: 'item=' + h.item, side: aside(e) }), { path: h.path, hash: 'item=' + h.item });
-    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async (e) => { await openDoc(h.path, { side: aside(e) }); showFound(state.active, q); }, { path: h.path, words: q });
+    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async (e) => { await openDoc(h.path, { side: aside(e) }); showFound(state.active, whereFind(findTerms, h.text).word || q); }, { path: h.path, words: whereFind(findTerms, h.text).word || q });
   }
   for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
   // What is put away on this device is left out of the results, and said to be.
@@ -5303,8 +5319,18 @@ function drawFound() {
   if (finding.length < 3) said += '. From three letters on, documents and notes are looked inside too.';
   else if (!inside) said += '. Looking inside documents and notes…';
   else said += `, ${some(hits.length, 'line')} in documents${hits.length >= 60 ? ' (the first 60)' : ''}, ${mine.length} in notes${net.online ? '' : ' · searched the copies on this device only'}`;
-  if (inside && !names.length && !hits.length && !mine.length) said = `Nothing found for “${q}”${net.online ? '' : ' in the copies on this device'}.`;
-  foundEl.prepend(el('div', 'sub', said));
+  if (inside && !names.length && !hits.length && !mine.length) said = `Nothing found for ${findTerms.length > 1 ? saidFind(findTerms) : `“${q}”`}${net.online ? '' : ' in the copies on this device'}.`;
+  const head = el('div', 'sub', said);
+  // Several terms: found when every one is, or (the switch) when any one is.
+  if (findTerms.length > 1) {
+    const sw = el('button', 'quiet findAny', findAny() ? 'any term · every term?' : 'every term · any term?');
+    sw.type = 'button';
+    sw.title = findAny() ? 'Shown: what has any one of the terms. Press for what has every one' : 'Shown: what has every one of the terms. Press for what has any one';
+    sw.setAttribute('aria-pressed', String(findAny()));
+    sw.onclick = () => { state.findAny = !findAny(); save(); renderTree(); inside = null; drawFound(); clearTimeout(findTimer); if (finding.length >= 3) runFind(); };
+    head.append(' ', sw);
+  }
+  foundEl.prepend(head);
 }
 // The latest searches: for each set of words, the one result that was opened from it (the last, if several
 // were). Kept on this device, per workspace, the newest first; listed on the main front page (appendSearches).
@@ -13434,7 +13460,10 @@ document.addEventListener('pointerover', (e) => {
   itemDots.classList.remove('inRow');
   if (itemDots.parentNode !== document.body) document.body.append(itemDots);
   const r = it.el.getBoundingClientRect();
-  itemDots.style.left = Math.max(0, r.right - 26) + 'px';
+  // A line found by the search has its "open on right" arrow at its right end (rightBtn): the ⋯ comes just before it,
+  // never over it (22 November 2026: with longer lists of what was found, it lay over the arrow and took its press).
+  const arrow = it.el.querySelector(':scope > .sideB'), end = arrow && arrow.offsetParent ? arrow.getBoundingClientRect().left - 2 : r.right;
+  itemDots.style.left = Math.max(0, end - 26) + 'px';
   itemDots.style.top = (r.top + Math.min(r.height, 28) / 2 - 11) + 'px';
 });
 document.addEventListener('pointerout', (e) => {

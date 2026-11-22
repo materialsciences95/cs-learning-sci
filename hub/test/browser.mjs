@@ -4546,6 +4546,27 @@ const checks = [
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].some((x) => x.textContent === '→ 2019 - THE ART OF SORTING.pdf'));
     check(t, true, 'a different new name from the same parts');
   }],
+  ['search terms', async (t) => {
+    // The search by terms between ", " (22 November 2026, asked), each found as a string or as keywords: every term
+    // must be found, or (the switch) any one; a line holding a term as typed comes first.
+    for (const [f, text] of [['terms/raft.md', '# Raft notes\n\nThe election of a leader comes first.\n'], ['terms/paxos.md', '# Paxos notes\n\nA leader election here, as written.\n']]) await fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body: text });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const lines = () => p.evaluate(() => [...document.querySelectorAll('#found .hit')].map((h) => h.dataset.path).filter((x) => x?.startsWith('terms/')));
+    await p.fill('#find', 'raft, leader election');
+    await until(p, () => /in documents/.test(document.querySelector('#found .sub')?.textContent || ''), undefined, 10000);
+    const every = await lines();
+    check(t, every.includes('terms/raft.md') && !every.includes('terms/paxos.md'), `two terms: the document with both (raft as written, "leader election" as keywords), not the one with only the second (${every})`);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#found button.findAny')].some((b) => /every term/.test(b.textContent))), 'a switch says every term is wanted');
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());
+    await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/paxos.md'), undefined, 10000);
+    check(t, true, 'switched to any term: the other document too');
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());
+    await p.fill('#find', 'leader election');
+    await until(p, () => [...document.querySelectorAll('#found .hit')].filter((h) => h.dataset.path?.startsWith('terms/')).length >= 2, undefined, 10000);
+    const order = await lines();
+    check(t, order.indexOf('terms/paxos.md') < order.indexOf('terms/raft.md'), `one term: found as typed (paxos) before found by keywords (raft) (${order})`);
+  }],
   ['the sync dialog', async (t) => {
     // ORGANIZATION.md, Section 10, 6½ (22 November 2026): collections sent one at a time; what only one side changed
     // goes through by itself; a clash (the name changed here and on the hub) is asked about, the two side by side, and
