@@ -3222,6 +3222,145 @@ static void search_tree(const string &dir, const string &rel, const Strings &ign
   });
 }
 
+// ---- collections, cleaned (PUT /api/config, POST /api/collections) ------------------------------------------------
+// Each an id (1 to 40 letters, digits, _ or -), a name (text without control characters, up to 100 bytes), the id of the
+// collection it is in or none, when it was last added to, its items (each the address of what it is: a file, a folder
+// ending in "/", "#tag", "collection:<id>"; up to 1000 bytes; and when it was put there), and since 22 November 2026
+// (the sync dialog, ORGANIZATION.md, Section 10, 6½) "rev": the write of the settings that last changed it, kept by the
+// server alone (what a device sends of it is not read). Up to 500 collections and 20,000 items in all.
+static const int COLLS_MOST = 500, COLL_ITEMS_ALL = 20000;
+static bool coll_plain(const cJSON *v, size_t most) {
+  if (!cJSON_IsString(v) || !v->valuestring) return false;
+  const string t = v->valuestring;
+  return !t.empty() && t.size() <= most && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
+}
+static bool coll_id(const cJSON *v) {
+  if (!cJSON_IsString(v) || !v->valuestring) return false;
+  const string t = v->valuestring;
+  return !t.empty() && t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
+}
+static bool coll_is_group(const cJSON *x) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(x, "v"); return cJSON_IsNumber(v) && v->valuedouble == 2; }
+// The stored collections that are groups of tags, by id (for a reader from before step 3: see clean_collection).
+static std::map<string, const cJSON *> stored_groups_of(const cJSON *stored) {
+  std::map<string, const cJSON *> out;
+  const cJSON *x;
+  cJSON_ArrayForEach(x, stored) if (coll_is_group(x) && !str_of(x, "id").empty()) out[str_of(x, "id")] = x;
+  return out;
+}
+// One collection as it may be kept, or null. A group of tags (21 November 2026; ORGANIZATION.md, step 3) has "v": 2
+// and also "tags" (tag names, up to 50, each once in lower case), "own" (one of them), "rule" and "except" (clean_rule;
+// each kept only when it says something) and "keep" (targets, up to 500, counted with the items); it has no parent
+// (collections do not nest). One sent with no "v" whose stored one is a group (a reader from before step 3) keeps the
+// stored group's fields: an older reader cannot turn a group back into a folder by not knowing of it. `all_items`
+// counts the items of every collection cleaned so far.
+static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSON *> &stored_groups, int &all_items) {
+  const cJSON *id = cJSON_GetObjectItemCaseSensitive(c, "id"), *name = cJSON_GetObjectItemCaseSensitive(c, "name"), *parent = cJSON_GetObjectItemCaseSensitive(c, "parent");
+  const cJSON *ts = cJSON_GetObjectItemCaseSensitive(c, "ts"), *items = cJSON_GetObjectItemCaseSensitive(c, "items");
+  if (!coll_id(id) || !coll_plain(name, 100)) return nullptr;
+  const cJSON *gv = cJSON_GetObjectItemCaseSensitive(c, "v");
+  const auto sg = stored_groups.find(id->valuestring);
+  const cJSON *from = coll_is_group(c) ? c : !gv && sg != stored_groups.end() ? sg->second : nullptr;
+  cJSON *o = cJSON_CreateObject(), *list = cJSON_CreateArray();
+  cJSON_AddStringToObject(o, "id", id->valuestring);
+  cJSON_AddStringToObject(o, "name", name->valuestring);
+  if (coll_id(parent) && !from) cJSON_AddStringToObject(o, "parent", parent->valuestring);
+  if (cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
+  if (from) {
+    cJSON_AddNumberToObject(o, "v", 2);
+    cJSON *tags = cJSON_CreateArray();
+    std::set<string> seen_tags;
+    string own;
+    const string want = lower(unhash(str_of(from, "own").c_str()));
+    const cJSON *t;
+    cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(from, "tags")) {
+      const string tag = plain_text(t, TAG_NAME_MOST) ? unhash(t->valuestring) : "";
+      if (seen_tags.size() >= 50 || tag.empty() || !seen_tags.insert(lower(tag)).second) continue;
+      cJSON_AddItemToArray(tags, cJSON_CreateString(tag.c_str()));
+      if (own.empty() && !want.empty() && lower(tag) == want) own = tag;
+    }
+    if (!own.empty()) cJSON_AddStringToObject(o, "own", own.c_str());
+    cJSON_AddItemToObject(o, "tags", tags);
+    for (const char *key : {"rule", "except"}) {
+      cJSON *r = clean_rule(cJSON_GetObjectItemCaseSensitive(from, key), false);
+      if (cJSON_GetArraySize(r)) cJSON_AddItemToObject(o, key, r); else cJSON_Delete(r);
+    }
+    cJSON *keep = cJSON_CreateArray();
+    std::set<string> seen_keep;
+    int nk = 0;
+    cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(from, "keep")) {
+      if (nk >= 500 || all_items >= COLL_ITEMS_ALL || !coll_plain(t, 1000) || !seen_keep.insert(t->valuestring).second) continue;
+      cJSON_AddItemToArray(keep, cJSON_CreateString(t->valuestring));
+      nk++;
+      all_items++;
+    }
+    if (nk) cJSON_AddItemToObject(o, "keep", keep); else cJSON_Delete(keep);
+  }
+  const cJSON *it;
+  if (cJSON_IsArray(items)) cJSON_ArrayForEach(it, items) {
+    const cJSON *target = cJSON_GetObjectItemCaseSensitive(it, "target"), *its = cJSON_GetObjectItemCaseSensitive(it, "ts");
+    if (all_items >= COLL_ITEMS_ALL || !coll_plain(target, 1000)) continue;
+    cJSON *x = cJSON_CreateObject();
+    cJSON_AddStringToObject(x, "target", target->valuestring);
+    if (cJSON_IsNumber(its) && its->valuedouble >= 0) cJSON_AddNumberToObject(x, "ts", its->valuedouble);
+    cJSON_AddItemToArray(list, x);
+    all_items++;
+  }
+  cJSON_AddItemToObject(o, "items", list);
+  return o;
+}
+// A parent must be a kept collection other than itself and not a group, and following parents up must not come back:
+// otherwise none.
+static void fix_coll_parents(cJSON *clean) {
+  std::map<string, string> parent_of;
+  std::set<string> group_ids;
+  cJSON *o;
+  cJSON_ArrayForEach(o, clean) { parent_of[str_of(o, "id")] = str_of(o, "parent"); if (coll_is_group(o)) group_ids.insert(str_of(o, "id")); }
+  cJSON_ArrayForEach(o, clean) {
+    const string id = str_of(o, "id"), par = parent_of[id];
+    if (par.empty()) continue;
+    bool ok = par != id && parent_of.count(par) > 0 && !group_ids.count(par);
+    for (string at = par; ok && !at.empty(); at = parent_of[at]) if (at == id) ok = false;
+    if (!ok) { cJSON_DeleteItemFromObjectCaseSensitive(o, "parent"); parent_of[id] = ""; }
+  }
+}
+// A collection locked (collLocks) that this device has not unlocked stays as stored: changed, emptied or taken out, it
+// would let out what it held.
+static void keep_locked_colls(const cJSON *stored, cJSON *clean, const string &device) {
+  std::shared_ptr<const LockSet> lockset = locks_now();
+  if (lockset->rules.empty()) return;
+  for (size_t i : closed_for(*lockset, device)) {
+    const string &k = lockset->rules[i].key;
+    if (!starts_with(k, "collection:")) continue;
+    const string cid = k.substr(11);
+    const cJSON *was = nullptr, *x;
+    cJSON_ArrayForEach(x, stored) if (str_of(x, "id") == cid) was = x;
+    if (!was) continue;
+    int at = 0, found = -1;
+    cJSON_ArrayForEach(x, clean) { if (str_of(x, "id") == cid) found = at; at++; }
+    if (found >= 0) cJSON_ReplaceItemInArray(clean, found, cJSON_Duplicate(was, true));
+    else cJSON_AddItemToArray(clean, cJSON_Duplicate(was, true));
+  }
+}
+static double coll_rev(const cJSON *c) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(c, "rev"); return cJSON_IsNumber(v) && v->valuedouble >= 0 ? v->valuedouble : 0; }
+// Each collection's rev: the stored one's where it is as stored (its rev aside), else `rev`, this write's.
+static void coll_revs(const cJSON *stored, cJSON *clean, double rev) {
+  std::map<string, const cJSON *> by_id;
+  const cJSON *x;
+  cJSON_ArrayForEach(x, stored) by_id[str_of(x, "id")] = x;
+  cJSON *o;
+  cJSON_ArrayForEach(o, clean) {
+    double r = rev;
+    if (auto at = by_id.find(str_of(o, "id")); at != by_id.end()) {
+      Json a(cJSON_Duplicate(at->second, true)), b(cJSON_Duplicate(o, true));
+      cJSON_DeleteItemFromObjectCaseSensitive(a.p, "rev");
+      cJSON_DeleteItemFromObjectCaseSensitive(b.p, "rev");
+      if (cJSON_Compare(a.p, b.p, true)) r = coll_rev(at->second);
+    }
+    cJSON_DeleteItemFromObjectCaseSensitive(o, "rev");
+    cJSON_AddNumberToObject(o, "rev", r);
+  }
+}
+
 // The body of a JSON request, or the status to refuse it with.
 static int json_body(http::Request &req, string &body) { return req.read_body(body, MAX_JSON); }
 // The settings as the page sees them (read_config), with the tags from their own file copied in a line at a time
@@ -4322,113 +4461,23 @@ static http::Response answer(http::Request &req) {
     // 3) keeps the stored group's fields: an older reader cannot turn a group back into a folder by not knowing of it.
     const cJSON *colls = cJSON_GetObjectItemCaseSensitive(body.p, "collections");
     if (cJSON_IsArray(colls)) {
-      auto plain = [](const cJSON *v, size_t most) {
-        if (!cJSON_IsString(v) || !v->valuestring) return false;
-        const string t = v->valuestring;
-        return !t.empty() && t.size() <= most && std::none_of(t.begin(), t.end(), [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
-      };
-      auto is_id = [](const cJSON *v) {
-        if (!cJSON_IsString(v) || !v->valuestring) return false;
-        const string t = v->valuestring;
-        return !t.empty() && t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isalnum(ch) || ch == '_' || ch == '-'; });
-      };
+      const cJSON *stored = cJSON_GetObjectItemCaseSensitive(file.p, "collections");
+      const std::map<string, const cJSON *> stored_groups = stored_groups_of(stored);
       cJSON *clean = cJSON_CreateArray();
-      std::map<string, string> parent_of;   // id -> parent id (only parents that are ids; checked below)
-      std::map<string, const cJSON *> stored_groups;   // id -> the stored collection, where it is a group of tags
-      const auto is_group = [](const cJSON *x) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(x, "v"); return cJSON_IsNumber(v) && v->valuedouble == 2; };
-      {
-        const cJSON *x;
-        cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(file.p, "collections")) if (is_group(x) && !str_of(x, "id").empty()) stored_groups[str_of(x, "id")] = x;
-      }
-      std::set<string> group_ids;   // the groups kept: no collection is inside one
-      int kept = 0, all_items = 0;
+      std::set<string> ids;
+      int all_items = 0;
       const cJSON *c;
       cJSON_ArrayForEach(c, colls) {
-        const cJSON *id = cJSON_GetObjectItemCaseSensitive(c, "id"), *name = cJSON_GetObjectItemCaseSensitive(c, "name"), *parent = cJSON_GetObjectItemCaseSensitive(c, "parent");
-        const cJSON *ts = cJSON_GetObjectItemCaseSensitive(c, "ts"), *items = cJSON_GetObjectItemCaseSensitive(c, "items");
-        if (kept >= 500 || !is_id(id) || !plain(name, 100) || parent_of.count(id->valuestring)) continue;
-        // Where its group's fields come from: itself when it says it is one; the stored one when it says nothing of
-        // "v" and the stored one is a group (a reader from before); none otherwise.
-        const cJSON *gv = cJSON_GetObjectItemCaseSensitive(c, "v");
-        const cJSON *from = is_group(c) ? c : !gv && stored_groups.count(id->valuestring) ? stored_groups[id->valuestring] : nullptr;
-        cJSON *o = cJSON_CreateObject(), *list = cJSON_CreateArray();
-        cJSON_AddStringToObject(o, "id", id->valuestring);
-        cJSON_AddStringToObject(o, "name", name->valuestring);
-        if (is_id(parent) && !from) cJSON_AddStringToObject(o, "parent", parent->valuestring);
-        if (cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
-        if (from) {
-          cJSON_AddNumberToObject(o, "v", 2);
-          cJSON *tags = cJSON_CreateArray();
-          std::set<string> seen_tags;
-          string own;
-          const string want = lower(unhash(str_of(from, "own").c_str()));
-          const cJSON *t;
-          cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(from, "tags")) {
-            const string name = plain_text(t, TAG_NAME_MOST) ? unhash(t->valuestring) : "";
-            if (seen_tags.size() >= 50 || name.empty() || !seen_tags.insert(lower(name)).second) continue;
-            cJSON_AddItemToArray(tags, cJSON_CreateString(name.c_str()));
-            if (own.empty() && !want.empty() && lower(name) == want) own = name;
-          }
-          if (!own.empty()) cJSON_AddStringToObject(o, "own", own.c_str());
-          cJSON_AddItemToObject(o, "tags", tags);
-          for (const char *key : {"rule", "except"}) {
-            cJSON *r = clean_rule(cJSON_GetObjectItemCaseSensitive(from, key), false);
-            if (cJSON_GetArraySize(r)) cJSON_AddItemToObject(o, key, r); else cJSON_Delete(r);
-          }
-          cJSON *keep = cJSON_CreateArray();
-          std::set<string> seen_keep;
-          int nk = 0;
-          cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(from, "keep")) {
-            if (nk >= 500 || all_items >= 20000 || !plain(t, 1000) || !seen_keep.insert(t->valuestring).second) continue;
-            cJSON_AddItemToArray(keep, cJSON_CreateString(t->valuestring));
-            nk++;
-            all_items++;
-          }
-          if (nk) cJSON_AddItemToObject(o, "keep", keep); else cJSON_Delete(keep);
-        }
-        const cJSON *it;
-        if (cJSON_IsArray(items)) cJSON_ArrayForEach(it, items) {
-          const cJSON *target = cJSON_GetObjectItemCaseSensitive(it, "target"), *its = cJSON_GetObjectItemCaseSensitive(it, "ts");
-          if (all_items >= 20000 || !plain(target, 1000)) continue;
-          cJSON *x = cJSON_CreateObject();
-          cJSON_AddStringToObject(x, "target", target->valuestring);
-          if (cJSON_IsNumber(its) && its->valuedouble >= 0) cJSON_AddNumberToObject(x, "ts", its->valuedouble);
-          cJSON_AddItemToArray(list, x);
-          all_items++;
-        }
-        cJSON_AddItemToObject(o, "items", list);
+        if (cJSON_GetArraySize(clean) >= COLLS_MOST || ids.count(str_of(c, "id"))) continue;
+        cJSON *o = clean_collection(c, stored_groups, all_items);
+        if (!o) continue;
+        ids.insert(str_of(o, "id"));
         cJSON_AddItemToArray(clean, o);
-        parent_of[id->valuestring] = is_id(parent) && !from ? parent->valuestring : "";
-        if (from) group_ids.insert(id->valuestring);
-        kept++;
       }
-      // A parent must be a kept collection other than itself and not a group, and following parents up must not come
-      // back: otherwise none.
-      cJSON *o;
-      cJSON_ArrayForEach(o, clean) {
-        const string id = str_of(o, "id");
-        const string par = parent_of[id];
-        bool ok = !par.empty() && par != id && parent_of.count(par) > 0 && !group_ids.count(par);
-        for (string at = par; ok && !at.empty(); at = parent_of[at]) if (at == id) ok = false;
-        if (!ok) { cJSON_DeleteItemFromObjectCaseSensitive(o, "parent"); parent_of[id] = ""; }
-      }
-      // A collection locked (collLocks) that this device has not unlocked stays as stored: changed, emptied or taken out,
-      // it would let out what it held.
-      if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty()) {
-        for (size_t i : closed_for(*lockset, device)) {
-          const string &k = lockset->rules[i].key;
-          if (!starts_with(k, "collection:")) continue;
-          const string cid = k.substr(11);
-          const cJSON *was = nullptr, *x;
-          cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(file.p, "collections")) if (str_of(x, "id") == cid) was = x;
-          if (!was) continue;
-          int at = 0, found = -1;
-          cJSON_ArrayForEach(x, clean) { if (str_of(x, "id") == cid) found = at; at++; }
-          if (found >= 0) cJSON_ReplaceItemInArray(clean, found, cJSON_Duplicate(was, true));
-          else cJSON_AddItemToArray(clean, cJSON_Duplicate(was, true));
-        }
-      }
-      if (!cJSON_Compare(cJSON_GetObjectItemCaseSensitive(file.p, "collections"), clean, true)) list_changed(file.p, "collections");
+      fix_coll_parents(clean);
+      keep_locked_colls(stored, clean, device);
+      coll_revs(stored, clean, next_rev(file.p));
+      if (!cJSON_Compare(stored, clean, true)) list_changed(file.p, "collections");
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "collections");
       cJSON_AddItemToObject(file.p, "collections", clean);
     }
@@ -4744,6 +4793,78 @@ static http::Response answer(http::Request &req) {
     }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
+    return config_response(device);
+  }
+
+  // The collections, changed one at a time (22 November 2026; the sync dialog, ORGANIZATION.md, Section 10, 6½), as the
+  // tags are: { "base", "set": [collections], "drop": [ids] }. "base", the rev of the settings the device last saw, is
+  // needed: a collection it sets or drops that was changed on the hub since (its own "rev" is later), or one it sets
+  // that the hub does not have while the collections changed since (dropped there, perhaps), refuses the whole change,
+  // 409 with the settings as they are now, for the device to bring the two together and send again; those it does not
+  // touch may have changed. A collection set replaces the one of its id where it was, or is added last; one dropped
+  // goes; one locked to this device stays as stored. Past 500 collections or 20,000 items in all: 413, nothing written.
+  if (p == "/api/collections" && m == "POST") {
+    string text;
+    if (int bad = req.read_body(text, TAGS_BODY_MOST)) return body_error(bad);
+    Json body(cJSON_Parse(text.c_str()));
+    text.clear();
+    if (!cJSON_IsObject(body.p)) return http::error(400, "json object required");
+    const cJSON *base = cJSON_GetObjectItemCaseSensitive(body.p, "base"), *set = cJSON_GetObjectItemCaseSensitive(body.p, "set"), *drop = cJSON_GetObjectItemCaseSensitive(body.p, "drop");
+    if (!cJSON_IsNumber(base)) return http::error(400, "base required: the rev of the settings last seen");
+    std::lock_guard<std::mutex> g(store_lock);
+    bool intact;
+    Json file(read_settings_file(intact));
+    if (!intact) return damaged_error("hub.json");
+    const cJSON *stored = cJSON_GetObjectItemCaseSensitive(file.p, "collections");
+    const std::map<string, const cJSON *> stored_groups = stored_groups_of(stored);
+    // What is sent, cleaned, by id (owned by `keep`); the ids dropped. Nothing locked to this device is touched.
+    Json keep(cJSON_CreateArray());
+    std::map<string, cJSON *> sent;
+    std::set<string> dropped;
+    int counted = 0;
+    const cJSON *c;
+    cJSON_ArrayForEach(c, set) {
+      if (sent.count(str_of(c, "id"))) continue;
+      cJSON *o = clean_collection(c, stored_groups, counted);
+      if (!o) continue;
+      cJSON_AddItemToArray(keep.p, o);
+      sent[str_of(o, "id")] = o;
+    }
+    cJSON_ArrayForEach(c, drop) if (coll_id(c)) dropped.insert(c->valuestring);
+    if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty())
+      for (size_t i : closed_for(*lockset, device)) {
+        const string &k = lockset->rules[i].key;
+        if (starts_with(k, "collection:")) { sent.erase(k.substr(11)); dropped.erase(k.substr(11)); }
+      }
+    const double rev = next_rev(file.p);
+    Json out(cJSON_CreateArray());
+    std::set<string> placed;
+    cJSON_ArrayForEach(c, stored) {
+      const string id = str_of(c, "id");
+      const bool touched = sent.count(id) || dropped.count(id);
+      if (touched && coll_rev(c) > base->valuedouble) return config_response(device, 409);
+      if (sent.count(id)) { cJSON_AddItemToArray(out.p, cJSON_Duplicate(sent[id], true)); placed.insert(id); }
+      else if (!dropped.count(id)) cJSON_AddItemToArray(out.p, cJSON_Duplicate(c, true));
+    }
+    const bool since = list_rev(file.p, "collections") > base->valuedouble;
+    for (auto &kv : sent) {
+      if (placed.count(kv.first)) continue;
+      if (since) return config_response(device, 409);   // new here, while the hub's changed: dropped there, perhaps
+      cJSON_AddItemToArray(out.p, cJSON_Duplicate(kv.second, true));
+    }
+    int n = 0, items = 0;
+    cJSON_ArrayForEach(c, out.p) { n++; items += cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(c, "items")) + cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(c, "keep")); }
+    if (n > COLLS_MOST || items > COLL_ITEMS_ALL) return http::error(413, "too many collections: at most 500, holding 20,000 items in all");
+    fix_coll_parents(out.p);
+    coll_revs(stored, out.p, rev);   // one set as it is stored keeps its rev: nothing changed, nothing written
+    if (!cJSON_Compare(stored, out.p, true)) {
+      list_changed(file.p, "collections");
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "collections");
+      cJSON_AddItemToObject(file.p, "collections", out.p);
+      out.p = nullptr;
+      if (!write_settings(file.p)) return http::error(500, "could not save");
+      touch_tree();
+    }
     return config_response(device);
   }
 

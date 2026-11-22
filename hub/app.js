@@ -13,6 +13,7 @@ import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRow
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
+import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth } from './js/sync.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
@@ -1154,6 +1155,7 @@ async function updateFolder(folder) {
   // it goes to the next free name in its folder ("notes 2.md") and the two are said to be versions of one document
   // (hub.json's "alike"), the newer shown first. Only an edited scan replaces its file, on purpose, and moves its notes.
   let added = 0, updated = 0, failed = 0, same = 0;
+  const samePairs = [];
   const versions = [], taken = new Set([...have.keys(), ...allDocs.map((d) => d.path)]);
   for (const [i, { path, file, fresh }] of send.entries()) {
     line.textContent = `Sending ${i + 1} of ${send.length}\u2026`;
@@ -1162,7 +1164,7 @@ async function updateFolder(folder) {
     taken.add(to);
     try {
       const r = await call('/api/upload?path=' + encodeURIComponent(to) + '&merge=1', { method: 'POST', body: file }).then((res) => res.json()).catch(() => ({}));
-      if (r.same) same++;
+      if (r.same) { same++; samePairs.push({ from: to, to: r.same }); }
       else if (r.saved && !fresh) { updated++; versions.push([path, r.path || to]); }
       else if (r.saved) added++; else failed++;
     } catch { failed += send.length - i; break; }   // out of reach: the rest would go the same way
@@ -1170,6 +1172,7 @@ async function updateFolder(folder) {
   if (src.handle) await folderHandles.set(folder, src.handle);
   if (versions.length) await saveAlike({ same: [...(config.alike?.same || []), ...versions], apart: config.alike?.apart || [] });
   if (added || updated) await loadDocs();
+  if (samePairs.length) queueAsks([{ kind: 'merged', pairs: samePairs }]);
   const some = (n, what) => `${n} ${what}`;
   done((send.length ? [added && some(added, 'added'), updated && some(updated, 'changed, each added beside the one before as its newer version'), same && some(same, 'the hub had already elsewhere, so not sent again'), failed && some(failed, 'not sent (press "update\u2026" again to retry)')].filter(Boolean).join(', ') + '.' : 'Nothing is new or changed.')
     + ` ${src.files.length - skipped - send.length} as they were.` + (skipped ? ` ${skipped} hidden or over 50 MB left out.` : ''));
@@ -1585,6 +1588,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
   const done = el('button', 'main', 'OK');
   done.onclick = closeGate;
   box.append(done);
+  if (merged.length && !workspace) queueAsks([{ kind: 'merged', pairs: merged.map((x) => ({ from: x.rel, to: x.same })) }]);   // asked once this dialog is closed
   // The folder's front page: a copy of the chosen file, or a new one with the
   // folder's name as its title. Never replaces one that is already there.
   const frontText = async (front, folder) => (front.from ? await front.from.text() : `# ${folder}\n\nWhat this folder is for. Press the pencil to change this.\n`);
@@ -3415,6 +3419,7 @@ async function noteOp(op) {
 const FINAL = new Set([400, 404, 409, 410, 413, 415, 422]);
 let refused = [], stuck = '';
 const opLabel = (op) => (op.kind === 'file' ? `the file “${op.path.split('/').pop()}”` : op.kind === 'add' ? (op.note.text ? 'a note' : 'a highlight') : op.kind === 'del' ? 'a deletion' : 'an edit to a note');
+const mergedNow = [];   // files sent from here that the hub had already, asked about once the outbox is through (the sync dialog)
 async function flush() {
   if (flushing) return;
   flushing = true;
@@ -3448,7 +3453,7 @@ async function flush() {
       }
       if (op.kind === 'file' && (!r || r.ok)) {
         const said = r ? await r.clone().json().catch(() => null) : null, at = said?.same || said?.path || op.path;
-        if (said?.same && said.same !== op.path) mergedInto(op.path, said.same);
+        if (said?.same && said.same !== op.path) { mergedInto(op.path, said.same); mergedNow.push({ from: op.path, to: said.same }); }
         // On the hub now. It stays on this device as a kept copy, so what was added here still opens without the server.
         if (r && f?.blob) await keepSent(at, f.blob, op.replace);
         await idb.del('files', keyOf(op.path));
@@ -3463,6 +3468,7 @@ async function flush() {
   } catch { /* still out of reach: everything left stays in the outbox */ }
   flushing = false;
   renderNet();
+  if (mergedNow.length) queueAsks([{ kind: 'merged', pairs: mergedNow.splice(0) }]);
   if (sentFile && net.online) {
     await loadDocs();
     for (const path of keepAfterList) { keepAfterList.delete(path); if (net.online && allDocs.some((d) => d.path === path)) await keepCopy(path, true); }
@@ -12226,6 +12232,15 @@ function shortHome(article, pane) {
     det.classList.add('homeInbox', 'homeMemo');
     box.append(panels([det]));
   }
+  // What sync could not settle by itself (the sync dialog): a line, until each is answered.
+  if (syncAsks().length) {
+    const n = syncAsks().length, det = foldPanel({ key: 'home:sync', opened: new Set(), sign: KIND_ICONS.mixed, name: 'Sync', sub: `${countOf(n, 'thing')} to look at: changed here and on the hub, or added twice`, fill: () => {} });
+    const sum = det.querySelector('summary');
+    sum.setAttribute('role', 'button');
+    sum.onclick = (e) => { e.preventDefault(); showSyncAsks(); };
+    det.classList.add('homeInbox', 'homeSync');
+    box.append(panels([det]));
+  }
   // Until this workspace is moved over (ORGANIZATION.md, step 5): a line to its page, drawn as the inbox's.
   if (moveDue()) {
     const det = foldPanel({ key: 'home:moveover', opened: new Set(), sign: KIND_ICONS.mixed, name: 'Move over', sub: moveRec().done?.length ? 'begun, not finished: it goes on from where it stopped' : 'the folders at the top made tags, the collections groups of tags: see first, then apply', fill: () => {} });
@@ -15054,6 +15069,8 @@ function adoptTags(c) {
 // The hub's tags and this device's brought together (a refusal, or a change made here while one was being sent).
 function bringTagsTogether(c) {
   const theirs = validGroups(c.tags ?? c.groups) || [];
+  const asks = renameAsks(unseenRecords(c.tagLog), myTagLog());   // one tag renamed two ways: asked (the sync dialog)
+  if (asks.length) queueAsks(asks);
   groups = bringTogether(theirs, groups, unseenRecords(c.tagLog), myTagLog());
   store.set('groups:' + config.root, groups);
   store.set('tagsSeen:' + config.root, seenOf(theirs));
@@ -15239,19 +15256,169 @@ function saveCollections() {
   refreshCollections();
   autoRun();
 }
-// Sent with the rev of the hub's settings they were last brought together with (`base:collections`, the guard of
-// step 2): changed on the hub since, the hub refuses (409) with its settings, the two are merged (js/collections.js,
-// merge: nothing lost, though a collection or an item taken away here may come back) and sent again. One send at a
-// time; a change made meanwhile goes after it.
+// Sent one at a time (the sync dialog, 22 November 2026; ORGANIZATION.md, Section 10, 6½), as the tags are: what
+// differs from the hub's list as this device last had it (`collsSeen:`, kept whole), with the rev of the settings that
+// list came with (`base:collections`). A collection changed on the hub since is refused (409) with the settings as they
+// are; the two are then brought together item by item against what was seen (js/sync.js, bringCollections: what only
+// one side changed goes through by itself, a removal on either side stays), a real clash queued for the dialog
+// (queueAsks), and sent again. A hub from before (no /api/collections), or a device with no list seen yet: the whole
+// list, guarded by its base, as before (sendList). One send at a time; a change made meanwhile goes after it.
+const collsSeenKey = () => 'collsSeen:' + config.root;
+const collsSeen = () => validCollections(store.get(collsSeenKey()));   // null where none is kept yet
+function seeColls(c) { const theirs = validCollections(c?.collections); if (theirs) store.set(collsSeenKey(), theirs); setBase('collections', c); }
+function bringCollsTogether(c) {
+  const r = bringCollections(collsSeen(), collections, validCollections(c.collections) || []);
+  collections = r.list;
+  store.set('collections:' + config.root, collections);
+  seeColls(c);
+  forgetMembers();
+  if (r.asks.length) queueAsks(r.asks);
+}
+// The hub's list taken as this device's, after a send it took.
+function adoptColls(c) {
+  const theirs = validCollections(c.collections);
+  seeColls(c);
+  if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
+  collections = theirs;
+  store.set('collections:' + config.root, collections);
+  forgetMembers();
+  refreshCollections();
+}
 let collSending = null, collAgain = false;
 function sendCollections() {
   const root = config.root;
   store.set('collectionsDue:' + root, true);
   if (collSending) { collAgain = true; return collSending; }
-  collSending = sendList('collections', () => collections, (theirs) => { collections = mergeCollections(validCollections(theirs) || [], collections); store.set('collections:' + root, collections); forgetMembers(); }, () => collAgain, (v) => { collAgain = v; })
-    .then((c) => { if (!c || root !== config.root) return; store.set('collectionsDue:' + root, false); if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true); })   // a server from before collections says nothing of them
-    .finally(() => { collSending = null; });
+  const sent = (c) => { if (!c || root !== config.root) return; store.set('collectionsDue:' + root, false); if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true); };   // a server from before collections says nothing of them
+  const whole = () => sendList('collections', () => collections, (theirs) => { collections = mergeCollections(validCollections(theirs) || [], collections); store.set('collections:' + root, collections); forgetMembers(); }, () => collAgain, (v) => { collAgain = v; })
+    .then((c) => { if (c && root === config.root) seeColls(c); sent(c); });
+  collSending = (async () => {
+    if (typeof baseOf('collections') !== 'number' || !collsSeen()) return whole();
+    for (let tries = 0; tries < 5; tries++) {
+      collAgain = false;
+      const base = baseOf('collections'), { set, drop, pieces } = collChangesOf(collections, collsSeen());
+      if (!set.length && !drop.length) { store.set('collectionsDue:' + root, false); return; }
+      let c;
+      try {
+        for (let i = 0; i < pieces.length; i++) c = await api('/api/collections', 'POST', { base: i ? c.rev : base, set: pieces[i], drop: i ? [] : drop });
+      } catch (e) {
+        if (e.status === 409 && e.data?.root) { if (root !== config.root) return; config = ours(e.data); store.set(configSlot(), config); bringCollsTogether(config); refreshCollections(); continue; }   // changed on the hub since: together, and again
+        if (e.status === 404 || e.status === 405) return whole();   // a server not restarted since
+        return;   // out of reach, or refused: still due, sent with the next change
+      }
+      if (root !== config.root) return;
+      config = ours(c);
+      store.set(configSlot(), config);
+      if (collAgain) { seeColls(config); continue; }   // changed here while it went: what differs from what the hub took now, sent
+      adoptColls(config);
+      sent(config);
+      return;
+    }
+  })().finally(() => { collSending = null; });
   return collSending;
+}
+// ---- the sync dialog (22 November 2026, asked: "must need a sync dialog then, for conflicts, same w merges"; "simple
+// cases go thru"; ORGANIZATION.md, Section 10, 6½) -------------------------------------------------------------------
+// What could not go through by itself, kept on this device until answered (`syncAsk:`, js/sync.js addAsks: one per
+// thing, the later in place of the earlier): a collection whose name, parent, own tag, rule or exclusion was changed
+// two ways, or taken out on one side and changed on the other; a tag renamed two ways; files added that the hub had
+// already, the same bytes at another path (step 4 makes them one item). Meanwhile nothing is lost: the collection keeps
+// what both put in it, the tag both names, the file is one item where the hub had it. The dialog opens by itself when
+// nothing else is in front of the reader, and from a line on the front page ("Sync") until each is answered.
+const asksKey = () => 'syncAsk:' + config.root;
+const syncAsks = () => { const q = store.get(asksKey()); return Array.isArray(q) ? q : []; };
+let asksSoon = 0;
+function queueAsks(asks) {
+  store.set(asksKey(), addAsks(syncAsks(), asks));
+  clearTimeout(asksSoon);
+  asksSoon = setTimeout(function again(tries = 0) { if (!syncAsks().length) return; if (gateOpen()) { if (tries < 600) asksSoon = setTimeout(() => again(tries + 1), 1000); return; } showSyncAsks(); }, 600);
+  redrawFronts();
+}
+const redrawFronts = () => { for (let i = 0; i < views.length; i++) if (docOf(state.panes[i]?.active)?.front) showDoc(i, null, true); };   // the front page's line
+function dropAsk(a) { store.set(asksKey(), syncAsks().filter((x) => askKey(x) !== askKey(a))); if (!syncAsks().length) redrawFronts(); }
+const sideItem = (t) => { const k = targetKind(t); return k === 'tag' ? t : k === 'collection' ? (collections.find((c) => c.id === collIdOf(t))?.name || 'a collection') : k === 'web' ? t : showName(targetPath(t)) || t; };
+// One side of a collection, as the dialog shows it: its name, what it holds (the first few), its tags and rule.
+function collSide(c, where, gone) {
+  const box = el('div', 'syncSide');
+  box.append(el('h4', '', where));
+  if (!c) { box.append(el('p', 'sub', gone)); return box; }
+  box.append(el('p', '', c.name));
+  if (isGroup(c) && c.tags?.length) box.append(el('p', 'sub', 'Tags: ' + c.tags.map((t) => '#' + t).join(', ')));
+  if (c.rule && Object.keys(c.rule).length) box.append(el('p', 'sub', 'Its rule: ' + JSON.stringify(c.rule)));
+  if (c.except && Object.keys(c.except).length) box.append(el('p', 'sub', 'Leaves out: ' + JSON.stringify(c.except)));
+  const items = [...(c.items || []).map((it) => it.target), ...(c.keep || [])];
+  box.append(el('p', 'sub', items.length ? countOf(items.length, 'item') + ': ' + items.slice(0, 6).map(sideItem).join(', ') + (items.length > 6 ? ', …' : '') : 'Nothing put in it by hand'));
+  if (c.parent) box.append(el('p', 'sub', 'Inside “' + (collections.find((x) => x.id === c.parent)?.name || 'another collection') + '”'));
+  return box;
+}
+const CLASH_SAYS = { name: 'its name', parent: 'where it is', v: 'its kind', own: 'its own tag', rule: 'its rule', except: 'what it leaves out' };
+function showSyncAsks() {
+  const q = syncAsks();
+  if (!q.length) return closeGate();
+  const a = q[0], more = q.length - 1;
+  showGate(q.length > 1 ? `Sync: ${q.length} to look at` : 'Sync: one to look at', (card) => {
+    const acts = el('div', 'syncActs'), btn = (label, cls, go) => {
+      const b = el('button', cls, label);
+      b.onclick = async () => {
+        for (const x of acts.querySelectorAll('button')) x.disabled = true;
+        try { await go(); } catch { closeGate(); return; }   // not done (the hub out of reach): asked again later
+        dropAsk(a);
+        showSyncAsks();
+      };
+      acts.append(b);
+      return b;
+    };
+    if (a.kind === 'collection') {
+      const theirs = validCollections([a.theirs].filter(Boolean))?.[0] || null, mine = validCollections([a.mine].filter(Boolean))?.[0] || null;
+      const what = a.clash?.[0] === 'gone' ? (mine ? 'It was taken out on the hub, and changed on this device.' : 'It was taken out on this device, and changed on the hub.') : `Both changed ${a.clash.map((f) => CLASH_SAYS[f] || f).join(' and ')}.`;
+      card.append(el('p', '', `The collection “${a.name}”: ${what} Until you choose, it is kept with what both put in it${a.clash?.[0] === 'gone' ? '' : ', and the hub’s ' + a.clash.map((f) => CLASH_SAYS[f] || f).join(' and ')}.`));
+      const sides = el('div', 'syncSides');
+      sides.append(collSide(theirs, 'On the hub', 'Taken out there'), collSide(mine, 'On this device', 'Taken out here'));
+      card.append(sides);
+      const put = (c) => { const at = collections.findIndex((x) => x.id === a.id); if (c) { if (at >= 0) collections[at] = c; else collections.push(c); } else if (at >= 0) collections.splice(at, 1); };
+      const after = () => { store.set('collections:' + config.root, collections); forgetMembers(); refreshCollections(); autoRun(); sendCollections(); };
+      if (theirs) btn('Keep the hub’s', 'main', () => { put(theirs); after(); });
+      else btn('Take it out, as on the hub', '', () => { put(null); after(); });
+      if (mine) btn('Keep this device’s', '', () => { put(mine); after(); });
+      else btn('Take it out, as here', '', () => { put(null); after(); });
+      if (theirs && mine) btn('Keep both', '', () => { put(theirs); collections.push(keptBoth(mine, newCollectionId())); after(); });
+    } else if (a.kind === 'rename') {
+      card.append(el('p', '', `The tag #${a.from} was renamed #${a.mine} on this device and #${a.theirs} on the hub. Until you choose, both names are kept, each with what it holds.`));
+      const has = (t) => groups.some((g) => g.tag.toLowerCase() === t.toLowerCase());
+      btn(`Keep #${a.theirs}`, 'main', () => { if (has(a.mine)) renameTag(groups.find((g) => g.tag.toLowerCase() === a.mine.toLowerCase()).tag, a.theirs); });
+      btn(`Keep #${a.mine}`, '', () => { if (has(a.theirs)) renameTag(groups.find((g) => g.tag.toLowerCase() === a.theirs.toLowerCase()).tag, a.mine); });
+      btn('Keep both', '', () => {});
+    } else if (a.kind === 'merged') {
+      const pairs = (a.pairs || []).filter((x) => x?.from && x?.to);
+      card.append(el('p', '', pairs.length === 1 ? `“${showName(pairs[0].from)}”, added as ${pairs[0].from}, was on the hub already at ${pairs[0].to}, the same bytes. It was not written again: the two are one item, under the tags it was given.` : `${pairs.length} files added were on the hub already, the same bytes at another path. They were not written again: each is one item, under the tags it was given.`));
+      const list = el('ul', 'syncPairs');
+      for (const x of pairs.slice(0, 8)) list.append(el('li', '', `${x.from} → ${x.to}`));
+      if (pairs.length > 8) list.append(el('li', 'sub', `and ${pairs.length - 8} more`));
+      card.append(list, el('p', 'sub', 'Keeping both writes the same bytes again where each was added: two files, each its own item (notes made on it here stay with the hub’s).'));
+      btn(pairs.length === 1 ? 'One item' : 'One item each', 'main', () => {});
+      btn('Keep both', '', () => keepBothCopies(pairs));
+    }
+    btn('Later', 'quiet', () => {}).onclick = closeGate;   // kept, and asked again from the front page's line
+    card.append(acts);
+    if (more) card.append(el('p', 'sub', `${countOf(more, 'more')} after this.`));
+  }, true);
+}
+// "Keep both" for merged files: the hub's bytes written again at the path each was added under (never over a file).
+async function keepBothCopies(pairs) {
+  if (!net.online) { net.said = 'Keeping both needs the hub: answer again when it is in reach (the line “Sync” on the front page).'; renderNet(); throw new Error('offline'); }
+  let made = 0, left = 0;
+  for (const { from, to } of pairs) {
+    try {
+      const got = await call('/raw/' + to.split('/').map(encodeURIComponent).join('/'));
+      if (!got.ok) { left++; continue; }
+      const r = await call('/api/upload?path=' + encodeURIComponent(from), { method: 'POST', body: await got.blob() }).then((x) => x.json()).catch(() => ({}));
+      if (r.saved) made++; else left++;
+    } catch { left++; }
+  }
+  await loadDocs();
+  net.said = `${countOf(made, 'file')} kept twice${left ? `; ${left} not (something is at that path now, or the hub would not take it)` : ''}.`;
+  renderNet();
+  setTimeout(() => { net.said = ''; renderNet(); }, 10000);
 }
 // One of the lists of hub.json ("collections", "sheets") sent whole, guarded by its base: `now()` the list here,
 // `merge(theirs)` brings the hub's into it after a refusal. Answers the settings it was taken with, or nothing if it
@@ -15282,10 +15449,10 @@ async function sendList(name, now, merge, again, setAgain) {
 }
 function loadCollections() {
   const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = validCollections(config.collections), due = store.get('collectionsDue:' + root);
-  if (mine && due && typeof baseOf('collections') !== 'number' && theirs && typeof config.rev === 'number') { collections = mergeCollections(theirs, mine); setBase('collections', config); sendCollections(); }   // changed here before the guard: joined, then sent
+  if (mine && due && typeof baseOf('collections') !== 'number' && theirs && typeof config.rev === 'number') { collections = mergeCollections(theirs, mine); seeColls(config); sendCollections(); }   // changed here before the guard: joined, then sent
   else if (mine && due) { collections = mine; sendCollections(); }
-  else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); setBase('collections', config); sendCollections(); }
-  else { collections = theirs || mine || []; if (theirs) setBase('collections', config); }
+  else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); seeColls(config); sendCollections(); }
+  else { collections = theirs || mine || []; if (theirs) seeColls(config); }
   // The starter material as a collection of its own, "cs-learning", made once where there are no collections yet
   // (the special case the file list and the library made of it goes with this).
   const starter = (config.starter || []).map((s) => s.replace(/\/$/, ''));
@@ -15302,7 +15469,7 @@ function loadCollections() {
 function collectionsChanged() {
   if (store.get('collectionsDue:' + config.root)) return;
   const theirs = validCollections(config.collections);
-  if (theirs) setBase('collections', config);
+  if (theirs) seeColls(config);
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
   collections = theirs;
   store.set('collections:' + config.root, collections);
@@ -16092,7 +16259,7 @@ async function askMoveBack(pane) {
         adoptTags(config);
         store.set('groupsDue:' + config.root, false);
         collections = validCollections(config.collections) || [];
-        setBase('collections', config);
+        seeColls(config);
         store.set('collections:' + config.root, collections);
         store.set('collectionsDue:' + config.root, false);
         sheets = validSheets(config.sheets) || [];

@@ -351,6 +351,25 @@ run() { # run <port> <root> <log>: the request script
   req "groups: an older reader keeps them" body -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"g1","name":"Renamed by an old reader","ts":9,"parent":"g2","items":[{"target":"c.md","ts":9}]},{"id":"g2","name":"Own not among","v":1,"items":[]}]}' "$B/api/config"
   # Back to the collections set above, for what follows.
   req "collections as before" status-only -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","items":[]},{"id":"c4","name":"Self","items":[]},{"id":"c5","name":"Loop a","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
+  # The collections one at a time (the sync dialog, ORGANIZATION.md, Section 10, 6½): each keeps the rev it was last
+  # changed at; one set or dropped that changed on the hub since "base" refuses the whole change (409, with the settings);
+  # one untouched since may be set; one new while the list changed since is refused (dropped there, perhaps).
+  colls() { "$PY" -c 'import sys,json; d=json.load(sys.stdin); print(d.get("rev"), [(c["id"], c["name"], c.get("rev"), c.get("parent")) for c in d.get("collections", [])])'; }
+  CREV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  req "collections one at a time: no base" body -X POST "${J[@]}" -d '{"set":[]}' "$B/api/collections"
+  echo "## collections one at a time: one set"; curl -s -b "$JAR" -X POST "${J[@]}" -d "{\"base\":$CREV,\"set\":[{\"id\":\"c3\",\"name\":\"Orphan renamed\",\"items\":[]}]}" "$B/api/collections" | colls
+  echo "## collections: the same one, from a base before it changed"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" -X POST "${J[@]}" -d "{\"base\":$CREV,\"set\":[{\"id\":\"c3\",\"name\":\"Stale\",\"items\":[]}]}" "$B/api/collections"
+  echo "## collections: another, untouched since that base"; curl -s -b "$JAR" -X POST "${J[@]}" -d "{\"base\":$CREV,\"set\":[{\"id\":\"c4\",\"name\":\"Self renamed\",\"parent\":\"c4\",\"items\":[{\"target\":\"a/1-doc.md\"}]}]}" "$B/api/collections" | colls
+  echo "## collections: dropped from that base, changed since"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" -X POST "${J[@]}" -d "{\"base\":$CREV,\"drop\":[\"c4\"]}" "$B/api/collections"
+  echo "## collections: new, from that base"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" -X POST "${J[@]}" -d "{\"base\":$CREV,\"set\":[{\"id\":\"c9\",\"name\":\"New\",\"items\":[]}]}" "$B/api/collections"
+  NREV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  echo "## collections: dropped and new, from the latest base"; curl -s -b "$JAR" -X POST "${J[@]}" -d "{\"base\":$NREV,\"drop\":[\"c8\",\"bad id!\"],\"set\":[{\"id\":\"c9\",\"name\":\"New\",\"parent\":\"c2\",\"items\":[]},{\"id\":\"c9\",\"name\":\"Twice\",\"items\":[]},{\"id\":\"c10\",\"name\":\"\",\"items\":[]}]}" "$B/api/collections" | colls
+  NREV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  echo "## collections: nothing changed, nothing written"; curl -s -b "$JAR" -X POST "${J[@]}" -d "{\"base\":$NREV,\"set\":[{\"id\":\"c9\",\"name\":\"New\",\"parent\":\"c2\",\"items\":[]}]}" "$B/api/collections" | colls
+  "$PY" -c 'import json,sys; print(json.dumps({"base":int(sys.argv[1]),"set":[{"id":"m%d"%i,"name":"Many","items":[]} for i in range(500)]}))' "$NREV" > "$WORK/many.json"
+  echo "## collections: past 500"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" -X POST "${J[@]}" -d @"$WORK/many.json" "$B/api/collections"
+  # Back to the collections set above, for what follows.
+  req "collections as before, again" status-only -X PUT "${J[@]}" -d '{"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","items":[]},{"id":"c4","name":"Self","items":[]},{"id":"c5","name":"Loop a","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
   # Alike documents: what the user said ("same" lists, "apart" pairs), cleaned and bounded.
   req "set alike"             body -X PUT "${J[@]}" -d '{"alike":{"same":[["a/1-doc.md","a/2-doc.md"],["only-one.md"],["x.md","bad\u0007"]],"apart":[["a/1-doc.md","b/page.html"]],"other":1}}' "$B/api/config"
   # The front page's pictures: up to five paths, kept in order; anything not plain text left out.
