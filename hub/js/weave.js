@@ -1,0 +1,438 @@
+// Writings, the app of the hub for articles and longer pieces (hub/apps/writings.html; 22 November 2026, asked): what a
+// piece is, how two devices' copies become one, how a piece reads as markdown, and how two versions differ. Nothing of
+// the reader or of the page in it, so it is checked in Node (test/writings.mjs) and used by both: the reader imports
+// this module (app.js, showHubApp's `w` messages), and the app, which runs as a stranger and may load no script,
+// carries a copy of the part between the two marks below. Do not edit that copy by hand:
+//   node hub/js/weave.js --into hub/apps/writings.html
+// writes it again, and `npm run test:writings` fails while the two differ.
+//
+// The shape (the file Apps/Writings/writings.json, and this device's copy of it):
+//   { app: 'writings', v: 1, pieces: { <id>: piece } }
+//   piece  { id, made (ms), f: { title, state ('draft' | 'published' | 'gone'), featured, tags ([names]), slug,
+//            published (ms) }, b: { <id>: block }, vers: { <id>: version } }
+//   block  { id, parent ('' for the top), pos (a place among its siblings), kind ('h' heading, 'p' text, 'li' bullet,
+//            'q' quote, 'e' something brought in, 'pic' pictures), text, emb (what was brought in, for 'e'), pics (for
+//            'pic': [{ path, alt, w, h }], one a picture, more a gallery; each a file of the workspace), gone (taken out) }
+//   version { id, at (ms), name, why ('saved' | 'published' | 'before restoring'), title, blocks: [{ id, parent, pos,
+//            kind, text, emb, pics }] }: a piece as it was, never changed once made.
+// Every field of a piece and of a block other than its id is a register, [value, stamp]: the stamp is the reader's own
+// (a hybrid logical clock, `stamp` in app.js: 16 digits of time, 4 of a counter, the device's name), so the later change
+// wins field by field, whatever the devices' clocks say. Two copies are brought together by `merge`: every register
+// the later of the two, versions and blocks the union of both, nothing taken out but by a register saying so (`gone`).
+// It is the same whichever copy comes first, and merging a copy into itself changes nothing, so the reader and the
+// app may merge as often as they like and every device comes to the same piece. The same paragraph written on two
+// devices while apart is the later one's (the other is in neither, unless a version holds it); two different
+// paragraphs both stand; a paragraph moved on one and written on the other is moved and written.
+/* weave:begin */
+const Weave = (() => {
+  const DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
+  const KINDS = ['h', 'p', 'li', 'q', 'e', 'pic'];
+  const STATES = ['draft', 'published', 'gone'];
+  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000, pics: 24 };
+  const STAMP = /^\d{16}-\d{4}-[A-Za-z0-9_-]{1,40}$/;
+  const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+  const str = (x, most) => (typeof x === 'string' ? x.slice(0, most) : '');
+  const okId = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(x);
+  const newId = (p = '') => p + Date.now().toString(36).slice(-6) + Math.floor(Math.random() * 36 ** 5).toString(36).padStart(5, '0');
+
+  // A place strictly between two others (either may be missing: the first, the last), as text that sorts so. Places
+  // never end in "0", so there is always room before one.
+  function between(a, b) {
+    let lo = a || '', hi = b || null, out = '';
+    for (let i = 0; i < 400; i++) {
+      const dl = i < lo.length ? DIG.indexOf(lo[i]) : 0, dh = hi == null ? 36 : i < hi.length ? DIG.indexOf(hi[i]) : 0;
+      if (dh - dl > 1) return out + DIG[(dl + dh) >> 1];
+      out += DIG[dl];
+      if (dh - dl === 1) hi = null;   // from here, anything after lo's rest is before hi
+    }
+    return out + 'i';
+  }
+
+  // Registers: [value, stamp]. The later stamp wins; on the same stamp (never, but for a copy broken by hand), the one
+  // whose value sorts later, so both sides still agree.
+  const reg = (v, st) => [v, st];
+  const later = (x, y) => {
+    if (!y) return x;
+    if (!x) return y;
+    if (y[1] !== x[1]) return y[1] > x[1] ? y : x;
+    return JSON.stringify(y[0]) > JSON.stringify(x[0]) ? y : x;
+  };
+  const val = (r, d) => (Array.isArray(r) ? r[0] : d);
+
+  // What may be in a register, cleaned: anything else is left out, as if it had never been written.
+  const cleanTags = (v) => (Array.isArray(v) ? [...new Set(v.filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, MOST.tag)).filter(Boolean))].slice(0, MOST.tags) : []);
+  function cleanEmb(e) {
+    if (!isObj(e)) return null;
+    const out = { kind: e.kind === 'clip' ? 'clip' : 'note' };
+    for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
+    if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
+    if (out.colour && !/^#[0-9a-fA-F]{3,8}$|^[a-z]{3,20}$/.test(out.colour)) delete out.colour;
+    // The thread under a note, its replies oldest first, as they were when it was brought in.
+    const replies = (Array.isArray(e.replies) ? e.replies : []).filter((r) => isObj(r) && typeof r.text === 'string' && r.text.trim()).slice(0, 50)
+      .map((r) => ({ text: r.text.slice(0, MOST.emb), ...(typeof r.ts === 'string' ? { ts: r.ts.slice(0, 40) } : {}) }));
+    if (replies.length) out.replies = replies;
+    return out;
+  }
+  // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
+  // at the root), with what it shows in words and its size in pixels when known, so its room is kept before it loads.
+  const okPath = (x) => typeof x === 'string' && x.length > 0 && x.length <= 1000 && !x.startsWith('/') && !/(^|\/)\.{1,2}(\/|$)/.test(x) && !/[\u0000-\u001f]/.test(x);
+  const px = (n) => (Number.isInteger(n) && n > 0 && n <= 100000 ? n : 0);
+  const cleanPics = (v) => (Array.isArray(v) ? v : []).filter((x) => isObj(x) && okPath(x.path)).slice(0, MOST.pics)
+    .map((x) => ({ path: x.path, ...(typeof x.alt === 'string' && x.alt.trim() ? { alt: x.alt.trim().slice(0, 300) } : {}), ...(px(x.w) && px(x.h) ? { w: px(x.w), h: px(x.h) } : {}) }));
+  const FIELD = {
+    title: (v) => str(v, MOST.title),
+    state: (v) => (STATES.includes(v) ? v : 'draft'),
+    featured: (v) => v === true,
+    tags: cleanTags,
+    slug: (v) => str(v, 80).replace(/[^a-z0-9-]/g, ''),
+    published: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
+  };
+  const BLOCK = {
+    parent: (v) => (okId(v) ? v : ''),
+    pos: (v) => (typeof v === 'string' && /^[0-9a-z]{1,400}$/.test(v) ? v : 'i'),
+    kind: (v) => (KINDS.includes(v) ? v : 'p'),
+    text: (v) => str(v, MOST.text),
+    emb: (v) => cleanEmb(v),
+    pics: cleanPics,
+    gone: (v) => v === true,
+  };
+  const cleanReg = (r, clean) => (Array.isArray(r) && r.length === 2 && typeof r[1] === 'string' && STAMP.test(r[1]) ? [clean(r[0]), r[1]] : null);
+  function cleanSnap(b) {
+    if (!isObj(b) || !okId(b.id)) return null;
+    return { id: b.id, parent: BLOCK.parent(b.parent), pos: BLOCK.pos(b.pos), kind: BLOCK.kind(b.kind), text: BLOCK.text(b.text), ...(b.emb ? { emb: cleanEmb(b.emb) } : {}), ...(Array.isArray(b.pics) ? { pics: cleanPics(b.pics) } : {}) };
+  }
+  function cleanVersion(x) {
+    if (!isObj(x) || !okId(x.id)) return null;
+    return { id: x.id, at: Number.isFinite(x.at) ? x.at : 0, name: str(x.name, 200), why: str(x.why, 40) || 'saved', title: str(x.title, MOST.title),
+      blocks: (Array.isArray(x.blocks) ? x.blocks : []).slice(0, MOST.blocks).map(cleanSnap).filter(Boolean) };
+  }
+  function cleanPiece(p) {
+    if (!isObj(p) || !okId(p.id)) return null;
+    const out = { id: p.id, made: Number.isFinite(p.made) ? p.made : 0, f: {}, b: {}, vers: {} };
+    for (const k of Object.keys(FIELD)) { const r = cleanReg(p.f?.[k], FIELD[k]); if (r) out.f[k] = r; }
+    let n = 0;
+    for (const [id, b] of Object.entries(isObj(p.b) ? p.b : {})) {
+      if (!okId(id) || !isObj(b) || ++n > MOST.blocks) continue;
+      const nb = { id };
+      for (const k of Object.keys(BLOCK)) { const r = cleanReg(b[k], BLOCK[k]); if (r) nb[k] = r; }
+      out.b[id] = nb;
+    }
+    const vs = Object.values(isObj(p.vers) ? p.vers : {}).map(cleanVersion).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, MOST.versions);
+    for (const v of vs) out.vers[v.id] = v;
+    return out;
+  }
+  // A copy as it came (the hub's file, this device's, the app's), with only what a copy may hold; an empty one when it
+  // is not a copy at all.
+  function clean(x) {
+    const out = { app: 'writings', v: 1, pieces: {} };
+    if (!isObj(x) || !isObj(x.pieces)) return out;
+    let n = 0;
+    for (const [id, p] of Object.entries(x.pieces)) { if (++n > MOST.pieces) break; const c = cleanPiece(p); if (c && c.id === id) out.pieces[id] = c; }
+    return out;
+  }
+  const parse = (text) => { try { return clean(JSON.parse(text)); } catch { return clean(null); } };
+
+  // Two copies as one (see the top of this file). Neither is changed.
+  function mergePiece(a, b) {
+    if (!a) return structuredClone(b);
+    if (!b) return structuredClone(a);
+    const out = { id: a.id, made: Math.min(a.made || b.made, b.made || a.made), f: {}, b: {}, vers: {} };
+    for (const k of new Set([...Object.keys(a.f), ...Object.keys(b.f)])) out.f[k] = structuredClone(later(a.f[k], b.f[k]));
+    for (const id of new Set([...Object.keys(a.b), ...Object.keys(b.b)])) {
+      const x = a.b[id], y = b.b[id];
+      if (!x || !y) { out.b[id] = structuredClone(x || y); continue; }
+      const nb = { id };
+      for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (k !== 'id') nb[k] = structuredClone(later(x[k], y[k]));
+      out.b[id] = nb;
+    }
+    for (const v of [...Object.values(a.vers), ...Object.values(b.vers)].sort((x, y) => y.at - x.at || (y.id > x.id ? 1 : -1)).slice(0, MOST.versions)) out.vers[v.id] ||= structuredClone(v);
+    return out;
+  }
+  function merge(a, b) {
+    const out = { app: 'writings', v: 1, pieces: {} };
+    for (const id of new Set([...Object.keys(a?.pieces || {}), ...Object.keys(b?.pieces || {})])) out.pieces[id] = mergePiece(a?.pieces?.[id], b?.pieces?.[id]);
+    return out;
+  }
+  // The latest stamp in a copy, so a device's next one comes after it (as seeStamps does for the notes).
+  function latest(state) {
+    let top = '';
+    const see = (r) => { if (Array.isArray(r) && typeof r[1] === 'string' && r[1].slice(0, 21) > top.slice(0, 21)) top = r[1]; };
+    for (const p of Object.values(state?.pieces || {})) { for (const r of Object.values(p.f || {})) see(r); for (const b of Object.values(p.b || {})) for (const [k, r] of Object.entries(b)) if (k !== 'id') see(r); }
+    return top;
+  }
+
+  // ---- reading a piece ----------------------------------------------------------------------------------------------
+  const field = (p, k, d) => val(p?.f?.[k], d);
+  const title = (p) => field(p, 'title', '') || 'Untitled';
+  const stateOf = (p) => field(p, 'state', 'draft');
+  const snap = (b) => ({ id: b.id, parent: val(b.parent, ''), pos: val(b.pos, 'i'), kind: val(b.kind, 'p'), text: val(b.text, ''), ...(val(b.emb, null) ? { emb: val(b.emb, null) } : {}), ...(val(b.pics, []).length ? { pics: val(b.pics, []) } : {}) });
+  const live = (p) => Object.values(p?.b || {}).filter((b) => !val(b.gone, false)).map(snap);
+  const order = (x, y) => (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
+  // The blocks as a tree, in the order they read: [{ ...block, depth, under (the parent it is drawn under) }]. A block
+  // whose parent was taken out (on another device, while this one put something under it) stands at the top, as does
+  // one caught in a loop of parents (each device moved one under the other). So nothing written is ever out of sight.
+  function treeOf(blocks) {
+    const byId = new Map(blocks.map((b) => [b.id, b])), kids = new Map();
+    const under = new Map();
+    for (const b of blocks) {
+      let p = byId.has(b.parent) ? b.parent : '';
+      const seen = new Set([b.id]);
+      for (let at = p; at; at = byId.get(at)?.parent && byId.has(byId.get(at).parent) ? byId.get(at).parent : '') { if (seen.has(at)) { p = ''; break; } seen.add(at); }
+      under.set(b.id, p);
+      (kids.get(p) || kids.set(p, []).get(p)).push(b);
+    }
+    for (const list of kids.values()) list.sort(order);
+    const out = [], walk = (id, depth) => { for (const b of kids.get(id) || []) { out.push({ ...b, depth, under: under.get(b.id) }); if (depth < 60) walk(b.id, depth + 1); } };
+    walk('', 0);
+    return out;
+  }
+  const tree = (p) => treeOf(live(p));
+  const kidsOf = (p, parent) => live(p).filter((b) => b.parent === parent).sort(order);
+
+  // ---- changing a piece (each with the stamp to write it under) -----------------------------------------------------
+  function newPiece(state, name, st, id = newId('w')) {
+    state.pieces[id] = { id, made: Number(st.slice(0, 16)) || Date.now(), f: { title: reg(str(name, MOST.title), st), state: reg('draft', st) }, b: {}, vers: {} };
+    return state.pieces[id];
+  }
+  const setField = (p, k, v, st) => { if (FIELD[k]) p.f[k] = reg(FIELD[k](v), st); };
+  const set = (p, id, k, v, st) => { const b = p.b[id]; if (b && BLOCK[k] && JSON.stringify(val(b[k], k === 'gone' ? false : undefined)) !== JSON.stringify(BLOCK[k](v))) b[k] = reg(BLOCK[k](v), st); };
+  // The place after `after` (a sibling's id; null for first) under `parent`.
+  function placeAfter(p, parent, after, skip = '') {
+    const sibs = kidsOf(p, parent).filter((b) => b.id !== skip);
+    const at = after ? sibs.findIndex((b) => b.id === after) : -1;
+    return between(at >= 0 ? sibs[at].pos : null, sibs[at + 1]?.pos || null);
+  }
+  function add(p, { parent = '', after = null, kind = 'p', text = '', emb = null, pics = null } = {}, st, id = newId('b')) {
+    const pos = placeAfter(p, parent, after);
+    p.b[id] = { id, parent: reg(BLOCK.parent(parent), st), pos: reg(pos, st), kind: reg(BLOCK.kind(kind), st), text: reg(BLOCK.text(text), st), ...(emb ? { emb: reg(cleanEmb(emb), st) } : {}), ...(pics ? { pics: reg(cleanPics(pics), st) } : {}) };
+    return id;
+  }
+  function move(p, id, parent, after, st) {
+    if (!p.b[id] || id === parent) return;
+    for (let at = parent, i = 0; at && i < 200; at = val(p.b[at]?.parent, ''), i++) if (at === id) return;   // not under itself
+    const pos = placeAfter(p, parent, after, id);
+    set(p, id, 'parent', parent, st);
+    set(p, id, 'pos', pos, st);
+  }
+  // Taken out with everything under it.
+  function remove(p, id, st) {
+    const all = tree(p), at = all.findIndex((b) => b.id === id);
+    if (at < 0) return [];
+    const out = [id];
+    for (let i = at + 1; i < all.length && all[i].depth > all[at].depth; i++) out.push(all[i].id);
+    for (const x of out) set(p, x, 'gone', true, st);
+    return out;
+  }
+  // A version: the piece as it is now, kept as it is.
+  function keep(p, { name = '', why = 'saved', at = Date.now() } = {}, id = newId('v')) {
+    p.vers[id] = { id, at, name: str(name, 200), why, title: field(p, 'title', ''), blocks: live(p) };
+    return p.vers[id];
+  }
+  // Back to a version: what it held stands again as it was there (the same blocks, so a note made since on another
+  // device in a paragraph it held is that paragraph's later write, as ever), and what it did not hold is taken out.
+  // The piece as it was before is kept as a version first, so a restore is undone by restoring that one.
+  function restore(p, vid, st, at = Date.now()) {
+    const v = p.vers[vid];
+    if (!v) return null;
+    const before = keep(p, { name: '', why: 'before restoring', at });
+    const held = new Set(v.blocks.map((b) => b.id));
+    for (const b of v.blocks) {
+      if (!p.b[b.id]) p.b[b.id] = { id: b.id };
+      for (const k of ['parent', 'pos', 'kind', 'text']) set(p, b.id, k, b[k], st);
+      if (b.emb) set(p, b.id, 'emb', b.emb, st);
+      if (b.pics) set(p, b.id, 'pics', b.pics, st);
+      set(p, b.id, 'gone', false, st);
+    }
+    for (const b of live(p)) if (!held.has(b.id)) set(p, b.id, 'gone', true, st);
+    setField(p, 'title', v.title, st);
+    return before;
+  }
+
+  // Notes brought in, brought up to date with the notes they came from (asked 22 November 2026: "an embedded note
+  // doesn't refresh when you edit the note later"). `fresh(id)` gives the note as it is now, in an embed's shape, or
+  // null when it is not to be had (removed, in a locked place, not read yet): then the embed stays as it was, so a
+  // piece never loses what it quotes. What it shows of the note is written again, under one stamp, only where it
+  // differs; versions keep what they held. Returns the ids of the pieces changed.
+  function refreshNotes(state, fresh, st) {
+    const out = [];
+    for (const p of Object.values(state?.pieces || {})) {
+      let changed = false;
+      for (const b of Object.values(p.b)) {
+        if (val(b.gone, false) || val(b.kind, 'p') !== 'e') continue;
+        const e = val(b.emb, null);
+        if (!e || e.kind !== 'note' || !e.id) continue;
+        const now = fresh(e.id);
+        if (!isObj(now)) continue;
+        const next = cleanEmb({ ...now, kind: 'note', id: e.id });
+        if (JSON.stringify(next) !== JSON.stringify(e)) { b.emb = reg(next, st); changed = true; }
+      }
+      if (changed) out.push(p.id);
+    }
+    return out;
+  }
+  // A picture's file given another path (the hub kept it under another name, or had the same bytes elsewhere): every
+  // block that shows it follows. Returns the ids of the pieces changed.
+  function repath(state, from, to, st) {
+    const out = [];
+    if (!okPath(to)) return out;
+    for (const p of Object.values(state?.pieces || {})) {
+      let changed = false;
+      for (const b of Object.values(p.b)) {
+        const pics = val(b.pics, []);
+        if (!pics.some((x) => x.path === from)) continue;
+        b.pics = reg(cleanPics(pics.map((x) => (x.path === from ? { ...x, path: to } : x))), st);
+        changed = true;
+      }
+      if (changed) out.push(p.id);
+    }
+    return out;
+  }
+  // Every picture a copy shows or showed (its versions too): what the reader will hand the app, and nothing else.
+  function picPaths(state) {
+    const out = new Set();
+    for (const p of Object.values(state?.pieces || {})) {
+      for (const b of Object.values(p.b)) for (const x of val(b.pics, [])) out.add(x.path);
+      for (const v of Object.values(p.vers)) for (const b of v.blocks) for (const x of b.pics || []) out.add(x.path);
+    }
+    return out;
+  }
+
+  // ---- as markdown --------------------------------------------------------------------------------------------------
+  const quoteLines = (t, pad = '') => String(t).split('\n').map((l) => pad + (l ? '> ' + l : '>')).join('\n');
+  // Where a link from Apps/Writings/<name>.md to a file of the workspace goes: counted from the published file's folder.
+  const encPath = (path) => String(path).split('/').map(encodeURIComponent).join('/');
+  const fromWritings = (path) => '../../' + encPath(path);
+  // A picture, from the published file: one of Writings' own as "pictures/…", any other from the top of the workspace.
+  const picRef = (path) => (path.startsWith('Apps/Writings/') ? encPath(path.slice('Apps/Writings/'.length)) : fromWritings(path)).replace(/\(/g, '%28').replace(/\)/g, '%29');
+  // Pictures as markdown: one paragraph of them, so the hub draws more than one as a gallery.
+  const picsMd = (pics, pad = '') => pad + (pics || []).map((x) => `![${(x.alt || '').replace(/[[\]\n]/g, ' ')}](${picRef(x.path)})`).join(' ');
+  function embMd(e, pad = '') {
+    if (!e) return '';
+    const parts = [];
+    if (e.quote) parts.push('“' + e.quote.trim() + '”');
+    if (e.text) parts.push(e.text.trim());
+    for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
+    const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');
+    const link = e.kind === 'note' && e.id ? `ann:${e.id}` : e.path ? fromWritings(e.path) : e.doc ? fromWritings(e.doc) : '';
+    parts.push('— ' + (link ? `[${name.replace(/[[\]]/g, '')}](${link})` : name));
+    return parts.map((x) => quoteLines(x, pad)).join('\n' + pad + '>\n');
+  }
+  // The blocks as markdown: a heading's level from the headings it is under (the piece's title is the one "#"), a bullet
+  // indented by the bullets it is under, what is under a bullet one step in, a quote and what was brought in as quotes.
+  function blocksMd(blocks) {
+    const all = treeOf(blocks), byId = new Map(all.map((b) => [b.id, b]));
+    const ups = (b) => { const out = []; for (let at = b.under, i = 0; at && i < 60; at = byId.get(at)?.under, i++) if (byId.has(at)) out.push(byId.get(at)); return out; };
+    const out = [];
+    let prev = null;
+    for (const b of all) {
+      const up = ups(b), heads = up.filter((x) => x.kind === 'h').length, inList = [];
+      for (const x of up) { if (x.kind === 'li') inList.push(x); else break; }
+      const pad = '  '.repeat(inList.length);
+      let md;
+      const text = b.text.replace(/\s+$/, '');
+      if (b.kind === 'h') md = '#'.repeat(Math.min(6, 2 + heads)) + ' ' + text.replace(/\n+/g, ' ');
+      else if (b.kind === 'li') md = pad + '- ' + text.split('\n').join('\n' + pad + '  ');
+      else if (b.kind === 'q') md = quoteLines(text, pad);
+      else if (b.kind === 'e') md = embMd(b.emb, pad);
+      else if (b.kind === 'pic') md = (b.pics || []).length ? picsMd(b.pics, pad) : '';
+      else md = text.split('\n').map((l) => pad + l).join('\n');
+      if (!md.trim()) { prev = b; continue; }
+      const tight = prev && prev.kind === 'li' && b.kind === 'li';
+      out.push((out.length ? (tight ? '\n' : '\n\n') : '') + md);
+      prev = b;
+    }
+    return out.join('') + (out.length ? '\n' : '');
+  }
+  const yamlText = (s) => JSON.stringify(String(s));
+  // A piece as its published file: front matter (its title, its tags with "writings" first, so the hub lists it under
+  // that tag; when it was published), its title as the one "#" heading, then the blocks.
+  // `published`: the version kept when it was last published, not the draft as it is now ('' if never published).
+  function toMarkdown(p, { front = true, published = false } = {}) {
+    let blocks = live(p), t = title(p);
+    if (published) {
+      const v = Object.values(p.vers).filter((x) => x.why === 'published').sort((a, b) => b.at - a.at)[0];
+      if (!v) return '';
+      blocks = v.blocks;
+      t = v.title || 'Untitled';
+    }
+    // "writings" first, so the hub lists every published piece under one tag (its page the list of articles, as a grid
+    // or a table); a featured one under "writings:featured" too, the tag nested by the colon; then the piece's own.
+    const tags = ['writings', ...(field(p, 'featured', false) ? ['writings:featured'] : []), ...field(p, 'tags', []).filter((x) => !/^writings(:featured)?$/i.test(x))];
+    const head = front ? ['---', 'title: ' + yamlText(t), 'tags: [' + tags.map(yamlText).join(', ') + ']', ...(field(p, 'published', 0) ? ['published: ' + new Date(field(p, 'published', 0)).toISOString()] : []), 'from: "Writings, an app of the hub"', '---', ''].join('\n') : '';
+    return head + '# ' + t.replace(/\n+/g, ' ') + '\n\n' + blocksMd(blocks);
+  }
+  const versionMd = (v) => '# ' + (v.title || 'Untitled').replace(/\n+/g, ' ') + '\n\n' + blocksMd(v.blocks);
+  // A name for the published file, from the title, made once and kept (`slug`), and different from every other piece's.
+  function slugFor(state, p) {
+    const have = field(p, 'slug', '');
+    if (have) return have;
+    const base = (title(p).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'untitled');
+    const taken = new Set(Object.values(state.pieces).filter((x) => x.id !== p.id).map((x) => field(x, 'slug', '')).filter(Boolean));
+    let s = base;
+    for (let n = 2; taken.has(s); n++) s = base + '-' + n;
+    return s;
+  }
+  const words = (p) => live(p).reduce((n, b) => n + (b.kind === 'e' ? 0 : (b.text.match(/[\p{L}\p{N}’'-]+/gu) || []).length), 0);
+
+  // ---- two versions compared ----------------------------------------------------------------------------------------
+  // The longest run the two have in common, as pairs of places (a, b): LCS by the usual table, cut to its budget (a
+  // piece of 4000 paragraphs against another is compared by paragraphs, never by every word of the whole).
+  function lcs(a, b, eq = (x, y) => x === y) {
+    const n = a.length, m = b.length;
+    if (n * m > 4e6) {   // too large for the table: what is the same at the start and the end, the rest changed
+      let s = 0; while (s < n && s < m && eq(a[s], b[s])) s++;
+      let e = 0; while (e < n - s && e < m - s && eq(a[n - 1 - e], b[m - 1 - e])) e++;
+      return [...Array(s).keys()].map((i) => [i, i]).concat([...Array(e).keys()].reverse().map((i) => [n - 1 - i, m - 1 - i]));
+    }
+    const t = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) t[i][j] = eq(a[i], b[j]) ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    const out = [];
+    for (let i = 0, j = 0; i < n && j < m; ) { if (eq(a[i], b[j])) { out.push([i, j]); i++; j++; } else if (t[i + 1][j] >= t[i][j + 1]) i++; else j++; }
+    return out;
+  }
+  // Words (and the spaces after them) of one paragraph against another: [{ op: 'same' | 'del' | 'add', t }].
+  function wordDiff(x, y) {
+    const a = x.match(/\S+\s*|\s+/g) || [], b = y.match(/\S+\s*|\s+/g) || [], same = lcs(a, b, (p, q) => p.trim() === q.trim());
+    const out = [], push = (op, t) => { const last = out[out.length - 1]; if (last && last.op === op) last.t += t; else out.push({ op, t }); };
+    let i = 0, j = 0;
+    for (const [si, sj] of [...same, [a.length, b.length]]) {
+      while (i < si) push('del', a[i++]);
+      while (j < sj) push('add', b[j++]);
+      if (si < a.length) { push('same', b[sj]); i++; j++; }
+    }
+    return out;
+  }
+  // Two markdown texts by paragraph: [{ op: 'same' | 'del' | 'add' | 'change', a, b, words }]. A paragraph taken out and
+  // one put in at the same place are one changed paragraph, its words compared.
+  function diff(x, y) {
+    const split = (t) => String(t).replace(/\r/g, '').split(/\n{2,}/).map((s) => s.replace(/\s+$/, '')).filter((s) => s.trim());
+    const a = split(x), b = split(y), same = lcs(a, b), out = [];
+    let i = 0, j = 0;
+    for (const [si, sj] of [...same, [a.length, b.length]]) {
+      const dels = a.slice(i, si), adds = b.slice(j, sj);
+      const k = Math.min(dels.length, adds.length);
+      for (let n = 0; n < k; n++) out.push({ op: 'change', a: dels[n], b: adds[n], words: wordDiff(dels[n], adds[n]) });
+      for (const d of dels.slice(k)) out.push({ op: 'del', a: d });
+      for (const d of adds.slice(k)) out.push({ op: 'add', b: d });
+      if (si < a.length) out.push({ op: 'same', a: a[si], b: b[sj] });
+      i = si + 1; j = sj + 1;
+    }
+    return out;
+  }
+
+  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+})();
+/* weave:end */
+
+export default Weave;
+export const { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
+
+// `node hub/js/weave.js --into <page>`: the part between the marks, written into the page between the same marks.
+if (typeof process !== 'undefined' && process.argv?.[1]?.endsWith('weave.js') && process.argv[2] === '--into') {
+  const fs = await import('node:fs'), url = await import('node:url');
+  const me = fs.readFileSync(url.fileURLToPath(import.meta.url), 'utf8'), page = process.argv[3];
+  const part = (t) => { const a = t.indexOf('/* weave:begin */'), b = t.indexOf('/* weave:end */'); if (a < 0 || b < a) throw new Error('no weave marks in ' + page); return [a, b + '/* weave:end */'.length]; };
+  const [a, b] = part(me), text = fs.readFileSync(page, 'utf8'), [c, d] = part(text);
+  fs.writeFileSync(page, text.slice(0, c) + me.slice(a, b) + text.slice(d));
+  console.log('weave: written into ' + page);
+}
