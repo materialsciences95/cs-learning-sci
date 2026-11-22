@@ -15,6 +15,7 @@ import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
+import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
 
@@ -94,6 +95,10 @@ function switchHub(url, doc) {
 }
 
 const unreachable = (opts) => Object.assign(new Error('The server is not reachable.'), { offline: true, method: opts.method || 'GET' });
+// Which reader this is, as far as the shapes it reads and writes go (ORGANIZATION.md, step 5): sent with every request,
+// kept by the hub with the device, so the Move over page can say which devices have not started on it yet. 5: tags that
+// nest, collections as groups of tags, locks on tags and collections, the Move over record.
+const READER_V = 5;
 async function call(url, opts = {}) {
   // Known to be out of reach: nothing waits on it. Only the regular look for
   // the server (`probe`) goes out, and everything resumes when that succeeds.
@@ -109,7 +114,7 @@ async function call(url, opts = {}) {
   try {
     // Each request names the workspace this page shows: the hub refuses one from a page left showing a workspace that is
     // no longer open (412), so nothing here is read from, or written into, the one that is (see workspaceMoved).
-    const headers = { ...opts.headers, ...(config.workspace ? { 'X-Hub-Workspace': config.workspace } : {}), ...(hub.url ? { Authorization: 'Bearer ' + hubToken(hub.url) } : {}) };
+    const headers = { ...opts.headers, 'X-Hub-Reader': String(READER_V), ...(config.workspace ? { 'X-Hub-Workspace': config.workspace } : {}), ...(hub.url ? { Authorization: 'Bearer ' + hubToken(hub.url) } : {}) };
     const r = await fetch(hub.url + url, { ...(url === '/api/docs' ? { cache: 'no-cache' } : {}), ...opts, headers, signal: ctl.signal });
     clearTimeout(timer);
     setOnline(true);
@@ -2065,7 +2070,10 @@ function renderHubs() {
     }));
     return d;
   };
-  box.replaceChildren(row(HOME), ...hubs.map(row), link('add a hub…', addHub));
+  // This workspace's Move over page (ORGANIZATION.md, step 5), from here as from the short home.
+  const move = el('div', '');
+  move.append(el('span', 'sub', 'This workspace: '), link(config.moveOver?.state === 'applied' ? 'moved over: its record' : 'move over', () => { setSettingsOpen(false); openDoc(MOVEOVER); }));
+  box.replaceChildren(row(HOME), ...hubs.map(row), link('add a hub…', addHub), move);
 }
 function addHub() {
   showGate('Add a hub', (card) => {
@@ -2498,7 +2506,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   const long = hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000 && player.paused && (!bg || bg.el.paused);
   if (local.mode === 'open' && long) local.lock();
-  else if (long && unlocked.size) { unlocked.clear(); locksChanged(); }   // locked folders close again too
+  else if (long && unlocked.size) { unlocked.clear(); serverLock(); locksChanged(); }   // locked folders close again too
 });
 
 // What is only partly on this device: a book with some of its pages kept, or a folder with some of its own
@@ -4463,11 +4471,72 @@ let serverDocs = [];
 let allDocs = [];                 // everything the server lists; `docs` is what may be shown
 const unlocked = new Set();       // folders opened with their password, until the page is closed
 const locks = () => config.locks || {};
-// The outermost locked folder that still stands between the reader and this path.
-const gateOf = (path) => Object.keys(locks()).filter((f) => path.startsWith(f + '/') && !unlocked.has(f)).sort((a, b) => a.length - b.length)[0] || null;
+// Tags and collections are locked as folders are (asked 21 November 2026: "allow locking tags and collections the way
+// folders are locked now"), with the one password: hub.json's "tagLocks" { name: { salt, hash } } and "collLocks"
+// { id: { salt, hash } }. A lock's key: a folder's path, "#<tag>" (lower case) or "collection:<id>"; `unlocked` holds keys.
+const tagLocks = () => config.tagLocks || {};
+const collLocks = () => config.collLocks || {};
+function lockOf(key) {
+  if (key.startsWith('#')) { const n = key.slice(1).toLowerCase(), k = Object.keys(tagLocks()).find((t) => t.toLowerCase() === n); return k ? tagLocks()[k] : undefined; }
+  if (key.startsWith('collection:')) return collLocks()[key.slice(11)];
+  return locks()[key];
+}
+const lockKey = (key) => (key.startsWith('#') ? '#' + key.slice(1).toLowerCase() : key);
+const lockKind = (key) => (key.startsWith('#') ? 'tag' : key.startsWith('collection:') ? 'collection' : 'folder');
+const lockLabel = (key) => (key.startsWith('#') ? key : key.startsWith('collection:') ? collName(key.slice(11)) : key.split('/').pop());
+const allLocks = () => [...Object.values(locks()), ...Object.values(tagLocks()), ...Object.values(collLocks())];
+// The outermost locked folder that still stands between the reader and this path; else the tag or collection lock that
+// holds it (tagGate).
+const folderGate = (path) => Object.keys(locks()).filter((f) => path.startsWith(f + '/') && !unlocked.has(f)).sort((a, b) => a.length - b.length)[0] || null;
+const gateOf = (path) => folderGate(path) || tagGate(path);
+// What the tags and collections locked and not opened hold, as the hub works it out (server-cpp/API.md, "Locks"): a
+// tag's items (a folder item: all in it), the tags under it, the files whose front matter gives it; a collection's
+// items, those taken back ("keep"), its tags and its rule's tags; and the pages of the tags and the collection
+// themselves. What only a collection's rule finds otherwise (a Kind, words, a time) is not in it: the hub does not run rules.
+let lockIdx = null;
+function buildLockIdx() {
+  const idx = { files: new Map(), dirs: [], pages: new Map() }, names = [];
+  for (const t of Object.keys(tagLocks())) { const key = '#' + t.toLowerCase(); if (tagLocks()[t]?.hash && !unlocked.has(key)) names.push([t.toLowerCase(), key]); }
+  const put = (target, key) => {
+    const k = targetKind(target), path = targetPathAsGiven(target);
+    if (k === 'tag') names.push([target.slice(1).toLowerCase(), key]);
+    else if (k === 'folder' && path) idx.dirs.push([path + '/', key]);
+    else if (path && k !== 'collection' && k !== 'web') idx.files.set(path, key);
+  };
+  for (const id of Object.keys(collLocks())) {
+    const key = 'collection:' + id, c = collById(id);
+    if (!collLocks()[id]?.hash || unlocked.has(key)) continue;
+    idx.pages.set(collPath(id), key);
+    if (!c) continue;
+    for (const it of c.items || []) put(it.target, key);
+    for (const t of c.keep || []) put(t, key);
+    for (const t of [...(c.tags || []), ...(c.rule?.tags || [])]) names.push([String(t).replace(/^#/, '').toLowerCase(), key]);
+  }
+  if (!names.length && !idx.pages.size) return null;
+  for (const g of groups) for (const [n, key] of names) if (isUnder(g.tag, n)) { idx.pages.set(tagPath(g.tag), key); for (const it of g.items || []) put(it.target, key); }
+  for (const [n, key] of names) idx.pages.set(tagPath(n), key);
+  for (const d of allDocs) for (const t of d.tags || []) for (const [n, key] of names) if (isUnder(t, n)) idx.files.set(d.path, key);
+  return idx;
+}
+function tagGate(path) {
+  if (lockIdx === null) lockIdx = buildLockIdx() || false;
+  if (!lockIdx || !path) return null;
+  const page = lockIdx.pages.get(path) || (path.startsWith('tag:') ? lockIdx.pages.get(tagPath(tagOfPath(path).toLowerCase())) : null);
+  if (page) return page;
+  const file = lockIdx.files.get(path);
+  if (file) return file;
+  const at = path.search(/\.epub\//i);
+  if (at >= 0 && lockIdx.files.has(path.slice(0, at + 5))) return lockIdx.files.get(path.slice(0, at + 5));   // a page of a book: under its book
+  for (const [pre, key] of lockIdx.dirs) if (path.startsWith(pre)) return key;
+  return null;
+}
 const frontOf = (folder) => folder + '/FRONTPAGE.md';
 const INBOX = 'inbox';   // the folder added files go to
 const CONSOLE = 'devbox:console';   // the console's page (no file: see showConsole), listed first in the Code section
+const MOVEOVER = 'moveover:/';   // the Move over page (no file: see showMoveOver; ORGANIZATION.md, step 5)
+const movedOver = () => moveRec().state === 'applied';
+// Whether there is anything to move over: not done yet, and a folder at the top that would become a tag.
+const moveDue = () => !movedOver() && allDocs.some((d) => { const at = d.path.indexOf('/'); return at > 0 && !SKIP_TOPS.some((x) => x.toLowerCase() === d.path.slice(0, at).toLowerCase()); });
 // The hub's own apps, each a page at app:<id> (see showHubApp, under "Apps").
 const HUB_APPS = [{ id: 'yt-shelf', name: 'YouTube Shelf', page: 'app:yt-shelf', src: '/apps/yt-shelf.html', data: 'Apps/YouTube Shelf/youtube-shelf.json' }];
 const hubAppOf = (path) => HUB_APPS.find((a) => a.page === path);
@@ -4550,6 +4619,7 @@ function lineName(f) {
 const pageOf = (folder) => { const page = docOf(frontOf(folder)) ? frontOf(folder) : unitOf(folder)?.page || folder + '/'; return docOf(page) ? page : null; };
 function applyLocks() {
   covers = new Map();
+  lockIdx = null;
   docs = allDocs.filter((d) => {
     const g = gateOf(d.path);
     if (g) return d.path === frontOf(g);
@@ -4559,7 +4629,9 @@ function applyLocks() {
   if (config.frontMade && !docs.some((d) => d.path === HOME_PAGE)) docs.unshift({ path: HOME_PAGE, group: '', title: config.title, side: false, front: true, made: true });
   // A locked folder is reached through its front page; one without gets a stand-in to carry the lock screen.
   for (const f of Object.keys(locks())) {
-    if (gateOf(frontOf(f)) === f && !docs.some((d) => d.path === frontOf(f)) && allDocs.some((d) => d.path.startsWith(f + '/')))
+    // Since 22 November 2026 the hub leaves a locked folder out of the list it sends a device that has not unlocked it
+    // (ORGANIZATION.md, step 5), so the stand-in is made for every lock, not only for one whose files are listed.
+    if (gateOf(frontOf(f)) === f && !docs.some((d) => d.path === frontOf(f)))
       docs.push({ path: frontOf(f), group: f, title: f.split('/').pop(), side: false, front: false });
   }
   nameAlike(docs);
@@ -4620,6 +4692,7 @@ function applyLocks() {
   // The console likewise: a page that is no file, always there (see showConsole).
   docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
   for (const a of HUB_APPS) docMap.set(a.page, { path: a.page, title: a.name, gallery: 'app', side: false, front: false });   // the hub's own apps (showHubApp)
+  docMap.set(MOVEOVER, { path: MOVEOVER, title: 'Move over', gallery: 'moveover', side: false, front: false });   // ORGANIZATION.md, step 5 (showMoveOver)
   // Each Kind's page (see kindBody): what is of that Kind, under its tags.
   for (const k of ITEM_KINDS) docMap.set(kindPath(k.id), { path: kindPath(k.id), title: k.name, gallery: 'kind', side: false, front: false });
   // Each collection's page (see collectionBody).
@@ -4651,15 +4724,52 @@ async function saveLocks(next) {
   config = ours(await api('/api/config', 'PUT', { locks: next }));
   store.set(configSlot(), config);
 }
+// A tag's or a collection's lock set (`entry`: { salt, hash }) or taken off (null). The hub keeps one this device has
+// not unlocked lately, whatever is sent.
+async function saveLock(key, entry) {
+  const kind = lockKind(key);
+  if (kind === 'folder') { const { [key]: was, ...rest } = locks(); return saveLocks(entry ? { ...rest, [key]: entry } : rest); }
+  const field = kind === 'tag' ? 'tagLocks' : 'collLocks', now = { ...(kind === 'tag' ? tagLocks() : collLocks()) };
+  const name = kind === 'tag' ? Object.keys(now).find((t) => t.toLowerCase() === key.slice(1).toLowerCase()) || key.slice(1) : key.slice(11);
+  if (entry) now[name] = entry; else delete now[name];
+  config = ours(await api('/api/config', 'PUT', { [field]: now }));
+  store.set(configSlot(), config);
+  forgetMembers();
+}
 async function lockHash(password, salt) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: Uint8Array.from(atob(salt), (c) => c.charCodeAt(0)), iterations: 100000 }, key, 256);
   return btoa(String.fromCharCode(...new Uint8Array(bits)));
 }
+// The hub keeps the lock too (ORGANIZATION.md, step 5): what is under it is not sent to this device until the password
+// has been given to the hub as well (POST /api/unlock), for this device alone; "lock now" ends it (POST /api/lock), and so
+// does the page closing, or half an hour with nothing asked. Out of reach, or a hub from before (no such route), the
+// reader's own check is what opens it, for what this device keeps. Returns an error's words, or ''.
+async function serverUnlock(target, password) {
+  try { await api('/api/unlock', 'POST', { target, password: password.normalize('NFKC') }); return ''; }
+  catch (e) {
+    if (e.offline || e.status === 404) return '';   // out of reach; a hub from before; a lock it does not enforce (no password yet)
+    if (e.status === 429) return 'Too many wrong passwords on this device: try again in ten minutes.';
+    if (e.status === 403 && /encrypted/.test(e.message)) return 'Unlocking needs the hub\u2019s encrypted address (https).';
+    return e.message;
+  }
+}
+function serverLock(target) {
+  api('/api/lock', 'POST', target ? { target } : {}).catch(() => {});
+}
+// The page closing ends this device's unlocks on the hub (a reader of another hub leaves them to end by themselves:
+// a beacon carries no token).
+addEventListener('pagehide', () => { if (unlocked.size && !hub.url) try { navigator.sendBeacon('/api/lock'); } catch { /* nothing to end */ } });
+// After an unlock on the hub: what it left out of the list, and the items of a locked tag, are fetched again.
+async function afterServerUnlock() {
+  try { config = ours(await api('/api/config')); store.set(configSlot(), config); groupsChanged(); } catch { /* the settings kept are used */ }
+  await loadDocs();
+}
 // The password form: to open a locked folder, or to choose the password of one that has none yet.
+// `folder`: a lock's key (a folder, "#<tag>" or "collection:<id>": see lockOf).
 function lockForm(box, folder, done) {
-  const lock = locks()[folder], fresh = !lock?.hash;
-  const shared = Object.values(locks()).find((l) => l.hash), choose = fresh && !shared;   // the one password, if a folder has it already
+  const lock = lockOf(folder), fresh = !lock?.hash, what = lockKind(folder);
+  const shared = allLocks().find((l) => l?.hash), choose = fresh && !shared;   // the one password, if a folder, tag or collection has it already
   if (!globalThis.crypto?.subtle) {
     // The browser keeps the cryptography a lock needs for encrypted pages (and localhost).
     const p = el('p', 'say', 'Folder locks need an encrypted connection. ');
@@ -4672,7 +4782,9 @@ function lockForm(box, folder, done) {
     return;
   }
   const [w1, p1] = field(choose ? 'New password' : 'Password', 'password'), say = el('p', 'say');
-  box.append(el('p', '', choose ? 'Choose a password. It is the one password for every locked folder, and is asked for each time the reader is opened.' : fresh ? 'Locked folders share one password. Type it to lock this folder with it.' : 'This folder is locked. Type the password to see what is in it.'), w1);
+  const it = what === 'folder' ? 'this folder' : what === 'tag' ? `the tag ${folder}` : `the collection “${lockLabel(folder)}”`;
+  box.append(el('p', '', choose ? 'Choose a password. It is the one password for every locked folder, tag and collection, and is asked for each time the reader is opened.' : fresh ? `Locked folders, tags and collections share one password. Type it to lock ${it} with it.` : `${it[0].toUpperCase() + it.slice(1)} is locked. Type the password to see what is in it.`), w1);
+  if (fresh && what !== 'folder') box.append(el('p', 'sub', what === 'tag' ? 'What is under the tag, the tags under it and the files that carry it themselves are hidden on every device, and the hub sends none of it to a device until the password is typed there.' : 'What is in it by name and under its tags is hidden on every device, and the hub sends none of it to a device until the password is typed there. What only its rule finds is hidden by the reader alone.'));
   let p2 = null;
   if (choose) {
     const [w2, again] = field('The same again', 'password');
@@ -4699,14 +4811,21 @@ function lockForm(box, folder, done) {
       return;
     }
     if (fresh) {
-      // This folder, and any other still waiting for a password, take the one password.
-      const next = { ...locks(), [folder]: { salt: mine.salt, hash: mine.hash } };
-      for (const f of Object.keys(next)) if (!next[f].hash) next[f] = { salt: mine.salt, hash: mine.hash };
-      try { await saveLocks(next); }
-      catch (e) { go.disabled = false; say.textContent = e.offline ? 'The server is not reachable. A folder can only be locked while connected.' : e.message; return; }
+      try {
+        if (what === 'folder') {
+          // This folder, and any other still waiting for a password, take the one password.
+          const next = { ...locks(), [folder]: { salt: mine.salt, hash: mine.hash } };
+          for (const f of Object.keys(next)) if (!next[f].hash) next[f] = { salt: mine.salt, hash: mine.hash };
+          await saveLocks(next);
+        } else await saveLock(folder, { salt: mine.salt, hash: mine.hash });
+      } catch (e) { go.disabled = false; say.textContent = e.offline ? 'The server is not reachable. A lock can only be set while connected.' : e.message; return; }
     }
+    // The hub is given it too, so it sends what is in the folder (serverUnlock); out of reach, the reader's check is enough.
+    const refused = await serverUnlock(folder, p1.value);
+    if (refused) { go.disabled = false; say.textContent = refused; p1.select(); return; }
     // The password has been typed for this folder: this one is open. The others stay locked, the same password or not, until each is opened itself.
-    unlocked.add(folder);
+    unlocked.add(lockKey(folder));
+    await afterServerUnlock();
     done();
   };
   go.onclick = run;
@@ -4717,11 +4836,17 @@ function lockForm(box, folder, done) {
 // In place of anything inside a locked folder.
 function showLock(pane, folder) {
   const v = views[pane], box = el('div', 'lockbox');
-  box.append(el('h2', '', `“${folder.split('/').pop()}” is locked`));
-  lockForm(box, folder, locksChanged);
+  box.append(el('h2', '', lockKind(folder) === 'tag' ? `${folder} is locked` : `“${lockLabel(folder)}” is locked`));
+  // Opened, the stand-in page (a folder with no front page of its own) is gone: the folder's own page is opened instead.
+  lockForm(box, folder, async () => {
+    const was = state.panes[pane]?.active;
+    await locksChanged();
+    const page = lockKind(folder) === 'folder' ? pageOf(folder) : null;
+    if (was && !docOf(was) && page) openDoc(page);
+  });
   const rm = el('button', 'link', 'Remove this folder from the workspace…');
   rm.onclick = () => removeFolder(folder);
-  if (!servedFolder(folder)) box.append(rm);
+  if (lockKind(folder) === 'folder' && !servedFolder(folder)) box.append(rm);
   v.bar.style.width = '0%';
   v.body.replaceChildren(box);
 }
@@ -4759,9 +4884,21 @@ function addLockTop(article, folder) {
   if (!f || !h1) return;
   const box = el('div', 'lockTop'), b = el('button', '', f === folder ? 'lock now' : `lock \u201c${f.split('/').pop()}\u201d now`);
   b.title = 'Hide this folder again until its password is typed';
-  b.onclick = () => { unlocked.delete(f); locksChanged(); };
+  b.onclick = () => { unlocked.delete(f); serverLock(f); locksChanged(); };
   box.append(b);
   h1.after(box);
+}
+// The lines of a tag's or a collection's menu for its lock: "Lock…", "Unlock…", or "Lock now" and "Remove lock".
+function lockActs(key) {
+  const l = lockOf(key), title = lockKind(key) === 'tag' ? key : `“${lockLabel(key)}”`;
+  const ask = (verb) => () => showGate(`${verb} ${title}`, (card) => lockForm(card, key, () => { closeGate(); locksChanged(); }), true);
+  if (!l?.hash) return [['Lock…', ask('Lock')]];
+  if (!unlocked.has(lockKey(key))) return [['Unlock…', ask('Unlock')]];
+  return [
+    ['Lock now', () => { unlocked.delete(lockKey(key)); serverLock(key); locksChanged(); }],
+    // The hub keeps a lock this device has not unlocked lately: then it is still there, and asked for again.
+    ['Remove lock', async () => { try { await saveLock(key, null); } catch (e) { net.said = e.offline ? 'The hub is not reachable: a lock is removed only while it is.' : e.message; renderNet(); return; } if (lockOf(key)?.hash) unlocked.delete(lockKey(key)); locksChanged(); }],
+  ];
 }
 // Lock controls on a folder's front page (the folder is open, or not locked).
 function lockButtons(folder) {
@@ -4774,8 +4911,9 @@ function lockButtons(folder) {
   } else {
     const now = el('button', '', 'lock now'), off = el('button', '', 'remove lock');
     now.title = 'Hide this folder again until its password is typed';
-    now.onclick = () => { unlocked.delete(folder); locksChanged(); };
-    off.onclick = async () => { const { [folder]: gone, ...rest } = locks(); await saveLocks(rest); locksChanged(); };
+    now.onclick = () => { unlocked.delete(folder); serverLock(folder); locksChanged(); };
+    // The hub keeps a lock this device has not unlocked lately (half an hour): then it is still there, and asked for again.
+    off.onclick = async () => { const { [folder]: gone, ...rest } = locks(); await saveLocks(rest); if (locks()[folder]) unlocked.delete(folder); locksChanged(); };
     out.push(now, off);
   }
   return out;
@@ -6506,7 +6644,7 @@ function tabKeepBtn(path) {
   };
   return b;
 }
-const tabName = (path) => { const d = docOf(path); return gateOf(path) ? gateOf(path).split('/').pop() + ' (locked)' : d ? (d.front ? 'Front page' : isFront(path) ? d.title + ' (front page)' : titleOf(d)) : path; };
+const tabName = (path) => { const d = docOf(path); return gateOf(path) ? lockLabel(gateOf(path)) + ' (locked)' : d ? (d.front ? 'Front page' : isFront(path) ? d.title + ' (front page)' : titleOf(d)) : path; };
 // The latest opened, newest first, as a list dropped from the tab bar: a tab is taken over by whatever is opened
 // next, so this is the way back to something from a while ago. Pressing one opens it in the place of the tab being looked at.
 const recentEl = el('div', 'recent');
@@ -6759,6 +6897,7 @@ async function drawDoc(pane, hash, keepScroll) {
 
   if (path === CONSOLE) { showConsole(pane); return; }
   if (hubAppOf(path)) { showHubApp(pane, hubAppOf(path)); return; }
+  if (path === MOVEOVER) { showMoveOver(pane); return; }
   if (docOf(path)?.gallery) { showGallery(pane, path); return; }
   if (isAudio(path)) { showPlayer(pane, path); return; }
   if (docOf(path)?.links) { showLinks(pane, path, hash); return; }
@@ -11267,6 +11406,16 @@ function shortHome(article, pane) {
     det.classList.add('homeInbox');
     box.append(panels([det]));
   }
+  // Until this workspace is moved over (ORGANIZATION.md, step 5): a line to its page, drawn as the inbox's.
+  if (moveDue()) {
+    const det = foldPanel({ key: 'home:moveover', opened: new Set(), sign: KIND_ICONS.mixed, name: 'Move over', sub: moveRec().done?.length ? 'begun, not finished: it goes on from where it stopped' : 'the folders at the top made tags, the collections groups of tags: see first, then apply', fill: () => {} });
+    const sum = det.querySelector('summary');
+    sum.setAttribute('role', 'button');
+    sum.dataset.path = MOVEOVER;
+    sum.onclick = (e) => { e.preventDefault(); openDoc(MOVEOVER, { pane, side: e.metaKey || e.ctrlKey || e.altKey }); };
+    det.classList.add('homeInbox');
+    box.append(panels([det]));
+  }
   // The Kinds: a tile each, to its page.
   const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
   if (kinds.length) {
@@ -11385,7 +11534,7 @@ function addLibrary(article, pane, part = 'all') {
 // was: the engine reads every word in the article into the map highlights are anchored by, and `nav` is one of its blocks.
 function placeSteps(path, peek = false) {
   const g = docOf(path)?.gallery, steps = [];
-  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind') {
+  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind' || g === 'moveover') {
     if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
     const way = g === 'collection' ? collectionChain(collections, collIdOf(path)) : [];
     for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
@@ -11406,6 +11555,7 @@ function stepName(path) {
   if (g === 'tag') return '#' + tagOfPath(path);
   if (g === 'inbox') return 'Inbox';
   if (g === 'kind') return kindById(kindIdOf(path))?.name || 'Kind';
+  if (g === 'moveover') return 'Move over';
   if (isFront(path) && d?.title) return d.title;   // a folder's front page, by the title it was seen with
   if (g || isFront(path)) { const f = folderOf(path); return f ? f.split('/').pop() : tabName(path); }
   return tabName(path);
@@ -11983,7 +12133,7 @@ function itemFromPath(path) {
   if (!path) return null;
   if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path) };
   if (isSheetPath(path)) return sheetById(sheetIdOf(path)) ? { kind: 'sheet', id: sheetIdOf(path) } : null;
-  if (isKindPath(path)) return null;   // a Kind's page is the reader's own: nothing to keep, tag or remove
+  if (isKindPath(path) || path === MOVEOVER) return null;   // a Kind's page, or Move over, is the reader's own: nothing to keep, tag or remove
   if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6) };
   if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1) };
   const at = path.search(/\.epub\//i);
@@ -12083,6 +12233,7 @@ function itemActions(it) {
         else if (net.online && !keeping) put(h.here ? `Keep the rest on this device (${h.missing.length})` : `Keep all of it on this device (${h.items.length})`, () => keepAll(t, h.missing));
       }
       out.push(autoAct(t));
+      out.push(...lockActs(t));
     }
     put('Add things…', () => startPick([], it.id));
     put('New collection inside…', () => askNewCollection(it.id));
@@ -12113,6 +12264,7 @@ function itemActions(it) {
     const keep = tagKeepAct(it.tag);
     if (keep) out.push(keep);
     out.push(autoAct('#' + it.tag));
+    out.push(...lockActs('#' + it.tag));
     put('Find what carries it', () => findTagged(it.tag));
     put('Add…', () => askAddTag(it.tag));
     put('Pick things for it…', () => startPickInto(it.tag));
@@ -13312,6 +13464,7 @@ function outlineKind(pane = state.active) {
   if (isFront(path) && !folderOf(path)) return ['home', 'front page'];
   if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'inbox') return [g, g];
   if (g === 'kind') return ['kind', 'Kind'];
+  if (g === 'moveover') return ['doc', 'page'];
   if (g === 'music') return ['audio', 'music'];
   if (g || isFront(path)) return ['folder', 'folder'];
   if (isAudio(path)) return ['audio', 'sound'];
@@ -14198,7 +14351,7 @@ function factsOfPath(path) {
   return f;
 }
 // Everything worked out from the collections, the tags and the documents, forgotten when any of them changes.
-function forgetMembers() { collMembers = new Map(); collGroups = new Map(); ruleFacts = null; ruleWithin = null; }
+function forgetMembers() { collMembers = new Map(); collGroups = new Map(); ruleFacts = null; ruleWithin = null; lockIdx = null; }
 // How many things a collection holds, as its line, card and panel say: a group what it gathers, an old one its items
 // and the collections inside it.
 const collCount = (c) => (isGroup(c) ? membersIn(c.id).size : c.items.length + (collectionTree(collections).kids.get(c.id) || []).length);
@@ -14773,6 +14926,335 @@ function askTranslate(id) {
     onEnter(name, () => go.click());
     card.append(el('p', 'sub', 'A collection is to be a group of tags: it shows everything carrying any of them, and can leave some out by a rule. This one is turned over as it is; nothing in it is lost.'), nameWrap, clash, plan, count, imp.line, go);
     paint();
+  }, true);
+}
+// ---- Move over (ORGANIZATION.md, step 5; TODO.md, "Step 5") -------------------------------------------------------
+// A page of its own, `moveover:/`, opened from Settings and from a line on the short home until it is done: what this
+// workspace holds and what each top folder would become (a report that changes nothing), a review a folder at a time
+// with the input of an upload (the tag's name, the inner folders ticked, nested or their own, or left as it is), and
+// applying it: a copy of the hub's settings kept first, then the tags, the collections made groups of tags, the
+// folders' front pages pointed at their tags, the folders' locks on their tags, and the record. Each write can be made
+// twice without harm, and what is done is kept (hub.json's "moveOver".done), so the page opened again goes on from the
+// first write not done. "Put it back as it was" puts the copy back. Nothing on disk moves and no note is touched: every
+// copy kept on a device stays kept. What is worked out from what this device holds: js/moveover.js.
+// The record as the hub has it, with this device's review in place of its own while that is still to be sent.
+function moveRec() {
+  const r = config.moveOver && typeof config.moveOver === 'object' && !Array.isArray(config.moveOver) ? config.moveOver : {};
+  const mine = store.get('moveDue:' + config.root) ? store.get('moveReview:' + config.root) : null;
+  return mine && typeof mine === 'object' ? { ...r, folders: mine, state: r.state === 'applied' ? 'applied' : 'review' } : r;
+}
+// The report, from the lists this device holds (the hub's list less what is locked to it).
+function moveNow() {
+  const paths = [...new Set(allDocs.filter((d) => !d.gallery && !d.made).map((d) => { const at = d.path.search(/\.epub\//i); return d.book || (at >= 0 ? d.path.slice(0, at + 5) : d.path); }))];   // a book is one thing, its pages in it
+  return moveReport({ paths, locks: locks(), served: config.served || [], collections, sheets, groups, alike: alikeIndex().sets.length, kept: [...kept].filter((k) => !k.startsWith('art ')), isGroup });
+}
+// The record changed on the hub ("moveOver" merged with `patch`): the review as it goes, the steps as they are done.
+// The review is kept on this device too, so a change made with the hub out of reach is sent when it answers.
+let moveSending = null, reviewTurn = 0;
+function putMove(patch) {
+  const go = async () => {
+    const turn = reviewTurn, next = { ...moveRec(), ...patch };
+    config = ours(await api('/api/config', 'PUT', { moveOver: next }));
+    store.set(configSlot(), config);
+    if (turn === reviewTurn) store.set('moveDue:' + config.root, false);   // changed again meanwhile: still to be sent
+    return moveRec();
+  };
+  moveSending = (moveSending || Promise.resolve()).catch(() => {}).then(go);
+  return moveSending;
+}
+let moveTimer = 0;
+const reviewChanged = (name, r) => saveReview({ ...(moveRec().folders || {}), [name]: r });
+function saveReview(folders) {
+  reviewTurn++;
+  store.set('moveReview:' + config.root, folders);
+  store.set('moveDue:' + config.root, true);
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(() => { if (net.online) putMove({}).catch(() => {}); }, 800);
+}
+// The writes as they would be: the tags with the folders' added, and the old collections made groups of tags (the
+// starter set's own tag `cs-learning`), worked out on copies. → { writes, groups, collections, translated, freed }.
+function movePlan(report) {
+  const writes = moveWrites(report, moveRec().folders || {}, { locks: locks() });
+  let nextGroups = withTags(groups, writes, labelOf);
+  let list = collections.map((c) => ({ ...c, items: [...(c.items || [])] }));
+  const translated = [], freed = new Set(), at = Date.now();
+  for (const { id } of collectionTree(list).ordered) {
+    const c = list.find((x) => x.id === id);
+    if (!c || isGroup(c)) continue;
+    const t = translateCollection(list, id, tagName, id === STARTER_ID ? STARTER_TAG : null, at);
+    if (!t) continue;
+    nextGroups = withTags(nextGroups, { tags: t.under }, labelOf, at);
+    list = list.map((x) => (x.id === id ? t.coll : t.freed.includes(x.id) ? (({ parent, ...rest }) => ({ ...rest, ts: at }))(x) : x));
+    for (const f of t.freed) freed.add(f);
+    translated.push({ id, name: c.name, own: t.coll.own });
+  }
+  return { writes, groups: nextGroups, collections: list, translated, freed: [...freed] };
+}
+// What auto-download would do once it is applied, for every tag and collection set so: how many it covers before and
+// after, how many to fetch and their size, against the room the browser reports. Worked out as it would be, then put back.
+async function moveImpact(plan) {
+  const on = autoKeeps.filter((e) => e.on);
+  if (!on.length) return null;
+  const was = { collections, groups }, before = new Map(), after = new Map();
+  try {
+    for (const e of on) before.set(e.target, new Set(autoExpand(e.target)));
+    collections = plan.collections; groups = plan.groups; forgetMembers(); tagIdx = null;
+    for (const e of on) after.set(e.target, new Set(autoExpand(e.target)));
+  } finally { collections = was.collections; groups = was.groups; forgetMembers(); tagIdx = null; }
+  const all = new Set([...after.values()].flatMap((s) => [...s]));
+  const due = dueOf(on, { expand: () => [...all], keepable: keepablePath, kept, letGo: autoLetGo });
+  const sizes = due.length ? await sizesFor(due) : new Map();
+  let bytes = 0, unknown = 0, room = null;
+  for (const p of due) { const n = sizes.get(p)?.size; if (typeof n === 'number') bytes += n; else unknown++; }
+  try { const e = await navigator.storage?.estimate?.(); if (e?.quota) room = Math.max(0, e.quota - (e.usage || 0)); } catch { /* not said */ }
+  const lines = on.map((e) => {
+    const a = before.get(e.target), b = after.get(e.target), more = [...b].filter((p) => !a.has(p)).length, less = [...a].filter((p) => !b.has(p) && kept.has(p)).length;
+    const name = e.target.startsWith('collection:') ? `“${collName(e.target.slice(11))}”` : e.target;
+    return `${name}: covers ${a.size} now, ${b.size} after${more ? `, ${more} more` : ''}${less ? `; ${less} no longer covered stay here as copies kept by hand` : ''}.`;
+  });
+  const fits = room == null || bytes <= room;
+  const size = [bytes ? mb(bytes) : '', unknown ? `${unknown} of unknown size` : ''].filter(Boolean).join(', ');
+  lines.push(`This device would fetch ${countOf(due.length, 'file')}${due.length ? ` (${size})` : ''} by itself, and lets go of none.${fits ? '' : ` That will not fit: the browser reports ${mb(room)} free for the reader here, so nothing is fetched by itself until room is made.`}`);
+  return { lines, fits, due: due.length };
+}
+function showMoveOver(pane) {
+  const v = views[pane], scroller = el('div', 'scroller'), article = el('article', 'md moveOver');
+  article.append(el('h1', '', 'Move over'));
+  scroller.append(article);
+  v.body.replaceChildren(scroller);
+  v.scroller = scroller;
+  addCollectionCrumbs(article, pane, MOVEOVER, null);
+  if (net.online && store.get('moveDue:' + config.root)) putMove({}).catch(() => {});   // a review made with the hub out of reach
+  moveBody(article, pane);
+  scroller.addEventListener('scroll', () => keepPlace(MOVEOVER, scroller.scrollTop), { passive: true });
+  scroller.scrollTop = scrollMem.get(pane + ':' + MOVEOVER) ?? 0;
+}
+function moveBody(article, pane) {
+  const rec = moveRec(), report = moveNow(), redraw = () => showDoc(pane, null, true);
+  const p = (text, cls = 'sub') => el('p', cls, text);
+  if (rec.state === 'applied') {
+    article.append(p(`Moved over${rec.at ? ' on ' + new Date(rec.at).toLocaleString() : ''}: each folder at the top is a tag that holds it, and the collections are groups of tags. Nothing on the disk moved, and every copy kept on a device stays kept.`, ''));
+    moveRecord(article, pane, rec, report);
+    return;
+  }
+  article.append(p('This page turns the folders at the top of this workspace into tags, and the collections into groups of tags, so that the hub is got around by Kinds, tags and collections. It starts with what would become of everything, and changes nothing until “Apply”. Nothing on the hub’s disk moves, no note is touched, and every copy kept on a device stays kept and opens with the hub out of reach.', ''));
+  if (rec.done?.length) article.append(p(`Applying was begun and not finished (${rec.done.join(', ')} done): “Apply” goes on from the next.`, ''));
+  // The report: what is here, and what would become of it.
+  article.append(el('h2', '', 'What is here'));
+  const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
+  if (kinds.length) article.append(p(kinds.map((k) => countOf(by.get(k.id).length, k.one)).join(' · ')));
+  const ul = el('ul', 'groupPlan'), li = (t) => ul.append(el('li', '', t));
+  li(`${countOf(report.folders.length, 'folder')} at the top would become ${report.folders.length === 1 ? 'a tag' : 'tags'}, each holding its folder${report.loose ? `; ${countOf(report.loose, 'file')} at the top stay untagged, each under its Kind` : ''}.`);
+  if (report.skipped.length) li(`Left as they are: ${report.skipped.map((s) => s.name + '/').join(', ')} (the reader’s own, or told by their Kind already).`);
+  for (const pair of report.sameTag) li(`${pair.map((n) => `“${n}”`).join(' and ')} would be one tag, #${asTag(pair[0])}: give one of them another name below, or let them share it.`);
+  const cc = report.collections;
+  if (cc.clean.length || cc.notClean.length) li(`${countOf(cc.clean.length + cc.notClean.length, 'collection')} would become ${cc.clean.length + cc.notClean.length === 1 ? 'a group' : 'groups'} of tags${cc.groups ? ` (${cc.groups} ${cc.groups === 1 ? 'is one' : 'are'} already)` : ''}.`);
+  for (const c of cc.notClean) li(`“${c.name}” turns over with a change: ${c.why.join(', ')}; collections no longer go inside each other, so ${c.why.includes('it is inside another collection') ? 'it comes out to the top, and the one it was in gathers it by its tag' : 'what it held comes in by its tags'}.`);
+  if (cc.clean.some((c) => c.starter) || cc.notClean.some((c) => c.starter)) li(`The starter set becomes the tag #${STARTER_TAG}.`);
+  for (const s of report.sheets) li(`The sheet “${s.name}” finds things by folder (${s.where.join(', ')}): it goes on working, since the folders stay; change it to a tag when you like.`);
+  for (const l of report.locked) li(`${l.name}/ is locked${l.inner.length ? ` (and ${l.inner.length} inside it)` : ''}: its tag gets the same lock and password${l.kept ? `; ${countOf(l.kept, 'copy', 'copies')} of it kept on this device stay as they are` : ''}.`);
+  for (const s of report.served) li(`${s}/ is a folder served where it is: if its link is ever made again under another name, every path under it changes, and its tag, notes and kept copies lose it (as today).`);
+  if (report.alike) li(`${countOf(report.alike, 'set')} of versions of one document: each version keeps its own tags; nothing is joined.`);
+  article.append(ul);
+  // The review, a folder at a time.
+  article.append(el('h2', '', 'Each folder'));
+  const accept = el('button', '', 'Accept all as suggested');
+  accept.title = 'Every folder not reviewed yet as suggested: its own name as its tag, its inner folders as proposed';
+  accept.onclick = () => { const folders = { ...(moveRec().folders || {}) }; for (const f of report.folders) folders[f.name] ||= reviewed(f); saveReview(folders); redraw(); };
+  const seen = Object.keys(rec.folders || {}).filter((n) => report.folders.some((f) => f.name === n)).length;
+  const bar = el('div', 'editFront');
+  bar.append(accept, el('small', '', ` ${seen} of ${report.folders.length} reviewed`));
+  article.append(bar);
+  const opened = new Set(), run = el('div', 'panels');
+  for (const f of report.folders) run.append(movePanel(f, opened, redraw));
+  article.append(run);
+  if (!report.folders.length) article.append(p('No folder at the top to turn into a tag.'));
+  // Before it applies: in numbers, and what auto-download would do.
+  article.append(el('h2', '', 'Before it applies'));
+  const plan = movePlan(report), sum = el('ul', 'groupPlan'), impact = el('div', 'sub');
+  const newTags = plan.writes.tags.filter((t) => !groups.some((g) => tagFold(g.tag) === tagFold(t.tag))).length;
+  for (const t of [
+    `${countOf(plan.writes.tags.length, 'tag')} written (${newTags} new), ${countOf(plan.writes.tags.reduce((n, t) => n + t.targets.length, 0), 'folder')} held by them.`,
+    plan.translated.length ? `${countOf(plan.translated.length, 'collection')} made ${plan.translated.length === 1 ? 'a group' : 'groups'} of tags: ${plan.translated.map((x) => `“${x.name}” (#${x.own})`).join(', ')}.` : '',
+    plan.writes.fronts.length ? `${countOf(plan.writes.fronts.length, 'front page')} of folders shown at the top of ${plan.writes.fronts.length === 1 ? 'its' : 'their'} tag’s page.` : '',
+    Object.keys(plan.writes.tagLocks).length ? `${countOf(Object.keys(plan.writes.tagLocks).length, 'tag')} locked with ${Object.keys(plan.writes.tagLocks).length === 1 ? 'its' : 'their'} folder’s password.` : '',
+    'First, a copy of the hub’s settings as they are now is kept, to put back if wanted.',
+  ].filter(Boolean)) sum.append(el('li', '', t));
+  article.append(sum, impact);
+  moveImpact(plan).then((got) => { if (got && impact.isConnected) impact.replaceChildren(el('h5', '', 'Auto-download'), ...got.lines.map((t) => p(t))); }).catch(() => {});
+  const go = el('button', 'main', rec.done?.length ? 'Apply: go on' : 'Apply'), said = el('p', 'sub');
+  go.disabled = !net.online;
+  if (!net.online) said.textContent = 'The hub is out of reach: applying waits until it answers. What is reviewed is kept here and sent then.';
+  go.onclick = async () => {
+    go.disabled = true;
+    try { await applyMoveOver(report, (t) => { said.textContent = t; }); redraw(); }
+    catch (e) { said.textContent = 'Stopped: ' + (e?.message || e) + '. What was done is kept; “Apply” goes on from there.'; go.disabled = false; }
+  };
+  article.append(go, said);
+  moveDevices(article);
+}
+// One folder's review, a panel that opens where it is: its tag (its own name to begin with), its inner folders as
+// ticks, nested under the tag or their own, or left as it is. Kept as it changes.
+function movePanel(f, opened, redraw) {
+  const had = moveRec().folders?.[f.name], r = reviewed(f, had);
+  const sub = r.skip ? 'left as it is' : `${countOf(f.count, 'file')} → #${r.tag || '?'}${r.inner.length ? ` and ${r.inner.length} inner` : ''}${had ? '' : ' · not reviewed yet'}${f.locked ? ' · locked' : ''}${f.served ? ' · served where it is' : ''}`;
+  return foldPanel({ key: 'move:' + f.name, opened, sign: FOLDER_SIGN, name: f.name, sub, data: { folder: f.name }, fill: (det) => {
+    const box = el('div', 'moveReview'), [nameWrap, name] = field('Its tag ');
+    name.value = r.tag;
+    const clash = el('p', 'sub groupClash'), skip = el('label', 'checkRow'), skipBox = el('input'), how = el('select'), ticks = el('div', 'moveTicks');
+    skipBox.type = 'checkbox';
+    skipBox.checked = r.skip;
+    skip.append(skipBox, ' leave this folder as it is (no tag)');
+    how.append(new Option('inner folders nested under the tag (course:week-1)', 'nested'), new Option('inner folders as tags of their own (week-1)', 'own'));
+    how.value = r.nested ? 'nested' : 'own';
+    const rows = f.inner.map(({ name: n, count }) => {
+      const row = el('label', 'check'), tick = el('input');
+      tick.type = 'checkbox';
+      tick.checked = r.inner.includes(n);
+      row.append(tick, ` ${n} `, el('small', '', countOf(count, 'file')));
+      ticks.append(row);
+      return { n, tick };
+    });
+    const paint = () => {
+      const t = asTag(name.value), had = groups.find((g) => tagFold(g.tag) === tagFold(t));
+      clash.textContent = had ? `#${had.tag} is a tag already, with ${countOf(had.items.length, 'item')}: this folder joins it.` : '';
+      clash.hidden = !had;
+    };
+    const keep = () => { reviewChanged(f.name, { tag: asTag(name.value) || '', inner: rows.filter((x) => x.tick.checked).map((x) => x.n), nested: how.value === 'nested', skip: skipBox.checked }); paint(); };
+    name.oninput = keep; skipBox.onchange = keep; how.onchange = keep;
+    for (const x of rows) x.tick.onchange = keep;
+    box.append(nameWrap, clash);
+    if (f.inner.length) box.append(el('p', 'sub', `Inner folders as tags${f.sound ? ' (mostly sound: Music orders itself by its own details, so none are ticked)' : f.inner.length > INNER_TICKED_MOST ? ` (more than ${INNER_TICKED_MOST}, so none are ticked)` : ''}:`), how, ticks);
+    if (f.front) box.append(el('p', 'sub', 'Its front page is shown at the top of its tag’s page.'));
+    if (f.lockedWhole) box.append(el('p', 'sub', 'It is locked: its tag gets the same lock, with the same password.'));
+    box.append(skip);
+    const done = el('button', '', 'done');
+    done.onclick = () => { keep(); redraw(); };
+    box.append(done);
+    det.append(box);
+    paint();
+  } });
+}
+// Applying, in order, each step kept as done when it is (STEPS in js/moveover.js).
+async function applyMoveOver(report, say) {
+  if (!net.online) throw new Error('the hub is out of reach');
+  const root = config.root;
+  await moveSending?.catch(() => {});
+  const done = () => moveRec().done || [];
+  const mark = (step, extra = {}) => putMove({ ...extra, done: [...new Set([...done(), step])] });
+  if (!done().includes('copy')) {
+    say('Keeping a copy of the hub’s settings…');
+    const c = await api('/api/config/copy', 'POST');
+    await mark('copy', { copy: c.copy, state: 'review' });
+  }
+  const plan = movePlan(report);
+  if (!done().includes('tags')) {
+    say('Writing the tags…');
+    groups = withTags(groups, plan.writes, labelOf);
+    saveGroups();
+    await sendGroups();
+    if (root !== config.root || store.get('groupsDue:' + root)) throw new Error('the tags could not be sent to the hub');
+    await mark('tags');
+  }
+  if (!done().includes('collections')) {
+    say('Making the collections groups of tags…');
+    const again = movePlan(report);   // on the tags as they are now
+    if (again.translated.length) {
+      groups = again.groups;
+      saveGroups();
+      await sendGroups();
+      collections = again.collections;
+      saveCollections();
+      await collSending;
+      if (root !== config.root || store.get('groupsDue:' + root) || store.get('collectionsDue:' + root)) throw new Error('the collections could not be sent to the hub');
+    }
+    await mark('collections');
+  }
+  if (!done().includes('fronts')) {
+    say('Pointing the front pages at their tags…');
+    const at = Date.now(), fronts = (config.tagFronts || []).filter((x) => !plan.writes.fronts.some((y) => tagFold(y.tag) === tagFold(x.tag)));
+    const from = (config.tagFrom || []).filter((x) => !plan.writes.from.some((y) => tagFold(y.tag) === tagFold(x.tag)));
+    config = ours(await api('/api/config', 'PUT', { tagFronts: [...fronts, ...plan.writes.fronts.map((x) => ({ ...x, ts: at }))], tagFrom: [...from, ...plan.writes.from] }));
+    store.set(configSlot(), config);
+    await mark('fronts');
+  }
+  if (!done().includes('locks')) {
+    say('Locking the tags of locked folders…');
+    if (Object.keys(plan.writes.tagLocks).length) {
+      config = ours(await api('/api/config', 'PUT', { tagLocks: { ...tagLocks(), ...plan.writes.tagLocks } }));
+      store.set(configSlot(), config);
+      applyLocks();
+    }
+    await mark('locks');
+  }
+  await mark('applied', { state: 'applied', at: Date.now() });
+  forgetMembers();
+  autoRun();
+  say('Moved over.');
+}
+// After: what was done, the copy to put back, the switch for the folders, and the devices not yet on this reader.
+function moveRecord(article, pane, rec, report) {
+  const ul = el('ul', 'groupPlan'), tags = Object.values(rec.folders || {}).filter((r) => !r.skip && r.tag);
+  ul.append(el('li', '', `${countOf(tags.length || report.folders.length, 'folder')} at the top ${tags.length === 1 ? 'is a tag' : 'are tags'} now.`));
+  if ((config.tagFronts || []).length) ul.append(el('li', '', `${countOf(config.tagFronts.length, 'front page')} of folders shown on ${config.tagFronts.length === 1 ? 'its' : 'their'} tag’s page.`));
+  article.append(ul);
+  const sw = el('button', '', state.homeFolders ? 'hide the storage folders' : 'show the storage folders');
+  sw.title = 'The folders as the front page listed them before, for anything that cannot be found another way (this device)';
+  sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
+  const back = el('button', 'danger', 'Put it back as it was…');
+  back.title = 'The hub’s settings as they were before this was applied, with every setting changed since';
+  back.onclick = () => askMoveBack(pane);
+  const acts = el('div', 'editFront');
+  acts.append(sw, back);
+  article.append(acts);
+  moveDevices(article);
+}
+// The paired devices whose reader has not yet said it reads the new shapes (X-Hub-Reader), so their old lists are
+// still read: a device that was away is brought together with the hub's when it comes back.
+function moveDevices(article) {
+  const box = el('div', 'sub');
+  article.append(box);
+  api('/api/devices').then((list) => {
+    if (!Array.isArray(list) || !box.isConnected) return;
+    const behind = list.filter((d) => !d.current && !(Number(d.reader) >= READER_V));
+    if (behind.length) box.append(el('h5', '', 'Devices not yet on this reader'), el('p', 'sub', `${behind.map((d) => d.name).join(', ')}: ${behind.length === 1 ? 'it has' : 'they have'} not opened the hub since the reader changed. What ${behind.length === 1 ? 'it' : 'they'} changed while away is brought together with the hub’s when ${behind.length === 1 ? 'it comes' : 'they come'} back, not lost.`));
+  }).catch(() => {});
+}
+// "Put it back as it was": the copy kept before applying, back in place of the settings (and the tags), with every
+// setting changed since. Said first: how old the copy is, and how many tags were made since.
+async function askMoveBack(pane) {
+  let copies = [];
+  try { copies = await api('/api/config/copies'); } catch (e) { sayHere('The hub is out of reach: putting it back waits until it answers.'); return; }
+  const rec = moveRec(), copy = copies.find((c) => c.copy === rec.copy) || copies[copies.length - 1];
+  if (!copy) { sayHere('There is no copy of the settings left to put back.'); return; }
+  showGate('Put it back as it was', (card) => {
+    const days = Math.floor((Date.now() - Date.parse(copy.at)) / 86400000), go = el('button', 'danger', 'Put it back'), said = el('p', 'sub');
+    const since = groups.filter((g) => (g.ts || 0) > Date.parse(copy.at)).length;
+    card.append(el('p', '', `The hub’s settings go back to the copy kept ${days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'} (${new Date(copy.at).toLocaleString()}). Every setting changed since goes back with them: the tags, the collections, the sheets${since ? `, and ${countOf(since, 'tag')} made since` : ''}. The settings as they are now are kept aside first. Nothing on the disk changes, and no note is touched.`), go, said);
+    go.onclick = async () => {
+      go.disabled = true;
+      try {
+        const c = await api('/api/config/restore', 'POST', { copy: copy.copy, base: config.rev });
+        config = ours(c);
+        store.set(configSlot(), config);
+        adoptTags(config);
+        store.set('groupsDue:' + config.root, false);
+        collections = validCollections(config.collections) || [];
+        setBase('collections', config);
+        store.set('collections:' + config.root, collections);
+        store.set('collectionsDue:' + config.root, false);
+        sheets = validSheets(config.sheets) || [];
+        setBase('sheets', config);
+        store.set('sheets:' + config.root, sheets);
+        closeGate();
+        await locksChanged();
+        sayHere('Put back as it was.');
+      } catch (e) {
+        go.disabled = false;
+        said.textContent = e?.status === 409 ? 'The settings changed on the hub meanwhile: close this and try again.' : e?.status === 403 ? 'Unlock every lock on this device first: putting the settings back could take one away.' : 'Not put back: ' + (e?.message || e);
+        if (e?.status === 409 && e.data?.root) { config = ours(e.data); store.set(configSlot(), config); }
+      }
+    };
   }, true);
 }
 // A list of the collections to choose one from, as a tree, each a button: `exclude` ids (and what is under them)
@@ -16178,9 +16660,27 @@ function refreshTagPages() {
     else if (config.front && docOf(config.front)) openDoc(config.front, { pane: i });
   }
 }
+// The front page of the folder a tag was made from, at the top of the tag's page (hub.json's "tagFronts": ORGANIZATION.md,
+// step 5): the file stays where it is, and is read as any document is (a copy kept here when the hub is out of reach).
+// Its title is the page's already; its pictures are left out (a front page's are named from its folder, and a picture
+// written into the text is never handed to the renderer whole: pictures.js), with a way to open it as itself.
+function tagFrontBox(article, tag) {
+  const f = (Array.isArray(config.tagFronts) ? config.tagFronts : []).find((x) => tagFold(x.tag) === tagFold(tag));
+  if (!f || !docOf(f.path) || gateOf(f.path)) return;
+  const box = el('section', 'tagFront'), open = el('button', 'qlink', 'open the folder’s front page');
+  open.type = 'button';
+  open.onclick = (e) => openDoc(f.path, { side: e.metaKey || e.ctrlKey || e.altKey });
+  article.append(box);
+  docText(f.path).then((text) => {
+    if (!box.isConnected || text == null) return;
+    const md = withoutFront(text).replace(/^\s*#\s.*(\r?\n|$)/, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').slice(0, 20000);
+    box.append(safeHtml(md), open);
+  }).catch(() => {});
+}
 function tagBody(article, pane, tag) {
   const t = tagsShown().find((x) => x.tag === tag), g = t ? t.group || t : null;   // a tag only files give has no group (fileTagged)
   if (!g) { article.append(el('p', 'say', 'This tag is gone.')); return; }
+  tagFrontBox(article, g.tag);
   const sortKey = 'tag:' + g.tag, rule = sortFor(sortKey);
   const shown = sortTagItems(g.items.filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }), rule, g.items);
   const files = t.files.length ? ` ${t.files.length === 1 ? 'One more is' : `${t.files.length} more are`} tagged so in the file itself (its front matter), listed after them: it keeps the tag while the file does.` : '';

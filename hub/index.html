@@ -2085,6 +2085,14 @@
   .sheetAsk .checkRow input { width: auto; margin: 0; }
   .sheetAsk .groupClash { margin: 6px 0 0; color: var(--wait); }
   .sheetAsk .groupPlan { margin: 12px 0 0; padding-left: 20px; font: 14px var(--head); }
+  /* The Move over page (ORGANIZATION.md, step 5): its lists and the review of a folder, in the face of the controls. */
+  .moveOver .groupPlan { padding-left: 20px; font: 14px var(--head); }
+  .moveOver .moveReview { display: grid; gap: 8px; padding: 8px 12px 12px; font: 14px var(--head); }
+  .moveOver .moveReview > label { display: flex; gap: 8px; align-items: center; }
+  .moveOver .moveReview > label input[type="text"] { flex: 1; min-width: 0; }
+  .moveOver .moveReview > button { justify-self: start; }
+  .moveOver .moveTicks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .moveOver .editFront small { font: 13px var(--head); color: var(--muted); }
   .sheetAsk .groupImpact { margin: 6px 0 0; }
   .sheetAsk .reviewList { list-style: none; margin: 6px 0 0; padding: 0; }
   .sheetAsk .reviewList li { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--rule); font: 14px var(--head); }

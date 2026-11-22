@@ -28,6 +28,7 @@
 #include <string_view>
 #include <vector>
 
+#include <mbedtls/pkcs5.h>
 #include <mbedtls/base64.h>
 
 #include "../vendor/cJSON.h"
@@ -1180,13 +1181,15 @@ static void each_entry(const string &dir, Fn &&fn) {
 // node_modules are left out, as an upload leaves them out. Written out as it is
 // found, like the document list, with the name each was given if it was saved under
 // a shorter one (`names`, see fit_path).
-static void walk_files(const string &dir, const string &rel, const cJSON *names, Sink &out, bool &first) {
+// `hide`, if given, says which files are left out (what is locked for the device asking).
+static void walk_files(const string &dir, const string &rel, const cJSON *names, Sink &out, bool &first, const std::function<bool(const string &)> &hide = {}) {
   if (depth_of(rel) > profile.max_depth) { too_deep(rel); return; }
   each_entry(dir, [&](const string &name, bool is_dir, uint64_t size, int64_t time) {
     if (name[0] == '.' || name == "node_modules") return;
     const string r = rel + "/" + name, abs = dir + "/" + name;
     if (link_out(abs)) return;
-    if (is_dir) { if (abs != WWW) walk_files(abs, r, names, out, first); return; }
+    if (is_dir) { if (abs != WWW) walk_files(abs, r, names, out, first, hide); return; }
+    if (hide && hide(r)) return;
     out.put(first ? "{\"path\":" : ",{\"path\":");
     first = false;
     out.str(r);
@@ -1237,6 +1240,7 @@ static bool write_notes(const cJSON *notes) {
   return write_json(ROOT + "/notes/notes.json", notes);
 }
 static bool move_tags_out(cJSON *settings);
+static std::atomic<unsigned long long> settings_gen{0};   // one more at each write of hub.json or of the tags
 // Every write of the settings counts one more "rev" (21 November 2026): a device says which it last saw ("base") when it
 // sends a list, and a list changed on the hub since then is refused (409) rather than written over (see "revs", below).
 static bool write_settings(cJSON *settings) {
@@ -1246,6 +1250,7 @@ static bool write_settings(cJSON *settings) {
   cJSON_DeleteItemFromObjectCaseSensitive(settings, "rev");
   cJSON_AddNumberToObject(settings, "rev", next);
   keep_earlier(ROOT + "/hub.json", "hub", false);
+  settings_gen++;
   return write_json(ROOT + "/hub.json", settings);
 }
 // The "rev" the next write of the settings will have.
@@ -1433,6 +1438,7 @@ struct TagWriter {
     fs::file_size(tags_file(), before);
     fs::file_size(tmp, after);
     keep_earlier(tags_file(), "hub.tags", false);
+    settings_gen++;
     if (!secure::replace(tmp, tags_file())) { ::unlink(tmp.c_str()); return false; }
     changed(tags_file(), static_cast<long long>(after) - static_cast<long long>(before));
     return true;
@@ -1598,7 +1604,7 @@ static bool known_host(const string &header) {
   return hosts.count(h) != 0;
 }
 
-struct Device { string id, name, hash, created, seen; };
+struct Device { string id, name, hash, created, seen, reader; };   // reader: the X-Hub-Reader it last sent (ORGANIZATION.md, step 5)
 static std::mutex auth_lock;
 static std::vector<Device> devices;
 static string pair_code;                       // the code a new device must type, if one is on offer
@@ -1613,7 +1619,7 @@ static void load_devices() {
   Json file(readable ? cJSON_Parse(text.c_str()) : nullptr);
   const cJSON *d;
   cJSON_ArrayForEach(d, cJSON_GetObjectItemCaseSensitive(file.p, "devices")) {
-    Device dev{str_of(d, "id"), str_of(d, "name"), str_of(d, "hash"), str_of(d, "created"), str_of(d, "seen")};
+    Device dev{str_of(d, "id"), str_of(d, "name"), str_of(d, "hash"), str_of(d, "created"), str_of(d, "seen"), str_of(d, "reader")};
     if (!dev.id.empty() && dev.hash.size() == 64) devices.push_back(dev);
   }
 }
@@ -1627,6 +1633,7 @@ static bool save_devices() {
     cJSON_AddStringToObject(o, "hash", d.hash.c_str());
     cJSON_AddStringToObject(o, "created", d.created.c_str());
     cJSON_AddStringToObject(o, "seen", d.seen.c_str());
+    if (!d.reader.empty()) cJSON_AddStringToObject(o, "reader", d.reader.c_str());
     cJSON_AddItemToArray(arr, o);
   }
   return secure::spit(STATE + "/devices.json", dump(file.p, true) + "\n", 0600);
@@ -2434,6 +2441,366 @@ static string file_sha256(const string &abs, unsigned long long size, long long 
   return hex;
 }
 
+// The names of the settings' copies (see /api/config/copy): ".hub.moveover.YYYYMMDDTHHMMSS-xxxx.json", nothing else.
+static bool copy_name_ok(const string &n) {
+  static const string head = ".hub.moveover.";
+  if (n.size() != head.size() + 15 + 5 + 5 || n.compare(0, head.size(), head) != 0 || n.compare(n.size() - 5, 5, ".json") != 0) return false;
+  const string mid = n.substr(head.size(), 20);   // YYYYMMDDTHHMMSS-xxxx
+  for (size_t i = 0; i < mid.size(); i++) {
+    const unsigned char c = static_cast<unsigned char>(mid[i]);
+    if (i == 8 ? c != 'T' : i == 15 ? c != '-' : i > 15 ? !std::isxdigit(c) || std::isupper(c) : !std::isdigit(c)) return false;
+  }
+  return true;
+}
+// When a copy was made, as an ISO time (its name says it).
+static string copy_time(const string &n) {
+  const string m = n.substr(14, 15);
+  return m.substr(0, 4) + "-" + m.substr(4, 2) + "-" + m.substr(6, 2) + "T" + m.substr(9, 2) + ":" + m.substr(11, 2) + ":" + m.substr(13, 2) + "Z";
+}
+
+// ---- locks the server keeps (ORGANIZATION.md, step 5; decided 21 November 2026: "lock stops both the device and reader")
+// Until then a lock was the reader's alone: it hid a locked folder until its password was typed, and any paired device
+// could still fetch the files by /raw/. Now the server works out what is locked from the settings and answers a request
+// for it, from a device that has not unlocked it, as if it were not there (404, never 403: the answer does not say that
+// something is there). What is locked:
+//   "locks"     { "<folder>": { salt, hash, rounds? } }: everything under the folder, as before.
+//   "tagLocks"  { "<tag>": { salt, hash, rounds? } }: everything the tag holds (a folder item: all in it; a file item:
+//               that file), and the tags under it by the colon, and the markdown files whose front matter gives the tag.
+// A device unlocks one by POST /api/unlock with the password (PBKDF2-SHA-256 over the stored salt, as the reader's
+// lockHash: 100,000 rounds, or the lock's "rounds"); the grant is that device's and that lock's, held in memory only,
+// ended by POST /api/lock, after 30 minutes unused, or by a restart.
+// A rule's paths are kept as 64-bit hashes of their lower-case form, sorted: 40,000 of them are 320 KB, where the paths
+// themselves were 3 MB, over the small profile's ceiling (make memory). Two paths with one hash would hide one more than
+// asked, the safe side. `prefixes`: folders ("a/b/"); `exact`: files (a book's page is under its book); `within`: every
+// folder that holds one of them, so a folder holding something locked is known (folder_holds_locked).
+using Hashes = std::vector<uint64_t>;
+static uint64_t path_hash(const string &s) {
+  uint64_t h = 1469598103934665603ULL;
+  for (unsigned char c : s) { h ^= static_cast<unsigned char>(std::tolower(c)); h *= 1099511628211ULL; }
+  return h;
+}
+struct LockRule { string key, salt, hash; unsigned rounds = 100000; Hashes prefixes, exact, within; Strings tags; };   // tags: lower case
+static void lock_path(LockRule &r, const string &path, bool folder) {
+  (folder ? r.prefixes : r.exact).push_back(path_hash(folder ? path + "/" : path));
+  for (size_t at = path.find('/'); at != string::npos; at = path.find('/', at + 1)) r.within.push_back(path_hash(path.substr(0, at + 1)));
+}
+struct LockSet { std::vector<LockRule> rules; bool tags = false; string id; };
+static std::mutex lock_set_lock;
+static std::shared_ptr<const LockSet> lock_set_now;
+static string lock_set_key;
+static string stat_key(const string &f) {
+  struct stat st;
+  return ::stat(f.c_str(), &st) == 0 ? std::to_string(static_cast<long long>(st.st_size)) + ":" + std::to_string(static_cast<long long>(st.st_mtime)) : "-";
+}
+static bool lock_b64(const string &v, size_t most) {
+  return !v.empty() && v.size() <= most && std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isalnum(c) || c == '+' || c == '/' || c == '='; });
+}
+// A tag's item as a path of the workspace: its target decoded, a place within it ("#note:…", a heading) let go;
+// "" for what is no file (a collection, another tag).
+static string target_path(const string &target) {
+  if (target.empty() || target[0] == '#' || starts_with(target, "collection:") || target.find(':') < target.find('/')) return "";
+  string t = target.substr(0, target.find('#'));
+  return http::url_decode(t, false);
+}
+// What a lock's entry in the settings says: its salt, its verifier and its rounds. False when it has no password yet,
+// which the server does not enforce (the reader asks for one before it shows the folder, and nothing could unlock it).
+static bool lock_entry(const cJSON *l, LockRule &r) {
+  r.salt = str_of(l, "salt");
+  r.hash = str_of(l, "hash");
+  const cJSON *n = cJSON_GetObjectItemCaseSensitive(l, "rounds");
+  if (cJSON_IsNumber(n) && n->valuedouble >= 1000 && n->valuedouble <= 5000000) r.rounds = static_cast<unsigned>(n->valuedouble);
+  return lock_b64(r.salt, 64) && lock_b64(r.hash, 128);
+}
+// The paths a locked tag's items lead to are bounded as the tags are (TAG_ITEMS_ALL): never more than that in all.
+static const size_t LOCK_PATHS_MOST = 40000;
+static std::shared_ptr<const LockSet> locks_now() {
+  const string key = ROOT + "|" + std::to_string(settings_gen.load()) + "|" + stat_key(ROOT + "/hub.json") + "|" + stat_key(tags_file());
+  {
+    std::lock_guard<std::mutex> g(lock_set_lock);
+    if (lock_set_now && key == lock_set_key) return lock_set_now;
+  }
+  auto set = std::make_shared<LockSet>();
+  set->id = key;
+  Json cfg(read_settings_file());
+  const cJSON *l;
+  cJSON_ArrayForEach(l, cJSON_GetObjectItemCaseSensitive(cfg.p, "locks")) {
+    Strings parts;
+    LockRule r;
+    if (!l->string || !cJSON_IsObject(l) || !clean_parts(l->string, parts, true) || !lock_entry(l, r)) continue;
+    r.key = join(parts);
+    lock_path(r, r.key, true);
+    set->rules.push_back(std::move(r));
+  }
+  std::vector<std::pair<string, size_t>> tag_rules;   // a locked tag's name (lower case), and its rule
+  cJSON_ArrayForEach(l, cJSON_GetObjectItemCaseSensitive(cfg.p, "tagLocks")) {
+    LockRule r;
+    if (!l->string || !cJSON_IsObject(l) || !*l->string || std::strlen(l->string) > TAG_NAME_MOST || !lock_entry(l, r)) continue;
+    r.tags = {lower(l->string)};
+    r.key = "#" + r.tags[0];
+    tag_rules.push_back({r.tags[0], set->rules.size()});
+    set->rules.push_back(std::move(r));
+    set->tags = true;
+  }
+  // A collection locked ("collLocks": { "<id>": { salt, hash } }, asked 21 November 2026: "allow locking tags and
+  // collections the way folders are locked now"): what it holds by name (its items and those taken back, "keep"), and
+  // its tags and its rule's tags as locked tags (each with what is under it). What only its rule's other parts find (a
+  // Kind, words, a time) is hidden by the reader alone: the server does not run rules.
+  cJSON_ArrayForEach(l, cJSON_GetObjectItemCaseSensitive(cfg.p, "collLocks")) {
+    LockRule r;
+    if (!l->string || !cJSON_IsObject(l) || !*l->string || std::strlen(l->string) > 40 || !lock_entry(l, r)) continue;
+    r.key = string("collection:") + l->string;
+    const cJSON *c = nullptr, *x;
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(cfg.p, "collections")) if (str_of(x, "id") == l->string) c = x;
+    std::set<string> names;
+    auto by_target = [&](const string &target) {
+      if (!target.empty() && target[0] == '#') { if (target.size() > 1) names.insert(lower(target.substr(1))); return; }
+      const string path = target_path(target);
+      Strings parts;
+      if (!path.empty() && clean_parts(path, parts, false) && r.exact.size() + r.prefixes.size() < LOCK_PATHS_MOST) lock_path(r, join(parts), path.back() == '/');
+    };
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(c, "items")) by_target(str_of(x, "target"));
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(c, "keep")) if (cJSON_IsString(x)) by_target(x->valuestring);
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(c, "tags")) if (cJSON_IsString(x)) names.insert(lower(x->valuestring));
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(c, "rule"), "tags")) if (cJSON_IsString(x)) names.insert(lower(x->valuestring));
+    for (const string &n : names) { r.tags.push_back(n); tag_rules.push_back({n, set->rules.size()}); }
+    if (!names.empty()) set->tags = true;
+    set->rules.push_back(std::move(r));
+  }
+  size_t paths = 0;
+  if (!tag_rules.empty()) each_stored_tag(cfg.p, [&](const cJSON *t, const string &) {
+    const string name = lower(str_of(t, "tag"));
+    for (const auto &[locked, at] : tag_rules) {
+      if (name != locked && !starts_with(name, locked + ":")) continue;
+      LockRule &r = set->rules[at];
+      const cJSON *it;
+      cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(t, "items")) {
+        const string path = target_path(str_of(it, "target"));
+        Strings parts;
+        if (path.empty() || paths >= LOCK_PATHS_MOST || !clean_parts(path, parts, false)) continue;
+        lock_path(r, join(parts), path.back() == '/');
+        paths++;
+      }
+    }
+    return true;
+  });
+  // Sorted, so a path is looked up by its own name and each folder above it, not compared with every one.
+  for (LockRule &r : set->rules) {
+    for (Hashes *v : {&r.prefixes, &r.exact, &r.within}) { std::sort(v->begin(), v->end()); v->erase(std::unique(v->begin(), v->end()), v->end()); v->shrink_to_fit(); }
+  }
+  std::shared_ptr<const LockSet> made = set;
+  std::lock_guard<std::mutex> g(lock_set_lock);
+  lock_set_now = made;
+  lock_set_key = key;
+  return made;
+}
+// Unlocks given (POST /api/unlock): a device's token and a lock's key, and when it was last used. In memory only.
+static std::mutex grants_lock;
+static std::map<string, std::map<string, http::Clock::time_point>> grants;   // device -> lock key -> when last used
+static std::map<string, std::vector<http::Clock::time_point>> lock_tries;    // device|key -> wrong passwords lately
+static const auto GRANT_IDLE = std::chrono::minutes(30);
+static bool granted(const string &device, const string &key) {
+  std::lock_guard<std::mutex> g(grants_lock);
+  auto d = grants.find(device);
+  if (d == grants.end()) return false;
+  auto k = d->second.find(key);
+  if (k == d->second.end()) return false;
+  const auto now = http::Clock::now();
+  if (now - k->second > GRANT_IDLE) { d->second.erase(k); return false; }
+  k->second = now;
+  return true;
+}
+// The locks this device has not unlocked, by their place in the set; empty when nothing is locked for it.
+static std::vector<size_t> closed_for(const LockSet &set, const string &device) {
+  std::vector<size_t> out;
+  for (size_t i = 0; i < set.rules.size(); i++) if (!granted(device, set.rules[i].key)) out.push_back(i);
+  return out;
+}
+// The tags a markdown file's front matter gives, lower case (see read_front); none for anything else.
+static Strings front_tags_of(const string &rel) {
+  Strings tags;
+  if (!ends_with(lower(rel), ".md")) return tags;
+  FILE *f = std::fopen((ROOT + "/" + rel).c_str(), "rb");
+  if (!f) return tags;
+  size_t seen = 0;
+  string title;
+  read_front(f, seen, title, &tags);
+  std::fclose(f);
+  return tags;
+}
+// Whether a rule holds the path: the path itself, or a folder or a file (a book) above it, among its paths; or a tag its
+// front matter gives (read from the file when `tags` is null and the rule is a tag's), the tag or one under it.
+// Paths are compared in lower case: on a disk that does not tell "Private" from "private" (macOS, Windows) either
+// names the same folder, and hiding one more than asked on a disk that does is the safe side.
+static bool rule_holds(const LockRule &r, const string &path, const Strings *&tags, Strings &read) {
+  const auto has = [](const Hashes &v, const string &x) { return std::binary_search(v.begin(), v.end(), path_hash(x)); };
+  if (has(r.exact, path) || has(r.prefixes, path + "/")) return true;
+  for (size_t at = path.find('/'); at != string::npos; at = path.find('/', at + 1)) {
+    if (has(r.prefixes, path.substr(0, at + 1))) return true;
+    if (has(r.exact, path.substr(0, at))) return true;   // a page of a book
+  }
+  if (r.tags.empty()) return false;
+  if (!tags) { read = front_tags_of(path); tags = &read; }
+  for (const string &t : *tags) {
+    const string lt = lower(t);
+    for (const string &rt : r.tags) if (lt == rt || starts_with(lt, rt + ":")) return true;
+  }
+  return false;
+}
+static bool locked_in(const LockSet &set, const std::vector<size_t> &closed, const string &rel, const Strings *tags = nullptr) {
+  Strings read;
+  for (size_t i : closed) if (rule_holds(set.rules[i], rel, tags, read)) return true;
+  return false;
+}
+// The one check every route that takes a path calls: whether this device is to be answered as if it were not there.
+static bool hidden_from(const string &device, const string &rel, const Strings *tags = nullptr) {
+  std::shared_ptr<const LockSet> set = locks_now();
+  if (set->rules.empty()) return false;
+  return locked_in(*set, closed_for(*set, device), rel, tags);
+}
+// Whether a folder holds anything this device has not unlocked (what it is under, or a lock inside it): removing it
+// would take that away. Files locked only by the tags their front matter gives are not looked for.
+static bool folder_holds_locked(const string &device, const string &folder) {
+  std::shared_ptr<const LockSet> set = locks_now();
+  if (set->rules.empty()) return false;
+  const std::vector<size_t> closed = closed_for(*set, device);
+  if (locked_in(*set, closed, folder)) return true;
+  const uint64_t in = path_hash(folder + "/");
+  for (size_t i : closed) if (std::binary_search(set->rules[i].within.begin(), set->rules[i].within.end(), in)) return true;
+  return false;
+}
+// Whether a tag (its name in lower case) is under a lock on a tag this device has not unlocked: such a tag is changed,
+// renamed or dropped only once it is, or a device could take a file out of the lock by taking it out of the tag.
+static bool tag_closed(const LockSet &set, const std::vector<size_t> &closed, const string &key) {
+  for (size_t i : closed) for (const string &t : set.rules[i].tags) if (key == t || starts_with(key, t + ":")) return true;
+  return false;
+}
+// The locks of one kind ("locks", by folder, or "tagLocks", by tag) as they are to be kept, from what a device sent and
+// what is stored. A stored lock with a password stays exactly as it is unless this device has unlocked it: no paired
+// device can take a lock away, or change its password, without it. A new lock, or a password given to one waiting for
+// it, is taken only with the password the others have (the reader's one password: the same salt and hash), or as the
+// first; otherwise it is left out. A lock waiting for its password (no salt and hash) is kept as sent.
+// `kind`: 0 folders ("locks"), 1 tags ("tagLocks"), 2 collections by id ("collLocks").
+static cJSON *guarded_locks(const cJSON *sent, const cJSON *stored, std::set<std::pair<string, string>> &shared, const string &device, int kind) {
+  const bool by_tag = kind == 1;
+  auto key_of = [&](const cJSON *l) -> string {
+    if (!l->string || !cJSON_IsObject(l)) return "";
+    if (by_tag) { const string n = trim(l->string); return n.empty() || n.size() > TAG_NAME_MOST || std::any_of(n.begin(), n.end(), [](unsigned char c) { return c < 0x20 || c == 0x7f; }) ? "" : n; }
+    if (kind == 2) { const string id = l->string; return !id.empty() && id.size() <= 40 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; }) ? id : ""; }
+    Strings parts;
+    return clean_parts(l->string, parts, true) ? join(parts) : "";
+  };
+  auto rule_key = [&](const string &k) { return by_tag ? "#" + lower(k) : kind == 2 ? "collection:" + k : k; };
+  auto same_key = [&](const string &a, const string &b) { return by_tag ? lower(a) == lower(b) : a == b; };
+  auto entry = [](const string &salt, const string &hash, const cJSON *rounds) {
+    cJSON *o = cJSON_CreateObject();
+    if (lock_b64(salt, 64) && lock_b64(hash, 128)) {
+      cJSON_AddStringToObject(o, "salt", salt.c_str());
+      cJSON_AddStringToObject(o, "hash", hash.c_str());
+      if (cJSON_IsNumber(rounds) && rounds->valuedouble >= 1000 && rounds->valuedouble <= 5000000) cJSON_AddNumberToObject(o, "rounds", static_cast<double>(static_cast<long>(rounds->valuedouble)));
+    }
+    return o;
+  };
+  auto stored_of = [&](const string &k) -> const cJSON * {
+    const cJSON *l;
+    cJSON_ArrayForEach(l, stored) if (l->string && same_key(key_of(l), k)) return l;
+    return nullptr;
+  };
+  auto has_pw = [](const cJSON *l) { return l && lock_b64(str_of(l, "salt"), 64) && lock_b64(str_of(l, "hash"), 128); };
+  cJSON *clean = cJSON_CreateObject();
+  std::set<string> done;
+  const cJSON *l;
+  if (cJSON_IsObject(sent)) cJSON_ArrayForEach(l, sent) {
+    const string k = key_of(l);
+    if (k.empty() || done.count(by_tag ? lower(k) : k)) continue;
+    const cJSON *was = stored_of(k);
+    const bool open = granted(device, rule_key(k));
+    const string salt = str_of(l, "salt"), hash = str_of(l, "hash");
+    cJSON *keep = nullptr;
+    if (has_pw(was) && !open) keep = cJSON_Duplicate(was, true);                       // locked to this device: as stored
+    else if (lock_b64(salt, 64) && lock_b64(hash, 128)) {
+      if ((has_pw(was) && open) || shared.empty() || shared.count({salt, hash})) {
+        keep = entry(salt, hash, cJSON_GetObjectItemCaseSensitive(l, "rounds"));
+        shared.insert({salt, hash});   // the first password of all is the one the rest must have
+      }
+      else if (was) keep = cJSON_Duplicate(was, true);                                    // another password: not taken
+    } else keep = entry("", "", nullptr);                                                 // waiting for its password
+    if (!keep) continue;
+    done.insert(by_tag ? lower(k) : k);
+    cJSON_AddItemToObject(clean, (was && was->string ? key_of(was) : k).c_str(), keep);
+  }
+  // A stored lock the device left out is kept, unless the device has unlocked it (or it has no password yet).
+  if (cJSON_IsObject(stored)) cJSON_ArrayForEach(l, stored) {
+    const string k = key_of(l);
+    if (k.empty() || done.count(by_tag ? lower(k) : k) || !has_pw(l) || granted(device, rule_key(k))) continue;
+    done.insert(by_tag ? lower(k) : k);
+    cJSON_AddItemToObject(clean, k.c_str(), cJSON_Duplicate(l, true));
+  }
+  return clean;
+}
+// The passwords stored locks have, as salt and hash: what a new lock must match (see guarded_locks).
+static std::set<std::pair<string, string>> lock_passwords(const cJSON *settings) {
+  std::set<std::pair<string, string>> out;
+  for (const char *kind : {"locks", "tagLocks", "collLocks"}) {
+    const cJSON *l;
+    cJSON_ArrayForEach(l, cJSON_GetObjectItemCaseSensitive(settings, kind)) {
+      const string salt = str_of(l, "salt"), hash = str_of(l, "hash");
+      if (lock_b64(salt, 64) && lock_b64(hash, 128)) out.insert({salt, hash});
+    }
+  }
+  return out;
+}
+// The document list as a device that has not unlocked everything sees it: the same list, written again without what is
+// locked for it (each entry read on its own, its "path" and its front matter's "tags" looked at). Made from the list
+// the server keeps and kept beside it, a few at a time, one for each set of locks still closed (`sig`).
+struct ListCut { string sig; std::shared_ptr<ListFile> file; std::shared_ptr<const string> mem; };
+static std::vector<ListCut> list_cuts;   // under listing_lock
+static bool cut_list(FILE *in, const string *in_mem, Sink &out, const LockSet &set, const std::vector<size_t> &closed) {
+  string obj;
+  int depth = 0;
+  bool quoted = false, escaped = false, first = true;
+  size_t at = 0;
+  char buf[16384];
+  out.put("[");
+  for (;;) {
+    size_t n;
+    const char *d;
+    if (in_mem) { if (at >= in_mem->size()) break; n = std::min(sizeof buf, in_mem->size() - at); d = in_mem->data() + at; at += n; }
+    else { n = std::fread(buf, 1, sizeof buf, in); if (!n) break; d = buf; }
+    for (size_t i = 0; i < n; i++) {
+      const char c = d[i];
+      if (depth >= 2 || (depth == 1 && c == '{')) obj.push_back(c);
+      if (quoted) { if (escaped) escaped = false; else if (c == '\\') escaped = true; else if (c == '"') quoted = false; continue; }
+      if (c == '"') { quoted = true; continue; }
+      if (c == '[' || c == '{') { depth++; continue; }
+      if (c != ']' && c != '}') continue;
+      depth--;
+      if (depth != 1 || c != '}') continue;
+      Json e(cJSON_ParseWithLength(obj.data(), obj.size()));
+      Strings tags;
+      const cJSON *t;
+      cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(e.p, "tags")) if (cJSON_IsString(t)) tags.push_back(t->valuestring);
+      const string path = str_of(e.p, "path");
+      if (e.p && !path.empty() && !locked_in(set, closed, path, &tags)) { if (!first) out.put(","); out.put(obj.data(), obj.size()); first = false; }
+      obj.clear();
+      if (obj.capacity() > (64u << 10)) obj.shrink_to_fit();
+    }
+  }
+  out.put("]");
+  out.flush();
+  return out.ok && (in_mem || !std::ferror(in));
+}
+// PBKDF2-SHA-256 of the password over the lock's salt, as base64: what the reader's lockHash makes.
+static string lock_hash(const string &password, const string &salt_b64, unsigned rounds) {
+  unsigned char salt[64], out[32];
+  size_t n = 0;
+  if (mbedtls_base64_decode(salt, sizeof salt, &n, reinterpret_cast<const unsigned char *>(salt_b64.data()), salt_b64.size()) != 0) return "";
+  if (mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256, reinterpret_cast<const unsigned char *>(password.data()), password.size(), salt, n, rounds, sizeof out, out) != 0) return "";
+  unsigned char b64[64];
+  size_t m = 0;
+  if (mbedtls_base64_encode(b64, sizeof b64, &m, out, sizeof out) != 0) return "";
+  return string(reinterpret_cast<char *>(b64), m);
+}
+
 // ---- the index of what a workspace holds, by its bytes ---------------------------------------------------------------
 // ORGANIZATION.md, step 4 (and step 8, which fills it for the files that were there before it): the same bytes arriving
 // again are the same item, so an upload that asks (`merge=1`) is not written a second time when a file with its SHA-256
@@ -2750,8 +3117,24 @@ static int json_body(http::Request &req, string &body) { return req.read_body(bo
 // The settings as the page sees them (read_config), with the tags from their own file copied in a line at a time
 // (each read to be sure it is a tag: a damaged file is said to be, not sent on). A small answer is made in memory; a
 // large one is written to a file of the cache and sent from there, as the document list is, never held whole.
-static http::Response config_response(int status = 200) {
+// For `device`: a tag under a lock it has not unlocked is sent with its name and no items ("locked": true), so the reader
+// shows it locked and nothing in it is named.
+static http::Response config_response(const string &device, int status = 200) {
   Json cfg(read_config());
+  // A collection locked for this device goes with its name and nothing it holds, as a locked tag does.
+  if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty()) {
+    for (size_t i : closed_for(*lockset, device)) {
+      const string &k = lockset->rules[i].key;
+      if (!starts_with(k, "collection:")) continue;
+      cJSON *x;
+      cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(cfg.p, "collections")) {
+        if (str_of(x, "id") != k.substr(11)) continue;
+        for (const char *f : {"items", "keep", "tags", "rule", "except", "own"}) cJSON_DeleteItemFromObjectCaseSensitive(x, f);
+        cJSON_AddItemToObject(x, "items", cJSON_CreateArray());
+        cJSON_AddBoolToObject(x, "locked", true);
+      }
+    }
+  }
   if (!is_file(tags_file())) return json_response(cfg.p, status);
   if (tags_damaged()) return damaged_error("the tags' file (.hub.tags.json)");
   string head = dump(cfg.p);
@@ -2774,9 +3157,21 @@ static http::Response config_response(int status = 200) {
   if (f) out.file = f; else out.mem = &r.body;
   out.put(head.data(), head.size());
   bool first = true;
-  each_stored_tag(nullptr, [&](const cJSON *, const string &line) {
+  std::shared_ptr<const LockSet> lockset = locks_now();
+  const std::vector<size_t> closed = lockset->tags ? closed_for(*lockset, device) : std::vector<size_t>{};
+  each_stored_tag(nullptr, [&](const cJSON *t, const string &line) {
     if (!first) out.put(",", 1);
     first = false;
+    if (!closed.empty() && tag_closed(*lockset, closed, tag_key(t))) {
+      Json shut(cJSON_CreateObject());
+      cJSON_AddStringToObject(shut.p, "tag", str_of(t, "tag").c_str());
+      cJSON_AddItemToObject(shut.p, "items", cJSON_CreateArray());
+      cJSON_AddBoolToObject(shut.p, "locked", true);
+      cJSON_AddNumberToObject(shut.p, "rev", tag_rev(t));
+      const string text = dump(shut.p);
+      out.put(text.data(), text.size());
+      return true;
+    }
     out.put(line.data(), line.size());
     return true;
   });
@@ -3143,7 +3538,7 @@ static http::Response answer(http::Request &req) {
       http::Response r;
       r.status = 204;
       r.type = "text/plain";
-      r.extra = "Access-Control-Allow-Methods: GET, POST, PUT, DELETE\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Range, X-Hub-Workspace\r\nAccess-Control-Max-Age: 600\r\n";
+      r.extra = "Access-Control-Allow-Methods: GET, POST, PUT, DELETE\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Range, X-Hub-Workspace, X-Hub-Reader\r\nAccess-Control-Max-Age: 600\r\n";
       return r;
     }
   }
@@ -3190,6 +3585,12 @@ static http::Response answer(http::Request &req) {
 
   const string device = device_of(req, cross);
   if (device.empty()) return http::error(401, "pairing required");
+  // Which reader a device runs (X-Hub-Reader: a number, ORGANIZATION.md step 5): kept with the device, so the Move over
+  // record can say which devices have not yet started on the reader that reads the new shapes. Written when it changes.
+  if (const string rv = req.header("x-hub-reader"); !rv.empty() && rv.size() <= 12 && std::all_of(rv.begin(), rv.end(), [](unsigned char c) { return std::isdigit(c); })) {
+    std::lock_guard<std::mutex> g(auth_lock);
+    for (Device &d : devices) if (d.id == device && d.reader != rv) { d.reader = rv; save_devices(); }
+  }
 
   // A page names the workspace it shows. A request from a page still showing one that is no longer open is refused
   // (412, with the one that is), so it can neither read from the open one nor write into it: a note, a front page, a
@@ -3202,6 +3603,93 @@ static http::Response answer(http::Request &req) {
   }
 
   if (p == "/api/session" && m == "GET") return session_json(device, req.local && !cross);
+
+  // Locks (ORGANIZATION.md, step 5): unlocking is a request, over an encrypted connection or on this computer only (a
+  // password is not sent in the clear over the network). {"target": "<folder>" | "#<tag>", "password"} (the reader sends
+  // it as typed, NFKC-normalised, as its lockHash takes it): checked as the reader checks it, and a grant kept for this
+  // device and that lock. Five wrong tries in ten minutes and that lock is refused to this device for ten minutes (429).
+  if (p == "/api/unlock" && m == "POST") {
+    if (!req.tls && !req.local) return http::error(403, "unlocking needs the hub's encrypted address");
+    string text;
+    if (int bad = json_body(req, text)) return body_error(bad);
+    Json body(cJSON_Parse(text.c_str()));
+    if (!cJSON_IsObject(body.p)) return http::error(400, "json object required");
+    string target = str_of(body.p, "target");
+    const string password = str_of(body.p, "password");
+    if (target.empty() || password.empty() || password.size() > 1024) return http::error(400, "target and password required");
+    std::shared_ptr<const LockSet> set = locks_now();
+    const LockRule *rule = nullptr;
+    if (target[0] == '#') {
+      const string tag = lower(target.substr(1));
+      for (const LockRule &r : set->rules) if (r.key == "#" + tag) rule = &r;
+    } else {
+      Strings parts;
+      if (!clean_parts(target, parts, true)) return http::error(404, "no such lock");
+      for (const LockRule &r : set->rules) if (r.key == join(parts)) rule = &r;
+    }
+    if (!rule) return http::error(404, "no such lock");
+    const string tries_key = device + "|" + rule->key;
+    const auto now = http::Clock::now();
+    {
+      std::lock_guard<std::mutex> g(grants_lock);
+      auto &tries = lock_tries[tries_key];
+      tries.erase(std::remove_if(tries.begin(), tries.end(), [&](const http::Clock::time_point &t) { return now - t > std::chrono::minutes(10); }), tries.end());
+      if (tries.size() >= 5) return http::error(429, "too many wrong passwords: try again in ten minutes");
+    }
+    if (!secure::same(lock_hash(password, rule->salt, rule->rounds), rule->hash)) {
+      std::lock_guard<std::mutex> g(grants_lock);
+      lock_tries[tries_key].push_back(now);
+      if (lock_tries.size() > 1000) lock_tries.erase(lock_tries.begin());   // bounded: a key's tries are let go of first
+      return http::error(403, "that is not the password");
+    }
+    {
+      std::lock_guard<std::mutex> g(grants_lock);
+      lock_tries.erase(tries_key);
+      auto &mine = grants[device];
+      if (mine.size() < 4000) mine[rule->key] = now;
+    }
+    Json out(cJSON_CreateObject());
+    cJSON_AddStringToObject(out.p, "unlocked", rule->key.c_str());
+    return json_response(out.p);
+  }
+  // Locked again: {"target"} ends that grant of this device's, an empty body (or none) every grant it has. The reader's
+  // "lock now", and a page closing (navigator.sendBeacon) send it.
+  if (p == "/api/lock" && m == "POST") {
+    string text;
+    if (int bad = req.read_body(text, 4096)) return body_error(bad);
+    Json body(cJSON_Parse(text.c_str()));
+    string target = str_of(body.p, "target");
+    std::lock_guard<std::mutex> g(grants_lock);
+    auto mine = grants.find(device);
+    if (mine != grants.end()) {
+      if (target.empty()) grants.erase(mine);
+      else if (target[0] == '#') mine->second.erase("#" + lower(target.substr(1)));
+      else { Strings parts; if (clean_parts(target, parts, true)) mine->second.erase(join(parts)); }
+    }
+    Json out(cJSON_CreateObject());
+    cJSON_AddBoolToObject(out.p, "locked", true);
+    return json_response(out.p);
+  }
+  // Every route that takes a path of the workspace, in its address or as "path": a path under a lock this device has not
+  // unlocked is not there (404, never 403: the answer does not say that something is). A folder taken out must hold
+  // nothing locked. An upload into another workspace is that one's (its locks are not this one's).
+  {
+    string named;
+    if (starts_with(p, "/raw/")) named = p.substr(5);
+    else if (starts_with(p, "/cards/")) named = p.substr(7);
+    else if (p == "/api/files" || p == "/api/blocks" || p == "/api/sha256" || p == "/api/doc" || p == "/api/links" || p == "/api/file" || p == "/api/folder" || (p == "/api/upload" && !req.query.count("workspace"))) {
+      auto q = req.query.find("path");
+      if (q != req.query.end()) named = q->second;
+    }
+    Strings parts;
+    if (!named.empty() && clean_parts(named, parts, false)) {
+      const bool locked = p == "/api/folder" ? folder_holds_locked(device, join(parts)) : hidden_from(device, join(parts));
+      if (locked) {
+        if (p == "/api/upload") req.discard_body(profile.max_upload);
+        return http::error(404, p == "/api/doc" || p == "/api/blocks" ? "no such doc" : p == "/api/folder" ? "no such folder" : "no such file");
+      }
+    }
+  }
   // Folders of this computer served where they are: seen, added and stopped only from this computer itself, by its own
   // page (not a reader loaded from another hub), as at the terminal. A paired device cannot make the hub show more.
   if (p == "/api/served" && (m == "GET" || m == "POST" || m == "DELETE")) {
@@ -3245,6 +3733,7 @@ static http::Response answer(http::Request &req) {
       cJSON_AddStringToObject(o, "name", d.name.c_str());
       cJSON_AddStringToObject(o, "created", d.created.c_str());
       cJSON_AddStringToObject(o, "seen", d.seen.c_str());
+      if (!d.reader.empty()) cJSON_AddStringToObject(o, "reader", d.reader.c_str());
       cJSON_AddBoolToObject(o, "current", d.id == device);
       cJSON_AddItemToArray(out.p, o);
     }
@@ -3362,6 +3851,10 @@ static http::Response answer(http::Request &req) {
     Json cfg(read_config()), hits(cJSON_CreateArray());
     int left = 60;
     search_tree(ROOT, "", list_of(cfg.p, "ignore"), q, hits.p, left);
+    std::shared_ptr<const LockSet> lockset = locks_now();
+    const std::vector<size_t> closed = lockset->rules.empty() ? std::vector<size_t>{} : closed_for(*lockset, device);
+    for (int i = cJSON_GetArraySize(hits.p) - 1; !closed.empty() && i >= 0; i--)
+      if (locked_in(*lockset, closed, str_of(cJSON_GetArrayItem(hits.p, i), "path"))) cJSON_DeleteItemFromArray(hits.p, i);   // what is locked is not found
     return json_response(hits.p);
   }
 
@@ -3393,15 +3886,49 @@ static http::Response answer(http::Request &req) {
     // Epoch prevents a reboot's generation=1 from validating a previous boot's
     // list. Workspace and scan stamp prevent reuse across workspaces/edits.
     static const string epoch = secure::random_hex(8);
-    const string tag = epoch.empty() ? "" : "W/\"docs-" + epoch + "-" + workspace_id(ROOT) + "-" + std::to_string(listing_gen) + "-" + std::to_string(listing_stamp) + "\"";
+    // What is locked for this device is left out of its list (see cut_list), and its tag says which locks are closed.
+    std::shared_ptr<const LockSet> lockset = locks_now();
+    const std::vector<size_t> closed = lockset->rules.empty() ? std::vector<size_t>{} : closed_for(*lockset, device);
+    string sig;
+    if (!closed.empty()) {
+      sig = lockset->id + "|" + std::to_string(listing_gen) + "|" + std::to_string(listing_stamp) + "|" + listing_root;
+      for (size_t i : closed) sig += "|" + lockset->rules[i].key;
+      sig = secure::sha256_hex(sig).substr(0, 16);
+    }
+    const string tag = epoch.empty() ? "" : "W/\"docs-" + epoch + "-" + workspace_id(ROOT) + "-" + std::to_string(listing_gen) + "-" + std::to_string(listing_stamp) + (sig.empty() ? "" : "-" + sig) + "\"";
     r.etag = tag;
     r.extra = "Vary: X-Hub-Workspace, Authorization, Cookie\r\n";
     if (!tag.empty() && req.header("if-none-match") == tag) { r.status = 304; return r; }
-    if (!listing_file) { r.shared = listing_mem; return r; }
-    r = file_response(listing_file->path, "application/json");
+    std::shared_ptr<ListFile> from = listing_file;
+    std::shared_ptr<const string> from_mem = listing_mem;
+    if (!sig.empty()) {
+      auto cut = std::find_if(list_cuts.begin(), list_cuts.end(), [&](const ListCut &c) { return c.sig == sig; });
+      if (cut == list_cuts.end()) {
+        ListCut made{sig, nullptr, nullptr};
+        auto file = std::make_shared<ListFile>();
+        file->path = CACHE + "/docs-" + std::to_string(++listing_made) + ".json";
+        FILE *in = from ? std::fopen(from->path.c_str(), "rb") : nullptr;
+        FILE *f = std::fopen(file->path.c_str(), "wb");
+        Sink cut_out;
+        auto text = std::make_shared<string>();
+        if (f) cut_out.file = f; else cut_out.mem = text.get();
+        const bool ok = (from ? in != nullptr : from_mem != nullptr) && cut_list(in, from ? nullptr : from_mem.get(), cut_out, *lockset, closed);
+        if (in) std::fclose(in);
+        if (f && (std::fclose(f) != 0 || !ok || !fs::file_size(file->path, file->size))) return http::error(507, "storage is full");
+        if (!ok) return http::error(500, "could not make the list");
+        if (f) { cache_counted(static_cast<long long>(file->size)); made.file = file; } else { file->path.clear(); made.mem = text; }
+        if (list_cuts.size() >= 3) list_cuts.erase(list_cuts.begin());
+        list_cuts.push_back(made);
+        cut = list_cuts.end() - 1;
+      }
+      from = cut->file;
+      from_mem = cut->mem;
+    }
+    if (!from) { r.shared = from_mem; return r; }
+    r = file_response(from->path, "application/json");
     r.etag = tag;
     r.extra += "Vary: X-Hub-Workspace, Authorization, Cookie\r\n";
-    r.keep = listing_file;
+    r.keep = from;
     return r;
   }
 
@@ -3440,8 +3967,90 @@ static http::Response answer(http::Request &req) {
     return json_response(out.p);
   }
 
+  // A named copy of the settings and the tags, and putting one back (ORGANIZATION.md, step 5: the Move over page keeps one
+  // before it applies, and "put it back as it was" restores it). Copies are written beside hub.json under hidden names
+  // the server makes (".hub.moveover.<time>-<4 hex>.json", and ".tags.json" beside it), never named by the request; at
+  // most three are kept, the oldest let go. Restoring needs `base` (the rev the page last saw: one changed since is
+  // refused, 409, with the settings), every lock unlocked by this device (a copy from before a lock would take it away:
+  // 403 otherwise), and hub.json readable; the present files are kept first (keep_earlier). The rev goes on from the
+  // present one, and every list's rev with it, so a device that held the old lists brings them together with these.
+  if ((p == "/api/config/copy" && m == "POST") || (p == "/api/config/copies" && m == "GET") || (p == "/api/config/restore" && m == "POST")) {
+    auto copies = []() {
+      std::vector<std::pair<string, long long>> out;   // name, size
+      each_entry(ROOT, [&](const string &name, bool is_dir, uint64_t size, int64_t) {
+        if (!is_dir && copy_name_ok(name)) out.push_back({name, static_cast<long long>(size)});
+      });
+      std::sort(out.begin(), out.end());
+      return out;
+    };
+    std::lock_guard<std::mutex> g(store_lock);
+    if (p == "/api/config/copies") {
+      Json out(cJSON_CreateArray());
+      for (const auto &[name, size] : copies()) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "copy", name.c_str());
+        cJSON_AddStringToObject(o, "at", copy_time(name).c_str());
+        cJSON_AddNumberToObject(o, "size", static_cast<double>(size));
+        cJSON_AddItemToArray(out.p, o);
+      }
+      return json_response(out.p);
+    }
+    bool intact;
+    Json file(read_settings_file(intact));
+    if (!intact) return damaged_error("hub.json");
+    if (tags_damaged()) return damaged_error("the tags' file (.hub.tags.json)");
+    if (p == "/api/config/copy") {
+      const string iso = now_iso();   // 2026-11-22T01:23:45.678Z
+      string stamp;
+      for (char c : iso.substr(0, 19)) if (std::isdigit(static_cast<unsigned char>(c))) stamp += c;
+      const string name = ".hub.moveover." + stamp.substr(0, 8) + "T" + stamp.substr(8, 6) + "-" + secure::random_hex(2) + ".json";
+      if (!copy_name_ok(name) || !room_for(4096)) return http::error(507, "storage is full");
+      if (!write_json(ROOT + "/" + name, file.p)) return http::error(500, "could not save");
+      if (is_file(tags_file()) && !copy_file(tags_file(), ROOT + "/" + name.substr(0, name.size() - 5) + ".tags.json")) { ::unlink((ROOT + "/" + name).c_str()); return http::error(500, "could not save"); }
+      auto all = copies();
+      while (all.size() > 3) {   // the oldest let go
+        ::unlink((ROOT + "/" + all.front().first).c_str());
+        ::unlink((ROOT + "/" + all.front().first.substr(0, all.front().first.size() - 5) + ".tags.json").c_str());
+        all.erase(all.begin());
+      }
+      Json out(cJSON_CreateObject());
+      cJSON_AddStringToObject(out.p, "copy", name.c_str());
+      cJSON_AddStringToObject(out.p, "at", copy_time(name).c_str());
+      return json_response(out.p);
+    }
+    string text;
+    if (int bad = json_body(req, text)) return body_error(bad);
+    Json body(cJSON_Parse(text.c_str()));
+    const string name = str_of(body.p, "copy");
+    const cJSON *base = cJSON_GetObjectItemCaseSensitive(body.p, "base");
+    if (!copy_name_ok(name) || !is_file(ROOT + "/" + name)) return http::error(404, "no such copy");
+    if (!cJSON_IsNumber(base)) return http::error(400, "base required: the rev of the settings last seen");
+    const cJSON *rev = cJSON_GetObjectItemCaseSensitive(file.p, "rev");
+    if (cJSON_IsNumber(rev) && rev->valuedouble > base->valuedouble) return config_response(device, 409);
+    if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty() && !closed_for(*lockset, device).empty())
+      return http::error(403, "unlock every lock on this device first: putting the settings back could take one away");
+    bool copy_ok;
+    Json back(read_kept(ROOT + "/" + name, copy_ok));
+    if (!copy_ok || !cJSON_IsObject(back.p)) return http::error(500, "the copy is damaged and was left as it is");
+    const string tags_copy = ROOT + "/" + name.substr(0, name.size() - 5) + ".tags.json";
+    keep_earlier(ROOT + "/hub.json", "hub", false);
+    if (is_file(tags_file())) copy_file(tags_file(), ROOT + "/.tags.prev.json");
+    // No tags file beside the copy: there was none when it was made (no tags yet, or the tags still inside hub.json),
+    // so the tags made since go too, and any the copy holds inside it are written out from it (move_tags_out).
+    if (is_file(tags_copy)) { if (!copy_file(tags_copy, tags_file())) return http::error(500, "could not save"); }
+    else if (is_file(tags_file()) && ::unlink(tags_file().c_str()) != 0) return http::error(500, "could not save");
+    settings_gen++;
+    // The rev goes on from the present one, each list's with it.
+    cJSON_DeleteItemFromObjectCaseSensitive(back.p, "rev");
+    cJSON_AddNumberToObject(back.p, "rev", cJSON_IsNumber(rev) ? rev->valuedouble : 0);
+    for (const char *list : {"tags", "collections", "sheets"}) list_changed(back.p, list);
+    if (!write_settings(back.p)) return http::error(500, "could not save");
+    touch_tree();
+    return config_response(device);
+  }
+
   // A damaged settings file is not papered over with defaults: those would drop the folder locks.
-  if (p == "/api/config" && m == "GET") { if (damaged(ROOT + "/hub.json", false)) return damaged_error("hub.json"); return config_response(); }
+  if (p == "/api/config" && m == "GET") { if (damaged(ROOT + "/hub.json", false)) return damaged_error("hub.json"); return config_response(device); }
   if (p == "/api/config" && m == "PUT") {
     string text;
     if (int bad = json_body(req, text)) return body_error(bad);
@@ -3461,7 +4070,7 @@ static http::Response answer(http::Request &req) {
       const bool sends_tags = cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(body.p, "tags")) || cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(body.p, "groups"));
       for (const char *list : {"tags", "collections", "sheets"}) {
         const bool sent = !strcmp(list, "tags") ? sends_tags : cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(body.p, list));
-        if (sent && list_rev(file.p, list) > base->valuedouble) return config_response(409);
+        if (sent && list_rev(file.p, list) > base->valuedouble) return config_response(device, 409);
       }
     }
     string title = squeeze(str_of(body.p, "title")), md;
@@ -3492,31 +4101,20 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "highlights");
       cJSON_AddItemToObject(file.p, "highlights", clean);
     }
-    // Folder locks: which folders the reader asks a password for, and what
-    // it checks the password against. The whole set is replaced. The lock is
-    // the reader's (it hides the folder until the password is typed); the
-    // files themselves are stored as they are.
-    const cJSON *locks = cJSON_GetObjectItemCaseSensitive(body.p, "locks");
-    if (cJSON_IsObject(locks)) {
-      auto b64 = [](const string &v, size_t most) {
-        return !v.empty() && v.size() <= most && std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isalnum(c) || c == '+' || c == '/' || c == '='; });
-      };
-      cJSON *clean = cJSON_CreateObject();
-      const cJSON *l;
-      cJSON_ArrayForEach(l, locks) {
-        Strings parts;
-        if (!l->string || !cJSON_IsObject(l) || !clean_parts(l->string, parts, true)) continue;
-        string salt = str_of(l, "salt"), hash = str_of(l, "hash");
-        cJSON *o = cJSON_CreateObject();
-        if (b64(salt, 64) && b64(hash, 128)) {
-          cJSON_AddStringToObject(o, "salt", salt.c_str());
-          cJSON_AddStringToObject(o, "hash", hash.c_str());
-        }
-        cJSON_DeleteItemFromObjectCaseSensitive(clean, join(parts).c_str());
-        cJSON_AddItemToObject(clean, join(parts).c_str(), o);
+    // Locks: which folders ("locks") and which tags ("tagLocks", ORGANIZATION.md step 5) are locked, and the salt and
+    // verifier of the one password. The whole set is sent, and the server enforces them (locks_now): so a stored lock
+    // stays as it is unless this device has unlocked it, and a new one takes the password the others have
+    // (guarded_locks). Before 22 November 2026 any paired device could take a lock away here.
+    {
+      std::set<std::pair<string, string>> shared = lock_passwords(file.p);
+      for (const char *kind : {"locks", "tagLocks", "collLocks"}) {
+        const cJSON *sent = cJSON_GetObjectItemCaseSensitive(body.p, kind);
+        if (!cJSON_IsObject(sent)) continue;
+        cJSON *clean = guarded_locks(sent, cJSON_GetObjectItemCaseSensitive(file.p, kind), shared, device, !strcmp(kind, "locks") ? 0 : !strcmp(kind, "tagLocks") ? 1 : 2);
+        cJSON_DeleteItemFromObjectCaseSensitive(file.p, kind);
+        if (strcmp(kind, "locks") && !cJSON_GetArraySize(clean)) cJSON_Delete(clean);
+        else cJSON_AddItemToObject(file.p, kind, clean);
       }
-      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "locks");
-      cJSON_AddItemToObject(file.p, "locks", clean);
     }
     // How the reader looks (its theme, its typeface, its reading settings), as the device that
     // last changed it left it. A device with no choice of its own yet starts from this, so the
@@ -3567,7 +4165,16 @@ static http::Response answer(http::Request &req) {
     if (cJSON_IsArray(groups)) {
       std::map<string, std::pair<unsigned long long, double>> stored;   // name -> its sum and rev
       std::set<string> seen;
-      each_stored_tag(file.p, [&](const cJSON *t, const string &) { stored[tag_key(t)] = {tag_sum(t), tag_rev(t)}; return true; });
+      // A tag under a lock this device has not unlocked is kept as stored, whatever is sent (see tag_closed).
+      std::shared_ptr<const LockSet> lockset = locks_now();
+      const std::vector<size_t> closed = lockset->tags ? closed_for(*lockset, device) : std::vector<size_t>{};
+      struct Held { string key, line; int n; };
+      std::vector<Held> held;   // those tags, their lines, and how many items each holds
+      each_stored_tag(file.p, [&](const cJSON *t, const string &line) {
+        stored[tag_key(t)] = {tag_sum(t), tag_rev(t)};
+        if (!closed.empty() && tag_closed(*lockset, closed, tag_key(t))) held.push_back({tag_key(t), line, cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(t, "items"))});
+        return true;
+      });
       const double rev = next_rev(file.p);
       bool differs = false;
       int left = TAG_ITEMS_ALL;
@@ -3576,13 +4183,14 @@ static http::Response answer(http::Request &req) {
       cJSON_ArrayForEach(grp, groups) {
         if (w.tags >= TAGS_MOST) break;
         Json clean(clean_tag(grp, left));
-        if (!clean.p || !seen.insert(tag_key(clean.p)).second) continue;
+        if (!clean.p || (!closed.empty() && tag_closed(*lockset, closed, tag_key(clean.p))) || !seen.insert(tag_key(clean.p)).second) continue;
         auto had = stored.find(tag_key(clean.p));
         const bool same = had != stored.end() && had->second.first == tag_sum(clean.p);
         differs = differs || !same;
         cJSON_AddNumberToObject(clean.p, "rev", same ? had->second.second : rev);
         w.line(dump(clean.p), cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(clean.p, "items")));
       }
+      for (const Held &h : held) { w.line(h.line, h.n); seen.insert(h.key); }
       differs = differs || seen.size() != stored.size();
       if (!w.finish()) return http::error(500, "could not save");
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "groups");
@@ -3693,6 +4301,22 @@ static http::Response answer(http::Request &req) {
         bool ok = !par.empty() && par != id && parent_of.count(par) > 0 && !group_ids.count(par);
         for (string at = par; ok && !at.empty(); at = parent_of[at]) if (at == id) ok = false;
         if (!ok) { cJSON_DeleteItemFromObjectCaseSensitive(o, "parent"); parent_of[id] = ""; }
+      }
+      // A collection locked (collLocks) that this device has not unlocked stays as stored: changed, emptied or taken out,
+      // it would let out what it held.
+      if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty()) {
+        for (size_t i : closed_for(*lockset, device)) {
+          const string &k = lockset->rules[i].key;
+          if (!starts_with(k, "collection:")) continue;
+          const string cid = k.substr(11);
+          const cJSON *was = nullptr, *x;
+          cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(file.p, "collections")) if (str_of(x, "id") == cid) was = x;
+          if (!was) continue;
+          int at = 0, found = -1;
+          cJSON_ArrayForEach(x, clean) { if (str_of(x, "id") == cid) found = at; at++; }
+          if (found >= 0) cJSON_ReplaceItemInArray(clean, found, cJSON_Duplicate(was, true));
+          else cJSON_AddItemToArray(clean, cJSON_Duplicate(was, true));
+        }
       }
       if (!cJSON_Compare(cJSON_GetObjectItemCaseSensitive(file.p, "collections"), clean, true)) list_changed(file.p, "collections");
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "collections");
@@ -3872,6 +4496,73 @@ static http::Response answer(http::Request &req) {
       if (order.empty()) cJSON_Delete(clean);
       else cJSON_AddItemToObject(file.p, "autoKeep", clean);
     }
+    // The Move over page's record (ORGANIZATION.md, step 5): { state: "report" | "review" | "applied", at, by, copy,
+    // done: [steps], folders: { "<top folder>": { tag, inner: [names], nested, skip } } }, up to 2000 folders, each
+    // name and tag text without control characters (folders up to 255 bytes, tags up to 160); `copy` a copy's name
+    // (copy_name_ok). The whole record is replaced; null takes it out. The server reads nothing in it.
+    if (const cJSON *mo = cJSON_GetObjectItemCaseSensitive(body.p, "moveOver"); mo) {
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "moveOver");
+      if (cJSON_IsObject(mo)) {
+        const auto text_ok = [](const cJSON *v, size_t most) { return plain_text(v, most); };
+        cJSON *o = cJSON_CreateObject();
+        const string st = str_of(mo, "state");
+        cJSON_AddStringToObject(o, "state", st == "review" || st == "applied" ? st.c_str() : "report");
+        const cJSON *at = cJSON_GetObjectItemCaseSensitive(mo, "at"), *by = cJSON_GetObjectItemCaseSensitive(mo, "by");
+        if (cJSON_IsNumber(at) && at->valuedouble >= 0) cJSON_AddNumberToObject(o, "at", at->valuedouble);
+        if (text_ok(by, 80)) cJSON_AddStringToObject(o, "by", by->valuestring);
+        if (copy_name_ok(str_of(mo, "copy"))) cJSON_AddStringToObject(o, "copy", str_of(mo, "copy").c_str());
+        cJSON *done = cJSON_AddArrayToObject(o, "done");
+        const cJSON *x;
+        cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(mo, "done")) if (cJSON_GetArraySize(done) < 12 && text_ok(x, 20)) cJSON_AddItemToArray(done, cJSON_CreateString(x->valuestring));
+        cJSON *folders = cJSON_AddObjectToObject(o, "folders");
+        int n = 0;
+        cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(mo, "folders")) {
+          if (n >= 2000 || !x->string || !*x->string || std::strlen(x->string) > 255 || !cJSON_IsObject(x)) continue;
+          const string name = x->string;
+          if (std::any_of(name.begin(), name.end(), [](unsigned char c) { return c < 0x20 || c == 0x7f; }) || cJSON_GetObjectItemCaseSensitive(folders, name.c_str())) continue;
+          cJSON *f = cJSON_AddObjectToObject(folders, name.c_str());
+          const cJSON *tag = cJSON_GetObjectItemCaseSensitive(x, "tag"), *y;
+          cJSON_AddStringToObject(f, "tag", text_ok(tag, TAG_NAME_MOST) ? tag->valuestring : "");
+          cJSON *inner = cJSON_AddArrayToObject(f, "inner");
+          cJSON_ArrayForEach(y, cJSON_GetObjectItemCaseSensitive(x, "inner")) if (cJSON_GetArraySize(inner) < 100 && text_ok(y, 255)) cJSON_AddItemToArray(inner, cJSON_CreateString(y->valuestring));
+          cJSON_AddBoolToObject(f, "nested", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(x, "nested")));
+          cJSON_AddBoolToObject(f, "skip", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(x, "skip")));
+          n++;
+        }
+        cJSON_AddItemToObject(file.p, "moveOver", o);
+      }
+    }
+    // A tag's front page and where a tag was made from (ORGANIZATION.md, step 5): "tagFronts" [{ tag, path, ts }] (the
+    // folder's FRONTPAGE.md stays where it is and is shown at the top of the tag's page) and "tagFrom" [{ tag, folder }]
+    // (the tag's picture is the folder's: "folderPics" stays as it is). Up to 2000 each; a tag once (the later kept);
+    // text without control characters (tags up to 160 bytes, paths up to 1000). The whole list is replaced; [] takes it out.
+    for (const char *list : {"tagFronts", "tagFrom"}) {
+      const cJSON *sent = cJSON_GetObjectItemCaseSensitive(body.p, list);
+      if (!cJSON_IsArray(sent)) continue;
+      const bool fronts = !strcmp(list, "tagFronts");
+      const char *field = fronts ? "path" : "folder";
+      std::map<string, cJSON *> by;
+      std::vector<string> order;
+      Json held(cJSON_CreateArray());
+      const cJSON *x;
+      cJSON_ArrayForEach(x, sent) {
+        const cJSON *tag = cJSON_GetObjectItemCaseSensitive(x, "tag"), *at = cJSON_GetObjectItemCaseSensitive(x, field), *ts = cJSON_GetObjectItemCaseSensitive(x, "ts");
+        Strings parts;
+        if (!plain_text(tag, TAG_NAME_MOST) || !plain_text(at, 1000) || !clean_parts(at->valuestring, parts, true)) continue;
+        const string key = lower(tag->valuestring);
+        if (!by.count(key)) { if (order.size() >= 2000) continue; order.push_back(key); }
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "tag", tag->valuestring);
+        cJSON_AddStringToObject(o, field, join(parts).c_str());
+        if (fronts && cJSON_IsNumber(ts) && ts->valuedouble >= 0) cJSON_AddNumberToObject(o, "ts", ts->valuedouble);
+        cJSON_AddItemToArray(held.p, o);
+        by[key] = o;
+      }
+      cJSON *clean = cJSON_CreateArray();
+      for (const string &k : order) cJSON_AddItemToArray(clean, cJSON_Duplicate(by[k], true));
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, list);
+      if (order.empty()) cJSON_Delete(clean); else cJSON_AddItemToObject(file.p, list, clean);
+    }
     // The sheets (13 November 2026; TODO.md, "Sheets: highlights and notes brought together"): pages of the reader that
     // bring together the highlights and notes a rule finds, the same on every device. Each { "id", "name", "ts", "rule",
     // "group", "curated", "items", "hidden" }: an id (1 to 40 letters, digits, _ or -), a name (text without control
@@ -3943,7 +4634,7 @@ static http::Response answer(http::Request &req) {
     }
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
-    return config_response();
+    return config_response(device);
   }
 
   // The tags, changed a few at a time (21 November 2026; ORGANIZATION.md, step 2): { "base", "set": [tags], "drop":
@@ -3980,6 +4671,12 @@ static http::Response answer(http::Request &req) {
       sent[tag_key(clean)] = clean;
     }
     cJSON_ArrayForEach(t, drop) if (plain_text(t, TAG_NAME_MOST)) dropped.insert(lower(t->valuestring));
+    // Nothing is changed, renamed or dropped under a lock this device has not unlocked (see tag_closed): as stored.
+    if (std::shared_ptr<const LockSet> lockset = locks_now(); lockset->tags) {
+      const std::vector<size_t> closed = closed_for(*lockset, device);
+      for (auto at = sent.begin(); at != sent.end();) at = tag_closed(*lockset, closed, at->first) ? sent.erase(at) : std::next(at);
+      for (auto at = dropped.begin(); at != dropped.end();) at = tag_closed(*lockset, closed, *at) ? dropped.erase(at) : std::next(at);
+    }
     const double rev = next_rev(file.p);
     bool conflict = false;
     std::set<string> placed;
@@ -4009,7 +4706,7 @@ static http::Response answer(http::Request &req) {
     // there since (another device's rename takes the old name away), so that is refused too, for the device to bring
     // its list together with the hub's records first. A tag new on both sides is joined the same way.
     if (!conflict && list_rev(file.p, "tags") > base->valuedouble) for (auto &kv : sent) if (!placed.count(kv.first)) { conflict = true; break; }
-    if (conflict) return config_response(409);
+    if (conflict) return config_response(device, 409);
     for (auto &kv : sent) {
       if (placed.count(kv.first)) continue;
       cJSON_DeleteItemFromObjectCaseSensitive(kv.second, "rev");
@@ -4026,7 +4723,7 @@ static http::Response answer(http::Request &req) {
     list_changed(file.p, "tags");
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
-    return config_response();
+    return config_response(device);
   }
 
   // Take a folder, and everything in it, out of the workspace. The notes
@@ -4051,7 +4748,11 @@ static http::Response answer(http::Request &req) {
     if (f) out.file = f;
     else out.mem = &r.body;
     out.put("[");
-    walk_files(abs, join(parts), names.p, out, first);
+    std::shared_ptr<const LockSet> lockset = locks_now();
+    const std::vector<size_t> closed = lockset->rules.empty() ? std::vector<size_t>{} : closed_for(*lockset, device);
+    std::function<bool(const string &)> hide;
+    if (!closed.empty()) hide = [&](const string &r) { return locked_in(*lockset, closed, r); };
+    walk_files(abs, join(parts), names.p, out, first, hide);
     out.put("]");
     out.flush();
     if (!file) return r;
@@ -4337,7 +5038,7 @@ static http::Response answer(http::Request &req) {
     if (z->second.empty() || *end) return http::error(400, "sha256 and size wanted");
     Json out(cJSON_CreateObject());
     const string there = same_in(ROOT, h->second, size);
-    if (!there.empty()) cJSON_AddStringToObject(out.p, "same", there.c_str());
+    if (!there.empty() && !hidden_from(device, there)) cJSON_AddStringToObject(out.p, "same", there.c_str());
     return json_response(out.p);
   }
 
@@ -4389,6 +5090,7 @@ static http::Response answer(http::Request &req) {
       if (!clean_parts(folder, parts, true) || !is_dir(ROOT + "/" + join(parts)) || !within(ROOT + "/" + join(parts))) return http::error(400, "no such folder");
       dir = ROOT + "/" + join(parts);
       if (in_page_folder(dir)) return http::error(400, "no such folder");
+      if (hidden_from(device, join(parts) + "/" + FRONT)) return http::error(400, "no such folder");
     }
     std::lock_guard<std::mutex> g(store_lock);
     if (!write_file(dir + "/" + FRONT, md)) return http::error(500, "could not save");
@@ -4401,7 +5103,20 @@ static http::Response answer(http::Request &req) {
   if (p == "/api/notes" && m == "GET") {
     bool intact;
     Json notes(read_notes(intact));
-    return intact ? json_response(notes.p) : damaged_error("notes.json");
+    if (!intact) return damaged_error("notes.json");
+    // Notes on a document locked for this device are not there for it, as the document is not (their "doc" names it).
+    std::shared_ptr<const LockSet> lockset = locks_now();
+    const std::vector<size_t> closed = lockset->rules.empty() ? std::vector<size_t>{} : closed_for(*lockset, device);
+    if (!closed.empty()) {
+      std::map<string, bool> seen;   // a document's answer, once
+      for (int i = cJSON_GetArraySize(notes.p) - 1; i >= 0; i--) {
+        const string doc = str_of(cJSON_GetArrayItem(notes.p, i), "doc");
+        auto at = seen.find(doc);
+        if (at == seen.end()) at = seen.emplace(doc, locked_in(*lockset, closed, doc)).first;
+        if (at->second) cJSON_DeleteItemFromArray(notes.p, i);
+      }
+    }
+    return json_response(notes.p);
   }
   if (p == "/api/notes" && m == "POST") {
     string raw;
@@ -4411,6 +5126,7 @@ static http::Response answer(http::Request &req) {
     string doc = str_of(body.p, "doc"), text = str_of(body.p, "text"), quote = str_of(body.p, "quote");
     Json media(clean_media(cJSON_GetObjectItemCaseSensitive(body.p, "media")));
     if (doc.empty() || (text.empty() && quote.empty() && !media.p)) return http::error(400, "doc and text, quote or media required");
+    if (hidden_from(device, doc)) return http::error(404, "no such doc");
     // A reply answers another note: its id, in the same characters a note's own id may have.
     const string reply_to = str_of(body.p, "replyTo");
     const bool reply_ok = reply_to.size() >= 1 && reply_to.size() <= 40 && std::all_of(reply_to.begin(), reply_to.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; });
@@ -4466,6 +5182,7 @@ static http::Response answer(http::Request &req) {
     const cJSON *list = cJSON_GetObjectItemCaseSensitive(body.p, "notes");
     Strings to_parts;
     if (to.empty() || !clean_parts(to, to_parts, true) || !cJSON_IsArray(list) || cJSON_GetArraySize(list) > 500) return http::error(400, "to and notes required");
+    if (hidden_from(device, join(to_parts))) return http::error(404, "no such doc");
     std::lock_guard<std::mutex> g(store_lock);
     bool intact;
     Json notes(read_notes(intact));
@@ -4481,7 +5198,7 @@ static http::Response answer(http::Request &req) {
     cJSON_ArrayForEach(want, list) {
       const string id = str_of(want, "id");
       auto found = by_id.find(id);
-      if (found == by_id.end()) continue;
+      if (found == by_id.end() || hidden_from(device, str_of(found->second, "doc"))) continue;
       const cJSON *orig = found->second;
       cJSON *copy = cJSON_Duplicate(orig, true);
       cJSON_DeleteItemFromObjectCaseSensitive(copy, "id");
@@ -4526,7 +5243,7 @@ static http::Response answer(http::Request &req) {
     int index = 0;
     cJSON *note = nullptr, *item;
     cJSON_ArrayForEach(item, notes.p) { if (str_of(item, "id") == id) { note = item; break; } index++; }
-    if (!note) return http::error(404, "no such note");
+    if (!note || hidden_from(device, str_of(note, "doc"))) return http::error(404, "no such note");
     if (m == "DELETE") {
       cJSON_DeleteItemFromArray(notes.p, index);
       if (!write_notes(notes.p)) return http::error(500, "could not save");
@@ -4650,7 +5367,7 @@ static http::Response answer(http::Request &req) {
     // own file), which means that path and no other.
     if (req.query.count("merge") && !replace) {
       const string there = same_in(base, hex, req.content_length, join(parts));
-      if (!there.empty()) {
+      if (!there.empty() && !(base == ROOT && hidden_from(device, there))) {   // a locked file is not named to a device that has not unlocked it
         ::unlink(tmp.c_str());
         cJSON_AddStringToObject(out.p, "same", there.c_str());
         cJSON_AddStringToObject(out.p, "root", base.c_str());
