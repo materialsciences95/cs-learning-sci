@@ -170,6 +170,15 @@ Asked: "center the chosen frontpage images on the search mode modal also, not le
 
 - [x] The pictures in the open search take as many columns as there are pictures, up to five, and the block is centred (`--n` on `.seekPics`, set in `drawNow`). Seen in Chromium; not on the iPhone.
 
+## YouTube Shelf: a dark page around Sunset, and the panel themes (22 November 2026, asked)
+
+Asked: "dont prioritize the focus-aidd themes - I like the hot orange gradient of the focus aidd, but not the light sepia tan outer section the nav has - maybe do black or something else that would fit, and skew the themes and options more towards panel themes". Only `hub/apps/yt-shelf.html` changes; nothing served, nobody who may connect, and no data shape.
+
+- [x] **Sunset** keeps Focus Aid's pink-to-orange stage, now on a near-black page (`--page` `#121214`): the header, the Shelf's sidebar and the room around the stage, which were beige (`#f5f5dc`). Light text and lines on it; chips dark; cards, fields and menus stay cream; the sidebar's hover ink orange. Still the default.
+- [x] **The panel themes**: all nine of the hub's "Panel Theme Guides" (ig-rb-ext's panel, `ThemeContext` v4.24.1), in an optgroup "Panel themes" under Sunset in the ⋯ menu: Light, Periwinkle, Gold, Mint, Rose, Dark, Midnight, Forest, Mocha. Gold and Midnight are as they were; the other seven map the guide's roles the same way (page and stage the panel background, cards the media card, paper the expanded row, outline the muted text, ink, primary and script the hover ink). `SHELF_THEMES` lists what a kept preference may name.
+- [x] Checked in Chromium: the page from disk at 1440 px and a phone's size in Sunset, Gold, Dark, Rose, Forest and Light, no error; in the hub (`app:yt-shelf`) on a computer and a phone in Sunset and Midnight, then with the server's process stopped and the page reloaded: the app opens from this device's copy ("The hub is out of reach: this device's copy") with its categories, in the dark Sunset; browser suite "YouTube Shelf, an app of the hub" passes. Screenshots: `/mnt/project-files/yt-shelf-panel-themes/` (outside the repository).
+- [ ] Not done: the guide's UI typefaces as an option here (in the hub the app may load fonts only as `data:`, `CSP_APP`, so they would not show); the title "Your collections" running over the line under it when Ballet is not loaded (as before); not seen on the iPhone.
+
 ## YouTube Shelf, an app of the hub (21 November 2026; `REVIEW.md` 156)
 
 Asked: "add the new yt-shelf there as an app with its data kept with it? Make the +, upload easier to find on youtube-shelf html while we're at it", pushed straight to `claude/new-system`. `ORGANIZATION.md`, Section 11, "yt-shelf", way 1.
