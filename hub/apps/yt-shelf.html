@@ -1967,7 +1967,7 @@
           if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'Tab') return true;
           if (e.altKey && !e.ctrlKey && !e.metaKey) {   // AltGr, which types, comes as Ctrl+Alt: not handed over
             if (hubMac && hubTyping(e.target)) return false;
-            return e.shiftKey ? e.code === 'KeyW' : /^(BracketLeft|BracketRight|Digit[1-3]|Digit[78]|Comma|KeyN|Backslash|KeyW|Space)$/.test(e.code);
+            return e.shiftKey ? e.code === 'KeyW' : /^(BracketLeft|BracketRight|Digit[1-3]|Digit[78]|Comma|KeyN|Backslash|KeyW)$/.test(e.code);
           }
           const m = hubMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
           if (!m || e.altKey) return false;

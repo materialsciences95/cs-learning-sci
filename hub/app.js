@@ -20728,7 +20728,7 @@ function openApp(it, right) {
   if (right && !phone.matches) return openDoc(it.page, { pane: 0, side: true, keep: true });
   openDoc(it.page, { pane: phone.matches ? state.active : 0, keep: true });
 }
-// ⌘⇧Space (⌥Space): the apps as cards, left to right; ←→ choose, Enter a new tab of the main pane, ⇧Enter on the right.
+// ⌘⇧Space: the apps as cards, left to right; ←→ choose, Enter a new tab of the main pane, ⇧Enter on the right.
 function showApps() {
   pickList('Apps', appItems(), { cards: true, take: openApp });
 }

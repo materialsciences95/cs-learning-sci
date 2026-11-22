@@ -20,7 +20,7 @@ check(shortcutOf(ev('Minus', meta, '-'), true) === 'zoomOut' && shortcutOf(ev('D
 check(shortcutOf(ev('Numpad0', ctrl, '0'), false) === 'zoomReset' && shortcutOf(ev('Numpad0', ctrl, 'Insert'), false) === null && shortcutOf(ev('Numpad0', ctrl, 'Insert'), false, true) === null, 'the pad\'s 0 is ⌘0, but with NumLock off it is Insert, and Ctrl+Insert copies');
 check(shortcutOf(ev('Tab', ctrl, 'Tab'), true) === 'nextTab' && shortcutOf(ev('Tab', { ...ctrl, shiftKey: true }, 'Tab'), true) === 'prevTab', 'Ctrl+Tab and Ctrl+⇧Tab step through the tabs');
 check(shortcutOf(ev('BracketRight', alt, '‘'), true) === 'nextTab' && shortcutOf(ev('BracketLeft', alt, '“'), true) === 'prevTab', '⌥] and ⌥[ too');
-check(shortcutOf(ev('Space', { ...meta, shiftKey: true }, ' '), true) === 'apps' && shortcutOf(ev('Space', alt, ' '), true) === 'apps', '⌘⇧Space and ⌥Space the apps');
+check(shortcutOf(ev('Space', { ...meta, shiftKey: true }, ' '), true) === 'apps' && shortcutOf(ev('Space', alt, ' '), true) === null, '⌘⇧Space the apps, and only it (⌥Space types a space; asked)');
 check(shortcutOf(ev('Space', meta, ' '), true) === null, '⌘Space alone is not taken (Spotlight\'s)');
 check(shortcutOf(ev('Backslash', alt, '«'), true) === 'otherSide' && shortcutOf(ev('KeyW', alt, '∑'), true) === 'closeTab' && shortcutOf(ev('KeyW', { ...alt, shiftKey: true }, '„'), true) === 'closeRight', '⌥\\ other side, ⌥W close, ⌥⇧W close the right');
 check(shortcutOf(ev('Slash', { shiftKey: true }, '?'), true) === 'help', '? the list');

@@ -26,7 +26,7 @@ export const SHORTCUTS = [
   ['zoomReset', ['mod+0'], 'Back to the usual size'],
   ['nextTab', ['ctrl+tab', 'alt+]'], 'Next tab (through both panes; also with the tabs put away)', 'ctrlTab'],
   ['prevTab', ['ctrl+shift+tab', 'alt+['], 'Tab before', 'ctrlTab'],
-  ['apps', ['mod+shift+space', 'alt+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
+  ['apps', ['mod+shift+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
   ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
   ['closeTab', ['alt+w'], 'Close the tab in front'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
@@ -54,8 +54,8 @@ export const GONE = {
     other: 'Ctrl+N is a new window on Windows and Linux: there, Alt+N' },
   ctrlTab: { mac: 'Ctrl+Tab is the browser\'s in a browser tab (⌘Tab is the Mac\'s own, never a page\'s): there, ⌥] and ⌥[ (not while typing in a box, where ⌥ types)',
     other: 'Ctrl+Tab is the browser\'s in a browser tab: there, Alt+] and Alt+[' },
-  space: { mac: '⌘Space is Spotlight\'s, never a page\'s: ⌘⇧Space, or ⌥Space (not while typing in a box, where ⌥ types)',
-    other: 'Alt+Space may be the window\'s own menu on Windows: Ctrl+Shift+Space there' },
+  space: { mac: '⌘Space is Spotlight\'s, never a page\'s: so ⌘⇧Space',
+    other: 'Ctrl+Shift+Space, the same key as on a Mac, where Cmd+Space is Spotlight\'s' },
 };
 export const goneSays = (gone, mac) => GONE[gone]?.[mac ? 'mac' : 'other'] || '';
 
