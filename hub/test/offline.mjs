@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,music,copies,writings,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,music,copies,held,writings,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1748,6 +1748,169 @@ async function copiesOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// One kept copy for each set of the same bytes (step 8b; REVIEW.md 164), with the hub's process stopped, on a phone: a
+// PDF, a sound file and a book, each at two paths with the same bytes. The first path of each is kept; keeping the second
+// fetches nothing (no /raw/ or /api/doc for it) and stores nothing under its own key: it is held by the first's copy. With
+// the hub off, the second opens from that copy. Removing the first sheds it (its bytes stay for the second, and the
+// first reads as not here); removing the second then lets both go. Then, with copies of both kept before the hub knew
+// them the same (its pass paused), "free second copies" in "On this device" compares them here and keeps one, and both
+// still open with the hub off.
+async function heldOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  const dir = join(ws, 'Held test');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'a'), { recursive: true });
+  mkdirSync(join(dir, 'b'), { recursive: true });
+  writeFileSync(join(dir, 'a', 'paper.pdf'), pdf());
+  writeFileSync(join(dir, 'b', 'same paper.pdf'), pdf());
+  writeFileSync(join(dir, 'a', 'tone.wav'), silence(3));
+  writeFileSync(join(dir, 'b', 'tone again.wav'), silence(3));
+  cpSync(join(ws, 'cs-learning.epub'), join(dir, 'a', 'book.epub'));
+  cpSync(join(ws, 'cs-learning.epub'), join(dir, 'b', 'book again.epub'));
+  const A = { pdf: 'Held test/a/paper.pdf', wav: 'Held test/a/tone.wav', book: 'Held test/a/book.epub' };
+  const B = { pdf: 'Held test/b/same paper.pdf', wav: 'Held test/b/tone again.wav', book: 'Held test/b/book again.epub' };
+  // Kept twice before the hub knew them the same (for "free second copies"): two more, the index paused meanwhile.
+  writeFileSync(join(dir, 'a', 'early.wav'), silence(2));
+  writeFileSync(join(dir, 'b', 'early too.wav'), silence(2));
+  mkdirSync(join(ws, '.hub-index'), { recursive: true });
+  writeFileSync(join(ws, '.hub-index', 'paused'), '');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const asked = [];
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const keys = () => p.evaluate(async () => { const { idb } = await import('/local.js'); return ((await idb.keys('docs')) || []).map(String); });
+  const under = async (path) => (await keys()).filter((k) => k.endsWith('|' + path) || k.includes('|' + path + '/'));
+  // A file's page opened, and its own keep button pressed (a book's: the whole book); then waited on until it says kept.
+  const firstPage = async (book) => { const j = await (await fetch(base + '/api/docs')).json(); return (j.docs || j).map((d) => d.path).find((x) => x.startsWith(book + '/') && /\.x?html$/i.test(x)); };
+  let watching = false;   // what the hub is asked while a keep button is pressed, and only then (opening a file reads it too)
+  p.on('request', (r) => { if (watching) asked.push(decodeURIComponent(r.url())); });
+  const keepBy = async (path) => {
+    const at = path.endsWith('.epub') ? await firstPage(path) : path;
+    if (!at) throw new Error('no page of ' + path + ' listed');
+    await p.goto(base + '/?doc=' + encodeURIComponent(at));
+    await until((x) => new URLSearchParams(location.search).get('doc') === x && document.querySelector('.pane.active .tab .keepB'), at, 20000);
+    await p.waitForLoadState('networkidle').catch(() => {});
+    watching = true;
+    await p.evaluate(() => { const b = document.querySelector('.pane.active .tab .keepB'); if (!b.classList.contains('kept')) b.click(); });
+    await until(() => document.querySelector('.pane.active .tab .keepB.kept'), null, 30000);
+    watching = false;
+  };
+  // A track pressed in the player's list (the player holds what was heard before), and its length shown: it read the file.
+  const plays = async (path, len, what) => {
+    try {
+      await p.goto(base + '/?doc=' + encodeURIComponent(path));
+      await until(() => document.querySelector('.pane.active .track, .pane.active .pl-time'), null, 20000);
+      if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .track[data-path="${x}"]`), path))) await p.evaluate(() => [...document.querySelectorAll('.pane.active .qlink')].find((b) => b.textContent === 'show as a flat list')?.click());
+      await until((x) => document.querySelector(`.pane.active .track[data-path="${x}"]`), path, 10000).catch(() => {});
+      await p.evaluate((x) => document.querySelector(`.pane.active .track[data-path="${x}"]`)?.click(), path);
+      await until(([x, l]) => document.querySelector('.pane.active .now')?.textContent.includes(x.split('/').pop()) && document.querySelector('.pane.active .pl-time')?.textContent.endsWith(' / ' + l), [path, len], 15000);
+      check(true, what);
+    } catch { check(false, what + '  [' + ((await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent })).catch(() => ({}))) && JSON.stringify(await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent })).catch(() => ({})))) + ']'); }
+  };
+  const dropBy = async (path) => {
+    const at = path.endsWith('.epub') ? await firstPage(path) : path;
+    await p.goto(base + '/?doc=' + encodeURIComponent(at));
+    await until(() => document.querySelector('.pane.active .tab .keepB.kept'), null, 20000);
+    await p.evaluate(() => document.querySelector('.pane.active .tab .keepB').click());
+    await until(() => !document.querySelector('.pane.active .tab .keepB.kept'), null, 20000);
+  };
+  const opens = async (path, test, what) => {
+    try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until(test, null, 20000); check(true, what); }
+    catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
+  };
+  const pdfDrawn = () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || '');
+  const wavRead = () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText);
+  const bookShown = () => document.querySelector('#panes article p, #panes iframe') && !/not on this device|not reachable/.test(document.getElementById('panes').innerText);
+  try {
+    await p.goto(base + '/');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) { await p.goto(base + '/'); await p.evaluate(() => navigator.serviceWorker.ready); }
+    // Both early tracks kept with the index paused: no set known, so each is fetched and kept as its own.
+    await keepBy('Held test/a/early.wav');
+    await keepBy('Held test/b/early too.wav');
+    check((await under('Held test/a/early.wav')).length === 1 && (await under('Held test/b/early too.wav')).length === 1, 'kept before the hub knew them the same, each has a copy of its own');
+    await fetch(base + '/api/index', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pause: false }) });
+    let sets = [];
+    for (let i = 0; i < 120; i++) {
+      const st = await (await fetch(base + '/api/index')).json();
+      sets = (await (await fetch(base + '/api/same')).json()).sets || [];
+      if (!st.busy && st.whole && sets.length >= 4) break;
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+    const pairs = [[A.pdf, B.pdf], [A.wav, B.wav], [A.book, B.book], ['Held test/a/early.wav', 'Held test/b/early too.wav']];
+    check(pairs.every(([a, b]) => sets.some((s) => s.includes(a) && s.includes(b))), `the hub's pass finds each pair the same (${sets.length} sets)`);
+    // The sets reach the page (asked after the list, at most every 20 s): a fresh start asks at once.
+    await p.goto(base + '/');
+    await p.waitForFunction(async () => { const { store } = await import('/local.js'); const root = (await (await fetch('/api/config')).json()).root; return (store.get('copies:' + root) || []).length >= 4; }, null, { timeout: 40000, polling: 500 });
+    // The first of each pair kept, then the second: the second fetches nothing and stores nothing of its own.
+    for (const k of ['pdf', 'wav', 'book']) await keepBy(A[k]);
+    asked.length = 0;
+    for (const k of ['pdf', 'wav', 'book']) await keepBy(B[k]);
+    const fetched = asked.filter((u) => /\/raw\/Held test\/b\/|\/api\/doc\?path=Held test\/b\//.test(u));
+    check(!fetched.length, `keeping the second path of each fetched none of it (${fetched.slice(0, 3).join(', ') || 'nothing'}; asked the hub's SHA-256: ${asked.filter((u) => /\/api\/sha256/.test(u)).length})`);
+    const own = [];
+    for (const k of ['pdf', 'wav', 'book']) own.push(...(await under(B[k])));
+    check(!own.length, `nothing is stored under the second paths' own keys (${own.length})`);
+    const marks = [];
+    for (const k of ['pdf', 'wav']) { await p.goto(base + '/?doc=' + encodeURIComponent(B[k])); marks.push(await until(() => document.querySelector('.pane.active .tab .keepB.kept')?.title || '', null, 15000).then((h) => h.jsonValue()).catch(() => '')); }
+    check(marks.every((t) => /^On this device \(the same file as “(paper\.pdf|tone\.wav)”, Held test\/a: kept once\)/.test(t)), `each held path says it is on this device, the same file as the first, kept once (${marks.map((t) => t.slice(0, 70)).join(' | ')})`);
+    const bPage = await firstPage(B.book);
+    await p.waitForTimeout(500);
+    await stopHub();
+    // With the hub off, the second paths open from the first's copies.
+    await opens(B.pdf, pdfDrawn, 'with the hub off, the held PDF opens, its text drawn');
+    await opens(B.wav, wavRead, 'the held sound file is loaded into the player');
+    await opens(bPage, bookShown, `a page of the held book shows (${bPage})`);
+    // Removing the first PDF: shed (its bytes stay for the second), the first reads as not here, the second still opens.
+    await dropBy(A.pdf);
+    check((await under(A.pdf)).length === 1, 'the first PDF removed by hand stays stored, for the path that holds it');
+    const said = await p.evaluate(() => document.body.textContent.match(/“paper\.pdf” is off this device[^)]*\)?[^:]*/)?.[0] || '');
+    check(/same paper\.pdf/.test(said) && /same bytes/.test(said), `the reader says so, naming the other path (${said.slice(0, 140)})`);
+    check(await p.evaluate(() => !document.querySelector('.pane.active .tab .keepB.kept')), 'the first PDF reads as not on this device');
+    await opens(B.pdf, pdfDrawn, 'the second still opens from it, the hub off');
+    // Removing the second: both go.
+    await dropBy(B.pdf);
+    check(!(await under(A.pdf)).length && !(await under(B.pdf)).length, 'removing the second lets the copy go: nothing of either is stored');
+    // The order the other way: the second removed first lets only its hold go.
+    await dropBy(B.wav);
+    check((await under(A.wav)).length === 1, 'removing a held path takes only its hold, never its holder\'s bytes');
+    await opens(A.wav, wavRead, 'and the first still plays');
+  } catch (e) { check(false, 'held: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  // "free second copies": the two early tracks, each kept as its own, are made one with the hub in reach.
+  try {
+    await startHub();
+    await p.goto(base + '/');
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await p.click('#mFiles');
+    await p.click('#settingsBtn');
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /everything on this device/.test(b.textContent))?.click());
+    await until(() => /Copies kept here/.test(document.getElementById('gate').innerText) && !/Measuring/.test(document.getElementById('gate').innerText), null, 20000);
+    const offer = await p.evaluate(() => [...document.querySelectorAll('#gate p')].find((x) => /second cop/.test(x.textContent))?.textContent || '');
+    check(/^1 copy here is a second copy/.test(offer), `"On this device" offers to free the one second copy, with its room as measured (${offer})`);
+    // A refusal to write which path reads which: nothing is let go of.
+    await p.evaluate(async () => { const { local } = await import('/local.js'); window.__saved = local.saved; local.saved = async () => false; });
+    const press = () => p.evaluate(() => { const b = [...document.querySelectorAll('#gate p button')].find((x) => /^free|free them\?/.test(x.textContent)); b?.click(); return b?.textContent; });
+    await press(); await press();
+    await until(() => /could not be written here/.test(document.getElementById('gate').innerText), null, 20000);
+    check((await under('Held test/a/early.wav')).length === 1 && (await under('Held test/b/early too.wav')).length === 1, 'the hold not written: both copies stay');
+    await p.evaluate(async () => { const { local } = await import('/local.js'); local.saved = window.__saved; });
+    await press(); await press();
+    await until(() => /second copy freed/.test(document.getElementById('gate').innerText), null, 20000);
+    const left = (await under('Held test/a/early.wav')).length + (await under('Held test/b/early too.wav')).length;
+    check(left === 1, `freed: one copy stays for both paths (${left} stored)`);
+    await stopHub();
+    await plays('Held test/a/early.wav', '0:02', 'with the hub off, the first early track plays');
+    await plays('Held test/b/early too.wav', '0:02', 'and the second, from the same copy');
+  } catch (e) { check(false, 'free second copies: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(join(ws, '.hub-index', 'paused'), { force: true });
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // Kinds and the short home (21 November 2026, asked; app.js, kindBody, shortHome, drawKinds; js/kinds.js), with the
 // hub's process stopped, on a phone: the front page is short (the inbox's line, a tile for each Kind, the collections
 // last added to, the apps) with the folders one press away; a Kind's page has what is of that Kind under its tags, the
@@ -2451,6 +2614,8 @@ try {
   if (runs('music')) await musicOff('[music, as an iPhone] ', IPHONE);
   if (runs('copies')) await copiesOff('[the same bytes] ', null);
   if (runs('copies')) await copiesOff('[the same bytes, as an iPhone] ', IPHONE);
+  if (runs('held')) await heldOff('[one copy for the same bytes] ', null);
+  if (runs('held')) await heldOff('[one copy for the same bytes, as an iPhone] ', IPHONE);
   if (runs('writings')) await writingsOff('[writings] ', null);
   if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);

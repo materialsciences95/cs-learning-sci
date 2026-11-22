@@ -122,8 +122,9 @@ async function loadMirrors() {
 
 // A thing's details (ORGANIZATION.md, step 6: 20,000 tracks are about 3 MB, most of the small store's room) are kept in
 // the larger store alone, as a refused value spills there: never in the small store at all. So are the hub's sets of the
-// same bytes (step 8, `copies:<root>`: up to 512 KB of paths a workspace).
-const LARGE = /^(meta|copies):/;
+// same bytes (step 8, `copies:<root>`: up to 512 KB of paths a workspace), and which kept copy each path with the same
+// bytes reads (step 8b, `held:<root>:<n>`, 32 buckets a workspace: up to 20,000 pairs, about 2 MB).
+const LARGE = /^(meta|copies|held):/;
 export const store = {
   get(k) {
     if (PLAIN.has(k)) return lsGet(k);
@@ -262,6 +263,10 @@ export const local = {
   // Forget the key and start again from the lock screen, so nothing decrypted stays on the page.
   lock() { vault.lock(); location.reload(); },
   whenSaved: () => tail,
+  // Whether the value last set under this key is written (awaited: a value of the larger store is written later). False
+  // while locked, or when the browser refused it. What is about to be let go of on the strength of a value waits on this.
+  async saved(k) { await tail; return (mode === 'plain' || mode === 'open') && !unsaved.has(k); },
+  unsavedOf: (k) => unsaved.get(k) || null,   // why that value was not written, if it was not
 
   // Turn protection on: everything stored so far is encrypted and the readable form removed.
   async protect(passphrase) {

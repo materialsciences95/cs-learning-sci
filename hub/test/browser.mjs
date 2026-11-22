@@ -62,7 +62,7 @@ function prepare() {
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
-  writeFileSync(join(ws, 'media', 'quiet2.wav'), silence(20));   // a second track, for the crossfade
+  writeFileSync(join(ws, 'media', 'quiet2.wav'), Buffer.concat([silence(20).subarray(0, 44), Buffer.from([129]), silence(20).subarray(45)]));   // a second track, for the crossfade: not the same bytes, which would be one track (step 8b)
   // A folder with one picture among other things (a paper that will not open, a sound file with no artwork, a note),
   // and an album (a picture and nothing else but sound): for "a file does not take its folder's picture".
   mkdirSync(join(ws, 'inbox', 'mixbox'), { recursive: true });
@@ -4173,6 +4173,51 @@ const checks = [
     check(t, /Uploaded on the hub’s own computer/.test(from) && /the old laptop/.test(from) === alpha && new RegExp('The same bytes as ' + (alpha ? 'zebra crossing' : 'notes alpha')).test(from), `the details say where it came from and its other copy (${line}: ${from})`);
     await p.evaluate(() => document.querySelector('#gate button.x')?.click());
     for (const f of ['samebytes/notes alpha.md', 'samebytes/zebra crossing.md']) await fetch(base + '/api/file?path=' + encodeURIComponent(f), { method: 'DELETE' });
+  }],
+  ['one item for the same bytes (step 8b)', async (t) => {
+    // Two files with the same bytes at two paths, under two tags: one card on their Kind's page (under each tag, the tags of
+    // both together), one line among the files found by name (it says where else it is), a line inside them found once,
+    // and the card's menu opens either path.
+    const p = await page(t);
+    const words = 'Folded once, though written twice: ' + Date.now() + ' quokkaline\n';
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('samefold/a/samefold one.md'), { method: 'POST', body: words });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('samefold/b/samefold two.md'), { method: 'POST', body: words });
+    await api('/api/config', 'PUT', { tags: [{ tag: 'sfa', ts: 2, items: [{ target: 'samefold/a/samefold one.md' }] }, { tag: 'sfb', ts: 1, items: [{ target: 'samefold/b/samefold two.md' }] }] });
+    check(t, (await api('/api/same')).sets.some((x) => x.includes('samefold/a/samefold one.md') && x.includes('samefold/b/samefold two.md')), 'the hub has the two as one set');
+    await open(p, 'kind:document/');
+    // The sets reach the page a moment after the list: the Kind's page counts them as one once they have.
+    let cards = [];
+    for (let i = 0; i < 40; i++) {
+      await open(p, 'kind:document/');
+      await until(p, () => document.querySelector('.pane.active .kindPage > .panels > details > summary'), null, 15000);
+      await p.evaluate(() => { for (const d of document.querySelectorAll('.pane.active .kindPage > .panels > details')) if (/#sf[ab]/.test(d.querySelector('summary b')?.textContent || '')) d.open = true; });
+      await p.waitForTimeout(300);
+      cards = await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindPage > .panels > details[open] .thumb')].map((c) => c.dataset.path).filter((x) => x.startsWith('samefold/')));
+      if (cards.length === 2 && cards[0] === cards[1]) break;
+      await p.waitForTimeout(500);
+    }
+    check(t, cards.length === 2 && cards[0] === cards[1], `one card for both paths, under each of their tags (${cards.join(', ')})`);
+    // Its menu opens it at the other path.
+    const other = cards[0] === 'samefold/a/samefold one.md' ? 'samefold/b/samefold two.md' : 'samefold/a/samefold one.md';
+    await p.evaluate(() => { const c = [...document.querySelectorAll('.pane.active .kindPage details[open] .thumb')].find((x) => x.dataset.path.startsWith('samefold/')); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 })); });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent.startsWith('Open at ')));
+    const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, menu[0] === 'Open' && menu.includes(`Open at “${other.split('/').slice(0, -1).join('/')}/${other.split('/').pop()}”`), `its menu begins with Open, then "Open at" the other path (${menu.slice(0, 3).join(' | ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Open at ')).click());
+    await until(p, (x) => new URLSearchParams(location.search).get('doc') === x, other, 10000).then(() => check(t, true, '"Open at" opens that path'), () => check(t, false, '"Open at" opens that path'));
+    // Found by name: one line, saying it is at one other path too; a line inside: found once.
+    await p.fill('#find', 'samefold');
+    await until(p, () => document.querySelectorAll('#found .hit[data-path^="samefold/"]').length >= 1);
+    await p.waitForTimeout(300);
+    const byName = await p.evaluate(() => [...document.querySelectorAll('#found .hit[data-path^="samefold/"]')].map((h) => h.querySelector('small')?.textContent || ''));
+    check(t, byName.length === 1 && /also at 1 other path/.test(byName[0]), `found by name, the two are one line (${byName.join(' | ')})`);
+    await p.fill('#find', 'quokkaline');
+    await until(p, () => /line/.test(document.querySelector('#found .sub')?.textContent || '') && !/Looking inside/.test(document.querySelector('#found .sub')?.textContent || ''), null, 15000);
+    const inside = await p.evaluate(() => [...document.querySelectorAll('#found .hit[data-path^="samefold/"]')].length);
+    check(t, inside === 1, `a line inside both is found once (${inside})`);
+    await p.fill('#find', '');
+    await api('/api/config', 'PUT', { tags: [] });
+    for (const f of ['samefold/a/samefold one.md', 'samefold/b/samefold two.md']) await fetch(base + '/api/file?path=' + encodeURIComponent(f), { method: 'DELETE' });
   }],
   ['tags and collections', async (t) => {
     // A collection under a tag: everything in it carries the tag. A tag in a collection: everything carrying it is a member.
