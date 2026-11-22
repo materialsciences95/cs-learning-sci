@@ -16744,8 +16744,8 @@ function orgFiles(host) {
   const d = orgDraft(), v = d.view, all = orgRows();
   const bar = el('div', 'orgBar'), find = el('input');
   find.type = 'search';
-  find.placeholder = 'Find by name, folder, details, or #tag';
-  find.setAttribute('aria-label', 'Find in the table');
+  find.placeholder = 'Find files: words, #tag; more terms after “, ”';
+  find.setAttribute('aria-label', 'Find in the table: terms between a comma and a space, each a keyword or the words as typed, or #tag');
   find.value = v.q || '';
   find.dataset.key = 'find';
   let typed = 0;
@@ -16753,7 +16753,10 @@ function orgFiles(host) {
   const kinds = new Map();
   for (const r of all) kinds.set(r.kind, (kinds.get(r.kind) || 0) + 1);
   const tops = [...new Set(all.map((r) => r.top))].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-  bar.append(find,
+  // Several terms: every one wanted, or (pressed) any one, as in the reader's search.
+  const anyBtn = orgBtn(v.any ? 'any term' : 'every term', 'quiet orgAny', () => { v.any = !v.any; anyBtn.textContent = v.any ? 'any term' : 'every term'; anyBtn.setAttribute('aria-pressed', String(v.any)); orgView(); }, 'With terms between “, ”: show the files that have every term, or any one (pressed again, the other)');
+  anyBtn.setAttribute('aria-pressed', String(!!v.any));
+  bar.append(find, anyBtn,
     orgSelect('Kind', [['', 'Every Kind'], ...ITEM_KINDS.filter((k) => kinds.get(k.id)).map((k) => [k.id, `${k.name} (${kinds.get(k.id)})`]), ...(kinds.get('other') ? [['other', `Not read by the reader (${kinds.get('other')})`]] : [])], v.kind, (x) => { v.kind = x; orgView(); }),
     orgSelect('Folder', [['', 'Every folder'], ...(all.some((r) => !r.top) ? [['/', 'At the top']] : []), ...tops.map((t) => [t, t + '/'])], v.top, (x) => { v.top = x; orgView(); }),
     orgSelect('Show', [['all', 'Everything'], ['untagged', 'No tag'], ['changed', 'Changed in the draft'], ['exact', 'Exact copies'], ['similar', 'Alike by name']], v.show, (x) => { v.show = x; orgView(); }),

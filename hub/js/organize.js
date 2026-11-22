@@ -13,6 +13,7 @@ import { cleanField, FIELDS } from './meta.js';
 import { ID, newId } from './collections.js';
 import { asTag } from './uploads.js';
 import { cleanName as cleanFileName } from './rename.js';
+import { parse as parseTerms, termIn } from './find.js';
 
 // Bounds: a draft lives in the device's small store (mirrored into IndexedDB), so it may not grow with the library.
 export const PATHS_MOST = 5000;          // files a draft may hold tag changes for, and details for (each)
@@ -94,6 +95,7 @@ export function validDraft(raw, now = Date.now()) {
   out.view = {
     tab: TABS.includes(v.tab) ? v.tab : 'files',
     q: typeof v.q === 'string' ? v.q.slice(0, 200) : '',
+    any: v.any === true,
     kind: typeof v.kind === 'string' && /^[a-z]{0,20}$/.test(v.kind) ? v.kind : '',
     top: typeof v.top === 'string' ? v.top.slice(0, 1000) : '',
     show: SHOWS.includes(v.show) ? v.show : 'all',
@@ -284,11 +286,14 @@ export function rowOf(item, ctx) {
 }
 // The Sets rowOf looks in, made once for a table.
 export const rowSets = (d) => ({ removing: new Set(d.remove), inColl: new Set(d.colls.flatMap((c) => c.paths)) });
-const foldText = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-// What the table shows: `f` { q (words, or "#tag" to ask for what is under a tag), kind, top ('' for all, '/' for the
-// files at the top), show (one of SHOWS) }.
+// What the table shows: `f` { q, any, kind, top ('' for all, '/' for the files at the top), show (one of SHOWS) }.
+// `q` is read as the reader's search is (js/find.js; 22 November 2026, asked: "Add a filter search to organize too"):
+// terms between ", ", each found as a string or as keywords in a file's path, name, new name, type, tags and details;
+// a term "#name" asks for what carries that tag (a parent its children); every term must be found, or with `any` one.
 export function filterRows(rows, f = {}) {
-  const words = foldText(f.q).trim().split(/\s+/).filter(Boolean), tagsAsked = words.filter((w) => w.startsWith('#') && w.length > 1).map((w) => w.slice(1)), plainWords = words.filter((w) => !w.startsWith('#'));
+  const raw = String(f.q || '').split(/,\s+/).map((x) => x.trim()).filter(Boolean);
+  const tagsAsked = raw.filter((x) => x.startsWith('#') && x.length > 1).map((x) => x.slice(1).toLowerCase());
+  const terms = parseTerms(raw.filter((x) => !x.startsWith('#')).join(', ')), asked = tagsAsked.length + terms.length, any = !!f.any;
   return rows.filter((r) => {
     if (f.kind && r.kind !== f.kind) return false;
     if (f.top === '/' ? r.top !== '' : f.top && r.top !== f.top) return false;
@@ -300,12 +305,14 @@ export function filterRows(rows, f = {}) {
       case 'similar': if (r.similar < 0) return false; break;
       default: break;
     }
-    for (const t of tagsAsked) if (!live.some((x) => isUnder(x, t) || fold(x).includes(fold(t)))) return false;
-    if (plainWords.length) {
-      const hay = foldText([r.path, r.name, r.newName || '', r.type, ...live, ...Object.values(r.details)].join(' '));
-      if (!plainWords.every((w) => hay.includes(w))) return false;
+    if (!asked) return true;
+    let hits = 0;
+    for (const t of tagsAsked) if (live.some((x) => isUnder(x, t) || fold(x).includes(fold(t)))) hits++;
+    if (terms.length) {
+      const hay = [r.path, r.name, r.newName || '', r.type, ...live.map((x) => '#' + x), ...Object.values(r.details)].join(' ').toLowerCase();
+      for (const t of terms) if (termIn(t, hay)) hits++;
     }
-    return true;
+    return any ? hits > 0 : hits === asked;
   });
 }
 // In the order asked: `sort` { col (one of COLUMNS), dir (1 or -1) }. A size or a time not known goes last either way;

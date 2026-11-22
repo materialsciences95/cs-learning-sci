@@ -72,6 +72,11 @@ check(eq(filterRows(rows, { show: 'untagged' }).map((r) => r.path), ['b/3.md', '
 check(eq(filterRows(rows, { q: '#papers' }).map((r) => r.path), ['a/1.md', 'a/2.md']), '"#papers" finds what is under it, through the rename (a/2 has it coming)');
 check(eq(filterRows(rows, { q: 'blue' }).map((r) => r.path), ['m/1.mp3']), 'words find details too');
 check(eq(filterRows(rows, { top: '/' }).map((r) => r.path), ['top.md']) && filterRows(rows, { kind: 'music' }).length === 2, 'by top folder (the files at the top) and by Kind');
+// The find box read as the reader's search is: terms between ", ", each a string or keywords, every term or any.
+check(eq(filterRows(rows, { q: 'b/3, m/1' }).map((r) => r.path), []) && eq(filterRows(rows, { q: 'b/3, m/1', any: true }).map((r) => r.path), ['b/3.md', 'm/1.mp3']), 'two terms: a file with both, or with either when any will do');
+check(eq(filterRows(rows, { q: 'blue mp3' }).map((r) => r.path), ['m/1.mp3']), 'a term\'s words as keywords, in any order, across the name and the details');
+check(eq(filterRows(rows, { q: '#papers, a/1' }).map((r) => r.path), ['a/1.md']) && filterRows(rows, { q: '#papers, a/1', any: true }).length === 2, 'a #tag term with a words term: both, or either');
+check(validDraft({ view: { any: true } }).view.any === true && validDraft({ view: {} }).view.any === false, 'every or any is kept for picking up');
 check(eq(filterRows(rows, { show: 'exact' }).map((r) => r.path), ['x/copy.mp3']) && filterRows(rows, { show: 'changed' }).length >= 4, 'exact copies, and what has changes');
 const bySize = sortRows(rows, { col: 'size', dir: -1 }).map((r) => r.path);
 check(bySize[0] === 'm/1.mp3' && bySize[bySize.length - 1] === 'b/3.md', 'by size, largest first, an unknown size last');

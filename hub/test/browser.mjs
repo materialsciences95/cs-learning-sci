@@ -4394,6 +4394,15 @@ const checks = [
     await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Sorting/')) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
     check(t, true, 'words typed narrow the table');
+    // Terms between ", " (as the reader's search): every one, or any one with the switch.
+    await p.fill('#organize .orgBar input[type="search"]', 'sorting, ch1');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 1);
+    await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
+    check(t, true, 'two terms: the file with both; switched to any term, every file with either');
+    await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
+    await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
     await until(p, () => /KB|B$/.test([...document.querySelectorAll('#organize .orgSpace > .orgRow .orgSize')].map((x) => x.textContent).join(' ')) && !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 10000);
     check(t, true, 'the sizes come from the hub, a folder at a time');
     // Pick the two lessons and tag them, nested.
@@ -4540,11 +4549,15 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab.on')?.textContent.startsWith('Changes'));   // it opens where it was left
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent === 'Files').click());
-    await until(p, () => document.querySelector('#organize .orgPattern select'));
-    check(t, await p.evaluate(() => [...document.querySelector('#organize .orgPattern select').options].some((o) => /\{author\} - \{title\} \(\{year\}\)/.test(o.textContent))), 'the pattern is offered again under "used lately", the dialog picked up with its panel open');
+    await until(p, () => document.querySelector('#organize .orgPattern select[aria-label="Used lately"]'));
+    check(t, await p.evaluate(() => [...document.querySelector('#organize .orgPattern select[aria-label="Used lately"]').options].some((o) => /\{author\} - \{title\} \(\{year\}\)/.test(o.textContent))), 'the pattern is offered again under "used lately", the dialog picked up with its panel open');
     await p.fill('#organize .orgPattern input[data-key="pto"]', '{year} - {title:upper}');
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].some((x) => x.textContent === '→ 2019 - THE ART OF SORTING.pdf'));
     check(t, true, 'a different new name from the same parts');
+    // The folder at the end (asked: "append the folder name (last slug or whole path) to the end of the new in hub filename").
+    await p.selectOption('#organize .orgPattern select[aria-label="Folder at the end"]', 'folder');
+    await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].some((x) => x.textContent === '→ 2019 - THE ART OF SORTING - Downloads.pdf'));
+    check(t, true, 'its folder\'s name put at the end of the new name, before its ending');
   }],
   ['search terms', async (t) => {
     // The search by terms between ", " (22 November 2026, asked), each found as a string or as keywords: every term
