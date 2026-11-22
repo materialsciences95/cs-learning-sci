@@ -140,6 +140,10 @@ check(!d2.remove.length, 'everything said of one file taken back');
 const done = afterApply(d, ['3 tags'], '.hub.moveover.x.json', 50);
 check(draftCount(done) === 0 && done.hashes['x/copy.mp3'] && done.last.copy === '.hub.moveover.x.json' && done.view.tab === d.view.tab, 'after applying: an empty draft, the content checks and the record kept');
 check(nextApply(['copy', 'folders']) === 'renames' && nextApply(APPLY_STEPS) === null, 'applying goes on from the first step not done');
+{
+  const kept = validDraft({ applying: { done: ['copy'], copy: 'c', said: ['one', 2, 'x'.repeat(3000)], renamed: ['#a → #a:b', {}] } }).applying;
+  check(eq(kept.said.map((x) => x.length), [3, 2000]) && eq(kept.renamed, ['#a → #a:b']), 'a run stopped part way keeps what it had done and said, as text, cut to its bounds');
+}
 
 // Names the hub is to show (by pattern, js/rename.js): kept in the draft, planned only where they differ, taken back.
 const nd = emptyDraft();

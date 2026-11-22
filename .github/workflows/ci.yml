@@ -97,6 +97,8 @@ jobs:
         run: node hub/test/scale.mjs
       - name: Every module the page loads kept by the service worker, so it starts with the hub out of reach
         run: node hub/test/shell.mjs
+      - name: A backup read back (hub/backup.mjs)
+        run: node hub/test/backup.mjs
       - name: Build the server
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" hubd
       - name: Server tests (unit checks, recorded answers, links, folders served where they are)

@@ -7,8 +7,8 @@ The user's own steps for the day of the migration are at the end ("Runbook").
 
 ## Where things are (22 November 2026)
 
-- **Branch**: pull request 85, `claude/intelligent-lamport-1e1mmo` into `claude/new-system` (a draft). Its description
-  holds the asks and the task list; keep it in step with this file.
+- **Branch**: pull request 85 was merged into `claude/new-system` on 22 November 2026. The gates are worked on
+  `claude/project-thread-kj3jgg`, from there; no pull request yet ("Several threads at once").
 - **`claude/new-system`** holds `ORGANIZATION.md` steps 1 to 7 (Kinds, nested tags, collections as groups of tags,
   uploads flattened, locks and Move over, details, the sync dialog, sheets folded in). It is 26 commits ahead of `main`;
   `main` has 5 it lacks (themes, affirmations; PR 71 was reverted there so the organization work stays on
@@ -49,7 +49,7 @@ each other: G1 first (every later gate leans on the suite), G2 before G3.
 
 ### [~] G1. A suite that can be trusted
 
-claimed: `claude/project-thread-kj3jgg`, 22 November 2026
+claimed: `claude/project-thread-kj3jgg`, 22 November 2026. **Fixed, the two runs in a row and CI left** (evidence below the gate).
 
 - **Why**: every later gate is proved by the browser suite and `test:offline`; while they are red for known reasons, a
   new failure hides among them.
@@ -62,6 +62,8 @@ claimed: `claude/project-thread-kj3jgg`, 22 November 2026
   own (their own files, their own state).
 - **Done when**: `cd hub && npm run test:browser` and `npm run test:offline` pass whole, twice in a row, on Linux; CI
   green on PR 85.
+
+- **Evidence (22 November 2026, `claude/project-thread-kj3jgg`; `REVIEW.md` 174; `TODO.md`, "Ready to migrate: the gates")**: a first whole run on Linux, Chromium 153, real `hubd`: the browser suite 98 of 101, `test:offline` every part. The three: "both ways around" was a real fault (on a phone TAATAP's word lay over a picture's buttons: fixed in `index.html`, and the check now says so by name); "typefaces" and "panel themes" counted Pinyon Script, fetched with every page (the checks fixed). "Writings, an app of the hub", `test:offline` part `writings`, "tag thumbnails" and "a file does not take its folder's picture" passed whole and by themselves, unchanged: not reproduced here. "organize" failed by itself (its uploads tied in the same second with the sample's for "Added"): it waits a second. **Left**: the two whole runs in a row with the new checks in (running as this was written: see the branch's last commit), and CI on the joint pull request (GitHub Actions was starting no runs on 22 November 2026: the user's to clear).
 
 ### [ ] G2. A migration, then every page: the app-wide check
 
@@ -89,7 +91,9 @@ claimed: `claude/project-thread-kj3jgg`, 22 November 2026
     its count said (`keepImpact`), nothing let go.
 - **Done when**: both pass, and the check prints each "before = after" count.
 
-### [ ] G3. Undo that holds
+### [x] G3. Undo that holds
+
+done: `claude/project-thread-kj3jgg`, 22 November 2026.
 
 - **Do**: after G2's migration, Organize → Changes → "Put the settings back as they were…": the tags, collections,
   locks and the Move over record as before (compare `GET /api/config` and the tags before and after, revs aside); names
@@ -97,7 +101,11 @@ claimed: `claude/project-thread-kj3jgg`, 22 November 2026
   device the restore is refused (403) and the dialog says why and what to do.
 - **Done when**: a check covers each of these, and the dialog's words match what happens.
 
-### [ ] G4. The settings as they were before the migration, kept until let go
+- **Evidence**: the browser check "organize: kept from before, and put back" (15 answers; `REVIEW.md` 173). After a migration through the dialog (a tag put on, a name by hand, an exact copy taken off) and a second Apply: "put back…" under Changes → "Kept from before" gives the tags, the collections, the locks and the Move over record as before (read from `GET /api/config`, revs aside); the name stays when "Also the names and details…" is not ticked, as the dialog says, and is as before when it is (new since G4); the copy taken off comes back by `POST /api/folder/restore` (what "removed folders…" presses: pressed through the API here, not the settings' panel); with a tag's lock closed on the device the hub answers 403 and the dialog says "Unlock every lock on this device first: putting the settings back could take one away." The dialog's words were changed to match ("names and details written go back too if ticked there, and stay otherwise").
+
+### [x] G4. The settings as they were before the migration, kept until let go
+
+done: `claude/project-thread-kj3jgg`, 22 November 2026 (the user chose **both**).
 
 - **Why**: `POST /api/config/copy` keeps three copies, the oldest let go (`hub.cpp`, "the oldest let go"), shared by
   Move over and every Organize Apply: three more Applies and the copy from before the migration is gone. Details and
@@ -108,7 +116,11 @@ claimed: `claude/project-thread-kj3jgg`, 22 November 2026
   `make memory`, `API.md`, `REVIEW.md` and a Windows note.
 - **Done when**: the state before the migration can always be put back, by a check.
 
-### [ ] G5. A review of Organize and of the search box
+- **Evidence** (`REVIEW.md` 173; `server-cpp/API.md`, "copy"): the first Apply while none is kept makes a copy the hub never lets go by itself (`POST /api/config/copy?keep=1`, `.hub.kept.…`, five at most), with `.hub-meta.jsonl` beside it (every copy has it now); `restore` with `"details": true` puts the names and details back; Changes lists it ("Kept from before": put back…, download…, let go…) and has "Download a backup of the hub as it is now…" (one file; `cd hub && npm run backup:files -- <file> <new folder>` writes the three files out again). Checks: the contract's "kept copy: …" (501 requests in all, the small profile differing only in the quota), `npm run test:backup` (7), the browser check above (kept by the first Apply; still there after a second Apply and three more copies; downloaded and read back; let go by hand). **Not done**: `make memory` with a large details' file put back; Windows; the iPhone's download; putting a downloaded backup back from the reader (by hand: Runbook).
+
+### [~] G5. A review of Organize and of the search box
+
+claimed: `claude/project-thread-kj3jgg`, 22 November 2026. Two findings so far, each fixed with a check: `REVIEW.md` 175 (a top folder holding nothing the reader lists was in no table) and 176 (Apply gone on with after a stop: a tag renamed twice, a step marked done that the hub did not have, the record cut short; the browser check "organize: Apply stopped part way, and gone on with"). **Left**: a stop in the folders, collections and removal steps driven by a check; anything locked shown or changed; untrusted text; the search box.
 
 - **Where**: `hub/app.js`, `openOrganize` to `orgApply` and the `org*` functions; `hub/js/organize.js`; the reader's
   search: `findBox`, `matchesFind`, `runFind`, `findInside`, `drawFound` (`hitMeta`).
@@ -168,9 +180,11 @@ claimed: `claude/project-thread-kj3jgg`, 22 November 2026
    hub first), restart the hub; reload the reader twice on every device.
 2. Back up by hand, from the top of the workspace: `hub.json`, `.hub.tags.json`, `.hub-meta.jsonl`
    (`mkdir -p ~/hub-backup && cp data/hub.json data/.hub.tags.json data/.hub-meta.jsonl ~/hub-backup/`).
+   Or from the reader: Organize → Changes → "Download a backup of the hub as it is now…" (every lock unlocked first), and
+   keep the file off the hub; `cd hub && npm run backup:files -- <the file> <a new folder>` writes the three files out of it.
 3. On a computer, not the phone: Organize → a first part (one folder, a few tags, one pattern) → Apply → look around:
    the Kinds, tags, collections, search, Music, and the phone with the hub on and off.
 4. Then the rest, a part at a time.
-5. If something is wrong: Organize → Changes → "Put the settings back as they were…" (unlock every lock first); names
-   and details by hand or from the backup (with the hub stopped); copies taken off from "removed folders…" within seven
+5. If something is wrong: Organize → Changes → "Kept from before" → "put back…" (unlock every lock first), with "Also
+   the names and details…" ticked to have those as before too; from a downloaded backup only by hand (with the hub stopped); copies taken off from "removed folders…" within seven
    days.

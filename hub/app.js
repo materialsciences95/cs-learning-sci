@@ -16605,11 +16605,19 @@ async function askMoveBack(pane, want = '') {
   showGate('Put it back as it was', (card) => {
     const days = Math.floor((Date.now() - Date.parse(copy.at)) / 86400000), go = el('button', 'danger', 'Put it back'), said = el('p', 'sub');
     const since = groups.filter((g) => (g.ts || 0) > Date.parse(copy.at)).length;
-    card.append(el('p', '', `The hub’s settings go back to the copy kept ${days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'} (${new Date(copy.at).toLocaleString()}). Every setting changed since goes back with them: the tags, the collections, the sheets${since ? `, and ${countOf(since, 'tag')} made since` : ''}. The settings as they are now are kept aside first. Nothing on the disk changes, and no note is touched.`), go, said);
+    card.append(el('p', '', `The hub’s settings go back to the copy kept ${days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'} (${new Date(copy.at).toLocaleString()}). Every setting changed since goes back with them: the tags, the collections, the sheets${since ? `, and ${countOf(since, 'tag')} made since` : ''}. The settings as they are now are kept aside first. Nothing on the disk changes, and no note is touched.`));
+    // The names and details as they were then (a copy made since 22 November 2026 has them beside it): only if ticked.
+    const withDetails = el('input');
+    withDetails.type = 'checkbox';
+    withDetails.id = 'backDetails';
+    if (copy.details) { const l = el('label', 'check'); l.append(withDetails, ' Also the names and details of files as they were then (what was written since is written over; what a file says of itself stays)'); card.append(l); }
+    else card.append(el('p', 'sub', 'Names and details written since stay: this copy was made without them.'));
+    card.append(go, said);
     go.onclick = async () => {
       go.disabled = true;
       try {
-        const c = await api('/api/config/restore', 'POST', { copy: copy.copy, base: config.rev });
+        const c = await api('/api/config/restore', 'POST', withDetails.checked ? { copy: copy.copy, base: config.rev, details: true } : { copy: copy.copy, base: config.rev });
+        if (withDetails.checked) syncMeta();   // the hub wrote them again as new lines: fetched as any change is
         config = ours(c);
         store.set(configSlot(), config);
         adoptTags(config);
@@ -16627,7 +16635,7 @@ async function askMoveBack(pane, want = '') {
         sayHere('Put back as it was.');
       } catch (e) {
         go.disabled = false;
-        said.textContent = e?.status === 409 ? 'The settings changed on the hub meanwhile: close this and try again.' : e?.status === 403 ? 'Unlock every lock on this device first: putting the settings back could take one away.' : 'Not put back: ' + (e?.message || e);
+        said.textContent = e?.status === 409 && e.data?.root ? 'The settings changed on the hub meanwhile: close this and try again.' : e?.status === 403 ? 'Unlock every lock on this device first: putting the settings back could take one away.' : 'Not put back: ' + (e?.message || e);
         if (e?.status === 409 && e.data?.root) { config = ours(e.data); store.set(configSlot(), config); }
       }
     };
@@ -16732,11 +16740,18 @@ function orgTagsOf(ix, path) {
 // The sizes, from the hub, a folder at the top at a time (three at once; /api/files answers for a folder, not for the
 // whole): kept for this visit while the list of documents is the same. A file at the top, or in a folder served where
 // it is, has none ("—").
-const orgSizes = { at: null, got: new Map(), asked: new Set(), done: 0, total: 0 };
+const orgSizes = { at: null, got: new Map(), asked: new Set(), done: 0, total: 0, tops: null };
 function orgFetchSizes() {
-  if (orgSizes.at !== docs) { orgSizes.at = docs; orgSizes.got = new Map(); orgSizes.asked = new Set(); orgSizes.done = 0; }
+  if (orgSizes.at !== docs) { orgSizes.at = docs; orgSizes.got = new Map(); orgSizes.asked = new Set(); orgSizes.done = 0; orgSizes.tops = null; }
   if (!net.online || hub.url) return;
-  const served = new Set(config.served || []), tops = [...new Set(orgItems().map((it) => topOf(it.path)).filter((t) => t && !served.has(t)))];
+  // Every folder at the top, from the hub: one that holds nothing the reader lists (only a .txt, a .zip) is in no list
+  // of documents, and its files were in no table (MIGRATION-READINESS.md, G5). An older hub answers 400: as before.
+  if (!orgSizes.tops) {
+    const at = docs;
+    orgSizes.tops = [];
+    api('/api/files?tops=1').then((r) => { if (orgSizes.at === at && Array.isArray(r?.folders)) { orgSizes.tops = r.folders.filter((n) => typeof n === 'string' && n && !n.includes('/')); if (org) orgFetchSizes(); } }).catch(() => {});
+  }
+  const served = new Set(config.served || []), tops = [...new Set([...orgItems().map((it) => topOf(it.path)), ...orgSizes.tops].filter((t) => t && !served.has(t) && !gateOf(t + '/')))];
   const todo = tops.filter((t) => !orgSizes.asked.has(t));
   orgSizes.total = tops.length;
   let running = 0, i = 0, at = docs;
@@ -17554,13 +17569,14 @@ async function orgHash(paths) {
 function orgChangesTab(host) {
   const d = orgDraft(), lines = changeLines(d), { rows: folderRows } = orgFolderRows(), due = folderRows.filter((x) => x.due), scroll = el('div', 'orgScroll');
   host.append(scroll);
+  queueMicrotask(() => scroll.append(orgKeptBox()));   // last on the page, whatever is drawn above it
   if (d.last?.at && !lines.length && !due.length && !d.applying) {
     scroll.append(el('h4', '', `Applied ${new Date(d.last.at).toLocaleString()}`));
     const ul = el('ul', 'groupPlan');
     for (const t of d.last.said) ul.append(el('li', '', t));
     scroll.append(ul);
     if (d.last.copy) {
-      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); details written stay (each can be written again), and copies taken off are in “removed folders…” in the settings for seven days.'));
+      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); names and details written go back too if ticked there, and stay otherwise; copies taken off are in “removed folders…” in the settings for seven days.'));
       scroll.append(orgBtn('Put the settings back as they were…', 'danger', () => askMoveBack(state.active, d.last.copy)));
     }
   }
@@ -17608,12 +17624,14 @@ function orgChangesTab(host) {
   const go = el('button', 'main', d.applying ? 'Apply: go on' : 'Apply'), said = el('p', 'sub orgApplying');
   go.disabled = !net.online || org.busy;
   if (!net.online) said.textContent = 'The hub is out of reach: applying waits until it answers. The draft is kept here.';
-  if (d.applying) said.textContent = `Applying was begun and not finished (${d.applying.done.join(', ') || 'nothing'} done): “Apply” goes on from the next step.`;
+  // Why it stopped stays said when the tab is drawn again (it was written over at once by the line below it).
+  if (d.applying) said.textContent = `${org.stopped ? `Stopped: ${org.stopped}. ` : ''}Applying was begun and not finished (${d.applying.done.join(', ') || 'nothing'} done): “Apply” goes on from the next step.`;
   go.onclick = async () => {
     go.disabled = true;
     org.busy = true;
+    org.stopped = '';
     try { await orgApply((t) => { said.textContent = t; }); org.busy = false; orgTab('changes'); orgSay('Applied.'); }
-    catch (e) { org.busy = false; said.textContent = 'Stopped: ' + (e?.message || e) + '. What was done is kept; “Apply” goes on from there.'; go.disabled = false; orgPaintCount(); }
+    catch (e) { org.busy = false; org.stopped = String(e?.message || e); said.textContent = 'Stopped: ' + org.stopped + '. What was done is kept; “Apply” goes on from there.'; go.disabled = false; orgPaintCount(); }
   };
   const discard = orgBtn('Throw the draft away…', 'danger', () => showGate('Throw the draft away?', (card) => {
     card.append(el('p', '', 'Every change in the draft goes, and nothing is written to the hub. Folders confirmed stay confirmed (they are the Move over page’s too); take them back one by one above.'));
@@ -17627,6 +17645,67 @@ function orgChangesTab(host) {
   acts.append(go, discard);
   scroll.append(acts, said);
 }
+// What is kept from before (MIGRATION-READINESS.md, G4; 22 November 2026, asked: "Both"): the copies the hub keeps
+// until let go by hand (the first Apply makes one: the settings, the tags, the names and details), each to put back,
+// to download or to let go; and a backup of the hub as it is now, made on the hub and handed to the browser to save.
+function orgKeptBox() {
+  const box = el('div', 'orgKept');
+  const draw = async () => {
+    let copies;
+    try { copies = await api('/api/config/copies'); }
+    catch { box.replaceChildren(el('h4', '', 'Kept from before'), el('p', 'sub', 'The hub is out of reach: what it keeps from before is shown when it answers.')); return; }
+    const kept = (Array.isArray(copies) ? copies : []).filter((c) => c.kept), list = el('ul', 'orgChanges');
+    box.replaceChildren(el('h4', '', 'Kept from before'));
+    if (!kept.length) box.append(el('p', 'sub', 'Nothing yet. The next “Apply” keeps the hub’s settings, tags, names and details as they are then, on the hub, until you let them go here; later ones are among the last three copies only.'));
+    for (const c of kept) {
+      const li = el('li');
+      li.dataset.copy = c.copy;
+      li.append(el('span', '', `The hub as it was ${new Date(c.at).toLocaleString()}`), el('small', 'sub', 'settings, tags' + (c.details ? ', names and details' : '') + '; kept on the hub until let go'));
+      li.append(orgBtn('put back…', 'quiet', () => askMoveBack(state.active, c.copy), 'The settings as they were then, and the names and details if ticked'));
+      li.append(orgBtn('download…', 'quiet', () => orgBackup(c), 'A file of this copy, to keep off the hub'));
+      li.append(orgBtn('let go…', 'quiet', () => showGate('Let this copy go?', (card) => {
+        card.append(el('p', '', `The hub as it was ${new Date(c.at).toLocaleString()} can then no longer be put back from here. Nothing else changes.`));
+        const yes = el('button', 'danger', 'Let it go'), no = el('button', '', 'Keep it');
+        yes.onclick = async () => { yes.disabled = true; try { await api('/api/config/copy?copy=' + encodeURIComponent(c.copy), 'DELETE'); } catch (e) { if (e?.status !== 404) { orgSay('Not let go: ' + (e?.message || e)); } } closeGate(); draw(); };
+        no.onclick = closeGate;
+        card.append(yes, no);
+      }, true), 'No longer kept on the hub'));
+      list.append(li);
+    }
+    if (kept.length) box.append(list);
+    const now = orgBtn('Download a backup of the hub as it is now…', '', async () => {
+      now.disabled = true;
+      try { await orgBackup(await api('/api/config/copy', 'POST')); }
+      catch (e) { orgSay(e?.refused ? 'No backup made: ' + e.message : 'The hub is out of reach: no backup made.'); }
+      now.disabled = false;
+    }, 'The settings, the tags, the names and details in one file, to keep off the hub');
+    now.classList.add('orgBackup');
+    box.append(now, el('p', 'sub', 'A backup is one file with the hub’s settings, tags, names and details (no document, no note). “npm run backup:files” in the hub’s folder writes them out of it again (hub/README.md).'));
+  };
+  draw();
+  return box;
+}
+// A copy the hub keeps, as one file handed to the browser to save: its settings, its tags and its details as the hub
+// has them on its disk. It holds what the locks keep, so the hub gives it only with every lock open on this device.
+// Not said to be saved: where a download goes is the browser's, and this page cannot read it back.
+async function orgBackup(copy) {
+  const part = async (name) => { try { return await api(`/api/config/copy/file?copy=${encodeURIComponent(copy.copy)}&part=${name}`); } catch (e) { if (e?.status === 404 && name !== 'settings') return null; throw e; } };
+  let settings, tags, details;
+  try { settings = await part('settings'); tags = await part('tags'); details = await part('details'); }
+  catch (e) { orgSay(e?.status === 403 ? 'Unlock every lock on this device first: a backup holds what the locks keep.' : e?.refused ? 'No backup made: ' + e.message : 'The hub is out of reach: no backup made.'); return false; }
+  const file = {
+    what: 'A backup of a hub’s settings, tags, names and details (no document, no note)', v: 1, root: config.root, copy: copy.copy, at: copy.at, made: new Date().toISOString(),
+    putBack: 'With the hub stopped: “cd hub && npm run backup:files -- <this file> <an empty folder>” writes hub.json, .hub.tags.json and .hub-meta.jsonl there; copy them over the ones at the top of the workspace, then start the hub.',
+    files: { 'hub.json': settings, '.hub.tags.json': typeof tags === 'string' ? tags : tags == null ? null : JSON.stringify(tags), '.hub-meta.jsonl': typeof details === 'string' ? details : details == null ? null : JSON.stringify(details) },
+  };
+  const name = `hub-backup-${String(copy.at || '').slice(0, 19).replace(/[^0-9T]/g, '') || 'now'}.json`, a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  orgSay(`Handed to the browser to save as ${name}: look for it where downloads go.`);
+  return true;
+}
 // The tags and the collections as they would be once applied (for what auto-download would do).
 function orgOutcome(plan, due) {
   let g = groups, c = collections;
@@ -17638,19 +17717,43 @@ function orgOutcome(plan, due) {
   return { groups: tagsAfter(g, plan, { target: encPath, labelOf }), collections: [...c, ...collectionsOf(plan).filter((x) => !c.some((y) => y.id === x.id))] };
 }
 // Applying, in the steps of APPLY_STEPS, each kept as done in the draft as soon as it is.
+// Whatever happens in it (a step refused, the hub gone part way), what the tags and collections hold is worked out again
+// and auto-download looks again: a step done before the stop changed them (MIGRATION-READINESS.md, G5).
 async function orgApply(say) {
+  try { await orgApplySteps(say); } finally { forgetMembers(); autoRun(); }
+}
+async function orgApplySteps(say) {
   if (!net.online) throw new Error('the hub is out of reach');
-  const root = config.root, d = orgDraft(), said = [];
-  d.applying ||= { done: [], copy: '', at: Date.now() };
+  const root = config.root, d = orgDraft();
+  d.applying ||= { done: [], copy: '', at: Date.now(), said: [] };
+  // What was done is kept with the steps done, so a run stopped part way and gone on with says all of it at its end.
+  const said = (d.applying.said ||= []);
   orgChanged(true);
   const done = (s) => d.applying.done.includes(s);
   const mark = (s) => { if (!done(s)) d.applying.done.push(s); orgChanged(true); };
   const check = (what) => { if (root !== config.root) throw new Error('another workspace was opened'); if (store.get('groupsDue:' + root) || store.get('collectionsDue:' + root)) throw new Error(`the ${what} could not be sent to the hub`); };
   await moveSending?.catch(() => {});
+  // Tags or collections written on this device and not yet on the hub (a run stopped as it sent them: they are in this
+  // device's lists already, so the plan finds nothing left to write and would send nothing): sent first, and no step is
+  // marked done while they wait.
+  if (store.get('groupsDue:' + root)) { say('Sending the tags…'); await sendGroups(); }
+  if (store.get('collectionsDue:' + root)) { say('Sending the collections…'); await sendCollections(); await collSending; }
+  check('tags or collections written before');
   let due = orgFolderDue(), plan = planApply(d, orgPlanCtx());
   const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
   if (!done('copy')) {
-    if (settings) { say('Keeping a copy of the hub’s settings…'); const c = await api('/api/config/copy', 'POST'); d.applying.copy = c.copy; }
+    // The hub as it was before the migration, kept until let go by hand (MIGRATION-READINESS.md, G4): the first copy
+    // an Apply makes while none is kept, with the names and details beside it. Later ones are among the three that
+    // roll. Made whenever anything is to be written, details and names too (they are in the copy).
+    if (settings || plan.meta.length || plan.names.length || plan.remove.length) {
+      say('Keeping a copy of the hub’s settings…');
+      let kept = true;
+      try { kept = (await api('/api/config/copies')).some((c) => c.kept); } catch { /* an older hub: a copy as before */ }
+      let c;
+      try { c = await api('/api/config/copy' + (kept ? '' : '?keep=1'), 'POST'); }
+      catch (e) { if (kept || e?.status !== 409) throw e; c = await api('/api/config/copy', 'POST'); }
+      d.applying.copy = c.copy;
+    }
     mark('copy');
   }
   if (!done('folders')) {
@@ -17680,17 +17783,26 @@ async function orgApply(say) {
     mark('folders');
   }
   if (!done('renames')) {
-    if (d.renames.length) {
+    if (d.renames.length || d.applying.renamed?.length) {
       say('Renaming the tags…');
-      for (const r of d.renames) { const g = groups.find((x) => tagFold(x.tag) === tagFold(r.from) || x.tag.toLowerCase() === r.from.toLowerCase()); renameTag(g?.tag || r.from, r.to); }
+      // One at a time, each taken out of the draft in the same turn as it is made here (the draft's own changes then
+      // name the tags as they are): a run stopped before the hub had them goes on with those left, and never renames
+      // one twice. Twice, "a" → "a:b" made "a:b:b": the tag was under its own old name (MIGRATION-READINESS.md, G5).
+      const made = (d.applying.renamed ||= []);
+      while (d.renames.length) {
+        const r = d.renames[0], g = groups.find((x) => tagFold(x.tag) === tagFold(r.from) || x.tag.toLowerCase() === r.from.toLowerCase());
+        renameTag(g?.tag || r.from, r.to);
+        const map = (t) => orgThrough(t, [r]);
+        for (const src of [d.add, d.drop]) for (const p of Object.keys(src)) src[p] = [...new Set(src[p].map(map))];
+        for (const c of d.colls) c.tags = [...new Set(c.tags.map(map))];
+        d.renames.shift();
+        made.push(`#${r.from} → #${r.to}`);
+        orgChanged(true);
+      }
       await sendGroups();
       check('tags');
-      said.push(`${countOf(d.renames.length, 'tag')} renamed: ${d.renames.map((r) => `#${r.from} → #${r.to}`).join(', ')}.`);
-      // The draft's own changes now name the tags as they are.
-      const map = (t) => orgThrough(t, d.renames);
-      for (const src of [d.add, d.drop]) for (const p of Object.keys(src)) src[p] = [...new Set(src[p].map(map))];
-      for (const c of d.colls) c.tags = [...new Set(c.tags.map(map))];
-      d.renames = [];
+      said.push(`${countOf(made.length, 'tag')} renamed: ${made.join(', ')}.`);
+      d.applying.renamed = [];
     }
     mark('renames');
   }
@@ -17723,7 +17835,10 @@ async function orgApply(say) {
   if (!done('alike')) {
     if (plan.alike.same.length || plan.alike.apart.length) {
       say('Saying which are versions…');
-      const was = config.alike || {}, next = { same: [...(was.same || []), ...plan.alike.same], apart: [...(was.apart || []), ...plan.alike.apart] };
+      // Against the hub's list as it is now, not this device's copy of it: a write the hub took whose answer never
+      // came (the run stopped there) is in it already, and is not said twice.
+      const was = (await api('/api/config')).alike || {}, isIn = (l, lists) => (lists || []).some((x) => l.every((p) => x.includes(p)));
+      const next = { same: [...(was.same || []), ...plan.alike.same.filter((l) => !isIn(l, was.same))], apart: [...(was.apart || []), ...plan.alike.apart.filter((l) => !isIn(l, was.apart))] };
       config = ours(await api('/api/config', 'PUT', { alike: next }));
       store.set(configSlot(), config);
       alikeIdx = null;
@@ -17761,8 +17876,6 @@ async function orgApply(say) {
   orgD = afterApply(d, said.length ? said : ['Nothing needed writing: the hub had it all already.'], d.applying.copy);
   orgRoot = root;
   orgChanged(true);
-  forgetMembers();
-  autoRun();
   say('Applied.');
 }
 // A list of the collections to choose one from, as a tree, each a button: `exclude` ids (and what is under them)

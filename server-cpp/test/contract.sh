@@ -426,6 +426,7 @@ run() { # run <port> <root> <log>: the request script
   req "locked: its blocks"    body "$B/api/blocks?path=gone/deep/x.md"
   req "locked: its sha256"    body "$B/api/sha256?path=gone/deep/x.md"
   req "locked: its files"     body "$B/api/files?path=gone"
+  echo "## locked: not among the folders at the top"; curl -s -b "$JAR" "$B/api/files?tops=1" | "$PY" -c 'import sys,json; print("gone" in json.load(sys.stdin)["folders"])'
   docs_under "locked: not in the list" gone/
   req "locked: a note on it"  body -X POST "${J[@]}" -d '{"doc":"gone/deep/x.md","text":"planted"}' "$B/api/notes"
   req "locked: an upload into it" body -X POST --data-binary 'x' "$B/api/upload?path=gone/new.md"
@@ -553,6 +554,10 @@ for l in open(sys.argv[1]):
     o = json.loads(l)
     if o['path'].startswith('mg/'): print(o['path'], o['size'], o['sha256'][:12], o.get('from', {}).get('label'), 'device' in o.get('from', {}))" "$WORK/cpp/ws/.hub-index/by-path.jsonl"
   req "files, no such folder" body "$B/api/files?path=nope"
+  # Every folder at the top by name, also one with nothing the reader lists in it (Organize asks for the files of each).
+  mkdir -p "$R/only-text" "$R/.hidden-top"; printf 'plain\n' > "$R/only-text/readme.txt"
+  req "files: the folders at the top" body "$B/api/files?tops=1"
+  rm -rf "$R/only-text" "$R/.hidden-top"
   req "files, a file"         body "$B/api/files?path=code.c"
   req "files, escape"         body "$B/api/files?path=../.."
   req "module, none such"     status-only "$B/js/nope.js"
@@ -693,7 +698,7 @@ for l in open(sys.argv[1]):
   # The Move over page's record, a tag's front page and where a tag came from (ORGANIZATION.md, step 5), cleaned.
   echo "## move over record, cleaned"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"odd","at":5,"by":"phone","copy":"../hub.json","done":["copy","tags",7],"folders":{"Rosen":{"tag":"rosen","inner":["week 1",3],"nested":true},"x\u0001":{"tag":"bad"},"Music":{"skip":true,"tag":7}}},"tagFronts":[{"tag":"rosen","path":"Rosen/FRONTPAGE.md","ts":3},{"tag":"Rosen","path":"Rosen/other.md"},{"tag":"up","path":"../x.md"}],"tagFrom":[{"tag":"rosen","folder":"Rosen"},{"tag":"bad","folder":".hidden"}]}' "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(json.dumps([c.get("moveOver"), c.get("tagFronts"), c.get("tagFrom")], sort_keys=True))'
   # A named copy of the settings, and putting it back.
-  masked() { "$PY" -c 'import sys,re; print(re.sub(r"\.hub\.moveover\.\d{8}T\d{6}-[0-9a-f]{4}\.json", "<copy>", re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<at>", sys.stdin.read())))'; }
+  masked() { "$PY" -c 'import sys,re; print(re.sub(r"\.hub\.(moveover|kept)\.\d{8}T\d{6}-[0-9a-f]{4}\.json", r"<\1 copy>", re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<at>", sys.stdin.read())))'; }
   echo "## copy settings"; curl -s -b "$JAR" -X POST "$B/api/config/copy" | masked
   COPY="$(curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[-1]["copy"])')"
   echo "## the copy is hidden, not served"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" "$B/raw/$COPY"
@@ -760,6 +765,35 @@ open(p,"a").write(last*8000)' "$R/.hub-meta.jsonl"
   req "meta: too many at once"  body -X PUT "${J[@]}" -d "{\"items\":[$("$PY" -c 'print(",".join(["{\"path\":\"a/1-doc.md\"}"]*501))')]}" "$B/api/meta"
   echo "## meta: the file is not written"; [ "$(cksum < "$R/a/1-doc.md")" = "$SUM0" ] && echo same
   echo "## meta: not served"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" "$B/raw/.hub-meta.jsonl"
+  # A copy kept until let go (MIGRATION-READINESS.md, G4): never let go by the three that roll, the details beside it,
+  # and put back with them: what was said of each file since is said again as it was, as new lines with new revs.
+  mines() { "$PY" -c 'import sys,json; d=json.load(sys.stdin); print(json.dumps([[e["path"], e.get("mine"), sorted((e.get("at") or {}).keys()), "read" in e] for e in d["items"]], sort_keys=True))'; }
+  echo "## kept copy"; curl -s -b "$JAR" -X POST "$B/api/config/copy?keep=1" | masked
+  KEPT="$(curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; print([c for c in json.load(sys.stdin) if c["kept"]][-1]["copy"])')"
+  echo "## kept copy: its parts hidden, not served"; for e in .json .tags.json .meta.jsonl; do curl -s -o /dev/null -w '%{http_code} ' -b "$JAR" "$B/raw/${KEPT%.json}$e"; done; echo
+  MREV="$(curl -s -b "$JAR" "$B/api/meta?since=999999" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/2-doc.md","fields":{"name":"Renamed in the migration.md","artist":"Added"},"at":"0001760000000020-0000-dev3"},{"path":"b/pic.png","fields":{"title":"New in the migration"},"at":"0001760000000020-0000-dev3"},{"path":"a/1-doc.md","read":{"title":"From the file"}}]}' "$B/api/meta"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"applied","folders":{}}}' "$B/api/config"
+  REV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  for i in 1 2 3 4; do curl -s -o /dev/null -b "$JAR" -X POST "$B/api/config/copy"; done
+  echo "## kept copy: not let go by the three that roll"; curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; l=json.load(sys.stdin); print(len(l), sum(c["kept"] for c in l), all(c["details"] for c in l))'; ls -A "$R" | grep -c '^\.hub\.\(moveover\|kept\)\..*\.meta\.jsonl$'
+  req "kept copy: an odd part"   body "$B/api/config/copy/file?copy=$KEPT&part=odd"
+  echo "## kept copy: its details as a file"; curl -s -b "$JAR" "$B/api/config/copy/file?copy=$KEPT&part=details" | "$PY" -c 'import sys,json; l=[json.loads(x) for x in sys.stdin if x.strip()]; print(sorted(set(e["path"] for e in l)))'
+  echo "## kept copy: its settings as a file"; curl -s -b "$JAR" "$B/api/config/copy/file?copy=$KEPT" | "$PY" -c 'import sys,json; print(type(json.load(sys.stdin)).__name__)'
+  req "kept copy: no such copy's file" body "$B/api/config/copy/file?copy=.hub.kept.20260101T000000-abcd.json"
+  REV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  echo "## kept copy: put back with the details"; curl -s -b "$JAR" -X POST "${J[@]}" -d "{\"copy\":\"$KEPT\",\"base\":$REV,\"details\":true}" "$B/api/config/restore" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print((c.get("moveOver") or {}).get("state"), c["rev"] > '"$REV"')'
+  echo "## kept copy: the details as they were, as new lines"; curl -s -b "$JAR" "$B/api/meta?since=$((MREV + 3))" | mines
+  echo "## kept copy: put back twice, nothing more written"; curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d "{\"copy\":\"$KEPT\",\"base\":1e15,\"details\":true}" "$B/api/config/restore"; curl -s -b "$JAR" "$B/api/meta?since=$((MREV + 5))" | mines
+  for i in 1 2 3 4; do curl -s -o /dev/null -b "$JAR" -X POST "$B/api/config/copy?keep=1"; done
+  req "kept copy: a sixth"      body -X POST "$B/api/config/copy?keep=1"
+  rm -f "$R/${KEPT%.json}.meta.jsonl"
+  req "kept copy: one made without details" body -X POST "${J[@]}" -d "{\"copy\":\"$KEPT\",\"base\":1e15,\"details\":true}" "$B/api/config/restore"
+  echo "## kept copy: let go"; curl -s -b "$JAR" -X DELETE "$B/api/config/copy?copy=$KEPT" | masked; ls -A "$R" | grep -c "^${KEPT%.json}"
+  req "kept copy: let go twice" body -X DELETE "$B/api/config/copy?copy=$KEPT"
+  req "kept copy: let go a path" body -X DELETE "$B/api/config/copy?copy=../hub.json"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":null}' "$B/api/config"
+  rm -f "$R"/.hub.moveover.* "$R"/.hub.kept.*
   rm -f "$R/.hub-meta.jsonl"
   # A damaged notes file is left alone, and says so.
   cp "$R/notes/notes.json" "$WORK/notes.keep"; printf '[{"id":"broken' > "$R/notes/notes.json"

@@ -2545,22 +2545,32 @@ static string file_sha256(const string &abs, unsigned long long size, long long 
   return hex;
 }
 
-// The names of the settings' copies (see /api/config/copy): ".hub.moveover.YYYYMMDDTHHMMSS-xxxx.json", nothing else.
-static bool copy_name_ok(const string &n) {
-  static const string head = ".hub.moveover.";
-  if (n.size() != head.size() + 15 + 5 + 5 || n.compare(0, head.size(), head) != 0 || n.compare(n.size() - 5, 5, ".json") != 0) return false;
-  const string mid = n.substr(head.size(), 20);   // YYYYMMDDTHHMMSS-xxxx
-  for (size_t i = 0; i < mid.size(); i++) {
-    const unsigned char c = static_cast<unsigned char>(mid[i]);
-    if (i == 8 ? c != 'T' : i == 15 ? c != '-' : i > 15 ? !std::isxdigit(c) || std::isupper(c) : !std::isdigit(c)) return false;
+// The names of the settings' copies (see /api/config/copy): ".hub.moveover.YYYYMMDDTHHMMSS-xxxx.json" (at most three, the
+// oldest let go) or ".hub.kept.YYYYMMDDTHHMMSS-xxxx.json" (kept until let go by hand: MIGRATION-READINESS.md, G4), nothing
+// else. copy_head is how long the name's beginning is, 0 for a name that is neither.
+static size_t copy_head(const string &n) {
+  for (const char *h : {".hub.moveover.", ".hub.kept."}) {
+    const string head = h;
+    if (n.size() != head.size() + 15 + 5 + 5 || n.compare(0, head.size(), head) != 0 || n.compare(n.size() - 5, 5, ".json") != 0) continue;
+    const string mid = n.substr(head.size(), 20);   // YYYYMMDDTHHMMSS-xxxx
+    bool ok = true;
+    for (size_t i = 0; i < mid.size() && ok; i++) {
+      const unsigned char c = static_cast<unsigned char>(mid[i]);
+      if (i == 8 ? c != 'T' : i == 15 ? c != '-' : i > 15 ? !std::isxdigit(c) || std::isupper(c) : !std::isdigit(c)) ok = false;
+    }
+    if (ok) return head.size();
   }
-  return true;
+  return 0;
 }
+static bool copy_name_ok(const string &n) { return copy_head(n) != 0; }
+static bool copy_kept(const string &n) { return copy_head(n) == 10; }
 // When a copy was made, as an ISO time (its name says it).
 static string copy_time(const string &n) {
-  const string m = n.substr(14, 15);
+  const string m = n.substr(copy_head(n), 15);
   return m.substr(0, 4) + "-" + m.substr(4, 2) + "-" + m.substr(6, 2) + "T" + m.substr(9, 2) + ":" + m.substr(11, 2) + ":" + m.substr(13, 2) + "Z";
 }
+// The files beside a copy: its tags and the details as they were (".tags.json", ".meta.jsonl" in place of ".json").
+static string copy_beside(const string &n, const char *ending) { return n.substr(0, n.size() - 5) + ending; }
 
 // ---- locks the server keeps (ORGANIZATION.md, step 5; decided 21 November 2026: "lock stops both the device and reader")
 // Until then a lock was the reader's alone: it hid a locked folder until its password was typed, and any paired device
@@ -3111,6 +3121,111 @@ static void compact_meta() {
   }
   if (std::fclose(f) == 0 && ok && sys::replace(tmp, meta_file())) fs::file_size(meta_file(), meta_compacted);
   else ::unlink(tmp.c_str());   // left as it was; tried again at the next write
+}
+
+// Lines added at the end of the details' file. A line left torn by an append that failed before (the disk full, the
+// power gone) is ended first, so it spoils only itself.
+static bool meta_append(const string &lines) {
+  FILE *f = std::fopen(meta_file().c_str(), "a+b");
+  if (!f) return false;
+  bool ok = true;
+  if (std::fseek(f, -1, SEEK_END) == 0) { const int last = std::fgetc(f); if (last != EOF && last != '\n') { std::fseek(f, 0, SEEK_END); ok = std::fputc('\n', f) != EOF; } }
+  std::fseek(f, 0, SEEK_END);
+  ok = ok && std::fwrite(lines.data(), 1, lines.size(), f) == lines.size();
+  return std::fclose(f) == 0 && ok;
+}
+// What the user said of the files ("mine", with its stamps) put back as a copy of the details' file has it
+// (/api/config/restore with "details": MIGRATION-READINESS.md, G4). Never the file put in place of the present one: a
+// device asks for what changed since the rev it has, so each path whose "mine" differs from the copy's is written again
+// as a new line with the next rev (its "read", size and time left as they are now: they are the file's, not the
+// user's), and one the copy does not have is written with nothing said. Neither file is held whole: a hash of each
+// path and of what it says (24 bytes a line), then the lines that differ, a thousand at a time. Returns how many were
+// written, -1 when either file could not be read to its end or the lines not written (nothing torn: whole lines, each
+// right by itself). Call with meta_lock held.
+static uint64_t meta_hash(const string &text) {
+  uint64_t h = 1469598103934665603ULL;
+  for (char c : text) { h ^= static_cast<unsigned char>(c); h *= 1099511628211ULL; }
+  return h;
+}
+static string meta_said(const cJSON *e) {
+  Json mine(meta_fields(cJSON_GetObjectItemCaseSensitive(e, "mine"), true));
+  cJSON *at = cJSON_CreateObject();
+  const cJSON *v;
+  cJSON_ArrayForEach(v, mine.p) { const string st = str_of(cJSON_GetObjectItemCaseSensitive(e, "at"), v->string); if (stamp_ok(st)) cJSON_AddStringToObject(at, v->string, st.c_str()); }
+  Json stamps(at);
+  return dump(mine.p) + "\n" + dump(stamps.p);
+}
+struct MetaSeen { uint64_t path, said; size_t line; };
+static bool meta_index(const string &file, std::vector<MetaSeen> &out) {
+  std::ifstream in(file);
+  if (!in.is_open()) return false;
+  string line;
+  size_t n = 0;
+  while (std::getline(in, line)) {
+    n++;
+    if (line.empty()) continue;
+    Json e(cJSON_Parse(line.c_str()));
+    const cJSON *p = cJSON_GetObjectItemCaseSensitive(e.p, "path");
+    if (cJSON_IsObject(e.p) && cJSON_IsString(p)) out.push_back({meta_hash(p->valuestring), meta_hash(meta_said(e.p)), n});
+  }
+  if (in.bad() || !in.eof()) return false;
+  // Each path's last line only, in the order of the hashes.
+  std::sort(out.begin(), out.end(), [](const MetaSeen &a, const MetaSeen &b) { return a.path != b.path ? a.path < b.path : a.line < b.line; });
+  size_t k = 0;
+  for (size_t i = 0; i < out.size(); i++) if (i + 1 == out.size() || out[i + 1].path != out[i].path) out[k++] = out[i];
+  out.resize(k);
+  return true;
+}
+static long long restore_meta(const string &copy) {
+  std::vector<MetaSeen> was, now;
+  if (!meta_index(copy, was)) return -1;
+  if (is_file(meta_file()) && !meta_index(meta_file(), now)) return -1;
+  static const uint64_t nothing = meta_hash("{}\n{}");
+  std::vector<uint64_t> differ;   // in the order of the hashes, as `now` is
+  for (const MetaSeen &e : now) {
+    auto at = std::lower_bound(was.begin(), was.end(), e.path, [](const MetaSeen &a, uint64_t h) { return a.path < h; });
+    const bool there = at != was.end() && at->path == e.path;
+    if (there ? at->said != e.said : e.said != nothing) differ.push_back(e.path);
+  }
+  was.clear(); was.shrink_to_fit();
+  now.clear(); now.shrink_to_fit();
+  long long rev = meta_rev_now(), written = 0;
+  for (size_t from = 0; from < differ.size(); from += 1000) {
+    const auto first = differ.begin() + static_cast<std::ptrdiff_t>(from), last = differ.begin() + static_cast<std::ptrdiff_t>(std::min(differ.size(), from + 1000));
+    const auto wanted = [&](const cJSON *e) { return std::binary_search(first, last, meta_hash(str_of(e, "path"))); };
+    std::map<string, string> said, present;   // path → the copy's line; path → the present line
+    for (int pass = 0; pass < 2; pass++) {
+      std::ifstream in(pass ? meta_file() : copy);
+      string line;
+      while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        Json e(cJSON_Parse(line.c_str()));
+        if (cJSON_IsObject(e.p) && cJSON_IsString(cJSON_GetObjectItemCaseSensitive(e.p, "path")) && wanted(e.p)) (pass ? present : said)[str_of(e.p, "path")] = line;
+      }
+      if (in.bad() || !in.eof()) return -1;
+    }
+    string lines;
+    for (const auto &[path, line] : present) {
+      Json e(cJSON_Parse(line.c_str()));
+      auto old = said.find(path);
+      Json before(old == said.end() ? nullptr : cJSON_Parse(old->second.c_str()));
+      cJSON *mine = meta_fields(before.p ? cJSON_GetObjectItemCaseSensitive(before.p, "mine") : nullptr, true), *at = cJSON_CreateObject();
+      const cJSON *v;
+      cJSON_ArrayForEach(v, mine) { const string st = str_of(cJSON_GetObjectItemCaseSensitive(before.p, "at"), v->string); if (stamp_ok(st)) cJSON_AddStringToObject(at, v->string, st.c_str()); }
+      for (const char *k : {"mine", "at", "rev"}) cJSON_DeleteItemFromObjectCaseSensitive(e.p, k);
+      cJSON_AddItemToObject(e.p, "mine", mine);
+      cJSON_AddItemToObject(e.p, "at", at);
+      cJSON_AddNumberToObject(e.p, "rev", static_cast<double>(++rev));
+      lines += dump(e.p) + "\n";
+      written++;
+    }
+    if (lines.empty()) continue;
+    if (!room_for(lines.size() + 1) || !meta_append(lines)) { meta_rev = -1; return -1; }
+    meta_rev = rev;
+  }
+  uint64_t size = 0;
+  if (written && fs::file_size(meta_file(), size) && size > std::max<uint64_t>(1u << 20, 2 * meta_compacted)) compact_meta();
+  return written;
 }
 
 // ---- pages whose own player script is trusted -------------------------------------------------
@@ -4577,20 +4692,32 @@ static http::Response answer(http::Request &req) {
 
   // A named copy of the settings and the tags, and putting one back (ORGANIZATION.md, step 5: the Move over page keeps one
   // before it applies, and "put it back as it was" restores it). Copies are written beside hub.json under hidden names
-  // the server makes (".hub.moveover.<time>-<4 hex>.json", and ".tags.json" beside it), never named by the request; at
-  // most three are kept, the oldest let go. Restoring needs `base` (the rev the page last saw: one changed since is
-  // refused, 409, with the settings), every lock unlocked by this device (a copy from before a lock would take it away:
-  // 403 otherwise), and hub.json readable; the present files are kept first (keep_earlier). The rev goes on from the
-  // present one, and every list's rev with it, so a device that held the old lists brings them together with these.
-  if ((p == "/api/config/copy" && m == "POST") || (p == "/api/config/copies" && m == "GET") || (p == "/api/config/restore" && m == "POST")) {
+  // the server makes (".hub.moveover.<time>-<4 hex>.json", with ".tags.json" and, since 22 November 2026, the details as
+  // ".meta.jsonl" beside it), never named by the request; at most three are kept, the oldest let go. One asked for with
+  // `keep=1` (".hub.kept.<time>-<4 hex>.json": the hub as it was before a migration, MIGRATION-READINESS.md G4) is never
+  // let go by the hub, only by `DELETE /api/config/copy?copy=`; at most five of those (409 for a sixth). Restoring needs
+  // `base` (the rev the page last saw: one changed since is refused, 409, with the settings), every lock unlocked by this
+  // device (a copy from before a lock would take it away: 403 otherwise), and hub.json readable; the present files are
+  // kept first (keep_earlier). The rev goes on from the present one, and every list's rev with it, so a device that held
+  // the old lists brings them together with these. With `"details": true` what was said of each file (names, details)
+  // is put back too (restore_meta), where the copy has them. `GET /api/config/copy/file` gives a copy's own files to a
+  // device with every lock unlocked, for a backup kept off the hub.
+  if ((p == "/api/config/copy" && (m == "POST" || m == "DELETE")) || (p == "/api/config/copies" && m == "GET") || (p == "/api/config/restore" && m == "POST") || (p == "/api/config/copy/file" && m == "GET")) {
     auto copies = []() {
       std::vector<std::pair<string, long long>> out;   // name, size
       each_entry(ROOT, [&](const string &name, bool is_dir, uint64_t size, int64_t) {
         if (!is_dir && copy_name_ok(name)) out.push_back({name, static_cast<long long>(size)});
       });
-      std::sort(out.begin(), out.end());
+      // By the time each was made, whichever kind it is.
+      std::sort(out.begin(), out.end(), [](const auto &x, const auto &y) { const string a = x.first.substr(copy_head(x.first)), b = y.first.substr(copy_head(y.first)); return a != b ? a < b : x.first < y.first; });
       return out;
     };
+    auto let_go = [](const string &name) {
+      ::unlink((ROOT + "/" + name).c_str());
+      ::unlink((ROOT + "/" + copy_beside(name, ".tags.json")).c_str());
+      ::unlink((ROOT + "/" + copy_beside(name, ".meta.jsonl")).c_str());
+    };
+    auto asked = [&]() { auto it = req.query.find("copy"); return it == req.query.end() ? string() : it->second; };
     std::lock_guard<std::mutex> g(store_lock);
     if (p == "/api/config/copies") {
       Json out(cJSON_CreateArray());
@@ -4599,31 +4726,73 @@ static http::Response answer(http::Request &req) {
         cJSON_AddStringToObject(o, "copy", name.c_str());
         cJSON_AddStringToObject(o, "at", copy_time(name).c_str());
         cJSON_AddNumberToObject(o, "size", static_cast<double>(size));
+        cJSON_AddBoolToObject(o, "kept", copy_kept(name));
+        cJSON_AddBoolToObject(o, "details", is_file(ROOT + "/" + copy_beside(name, ".meta.jsonl")));
         cJSON_AddItemToArray(out.p, o);
       }
       return json_response(out.p);
+    }
+    if (m == "DELETE") {
+      const string name = asked();
+      if (!copy_name_ok(name) || !is_file(ROOT + "/" + name)) return http::error(404, "no such copy");
+      let_go(name);
+      Json out(cJSON_CreateObject());
+      cJSON_AddStringToObject(out.p, "copy", name.c_str());
+      cJSON_AddBoolToObject(out.p, "letGo", true);
+      return json_response(out.p);
+    }
+    if (p == "/api/config/copy/file") {
+      // A copy's own files, as they are on the disk: what a locked tag or collection holds is in them, so only for a
+      // device that has every lock open (as putting one back is).
+      const string name = asked();
+      auto part = req.query.find("part");
+      const string which = part == req.query.end() ? "settings" : part->second;
+      if (!copy_name_ok(name) || !is_file(ROOT + "/" + name)) return http::error(404, "no such copy");
+      if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty() && !closed_for(*lockset, device).empty())
+        return http::error(403, "unlock every lock on this device first: a copy holds what the locks keep");
+      const string file = ROOT + "/" + (which == "settings" ? name : which == "tags" ? copy_beside(name, ".tags.json") : which == "details" ? copy_beside(name, ".meta.jsonl") : string());
+      if (which != "settings" && which != "tags" && which != "details") return http::error(400, "part: settings, tags or details");
+      if (!is_file(file)) return http::error(404, "the copy has no such part");
+      http::Response r = file_response(file, which == "settings" ? "application/json; charset=utf-8" : "text/plain; charset=utf-8");
+      r.extra += "Cache-Control: no-store\r\n";
+      return r;
     }
     bool intact;
     Json file(read_settings_file(intact));
     if (!intact) return damaged_error("hub.json");
     if (tags_damaged()) return damaged_error("the tags' file (.hub.tags.json)");
     if (p == "/api/config/copy") {
+      auto kq = req.query.find("keep");
+      const bool keep = kq != req.query.end() && kq->second == "1";
+      auto all = copies();
+      if (keep && std::count_if(all.begin(), all.end(), [](const auto &c) { return copy_kept(c.first); }) >= 5) return http::error(409, "five copies are kept already: let one go first");
       const string iso = now_iso();   // 2026-11-22T01:23:45.678Z
       string stamp;
       for (char c : iso.substr(0, 19)) if (std::isdigit(static_cast<unsigned char>(c))) stamp += c;
-      const string name = ".hub.moveover." + stamp.substr(0, 8) + "T" + stamp.substr(8, 6) + "-" + secure::random_hex(2) + ".json";
-      if (!copy_name_ok(name) || !room_for(4096)) return http::error(507, "storage is full");
+      const string name = string(keep ? ".hub.kept." : ".hub.moveover.") + stamp.substr(0, 8) + "T" + stamp.substr(8, 6) + "-" + secure::random_hex(2) + ".json";
+      uint64_t tags_size = 0, meta_size = 0;
+      fs::file_size(tags_file(), tags_size);
+      std::lock_guard<std::mutex> mg(meta_lock);
+      fs::file_size(meta_file(), meta_size);
+      if (!copy_name_ok(name) || !room_for(4096 + tags_size + meta_size)) return http::error(507, "storage is full");
       if (!write_json(ROOT + "/" + name, file.p)) return http::error(500, "could not save");
-      if (is_file(tags_file()) && !copy_file(tags_file(), ROOT + "/" + name.substr(0, name.size() - 5) + ".tags.json")) { ::unlink((ROOT + "/" + name).c_str()); return http::error(500, "could not save"); }
-      auto all = copies();
-      while (all.size() > 3) {   // the oldest let go
-        ::unlink((ROOT + "/" + all.front().first).c_str());
-        ::unlink((ROOT + "/" + all.front().first.substr(0, all.front().first.size() - 5) + ".tags.json").c_str());
-        all.erase(all.begin());
+      // The tags, and what was said of each file: an empty file where there is none yet, so that putting the copy back
+      // knows nothing was said then (a copy from before 22 November 2026 has no such file, and no details to put back).
+      const string meta_copy = ROOT + "/" + copy_beside(name, ".meta.jsonl");
+      bool ok = !is_file(tags_file()) || copy_file(tags_file(), ROOT + "/" + copy_beside(name, ".tags.json"));
+      if (ok) ok = is_file(meta_file()) ? copy_file(meta_file(), meta_copy) : secure::spit(meta_copy, "", 0600);
+      if (!ok) { let_go(name); return http::error(500, "could not save"); }
+      all = copies();
+      for (size_t i = 0, rolling = static_cast<size_t>(std::count_if(all.begin(), all.end(), [](const auto &c) { return !copy_kept(c.first); })); i < all.size() && rolling > 3; i++) {
+        if (copy_kept(all[i].first)) continue;
+        let_go(all[i].first);   // the oldest let go
+        rolling--;
       }
       Json out(cJSON_CreateObject());
       cJSON_AddStringToObject(out.p, "copy", name.c_str());
       cJSON_AddStringToObject(out.p, "at", copy_time(name).c_str());
+      cJSON_AddBoolToObject(out.p, "kept", keep);
+      cJSON_AddBoolToObject(out.p, "details", true);
       return json_response(out.p);
     }
     string text;
@@ -4631,16 +4800,24 @@ static http::Response answer(http::Request &req) {
     Json body(cJSON_Parse(text.c_str()));
     const string name = str_of(body.p, "copy");
     const cJSON *base = cJSON_GetObjectItemCaseSensitive(body.p, "base");
+    const bool details = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body.p, "details"));
     if (!copy_name_ok(name) || !is_file(ROOT + "/" + name)) return http::error(404, "no such copy");
     if (!cJSON_IsNumber(base)) return http::error(400, "base required: the rev of the settings last seen");
     const cJSON *rev = cJSON_GetObjectItemCaseSensitive(file.p, "rev");
     if (cJSON_IsNumber(rev) && rev->valuedouble > base->valuedouble) return config_response(device, 409);
     if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty() && !closed_for(*lockset, device).empty())
       return http::error(403, "unlock every lock on this device first: putting the settings back could take one away");
+    const string meta_copy = ROOT + "/" + copy_beside(name, ".meta.jsonl");
+    if (details && !is_file(meta_copy)) return http::error(409, "this copy was made without the details: put the settings back without them");
     bool copy_ok;
     Json back(read_kept(ROOT + "/" + name, copy_ok));
     if (!copy_ok || !cJSON_IsObject(back.p)) return http::error(500, "the copy is damaged and was left as it is");
-    const string tags_copy = ROOT + "/" + name.substr(0, name.size() - 5) + ".tags.json";
+    // The details first: lines added, nothing taken away, so a failure here leaves everything as it was.
+    if (details) {
+      std::lock_guard<std::mutex> mg(meta_lock);
+      if (restore_meta(meta_copy) < 0) return http::error(500, "the details could not be put back; nothing else was changed");
+    }
+    const string tags_copy = ROOT + "/" + copy_beside(name, ".tags.json");
     keep_earlier(ROOT + "/hub.json", "hub", false);
     if (is_file(tags_file())) copy_file(tags_file(), ROOT + "/.tags.prev.json");
     // No tags file beside the copy: there was none when it was made (no tags yet, or the tags still inside hub.json),
@@ -5349,6 +5526,20 @@ static http::Response answer(http::Request &req) {
 
   // Take a folder, and everything in it, out of the workspace. The notes
   // folder is the reader's own and stays. Any lock on the folder goes with it.
+  // The folders at the top of the workspace, by name: every one, also one that holds nothing the reader lists (only a
+  // .txt, a .zip), so that Organize asks for the files of each (MIGRATION-READINESS.md, G5: such a folder's files were in
+  // no table). Not a hidden one, the notes', the page's, one served where it is, or one locked to this device.
+  if (p == "/api/files" && m == "GET" && req.query.count("tops") && !req.query.count("path")) {
+    Json out(cJSON_CreateObject());
+    cJSON *list = cJSON_AddArrayToObject(out.p, "folders");
+    Strings found;
+    each_entry(ROOT, [&](const string &name, bool is_dir, uint64_t, int64_t) {
+      if (is_dir && !name.empty() && name[0] != '.' && lower(name) != "notes" && !sys::is_link(ROOT + "/" + name) && !in_page_folder(ROOT + "/" + name) && !hidden_from(device, name)) found.push_back(name);
+    });
+    std::sort(found.begin(), found.end());
+    for (const string &name : found) cJSON_AddItemToArray(list, cJSON_CreateString(name.c_str()));
+    return json_response(out.p);
+  }
   if (p == "/api/files" && m == "GET") {
     Strings parts;
     auto it = req.query.find("path");
@@ -5803,15 +5994,8 @@ static http::Response answer(http::Request &req) {
     }
     if (!lines.empty()) {
       if (!room_for(lines.size() + 1)) return http::error(507, "storage is full");
-      // A line left torn by an append that failed before (the disk full, the power gone) is ended first, so it spoils
-      // only itself; after a failure here the last rev is worked out again from the file, whatever reached it.
-      FILE *f = std::fopen(meta_file().c_str(), "a+b");
-      if (!f) return http::error(500, "could not save");
-      bool ok = true;
-      if (std::fseek(f, -1, SEEK_END) == 0) { const int last = std::fgetc(f); if (last != EOF && last != '\n') { std::fseek(f, 0, SEEK_END); ok = std::fputc('\n', f) != EOF; } }
-      std::fseek(f, 0, SEEK_END);
-      ok = ok && std::fwrite(lines.data(), 1, lines.size(), f) == lines.size();
-      if (std::fclose(f) != 0 || !ok) { meta_rev = -1; return http::error(500, "could not save"); }
+      // After a failure here the last rev is worked out again from the file, whatever reached it.
+      if (!meta_append(lines)) { meta_rev = -1; return http::error(500, "could not save"); }
       meta_rev = rev;
       uint64_t size = 0;
       if (fs::file_size(meta_file(), size) && size > std::max<uint64_t>(1u << 20, 2 * meta_compacted)) compact_meta();

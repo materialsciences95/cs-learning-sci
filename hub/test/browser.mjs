@@ -2348,6 +2348,8 @@ const checks = [
     const q = await searching(PHONE);
     await open(q, 'trips/pictures/photo-1.png');
     await until(q, () => document.querySelector('.viewer.lb .lbFiles'));
+    // TAATAP's word (the top right of every page) is put away over a picture full screen: it lay over this button on a phone.
+    check(t, await q.evaluate(() => { const b = document.querySelector('.viewer.lb .lbFiles'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && (e === b || b.contains(e)) && getComputedStyle(document.getElementById('taatap')).display === 'none'; }), 'a phone\'s lightbox: nothing lies over its buttons (TAATAP\'s word is put away there)');
     await q.tap('.viewer.lb .lbFiles');
     check(t, (await q.evaluate(() => document.querySelector('.viewer.lb .lbFiles').getAttribute('aria-label'))) === 'Search' && await shown(q, '#seek'), 'with the search, a phone\'s lightbox has the search where the list was, and it opens');
   }],
@@ -2634,7 +2636,8 @@ const checks = [
   ['typefaces', async (t) => {
     const p = await page(t);
     const fonts = [];
-    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url()); });
+    // Pinyon Script is TAATAP's word at the top of every page (REVIEW.md 163), fetched with the page: not a reading typeface.
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url()); });
     await open(p, 'c-lessons-project/README.md');
     const before = fonts.length;
     await p.evaluate(() => document.getElementById('settingsBtn').click());
@@ -2914,7 +2917,8 @@ const checks = [
     // the reader's own themes' titles as before; a UI typeface fetched only once chosen, and used (REVIEW.md 80).
     const p = await page(t);
     const fonts = [];
-    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url().split('/').pop()); });
+    // Not Pinyon Script: TAATAP's word, on every page whatever the theme (REVIEW.md 163).
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url().split('/').pop()); });
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane.active .md h1'));
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
@@ -4430,6 +4434,9 @@ const checks = [
     // closed and the page loaded again, with where it was; a folder confirmed, a tag renamed under a parent, exact
     // copies found by content and one taken off; nothing written to the hub until Apply; then each part on the hub.
     const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    // "Added" is in whole seconds: run by itself, this check uploads in the second the scratch workspace was made in, and
+    // its files tied with the sample's (MIGRATION-READINESS.md, G1: a check that stands on its own).
+    await new Promise((r) => setTimeout(r, 1100));
     for (const [f, text] of [['Sorting/ch1/a.md', '# Sort A\n\nOne.\n'], ['Sorting/ch2/b.md', '# Sort B\n\nTwo.\n'], ['Sorting/dup one.txt', 'the same bytes here\n'], ['Elsewhere/dup two.txt', 'the same bytes here\n'], ['Elsewhere/about.md', '# About\n\nBeside the copy.\n']]) await put(f, text);
     await put('Tunes/01 song.wav', silence(1));
     const before = await api('/api/config');
@@ -4578,6 +4585,224 @@ const checks = [
     if (process.env.HUB_SHOTS) await q.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-phone.png') });
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.name !== 'Reading list'), moveOver: null });
+  }],
+  ['organize: kept from before, and put back', async (t) => {
+    // MIGRATION-READINESS.md, G3 and G4 (22 November 2026, asked: "Both"). The first Apply keeps the hub as it was (the
+    // settings, the tags, the names and details) on the hub until let go by hand: later copies do not push it out. It
+    // can be downloaded as one file, which reads back as the hub's own files. "Put back": the tags and collections as
+    // before, the names and details staying unless ticked, then as before too; refused with a lock closed on the
+    // device, in words that say what to do; a copy taken off comes back from what the hub keeps aside; let go by hand.
+    const { readBackup } = await import(pathToFileURL(join(hubDir, 'backup.mjs')).href);
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Keep/one.md', '# One\n\nKept.\n'], ['Keep/two.md', '# Two\n\nKept too.\n'], ['Keep/copy a.txt', 'bytes kept twice over\n'], ['Other/copy b.txt', 'bytes kept twice over\n']]) await put(f, text);
+    for (const c of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(c.copy), 'DELETE');
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => g.tag !== 'keeptag'), { tag: 'keeptag', ts: 1, items: [{ label: 'one', target: 'Keep/one.md', ts: 1 }] }] });
+    await api('/api/meta', 'PUT', { items: [{ path: 'Keep/two.md', fields: { name: 'Two, named before.md' }, at: '0001760000000001-0000-test' }] });
+    const tagsOf = (c) => JSON.stringify((c.tags || []).map((g) => [g.tag, (g.items || []).map((i) => i.target).sort()]).sort());
+    const collsOf = (c) => JSON.stringify((c.collections || []).map((x) => [x.id, x.name, x.tags || null]).sort());
+    const mineOf = async (path) => (await api('/api/meta?since=0')).items.filter((e) => e.path === path).pop()?.mine || {};
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const openOrg = async () => {
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+    };
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    const find = async (words, n) => { await tab('Files'); await until(p, () => document.querySelector('#organize .orgBar input[type="search"]')); await p.fill('#organize .orgBar input[type="search"]', words); await until(p, ([k, has]) => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === k && rows.every((r) => r.dataset.path.includes(has)); }, [n, words.split(',')[0]]); };
+    const pick = (path) => p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), path);
+    const tagThem = async (name) => {
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+      await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+      await p.fill('#gate input', name);
+      await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+      await until(p, () => document.getElementById('gate').hidden);
+    };
+    const apply = async () => {
+      await tab('Changes');
+      await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+      await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    };
+    const keptLines = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgKept li')].map((l) => l.textContent));
+    await openOrg();
+    await find('Keep/, .md', 2);
+    await until(p, () => /B$/.test(document.querySelector('#organize .orgSpace > .orgRow .orgSize')?.textContent || '') && !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 15000);   // the sizes read: the copies are found by them
+    await pick('Keep/one.md');
+    await pick('Keep/two.md');
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await tagThem('kept: later');
+    // A name by hand, at the file's side.
+    await find('Keep/two', 1);
+    await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden]) input[data-key="sideName"]'));
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgSide input[data-key="sideName"]').value === 'Two, named before.md'), 'the name given before is the one shown');
+    await p.fill('#organize .orgSide input[data-key="sideName"]', 'Two, renamed in the migration.md');
+    await p.locator('#organize .orgSide input[data-key="sideName"]').press('Tab');
+    // The exact copy, taken off.
+    await tab('Duplicates');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')), undefined, 15000);
+    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click());
+    await tab('Changes');
+    await until(p, () => document.querySelector('#organize .orgKept p'));
+    check(t, (await keptLines()).length === 0 && await p.evaluate(() => /Nothing yet/.test(document.querySelector('#organize .orgKept').textContent)), 'before the first Apply: nothing kept from before, and the dialog says the next Apply keeps it');
+    const was = await api('/api/config');   // as the hub is before the first Apply (nothing is written before it)
+    await apply();
+    let copies = await api('/api/config/copies');
+    check(t, copies.length === 1 && copies[0].kept && copies[0].details, `the first Apply kept the hub as it was, with the details, until let go (${JSON.stringify(copies)})`);
+    const kept = copies[0].copy;
+    const after = await api('/api/config');
+    check(t, tagsOf(after) !== tagsOf(was) && (await mineOf('Keep/two.md')).name === 'Two, renamed in the migration.md', 'applied: the tag and the new name are on the hub');
+    const removed = (await api('/api/removed')).filter((r) => ['Keep/copy a.txt', 'Other/copy b.txt'].includes(r.from));
+    check(t, removed.length === 1, `one of the two copies was taken off, kept aside (${removed.map((r) => r.from)})`);
+    await until(p, () => document.querySelector('#organize .orgKept li'));
+    check(t, (await keptLines()).length === 1 && /settings, tags, names and details; kept on the hub until let go/.test((await keptLines())[0]), `Changes lists it under "Kept from before" (${await keptLines()})`);
+    // Downloaded: one file, which reads back as the hub's own files as they were before.
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => [...document.querySelectorAll('#organize .orgKept li button')].find((b) => b.textContent === 'download…').click())]);
+    let back = null;
+    try { back = readBackup(readFileSync(await dl.path(), 'utf8')); } catch (e) { back = { error: String(e.message) }; }
+    check(t, /^hub-backup-\d{8}T\d{6}\.json$/.test(dl.suggestedFilename()) && back.files && /"keeptag"/.test(back.files['.hub.tags.json'] || '') && !/kept:later/.test(back.files['.hub.tags.json'] || '') && /Two, named before\.md/.test(back.files['.hub-meta.jsonl'] || '') && !/renamed in the migration/.test(back.files['.hub-meta.jsonl'] || ''), `downloaded as one file (${dl.suggestedFilename()}) that reads back: the tags and the names as they were before (${back.error || Object.keys(back.files)})`);
+    // A second Apply, and three more copies: the one from before the migration is still there.
+    await find('Keep/one', 1);
+    await pick('Keep/one.md');
+    await tagThem('second pass');
+    await apply();
+    for (let i = 0; i < 3; i++) await api('/api/config/copy', 'POST');
+    copies = await api('/api/config/copies');
+    check(t, copies.filter((c) => c.kept).length === 1 && copies.find((c) => c.kept).copy === kept && copies.filter((c) => !c.kept).length === 3, `a second Apply and three more copies later: the one from before is kept, the others roll (${copies.map((c) => (c.kept ? 'kept' : 'rolling')).join()})`);
+    // With a lock closed on this device, putting back is refused, and the dialog says why and what to do.
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    await api('/api/config', 'PUT', { tagLocks: { keeptag: { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const putBack = async (details) => {
+      await tab('Changes');
+      await until(p, () => document.querySelector('#organize .orgKept li'));
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgKept li button')].find((b) => b.textContent === 'put back…').click());
+      await until(p, () => [...document.querySelectorAll('#gate:not([hidden]) button.danger')].some((b) => b.textContent === 'Put it back'));
+      if (details) await p.evaluate(() => document.getElementById('backDetails').click());
+      await p.evaluate(() => [...document.querySelectorAll('#gate button.danger')].find((b) => b.textContent === 'Put it back').click());
+    };
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    await openOrg();
+    await putBack(false);
+    const saidOf = () => [...document.querySelectorAll('#gate p.sub')].map((x) => x.textContent).filter((x) => /Unlock|Not put back|meanwhile/.test(x)).pop() || '';
+    await until(p, saidOf);
+    const refusedWords = await p.evaluate(saidOf);
+    check(t, /Unlock every lock on this device first/.test(refusedWords) && tagsOf(await api('/api/config')) !== tagsOf(was), `with a lock closed on this device, putting back is refused and says what to do (“${refusedWords}”)`);
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => { const g = document.getElementById('gate'); if (!g.hidden) [...g.querySelectorAll('button')].find((b) => /^(×|close|cancel)$/i.test(b.textContent.trim()))?.click(); });
+    await api('/api/unlock', 'POST', { target: '#keeptag', password: 'open sesame' });
+    await api('/api/config', 'PUT', { tagLocks: {} });
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    await openOrg();
+    // Put back, the names and details not ticked: the tags and the collections as before, the name staying, as it says.
+    await putBack(false);
+    await until(p, () => document.getElementById('gate').hidden, undefined, 15000);
+    let now = await api('/api/config');
+    check(t, tagsOf(now) === tagsOf(was) && collsOf(now) === collsOf(was) && JSON.stringify(now.moveOver || null) === JSON.stringify(was.moveOver || null) && JSON.stringify(now.tagLocks || null) === JSON.stringify(was.tagLocks || null), `put back: the tags, the collections, the locks and the Move over record as before (${tagsOf(now) === tagsOf(was)}, ${collsOf(now)} / ${collsOf(was)})`);
+    check(t, (await mineOf('Keep/two.md')).name === 'Two, renamed in the migration.md', 'the names and details stay when not ticked, as the dialog says');
+    // Again, ticked: the name as it was before, on the hub and in the reader.
+    await putBack(true);
+    await until(p, () => document.getElementById('gate').hidden, undefined, 15000);
+    check(t, (await mineOf('Keep/two.md')).name === 'Two, named before.md' && tagsOf(await api('/api/config')) === tagsOf(was), `ticked: the name as it was before the migration (${JSON.stringify(await mineOf('Keep/two.md'))})`);
+    await find('Keep/two', 1);
+    await until(p, () => document.querySelector('#organize .orgSpace > .orgRow .orgName')?.textContent.includes('Two, named before.md'), undefined, 10000).catch(() => {});
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').textContent.includes('Two, named before.md')), 'and the reader shows it under that name again');
+    // The copy taken off comes back from what the hub keeps aside.
+    const got = await api('/api/folder/restore', 'POST', { undo: removed[0]?.undo });
+    check(t, got.restored === removed[0]?.from && existsSync(join(ws, got.restored)), `the copy taken off is put back from “removed folders…” (${JSON.stringify(got)})`);
+    // Let go by hand, and only then gone.
+    await tab('Changes');
+    await until(p, () => document.querySelector('#organize .orgKept li'));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgKept li button')].find((b) => b.textContent === 'let go…').click());
+    await until(p, () => [...document.querySelectorAll('#gate:not([hidden]) button.danger')].some((b) => b.textContent === 'Let it go'));
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.danger')].find((b) => b.textContent === 'Let it go').click());
+    await until(p, () => !document.querySelector('#organize .orgKept li') && /Nothing yet/.test(document.querySelector('#organize .orgKept').textContent));
+    check(t, !(await api('/api/config/copies')).some((c) => c.kept) && !readdirSync(ws).some((n) => n.startsWith('.hub.kept.')), 'let go by hand: no longer on the hub, none of its files left');
+    for (const c of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(c.copy), 'DELETE');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => g.tag !== 'keeptag') });
+  }],
+  ['organize: Apply stopped part way, and gone on with', async (t) => {
+    // MIGRATION-READINESS.md, G5: "Apply stopped between any two steps and run again: nothing doubled, nothing lost".
+    // The hub refuses the tags as Apply sends them (a rename that puts a tag under its own old name, and a tag put on
+    // two files): Apply stops and says so, nothing is marked done that the hub does not have; gone on with, the tag is
+    // renamed once (twice, it was "nest:inner:inner"), the files tagged once, and the record says all that was done.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Stop/a.md', '# Stop A\n\nOne.\n'], ['Stop/b.md', '# Stop B\n\nTwo.\n']]) await put(f, text);
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => !/^nest/.test(g.tag)), { tag: 'nest', ts: 1, items: [{ label: 'a', target: 'Stop/a.md', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await tab('Files');
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'Stop/');
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 2 && rows.every((r) => r.dataset.path.startsWith('Stop/')); });
+    for (const f of ['Stop/a.md', 'Stop/b.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'stopped');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Tags');
+    await until(p, () => [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /#nest/.test(l.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTagLine')].find((l) => /#nest/.test(l.textContent)).querySelector('button.quiet').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'nest:inner');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Rename/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Changes');
+    const applyBtn = () => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent));
+    await until(p, applyBtn);
+    // The hub refuses the tags, each time they are sent.
+    let refused = 0;
+    const refuse = (route) => { refused++; route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"could not save"}' }); };
+    await p.route('**/api/tags', refuse);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Stopped: /.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 20000);
+    await p.waitForTimeout(600);   // the tab is drawn again a moment later: why it stopped is still said then
+    const stopped = await p.evaluate(() => document.querySelector('#organize .orgApplying').textContent);
+    let c = await api('/api/config');
+    const names = () => (c.tags || []).map((g) => g.tag).filter((n) => /^(nest|stopped)/.test(n)).sort().join();
+    check(t, refused > 0 && /could not be sent/.test(stopped) && /goes on from (there|the next step)/.test(stopped) && names() === 'nest', `the hub refusing the tags, Apply stops and says so; the hub's tags are as they were (“${stopped}”; ${names()})`);
+    // Stopped again at the same place: still nothing doubled.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, (n) => new RegExp('^Stopped: ').test(document.querySelector('#organize .orgApplying')?.textContent || '') && !document.querySelector('#organize .orgBody button.main[disabled]'), undefined, 20000);
+    await p.unroute('**/api/tags', refuse);
+    // The page loaded again in between, as a run left for another day is.
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply: go on/.test(b.textContent) && !b.disabled));
+    check(t, await p.evaluate(() => /begun and not finished/.test(document.querySelector('#organize .orgApplying').textContent)), 'the page loaded again: Organize says applying was begun and not finished, and offers to go on');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    c = await api('/api/config');
+    const tag = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n);
+    check(t, names() === 'nest:inner,stopped' && tag('nest:inner').items.map((i) => i.target).join() === 'Stop/a.md', `gone on with: the tag renamed once, what it held kept (${names()}; ${JSON.stringify(tag('nest:inner')?.items.map((i) => i.target))})`);
+    check(t, tag('stopped')?.items.map((i) => i.target).sort().join() === 'Stop/a.md,Stop/b.md', `the tag put on both files, each once (${JSON.stringify(tag('stopped')?.items.map((i) => i.target))})`);
+    const record = await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody ul.groupPlan li')].map((l) => l.textContent));
+    check(t, record.filter((l) => /renamed: #nest → #nest:inner/.test(l)).length === 1 && record.some((l) => /put on files \(2 in all\)/.test(l)), `the record says all that was done, once, though it was done over three presses (${record.join(' | ')})`);
+    check(t, (await api('/api/config/copies')).filter((x) => x.kept).length <= 1, 'and no more than one copy was kept for it');
+    for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^(nest|stopped)/.test(g.tag)) });
   }],
   ['names by pattern', async (t) => {
     // Organize's names by pattern (22 November 2026, asked): the names of downloaded books matched by a pattern with

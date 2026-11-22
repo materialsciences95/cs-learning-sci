@@ -1,5 +1,20 @@
 # Hub — to do
 
+## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173, 174, 175)
+
+Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the hub as it was before a migration is kept: "Both". The state of every gate, with its evidence, is in `MIGRATION-READINESS.md`; this is what was built for them. Branch `claude/project-thread-kj3jgg`, from `claude/new-system` after pull request 85 was merged; no pull request yet ("Several threads at once").
+
+- [x] **G1, a suite that can be trusted.** The three checks that failed on `claude/new-system`: "both ways around" was a real fault on a phone (TAATAP's word over a picture's buttons: fixed, `REVIEW.md` 174); "typefaces" and "panel themes" counted TAATAP's typeface (the checks fixed). "organize" failed run by itself ("Added" is in whole seconds, and its uploads tied with the sample's): it waits a second first. "Writings", "tag thumbnails" and "a file does not take its folder's picture" passed here in the full run and by themselves, unchanged.
+- [x] **G4, the hub as it was before the migration, kept until let go** (`REVIEW.md` 173): the kept copy (`?keep=1`), the details in every copy, `restore` with `"details"`, `copy/file`, `DELETE`; Organize's "Kept from before" and the backup to download; `hub/backup.mjs`.
+- [x] **G3, undo that holds**: the browser check "organize: kept from before, and put back".
+- [x] **G5, first finding**: a top folder with nothing the reader lists (`REVIEW.md` 175).
+- [x] **G5, second finding**: Apply gone on with after a stop (`REVIEW.md` 176): a tag renamed twice, a step marked done that the hub did not have, the record cut short.
+- [ ] G5, the rest of the review (a stop in the folders, collections and removal steps driven by a check; locked things; untrusted text; the search box).
+- [ ] G2 (the app-wide check after a migration), G6 (other devices), G7 (the real size: the user's counts are needed), G8 and G9 (the user's).
+- [ ] `make memory` with a large details' file put back; Windows (`npm run test:own:win`); the iPhone (the download from the installed app above all).
+- [ ] A file at the very top that the reader does not list is still not in Organize's table.
+- [ ] Putting a downloaded backup back from the reader (now by hand: `npm run backup:files`, the hub stopped).
+
 ## Full screen on a phone (22 November 2026, asked; `REVIEW.md` 170)
 
 Asked: "Open books docs in phone in fullscreen by default, with a ~~menu~~ transparent button on top with the others. Actually just a toggle fullscreen button not menu button". On the branch of pull request 85 (into `claude/new-system`).
