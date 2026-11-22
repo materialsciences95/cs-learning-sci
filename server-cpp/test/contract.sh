@@ -236,6 +236,11 @@ run() { # run <port> <root> <log>: the request script
   req "no stamp: applied as before" body -X PUT "${J[@]}" -d '{"text":"no stamp","at":"yesterday"}' "$B/api/notes/stamped-1"
   req "a reply"                 body -X POST "${J[@]}" -d '{"id":"reply-1","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","text":"and also","replyTo":"stamped-1"}' "$B/api/notes"
   req "a reply to no id"        body -X POST "${J[@]}" -d '{"doc":"a/1-doc.md","text":"x","replyTo":"../x"}' "$B/api/notes"
+  # A reply written on a sheet's page (ORGANIZATION.md, step 7): "via" names the sheet, an id and nothing else.
+  req "a note with via kept"    body -X POST "${J[@]}" -d '{"id":"viaone01","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","text":"on the sheet","via":{"sheet":"s1","doc":"x","more":1}}' "$B/api/notes"
+  req "a bad via dropped"       body -X POST "${J[@]}" -d '{"id":"viatwo02","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","text":"no via","via":{"sheet":"../x"}}' "$B/api/notes"
+  req "via note gone"           status-only -X DELETE "$B/api/notes/viaone01"
+  req "bad via note gone"       status-only -X DELETE "$B/api/notes/viatwo02"
   req "stamped note gone"       body -X DELETE "$B/api/notes/stamped-1"
   req "reply gone"              body -X DELETE "$B/api/notes/reply-1"
   echo "## pdf.js character maps and typefaces, and what is not served"; for f in cmaps/78-EUC-H.bcmap standard_fonts/FoxitSerif.pfb standard_fonts/LiberationSans-Regular.ttf standard_fonts/LICENSE_FOXIT cmaps/../../package.json cmaps/x.js; do echo "$f"; curl -s -o /dev/null --path-as-is -D - "$B/vendor/pdfjs/$f" | tr -d '\r' | grep -iE '^(HTTP/|content-type)' | sed 's/^HTTP\/1.1 \([0-9]*\).*/\1/'; done
@@ -349,6 +354,15 @@ run() { # run <port> <root> <log>: the request script
   "$PY" -c 'import json; print(json.dumps({"base":1000000,"collections":[{"id":"g1","name":"Distributed","ts":5,"v":2,"parent":"c1","own":"RAFT","tags":["Raft","raft","mit:ds","bad\u0007","x"*161,"#odd"],"rule":{"kinds":["video","Video","x y","music"],"untagged":True,"tags":["paxos","Paxos"],"types":["question"],"words":"consensus","days":7.5,"where":["papers/"]},"except":{"nothing":1},"keep":["a/1-doc.md","a/1-doc.md","bad\u0007"],"items":[{"target":"b.md#note:n1","ts":6}]},{"id":"g2","name":"Own not among","v":2,"own":"elsewhere","tags":["one"],"except":{"kinds":["video"]},"items":[]},{"id":"k1","name":"Inside a group","parent":"g1","items":[]}]}))' > "$WORK/groups.json"
   req "set collection groups"  body -X PUT "${J[@]}" -d @"$WORK/groups.json" "$B/api/config"
   req "groups: an older reader keeps them" body -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"g1","name":"Renamed by an old reader","ts":9,"parent":"g2","items":[{"target":"c.md","ts":9}]},{"id":"g2","name":"Own not among","v":1,"items":[]}]}' "$B/api/config"
+  # A group that shows notes (ORGANIZATION.md, step 7: the sheets folded in): "show", a notes rule cleaned as a sheet's
+  # ("clips" kept; a Kind id not a note's kind), the layout, and a sheet's hand arrangement; "show" for items alone,
+  # a layout by document and an empty notes rule left out. An older reader sending it with no "v" keeps them all.
+  req "a group that shows notes" body -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"s1","name":"Questions","v":2,"tags":[],"show":"notes","notes":{"types":["question","bad id!"],"kinds":["note","video"],"clips":true,"days":30,"words":"proof"},"group":"type","curated":true,"order":[{"id":"n1"},{"heading":"First"},{"id":"bad id!"}],"hidden":["n2","n2"],"items":[]},{"id":"s2","name":"Plain","v":2,"tags":["one"],"show":"items","notes":{},"group":"doc","items":[]}]}' "$B/api/config"
+  req "notes view: an older reader keeps it" body -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"s1","name":"Renamed by an old reader","items":[]},{"id":"s2","name":"Plain","v":2,"tags":["one"],"items":[]}]}' "$B/api/config"
+  # A reader of steps 3 to 6 (X-Hub-Reader under 6) sends the group with "v": 2 and without what step 7 added: kept as
+  # stored. From the reader of step 7 on (6), a group sent without them has none.
+  req "notes view: a reader before step 7 keeps it" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 5' -d '{"base":1000000,"collections":[{"id":"s1","name":"Renamed by a reader of step 6","v":2,"tags":[],"items":[]}]}' "$B/api/config"
+  req "notes view: taken off by the reader that knows it" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 6' -d '{"base":1000000,"collections":[{"id":"s1","name":"Items alone","v":2,"tags":[],"items":[]}]}' "$B/api/config"
   # Back to the collections set above, for what follows.
   req "collections as before" status-only -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","items":[]},{"id":"c4","name":"Self","items":[]},{"id":"c5","name":"Loop a","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
   # The collections one at a time (the sync dialog, ORGANIZATION.md, Section 10, 6½): each keeps the rev it was last
@@ -368,6 +382,11 @@ run() { # run <port> <root> <log>: the request script
   echo "## collections: nothing changed, nothing written"; curl -s -b "$JAR" -X POST "${J[@]}" -d "{\"base\":$NREV,\"set\":[{\"id\":\"c9\",\"name\":\"New\",\"parent\":\"c2\",\"items\":[]}]}" "$B/api/collections" | colls
   "$PY" -c 'import json,sys; print(json.dumps({"base":int(sys.argv[1]),"set":[{"id":"m%d"%i,"name":"Many","items":[]} for i in range(500)]}))' "$NREV" > "$WORK/many.json"
   echo "## collections: past 500"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" -X POST "${J[@]}" -d @"$WORK/many.json" "$B/api/collections"
+  # A group that shows notes (ORGANIZATION.md, step 7: the sheets folded in): "show", a notes rule cleaned as a sheet's
+  # ("clips" kept; a Kind id not a note's kind), the layout, and a sheet's hand arrangement; "show" for items alone,
+  # a layout by document and an empty notes rule left out. An older reader sending it with no "v" keeps them all.
+  req "a group that shows notes" body -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"s1","name":"Questions","v":2,"tags":[],"show":"notes","notes":{"types":["question","bad id!"],"kinds":["note","video"],"clips":true,"days":30,"words":"proof"},"group":"type","curated":true,"order":[{"id":"n1"},{"heading":"First"},{"id":"bad id!"}],"hidden":["n2","n2"],"items":[]},{"id":"s2","name":"Plain","v":2,"tags":["one"],"show":"items","notes":{},"group":"doc","items":[]}]}' "$B/api/config"
+  req "notes view: an older reader keeps it" body -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"s1","name":"Renamed by an old reader","items":[]},{"id":"s2","name":"Plain","v":2,"tags":["one"],"items":[]}]}' "$B/api/config"
   # Back to the collections set above, for what follows.
   req "collections as before, again" status-only -X PUT "${J[@]}" -d '{"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","items":[]},{"id":"c4","name":"Self","items":[]},{"id":"c5","name":"Loop a","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
   # Alike documents: what the user said ("same" lists, "apart" pairs), cleaned and bounded.
@@ -613,12 +632,12 @@ for l in open(sys.argv[1]):
   echo "## tag unlocked: no tag locks now"; "$PY" -c 'import sys,json; print(sorted(json.load(open(sys.argv[1])).get("tagLocks", {})))' "$R/hub.json"
   # A collection locked, as a folder is: what it holds by name, and its tags as locked tags.
   cp "$R/hub.json" "$WORK/hub.colls"   # the collections there, put back after
-  req "a collection to lock"  status-only -X PUT "${J[@]}" -d '{"collections":[{"id":"lockc","name":"Locked one","v":2,"tags":["Private:Pics"],"items":[{"target":"open/plain.md"}]}]}' "$B/api/config"
+  req "a collection to lock"  status-only -X PUT "${J[@]}" -d '{"collections":[{"id":"lockc","name":"Locked one","v":2,"tags":["Private:Pics"],"show":"notes","notes":{"words":"secret words"},"curated":true,"order":[{"heading":"A heading of mine"}],"hidden":["n1"],"items":[{"target":"open/plain.md"}]}]}' "$B/api/config"
   req "lock the collection"   status-only -X PUT "${J[@]}" -d '{"collLocks":{"lockc":{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="}}}' "$B/api/config"
   curl -s -o /dev/null -b "$JAR" -X POST "$B/api/lock"
   req "collection locked: an item" body "$B/raw/open/plain.md"
   req "collection locked: its tag's item" body "$B/raw/b/page.html"
-  echo "## collection locked: sent shut"; curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print([(x["id"], x.get("items"), x.get("tags"), x.get("locked")) for x in c["collections"] if x["id"] == "lockc"], [(t["tag"], len(t["items"]), t.get("locked")) for t in c["tags"] if t["tag"].startswith("private")])'
+  echo "## collection locked: sent shut"; curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print([(x["id"], x.get("items"), x.get("tags"), x.get("locked"), sorted(x)) for x in c["collections"] if x["id"] == "lockc"], [(t["tag"], len(t["items"]), t.get("locked")) for t in c["tags"] if t["tag"].startswith("private")])'
   req "collection locked: not taken out" status-only -X PUT "${J[@]}" -d '{"collections":[]}' "$B/api/config"
   echo "## collection locked: as stored"; "$PY" -c 'import sys,json; c=json.load(open(sys.argv[1])); print([(x["id"], x["items"], x["tags"]) for x in c["collections"] if x["id"] == "lockc"], sorted(c.get("collLocks", {})))' "$R/hub.json"
   req "unlock the collection" body -X POST "${J[@]}" -d '{"target":"collection:lockc","password":"open sesame"}' "$B/api/unlock"
@@ -755,6 +774,14 @@ open(p,"a").write(last*8000)' "$R/.hub-meta.jsonl"
   # Sound listed and served as sound since 15 November 2026 (REVIEW.md 143): AIFF, FLAC, AAC, Opus, Ogg as ".oga".
   for f in tone.aiff tone.AIF tone.flac tone.aac tone.opus tone.oga; do curl -s -b "$JAR" -X POST --data-binary 'FORMxxxxAIFF' "$B/api/upload?path=sound/$f" > /dev/null; hreq "sound: $f" -H 'Range: bytes=0-3' "$B/raw/sound/$f"; done
   echo "## sound: listed"; curl -s -b "$JAR" "$B/api/docs" | "$PY" -c 'import sys,json; print(" ".join(sorted(d["path"] for d in json.load(sys.stdin) if d["path"].startswith("sound/"))))' | tr -d '\r'
+  # TAATAP's affirmations, shared by the apps of the suite: what is sent is merged in, what is not valid left out, a
+  # removed id kept and winning over an old copy of the list that still has it.
+  req "affirmations, none yet"      body "$B/api/affirmations"
+  req "add affirmations"            body -X POST "${J[@]}" -d '{"items":[{"id":"a1","text":"I am calm","createdAt":"2026-11-01T10:00:00Z"},{"id":"a2","text":"Breathe\nslowly","createdAt":"2026-11-02T10:00:00Z"},{"id":"bad id!","text":"x","createdAt":"2026-11-01T10:00:00Z"},{"id":"a3","text":"   ","createdAt":"2026-11-01T10:00:00Z"},{"id":"a4","text":"ok","createdAt":"yesterday"},{"id":"a5","text":"bell\u0007","createdAt":"2026-11-01T10:00:00Z"}]}' "$B/api/affirmations"
+  req "remove an affirmation"       body -X POST "${J[@]}" -d '{"removed":[{"id":"a1","at":"2026-11-03T10:00:00Z"},{"id":"bad id!","at":"2026-11-03T10:00:00Z"}]}' "$B/api/affirmations"
+  req "an old copy brings none back" body -X POST "${J[@]}" -d '{"items":[{"id":"a1","text":"I am calm","createdAt":"2026-11-01T10:00:00Z"}]}' "$B/api/affirmations"
+  req "affirmations kept"           body "$B/api/affirmations"
+  req "affirmations, not an object" body -X POST "${J[@]}" -d '[1]' "$B/api/affirmations"
   ID="$(curl -s -b "$JAR" "$B/api/devices" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[0]["id"])' | tr -d '\r')"
   req "unpair"                  body -X DELETE "$B/api/devices/$ID"
   req "after unpairing"         body "$B/api/config"

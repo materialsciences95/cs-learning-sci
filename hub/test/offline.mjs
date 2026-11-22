@@ -1101,13 +1101,41 @@ async function sheetsOff(name, userAgent) {
     await p.fill('#gate .card.sheetAsk input', 'Made offline');
     await p.evaluate(() => document.querySelector('#gate button.main').click());
     await until(() => document.querySelector('#panes .pane.active article.sheetPage h1')?.textContent === 'Made offline', null, 20000);
-    const here = await p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { names: (store.get('sheets:' + root) || []).map((s) => s.name), due: store.get('sheetsDue:' + root) }; });
-    check(here.names.includes('Made offline') && here.due === true, `a sheet made with the hub off opens, is kept on this device and is due to be sent (${JSON.stringify(here)})`);
+    // Since step 7 a new sheet is a collection that shows its notes.
+    const here = await p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { names: (store.get('collections:' + root) || []).filter((c) => c.show === 'notes').map((s) => s.name), due: store.get('collectionsDue:' + root) }; });
+    check(here.names.includes('Made offline') && here.due === true, `a sheet made with the hub off (a collection that shows notes) opens, is kept on this device and is due to be sent (${JSON.stringify(here)})`);
     await startHub();
     await start(SHEET);   // the reader started with the hub in reach sends what is due
     let onHub = [];
-    for (let i = 0; i < 120 && !onHub.includes('Made offline'); i++) { await p.waitForTimeout(250); onHub = ((await fetch(base + '/api/config').then((r) => r.json())).sheets || []).map((s) => s.name); }
+    for (let i = 0; i < 120 && !onHub.includes('Made offline'); i++) { await p.waitForTimeout(250); const c = await fetch(base + '/api/config').then((r) => r.json()); onHub = [...(c.sheets || []), ...(c.collections || [])].map((s) => s.name); }
     check(onHub.includes('Made offline') && onHub.includes('Kept sheet'), `once the hub is back, the sheet made offline is on it, beside the one it had (${onHub})`);
+    // Clips in a sheet with the hub off (ORGANIZATION.md, step 7; Section 12, step 1): a clip kept on this device shows
+    // its text; one not kept shows its title and says it is not on this device, never an empty row.
+    const C1 = 'Focus Aid clips/phone/kept clip.md', C2 = 'Focus Aid clips/phone/other clip.md';
+    await fetch(base + '/api/upload?path=' + encodeURIComponent(C1), { method: 'POST', body: '---\ntitle: Kept clip\n---\n\nThe kept clip says this.\n' });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent(C2), { method: 'POST', body: '---\ntitle: Other clip\n---\n\nThe other clip.\n' });
+    const cfgNow = await fetch(base + '/api/config').then((r) => r.json());
+    await json('/api/config', 'PUT', { base: cfgNow.rev, collections: [...(cfgNow.collections || []).filter((c) => c.id !== 'clipsOff'), { id: 'clipsOff', name: 'Clips away', v: 2, tags: [], show: 'notes', notes: { clips: true }, rule: { where: [encodeURIComponent('Focus Aid clips').replace(/%2F/g, '/') + '/phone/kept%20clip.md'] }, items: [] }] });
+    await start('collection:clipsOff/');
+    await until(() => /The kept clip says this/.test(document.querySelector('#panes .sheetClip .sheetClipText')?.textContent || ''), null, 20000);
+    await p.evaluate(() => document.querySelector('#panes .sheetKeep button')?.click());
+    await until(() => /Every document it draws from is on this device/.test(document.querySelector('#panes .sheetKeep')?.textContent || ''), null, 60000);
+    check(await copied(C1), 'the clip the collection draws from kept on this device, read back');
+    const c2 = await fetch(base + '/api/config').then((r) => r.json());
+    await json('/api/config', 'PUT', { base: c2.rev, collections: c2.collections.map((c) => (c.id === 'clipsOff' ? { ...c, rule: { where: [encodeURIComponent('Focus Aid clips').replace(/%2F/g, '/') + '/'] } } : c)) });
+    await start('collection:clipsOff/');
+    await until(() => document.querySelectorAll('#panes .sheetClip').length === 2, null, 20000);
+    await p.waitForTimeout(1000);
+    await stopHub();
+    await start('collection:clipsOff/');
+    await until(() => document.querySelectorAll('#panes .sheetClip').length === 2 && [...document.querySelectorAll('#panes .sheetClip .sheetClipText')].every((b) => b.textContent.trim() !== '…'), null, 20000);
+    const rowsOff = await p.evaluate(() => [...document.querySelectorAll('#panes .sheetClip')].map((r) => [r.querySelector('.quote').textContent, r.querySelector('.sheetClipText').textContent.trim()]));
+    const k = rowsOff.find((r) => r[0] === 'Kept clip'), o = rowsOff.find((r) => r[0] === 'Other clip');
+    check(k && /The kept clip says this/.test(k[1]) && o && /Not on this device/.test(o[1]), `with the hub off: the kept clip's text from this device, the other its title and "not on this device" (${JSON.stringify(rowsOff)})`);
+    await startHub();
+    const c3 = await fetch(base + '/api/config').then((r) => r.json());
+    await json('/api/config', 'PUT', { base: c3.rev, collections: (c3.collections || []).filter((c) => c.id !== 'clipsOff') });   // as it was
+    rmSync(join(ws, 'Focus Aid clips'), { recursive: true, force: true });
   } catch (e) { check(false, 'sheets with the hub off: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
@@ -1667,8 +1695,7 @@ async function musicOff(name, userAgent) {
     await p.goto(base + '/?doc=' + encodeURIComponent('kind:music/'));
     await until(() => document.querySelector('.pane.active .musicBar'), null, 20000);
     await p.evaluate(() => navigator.serviceWorker.ready);
-    await until(() => [...document.querySelectorAll('.pane.active .musicBar button')].some((b) => /read the details of/.test(b.textContent)), null, 20000);
-    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicBar button')].find((b) => /read the details of/.test(b.textContent)).click());
+    // Read by the page itself while it is open (asked 22 November 2026); nothing to press.
     await openAlbum();
     check((await albumOrder()).join() === 'Album test/z first.mp3,Album test/a second.mp3', 'with the hub in reach, the tracks read on the device and grouped as their album, in track order');
     const kept = await p.evaluate(async () => { const { store } = await import('/local.js'); for (let i = 0; i < 40; i++) { if (Object.keys(localStorage).every((k) => !k.startsWith('meta:'))) { const db = await new Promise((ok) => { const r = indexedDB.open('hub'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); if (db) { const keys = await new Promise((ok) => { const t = db.transaction('kv').objectStore('kv').getAllKeys(); t.onsuccess = () => ok(t.result); t.onerror = () => ok([]); }); db.close(); if (keys.some((k) => String(k).startsWith('plain|meta:'))) return 'larger'; } } await new Promise((ok) => setTimeout(ok, 250)); } return Object.keys(localStorage).some((k) => k.startsWith('meta:')) ? 'small' : 'none'; });

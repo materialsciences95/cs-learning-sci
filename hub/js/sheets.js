@@ -29,6 +29,7 @@ export function validRule(rule) {
   if (Number.isFinite(r.days) && r.days >= 1 && r.days <= 36500) out.days = Math.floor(r.days);
   else if (Number.isFinite(r.since) && r.since >= 0) out.since = r.since;
   if (typeof r.words === 'string' && r.words.trim()) out.words = r.words.trim().slice(0, 200);
+  if (r.clips === true) out.clips = true;   // Focus Aid's clips shown as passages (ORGANIZATION.md, step 7)
   return out;
 }
 // The list as the hub or this device kept it, with anything that is not a sheet left out; null if it is no list.
@@ -76,7 +77,7 @@ export function threads(notes) {
     if (r === n) tops.push(n);
     else (under.get(r.id) || under.set(r.id, []).get(r.id)).push(n);
   }
-  for (const list of under.values()) list.sort((x, y) => when(x) - when(y));
+  for (const [k, list] of under) if (list.length > 1) under.set(k, byTime(list, when));
   return { tops, under };
 }
 
@@ -98,33 +99,70 @@ export function matches(rule, n, replies, ctx) {
   return true;
 }
 
+// A reply to a clip (ORGANIZATION.md, Section 12, step 2): a note on a clip's file that answers no other note and is on
+// no passage of it (no words, no place, no moment): written under the clip's row, on a sheet.
+export const onClip = (n, isClip) => !!n && !n.replyTo && !n.quote && !n.anchor && !n.mg && !n.media && isClip(n.doc);
+
 // What a sheet shows: the top notes its rule finds, each with its replies ({ note, replies }), oldest first.
 // A note carried to another version of its document is a copy of the one it came from (`from.id`): where both are
 // found, only the copy is shown (the later version's), so one remark is not there twice.
+// With `rule.clips` and `ctx.clips` (the clips there are: [{ path, title, ts }], ts the file's last change), each clip
+// the rule finds is a row of its own, { clip, replies } (Section 12, step 1): a passage that is the clip's own text and
+// counts as a bare highlight (no type: a rule that asks for types does not find it); `where` is its path, the time its
+// file's, `words` its title and, where `ctx.clipText(path)` has it (the text on this device), its text. The notes on
+// a clip that are replies to it (`onClip`) are under its row and not rows of their own while the rule finds it.
+// `ctx.member(doc)`, where given, is the place it must be in as well (a collection's notes view: what it holds).
 export function matching(sheet, notes, ctx) {
-  const { tops, under } = threads(notes), rule = sheet.rule || {};
-  const found = tops.filter((n) => matches(rule, n, under.get(n.id) || [], ctx));
+  const rule = sheet.rule || {}, member = ctx.member || (() => true);
+  const clips = rule.clips && Array.isArray(ctx.clips) ? ctx.clips.filter((c) => member(c.path) && clipMatches(rule, c, ctx)) : [];
+  const shown = new Set(clips.map((c) => c.path)), isShown = (doc) => shown.has(doc);
+  const { tops, under } = threads(notes);
+  const onShown = new Map();
+  for (const n of tops) if (onClip(n, isShown)) (onShown.get(n.doc) || onShown.set(n.doc, []).get(n.doc)).push(n, ...(under.get(n.id) || []));
+  const found = tops.filter((n) => !onClip(n, isShown) && member(n.doc) && matches(rule, n, under.get(n.id) || [], ctx));
   const carried = new Set(found.map((n) => n.from?.id).filter(Boolean));
-  return found.filter((n) => !carried.has(n.id)).sort((x, y) => when(x) - when(y)).map((n) => ({ note: n, replies: under.get(n.id) || [] }));
+  const rows = found.filter((n) => !carried.has(n.id)).map((n) => ({ note: n, replies: under.get(n.id) || [] }));
+  for (const c of clips) rows.push({ clip: c, replies: (onShown.get(c.path) || []).sort((x, y) => when(x) - when(y)) });
+  return byTime(rows, rowTime);
 }
+// Oldest first, each time worked out once (20,000 notes: a date read twice per comparison was most of the work).
+const byTime = (list, time) => list.map((x, i) => [time(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((t) => t[2]);
+// A clip's row, against the parts of a rule that a clip has.
+export function clipMatches(rule, c, ctx) {
+  if (rule.types?.length) return false;   // a clip has no highlight type
+  if (rule.kinds?.length && !rule.kinds.includes('highlight')) return false;   // it counts as a bare highlight
+  if (rule.where?.length && !ctx.inWhere?.(c.path)) return false;
+  const from = rule.days ? (ctx.now ?? Date.now()) - rule.days * 86400000 : rule.since || 0;
+  if (from && (Number(c.ts) || 0) < from) return false;
+  if (rule.words) {
+    const all = fold([c.title, ctx.clipText?.(c.path) || ''].join(' '));
+    if (!fold(rule.words).split(' ').every((w) => all.includes(w))) return false;
+  }
+  return true;
+}
+// A row's document, type and time, whichever it is.
+export const rowDoc = (r) => (r.clip ? r.clip.path : r.note.doc);
+export const rowTime = (r) => (r.clip ? Number(r.clip.ts) || 0 : when(r.note));
+export const rowKey = (r) => (r.clip ? 'clip:' + r.clip.path : r.note.id);
 
 // The found, laid out: [{ key, label, rows }]. By document (in the order `ctx.docOrder` gives, a document's own
 // oldest first), by highlight type (in the order of `ctx.types`, those with none last), or by day (the latest first).
 // `ctx.docTitle(path)`, `ctx.typeName(id)` and `ctx.dayLabel(ms)` say what each is called.
 export function grouped(rows, by, ctx) {
   const out = new Map();
-  const put = (key, label, row) => (out.get(key) || out.set(key, { key, label, rows: [] }).get(key)).rows.push(row);
+  // `label` is worked out once a group, not once a row: a date's name costs a tenth of a millisecond, 20,000 of them two seconds.
+  const put = (key, label, row) => (out.get(key) || out.set(key, { key, label: label(), rows: [] }).get(key)).rows.push(row);
   if (by === 'type') {
     const order = ctx.types || [];
-    for (const r of rows) { const t = order.includes(r.note.type) ? r.note.type : ''; put(t, t ? ctx.typeName(t) : 'No type', r); }
+    for (const r of rows) { const t = order.includes(r.note?.type) ? r.note.type : ''; put(t, () => (t ? ctx.typeName(t) : 'No type'), r); }
     return [...out.values()].sort((a, b) => (a.key ? order.indexOf(a.key) : order.length) - (b.key ? order.indexOf(b.key) : order.length));
   }
   if (by === 'date') {
     const day = (ms) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
-    for (const r of [...rows].reverse()) { const d = day(when(r.note)); put(String(d), ctx.dayLabel(d), r); }
+    for (const r of [...rows].reverse()) { const d = day(rowTime(r)); put(String(d), () => ctx.dayLabel(d), r); }
     return [...out.values()];
   }
-  for (const r of rows) put(r.note.doc, ctx.docTitle(r.note.doc), r);
+  for (const r of rows) put(rowDoc(r), () => ctx.docTitle(rowDoc(r)), r);
   const order = ctx.docOrder || [], at = (k) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
   return [...out.values()].sort((a, b) => at(a.key) - at(b.key) || a.label.localeCompare(b.label));
 }
@@ -139,5 +177,37 @@ export function ruleLine(rule, ctx) {
   if (rule.days) parts.push(rule.days === 1 ? 'the last day' : `the last ${rule.days} days`);
   else if (rule.since) parts.push('since ' + ctx.dateLabel(rule.since));
   if (rule.words) parts.push(`“${rule.words}”`);
+  if (rule.clips) parts.push('with clips');
   return parts.length ? parts.join(' · ') : 'every highlight and note';
+}
+
+// ---- sheets folded into collections (ORGANIZATION.md, step 7) ------------------------------------------------------
+// A collection that shows notes is a group of tags (`v: 2`) with `show: 'notes' | 'both'` and `notes`, a sheet's rule
+// without its places: where the notes are is what the collection holds (its tags, its rule, less its exclusion, plus
+// what was taken back), or, for one that holds nothing by any of those, every document. Its layout is `group` (as a
+// sheet's), and a sheet's hand arrangement is carried as `curated`, `order` and `hidden`.
+export const SHOWS = ['items', 'notes', 'both'];
+export const showsNotes = (c) => !!c && (c.show === 'notes' || c.show === 'both');
+export const holdsBy = (c) => !!c && ((c.tags || []).length > 0 || Object.keys(c.rule || {}).length > 0 || (c.keep || []).length > 0 || (c.items || []).length > 0);
+// A collection's notes rule as a sheet's rule: no places of its own (they are the collection's).
+export const notesRule = (c) => { const r = validRule(c?.notes); delete r.where; return r; };
+
+// A sheet as a collection that shows its notes, its id kept (so `sheet:<id>/` everywhere can go on to
+// `collection:<id>/`). Its places become what the collection holds: a `#tag` its tag, a folder that is a tag's
+// (`ctx.tagOf(target)`: the tag that holds that folder, from step 5, or null) that tag, anything else the collection's
+// rule's `where`. Its types, kinds, time, words and clips are its notes rule; its layout and arrangement are kept.
+export function sheetToCollection(sheet, ctx = {}) {
+  const r = validRule(sheet.rule), tags = [], where = [];
+  for (const t of r.where || []) {
+    const tag = t.startsWith('#') ? t.slice(1) : ctx.tagOf?.(t) || '';
+    if (tag && !tags.some((x) => x.toLowerCase() === tag.toLowerCase())) tags.push(tag);
+    else if (!tag) where.push(t);
+  }
+  delete r.where;
+  const c = { id: sheet.id, name: sheet.name, ...(Number.isFinite(sheet.ts) ? { ts: sheet.ts } : {}), v: 2, tags, items: [], show: 'notes' };
+  if (where.length) c.rule = { where };
+  if (Object.keys(r).length) c.notes = r;
+  if (sheet.group && sheet.group !== 'doc') c.group = sheet.group;
+  if (sheet.curated) Object.assign(c, { curated: true, order: sheet.items || [], hidden: sheet.hidden || [] });
+  return c;
 }

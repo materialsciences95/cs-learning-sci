@@ -26,6 +26,7 @@
 #include <set>
 #include <sstream>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include <mbedtls/pkcs5.h>
@@ -1293,7 +1294,7 @@ static bool plain_text(const cJSON *v, size_t most) {
 // step 3: one rule language, the reader's js/rules.js). Every part optional, each left out when empty: "where"
 // (targets as a collection's items are, up to 1000 bytes), up to 50 of each list; "days" (the last so many, 1 to 36500)
 // or "since" (a time); "words" (text, up to 200 bytes). For a sheet ("notes"): "types" (highlight type ids) and "kinds"
-// ("note", "highlight"). For a collection: "tags" (tag names, text up to 160 bytes, each once in lower case), "kinds"
+// ("note", "highlight") and, since 22 November 2026 (ORGANIZATION.md, step 7), "clips" (true: clips shown as passages). For a collection: "tags" (tag names, text up to 160 bytes, each once in lower case), "kinds"
 // (Kind ids: 1 to 20 small letters) and "untagged" (true). Data, never code: the server reads nothing in it beyond this.
 // A tag's name as a list of a collection gives it: any "#" before it is not part of it (as the reader's cleanName).
 static string unhash(const char *t) { string s = t ? t : ""; size_t at = s.find_first_not_of('#'); return at == string::npos ? "" : s.substr(at); }
@@ -1333,6 +1334,7 @@ static cJSON *clean_rule(const cJSON *rule, bool notes) {
     if (n) cJSON_AddItemToObject(r, key, out); else cJSON_Delete(out);
   }
   if (!notes && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rule, "untagged"))) cJSON_AddBoolToObject(r, "untagged", true);
+  if (notes && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rule, "clips"))) cJSON_AddBoolToObject(r, "clips", true);   // Focus Aid's clips shown as passages (step 7)
   const cJSON *days = cJSON_GetObjectItemCaseSensitive(rule, "days"), *since = cJSON_GetObjectItemCaseSensitive(rule, "since"), *words = cJSON_GetObjectItemCaseSensitive(rule, "words");
   if (cJSON_IsNumber(days) && days->valuedouble >= 1 && days->valuedouble <= 36500) cJSON_AddNumberToObject(r, "days", static_cast<double>(static_cast<long>(days->valuedouble)));
   else if (cJSON_IsNumber(since) && since->valuedouble >= 0) cJSON_AddNumberToObject(r, "since", since->valuedouble);
@@ -1760,6 +1762,106 @@ static cJSON *hubs_json(const std::vector<Hub> &hubs) {
   }
   return arr;
 }
+// TAATAP's affirmations, one list shared by every app of the suite (the job app's companion, Time and Money's desktop
+// app, this reader): kept in the state folder, like the list of hubs, so it is the same whichever workspace is open.
+// Only added and removed, never edited. A removed id is kept with the time it was removed and wins for ever, so an
+// app that had not yet heard of the removal cannot bring it back; merging is a union of each, in any order, any number
+// of times (SUITE.html, "Syncing"). API.md, "Affirmations".
+struct Affirmation { string id, text, created; };
+static std::mutex affirm_lock;
+static const size_t AFFIRM_ITEMS = 2000, AFFIRM_REMOVED = 10000, AFFIRM_TEXT = 2000;
+static bool affirm_id(const string &v) {
+  return !v.empty() && v.size() <= 100 && std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '_' || c == ':' || c == '-'; });
+}
+static bool affirm_time(const string &v) {
+  if (v.size() < 11 || v.size() > 40 || v[4] != '-' || v[7] != '-' || v[10] != 'T') return false;
+  for (int i : {0, 1, 2, 3, 5, 6, 8, 9}) if (!std::isdigit(static_cast<unsigned char>(v[i]))) return false;
+  return std::all_of(v.begin(), v.end(), [](unsigned char c) { return c > 32 && c < 127; });
+}
+// Not empty, no control characters but newline and tab, at most 2000 UTF-16 units (as the apps count, in JavaScript).
+static bool affirm_text(const string &v) {
+  size_t units = 0;
+  bool seen = false;
+  for (unsigned char c : v) {
+    if ((c < 32 && c != '\n' && c != '\t') || c == 127) return false;
+    if ((c & 0xC0) != 0x80) units += c >= 0xF0 ? 2 : 1;
+    if (!std::isspace(c)) seen = true;
+  }
+  return seen && units <= AFFIRM_TEXT;
+}
+// `intact` is false for a file there that cannot be read: it is then neither shown as empty nor written over.
+static void read_affirmations(std::map<string, Affirmation> &items, std::map<string, string> &removed, bool &intact) {
+  string text;
+  intact = true;
+  if (!secure::slurp(STATE + "/affirmations.json", text)) return;
+  Json file(cJSON_Parse(text.c_str()));
+  if (!cJSON_IsObject(file.p)) { intact = false; return; }
+  const cJSON *e;
+  cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(file.p, "removed")) {
+    const string id = str_of(e, "id"), at = str_of(e, "at");
+    if (affirm_id(id) && affirm_time(at)) removed[id] = at;
+  }
+  cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(file.p, "items")) {
+    Affirmation a{str_of(e, "id"), str_of(e, "text"), str_of(e, "createdAt")};
+    if (affirm_id(a.id) && affirm_text(a.text) && affirm_time(a.created) && !removed.count(a.id)) items[a.id] = a;
+  }
+}
+// Merges what was sent into what is kept; true if anything changed. Each kind is a union: an id removed is taken out
+// of the items; the earliest time it was removed is kept; for one id sent twice with different words (no app does
+// that) the earlier, then the smaller, wins, so the order things arrive in never matters.
+static bool merge_affirmations(std::map<string, Affirmation> &items, std::map<string, string> &removed, const cJSON *body) {
+  bool changed = false;
+  const cJSON *e;
+  size_t seen = 0;
+  cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(body, "removed")) {
+    if (++seen > AFFIRM_REMOVED) break;
+    const string id = str_of(e, "id"), at = str_of(e, "at");
+    if (!affirm_id(id) || !affirm_time(at)) continue;
+    auto r = removed.find(id);
+    if (r == removed.end() || at < r->second) { removed[id] = at; changed = true; }
+    if (items.erase(id)) changed = true;
+  }
+  seen = 0;
+  cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(body, "items")) {
+    if (++seen > AFFIRM_ITEMS) break;
+    Affirmation a{str_of(e, "id"), str_of(e, "text"), str_of(e, "createdAt")};
+    if (!affirm_id(a.id) || !affirm_text(a.text) || !affirm_time(a.created) || removed.count(a.id)) continue;
+    auto have = items.find(a.id);
+    if (have == items.end()) { if (items.size() < AFFIRM_ITEMS) { items[a.id] = a; changed = true; } continue; }
+    if (std::tie(a.created, a.text) < std::tie(have->second.created, have->second.text)) { have->second = a; changed = true; }
+  }
+  // Past the limit the removals longest ago are let go of; an app that kept one of those that long is the only loss.
+  while (removed.size() > AFFIRM_REMOVED) {
+    auto oldest = std::min_element(removed.begin(), removed.end(), [](const auto &x, const auto &y) { return x.second < y.second; });
+    removed.erase(oldest);
+    changed = true;
+  }
+  return changed;
+}
+static cJSON *affirmations_json(const std::map<string, Affirmation> &items, const std::map<string, string> &removed) {
+  cJSON *out = cJSON_CreateObject();
+  std::vector<const Affirmation *> order;
+  for (const auto &i : items) order.push_back(&i.second);
+  // Newest first, as the apps list them.
+  std::sort(order.begin(), order.end(), [](const Affirmation *x, const Affirmation *y) { return std::tie(y->created, x->id) < std::tie(x->created, y->id); });
+  cJSON *arr = cJSON_AddArrayToObject(out, "items");
+  for (const Affirmation *a : order) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "id", a->id.c_str());
+    cJSON_AddStringToObject(o, "text", a->text.c_str());
+    cJSON_AddStringToObject(o, "createdAt", a->created.c_str());
+    cJSON_AddItemToArray(arr, o);
+  }
+  cJSON *gone = cJSON_AddArrayToObject(out, "removed");
+  for (const auto &r : removed) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "id", r.first.c_str());
+    cJSON_AddStringToObject(o, "at", r.second.c_str());
+    cJSON_AddItemToArray(gone, o);
+  }
+  return out;
+}
+
 // What a typed address comes down to: scheme and host in lower case, the
 // port unless it is the usual one, and nothing after it. "" if it is no address.
 static string origin_of(const string &typed) {
@@ -3253,7 +3355,15 @@ static std::map<string, const cJSON *> stored_groups_of(const cJSON *stored) {
 // (collections do not nest). One sent with no "v" whose stored one is a group (a reader from before step 3) keeps the
 // stored group's fields: an older reader cannot turn a group back into a folder by not knowing of it. `all_items`
 // counts the items of every collection cleaned so far.
-static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSON *> &stored_groups, int &all_items) {
+// `reader`: the X-Hub-Reader the request carried (0 for none). A reader before 6 (steps 3 to 6) knows groups but not
+// what step 7 added to them, and drops those fields when it writes a group back: for it, they are kept as stored.
+static int reader_of(const http::Request &req) {
+  const string rv = req.header("x-hub-reader");
+  if (rv.empty() || rv.size() > 6 || !std::all_of(rv.begin(), rv.end(), [](unsigned char ch) { return std::isdigit(ch); })) return 0;
+  return std::stoi(rv);
+}
+static constexpr int READER_NOTES = 6;   // the first reader that writes a group's notes view (ORGANIZATION.md, step 7)
+static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSON *> &stored_groups, int &all_items, int reader = READER_NOTES) {
   const cJSON *id = cJSON_GetObjectItemCaseSensitive(c, "id"), *name = cJSON_GetObjectItemCaseSensitive(c, "name"), *parent = cJSON_GetObjectItemCaseSensitive(c, "parent");
   const cJSON *ts = cJSON_GetObjectItemCaseSensitive(c, "ts"), *items = cJSON_GetObjectItemCaseSensitive(c, "items");
   if (!coll_id(id) || !coll_plain(name, 100)) return nullptr;
@@ -3294,6 +3404,38 @@ static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSO
       all_items++;
     }
     if (nk) cJSON_AddItemToObject(o, "keep", keep); else cJSON_Delete(keep);
+    // A group that shows notes as well as, or in place of, its items (22 November 2026; ORGANIZATION.md, step 7: the
+    // sheets folded in): "show" ("notes" or "both"; left out for items alone), "notes" (a sheet's rule: clean_rule with
+    // notes), "group" ("type" or "date"; left out for by document), and a sheet's hand arrangement, "curated" with
+    // "order" ([{ "id" } | { "heading" }]) and "hidden" (note ids), counted with the items.
+    // From a reader that does not know them (before 6), as the hub has them for this group, if it has it.
+    const cJSON *nv = reader < READER_NOTES && sg != stored_groups.end() && from == c ? sg->second : from;
+    const string show = str_of(nv, "show"), lay = str_of(nv, "group");
+    if (show == "notes" || show == "both") cJSON_AddStringToObject(o, "show", show.c_str());
+    cJSON *nr = clean_rule(cJSON_GetObjectItemCaseSensitive(nv, "notes"), true);
+    if (cJSON_GetArraySize(nr)) cJSON_AddItemToObject(o, "notes", nr); else cJSON_Delete(nr);
+    if (lay == "type" || lay == "date") cJSON_AddStringToObject(o, "group", lay.c_str());
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(nv, "curated"))) {
+      cJSON_AddBoolToObject(o, "curated", true);
+      cJSON *order = cJSON_CreateArray(), *hidden = cJSON_CreateArray();
+      const cJSON *x;
+      cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(nv, "order")) {
+        const cJSON *nid = cJSON_GetObjectItemCaseSensitive(x, "id"), *head = cJSON_GetObjectItemCaseSensitive(x, "heading");
+        if (all_items >= COLL_ITEMS_ALL || (!coll_id(nid) && !coll_plain(head, 200))) continue;
+        cJSON *y = cJSON_CreateObject();
+        if (coll_id(nid)) cJSON_AddStringToObject(y, "id", nid->valuestring); else cJSON_AddStringToObject(y, "heading", head->valuestring);
+        cJSON_AddItemToArray(order, y);
+        all_items++;
+      }
+      std::set<string> seen_hidden;
+      cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(nv, "hidden")) {
+        if (all_items >= COLL_ITEMS_ALL || !coll_id(x) || !seen_hidden.insert(x->valuestring).second) continue;
+        cJSON_AddItemToArray(hidden, cJSON_CreateString(x->valuestring));
+        all_items++;
+      }
+      cJSON_AddItemToObject(o, "order", order);
+      cJSON_AddItemToObject(o, "hidden", hidden);
+    }
   }
   const cJSON *it;
   if (cJSON_IsArray(items)) cJSON_ArrayForEach(it, items) {
@@ -3378,7 +3520,15 @@ static http::Response config_response(const string &device, int status = 200) {
       cJSON *x;
       cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(cfg.p, "collections")) {
         if (str_of(x, "id") != k.substr(11)) continue;
-        for (const char *f : {"items", "keep", "tags", "rule", "except", "own"}) cJSON_DeleteItemFromObjectCaseSensitive(x, f);
+        // What may be said of it: its name and shape, never anything it holds or shows (an allowlist, so a field added
+        // later is shut too: since step 7 a group's notes rule, its order of notes and headings, its hidden notes; its "show" stays).
+        for (cJSON *f = x->child; f;) {
+          cJSON *next = f->next;
+          const string field = f->string ? f->string : "";
+          // "show" only says what kind of page it is (one of notes): the reader needs it to know a moved sheet's collection.
+          if (field != "id" && field != "name" && field != "v" && field != "ts" && field != "rev" && field != "parent" && field != "show") cJSON_Delete(cJSON_DetachItemViaPointer(x, f));
+          f = next;
+        }
         cJSON_AddItemToObject(x, "items", cJSON_CreateArray());
         cJSON_AddBoolToObject(x, "locked", true);
       }
@@ -3690,7 +3840,8 @@ static http::Response answer(http::Request &req) {
     // Two typefaces made for reading, offered beside the reader's serif and sans: Atkinson Hyperlegible and OpenDyslexic;
     // and, since 25 October 2026, the faces of the panel themes: seven for the reader's controls and headings
     // (DotGothic16, Jersey 10, Handjet, Space Grotesk, DM Mono, Space Mono, Syne Mono) and Ballet, the script of those
-    // themes' titles (all under the SIL Open Font License, from @fontsource in node_modules, or beside the page). A
+    // themes' titles, and Pinyon Script, the script of TAATAP over the page (the affirmations; 22 November 2026)
+    // (all under the SIL Open Font License, from @fontsource in node_modules, or beside the page). A
     // browser fetches one only when it is chosen. Their files by the names @fontsource gives them, and nothing else:
     // for each family its Latin cuts (and Latin Extended where named), the reading faces in four, the others regular.
     if (starts_with(p, "/vendor/fonts/")) {
@@ -3700,6 +3851,7 @@ static http::Response answer(http::Request &req) {
         {"atkinson-hyperlegible", true, true}, {"opendyslexic", false, true},
         {"dotgothic16", true, false}, {"jersey-10", true, false}, {"handjet", true, false}, {"space-grotesk", true, false},
         {"dm-mono", true, false}, {"space-mono", true, false}, {"syne-mono", true, false}, {"ballet", true, false},
+        {"pinyon-script", true, false},   // TAATAP, the affirmations' word (22 November 2026)
       };
       static const std::set<string> CUTS = {"400-normal.woff2", "400-italic.woff2", "700-normal.woff2", "700-italic.woff2"};
       for (const Face &f : FACES) {
@@ -4298,6 +4450,34 @@ static http::Response answer(http::Request &req) {
     return config_response(device);
   }
 
+  // TAATAP's affirmations: the list, or what a device or another app sends merged into it, answered with the whole list.
+  if (p == "/api/affirmations" && (m == "GET" || m == "POST")) {
+    Json body(nullptr);
+    if (m == "POST") {
+      string text;
+      if (int bad = json_body(req, text)) return body_error(bad);
+      body.p = cJSON_Parse(text.c_str());
+      if (!cJSON_IsObject(body.p)) return http::error(400, "json object required");
+    }
+    std::map<string, Affirmation> items;
+    std::map<string, string> removed;
+    bool intact, changed = false;
+    {
+      std::lock_guard<std::mutex> g(affirm_lock);
+      read_affirmations(items, removed, intact);
+      if (!intact) return http::error(500, "affirmations.json in the hub's state folder cannot be read: it was left as it is");
+      if (body.p && merge_affirmations(items, removed, body.p)) {
+        Json file(affirmations_json(items, removed));
+        if (!secure::spit(STATE + "/affirmations.json", dump(file.p, true) + "\n", 0600)) return http::error(500, "could not save");
+        changed = true;
+      }
+    }
+    // Other open readers fetch the list again.
+    if (changed) tell_clients("event: affirmations\ndata: {}\n\n");
+    Json out(affirmations_json(items, removed));
+    return json_response(out.p);
+  }
+
   // A damaged settings file is not papered over with defaults: those would drop the folder locks.
   if (p == "/api/config" && m == "GET") { if (damaged(ROOT + "/hub.json", false)) return damaged_error("hub.json"); return config_response(device); }
   if (p == "/api/config" && m == "PUT") {
@@ -4469,7 +4649,7 @@ static http::Response answer(http::Request &req) {
       const cJSON *c;
       cJSON_ArrayForEach(c, colls) {
         if (cJSON_GetArraySize(clean) >= COLLS_MOST || ids.count(str_of(c, "id"))) continue;
-        cJSON *o = clean_collection(c, stored_groups, all_items);
+        cJSON *o = clean_collection(c, stored_groups, all_items, reader_of(req));
         if (!o) continue;
         ids.insert(str_of(o, "id"));
         cJSON_AddItemToArray(clean, o);
@@ -4825,7 +5005,7 @@ static http::Response answer(http::Request &req) {
     const cJSON *c;
     cJSON_ArrayForEach(c, set) {
       if (sent.count(str_of(c, "id"))) continue;
-      cJSON *o = clean_collection(c, stored_groups, counted);
+      cJSON *o = clean_collection(c, stored_groups, counted, reader_of(req));
       if (!o) continue;
       cJSON_AddItemToArray(keep.p, o);
       sent[str_of(o, "id")] = o;
@@ -4853,7 +5033,10 @@ static http::Response answer(http::Request &req) {
       cJSON_AddItemToArray(out.p, cJSON_Duplicate(kv.second, true));
     }
     int n = 0, items = 0;
-    cJSON_ArrayForEach(c, out.p) { n++; items += cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(c, "items")) + cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(c, "keep")); }
+    cJSON_ArrayForEach(c, out.p) {
+      n++;
+      for (const char *k : {"items", "keep", "order", "hidden"}) items += cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(c, k));   // a curated order and hidden notes count too (step 7)
+    }
     if (n > COLLS_MOST || items > COLL_ITEMS_ALL) return http::error(413, "too many collections: at most 500, holding 20,000 items in all");
     fix_coll_parents(out.p);
     coll_revs(stored, out.p, rev);   // one set as it is stored keeps its rev: nothing changed, nothing written
@@ -5548,6 +5731,10 @@ static http::Response answer(http::Request &req) {
     if (media.p) { cJSON_AddItemToObject(note, "media", media.p); media.p = nullptr; }
     cJSON_AddStringToObject(note, "text", text.c_str());
     if (reply_ok) cJSON_AddStringToObject(note, "replyTo", reply_to.c_str());
+    // Where it was written, when not on its document (22 November 2026; ORGANIZATION.md, step 7, Section 12's step 2):
+    // { "sheet": "<id>" }, the sheet or collection whose page it was written on. An id, nothing else; else left out.
+    if (const cJSON *via = cJSON_GetObjectItemCaseSensitive(body.p, "via"); cJSON_IsObject(via) && coll_id(cJSON_GetObjectItemCaseSensitive(via, "sheet")))
+      cJSON_AddStringToObject(cJSON_AddObjectToObject(note, "via"), "sheet", cJSON_GetObjectItemCaseSensitive(via, "sheet")->valuestring);
     cJSON_AddStringToObject(note, "ts", ts_ok ? own_ts.c_str() : now_iso().c_str());
     cJSON_AddStringToObject(note, "status", text.empty() ? "highlight" : "open");
     if (const string at = str_of(body.p, "at"); stamp_ok(at)) {
