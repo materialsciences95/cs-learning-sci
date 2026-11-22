@@ -47,7 +47,9 @@ The user's own steps for the day of the migration are at the end ("Runbook").
 G1 to G7 come before a full migration; G8 and G9 are the user's devices and the merge. In order where they depend on
 each other: G1 first (every later gate leans on the suite), G2 before G3.
 
-### [ ] G1. A suite that can be trusted
+### [~] G1. A suite that can be trusted
+
+claimed: `claude/project-thread-kj3jgg`, 22 November 2026
 
 - **Why**: every later gate is proved by the browser suite and `test:offline`; while they are red for known reasons, a
   new failure hides among them.
@@ -155,7 +157,7 @@ each other: G1 first (every later gate leans on the suite), G2 before G3.
 
 ## Decisions waiting on the user
 
-- G4: how the state before the migration is kept (a protected copy on the hub, a backup to download, or both).
+- ~~G4: how the state before the migration is kept~~ Decided 22 November 2026: **both** (a protected copy on the hub with `.hub-meta.jsonl` beside it, kept until let go by hand; and a backup to download in Organize before Apply).
 - Whether step 8 (content identity, `ORGANIZATION.md` F4) comes before the migration. Organize finds exact copies by
   the hub's SHA-256 on a press already; without step 8, files from before the hub's index are not merged by content.
 - Whether "Opened" in Organize stays per device.
