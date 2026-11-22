@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,music,writings,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,music,copies,writings,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -132,7 +132,7 @@ let server;
 async function startHub() {
   const hubd = process.env.HUBD || join(repo, 'server-cpp', process.platform === 'win32' ? 'hubd.exe' : 'hubd');
   if (!existsSync(hubd)) throw new Error(`no server at ${hubd}: build it first (cd server-cpp && make)`);
-  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', join(work, 'state'), '--workspaces', join(work, 'workspaces')], { stdio: 'ignore' });
+  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', join(work, 'state'), '--workspaces', join(work, 'workspaces'), '--index-settle', '0'], { stdio: 'ignore' });
   for (let i = 0; i < 50; i++) { try { if ((await fetch(base + '/')).ok) return; } catch { /* not yet */ } await new Promise((ok) => setTimeout(ok, 200)); }
   throw new Error('the hub did not start');
 }
@@ -566,8 +566,10 @@ async function addedOffline(name, userAgent) {
 
   const files = {
     'memo.md': Buffer.from('# Written on the train\n\nAdded with the hub out of reach.\n'),
-    'paper.pdf': pdf(),
-    'photo.png': Buffer.from(PNG, 'base64'),
+    // Bytes of their own: since step 8 the hub's pass knows the sample's kept/paper.pdf and kept/photo.png, and the same
+    // bytes would be one item with those (part "merged" is that case), not files of the inbox.
+    'paper.pdf': Buffer.concat([pdf(), Buffer.from('% added on this device\n')]),
+    'photo.png': Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('added here')]),
     'clash.png': Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('this device')]),   // not photo.png's bytes: those would be one item with it (part "merged")
     'same.wav': silence(1),
   };
@@ -1705,6 +1707,47 @@ async function musicOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The same bytes (ORGANIZATION.md, step 8), with the hub's process stopped, on a phone: two files whose names and titles
+// are nothing alike, the same in their bytes, are one set of versions from the hub's index; with the hub off, the page
+// still counts them so, from the sets kept on this device, and the strip says they are the same bytes without asking.
+async function copiesOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'Copies test'), { recursive: true });
+  const words = 'The same words in both, under names that are nothing alike.\n';
+  writeFileSync(join(ws, 'Copies test', 'one thing.md'), words);
+  writeFileSync(join(ws, 'Copies test', 'zebra other.md'), words);
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const two = () => until(() => [...document.querySelectorAll('.pane.active .item[data-path^="Copies test/"] .versions')].some((b) => b.textContent === '2 versions'), null, 40000);
+  try {
+    // Files put there by hand: found by the hub's pass, a few seconds after it starts.
+    // Asked how far it has got (which does not hold it back, as other requests do) until it has been over everything.
+    for (let i = 0; i < 120; i++) { const st = await (await fetch(base + '/api/index')).json(); if (!st.busy && st.files > 0) break; await new Promise((ok) => setTimeout(ok, 500)); }
+    const sets = (await (await fetch(base + '/api/same')).json()).sets || [];
+    check(sets.some((x) => x.includes('Copies test/one thing.md') && x.includes('Copies test/zebra other.md')), 'the hub’s pass finds the two put there by hand the same');
+    await p.goto(base + '/?doc=' + encodeURIComponent('Copies test/'));
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await two();
+    check(true, 'with the hub in reach, the two are one line, "2 versions"');
+    await p.waitForTimeout(500);   // the sets written to this device's store
+    await stopHub();
+    await p.goto(base + '/?doc=' + encodeURIComponent('Copies test/'));
+    await two();
+    await p.evaluate(() => document.querySelector('.pane.active .item[data-path^="Copies test/"] .versions').click());
+    await until(() => document.querySelectorAll('.pane.active .versionsStrip .version .exact').length === 2);
+    check(true, 'with the hub off, still one set from what this device kept, and the strip says they are the same bytes');
+    await shot('copies-server-off-phone.png');
+  } catch (e) { check(false, 'copies: ' + e.message.split('\n')[0] + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  rmSync(join(ws, 'Copies test'), { recursive: true, force: true });
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // Kinds and the short home (21 November 2026, asked; app.js, kindBody, shortHome, drawKinds; js/kinds.js), with the
 // hub's process stopped, on a phone: the front page is short (the inbox's line, a tile for each Kind, the collections
 // last added to, the apps) with the folders one press away; a Kind's page has what is of that Kind under its tags, the
@@ -2406,6 +2449,8 @@ try {
   if (runs('move')) await moveOff('[move over, as an iPhone] ', IPHONE);
   if (runs('music')) await musicOff('[music] ', null);
   if (runs('music')) await musicOff('[music, as an iPhone] ', IPHONE);
+  if (runs('copies')) await copiesOff('[the same bytes] ', null);
+  if (runs('copies')) await copiesOff('[the same bytes, as an iPhone] ', IPHONE);
   if (runs('writings')) await writingsOff('[writings] ', null);
   if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);

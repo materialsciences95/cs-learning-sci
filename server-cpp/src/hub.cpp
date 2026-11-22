@@ -24,6 +24,8 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
 #include <sstream>
 #include <string_view>
 #include <vector>
@@ -830,7 +832,7 @@ static bool save_served(const std::vector<Served> &list) {
 }
 // Whether a path is in a folder served where it is, every link on the way followed (one that does not exist yet, such
 // as a page inside a book, by the nearest folder above it that does).
-static bool in_served(const string &abs) {
+static bool in_served(const string &abs, const string &root = ROOT) {
   const std::vector<Served> list = served_list();
   if (list.empty()) return false;
   string at = abs, real;
@@ -839,7 +841,7 @@ static bool in_served(const string &abs) {
     if (up.empty() || up == at) return false;
     at = up;
   }
-  for (const Served &f : list) if (f.root == ROOT && (real == f.path || starts_with(real, f.path + "/"))) return true;
+  for (const Served &f : list) if (f.root == root && (real == f.path || starts_with(real, f.path + "/"))) return true;
   return false;
 }
 // What may be read: what is in the workspace, and what is in a folder served where it is.
@@ -2832,11 +2834,21 @@ static bool index_line(const string &line, IndexLine &l) {
   return hex64(l.hex) && clean_parts(l.rel, parts, true) && join(parts) == l.rel;
 }
 // Whether the line still holds: a plain file at its path, inside the workspace, of its size and time.
-static bool index_holds(const string &base, const IndexLine &l) {
+// `served`: a file in a folder served where it is counts (the copies, the pass); merging an upload into one does not
+// (same_in): the hub would then hold the bytes only in a folder it does not own, which can go at any time.
+static bool index_holds(const string &base, const IndexLine &l, bool served = true) {
   const string abs = base + "/" + l.rel;
   struct stat st;
   return ::stat(abs.c_str(), &st) == 0 && S_ISREG(st.st_mode) && static_cast<unsigned long long>(st.st_size) == l.size
-    && static_cast<long long>(st.st_mtime) == l.mtime && within(abs, base);
+    && static_cast<long long>(st.st_mtime) == l.mtime && (within(abs, base) || (served && in_served(abs, base)));   // a folder served where it is: read, never written
+}
+// A line of a folder served where it is whose drive is away (the link at the top of the workspace leads nowhere now):
+// kept when a bucket is written again, so the folder's files are known when it comes back (the pass's by-dir lines,
+// which it trusts, are kept likewise until it is gone through again).
+static bool index_away(const string &base, const IndexLine &l) {
+  const size_t slash = l.rel.find('/');
+  const string top = base + "/" + l.rel.substr(0, slash);
+  return slash != string::npos && sys::is_link(top) && !is_dir(top);
 }
 // The path of a file in `base` with these bytes (its SHA-256 and its size), other than `besides`; "" when there is none.
 static string same_in(const string &base, const string &hex, unsigned long long size, const string &besides = "") {
@@ -2847,30 +2859,108 @@ static string same_in(const string &base, const string &hex, unsigned long long 
   IndexLine l;
   while (std::getline(in, line)) {
     if (line.compare(0, 64, hex) != 0 || !index_line(line, l) || l.size != size || l.rel == besides) continue;
-    if (index_holds(base, l)) found = l.rel;   // the last line that holds: the one indexed latest
+    if (index_holds(base, l, false)) found = l.rel;   // the last line that holds: the one indexed latest (never in a served folder)
   }
   return found;
 }
-static void index_file(const string &base, const string &rel, const string &hex, unsigned long long size, long long mtime, const string &device, const string &sent, const string &label) {
+// By folder (step 8): `.hub-index/by-dir/<16 hex digits of the folder's path>`, lines "size TAB mtime TAB sha256 TAB
+// path", so "is this file indexed as it is now" reads one small file, and the pass over a folder reads it once.
+static uint64_t fnv64(const string &text) {
+  uint64_t h = 1469598103934665603ULL;
+  for (char ch : text) h = (h ^ static_cast<unsigned char>(ch)) * 1099511628211ULL;
+  return h;
+}
+// A bucket written again with only the lines `keep` says yes to (given each line and its number), streamed from the old
+// file into a new one beside it and put in its place: nothing of it is held whole. Returns the new size, or -1.
+template <class Keep> static long long rewrite_lines(const string &file, Keep keep) {
+  std::ifstream in(file);
+  if (!in) return -1;
+  const string tmp = file + "." + secure::random_hex(4) + ".tmp";
+  FILE *f = std::fopen(tmp.c_str(), "wb");
+  if (!f) return -1;
+  string line;
+  bool ok = true;
+  long long size = 0;
+  for (size_t n = 0; ok && std::getline(in, line); n++) {
+    if (!keep(line, n)) continue;
+    line += '\n';
+    ok = std::fwrite(line.data(), 1, line.size(), f) == line.size();
+    size += static_cast<long long>(line.size());
+  }
+  in.close();
+  if (std::fclose(f) != 0 || !ok) { ::unlink(tmp.c_str()); return -1; }
+  if (!sys::replace(tmp, file)) { ::unlink(tmp.c_str()); return -1; }   // on Windows, a file open elsewhere: left as it was
+  return size;
+}
+static string dir_bucket(const string &base, const string &rel) {
+  const unsigned long long h = fnv64(dirname_of(rel));
+  char name[17];
+  std::snprintf(name, sizeof name, "%016llx", h);
+  return base + "/.hub-index/by-dir/" + name;
+}
+static bool dir_line(const string &line, IndexLine &l) {   // the same fields, in the by-folder order
+  size_t a = line.find('\t'), b = a == string::npos ? a : line.find('\t', a + 1), c = b == string::npos ? b : line.find('\t', b + 1);
+  if (c == string::npos) return false;
+  char *end = nullptr;
+  const string sz = line.substr(0, a), mt = line.substr(a + 1, b - a - 1);
+  l.size = std::strtoull(sz.c_str(), &end, 10);
+  if (sz.empty() || *end) return false;
+  l.mtime = std::strtoll(mt.c_str(), &end, 10);
+  if (mt.empty() || *end) return false;
+  l.hex = line.substr(b + 1, c - b - 1);
+  l.rel = line.substr(c + 1);
+  return hex64(l.hex) && !l.rel.empty();
+}
+static std::atomic<unsigned long long> index_gen{1};   // moves with every file indexed: what GET /api/same worked out from
+// The SHA-256 the index has for this file as it is now (its size and time), or "".
+static string indexed_hex(const string &base, const string &rel, unsigned long long size, long long mtime) {
+  std::lock_guard<std::mutex> g(index_lock);
+  std::ifstream in(dir_bucket(base, rel));
+  string line, hex;
+  IndexLine l;
+  while (std::getline(in, line)) if (dir_line(line, l) && l.rel == rel && l.size == size && l.mtime == mtime) hex = l.hex;
+  return hex;
+}
+static uint64_t hash_compacted[256];   // each by-hash bucket's size after it was last written again (0: not since start-up)
+static uint64_t from_compacted = 0;     // by-path.jsonl's size after it was last written again
+static string compacted_root;           // the workspace those are of: another one opened starts them again (under index_lock)
+static void compacted_for(const string &base) {
+  if (compacted_root == base) return;
+  compacted_root = base;
+  std::fill(std::begin(hash_compacted), std::end(hash_compacted), 0);
+  from_compacted = 0;
+}
+static void index_file(const string &base, const string &rel, const string &hex, unsigned long long size, long long mtime, const string &device, const string &sent, const string &label, bool logged = true) {
   if (!hex64(hex)) return;
   std::lock_guard<std::mutex> g(index_lock);
+  index_gen++;
+  {
+    const string bucket = dir_bucket(base, rel);
+    make_dirs(dirname_of(bucket));
+    if (FILE *f = std::fopen(bucket.c_str(), "ab")) {
+      std::fprintf(f, "%llu\t%lld\t%s\t%s\n", size, mtime, hex.c_str(), rel.c_str());
+      std::fclose(f);
+    }
+  }
   const string bucket = bucket_file(base, hex);
   make_dirs(dirname_of(bucket));
   struct stat st;
-  if (::stat(bucket.c_str(), &st) == 0 && st.st_size > (64 << 10)) {
-    // Written again with only the lines that still hold, each path once (its latest line), so a bucket stays small.
-    std::ifstream in(bucket);
-    string line, kept;
-    std::map<string, string> last;
-    IndexLine l;
-    while (std::getline(in, line)) if (index_line(line, l) && index_holds(base, l)) last[l.rel] = line;
-    for (const auto &kv : last) kept += kv.second + "\n";
-    in.close();
-    const string tmp = bucket + "." + secure::random_hex(4) + ".tmp";
-    if (FILE *f = std::fopen(tmp.c_str(), "wb")) {
-      const bool ok = std::fwrite(kept.data(), 1, kept.size(), f) == kept.size();
-      if (std::fclose(f) == 0 && ok) sys::replace(tmp, bucket); else ::unlink(tmp.c_str());
+  const int slot = std::stoi(hex.substr(0, 2), nullptr, 16);
+  compacted_for(base);
+  if (::stat(bucket.c_str(), &st) == 0 && st.st_size > (64 << 10) && static_cast<uint64_t>(st.st_size) > 2 * hash_compacted[slot]) {
+    // Written again with only the lines that still hold, each path once (its latest line), so a bucket stays small; and
+    // only once it has grown to twice what it was the last time, so a bucket of many copies of one file (a folder of
+    // 15,000 pictures of one byte) is not written again at every line added. Held meanwhile: a number for each path.
+    std::unordered_map<uint64_t, size_t> last;   // FNV of the path -> the number of its latest line that holds
+    {
+      std::ifstream in(bucket);
+      string line;
+      IndexLine l;
+      for (size_t n = 0; std::getline(in, line); n++) if (index_line(line, l) && (index_holds(base, l) || index_away(base, l))) last[fnv64(l.rel)] = n;
     }
+    IndexLine l;
+    const long long now = rewrite_lines(bucket, [&](const string &line, size_t n) { if (!index_line(line, l)) return false; auto it = last.find(fnv64(l.rel)); return it != last.end() && it->second == n; });
+    hash_compacted[slot] = now < 0 ? static_cast<uint64_t>(st.st_size) : static_cast<uint64_t>(now);
   }
   if (FILE *f = std::fopen(bucket.c_str(), "ab")) {
     std::fprintf(f, "%s\t%llu\t%lld\t%s\n", hex.c_str(), size, mtime, rel.c_str());
@@ -2888,7 +2978,9 @@ static void index_file(const string &base, const string &rel, const string &hex,
     if (!sent.empty() && sent != rel) cJSON_AddStringToObject(from, "rel", sent.c_str());
     if (!label.empty()) cJSON_AddStringToObject(from, "label", label.c_str());
   }
-  // Bounded until step 8 compacts it: past 16 MB (about 80,000 uploads) nothing more of where things came from is written.
+  // Where things came from, written for an upload (not for the pass, which knows nothing of it). The pass writes it again
+  // without the lines whose file has gone or changed once it is past 4 MB (compact_from); past 16 MB nothing more is written.
+  if (!logged) return;
   const string paths = base + "/.hub-index/by-path.jsonl";
   if (::stat(paths.c_str(), &st) == 0 && st.st_size > (16 << 20)) return;
   if (FILE *f = std::fopen(paths.c_str(), "ab")) {
@@ -2896,6 +2988,391 @@ static void index_file(const string &base, const string &rel, const string &hex,
     std::fwrite(text.data(), 1, text.size(), f);
     std::fclose(f);
   }
+}
+
+// ---- the pass over what was there before the index (ORGANIZATION.md, step 8) ------------------------------------------
+// Uploads are indexed as they arrive (above); the files that were in the workspace before, or were put there by hand, are
+// found by this pass: a thread of its own going through the workspace a folder at a time, reading that folder's by-dir
+// bucket once for what is indexed already and hashing only the files that are not (or that changed), one at a time, in
+// 32 KB pieces, giving way before each piece while a request is being answered, its body sent included (and for 300 ms
+// after the last; never more than PASS_YIELD_MS at a time, so a stream of requests slows it but cannot stop it). The file
+// is closed while it waits (on Windows an open file cannot be renamed or removed), and opened again where it was, if it
+// is still as it was. It begins again from the top after a restart: what was done is found in the buckets and passed
+// over. A folder served where it is is read (hashed), never written: its lines are kept here.
+// What it holds at once, whatever the folder: the keys of what the folder's bucket says is indexed (8 bytes a file, up
+// to KNOWN_MOST), at most PASS_CHUNK names to hash and PASS_DIRS subfolders' names (a wider folder is gone through again
+// for the rest), one bucket line, one 32 KB piece.
+static std::atomic<int> serving{0};                 // answers being given now (http::Options::busy; the live line not counted)
+static std::atomic<long long> served_at{0};          // when the last one ended, in steady milliseconds
+static long long steady_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// How far the pass has got. `seen`, `known`, `hashed`: this pass (or the last, once it ended); `whole`: the last ended
+// having been over everything; `root`: the workspace it was over (GET /api/index says nothing of another's).
+struct PassNow {
+  std::atomic<bool> busy{false}, paused{false}, whole{false};
+  std::atomic<unsigned long long> seen{0}, known{0}, hashed{0}, left{0};   // left: passed over for now (too new, changed while read)
+  std::atomic<long long> ended{0};
+  std::mutex m;
+  string root;   // under m
+};
+static PassNow pass_now;
+static string index_dir(const string &base) { return base + "/.hub-index"; }
+static bool index_paused(const string &base) { return is_file(index_dir(base) + "/paused"); }
+static const long long PASS_YIELD_MS = 2000;
+static bool pass_stop(const string &base) { return root_now() != base || pass_now.paused.load(); }
+static bool pass_quiet() { return serving.load() == 0 && steady_ms() - served_at.load() > 300; }
+// Waits until nothing is being answered (at most PASS_YIELD_MS); false when the pass is to stop (another workspace, or
+// paused from the settings).
+static bool pass_wait(const string &base) {
+  const long long began = steady_ms();
+  for (;;) {
+    if (pass_stop(base)) return false;
+    if (pass_quiet() || steady_ms() - began > PASS_YIELD_MS) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+}
+// A file's SHA-256, read gently (above), as it was listed (`size`, `mtime`); "" when it could not be read through, it
+// changed meanwhile, or the pass was told to stop.
+static string hash_gently(const string &base, const string &abs, uint64_t size, int64_t mtime) {
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  mbedtls_sha256_starts(&ctx, 0);
+  std::vector<unsigned char> buf(32u << 10);
+  fs::Reader f;
+  bool open = false, ok = true;
+  uint64_t at = 0;
+  const auto same_now = [&]() { struct stat st; return ::stat(abs.c_str(), &st) == 0 && static_cast<uint64_t>(st.st_size) == size && static_cast<int64_t>(st.st_mtime) == mtime; };
+  for (;;) {
+    if (!pass_quiet()) {
+      if (open) { f.close(); open = false; }   // not held open across a wait
+      if (!pass_wait(base)) { ok = false; break; }
+    }
+    if (!open) {
+      if (!same_now() || !f.open(abs) || (at && !f.seek(at))) { ok = false; break; }
+      open = true;
+    }
+    const size_t n = f.read(buf.data(), buf.size());
+    if (n > 0) mbedtls_sha256_update(&ctx, buf.data(), n);
+    at += n;
+    if (n < buf.size()) { ok = at == size; break; }
+  }
+  f.close();
+  unsigned char out[32];
+  mbedtls_sha256_finish(&ctx, out);
+  mbedtls_sha256_free(&ctx);
+  return ok && same_now() ? secure::hex(out, sizeof out) : "";
+}
+// A file as the pass knows it: its name, size and time, as one number (FNV-1a), for the folder's set of what is indexed.
+static uint64_t pass_key(const char *name, uint64_t size, int64_t time) {
+  uint64_t h = 1469598103934665603ULL;
+  for (const char *c = name; *c; c++) h = (h ^ static_cast<unsigned char>(*c)) * 1099511628211ULL;
+  for (int i = 0; i < 8; i++) h = (h ^ ((size >> (8 * i)) & 0xff)) * 1099511628211ULL;
+  for (int i = 0; i < 8; i++) h = (h ^ ((static_cast<uint64_t>(time) >> (8 * i)) & 0xff)) * 1099511628211ULL;
+  return h;
+}
+// A name the pass passes over: what an upload could not be named (a control character, a backslash), so that a line of
+// the index is never broken by one.
+static bool pass_name_ok(const string &name) {
+  for (unsigned char c : name) if (c < 0x20 || c == 0x7f || c == '\\') return false;
+  return true;
+}
+// Files that changed while they were read (a recording being written, a disk image in use): not read again until they
+// have been left alone for ten times --index-settle (ten minutes), so a large file that keeps changing is not read whole
+// at every pass. At most 1024 remembered (FNV of the path -> when), the oldest let go.
+static std::mutex unsettled_lock;
+static std::map<uint64_t, long long> unsettled;
+static long long pass_settle_s = 60;   // --index-settle: how long a file is left alone before it is read (the checks use 0)
+static bool settled(const string &rel, int64_t mtime) {
+  const long long age = static_cast<long long>(std::time(nullptr)) - mtime;
+  if (age >= 0 && age < pass_settle_s) return false;   // changed in the last minute: being written, perhaps (a time ahead of the clock is not waited for)
+  std::lock_guard<std::mutex> g(unsettled_lock);
+  auto it = unsettled.find(fnv64(rel));
+  return it == unsettled.end() || steady_ms() - it->second >= pass_settle_s * 10 * 1000;
+}
+static void unsettle(const string &rel) {
+  std::lock_guard<std::mutex> g(unsettled_lock);
+  if (unsettled.size() >= 1024) unsettled.erase(std::min_element(unsettled.begin(), unsettled.end(), [](const auto &a, const auto &b) { return a.second < b.second; }));
+  unsettled[fnv64(rel)] = steady_ms();
+}
+// One folder's files to hash, packed: their names in one buffer, each ending in a 0 byte, with their size and time.
+struct PassFiles {
+  std::vector<char> text;
+  struct At { uint32_t name; uint64_t size; int64_t time; };
+  std::vector<At> at;
+  void add(const char *name, uint64_t size, int64_t time) { at.push_back({static_cast<uint32_t>(text.size()), size, time}); text.insert(text.end(), name, name + std::strlen(name) + 1); }
+  const char *name(size_t i) const { return text.data() + at[i].name; }
+  void clear() { text.clear(); at.clear(); }
+};
+static const size_t PASS_CHUNK = 2048, PASS_DIRS = 1024, KNOWN_MOST = 1u << 20;
+// The pass over one folder and what is under it. False when it was told to stop (the rest waits for the next pass).
+// `real`: the folder's own path with its links followed, so that a link inside the workspace back to a folder above it
+// (data/all -> .) is not gone down again and again.
+static bool pass_dir(const string &base, const string &dir, const string &rel, const string &real) {
+  if (depth_of(rel) > profile.max_depth) return true;
+  if (!pass_quiet() && !pass_wait(base)) return false;   // between folders too, so a pass with nothing to hash gives way, and stops when told
+  const auto skip = [&](const fs::Entry &e, const string &name, const string &abs) {
+    if (name.empty() || name[0] == '.' || name == "node_modules" || abs == WWW || !pass_name_ok(name)) return true;   // hidden (the hub's own among them), the page
+    if (rel.empty() && (name == "notes" || name == "hub.json")) return true;                                        // the hub's own files
+    if (sys::is_link(abs) && !within(abs, base) && !in_served(abs)) return true;                                    // a link out that is not served
+    return !e.dir && ends_with(name, ".tmp");
+  };
+  const auto in_set = [](const std::vector<uint64_t> &v, uint64_t k) { return std::binary_search(v.begin(), v.end(), k); };
+  // The folder's files first, then its subfolders: what the files took (the bucket's keys, those tried) is let go before
+  // going down, so a deep folder's ancestors hold nothing of theirs but the names of their subfolders still to go.
+  {
+    const string bucket = dir_bucket(base, rel.empty() ? "x" : rel + "/x");
+    // What the bucket says is indexed in this folder, read once: a key for each line (name, size, time), sorted.
+    std::vector<uint64_t> known;
+    size_t lines = 0, files = 0;
+    bool partial = false;   // a folder past KNOWN_MOST files: the rest are looked up in the bucket, a chunk at a time
+    {
+      std::lock_guard<std::mutex> g(index_lock);
+      std::ifstream in(bucket);
+      string line;
+      IndexLine l;
+      while (std::getline(in, line)) {
+        lines++;
+        if (!dir_line(line, l) || dirname_of(l.rel) != rel) continue;
+        if (known.size() >= KNOWN_MOST) { partial = true; continue; }
+        known.push_back(pass_key(basename_of(l.rel).c_str(), l.size, l.mtime));
+      }
+    }
+    std::sort(known.begin(), known.end());
+    std::vector<uint64_t> tried;   // keys hashed (or tried) in this pass, sorted as they are added in batches
+    PassFiles todo;
+    for (int round = 0;; round++) {
+      // Gone through again for each further PASS_CHUNK files to hash; counted the first time.
+      todo.clear();
+      bool more = false;
+      fs::each(dir, [&](const fs::Entry &e) {
+        const string name = e.name, abs = dir + "/" + name;
+        if (e.dir || skip(e, name, abs)) return;
+        const uint64_t k = pass_key(name.c_str(), e.size, e.time);
+        if (round == 0) { files++; pass_now.seen++; }
+        if (in_set(known, k)) { if (round == 0) pass_now.known++; return; }
+        if (in_set(tried, k)) return;
+        if (todo.at.size() < PASS_CHUNK) todo.add(name.c_str(), e.size, e.time); else more = true;
+      });
+      // A folder past KNOWN_MOST: what is to hash is looked up in the bucket once more (this chunk's names only).
+      if (partial && !todo.at.empty()) {
+        std::unordered_map<uint64_t, size_t> here;
+        for (size_t i = 0; i < todo.at.size(); i++) here.emplace(pass_key(todo.name(i), todo.at[i].size, todo.at[i].time), i);
+        std::vector<bool> has(todo.at.size(), false);
+        {
+          std::lock_guard<std::mutex> g(index_lock);
+          std::ifstream in(bucket);
+          string line;
+          IndexLine l;
+          while (std::getline(in, line)) {
+            if (!dir_line(line, l) || dirname_of(l.rel) != rel) continue;
+            auto it = here.find(pass_key(basename_of(l.rel).c_str(), l.size, l.mtime));
+            if (it != here.end()) has[it->second] = true;
+          }
+        }
+        PassFiles left;
+        for (size_t i = 0; i < todo.at.size(); i++) {
+          if (has[i]) { pass_now.known++; tried.push_back(pass_key(todo.name(i), todo.at[i].size, todo.at[i].time)); }
+          else left.add(todo.name(i), todo.at[i].size, todo.at[i].time);
+        }
+        todo = std::move(left);
+      }
+      const size_t was = tried.size();
+      for (size_t i = 0; i < todo.at.size(); i++) {
+        tried.push_back(pass_key(todo.name(i), todo.at[i].size, todo.at[i].time));
+        const string r = rel.empty() ? todo.name(i) : rel + "/" + todo.name(i), abs = dir + "/" + todo.name(i);
+        if (!settled(r, todo.at[i].time)) { pass_now.left++; continue; }   // left for a later pass
+        const string hex = hash_gently(base, abs, todo.at[i].size, todo.at[i].time);
+        if (hex.empty()) { if (pass_stop(base)) return false; pass_now.left++; unsettle(r); continue; }   // unreadable, or changed while read
+        index_file(base, r, hex, todo.at[i].size, todo.at[i].time, "", "", "", false);
+        pass_now.known++;
+        pass_now.hashed++;
+      }
+      std::sort(tried.begin() + static_cast<std::ptrdiff_t>(was), tried.end());
+      std::inplace_merge(tried.begin(), tried.begin() + static_cast<std::ptrdiff_t>(was), tried.end());
+      if (!more) break;
+    }
+    // The bucket written again with only the lines that still hold, once it has gathered more than a quarter over what
+    // the folder holds (files changed, taken out, or indexed twice).
+    if (lines > files + files / 4 + 16) {
+      known = std::vector<uint64_t>();
+      tried = std::vector<uint64_t>();
+      std::lock_guard<std::mutex> g(index_lock);
+      IndexLine l;
+      std::unordered_set<uint64_t> seen_lines;   // FNV of each line kept: a line indexed twice is kept once
+      rewrite_lines(bucket, [&](const string &line, size_t) { return dir_line(line, l) && index_holds(base, l) && seen_lines.insert(fnv64(line)).second; });
+    }
+  }
+  // Then the subfolders, PASS_DIRS at a time (a wider folder is gone through again for the rest).
+  std::vector<uint64_t> dirs_done;
+  for (;;) {
+    Strings folders, reals;
+    bool more = false;
+    fs::each(dir, [&](const fs::Entry &e) {
+      const string name = e.name, abs = dir + "/" + name;
+      if (!e.dir || skip(e, name, abs) || in_set(dirs_done, fnv64(name))) return;
+      if (folders.size() >= PASS_DIRS) { more = true; return; }
+      string to = real + "/" + name;
+      if (sys::is_link(abs)) {
+        if (!sys::real_path(abs, to)) return;
+        if (to == real || starts_with(real, to + "/") || to == base || starts_with(base, to + "/")) return;   // back to a folder above: gone down already
+      }
+      folders.push_back(name);
+      reals.push_back(to);
+    });
+    for (size_t i = 0; i < folders.size(); i++) {
+      dirs_done.push_back(fnv64(folders[i]));
+      if (!pass_dir(base, dir + "/" + folders[i], rel.empty() ? folders[i] : rel + "/" + folders[i], reals[i])) return false;
+    }
+    std::sort(dirs_done.begin(), dirs_done.end());
+    if (!more) break;
+  }
+  return true;
+}
+// Where things came from (by-path.jsonl, written for uploads) written again without the lines whose file has gone or
+// changed, once it has passed 4 MB and doubled since it was last written so (while its lines hold, it is not written
+// again at every pass), or once it is near the 16 MB past which nothing more is written to it (index_file), so that it
+// can never stop there for good.
+static void compact_from(const string &base) {
+  const string paths = index_dir(base) + "/by-path.jsonl";
+  struct stat st;
+  if (::stat(paths.c_str(), &st) != 0 || st.st_size <= (4 << 20)) return;
+  std::lock_guard<std::mutex> g(index_lock);
+  compacted_for(base);
+  const uint64_t size = static_cast<uint64_t>(st.st_size);
+  if (size <= 2 * from_compacted && !(size >= (15u << 20) && size > from_compacted + (1u << 20))) return;   // near the cap: once it has grown 1 MB
+  const long long now = rewrite_lines(paths, [&](const string &line, size_t) {
+    Json j(cJSON_Parse(line.c_str()));
+    if (!j.p) return false;
+    IndexLine l;
+    l.rel = str_of(j.p, "path");
+    const cJSON *size = cJSON_GetObjectItemCaseSensitive(j.p, "size"), *mtime = cJSON_GetObjectItemCaseSensitive(j.p, "mtime");
+    if (l.rel.empty() || !cJSON_IsNumber(size) || !cJSON_IsNumber(mtime)) return false;
+    l.size = static_cast<unsigned long long>(size->valuedouble);
+    l.mtime = static_cast<long long>(mtime->valuedouble);
+    return index_holds(base, l);
+  });
+  from_compacted = now < 0 ? static_cast<uint64_t>(st.st_size) : static_cast<uint64_t>(now);
+}
+// The thread: a pass a few seconds after start and after another workspace is opened, then again once the workspace has
+// changed and at least 30 seconds have gone by since the last ended (one that failed included: it is not begun again at
+// once), and every PASS_EVERY_MS whatever happened (the watcher sees a change made by hand only while a page is open,
+// and a file held back as it changed while read is read again then). One that passed over files too new is begun again
+// a little after they would have settled, at most three times running with nothing else changed. Paused from the
+// settings (POST /api/index), it waits.
+static const long long PASS_EVERY_MS = 15 * 60 * 1000;
+static void index_loop() {
+  unsigned long long done_gen = 0;
+  string done_root;
+  unsigned long long last_g = 0;   // the generation the last pass began at
+  int again = 0;                    // passes begun again in a row for files passed over, nothing else changed
+  long long wait_ms = 30000;
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(std::max(2000, profile.watch_ms * 4)));
+    try {
+      const string base = root_now();
+      ROOT = base;   // what within() and in_served() go by, on this thread
+      pass_now.paused = index_paused(base);
+      if (pass_now.paused.load() || !is_dir(base)) continue;
+      const unsigned long long g = generation.load();
+      // Once in a while whatever happened, for what was put there by hand while no page was open (the watcher looks only
+      // while one is) and for what was held back as it changed while read.
+      const long long since = steady_ms() - pass_now.ended.load();
+      if (base == done_root && ((g == done_gen && since < PASS_EVERY_MS) || since < wait_ms)) continue;
+      { std::lock_guard<std::mutex> l(pass_now.m); pass_now.root = base; }
+      pass_now.seen = 0;
+      pass_now.known = 0;
+      pass_now.hashed = 0;
+      pass_now.left = 0;
+      pass_now.whole = false;
+      pass_now.busy = true;
+      bool whole = false;
+      string real = base;
+      sys::real_path(base, real);
+      try { whole = pass_dir(base, base, "", real); } catch (...) {}   // out of memory on a huge folder must not end the server
+      if (whole) compact_from(base);
+      pass_now.whole = whole;
+      done_root = base;   // a pass that stopped, or failed, waits as one that ended does (paused or another workspace: begun again then)
+      if (g != last_g) again = 0;   // the workspace changed since: the count begins again
+      last_g = g;
+      if (whole && pass_now.left.load() > 0 && again < 3) { done_gen = g - 1; again++; wait_ms = std::max(30000LL, pass_settle_s * 1000 + 5000); }
+      else { done_gen = whole ? g : g - 1; again = 0; wait_ms = 30000; }
+      pass_now.busy = false;
+      pass_now.ended = steady_ms();
+      if (pass_now.hashed.load() > 0) tell_clients("event: index\ndata: {}\n\n");   // pages ask for the copies again (GET /api/same)
+    } catch (...) { pass_now.busy = false; pass_now.ended = steady_ms(); }
+  }
+}
+// The sets of paths with the same bytes (GET /api/same), worked out from the by-hash buckets once the index has moved,
+// a bucket at a time (each holds about a 256th of the files), into `.hub-index/same.txt`: a line a set, each of its
+// paths as "size TAB mtime TAB path", separated by tabs, so that GET /api/same gives a path only while its file is still
+// as it was indexed (a file changed or taken out since is left out without working the sets out again). Empty files are
+// not sets (every empty file has the one SHA-256). Only the sets: a file alone is not written.
+static std::mutex same_lock;
+static unsigned long long same_gen = 0;
+static string same_root;
+static const size_t SAME_SORTED = 256, SAME_SET_MOST = 1000;
+static bool same_sets_locked(const string &base) {   // with same_lock held
+  const string file = index_dir(base) + "/same.txt";
+  const unsigned long long gen = index_gen.load();   // a file indexed; one gone or changed is left out when served
+  if (gen == same_gen && base == same_root && is_file(file)) return true;
+  make_dirs(index_dir(base));
+  const string tmp = file + "." + secure::random_hex(4) + ".tmp";
+  FILE *out = std::fopen(tmp.c_str(), "wb");
+  if (!out) return false;
+  bool ok = true;
+  static const char *HEX = "0123456789abcdef";
+  for (int b = 0; b < 256 && ok; b++) {
+    const string name = string(1, HEX[b >> 4]) + HEX[b & 15];
+    const string bucket = base + "/.hub-index/by-hash/" + name;
+    // Read twice, never more: first a key for each line that holds (its SHA-256's first 16 digits, its path's FNV, its
+    // number), so that the lines of a SHA-256 held by two paths or more are known; then those lines' paths, grouped by
+    // their whole SHA-256, at most SAME_SET_MOST of a set.
+    struct Key { uint64_t hex, rel; uint32_t n; };
+    std::vector<Key> keys;
+    std::lock_guard<std::mutex> gi(index_lock);
+    {
+      std::ifstream in(bucket);
+      string line;
+      IndexLine l;
+      for (uint32_t n = 0; std::getline(in, line); n++) {
+        if (!index_line(line, l) || l.size == 0 || !index_holds(base, l)) continue;
+        keys.push_back({std::strtoull(l.hex.substr(0, 16).c_str(), nullptr, 16), fnv64(l.rel), n});
+      }
+    }
+    std::sort(keys.begin(), keys.end(), [](const Key &x, const Key &y) { return x.hex != y.hex ? x.hex < y.hex : x.rel != y.rel ? x.rel < y.rel : x.n > y.n; });
+    std::vector<uint32_t> wanted;   // the numbers of the lines to give: one a path (its latest), of a SHA-256 two paths or more hold
+    for (size_t i = 0; i < keys.size();) {
+      size_t j = i, paths = 0;
+      const size_t from = wanted.size();
+      for (; j < keys.size() && keys[j].hex == keys[i].hex; j++) if (j == i || keys[j].rel != keys[j - 1].rel) { paths++; if (paths <= SAME_SET_MOST) wanted.push_back(keys[j].n); }
+      if (paths < 2) wanted.resize(from);
+      i = j;
+    }
+    std::vector<Key>().swap(keys);
+    if (wanted.empty()) continue;
+    std::sort(wanted.begin(), wanted.end());
+    std::map<string, Strings> rows;   // SHA-256 -> its entries
+    {
+      std::ifstream in(bucket);
+      string line;
+      IndexLine l;
+      for (uint32_t n = 0; std::getline(in, line); n++) {
+        if (!std::binary_search(wanted.begin(), wanted.end(), n) || !index_line(line, l)) continue;
+        rows[l.hex].push_back(std::to_string(l.size) + "\t" + std::to_string(l.mtime) + "\t" + l.rel);
+      }
+    }
+    for (auto &kv : rows) {
+      if (kv.second.size() < 2) continue;
+      if (kv.second.size() <= SAME_SORTED) std::sort(kv.second.begin(), kv.second.end(), [](const string &x, const string &y) { return x.substr(x.find('\t', x.find('\t') + 1) + 1) < y.substr(y.find('\t', y.find('\t') + 1) + 1); });
+      string row;
+      for (const string &e : kv.second) row += (row.empty() ? "" : "\t") + e;
+      row += "\n";
+      ok = std::fwrite(row.data(), 1, row.size(), out) == row.size();
+    }
+  }
+  if (std::fclose(out) != 0 || !ok || !sys::replace(tmp, file)) { ::unlink(tmp.c_str()); return false; }
+  same_gen = gen;
+  same_root = base;
+  return true;
 }
 
 // ---- a thing's details (ORGANIZATION.md, step 6; decision 6: "Metadata starts from the file, your edits win, the file
@@ -3975,7 +4452,7 @@ static http::Response answer(http::Request &req) {
     string named;
     if (starts_with(p, "/raw/")) named = p.substr(5);
     else if (starts_with(p, "/cards/")) named = p.substr(7);
-    else if (p == "/api/files" || p == "/api/blocks" || p == "/api/sha256" || p == "/api/doc" || p == "/api/links" || p == "/api/file" || p == "/api/folder" || (p == "/api/upload" && !req.query.count("workspace"))) {
+    else if (p == "/api/files" || p == "/api/blocks" || p == "/api/sha256" || p == "/api/origin" || p == "/api/doc" || p == "/api/links" || p == "/api/file" || p == "/api/folder" || (p == "/api/upload" && !req.query.count("workspace"))) {
       auto q = req.query.find("path");
       if (q != req.query.end()) named = q->second;
     }
@@ -5325,6 +5802,112 @@ static http::Response answer(http::Request &req) {
     return json_response(out.p);
   }
 
+  // How far the pass over the index has gone (step 8): { files, known, hashed, busy, whole, paused }. `files`: what this
+  // pass has seen so far (the last one's, once it ended), `known` how many of them are indexed, `whole` whether the last
+  // ended having been over everything. POST { pause: bool } pauses it, kept across restarts (`.hub-index/paused`), or
+  // lets it go on.
+  if (p == "/api/index" && (m == "GET" || m == "POST")) {
+    if (m == "POST") {
+      string body;
+      if (int st = json_body(req, body)) return body_error(st);
+      Json in(cJSON_Parse(body.c_str()));
+      const cJSON *pause = cJSON_GetObjectItemCaseSensitive(in.p, "pause");
+      if (!cJSON_IsBool(pause)) return http::error(400, "pause wanted: true or false");
+      const string flag = index_dir(ROOT) + "/paused";
+      if (cJSON_IsTrue(pause)) {
+        make_dirs(index_dir(ROOT));
+        FILE *f = std::fopen(flag.c_str(), "wb");
+        if (!f) return http::error(500, "could not pause the index");
+        std::fclose(f);
+      } else if (::unlink(flag.c_str()) != 0 && is_file(flag)) return http::error(500, "could not let the index go on");
+      pass_now.paused = cJSON_IsTrue(pause);
+    }
+    // This workspace's pass only: another's (one opened before) says nothing here, as if none had begun.
+    bool ours;
+    { std::lock_guard<std::mutex> l(pass_now.m); ours = pass_now.root == ROOT; }
+    const bool busy = ours && pass_now.busy.load();
+    Json out(cJSON_CreateObject());
+    cJSON_AddNumberToObject(out.p, "files", ours ? static_cast<double>(pass_now.seen.load()) : 0);
+    // A file that came in a later round of a wide folder is counted known, not seen: never more known than seen.
+    cJSON_AddNumberToObject(out.p, "known", ours ? static_cast<double>(std::min(pass_now.known.load(), pass_now.seen.load())) : 0);
+    cJSON_AddNumberToObject(out.p, "hashed", ours ? static_cast<double>(pass_now.hashed.load()) : 0);
+    cJSON_AddBoolToObject(out.p, "busy", busy);
+    cJSON_AddBoolToObject(out.p, "whole", ours && !busy && pass_now.whole.load());
+    cJSON_AddBoolToObject(out.p, "paused", index_paused(ROOT));   // this workspace's own flag (the thread's is the workspace it last saw)
+    return json_response(out.p);
+  }
+  // The sets of paths in the workspace with the same bytes (step 8): { "sets": [[path, …]], "more"? }. A path whose file
+  // is no longer as it was indexed, or locked to the device, is left out of its set, and a set left with one path is not
+  // given. At most 5000 sets, 512 KB, and 20,000 paths looked at.
+  if (p == "/api/same" && m == "GET") {
+    std::lock_guard<std::mutex> g(same_lock);   // same.txt is not written again while it is read (on Windows it could not be)
+    if (!same_sets_locked(ROOT)) return http::error(500, "could not work out the copies");
+    Json out(cJSON_CreateObject());
+    cJSON *sets = cJSON_AddArrayToObject(out.p, "sets");
+    std::ifstream in(index_dir(ROOT) + "/same.txt");
+    string line;
+    size_t n = 0, bytes = 0, looked = 0;
+    bool more = false;
+    while (!more && std::getline(in, line)) {
+      cJSON *set = cJSON_CreateArray();
+      size_t at = 0, len = 0;
+      int count = 0;
+      IndexLine l;
+      for (int field = 0;; field = (field + 1) % 3) {   // size, mtime, path; size, mtime, path; …
+        const size_t tab = line.find('\t', at);
+        const string part = line.substr(at, tab == string::npos ? string::npos : tab - at);
+        if (field == 0) l.size = std::strtoull(part.c_str(), nullptr, 10);
+        else if (field == 1) l.mtime = std::strtoll(part.c_str(), nullptr, 10);
+        else if (++looked > 20000) { more = true; break; }
+        else {
+          l.rel = part;
+          if (!part.empty() && index_holds(ROOT, l) && !hidden_from(device, part)) { cJSON_AddItemToArray(set, cJSON_CreateString(part.c_str())); count++; len += part.size() + 3; }
+        }
+        if (tab == string::npos) break;
+        at = tab + 1;
+      }
+      if (count < 2) { cJSON_Delete(set); continue; }
+      if (n >= 5000 || bytes + len > (512u << 10)) { cJSON_Delete(set); more = true; break; }
+      cJSON_AddItemToArray(sets, set);
+      n++;
+      bytes += len;
+    }
+    if (more) cJSON_AddBoolToObject(out.p, "more", true);
+    return json_response(out.p);
+  }
+  // Where a file came from (step 8): { path, sha256?, from?: { device, rel, label }, at? }: its SHA-256 if the index has
+  // it as the file is now, and what its upload said, if it was uploaded (by-path.jsonl, its last line for the path).
+  if (p == "/api/origin" && m == "GET") {
+    auto q = req.query.find("path");
+    Strings parts;
+    if (q == req.query.end() || !clean_parts(q->second, parts, false)) return http::error(400, "path wanted");
+    // Cleaned as /api/sha256 cleans a path as well: a hidden name anywhere in it, or node_modules, is no file here (404),
+    // so that whether one is there is not given away.
+    if (!clean_parts(q->second, parts, true) || parts.empty() || (parts.size() == 1 && (parts[0] == "hub.json")) || lower(parts[0]) == "notes") return http::error(404, "no such file");
+    const string rel = join(parts), abs = ROOT + "/" + rel;
+    struct stat st;
+    if (::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || !(within(abs) || in_served(abs))) return http::error(404, "no such file");
+    Json out(cJSON_CreateObject());
+    cJSON_AddStringToObject(out.p, "path", rel.c_str());
+    const string hex = indexed_hex(ROOT, rel, static_cast<unsigned long long>(st.st_size), static_cast<long long>(st.st_mtime));
+    if (!hex.empty()) cJSON_AddStringToObject(out.p, "sha256", hex.c_str());
+    {
+      std::lock_guard<std::mutex> g(index_lock);
+      std::ifstream in(index_dir(ROOT) + "/by-path.jsonl");
+      string line, last;
+      const string needle = "\"path\":" + dump(Json(cJSON_CreateString(rel.c_str())).p, false);
+      while (std::getline(in, line)) if (line.find(needle) != string::npos) last = line;
+      Json j(cJSON_Parse(last.c_str()));
+      const cJSON *size = j.p ? cJSON_GetObjectItemCaseSensitive(j.p, "size") : nullptr, *mtime = j.p ? cJSON_GetObjectItemCaseSensitive(j.p, "mtime") : nullptr;
+      // Only while the file is the one uploaded: one put at that path since, by hand or otherwise, came from nowhere known.
+      if (j.p && str_of(j.p, "path") == rel && cJSON_IsNumber(size) && cJSON_IsNumber(mtime) && static_cast<unsigned long long>(size->valuedouble) == static_cast<unsigned long long>(st.st_size) && static_cast<long long>(mtime->valuedouble) == static_cast<long long>(st.st_mtime)) {
+        if (const cJSON *from = cJSON_GetObjectItemCaseSensitive(j.p, "from"); cJSON_IsObject(from)) cJSON_AddItemToObject(out.p, "from", cJSON_Duplicate(from, true));
+        if (const string at = str_of(j.p, "at"); !at.empty()) cJSON_AddStringToObject(out.p, "at", at.c_str());
+      }
+    }
+    return json_response(out.p);
+  }
+
   // A thing's details (see "a thing's details", above). GET /api/meta?since=<rev> → { rev, items: [entries changed
   // since, in order] }, leaving out what is locked to the device; PUT /api/meta { items: [{ path, read?, fields?, at? }] }
   // → { rev, items: [the entries as they now are] }.
@@ -5813,9 +6396,10 @@ static http::Response answer(http::Request &req) {
     // The same bytes here already, at another path, and the upload asked to merge: nothing is written; the answer names
     // that file, which the reader then puts under the upload's tags. Never for a replacement (an edited scan, an app's
     // own file), which means that path and no other.
-    if (req.query.count("merge") && !replace) {
+    // Only into the open workspace, whose locks are known here: another's file could be under one of its own.
+    if (req.query.count("merge") && !replace && base == ROOT) {
       const string there = same_in(base, hex, req.content_length, join(parts));
-      if (!there.empty() && !(base == ROOT && hidden_from(device, there))) {   // a locked file is not named to a device that has not unlocked it
+      if (!there.empty() && !hidden_from(device, there)) {   // a locked file is not named to a device that has not unlocked it
         ::unlink(tmp.c_str());
         cJSON_AddStringToObject(out.p, "same", there.c_str());
         cJSON_AddStringToObject(out.p, "root", base.c_str());
@@ -5842,6 +6426,10 @@ static http::Response route(http::Request &req) {
   ROOT = root_now();
   renew_cookie.clear();
   http::Response r = answer(req);
+  // The pass over the index waits while a request is being answered, its body sent included (http::Options::busy); the
+  // live line, which stays open (held), is not one, nor is asking how far the pass has got, which a page open on it does
+  // every few seconds.
+  if (req.path == "/api/index" && req.method == "GET") r.idle = true;
   if (r.hold) return r;
   if (req.method == "POST" || req.method == "PUT" || req.method == "DELETE") {
     // Also covers hidden/state files, permanent purges and failed writes that
@@ -5951,6 +6539,7 @@ int main(int argc, char **argv) {
     else if (a == "--allow-host" && i + 1 < argc) extra_hosts.push_back(argv[++i]);
     else if (a == "--quota-mb" && i + 1 < argc) quota_mb = std::atoll(argv[++i]);
     else if (a == "--title" && i + 1 < argc) default_title = argv[++i];
+    else if (a == "--index-settle" && i + 1 < argc) pass_settle_s = std::max(0, std::atoi(argv[++i]));
     else if (a == "--tls") want_tls = true;
     else if (a == "--insecure-http") insecure = true;
     else if (a == "--pair-local") pair_local = true;
@@ -5962,6 +6551,7 @@ int main(int argc, char **argv) {
     else if (a == "--help" || a == "-h") {
       std::printf("usage: hubd [folder] [--port 4321] [--host 127.0.0.1] [--www <folder>/hub] [--profile desktop|small]\n"
                   "            [--state <dir>] [--workspaces <dir>] [--tls] [--insecure-http] [--pair-local] [--allow-host <name>] [--quota-mb <n>] [--title <name>]\n"
+                  "            [--index-settle <seconds>]\n"
                   "       hubd --make-cert [--state <dir>] [--allow-host <name>]\n"
                   "       hubd --new-authority [--state <dir>] [--allow-host <name>]\n"
                   "       hubd [folder] --add-folder <path> [--name <name>] | --remove-folder <name> | --folders\n\n"
@@ -5974,6 +6564,7 @@ int main(int argc, char **argv) {
                   "  --allow-host    another name this server may be reached by (repeatable)\n"
                   "  --quota-mb      most the folder may hold in total; 0 for no limit\n"
                   "  --title         what a workspace is called when neither hub.json nor a front page names it (default: its folder's name)\n"
+                  "  --index-settle  how long a file is left alone before the index reads it (default 60 seconds)\n"
                   "  --make-cert     make or renew the certificates, print how to trust them, and stop\n"
                   "  --new-authority replace the authority devices install (each device then installs the new one once)\n"
                   "  --add-folder    show a folder of this computer in the workspace without copying it in (read-only), and stop\n"
@@ -6070,6 +6661,7 @@ int main(int argc, char **argv) {
                                    public_origin.empty() ? ("http://" + HUB_NAME + ":" + std::to_string(port)).c_str() : public_origin.c_str());
   std::printf("device: %s profile, %u cores, %llu MB memory; uploads up to %zu MB, %d connections at once\n", profile.name, device_cores, device_memory_mb, profile.max_upload >> 20, profile.max_conns);
   std::thread(watch_loop).detach();
+  std::thread(index_loop).detach();   // the pass over what was there before the index (step 8)
   std::printf("folder: checked for changes every %d ms\n", profile.watch_ms);
   uint64_t disk_total = 0, disk_free = 0;
   if (fs::space(ROOT, disk_total, disk_free)) std::printf("disk: %llu MB free of %llu MB", static_cast<unsigned long long>(disk_free >> 20), static_cast<unsigned long long>(disk_total >> 20));
@@ -6090,5 +6682,6 @@ int main(int argc, char **argv) {
   opt.max_conns = profile.max_conns;
   opt.keepalive_ms = profile.keepalive_ms;
   opt.piece = profile.piece;
+  opt.busy = [](bool on) { if (on) serving++; else { serving--; served_at = steady_ms(); } };   // pass_wait gives way meanwhile
   return http::serve(opt, route);
 }

@@ -90,7 +90,7 @@ fixture "$WORK/cpp/ws"
 # It is told to ask even this machine to pair, so the requests below prove
 # that nothing is answered without a paired device's token.
 mkdir -p "$WORK/cpp/workspaces"
-"${HUBD:-./hubd$EXE}" "$WORK/cpp/ws" --port $CPP_PORT --www "$REPO/hub" --state "$WORK/cpp/state" --workspaces "$WORK/cpp/workspaces" --pair-local ${HUBD_ARGS:-} > "$WORK/cpp.log" 2>&1 &
+"${HUBD:-./hubd$EXE}" "$WORK/cpp/ws" --port $CPP_PORT --www "$REPO/hub" --state "$WORK/cpp/state" --workspaces "$WORK/cpp/workspaces" --pair-local --index-settle 0 ${HUBD_ARGS:-} > "$WORK/cpp.log" 2>&1 &
 CPP_PID=$!
 # wait until it answers (the memory-checked build starts slowly)
 for port in $CPP_PORT; do
@@ -539,6 +539,29 @@ import json, sys
 for l in open(sys.argv[1]):
     o = json.loads(l)
     if o['path'].startswith('mg/'): print(o['path'], o['size'], o['sha256'][:12], o.get('from', {}).get('label'), 'device' in o.get('from', {}))" "$WORK/cpp/ws/.hub-index/by-path.jsonl"
+  # The pass over what was there before the index (ORGANIZATION.md, step 8): it finds every file, in the background,
+  # and the copies are given as sets; where an upload came from is given for its file.
+  for i in $(seq 1 120); do curl -s -b "$JAR" "$B/api/index" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); sys.exit(0 if o["whole"] and o["files"] > 0 and o["known"] == o["files"] else 1)' && break; sleep 0.5; done
+  echo "## the pass: every file known"; curl -s -b "$JAR" "$B/api/index" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(sorted(o), o["files"] > 20, o["known"] == o["files"], o["busy"], o["paused"], o["whole"])'
+  echo "## the pass: the copies"; curl -s -b "$JAR" "$B/api/same" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print([s for s in o["sets"] if "mg/plain.md" in s], "more" in o)'
+  # A page listening, as one is when a file is put there by hand with the reader open: the watcher sees it, and the pass
+  # follows (with none, the pass comes round every 15 minutes).
+  curl -s -N -m 90 -b "$JAR" "$B/api/events" > /dev/null 2>&1 & EV=$!
+  echo "## the pass: a file put there by hand"; printf '# Fresh' > "$R/mg/by hand.md"; for i in $(seq 1 120); do curl -s -b "$JAR" "$B/api/same" | grep -q 'by hand' && break; sleep 0.5; done; curl -s -b "$JAR" "$B/api/same" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print([s for s in o["sets"] if "mg/plain.md" in s])'
+  echo "## origin of a file of the pass"; curl -s -b "$JAR" "$B/api/origin?path=mg/by%20hand.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(o["path"], o.get("sha256","")[:12], "at" in o, "from" in o)'
+  rm -f "$R/mg/by hand.md"
+  kill $EV 2>/dev/null; wait $EV 2>/dev/null
+  printf 'x' > "$R/mg/.x"
+  req "origin, hidden in a folder"    status-only "$B/api/origin?path=mg/.x"
+  rm -f "$R/mg/.x"
+  echo "## origin of an upload"; curl -s -b "$JAR" "$B/api/origin?path=mg/other.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); f=o.get("from",{}); print(o["path"], o.get("sha256","")[:12], bool(o.get("at")), sorted(f), f.get("label"))'
+  echo "## origin of a file of the index"; curl -s -b "$JAR" "$B/api/origin?path=up/fresh.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); f=o.get("from",{}); print(o["path"], o.get("sha256","")[:12], bool(o.get("at")), sorted(f), f.get("label"))'
+  req "origin, hidden"                status-only "$B/api/origin?path=.hub-index/same.txt"
+  req "origin, no such file"          status-only "$B/api/origin?path=mg/nope.md"
+  req "origin, escape"                status-only "$B/api/origin?path=../x"
+  echo "## index paused"; curl -s -b "$JAR" -X POST "${J[@]}" -d '{"pause":true}' "$B/api/index" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(sorted(o), o["paused"])'
+  echo "## index going on"; curl -s -b "$JAR" -X POST "${J[@]}" -d '{"pause":false}' "$B/api/index" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(sorted(o), o["paused"])'
+  req "index, a bad pause"            status-only -X POST "${J[@]}" -d '{"pause":"yes"}' "$B/api/index"
   req "files, no such folder" body "$B/api/files?path=nope"
   req "files, a file"         body "$B/api/files?path=code.c"
   req "files, escape"         body "$B/api/files?path=../.."
@@ -632,12 +655,14 @@ for l in open(sys.argv[1]):
   echo "## tag unlocked: no tag locks now"; "$PY" -c 'import sys,json; print(sorted(json.load(open(sys.argv[1])).get("tagLocks", {})))' "$R/hub.json"
   # A collection locked, as a folder is: what it holds by name, and its tags as locked tags.
   cp "$R/hub.json" "$WORK/hub.colls"   # the collections there, put back after
-  req "a collection to lock"  status-only -X PUT "${J[@]}" -d '{"collections":[{"id":"lockc","name":"Locked one","v":2,"tags":["Private:Pics"],"show":"notes","notes":{"words":"secret words"},"curated":true,"order":[{"heading":"A heading of mine"}],"hidden":["n1"],"items":[{"target":"open/plain.md"}]}]}' "$B/api/config"
+  req "a collection to lock"  status-only -X PUT "${J[@]}" -d '{"collections":[{"id":"lockc","name":"Locked one","v":2,"tags":["Private:Pics"],"show":"notes","notes":{"words":"secret words"},"curated":true,"order":[{"heading":"A heading of mine"}],"hidden":["n1"],"items":[{"target":"open/plain.md"},{"target":"mg/plain.md"}]}]}' "$B/api/config"
   req "lock the collection"   status-only -X PUT "${J[@]}" -d '{"collLocks":{"lockc":{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="}}}' "$B/api/config"
   curl -s -o /dev/null -b "$JAR" -X POST "$B/api/lock"
   req "collection locked: an item" body "$B/raw/open/plain.md"
   req "collection locked: its tag's item" body "$B/raw/b/page.html"
   echo "## collection locked: sent shut"; curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print([(x["id"], x.get("items"), x.get("tags"), x.get("locked"), sorted(x)) for x in c["collections"] if x["id"] == "lockc"], [(t["tag"], len(t["items"]), t.get("locked")) for t in c["tags"] if t["tag"].startswith("private")])'
+  echo "## collection locked: its copy left out of the sets"; curl -s -b "$JAR" "$B/api/same" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print([s for s in o["sets"] if "mg/plain.md" in s or "up/fresh.md" in s])'
+  req "collection locked: its origin" status-only "$B/api/origin?path=mg/plain.md"
   req "collection locked: not taken out" status-only -X PUT "${J[@]}" -d '{"collections":[]}' "$B/api/config"
   echo "## collection locked: as stored"; "$PY" -c 'import sys,json; c=json.load(open(sys.argv[1])); print([(x["id"], x["items"], x["tags"]) for x in c["collections"] if x["id"] == "lockc"], sorted(c.get("collLocks", {})))' "$R/hub.json"
   req "unlock the collection" body -X POST "${J[@]}" -d '{"target":"collection:lockc","password":"open sesame"}' "$B/api/unlock"
