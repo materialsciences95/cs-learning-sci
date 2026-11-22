@@ -28,7 +28,7 @@ export const SHORTCUTS = [
   ['prevTab', ['ctrl+shift+tab', 'alt+['], 'Tab before', 'ctrlTab'],
   ['apps', ['mod+shift+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
   ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
-  ['closeTab', ['alt+w'], 'Close the tab in front'],
+  ['closeTab', ['ctrl+w', 'alt+w'], 'Close the tab in front', 'ctrlW'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
   ['find', ['mod+f'], 'Find in what is open'],
   ['search', ['mod+k', '/'], 'Search'],
@@ -54,6 +54,8 @@ export const GONE = {
     other: 'Ctrl+N is a new window on Windows and Linux: there, Alt+N' },
   ctrlTab: { mac: 'Ctrl+Tab is the browser\'s in a browser tab (⌘Tab is the Mac\'s own, never a page\'s): there, ⌥] and ⌥[ (not while typing in a box, where ⌥ types)',
     other: 'Ctrl+Tab is the browser\'s in a browser tab: there, Alt+] and Alt+[' },
+  ctrlW: { mac: '⌃ here is the Mac\'s Control key: ⌘W is the browser\'s or the window\'s own, and closes it, never a page\'s; ⌥W too (not while typing in a box, where ⌥ types)',
+    other: 'Ctrl+W is the browser\'s (it closes the browser\'s tab or the window) and never reaches a page: Alt+W' },
   space: { mac: '⌘Space is Spotlight\'s, never a page\'s: so ⌘⇧Space',
     other: 'Ctrl+Shift+Space, the same key as on a Mac, where Cmd+Space is Spotlight\'s' },
 };
@@ -81,9 +83,10 @@ export function pressed(e, key, mac) {
 }
 // Whether a key counts while typing in a box of text: ⌘ (Ctrl) keys, Ctrl+Tab (it types nothing), and away from a
 // Mac the Alt keys, which type nothing there (AltGr, which does, comes as Ctrl+Alt and is no shortcut). A letter or ?
-// types; on a Mac ⌥ and a key types (⌥] is ‘), and Ctrl+N moves down a line.
+// types; on a Mac ⌥ and a key types (⌥] is ‘), and Ctrl+N moves down a line. Ctrl+W types nothing (on a Mac the
+// Control key; elsewhere the browser keeps it).
 export function countsTyping(key, mac) {
-  return key.startsWith('mod+') || key.startsWith('ctrl+tab') || key.startsWith('ctrl+shift+tab') || (!mac && key.startsWith('alt+'));
+  return key.startsWith('mod+') || key === 'ctrl+w' || key.startsWith('ctrl+tab') || key.startsWith('ctrl+shift+tab') || (!mac && key.startsWith('alt+'));
 }
 // The shortcut a keydown is, or null. `typing`: the press was in a box of text (countsTyping).
 export function shortcutOf(e, mac, typing = false) {

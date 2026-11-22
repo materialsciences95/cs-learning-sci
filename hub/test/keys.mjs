@@ -22,6 +22,10 @@ check(shortcutOf(ev('Tab', ctrl, 'Tab'), true) === 'nextTab' && shortcutOf(ev('T
 check(shortcutOf(ev('BracketRight', alt, '‘'), true) === 'nextTab' && shortcutOf(ev('BracketLeft', alt, '“'), true) === 'prevTab', '⌥] and ⌥[ too');
 check(shortcutOf(ev('Space', { ...meta, shiftKey: true }, ' '), true) === 'apps' && shortcutOf(ev('Space', alt, ' '), true) === null, '⌘⇧Space the apps, and only it (⌥Space types a space; asked)');
 check(shortcutOf(ev('Space', meta, ' '), true) === null, '⌘Space alone is not taken (Spotlight\'s)');
+{ const ctrl = { ctrlKey: true };
+  check(shortcutOf(ev('KeyW', ctrl, 'w'), true) === 'closeTab' && shortcutOf(ev('KeyW', ctrl, 'w'), true, true) === 'closeTab', 'the Mac\'s Control+W closes the tab, also while typing (it types nothing)');
+  check(shortcutOf(ev('KeyW', meta, 'w'), true) === null, '⌘W is left to the browser (it closes its tab or the window)');
+  check(goneSays('ctrlW', false).includes('Alt+W') && keyLabel('ctrl+w', true) === '⌃W' && keyLabel('ctrl+w', false) === 'Ctrl+W', 'Ctrl+W written for each, Alt+W said where the browser keeps it'); }
 check(shortcutOf(ev('Backslash', alt, '«'), true) === 'otherSide' && shortcutOf(ev('KeyW', alt, '∑'), true) === 'closeTab' && shortcutOf(ev('KeyW', { ...alt, shiftKey: true }, '„'), true) === 'closeRight', '⌥\\ other side, ⌥W close, ⌥⇧W close the right');
 check(shortcutOf(ev('Slash', { shiftKey: true }, '?'), true) === 'help', '? the list');
 check(shortcutOf(ev('KeyO', { ...meta, shiftKey: true }), true) === null && shortcutOf(ev('KeyO', { ...meta, altKey: true }), true) === null, 'a modifier not named is not the shortcut');
