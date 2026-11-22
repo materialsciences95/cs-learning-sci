@@ -120,7 +120,7 @@ done: `claude/project-thread-kj3jgg`, 22 November 2026 (the user chose **both**)
 
 ### [~] G5. A review of Organize and of the search box
 
-claimed: `claude/project-thread-kj3jgg`, 22 November 2026. Two findings so far, each fixed with a check: `REVIEW.md` 175 (a top folder holding nothing the reader lists was in no table) and 176 (Apply gone on with after a stop: a tag renamed twice, a step marked done that the hub did not have, the record cut short; the browser check "organize: Apply stopped part way, and gone on with"). **Left**: a stop in the folders, collections and removal steps driven by a check; anything locked shown or changed; untrusted text; the search box.
+claimed: `claude/project-thread-kj3jgg`, 22 November 2026. Four findings so far, each fixed with a check: `REVIEW.md` 175 (a top folder holding nothing the reader lists was in no table), 176 (Apply gone on with after a stop: a tag renamed twice, a step marked done that the hub did not have, the record cut short; the browser check "organize: Apply stopped part way, and gone on with") and 177 (**a locked tag renamed lost its lock and its files were served**: the server now moves the lock with the rename, the contract's "a locked tag renamed: …"; a tag shut on this device cannot be renamed in Organize, "organize: a tag locked on this device"; and a search result drawn under newer words, "the search: nothing drawn for other words"). Untrusted text and locked names in results were read and found sound. **Left**: a stop in the folders, collections and removal steps driven by a check.
 
 - **Where**: `hub/app.js`, `openOrganize` to `orgApply` and the `org*` functions; `hub/js/organize.js`; the reader's
   search: `findBox`, `matchesFind`, `runFind`, `findInside`, `drawFound` (`hitMeta`).

@@ -4857,6 +4857,68 @@ const checks = [
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].some((x) => x.textContent === '→ 2019 - THE ART OF SORTING - Downloads.pdf'));
     check(t, true, 'its folder\'s name put at the end of the new name, before its ending');
   }],
+  ['the search: nothing drawn for other words', async (t) => {
+    // MIGRATION-READINESS.md, G5 ("a result drawn over a newer query"): the lines found inside documents for the words
+    // typed before are not shown under new words while the hub has not answered for them, nor counted as theirs.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('stale/elect.md'), { method: 'POST', body: '# Elect\n\nThe quorum elects a leader here.\n' });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const inner = () => p.evaluate(() => ({ lines: [...document.querySelectorAll('#found .hit small')].filter((x) => /, line \d+/.test(x.textContent)).length, said: document.querySelector('#found .sub')?.textContent || '' }));
+    await p.fill('#find', 'quorum');
+    await until(p, () => [...document.querySelectorAll('#found .hit small')].some((x) => /, line \d+/.test(x.textContent)), undefined, 10000);
+    const first = await inner();
+    // The hub slow to answer for the next words.
+    let held = null;
+    const slow = (route) => { held = route; };
+    await p.route('**/api/search**', slow);
+    await p.fill('#find', 'quorum elects zebra');
+    await p.waitForTimeout(700);   // past the wait before it asks: the hub has been asked, and has not answered
+    const between = await inner();
+    check(t, first.lines > 0 && held && between.lines === 0 && /Looking inside/.test(between.said) && !/in documents/.test(between.said), `while the hub has not answered for the new words, the old words' lines are not shown as theirs (${first.lines} before; ${JSON.stringify(between)})`);
+    await held.continue().catch(() => {});
+    await p.unroute('**/api/search**', slow);
+    await until(p, () => /Nothing found|in documents/.test(document.querySelector('#found .sub')?.textContent || ''), undefined, 10000);
+    const after = await inner();
+    check(t, after.lines === 0 && /Nothing found|0 lines in documents/.test(after.said), `then the answer for the new words (${after.said})`);
+    await p.fill('#find', '');
+  }],
+  ['organize: a tag locked on this device', async (t) => {
+    // MIGRATION-READINESS.md, G5 ("anything locked shown or changed"): a tag under a lock this device has not opened is
+    // listed by its name, as everywhere, but cannot be renamed in the draft, nor its parent with it (the hub would
+    // keep the locked one where it is); its files are not in the table.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Shut/s.md'), { method: 'POST', body: '# Shut\n\nKept shut.\n' });
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => !/^shelter/.test(g.tag)), { tag: 'shelter', ts: 1, items: [{ label: 'a', target: 'attack.md', ts: 1 }] }, { tag: 'shelter:shut', ts: 1, items: [{ label: 's', target: 'Shut/s.md', ts: 1 }] }] });
+    await api('/api/config', 'PUT', { tagLocks: { 'shelter:shut': { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'Shut/');
+    await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent) && [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Shut/')), undefined, 15000);
+    await p.waitForTimeout(400);
+    check(t, await p.evaluate(() => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 0), 'the file under the locked tag is not in the table');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent === 'Tags').click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /shut/.test(l.textContent)));
+    const lineOf = (name) => p.evaluate((n) => { const l = [...document.querySelectorAll('#organize .orgTagLine')].find((x) => x.querySelector('button.qlink')?.textContent === n); return l ? { rename: !!l.querySelector('button.quiet'), said: l.querySelector('.orgShut')?.textContent || '' } : null; }, name);
+    const shut = await lineOf('shut'), parent = await lineOf('#shelter');
+    check(t, shut && !shut.rename && /locked: unlock it to rename it/.test(shut.said) && parent?.rename, `the locked tag is listed with no "rename…", and says why; its parent has one (${JSON.stringify([shut, parent])})`);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTagLine')].find((x) => x.querySelector('button.qlink')?.textContent === '#shelter').querySelector('button.quiet').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'refuge');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Rename/.test(b.textContent)).click());
+    await until(p, () => /locked on this device/.test(document.querySelector('#gate')?.textContent || ''));
+    check(t, await p.evaluate(() => !document.getElementById('gate').hidden && !/Changes \(/.test(document.querySelector('#organize .orgTab:last-child').textContent)), 'its parent is not renamed while it is locked here: the dialog says to unlock it first, and nothing goes in the draft');
+    await p.keyboard.press('Escape');
+    await api('/api/unlock', 'POST', { target: '#shelter:shut', password: 'open sesame' });
+    await api('/api/config', 'PUT', { tagLocks: {} });
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^shelter/.test(g.tag)) });
+  }],
   ['search terms', async (t) => {
     // The search by terms between ", " (22 November 2026, asked), each found as a string or as keywords: every term
     // must be found, or (the switch) any one; a line holding a term as typed comes first.

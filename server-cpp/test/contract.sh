@@ -695,6 +695,31 @@ for l in open(sys.argv[1]):
   curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"drop":["private","private:pics"]}' "$B/api/tags"
   curl -s -o /dev/null -b "$JAR" -X DELETE "$B/api/notes/vault-note-1"
   rm -rf "$R/vault" "$R/open"
+  # A lock on a tag follows the tag when it is renamed (REVIEW.md 177): renamed under a parent by a device that has it
+  # open, the lock is kept under the new name, the device's grant with it; locked again, the tag is shut and its file
+  # not there, as before the rename. A lock on a tag under it follows too. A record sent again moves nothing.
+  mkdir -p "$R/hush"; printf '# Hushed\n\nNot for every device.\n' > "$R/hush/h.md"
+  TL='{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="}'
+  lockstate() { curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(sorted((c.get("tagLocks") or {}).keys()), sorted([t["tag"], bool(t.get("locked")), len(t.get("items") or [])] for t in c.get("tags") or [] if "quiet" in t["tag"]))'; }
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[{"tag":"quiet","ts":1,"items":[{"target":"hush/h.md","label":"h","ts":1}]},{"tag":"quiet:inner","ts":1,"items":[{"target":"a/2-doc.md","label":"2","ts":1}]}],"drop":[],"log":[]}' "$B/api/tags"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d "{\"tagLocks\":{\"quiet\":$TL,\"quiet:inner\":$TL}}" "$B/api/config"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#quiet","password":"open sesame"}' "$B/api/unlock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#quiet:inner","password":"open sesame"}' "$B/api/unlock"
+  RENAME='{"base":1e15,"set":[{"tag":"vault:quiet","ts":2,"items":[{"target":"hush/h.md","label":"h","ts":1}]},{"tag":"vault:quiet:inner","ts":2,"items":[{"target":"a/2-doc.md","label":"2","ts":1}]}],"drop":["quiet","quiet:inner"],"log":[{"op":"rename","from":"quiet","to":"vault:quiet","ts":2}]}'
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d "$RENAME" "$B/api/tags"
+  echo "## a locked tag renamed: its lock under the new name, still open for the device that renamed it"; lockstate
+  req "a locked tag renamed: its file, open" status-only "$B/api/doc?path=hush/h.md"
+  curl -s -o /dev/null -b "$JAR" -X POST "$B/api/lock"
+  echo "## a locked tag renamed: locked again, shut under the new name"; lockstate
+  req "a locked tag renamed: its file, locked" status-only "$B/api/doc?path=hush/h.md"
+  req "a locked tag renamed: the old name opens nothing" body -X POST "${J[@]}" -d '{"target":"#quiet","password":"open sesame"}' "$B/api/unlock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#vault:quiet","password":"open sesame"}' "$B/api/unlock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#vault:quiet:inner","password":"open sesame"}' "$B/api/unlock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[],"drop":[],"log":[{"op":"rename","from":"quiet","to":"vault:quiet","ts":2}]}' "$B/api/tags"
+  echo "## a locked tag renamed: the record sent again moves nothing"; lockstate
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"tagLocks":{}}' "$B/api/config"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[],"drop":["vault:quiet","vault:quiet:inner"],"log":[]}' "$B/api/tags"
+  rm -rf "$R/hush"
   # The Move over page's record, a tag's front page and where a tag came from (ORGANIZATION.md, step 5), cleaned.
   echo "## move over record, cleaned"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"odd","at":5,"by":"phone","copy":"../hub.json","done":["copy","tags",7],"folders":{"Rosen":{"tag":"rosen","inner":["week 1",3],"nested":true},"x\u0001":{"tag":"bad"},"Music":{"skip":true,"tag":7}}},"tagFronts":[{"tag":"rosen","path":"Rosen/FRONTPAGE.md","ts":3},{"tag":"Rosen","path":"Rosen/other.md"},{"tag":"up","path":"../x.md"}],"tagFrom":[{"tag":"rosen","folder":"Rosen"},{"tag":"bad","folder":".hidden"}]}' "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(json.dumps([c.get("moveOver"), c.get("tagFronts"), c.get("tagFrom")], sort_keys=True))'
   # A named copy of the settings, and putting it back.

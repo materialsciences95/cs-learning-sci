@@ -1497,7 +1497,7 @@ static cJSON *clean_tag_record(const cJSON *r) {
   return o;
 }
 // Records added to hub.json's "tagLog", each once, the oldest dropped past 1000. True if any was new.
-static bool add_tag_records(cJSON *settings, const cJSON *records) {
+static bool add_tag_records(cJSON *settings, const cJSON *records, std::vector<std::pair<string, string>> *renamed = nullptr) {
   if (!cJSON_IsArray(records)) return false;
   cJSON *log = cJSON_GetObjectItemCaseSensitive(settings, "tagLog");
   if (!cJSON_IsArray(log)) { cJSON_DeleteItemFromObjectCaseSensitive(settings, "tagLog"); log = cJSON_AddArrayToObject(settings, "tagLog"); }
@@ -1512,6 +1512,7 @@ static bool add_tag_records(cJSON *settings, const cJSON *records) {
     const cJSON *x;
     cJSON_ArrayForEach(x, log) if (cJSON_Compare(x, clean, true)) { had = true; break; }
     if (had) { cJSON_Delete(clean); continue; }
+    if (renamed && str_of(clean, "op") == "rename") renamed->push_back({str_of(clean, "from"), str_of(clean, "to")});   // new ones only: a record sent again moves nothing
     cJSON_AddItemToArray(log, clean);
     added = true;
   }
@@ -2728,6 +2729,39 @@ static std::vector<size_t> closed_for(const LockSet &set, const string &device) 
   std::vector<size_t> out;
   for (size_t i = 0; i < set.rules.size(); i++) if (!granted(device, set.rules[i].key)) out.push_back(i);
   return out;
+}
+static bool tag_closed(const LockSet &set, const std::vector<size_t> &closed, const string &key);
+// A lock on a tag follows the tag when it is renamed (22 November 2026; REVIEW.md 177: a locked tag renamed, or put
+// under a parent, was left with its lock under the old name, and what it held was served to every device). For each
+// rename just recorded: the locks on that tag and on the tags under it are kept under their new names, with their salt
+// and hash as they are. Only locks this device has open (a rename under a closed one was refused: tag_closed), and
+// the device's own grant goes with the lock, so that what it sends next under the new name is still taken; every other
+// device unlocks it again. A lock already kept under the new name stays, and the one that came is let go.
+static void move_tag_locks(cJSON *settings, const std::vector<std::pair<string, string>> &renamed, const string &device) {
+  cJSON *locks = cJSON_GetObjectItemCaseSensitive(settings, "tagLocks");
+  if (!cJSON_IsObject(locks) || renamed.empty()) return;
+  std::shared_ptr<const LockSet> set = locks_now();
+  const std::vector<size_t> closed = closed_for(*set, device);
+  for (const auto &[from, to] : renamed) {
+    const string lf = lower(from);
+    Strings keys;
+    const cJSON *l;
+    cJSON_ArrayForEach(l, locks) {
+      const string k = l->string ? l->string : "", lk = lower(k);
+      if ((lk == lf || starts_with(lk, lf + ":")) && !tag_closed(*set, closed, lk)) keys.push_back(k);
+    }
+    for (const string &k : keys) {
+      const string now = to + k.substr(from.size());
+      if (now.empty() || now.size() > TAG_NAME_MOST || lower(now) == lower(k)) continue;
+      bool there = false;
+      cJSON_ArrayForEach(l, locks) if (l->string && lower(l->string) == lower(now)) there = true;
+      cJSON *item = cJSON_DetachItemFromObjectCaseSensitive(locks, k.c_str());
+      if (there) cJSON_Delete(item); else cJSON_AddItemToObject(locks, now.c_str(), item);
+      std::lock_guard<std::mutex> g(grants_lock);
+      auto mine = grants.find(device);
+      if (mine != grants.end()) if (auto had = mine->second.find("#" + lower(k)); had != mine->second.end()) { mine->second["#" + lower(now)] = had->second; mine->second.erase(had); }
+    }
+  }
 }
 // The tags a markdown file's front matter gives, lower case (see read_front); none for anything else.
 static Strings front_tags_of(const string &rel) {
@@ -5010,7 +5044,9 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "tags");
       if (differs) list_changed(file.p, "tags");
     }
-    if (add_tag_records(file.p, cJSON_GetObjectItemCaseSensitive(body.p, "tagLog"))) list_changed(file.p, "tags");
+    { std::vector<std::pair<string, string>> renamed;
+      if (add_tag_records(file.p, cJSON_GetObjectItemCaseSensitive(body.p, "tagLog"), &renamed)) list_changed(file.p, "tags");
+      move_tag_locks(file.p, renamed, device); }
     // The collections (24 October 2026; TODO.md, "Collections over the uploads"): folders of the user's own, kept here so
     // every device has the same ones. Each an id (1 to 40 letters, digits, _ or -), a name (text without control
     // characters, up to 100 bytes), the id of the collection it is in or none, when it was last added to, and its
@@ -5517,7 +5553,9 @@ static http::Response answer(http::Request &req) {
     if (!w.finish()) return http::error(500, "could not save");
     cJSON_DeleteItemFromObjectCaseSensitive(file.p, "tags");
     cJSON_DeleteItemFromObjectCaseSensitive(file.p, "groups");
-    add_tag_records(file.p, cJSON_GetObjectItemCaseSensitive(body.p, "log"));
+    std::vector<std::pair<string, string>> renamed;
+    add_tag_records(file.p, cJSON_GetObjectItemCaseSensitive(body.p, "log"), &renamed);
+    move_tag_locks(file.p, renamed, device);
     list_changed(file.p, "tags");
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();

@@ -5405,9 +5405,12 @@ function drawFound() {
   // Lines in the same document stay in their order; the documents go by freshness. Notes: by their document, then the newest first.
   // A line that holds a term as typed comes before one found by keywords alone; then by the document's freshness.
   const strong = (h) => (findTerms.some((t) => h.text.toLowerCase().includes(t.text)) ? 1 : 0);
-  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h);
+  // What was found inside is for the words it was asked with: typed on since, it is not drawn under the new words (it
+  // was, until the next answer came: MIGRATION-READINESS.md, G5, "a result drawn over a newer query").
+  const ins = inside && inside.q === finding ? inside : null;
+  const q = ins?.q, hits = (ins?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h);
   const newest = (a, b) => byFresh(a.doc, b.doc) || String(b.ts || '').localeCompare(String(a.ts || ''));
-  const mine = (inside?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
+  const mine = (ins?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
   if (findTag) {
     // The highlights and notes, in the order of the documents they are on, then as they were made.
     const words = findTag.words, mine = taggedNotes(findTag.tags).filter((n) => !words || ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(words));
@@ -5424,13 +5427,13 @@ function drawFound() {
   }
   for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined }, n.doc);
   // What is put away on this device is left out of the results, and said to be.
-  const away = asideShown.on ? 0 : asItems(docs.filter((d) => matchesFind(d) && putAway(d.path))).length + (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && putAway(h.path)).length;
+  const away = asideShown.on ? 0 : asItems(docs.filter((d) => matchesFind(d) && putAway(d.path))).length + (ins?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && putAway(h.path)).length;
   if (away) foundEl.prepend(asideNote(away, drawFound));
   let said = some(names.length, 'file') + ' by name' + (names.length > 20 ? ' (the first 20)' : '');
   if (finding.length < 3) said += '. From three letters on, documents and notes are looked inside too.';
-  else if (!inside) said += '. Looking inside documents and notes…';
+  else if (!ins) said += '. Looking inside documents and notes…';
   else said += `, ${some(hits.length, 'line')} in documents${hits.length >= 60 ? ' (the first 60)' : ''}, ${mine.length} in notes${net.online ? '' : ' · searched the copies on this device only'}`;
-  if (inside && !names.length && !hits.length && !mine.length) said = `Nothing found for ${findTerms.length > 1 ? saidFind(findTerms) : `“${q}”`}${net.online ? '' : ' in the copies on this device'}.`;
+  if (ins && !names.length && !hits.length && !mine.length) said = `Nothing found for ${findTerms.length > 1 ? saidFind(findTerms) : `“${q}”`}${net.online ? '' : ' in the copies on this device'}.`;
   const head = el('div', 'sub', said);
   // Several terms: found when every one is, or (the switch) when any one is.
   if (findTerms.length > 1) {
@@ -17453,7 +17456,9 @@ function orgTagsTab(host) {
       const name = orgBtn((depth ? '' : '#') + nd.name, 'qlink', () => { d.view.q = '#' + nd.path; d.view.show = 'all'; orgTab('files'); }, 'What carries #' + nd.path);
       const n = t ? tagCount(t) : 0;
       line.append(tick, name, el('small', 'sub', [n ? countOf(n, 'thing') : nd.made ? '' : 'only the tags under it', c ? `+${c.n} in the draft` : '', t && t.tag.toLowerCase() !== nd.path.toLowerCase() ? `was #${t.tag}` : ''].filter(Boolean).join(' · ')));
-      if (t) line.append(orgBtn('rename…', 'quiet', () => orgAskRename(t.tag, nd.path), 'Rename it, or put it under another tag with “parent:name”'));
+      // Under a lock not open on this device: the hub would keep it as it is (and the draft would say it was renamed).
+      if (t && tagShut(t.tag)) line.append(el('small', 'sub orgShut', 'locked: unlock it to rename it'));
+      else if (t) line.append(orgBtn('rename…', 'quiet', () => orgAskRename(t.tag, nd.path), 'Rename it, or put it under another tag with “parent:name”'));
       into.append(line);
       draw(nd.kids, into, depth + 1);
     }
@@ -17462,6 +17467,8 @@ function orgTagsTab(host) {
   if (!names.length) scroll.append(el('p', 'sub', 'No tag yet.'));
   host.append(scroll);
 }
+// A tag that is under a lock (its own, or one on a tag above it) this device has not opened.
+const tagShut = (tag) => Object.keys(tagLocks()).some((k) => tagLocks()[k]?.hash && !unlocked.has('#' + k.toLowerCase()) && isUnder(tag.toLowerCase(), k.toLowerCase()));
 function orgAskRename(tag, now) {
   showGate(`Rename #${now}`, (card) => {
     const [w, box] = field('Its new name (a colon puts it under a parent: course:week-1)'), said = el('p', 'sub'), ok = el('button', 'main', 'Rename in the draft'), no = el('button', '', 'Cancel');
@@ -17471,6 +17478,9 @@ function orgAskRename(tag, now) {
     ok.onclick = () => {
       const to = tagName(box.value);
       if (!to || tagFold(to) === tagFold(now)) return box.focus();
+      // A tag under it is under a lock not open here: the hub would leave that one where it is, apart from the rest.
+      const shut = tagsShown().filter((x) => isUnder(x.tag, tag) && tagShut(x.tag));
+      if (shut.length) { said.textContent = `${countOf(shut.length, 'tag')} under it ${shut.length === 1 ? 'is' : 'are'} locked on this device (#${shut[0].tag}): unlock ${shut.length === 1 ? 'it' : 'them'} first, so that everything under #${now} is renamed together.`; return; }
       if (!renameInDraft(orgDraft(), now, to)) return orgSay('The draft holds no more renames: apply, then go on.');
       closeGate();
       orgChanged();
@@ -19773,6 +19783,9 @@ function renameTag(tag, typed) {
   const own = groups.some((x) => isUnder(x.tag, tag)), files = [...fileTagged().values()].some((e) => isUnder(e.tag, tag));
   if (!own && !files) return;
   renamesNow.push({ op: 'rename', from: tag, to: name, ts: Date.now() });
+  // A lock on it, or on a tag under it, follows it on the hub (move_tag_locks in hub.cpp; REVIEW.md 177), still open for
+  // this device: so it is here, until the settings come back with the lock under its new name.
+  for (const k of [...unlocked]) if (k.startsWith('#') && isUnder(k.slice(1), tag.toLowerCase())) unlocked.add('#' + (name + k.slice(1 + tag.length)).toLowerCase());
   const moved = groups.filter((x) => isUnder(x.tag, tag)).map((x) => x.tag);
   groups = renameUnder(groups, tag, name);
   for (const g of groups) if (g.tag.toLowerCase() === name.toLowerCase()) g.ts = Date.now();

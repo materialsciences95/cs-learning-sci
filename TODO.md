@@ -1,6 +1,6 @@
 # Hub — to do
 
-## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173, 174, 175)
+## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 177)
 
 Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the hub as it was before a migration is kept: "Both". The state of every gate, with its evidence, is in `MIGRATION-READINESS.md`; this is what was built for them. Branch `claude/project-thread-kj3jgg`, from `claude/new-system` after pull request 85 was merged; no pull request yet ("Several threads at once").
 
@@ -9,7 +9,8 @@ Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the 
 - [x] **G3, undo that holds**: the browser check "organize: kept from before, and put back".
 - [x] **G5, first finding**: a top folder with nothing the reader lists (`REVIEW.md` 175).
 - [x] **G5, second finding**: Apply gone on with after a stop (`REVIEW.md` 176): a tag renamed twice, a step marked done that the hub did not have, the record cut short.
-- [ ] G5, the rest of the review (a stop in the folders, collections and removal steps driven by a check; locked things; untrusted text; the search box).
+- [x] **G5, third and fourth findings** (`REVIEW.md` 177): a locked tag renamed lost its lock and its files were served (the server moves the lock with the rename record, `move_tag_locks`; Organize does not offer to rename a tag shut on this device); a search result drawn under newer words. Untrusted text and locked names in results read, nothing found.
+- [ ] G5, the rest of the review: a stop in the folders, collections and removal steps driven by a check.
 - [ ] G2 (the app-wide check after a migration), G6 (other devices), G7 (the real size: the user's counts are needed), G8 and G9 (the user's).
 - [ ] `make memory` with a large details' file put back; Windows (`npm run test:own:win`); the iPhone (the download from the installed app above all).
 - [ ] A file at the very top that the reader does not list is still not in Organize's table.
