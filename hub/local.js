@@ -99,8 +99,10 @@ async function putKv(k, json) {
 // of the two is read: so a full small store loses none of them, and a write still lands at once wherever it fits.
 // (Protected, everything private is in the larger store already.)
 // The tags, the collections and the sheets (21 November 2026; ORGANIZATION.md, step 2) as well: a list of thousands
-// of items is written to both stores at once, not left to a refusal of the small one to spill it.
-const MIRRORED = /^(notes|outbox|pending|refused|docs|groups|collections|collsSeen|sheets|syncAsk):/;
+// of items is written to both stores at once, not left to a refusal of the small one to spill it. Organize's draft
+// (22 November 2026) the same way: it holds changes for up to 5,000 files; and when each file was last opened here
+// (`opened:`, up to 5,000).
+const MIRRORED = /^(notes|outbox|pending|refused|docs|groups|collections|collsSeen|sheets|syncAsk|organize|opened):/;
 function setMirrored(k, v) {
   const json = JSON.stringify(v), n = nextNumber();
   mirrors.set(k, json);

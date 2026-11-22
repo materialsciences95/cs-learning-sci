@@ -1617,6 +1617,8 @@ About this folder.
 200 {"root": "<root>", "saved": true, "sha256": "65a18cf9a07a95506b5f317d3150ab3df9830f96d73e2b2d8c5cfa2c4bc738a8"}
 ## files of a folder
 200 [{"changed": "<changed>", "path": "up/fresh.md", "size": 7}, {"changed": "<changed>", "path": "up/new file.md", "size": 19}]
+## files: when each was added
+True
 ## upload the same bytes, merged
 200 {"root": "<root>", "same": "up/fresh.md", "sha256": "65a18cf9a07a95506b5f317d3150ab3df9830f96d73e2b2d8c5cfa2c4bc738a8"}
 ## the merged copy not written
@@ -1751,11 +1753,11 @@ given a token
 ## page policy
 connect-src 'self' https://desk.local:4321 https://pi.local
 ## search
-200 [{"line": 3, "path": "a/1-doc.md", "text": "Body one."}]
+200 [{"line": 3, "path": "a/1-doc.md", "text": "Body one."}, {"line": 4, "path": "fm/clip.md", "text": "title: Not this one"}, {"line": 8, "path": "fm/clip.md", "text": "Body."}, {"line": 4, "path": "fm/listed.md", "text": "- one"}, {"line": 9, "path": "fm/listed.md", "text": "No heading in the body."}]
 ## search, nothing found
 200 []
 ## search, too short
-400 {"error": "search for 2 to 100 characters"}
+400 {"error": "search for 2 to 200 characters"}
 ## search skips ignored
 200 []
 ## search, a saved link
@@ -1766,6 +1768,30 @@ connect-src 'self' https://desk.local:4321 https://pi.local
 200 [{"item": 1, "path": "b/marks.html", "text": "A page \u00b7 https://site.example/page"}]
 ## search skips hidden
 200 []
+## search: two terms in one document
+200 [{"line": 1, "path": "a/1-doc.md", "text": "# First"}, {"line": 3, "path": "a/1-doc.md", "text": "Body one."}]
+## search: two terms, never together
+200 []
+## search: either term will do
+200 [{"line": 3, "path": "a/1-doc.md", "text": "Body one."}, {"line": 1, "path": "a/10-doc.md", "text": "# Tenth"}, {"line": 4, "path": "fm/clip.md", "text": "title: Not this one"}, {"line": 8, "path": "fm/clip.md", "text": "Body."}, {"line": 4, "path": "fm/listed.md", "text": "- one"}, {"line": 9, "path": "fm/listed.md", "text": "No heading in the body."}]
+## search: keywords in any order
+200 [{"line": 3, "path": "a/1-doc.md", "text": "Body one."}, {"line": 4, "path": "fm/clip.md", "text": "title: Not this one"}, {"line": 8, "path": "fm/clip.md", "text": "Body."}, {"line": 4, "path": "fm/listed.md", "text": "- one"}, {"line": 9, "path": "fm/listed.md", "text": "No heading in the body."}]
+## search: a comma with no space after
+200 []
+## search: nothing but commas
+400 {"error": "search for 2 to 200 characters"}
+## search: a capital past ASCII
+200 [{"line": 1, "path": "srch/uni.md", "text": "\u00dcBER ALLES und \u0418\u0421\u0422\u0418\u041d\u0410, \u03a9\u03bc\u03ad\u03b3\u03b1"}]
+## search: a word after a curly quote
+200 [{"line": 1, "path": "srch/quotes.md", "text": "the \u201cquorum\u201d grows"}, {"line": 2, "path": "srch/quotes.md", "text": "vote\u2014quorum"}]
+## search: three lines, not one
+200 [{"line": 2, "path": "srch/repeat.md", "text": "repeat repeat repeat"}, {"line": 4, "path": "srch/repeat.md", "text": "line four repeat"}, {"line": 6, "path": "srch/repeat.md", "text": "repeat at six"}]
+## search: 70 characters of 3 bytes
+200 []
+## search: 201 characters
+400 {"error": "search for 2 to 200 characters"}
+## search: any term, every term first
+60 True srch/zz-both.md
 ## raw hidden file
 404 {"error": "not found"}
 ## doc hidden file
@@ -1890,22 +1916,24 @@ report [{'tag': 'rosen', 'folder': 'Rosen'}] True True
 2 [{"at": {"album": "0001760000000001-0000-dev2", "title": "0001760000000002-0000-dev1", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "title": "Mine", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 2}]
 ## meta: an empty value outvotes an older one
 3 [{"at": {"album": "0001760000000001-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 3}]
+## meta: a name given in the hub (Organize), kept as a detail is
+{'name': 'Smith - Second (2019).md'}
 ## meta: the same again changes nothing
-3 [{"at": {"album": "0001760000000001-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 3}]
+4 [{"at": {"album": "0001760000000001-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 3}]
 ## meta: bad values and a bad stamp kept out
-3 [{"at": {"album": "0001760000000001-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 3}]
+4 [{"at": {"album": "0001760000000001-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 3}]
 ## meta: no file, outside, hidden: left out
-3 []
+4 []
 ## meta: an edit alone reads nothing (no read, no size)
-False False False {'album': 'Edited first'}
+False False False {'name': 'Smith - Second (2019).md', 'album': 'Edited first'}
 ## meta: a file that says nothing, read
-5 [{"at": {"album": "0001760000000004-0000-dev1"}, "mine": {"album": "Edited first"}, "path": "a/2-doc.md", "read": {}, "rev": 5}]
+6 [{"at": {"album": "0001760000000004-0000-dev1", "name": "0001760000000003-0000-dev3"}, "mine": {"album": "Edited first", "name": "Smith - Second (2019).md"}, "path": "a/2-doc.md", "read": {}, "rev": 6}]
 ## meta: read, its time kept
-2020 6
-## meta: then changed and edited: the time read kept
 2020 7
+## meta: then changed and edited: the time read kept
+2020 8
 ## meta: read again, the same: written, its new time
-2021 8
+2021 9
 ## meta: locked, held back
 1 ['a/1-doc.md', 'a/2-doc.md', 'a/tune.mp3']
 ## meta: locked, an edit left out
@@ -1913,15 +1941,15 @@ None []
 ## meta: unlocked, there from 0
 0 ['a/1-doc.md', 'a/2-doc.md', 'a/tune.mp3', 'b/pic.png']
 ## meta: after a torn line
-10 2
+11 2
 ## meta: written again once it has doubled
 4
 0
-11 [{"at": {"genre": "0001760000000005-0000-dev1"}, "mine": {"genre": "Folk"}, "path": "a/tune.mp3", "read": {"title": "Tune"}, "rev": 8}, {"at": {}, "mine": {}, "path": "b/pic.png", "read": {"title": "Behind a lock"}, "rev": 9}, {"at": {"album": "0001760000000004-0000-dev1"}, "mine": {"album": "Edited first"}, "path": "a/2-doc.md", "read": {}, "rev": 5}, {"at": {"album": "0001760000000001-0000-dev2", "disc": "0001760000000010-0000-dev2", "genre": "0001760000000011-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "disc": 2, "genre": "Compacted", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 11}]
+12 [{"at": {"genre": "0001760000000005-0000-dev1"}, "mine": {"genre": "Folk"}, "path": "a/tune.mp3", "read": {"title": "Tune"}, "rev": 9}, {"at": {}, "mine": {}, "path": "b/pic.png", "read": {"title": "Behind a lock"}, "rev": 10}, {"at": {"album": "0001760000000004-0000-dev1", "name": "0001760000000003-0000-dev3"}, "mine": {"album": "Edited first", "name": "Smith - Second (2019).md"}, "path": "a/2-doc.md", "read": {}, "rev": 6}, {"at": {"album": "0001760000000001-0000-dev2", "disc": "0001760000000010-0000-dev2", "genre": "0001760000000011-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "disc": 2, "genre": "Compacted", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 12}]
 ## meta: since
-11 [{"at": {"genre": "0001760000000005-0000-dev1"}, "mine": {"genre": "Folk"}, "path": "a/tune.mp3", "read": {"title": "Tune"}, "rev": 8}, {"at": {}, "mine": {}, "path": "b/pic.png", "read": {"title": "Behind a lock"}, "rev": 9}, {"at": {"album": "0001760000000004-0000-dev1"}, "mine": {"album": "Edited first"}, "path": "a/2-doc.md", "read": {}, "rev": 5}, {"at": {"album": "0001760000000001-0000-dev2", "disc": "0001760000000010-0000-dev2", "genre": "0001760000000011-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "disc": 2, "genre": "Compacted", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 11}]
+12 [{"at": {"genre": "0001760000000005-0000-dev1"}, "mine": {"genre": "Folk"}, "path": "a/tune.mp3", "read": {"title": "Tune"}, "rev": 9}, {"at": {}, "mine": {}, "path": "b/pic.png", "read": {"title": "Behind a lock"}, "rev": 10}, {"at": {"album": "0001760000000004-0000-dev1", "name": "0001760000000003-0000-dev3"}, "mine": {"album": "Edited first", "name": "Smith - Second (2019).md"}, "path": "a/2-doc.md", "read": {}, "rev": 6}, {"at": {"album": "0001760000000001-0000-dev2", "disc": "0001760000000010-0000-dev2", "genre": "0001760000000011-0000-dev2", "title": "0001760000000003-0000-dev2", "track": "0001760000000003-0000-dev2", "year": "0001760000000002-0000-dev1"}, "mine": {"album": "Newer field", "disc": 2, "genre": "Compacted", "title": "", "track": "", "year": 2001}, "path": "a/1-doc.md", "read": {"artist": "Someone", "title": "From the file", "track": 3, "year": 1999}, "rev": 12}]
 ## meta: since now
-11 []
+12 []
 ## meta: a bad since
 400 {"error": "since: a rev"}
 ## meta: no items
@@ -2076,6 +2104,18 @@ x-content-type-options: nosniff
 body: FORM
 ## sound: listed
 sound/tone.AIF sound/tone.aac sound/tone.aiff sound/tone.flac sound/tone.oga sound/tone.opus
+## affirmations, none yet
+200 {"items": [], "removed": []}
+## add affirmations
+200 {"items": [{"createdAt": "2026-11-02T10:00:00Z", "id": "<id>", "text": "Breathe\nslowly"}, {"createdAt": "2026-11-01T10:00:00Z", "id": "<id>", "text": "I am calm"}], "removed": []}
+## remove an affirmation
+200 {"items": [{"createdAt": "2026-11-02T10:00:00Z", "id": "<id>", "text": "Breathe\nslowly"}], "removed": [{"at": "<at>", "id": "<id>"}]}
+## an old copy brings none back
+200 {"items": [{"createdAt": "2026-11-02T10:00:00Z", "id": "<id>", "text": "Breathe\nslowly"}], "removed": [{"at": "<at>", "id": "<id>"}]}
+## affirmations kept
+200 {"items": [{"createdAt": "2026-11-02T10:00:00Z", "id": "<id>", "text": "Breathe\nslowly"}], "removed": [{"at": "<at>", "id": "<id>"}]}
+## affirmations, not an object
+400 {"error": "json object required"}
 ## unpair
 200 {"ok": true}
 ## after unpairing

@@ -108,7 +108,9 @@ status, root = sys.argv[1], sys.argv[2]
 raw = sys.stdin.read()
 def scrub(v):
     if isinstance(v, dict):
-        return {k: ("<" + k + ">" if k in ("id", "ts", "code", "created", "seen", "used", "free", "changed", "workspace", "undo", "at") else "<id>" if k == "replyTo" and isinstance(x, str) and len(x) == 12 else scrub(x)) for k, x in v.items()}
+        # "added" (when a file was made on this disk, /api/files) is left out: not every disk keeps it, so it would make the
+        # answers differ between machines; "files: when each was added" checks it where it is.
+        return {k: ("<" + k + ">" if k in ("id", "ts", "code", "created", "seen", "used", "free", "changed", "workspace", "undo", "at") else "<id>" if k == "replyTo" and isinstance(x, str) and len(x) == 12 else scrub(x)) for k, x in v.items() if k != "added"}
     if isinstance(v, list): return [scrub(x) for x in v]
     if isinstance(v, str): return v.replace(root, "<root>")
     return v
@@ -524,6 +526,17 @@ print(sorted((d['title'].replace(sys.argv[1], '<long>'), d.get('asked', '').repl
   req "replaced content"      body "$B/api/doc?path=up/new%20file.md"
   req "replace, nothing there" body -X POST --data-binary '# Fresh' "$B/api/upload?path=up/fresh.md&replace=1"
   req "files of a folder"     body "$B/api/files?path=up"
+  # When each was made on the hub's disk (an upload: when it arrived), where the disk keeps it: a whole number of seconds,
+  # never after the time it was last written (give or take a second's rounding), never ahead of now.
+  # Whether this disk keeps when a file was made (Windows and macOS do; Linux by `stat -c %W`, 0 or "-" where it does
+  # not, as on tmpfs): "added" must then be on every file, and on none where it does not. True either way, so the line is
+  # the same on every machine, and the field missing where the disk keeps it fails (the review of pull request 85: it
+  # passed with no "added" at all, which proved nothing of the Windows half).
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|Darwin) BORN=1 ;;
+    *) BF="$(ls "$WORK/cpp/ws/up" | head -1)"; BW="$(stat -c %W "$WORK/cpp/ws/up/$BF" 2>/dev/null)"; case "$BW" in ''|0|-|*[!0-9]*) BORN=0 ;; *) BORN=1 ;; esac ;;
+  esac
+  echo "## files: when each was added"; curl -s -b "$JAR" "$B/api/files?path=up" | "$PY" -c 'import sys,json,time; L=json.load(sys.stdin); kept=sys.argv[1]=="1"; print(len(L) > 0 and all(type(e["added"]) is int and 0 < e["added"] <= e["changed"] + 1 and e["added"] <= time.time() + 5 for e in L if "added" in e) and (all("added" in e for e in L) if kept else not any("added" in e for e in L)))' "$BORN"
   # The same bytes are one item (ORGANIZATION.md, step 4): an upload that asks to merge is not written again.
   FRESH_SHA=$(printf '# Fresh' | sha256sum | cut -c1-64)
   req "upload the same bytes, merged" body -X POST --data-binary '# Fresh' "$B/api/upload?path=mg/fresh%20copy.md&merge=1"
@@ -614,6 +627,30 @@ for l in open(sys.argv[1]):
   req "search, a saved name"    body "$B/api/search?q=clip%20as"
   req "search, a bookmark"      body "$B/api/search?q=site.example/page"
   req "search skips hidden"     body "$B/api/search?q=secret"
+  # Terms between commas (22 November 2026; hub/js/find.js): each found as a string or as keywords; every term, or any.
+  req "search: two terms in one document"   body "$B/api/search?q=first,%20body%20one"
+  req "search: two terms, never together"   body "$B/api/search?q=tenth,%20body%20one"
+  req "search: either term will do"         body "$B/api/search?q=tenth,%20body%20one&any=1"
+  req "search: keywords in any order"       body "$B/api/search?q=one%20body"
+  req "search: a comma with no space after" body "$B/api/search?q=first,body"
+  req "search: nothing but commas"          body "$B/api/search?q=,%20,%20,"
+  # The review of pull request 85 (REVIEW.md 167): capitals past ASCII folded (hub/js/find.js the same), a word after a
+  # curly quote or a dash, three different lines of a document though a term is three times on one, the length in
+  # characters, and with any term a document holding every term not crowded out by those holding one. The files are
+  # there only for these requests.
+  mkdir -p "$WORK/cpp/ws/srch"
+  printf 'ÜBER ALLES und ИСТИНА, Ωμέγα\n' > "$WORK/cpp/ws/srch/uni.md"
+  printf 'the \xe2\x80\x9cquorum\xe2\x80\x9d grows\nvote\xe2\x80\x94quorum\n' > "$WORK/cpp/ws/srch/quotes.md"
+  printf 'line one\nrepeat repeat repeat\nline three\nline four repeat\nline five\nrepeat at six\n' > "$WORK/cpp/ws/srch/repeat.md"
+  for i in $(seq 1 25); do printf 'crowd one\ncrowd two\ncrowd three\n' > "$WORK/cpp/ws/srch/c$i.md"; done
+  printf 'crowd here\nand the lone ranger\n' > "$WORK/cpp/ws/srch/zz-both.md"
+  req "search: a capital past ASCII"        body "$B/api/search?q=%C3%BCber,%20%D0%B8%D1%81%D1%82%D0%B8%D0%BD%D0%B0,%20%CF%89%CE%BC%CE%AD%CE%B3%CE%B1"
+  req "search: a word after a curly quote"  body "$B/api/search?q=grows%20quorum,%20quorum%20vote"
+  req "search: three lines, not one"        body "$B/api/search?q=repeat"
+  req "search: 70 characters of 3 bytes"    body "$B/api/search?q=$(printf '%%E6%%96%%87%.0s' $(seq 1 70))"
+  req "search: 201 characters"              body "$B/api/search?q=$(printf 'a%.0s' $(seq 1 201))"
+  echo "## search: any term, every term first"; curl -s -b "$JAR" "$B/api/search?q=crowd,%20lone%20ranger&any=1" | "$PY" -c 'import sys,json; h=json.load(sys.stdin); print(len(h), "srch/zz-both.md" in [x["path"] for x in h], h[0]["path"] if h else None)'
+  rm -rf "$WORK/cpp/ws/srch"
   req "raw hidden file"         body "$B/raw/.hidden.md"
   req "doc hidden file"         body "$B/api/doc?path=.hidden.md"
   TAG="$(curl -s -o /dev/null -D - "$B/app.js" | tr -d '\r' | awk -F': ' 'tolower($1)=="etag"{print $2}')"
@@ -705,6 +742,7 @@ for l in open(sys.argv[1]):
   echo "## meta: read and an edit"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","read":{"title":"From the file","artist":"Someone","track":3,"year":1999,"genre":"x\u0001y","odd":"no"},"fields":{"title":"Mine","year":2001,"bpm":120},"at":"0001760000000002-0000-dev1"}]}' "$B/api/meta" | metas
   echo "## meta: an older stamp loses, field by field"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":"Older","album":"Newer field"},"at":"0001760000000001-0000-dev2"}]}' "$B/api/meta" | metas
   echo "## meta: an empty value outvotes an older one"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":"","track":""},"at":"0001760000000003-0000-dev2"}]}' "$B/api/meta" | metas
+  echo "## meta: a name given in the hub (Organize), kept as a detail is"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/2-doc.md","fields":{"name":"Smith - Second (2019).md"},"at":"0001760000000003-0000-dev3"}]}' "$B/api/meta" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["items"][0]["mine"])'
   echo "## meta: the same again changes nothing"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":""},"at":"0001760000000003-0000-dev2"}]}' "$B/api/meta" | metas
   echo "## meta: bad values and a bad stamp kept out"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"year":12,"disc":1.5,"artist":7},"at":"0001760000000009-0000-dev2"},{"path":"a/1-doc.md","fields":{"album":"no stamp"},"at":"yesterday"}]}' "$B/api/meta" | metas
   echo "## meta: no file, outside, hidden: left out"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/none.md","read":{"title":"x"}},{"path":"../x","read":{"title":"x"}},{"path":"a","read":{"title":"x"}},{"path":"hub.json","read":{"title":"x"}},{"path":"notes/notes.json","read":{"title":"x"}},{"path":".hub-meta.jsonl","read":{"title":"x"}}]}' "$B/api/meta" | metas
@@ -800,6 +838,14 @@ open(p,"a").write(last*8000)' "$R/.hub-meta.jsonl"
   # Sound listed and served as sound since 15 November 2026 (REVIEW.md 143): AIFF, FLAC, AAC, Opus, Ogg as ".oga".
   for f in tone.aiff tone.AIF tone.flac tone.aac tone.opus tone.oga; do curl -s -b "$JAR" -X POST --data-binary 'FORMxxxxAIFF' "$B/api/upload?path=sound/$f" > /dev/null; hreq "sound: $f" -H 'Range: bytes=0-3' "$B/raw/sound/$f"; done
   echo "## sound: listed"; curl -s -b "$JAR" "$B/api/docs" | "$PY" -c 'import sys,json; print(" ".join(sorted(d["path"] for d in json.load(sys.stdin) if d["path"].startswith("sound/"))))' | tr -d '\r'
+  # TAATAP's affirmations, shared by the apps of the suite: what is sent is merged in, what is not valid left out, a
+  # removed id kept and winning over an old copy of the list that still has it.
+  req "affirmations, none yet"      body "$B/api/affirmations"
+  req "add affirmations"            body -X POST "${J[@]}" -d '{"items":[{"id":"a1","text":"I am calm","createdAt":"2026-11-01T10:00:00Z"},{"id":"a2","text":"Breathe\nslowly","createdAt":"2026-11-02T10:00:00Z"},{"id":"bad id!","text":"x","createdAt":"2026-11-01T10:00:00Z"},{"id":"a3","text":"   ","createdAt":"2026-11-01T10:00:00Z"},{"id":"a4","text":"ok","createdAt":"yesterday"},{"id":"a5","text":"bell\u0007","createdAt":"2026-11-01T10:00:00Z"}]}' "$B/api/affirmations"
+  req "remove an affirmation"       body -X POST "${J[@]}" -d '{"removed":[{"id":"a1","at":"2026-11-03T10:00:00Z"},{"id":"bad id!","at":"2026-11-03T10:00:00Z"}]}' "$B/api/affirmations"
+  req "an old copy brings none back" body -X POST "${J[@]}" -d '{"items":[{"id":"a1","text":"I am calm","createdAt":"2026-11-01T10:00:00Z"}]}' "$B/api/affirmations"
+  req "affirmations kept"           body "$B/api/affirmations"
+  req "affirmations, not an object" body -X POST "${J[@]}" -d '[1]' "$B/api/affirmations"
   ID="$(curl -s -b "$JAR" "$B/api/devices" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[0]["id"])' | tr -d '\r')"
   req "unpair"                  body -X DELETE "$B/api/devices/$ID"
   req "after unpairing"         body "$B/api/config"
