@@ -11368,19 +11368,9 @@ function musicPart(article, pane, items) {
   const nameOf = (it) => detailsFor(it.path).title || kindNameOf(it);
   const latest = (it) => docOf(it.path)?.changed || 0;
   const box = el('div', 'library kindPage musicPage'), run = el('div', 'panels');
-  // Mine, or everything (the tag `mine`): a switch kept on this device.
-  const bar = el('div', 'musicBar'), sw = el('div', 'seg');
-  sw.setAttribute('role', 'group');
-  sw.setAttribute('aria-label', 'Whose music');
-  for (const [label, mine, title] of [['Everything', false, 'All the music in the hub'], ['Mine', true, 'Only music tagged #mine: your own']]) {
-    const b = el('button', '', label);
-    b.type = 'button';
-    b.title = title;
-    b.setAttribute('aria-pressed', !!state.musicMine === mine);
-    b.onclick = () => { if (!!state.musicMine === mine) return; state.musicMine = mine; save(); showDoc(pane, null, true); };
-    sw.append(b);
-  }
-  bar.append(sw);
+  // All the music together (asked 22 November 2026: the "Everything / Mine" switch taken out; the Studio's "My tracks" is
+  // where #mine shows apart).
+  const bar = el('div', 'musicBar');
   const toRead = unread(items);
   if (bulkRead || toRead.length) {   // offered with the hub out of reach too (what is kept here is read from here): drawn before the reader knows
     const rb = el('button', 'quiet readAll', bulkRead ? bulkSays() : `read the details of ${countOf(toRead.length, 'track')}…`);
@@ -11496,13 +11486,10 @@ function kindCards(into, list, pane) {
   draw();
 }
 function kindBody(article, pane, id) {
-  const k = kindById(id), mineOnly = id === 'music' && state.musicMine;
-  // The Music page "mine" (ORGANIZATION.md, step 6): only what is under the tag `mine`, or one under it.
-  const items = (kindItems().get(id) || []).filter((it) => !mineOnly || [...docTags(it.path)].some((t) => tagFold(t) === 'mine' || tagFold(t).startsWith('mine:')));
+  const k = kindById(id), items = kindItems().get(id) || [];
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
   if (!items.length) {
-    article.append(el('p', 'sub', `No ${k.one}s in the hub yet${mineOnly ? ' tagged #mine' : ''}${view.onlyKept ? ' that are kept on this device' : ''}.`));
-    if (mineOnly) { const b = el('button', '', 'Show everything'); b.type = 'button'; b.onclick = () => { state.musicMine = false; save(); showDoc(pane, null, true); }; article.append(b); }
+    article.append(el('p', 'sub', `No ${k.one}s in the hub yet${view.onlyKept ? ' that are kept on this device' : ''}.`));
     return;
   }
   const g = kindGroups(items), tagged = items.length - g.untagged.length;
