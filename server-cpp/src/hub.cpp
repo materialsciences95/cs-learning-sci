@@ -2431,14 +2431,13 @@ static cJSON *clean_anchor(const cJSON *in) {
   return a;
 }
 
-// The same for a highlight on a PDF's page, which the document engine places: { doc, anchor }. `doc` is the file's
-// SHA-256, and `anchor` what the engine made (its API.md, "Anchor"), handed back to it as it is: the known fields
-// only, each within bounds, and nothing of it is read here. nullptr if it is not usable.
-static cJSON *clean_mg(const cJSON *in) {
-  if (!cJSON_IsObject(in)) return nullptr;
-  const string doc = str_of(in, "doc");
-  const cJSON *from = cJSON_GetObjectItemCaseSensitive(in, "anchor"), *quote = cJSON_GetObjectItemCaseSensitive(from, "quote");
-  if (doc.size() != 64 || !std::all_of(doc.begin(), doc.end(), [](unsigned char c) { return std::isxdigit(c); })) return nullptr;
+// The same for a highlight on a PDF's page, which the document engine places: { doc, anchor, more }. `doc` is the
+// file's SHA-256, and `anchor` what the engine made (its API.md, "Anchor"), handed back to it as it is: the known fields
+// only, each within bounds, and nothing of it is read here. A highlight whose words run on over the foot of a page into
+// the next ones (22 November 2026) has an anchor for each page: `anchor` the first, `more` the others in order, each
+// cleaned the same (at most 500; one that is not usable is left out). nullptr if it is not usable.
+static cJSON *clean_engine_anchor(const cJSON *from) {
+  const cJSON *quote = cJSON_GetObjectItemCaseSensitive(from, "quote");
   const string unit = str_of(from, "unit"), exact = str_of(quote, "exact");
   if (!cJSON_IsObject(from) || unit.empty() || unit.size() > 200 || exact.empty() || exact.size() > 20000) return nullptr;
   auto number = [](const cJSON *o, const char *key, cJSON *to) {
@@ -2469,9 +2468,23 @@ static cJSON *clean_mg(const cJSON *in) {
       if (number(r, "x0", box) && number(r, "x1", box) && number(r, "y0", box) && number(r, "y1", box)) cJSON_AddItemToArray(to, box); else cJSON_Delete(box);
     }
   }
+  return a;
+}
+static cJSON *clean_mg(const cJSON *in) {
+  if (!cJSON_IsObject(in)) return nullptr;
+  const string doc = str_of(in, "doc");
+  if (doc.size() != 64 || !std::all_of(doc.begin(), doc.end(), [](unsigned char c) { return std::isxdigit(c); })) return nullptr;
+  cJSON *a = clean_engine_anchor(cJSON_GetObjectItemCaseSensitive(in, "anchor"));
+  if (!a) return nullptr;
   cJSON *mg = cJSON_CreateObject();
   cJSON_AddStringToObject(mg, "doc", lower(doc).c_str());
   cJSON_AddItemToObject(mg, "anchor", a);
+  if (const cJSON *more = cJSON_GetObjectItemCaseSensitive(in, "more"); cJSON_IsArray(more) && cJSON_GetArraySize(more) <= 500) {
+    cJSON *to = cJSON_CreateArray();
+    const cJSON *m;
+    cJSON_ArrayForEach(m, more) if (cJSON *b = clean_engine_anchor(m)) cJSON_AddItemToArray(to, b);
+    if (cJSON_GetArraySize(to)) cJSON_AddItemToObject(mg, "more", to); else cJSON_Delete(to);
+  }
   return mg;
 }
 

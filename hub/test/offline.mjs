@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,music,writings,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,music,writings,spread,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -126,6 +126,29 @@ function linkedPdf() {
   return Buffer.from(out + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1');
 }
 writeFileSync(join(ws, 'outside', 'linked.pdf'), linkedPdf());
+
+// One highlight over two pages (part "spread", 22 November 2026): a PDF of two short pages, the first ending in a line
+// that runs on onto the top of the second.
+function spreadPdf() {
+  const objs = [], add = (x) => objs.push(x), line = (y, t) => `BT /F1 20 Tf 72 ${y} Td (${t}) Tj ET`;
+  const one = [line(300, 'First page opening line'), line(40, 'The end of page one runs on')].join('\n');
+  const two = [line(320, 'onto page two and stops here'), line(40, 'Page two closing line')].join('\n');
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 360] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>');
+  add(`<< /Length ${one.length} >>\nstream\n${one}\nendstream`);
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 360] /Contents 7 0 R /Resources << /Font << /F1 3 0 R >> >> >>');
+  add(`<< /Length ${two.length} >>\nstream\n${two}\nendstream`);
+  let out = '%PDF-1.4\n';
+  const at = [];
+  objs.forEach((o, i) => { at.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  return Buffer.from(out + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1');
+}
+mkdirSync(join(ws, 'spread'), { recursive: true });
+writeFileSync(join(ws, 'spread', 'two.pdf'), spreadPdf());
 writeFileSync(join(ws, 'outside', 'links.txt'), 'https://outside.example/a-saved-page\n');
 
 let server;
@@ -2363,6 +2386,96 @@ async function writingsOff(name, userAgent) {
   if (hadNotes != null) writeFileSync(notesFile, hadNotes); else rmSync(notesFile, { force: true });
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// One drag over the foot of a PDF's page onto the next (22 November 2026): with the hub's process stopped and the PDF
+// kept, a mouse dragged (a computer) or a long press and the end handle carried down (a phone) from the last line of
+// page 1 onto page 2 makes one highlight, painted on both pages, kept with an engine anchor for each page (`mg.anchor`,
+// `mg.more`) and "pages 1–2"; after a reload, still both pages'; and on the hub, as one note, once it is back.
+async function spreadOff(name, userAgent, phone) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+  await startHub();
+  const ctx = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 } }), serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const doc = 'spread/two.pdf';
+  const start = async (d) => { await p.goto(base + (d ? '/?doc=' + encodeURIComponent(d) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const opened = () => until(() => document.querySelector('.mg-selectable') && [...document.querySelectorAll('.pdfpage .pdftext')].filter((t) => /page (one|two)/.test(t.textContent)).length === 2, null, 30000);
+  const mine = () => p.evaluate(async (d) => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return (store.get('notes:' + root) || []).filter((n) => n.doc === d); }, doc);
+  const painted = () => p.evaluate(() => [1, 2].map((n) => document.querySelectorAll(`.pdfpage[data-n="${n}"] .mg-overlay .mg-ann`).length));
+  const cdp = phone ? await ctx.newCDPSession(p) : null;
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // Opened once with the hub in reach (what draws a PDF, and the engine, kept), then every document kept.
+    await start(doc);
+    await opened();
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    const keep = p.locator('button', { hasText: 'keep all documents' });
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await p.waitForTimeout(200);
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000);
+    await p.waitForTimeout(1000);
+    await stopHub();
+
+    // The hub's process stopped: the PDF from this device, the foot of page 1 and the top of page 2 in sight.
+    await start(doc);
+    await opened();
+    await p.evaluate(() => { const [a] = document.querySelectorAll('.pdfpage'), sc = a.closest('.mg-selectable'), r = sc.getBoundingClientRect(); sc.scrollTop += a.getBoundingClientRect().bottom - (r.top + r.height / 2); });
+    await p.waitForTimeout(400);
+    // A point on a page, in the PDF's own units (612 by 360, from its foot), in the window.
+    const at = (n, x, y) => p.evaluate(([n, x, y]) => { const r = document.querySelector(`.pdfpage[data-n="${n}"]`).getBoundingClientRect(); return { x: r.left + (x / 612) * r.width, y: r.top + ((360 - y) / 360) * r.height }; }, [n, x, y]);
+    const from = await at(1, phone ? 120 : 73, 47), to = await at(2, 205, 327);
+    if (!phone) {
+      await p.mouse.move(from.x, from.y);
+      await p.mouse.down();
+      await p.mouse.move(to.x, to.y, { steps: 12 });
+      await p.mouse.up();
+    } else {
+      // A long press on "end", then the end handle carried down onto page 2 (it aims at the line above the finger).
+      await touch('touchStart', from.x, from.y);
+      await p.waitForTimeout(650);
+      await touch('touchEnd');
+      await until(() => document.querySelector('.handle.end b'));
+      const h = await p.evaluate(() => { const b = document.querySelector('.handle.end b').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+      const dy = h.y - from.y;
+      await touch('touchStart', h.x, h.y);
+      for (let k = 1; k <= 16; k++) await touch('touchMove', h.x + (to.x - h.x) * k / 16, h.y + (to.y + dy - h.y) * k / 16);
+      await touch('touchEnd');
+    }
+    const sel = await p.evaluate(() => [...document.querySelectorAll('.pdfpage')].map((x) => x.querySelectorAll('.sel-layer .sel-rect').length));
+    check(sel[0] > 0 && sel[1] > 0, `${phone ? 'a long press and the end handle carried down' : 'a mouse dragged'} over the foot of page 1 onto page 2 selects on both pages (${JSON.stringify(sel)})`);
+    await until(() => { const f = document.getElementById('flyout'); return f && !f.hidden && f.querySelector('.mg-fl-sw'); }, null, 5000).catch(() => {});
+    // On a phone the flyout is short: its ✓ highlights in the colour shown; on a computer, a swatch.
+    await p.evaluate(() => (document.querySelector('#flyout .mg-fl-ok') || document.querySelector('#flyout .mg-fl-sw'))?.click());
+    let n = [];
+    for (let i = 0; i < 40 && !n.length; i++) { await p.waitForTimeout(150); n = await mine(); }
+    const one = n[0];
+    check(n.length === 1 && one.mg?.anchor?.unitIndex === 0 && one.mg?.more?.length === 1 && one.mg.more[0].unitIndex === 1 && one.headingText === 'pages 1\u20132', `one highlight, with an engine anchor for each page, kept on this device (${JSON.stringify(n.map((x) => ({ h: x.headingText, a: x.mg?.anchor?.quote?.exact, more: x.mg?.more?.map((m) => m.quote?.exact) })))})`);
+    check(/end of page one runs on onto page two/.test(one?.quote || '') && !/First page|closing/.test(one?.quote || ''), `its words are those of both pages, in order (${JSON.stringify(one?.quote)})`);
+    await until(() => [1, 2].every((n) => document.querySelector(`.pdfpage[data-n="${n}"] .mg-overlay .mg-ann`)), null, 5000).catch(() => {});
+    check((await painted()).every((c) => c === 1), `it is painted on both pages (${JSON.stringify(await painted())})`);
+    // Read again from this device, the hub still off.
+    await start(doc);
+    await opened();
+    await until(() => [1, 2].every((n) => document.querySelector(`.pdfpage[data-n="${n}"] .mg-overlay .mg-ann`)), null, 10000).catch(() => {});
+    check((await painted()).every((c) => c === 1), `after a reload with the hub off, still one highlight on both pages (${JSON.stringify(await painted())})`);
+
+    // The hub back: the highlight reaches it as one note, its pages with it.
+    await startHub();
+    let onHub = [];
+    for (let i = 0; i < 120 && !onHub.length; i++) { await p.waitForTimeout(250); try { onHub = JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8')).filter((x) => x.doc === doc); } catch { /* being written */ } }
+    check(onHub.length === 1 && onHub[0].id === one?.id && onHub[0].mg?.more?.length === 1 && onHub[0].mg.more[0].unit === one.mg.more[0].unit && onHub[0].headingText === 'pages 1\u20132', `the hub back, it reaches the hub as one note, both pages' anchors kept (${JSON.stringify(onHub.map((x) => ({ id: x.id, h: x.headingText, more: x.mg?.more?.length })))})`);
+    if (shots) await p.screenshot({ path: join(shots, `spread-${phone ? 'phone' : 'desktop'}.png`) });
+  } finally {
+    await ctx.close();
+    if (server.exitCode === null && server.signalCode === null) await stopHub();
+  }
+}
+
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -2408,6 +2521,9 @@ try {
   if (runs('music')) await musicOff('[music, as an iPhone] ', IPHONE);
   if (runs('writings')) await writingsOff('[writings] ', null);
   if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
+  if (runs('spread')) await spreadOff('[across pages, a computer] ', null, false);
+  if (runs('spread')) await spreadOff('[across pages, a phone] ', null, true);
+  if (runs('spread')) await spreadOff('[across pages, as an iPhone] ', IPHONE, true);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';

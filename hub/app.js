@@ -4361,6 +4361,9 @@ async function editScan(path) {
 // refuses hidden names, and the file is replaced there in one step (upload with replace=1), never removed first.
 const scanBeforeKey = () => keyOf('\u0000scan-before');
 const scanBefore = () => idb.get('files', scanBeforeKey()).catch(() => null);
+// The engine's anchors of a highlight on a PDF's pages: one for each page its words are on, `mg.anchor` the first and
+// `mg.more` the rest, in order (a selection run on over the foot of a page: drawPdf). [] for a note with none.
+const mgAnchors = (n) => (n?.mg?.anchor ? [n.mg.anchor, ...(Array.isArray(n.mg.more) ? n.mg.more : [])] : []);
 // Where a note on a scan's page is, from its engine anchor: the page (from 0), or null for none (taken out).
 const anchorPage = (a) => { const m = /^p(\d+)$/.exec(a?.unit || ''); return m ? +m[1] - 1 : a?.unit === 'removed' ? null : Number.isInteger(a?.unitIndex) ? a.unitIndex : null; };
 // An edited scan saved: kept here and waiting to be sent in place of the hub's (or sent at once), its notes moved to
@@ -4374,10 +4377,17 @@ async function saveScanEdit(edit, file, from, reread) {
   for (const n of notes.filter((x) => x.doc === edit.path && x.mg?.anchor)) {
     const a = n.mg.anchor, old = anchorPage(a);
     if (old == null) continue;   // on a page taken out before: stays so
-    const now = from.indexOf(old);
-    const fields = now < 0
+    // Each page of it (a highlight run over several: mgAnchors) to its page's new place; the parts on pages taken out go.
+    const kept = [];
+    for (const part of mgAnchors(n)) {
+      const was = anchorPage(part), now = was == null ? -1 : from.indexOf(was);
+      if (now >= 0) kept.push(reread.has(was) ? { ...part, unit: `p${now + 1}`, unitIndex: now, rects: [] } : { ...part, unit: `p${now + 1}`, unitIndex: now });
+    }
+    kept.sort((x, y) => x.unitIndex - y.unitIndex);
+    const first = kept[0]?.unitIndex, last = kept[kept.length - 1]?.unitIndex;
+    const fields = !kept.length
       ? { mg: { doc: sha, anchor: { ...a, unit: 'removed', unitIndex: 999999 } }, headingText: `page ${old + 1}, taken out of this scan` }
-      : { mg: { doc: sha, anchor: reread.has(old) ? { ...a, unit: `p${now + 1}`, unitIndex: now, rects: [] } : { ...a, unit: `p${now + 1}`, unitIndex: now } }, headingText: `page ${now + 1}` };
+      : { mg: { doc: sha, anchor: kept[0], ...(kept.length > 1 ? { more: kept.slice(1) } : {}) }, headingText: first === last ? `page ${first + 1}` : `pages ${first + 1}\u2013${last + 1}` };
     moves.push({ id: n.id, fields, before: { mg: n.mg, headingText: n.headingText } });
   }
   // The version before, for "undo edit": not having room for it does not stop the edit, and is said.
@@ -9594,7 +9604,8 @@ async function drawPdf(pane, path, box, bar, copy) {
   const pages = new Map();     // page (from 0) -> as drawn: what the selection and the highlights need of it
   const proxies = new Map();   // holder -> its PDF.js page
   const read = new Map();      // page -> its text and boxes, for the last few dozen pages drawn
-  const marks = new Map();     // note id -> { exact, at }: where the engine found its words (`at` null: not found)
+  const marks = new Map();     // note id -> { exact, at }: where the engine found its words, a page's worth each (`at` [], none found)
+  const lately = new Map();    // page -> its text, the last few dozen read: for a selection running through pages not drawn now
   const viewOf = (h) => { const page = proxies.get(h); return page.getViewport({ scale: h.clientWidth / page.getViewport({ scale: 1 }).width }); };
   const boxesIn = (view, at) => at.rects.map((r) => {
     const [ax, ay, bx, by] = view.convertToViewportRectangle([r.x0, r.y0, r.x1, r.y1]);
@@ -9607,7 +9618,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   };
   const textOf = (unit) => {
     if (!read.has(unit)) {
-      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => ({ ...t, geometry })).catch((e) => { read.delete(unit); throw e; }));
+      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => { lately.delete(unit); lately.set(unit, t.text); if (lately.size > 64) lately.delete(lately.keys().next().value); return { ...t, geometry }; }).catch((e) => { read.delete(unit); throw e; }));
       if (read.size > 48) read.delete(read.keys().next().value);
     }
     return read.get(unit);
@@ -9643,7 +9654,9 @@ async function drawPdf(pane, path, box, bar, copy) {
     if (!p) return;
     p.overlay.el.remove();
     pages.delete(unit);
-    if (mg?.selection.sel?.unit === unit) mg.selection.clear();
+    // A selection on this page alone goes with it; one running on to other pages, or still being made, stays.
+    const s = mg?.selection.sel;
+    if (s?.unit === unit && (s.endUnit ?? unit) === unit && !mg.selection.holding) mg.selection.clear();
   }
   const mine = () => notes.filter((n) => n.doc === path && n.mg?.anchor);
   const paintMarks = (unit) => {
@@ -9651,8 +9664,8 @@ async function drawPdf(pane, path, box, bar, copy) {
     if (!p) return;
     const shapes = [];
     for (const n of mine()) {
-      const at = marks.get(n.id)?.at;
-      if (at?.unit === unit) shapes.push({ annotation: { id: n.id, kind: 'highlight', color: n.type ? typeOf(n.type).color : '#fbeeb0', note: n.text }, boxes: boxesIn(p.viewport, at) });
+      const at = marks.get(n.id)?.at.find((a) => a.unit === unit);   // a highlight over several pages: its part on this one
+      if (at) shapes.push({ annotation: { id: n.id, kind: 'highlight', color: n.type ? typeOf(n.type).color : '#fbeeb0', note: n.text }, boxes: boxesIn(p.viewport, at) });
     }
     p.overlay.set(shapes, activeHl);
   };
@@ -9664,12 +9677,14 @@ async function drawPdf(pane, path, box, bar, copy) {
     const all = mine();
     for (const id of [...marks.keys()]) if (!all.some((n) => n.id === id)) marks.delete(id);
     for (const n of all) {
-      const exact = n.mg.anchor.quote?.exact;
+      const parts = mgAnchors(n), exact = parts.map((a) => a.quote?.exact).join('\u0000');
       if (marks.get(n.id)?.exact === exact) continue;
-      let at = null;
-      try { at = await mg.engine.resolve(n.mg.anchor); } catch { /* an anchor the engine cannot read: its words are not found */ }
+      const at = [];
+      for (const a of parts) {
+        try { const r = await mg.engine.resolve(a); if (r) at.push(r); } catch { /* an anchor the engine cannot read: its words are not found */ }
+      }
       marks.set(n.id, { exact, at });
-      if (at) lost.delete(n.id); else lost.add(n.id);
+      if (at.length) lost.delete(n.id); else lost.add(n.id);
     }
     for (const d of notesEl.querySelectorAll('.note')) d.classList.toggle('lost', lost.has(d.dataset.id));
     paintAll();
@@ -9690,7 +9705,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   };
   const showMark = async (id) => {
     await placeMarks();
-    const at = marks.get(id)?.at;
+    const at = marks.get(id)?.at[0];   // over several pages: where it begins
     if (at) await showAt(at.unit, at);
   };
   v.pdfMarks = { place: placeMarks, paint: paintAll, show: showMark };
@@ -9741,12 +9756,30 @@ async function drawPdf(pane, path, box, bar, copy) {
       if (!scroller.isConnected) { engine.close(); return; }
       const surface = lib.pdfSurface(() => pages.values());
       let flyTimer;
+      // The words of a page, if this device has them now: the page drawn, or read lately.
+      const textNow = (unit) => pages.get(unit)?.text ?? lately.get(unit) ?? null;
       const selection = new lib.SelectionEngine(scroller, surface, {
         // Runs at every step of a handle being dragged: the anchor is made only when the highlight or the note is.
+        // A selection may run on over the foot of a page into the next ones (`range.endUnit`): it is one highlight, its
+        // words on each page cut out here (`cuts`), and an anchor made for each (mgAnchors).
         change: (range) => {
           clearTimeout(flyTimer);
-          const text = range && pages.get(range.unit)?.text, cut = text ? lib.trimRange(text, range.start, range.end) : null;
-          const quote = cut ? text.slice(cut.start, cut.end).replace(/\s+/g, ' ').trim() : '';
+          // A page it runs through that is not drawn now (a long one, the view scrolled on as it was made): its words are
+          // read from the engine, and the selection is looked at again when they are here.
+          const missing = [];
+          for (let u = range?.unit ?? 0; range && u <= (range.endUnit ?? range.unit); u++) if (textNow(u) == null) missing.push(u);
+          if (missing.length) {
+            const was = range;
+            Promise.all(missing.map((u) => textOf(u))).then(() => { if (selection.sel === was && missing.every((u) => textNow(u) != null)) selection.select(was); }).catch(() => {});
+            range = null;   // nothing to offer until then
+          }
+          const parts = range && (lib.rangeParts ? lib.rangeParts(range, (u) => textNow(u)?.length) : [range]);
+          const cuts = [];
+          for (const part of parts || []) {
+            const text = textNow(part.unit), cut = text ? lib.trimRange(text, part.start, part.end) : null;
+            if (cut && cut.end > cut.start) cuts.push({ unit: part.unit, ...cut, words: text.slice(cut.start, cut.end).replace(/\s+/g, ' ').trim() });
+          }
+          const quote = cuts.map((c) => c.words).filter(Boolean).join(' ');
           if (!quote) {
             if (pendingMg?.of !== scroller) return;
             pendingMg = null;
@@ -9756,13 +9789,17 @@ async function drawPdf(pane, path, box, bar, copy) {
             if (pane !== state.active) { state.active = pane; chrome(); }
             pendingQuote = quote;
             pendingAt = pendingHead = activeHl = null;
+            const first = cuts[0].unit, last = cuts[cuts.length - 1].unit;
             pendingMg = {
               of: scroller, clear: () => selection.clear(),
-              fields: async () => ({ mg: { doc: summary.info.fingerprint, anchor: await engine.createAnchor(range.unit, cut.start, cut.end) }, heading: '', headingText: 'page ' + (range.unit + 1) }),
+              fields: async () => {
+                const [anchor, ...more] = await Promise.all(cuts.map((c) => engine.createAnchor(c.unit, c.start, c.end)));
+                return { mg: { doc: summary.info.fingerprint, anchor, ...(more.length ? { more } : {}) }, heading: '', headingText: first === last ? 'page ' + (first + 1) : `pages ${first + 1}\u2013${last + 1}` };
+              },
             };
             // The swatches come when the selection has stopped changing, beside it.
             flyTimer = setTimeout(() => {
-              const b = pendingMg?.of === scroller ? surface.rects(range.unit, cut.start, cut.end) : [];
+              const b = pendingMg?.of === scroller ? cuts.flatMap((c) => surface.rects(c.unit, c.start, c.end)) : [];
               // On a touch screen against the end of the last line selected (see selRect), beside it.
               const end = b.length && touch.matches ? around(b.slice(-1)) : null;
               if (b.length) showFlyout(end ? { left: end.right, top: end.top, bottom: end.bottom, width: 0 } : around(b), touch.matches);
@@ -9786,7 +9823,7 @@ async function drawPdf(pane, path, box, bar, copy) {
           if (activeHl) { activeHl = null; hideFlyout(); renderContext(); renderNotes(false); markActive(); }
           return false;
         },
-      });
+      }, { acrossUnits: true });
       mg = { lib, engine, summary, selection, recolourer: new lib.Recolorer() };
       // A PDF with no bookmarks: the contents the engine finds in its text (headings by their size), for the outline.
       engine.sections().then((list) => {
