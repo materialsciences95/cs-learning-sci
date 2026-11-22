@@ -486,6 +486,7 @@
   #taatap:hover, #taatap[aria-expanded="true"], #taatap:focus-visible { color: var(--accent); background: none; }
   #taatap.away:not([aria-expanded="true"]) { opacity: 0; pointer-events: none; }
   #taatap.playing { opacity: 0; }
+  #taatap.onApp:not([aria-expanded="true"]) { display: none; }   /* over an app's own buttons: put away (chrome) */
   #affirmFly { position: fixed; z-index: 39; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 520px); padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 14px var(--head); }
   #affirmFly[hidden] { display: none; }
   #affirmFly .aHead { display: flex; align-items: center; gap: 8px; }
@@ -2610,6 +2611,47 @@
   body.selecting :is(.file, .item, .hit, .accFile, .thumb, summary):has(> .pickBtn[aria-pressed="true"], .meta > .pickBtn[aria-pressed="true"]) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   body.selecting :is(#tree, #found, .tagList, .latest) .st { display: none; }
   body.selecting #side { padding-bottom: 130px; }
+  /* Keyboard shortcuts (22 November 2026; app.js "keyboard shortcuts", js/keys.js). The right pane's own bar: "← to main"
+     and "× close right", said in words, in ink rather than muted, so the right pane is one press from gone. */
+  .tabs > .rightActs { display: flex; flex: none; margin-left: auto; position: sticky; right: 0; z-index: 1; background: var(--shade); border-left: 1px solid var(--rule); }
+  .tabs > .rightActs button { border: 0; padding: 0 10px; white-space: nowrap; background: none; color: var(--ink); }
+  .tabs > .rightActs button + button { border-left: 1px solid var(--rule); }
+  .tabs > .rightActs button:hover { color: var(--accent); }
+  /* The flyout's keys: a small bare letter over a button's top right corner (on a computer), the colour the arrows are on ringed. */
+  #flyout.keyed { padding-top: 12px; }
+  #flyout.keyed [data-key] { position: relative; overflow: visible; }
+  #flyout.keyed [data-key]::after { content: attr(data-key); position: absolute; top: -12px; right: -4px;
+    color: var(--muted); font: 600 var(--fs-xs)/1.3 var(--head); pointer-events: none; }   /* the letter alone: no box, no ground (asked) */
+  #flyout .mg-fl-kbd { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* The lists a key opens: themes as lines, apps as cards left to right, and the list of every key. */
+  #gate .card.keyPick { width: min(100%, 520px); }
+  #gate .card.cardsPick { width: min(100%, 760px); }
+  .pickLines { display: flex; flex-direction: column; gap: 2px; max-height: 56vh; overflow-y: auto; margin: 8px 0; }
+  .pickLines .pickLine { display: flex; align-items: center; gap: 8px; text-align: left; border: 0; padding: 6px 10px; border-radius: var(--r-ctl); }
+  .pickLines .pickLine small { margin-left: auto; color: var(--muted); }
+  .pickLine[aria-selected="true"], .appCard[aria-selected="true"] { background: var(--shade); outline: 2px solid var(--accent); outline-offset: -2px; }
+  .appCards { display: flex; gap: 12px; overflow-x: auto; padding: 8px 4px 12px; margin: 8px 0; scroll-snap-type: x proximity; }
+  .appCard { flex: none; width: 132px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 8px 12px; border-radius: var(--r-card); scroll-snap-align: start; }
+  .appCard .appSign { display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--r-panel); background: var(--shade); color: var(--accent); font: 600 28px var(--head); }
+  .appCard .pickName { font-weight: 600; text-align: center; }
+  .appCard small { color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .appCard .appSign svg { width: 32px; height: 32px; }
+  /* In the search's "Apps" panel: the same cards, smaller. */
+  #seekNow .appCards { margin: 0 8px 8px; padding: 4px 4px 8px; }
+  #seekNow .appCard { width: 104px; padding: 12px 6px 10px; }
+  #seekNow .appCard .appSign { width: 48px; height: 48px; border-radius: var(--r-card); }
+  #seekNow .appCard .appSign svg { width: 26px; height: 26px; }
+  #seekNow .appCard.appAdd .appSign { background: none; border: 1px dashed var(--rule); color: var(--muted); }
+  .keyFoot { margin: 0; }
+  #gate .card.keysCard { width: min(100%, 640px); max-height: 86vh; overflow-y: auto; }
+  .keyTable { width: 100%; border-collapse: collapse; margin: 4px 0 12px; font-size: var(--fs-xs); }
+  .keyTable td { padding: 4px 8px 4px 0; border-top: 1px solid var(--rule); vertical-align: top; }
+  .keyTable td.keyKeys { white-space: nowrap; width: 1%; }
+  .keyTable small { display: block; color: var(--muted); }
+  kbd { padding: 0 4px; border: 1px solid var(--rule); border-radius: var(--r-xs); background: var(--shade); font: 12px var(--mono, monospace); }
+  #gate .keySwitch { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--ink); }
+  #gate .keySwitch input { flex: none; width: auto; margin: 0; padding: 0; }
+  #tagAsk .tagColl { margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -2632,7 +2674,7 @@
         <div class="label">Text</div>
         <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
         <div class="label">Getting around</div>
-        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button></div></div>
+        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="keysBtn" title="Every keyboard shortcut, and the flyout's keys (?)">keyboard shortcuts…</button></div></div>
       </div>
       <div class="label">Connection</div>
       <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>

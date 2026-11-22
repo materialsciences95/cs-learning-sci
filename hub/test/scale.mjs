@@ -22,6 +22,9 @@ each(/(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)*:\s*([^;}]+)/g, pxs, 
 each(/font-size:\s*([^;}]+)/g, pxs, (v) => TEXT.has(v) || v >= 100, 'text');
 each(/\bfont:\s*([^;}]+)/g, (s) => pxs(s).slice(0, 1), (v) => TEXT.has(v) || v >= 100, 'text');
 each(/border(?:-[a-z]+)*-radius:\s*([^;}]+)/g, pxs, (v) => CORNER.has(v), 'corner');
+// A text size in rem is off the scale whatever it comes to (the scale is px, or em that follows the text around it):
+// .62rem slipped past the px check once (22 November 2026).
+for (const m of css.matchAll(/(?:font-size|\bfont):\s*([^;}]+)/g)) if (/(?<![\w.])\d*\.?\d+rem\b/.test(m[1].replace(/calc\(.*\)/g, ''))) off.push(`line ${lineOf(m.index)}: text in rem in "${m[0].trim().slice(0, 70)}"`);
 for (const t of ['--r-xs', '--r-ctl', '--r-box', '--r-card', '--r-panel']) if (!new RegExp(`:root \\{[^}]*${t}:`).test(css)) off.push(`${t} is not set on :root`);
 if (off.length) { console.log(off.join('\n')); console.log(`FAIL: ${off.length} sizes off the scale (hub/index.html, the comment at the top of its styles)`); process.exit(1); }
 console.log('ok    every space, text size and corner in the stylesheet is on the scale');

@@ -1,0 +1,80 @@
+// The keyboard shortcuts (hub/js/keys.js) in Node: which press is which shortcut on a Mac and elsewhere, what counts
+// while typing, the flyout's keys, how each is written, and ⌘ and ⇧ tapped together.
+//   node test/keys.mjs
+import { SHORTCUTS, FLYOUT_KEYS, GONE, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, pressed, countsTyping } from '../js/keys.js';
+let n = 0, bad = 0;
+const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
+const ev = (code, mods = {}, key = '') => ({ code, key: key || (code.startsWith('Key') ? code.slice(3).toLowerCase() : code.startsWith('Digit') ? code.slice(5) : code), metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
+const meta = { metaKey: true }, ctrl = { ctrlKey: true }, alt = { altKey: true };
+
+// A Mac: ⌘ is the modifier.
+check(shortcutOf(ev('KeyO', meta), true) === 'nav', '⌘O opens the way around');
+check(shortcutOf(ev('KeyO', ctrl), true) === null, 'Ctrl+O on a Mac is not ⌘O');
+check(shortcutOf(ev('Digit1', meta), true) === 'searchMode' && shortcutOf(ev('Digit2', meta), true) === 'listMode', '⌘1 Search mode, ⌘2 the list');
+check(shortcutOf(ev('Digit1', alt, '¡'), true) === 'searchMode', '⌥1 too, by the key, whatever it types (¡)');
+check(shortcutOf(ev('Digit3', meta), true) === 'tags' && shortcutOf(ev('Digit7', meta), true) === 'music' && shortcutOf(ev('Digit8', meta), true) === 'themes', '⌘3 tags, ⌘7 music, ⌘8 themes');
+check(shortcutOf(ev('Comma', meta, ','), true) === 'settings', '⌘, the settings');
+check(shortcutOf(ev('KeyN', ctrl), true) === 'notes' && shortcutOf(ev('KeyN', meta), true) === null, 'Ctrl+N the notes on a Mac, ⌘N left to the browser');
+check(shortcutOf(ev('Equal', meta, '='), true) === 'zoomIn' && shortcutOf(ev('Equal', { ...meta, shiftKey: true }, '+'), true) === 'zoomIn' && shortcutOf(ev('NumpadAdd', meta, '+'), true) === 'zoomIn', '⌘= and ⌘+ (shifted, and the pad\'s) larger');
+check(shortcutOf(ev('Minus', meta, '-'), true) === 'zoomOut' && shortcutOf(ev('Digit0', meta), true) === 'zoomReset', '⌘− smaller, ⌘0 back');
+check(shortcutOf(ev('Numpad0', ctrl, '0'), false) === 'zoomReset' && shortcutOf(ev('Numpad0', ctrl, 'Insert'), false) === null && shortcutOf(ev('Numpad0', ctrl, 'Insert'), false, true) === null, 'the pad\'s 0 is ⌘0, but with NumLock off it is Insert, and Ctrl+Insert copies');
+check(shortcutOf(ev('Tab', ctrl, 'Tab'), true) === 'nextTab' && shortcutOf(ev('Tab', { ...ctrl, shiftKey: true }, 'Tab'), true) === 'prevTab', 'Ctrl+Tab and Ctrl+⇧Tab step through the tabs');
+check(shortcutOf(ev('BracketRight', alt, '‘'), true) === 'nextTab' && shortcutOf(ev('BracketLeft', alt, '“'), true) === 'prevTab', '⌥] and ⌥[ too');
+check(shortcutOf(ev('Space', { ...meta, shiftKey: true }, ' '), true) === 'apps' && shortcutOf(ev('Space', alt, ' '), true) === null, '⌘⇧Space the apps, and only it (⌥Space types a space; asked)');
+check(shortcutOf(ev('Space', meta, ' '), true) === null, '⌘Space alone is not taken (Spotlight\'s)');
+check(shortcutOf(ev('Backslash', alt, '«'), true) === 'otherSide' && shortcutOf(ev('KeyW', alt, '∑'), true) === 'closeTab' && shortcutOf(ev('KeyW', { ...alt, shiftKey: true }, '„'), true) === 'closeRight', '⌥\\ other side, ⌥W close, ⌥⇧W close the right');
+check(shortcutOf(ev('Slash', { shiftKey: true }, '?'), true) === 'help', '? the list');
+check(shortcutOf(ev('KeyO', { ...meta, shiftKey: true }), true) === null && shortcutOf(ev('KeyO', { ...meta, altKey: true }), true) === null, 'a modifier not named is not the shortcut');
+
+// Elsewhere: Ctrl is the modifier.
+check(shortcutOf(ev('KeyO', ctrl), false) === 'nav' && shortcutOf(ev('KeyO', meta), false) === null, 'Ctrl+O on Windows and Linux; the Windows key is not it');
+check(shortcutOf(ev('Digit1', ctrl), false) === 'searchMode' && shortcutOf(ev('Digit1', alt), false) === 'searchMode', 'Ctrl+1 and Alt+1');
+check(shortcutOf(ev('KeyN', alt), false) === 'notes' && shortcutOf(ev('KeyN', ctrl), false) === 'notes', 'Alt+N the notes (Ctrl+N where the page is given it)');
+
+// Typing in a box: ⌘ keys, Ctrl+Tab, and away from a Mac the Alt keys (which type nothing there).
+check(shortcutOf(ev('KeyO', meta), true, true) === 'nav' && shortcutOf(ev('Equal', meta, '='), true, true) === 'zoomIn', 'while typing ⌘O and ⌘+ still work');
+check(shortcutOf(ev('Slash', { shiftKey: true }, '?'), true, true) === null && shortcutOf(ev('Digit1', alt, '¡'), true, true) === null && shortcutOf(ev('KeyN', ctrl), true, true) === null, 'while typing on a Mac, ?, ⌥1 and Ctrl+N type (Ctrl+N is a line down in a Mac\'s text)');
+check(shortcutOf(ev('BracketRight', alt, '‘'), true, true) === null && shortcutOf(ev('BracketRight', alt, ']'), false, true) === 'nextTab' && shortcutOf(ev('Digit2', alt), false, true) === 'listMode', 'while typing elsewhere, Alt+] and Alt+2 still work (on a Mac ⌥] types ‘)');
+check(shortcutOf(ev('BracketRight', { ctrlKey: true, altKey: true }, ']'), false, true) === null && shortcutOf(ev('Digit2', { ctrlKey: true, altKey: true }, '²'), false, true) === null, 'AltGr (Ctrl+Alt), which types, is no shortcut');
+check(shortcutOf(ev('Tab', ctrl, 'Tab'), true, true) === 'nextTab' && shortcutOf(ev('Tab', ctrl, 'Tab'), false, true) === 'nextTab', 'Ctrl+Tab (it types nothing) steps through the tabs from a box too');
+check(shortcutOf(ev('Slash', { shiftKey: true }, '?'), false, true) === null && shortcutOf(ev('KeyN', ctrl), false, true) === null, 'while typing elsewhere, ? types and Ctrl+N is left alone');
+check(countsTyping('alt+]', false) && !countsTyping('alt+]', true) && countsTyping('mod+o', true) && !countsTyping('?', false), 'what counts while typing, said once (countsTyping)');
+
+// The flyout.
+check(flyoutKeyOf(ev('Enter', {}, 'Enter'), true) === 'enter' && flyoutKeyOf(ev('Enter', { shiftKey: true }, 'Enter'), true) === null, 'Enter highlights; ⇧Enter is not it');
+check(flyoutKeyOf(ev('ArrowRight', {}, 'ArrowRight'), true) === 'next' && flyoutKeyOf(ev('ArrowLeft', {}, 'ArrowLeft'), true) === 'prev' && flyoutKeyOf(ev('ArrowRight', { shiftKey: true }, 'ArrowRight'), true) === null, '→ and ← choose a colour; ⇧→ (the selection\'s) is not');
+check(['KeyA', 'KeyN'].every((c) => flyoutKeyOf(ev(c), true) === 'note') && flyoutKeyOf(ev('Tab', {}, 'Tab'), true) === 'note' && flyoutKeyOf(ev('KeyN', ctrl), true) === 'note', 'A, N, Tab and Ctrl+N write a note');
+check(flyoutKeyOf(ev('Tab', { shiftKey: true }, 'Tab'), true) === null && flyoutKeyOf(ev('KeyA', meta), true) === null, '⇧Tab and ⌘A are not');
+check(flyoutKeyOf(ev('KeyV'), true) === 'voice' && flyoutKeyOf(ev('KeyV', meta), true) === null, 'V records; ⌘V pastes');
+check(flyoutKeyOf(ev('Escape', {}, 'Escape'), true) === 'away', 'Escape puts it away');
+
+// How keys are written.
+check(keyLabel('mod+shift+space', true) === '⌘⇧Space' && keyLabel('mod+shift+space', false) === 'Ctrl+Shift+Space', 'written for a Mac and for the rest');
+check(keyLabel('alt+\\', true) === '⌥\\' && keyLabel('mod+,', false) === 'Ctrl+,' && keyLabel('?', true) === '?', 'and the odd ones');
+check(SHORTCUTS.every((s) => s.keys.length && s.says && (!s.gone || GONE[s.gone])), 'every shortcut has keys, words, and its reason where a key may be kept');
+check(Object.values(GONE).every((g) => g.mac && g.other) && !/[⌘⌥⇧]/.test(SHORTCUTS.filter((x) => x.gone).map((x) => goneSays(x.gone, false)).join('')), 'each reason said for a Mac and, with no ⌘ ⌥ ⇧ in it, for the rest');
+check(SHORTCUTS.filter((x) => x.gone && x.keys.some((k) => k.startsWith('alt+') && !countsTyping(k, true))).every((x) => /while typing/.test(goneSays(x.gone, true))), 'a Mac reason that offers an ⌥ key says it is not taken while typing');
+check(new Set(SHORTCUTS.map((s) => s.id)).size === SHORTCUTS.length, 'every shortcut once');
+for (const mac of [true, false]) {   // no two shortcuts on the same key
+  const seen = new Map();
+  for (const s of SHORTCUTS) for (const k of s.keys) { const w = keyLabel(k, mac); check(!seen.has(w) || seen.get(w) === s.id || (!mac && (w === 'Ctrl+N')), `${w} is one shortcut only (${seen.get(w)}, ${s.id})`); seen.set(w, s.id); }
+}
+check(FLYOUT_KEYS.filter((k) => k.hint).map((k) => k.hint).join('') === '↵→AV', 'the flyout\'s letters');
+check(pressed(ev('Minus', { ...meta, shiftKey: true }, '_'), 'mod+-', true) === false, '⌘⇧− (an underscore) is not smaller');
+
+// ⌘ and ⇧ tapped together.
+const t = chordTap(true), at = (e, ms) => ({ ...e, timeStamp: ms });
+const down = (key, ms, mods) => t.down(at({ key, code: key, ...mods }, ms)), up = (key, ms, mods) => t.up(at({ key, code: key, ...mods }, ms));
+down('Meta', 0, { metaKey: true }); down('Shift', 40, { metaKey: true, shiftKey: true }); up('Shift', 150, { metaKey: true }); check(up('Meta', 200, {}) === true, '⌘ and ⇧ pressed and let go: the settings');
+down('Meta', 0, { metaKey: true }); down('Shift', 40, { metaKey: true, shiftKey: true }); down('Digit4', 60, { metaKey: true, shiftKey: true }); up('Shift', 900, { metaKey: true }); check(up('Meta', 950, {}) === false, '⌘⇧4 is not it where the page is given the 4');
+// What a page cannot tell apart: the system takes the 3 of ⌘⇧3 (a picture of the screen) and the page is given only ⌘ and ⇧,
+// which is a tap. So the tap can be turned off (app.js, tapOn: off to begin with away from a Mac, where Ctrl+Shift alone
+// switches the keyboard's layout).
+down('Meta', 0, { metaKey: true }); down('Shift', 80, { metaKey: true, shiftKey: true }); up('Shift', 350, { metaKey: true }); check(up('Meta', 420, {}) === true, '⌘⇧3 with its 3 taken by the system looks like a tap (why it can be turned off)');
+down('Meta', 0, { metaKey: true }); down('Shift', 40, { metaKey: true, shiftKey: true }); up('Shift', 900, { metaKey: true }); check(up('Meta', 950, {}) === false, 'held a long time is not it');
+down('Meta', 0, { metaKey: true }); check(up('Meta', 100, {}) === false, '⌘ alone is not it');
+down('Shift', 0, { shiftKey: true }); check(up('Shift', 100, {}) === false, '⇧ alone is not it');
+const w = chordTap(false); w.down({ key: 'Control', timeStamp: 0, ctrlKey: true }); w.down({ key: 'Shift', timeStamp: 30, ctrlKey: true, shiftKey: true }); w.up({ key: 'Control', timeStamp: 120, shiftKey: true }); check(w.up({ key: 'Shift', timeStamp: 160 }) === true, 'Ctrl and Shift elsewhere, let go in any order');
+
+console.log(bad ? `${bad} of ${n} failed` : `all ${n} passed`);
+process.exitCode = bad ? 1 : 0;
