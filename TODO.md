@@ -1,6 +1,6 @@
 # Hub — to do
 
-## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 178)
+## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 179)
 
 Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the hub as it was before a migration is kept: "Both". The state of every gate, with its evidence, is in `MIGRATION-READINESS.md`; this is what was built for them. Branch `claude/project-thread-kj3jgg`, from `claude/new-system` after pull request 85 was merged; no pull request yet ("Several threads at once").
 
@@ -12,7 +12,9 @@ Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the 
 - [x] **G5, third and fourth findings** (`REVIEW.md` 177): a locked tag renamed lost its lock and its files were served (the server moves the lock with the rename record, `move_tag_locks`; Organize does not offer to rename a tag shut on this device); a search result drawn under newer words. Untrusted text and locked names in results read, nothing found.
 - [x] **G5, fifth finding** (`REVIEW.md` 178): a stop in the tags, the collections or among the removals, driven by a check; nothing doubled on the hub, the record at the end made whole (`applying.removed`).
 - [ ] A stop inside the folders step driven from Organize (it is the Move over page's own, with its steps kept; read only).
-- [ ] G2 (the app-wide check after a migration), G6 (other devices), G7 (the real size: the user's counts are needed), G8 and G9 (the user's).
+- [x] **G2, first part**: the browser check "after organize" (a migration through the dialog, then every Kind's count, the tags', collections' and search's pages, the notes, the locks, Organize after a reload); it found that a locked folder made a tag left Apply unfinished (`REVIEW.md` 179: a new lock is open for the device that gave the password lately; `openWithFolders`).
+- [ ] G2, the rest: the `test:offline` part (kept copies on a phone, auto-download, the hub stopped), and the surfaces listed as left in `MIGRATION-READINESS.md`.
+- [ ] G6 (other devices), G7 (the real size: the user's counts are needed), G8 and G9 (the user's).
 - [ ] `make memory` with a large details' file put back; Windows (`npm run test:own:win`); the iPhone (the download from the installed app above all).
 - [ ] A file at the very top that the reader does not list is still not in Organize's table.
 - [ ] Putting a downloaded backup back from the reader (now by hand: `npm run backup:files`, the hub stopped).

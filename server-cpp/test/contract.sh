@@ -717,8 +717,17 @@ for l in open(sys.argv[1]):
   curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#vault:quiet:inner","password":"open sesame"}' "$B/api/unlock"
   curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[],"drop":[],"log":[{"op":"rename","from":"quiet","to":"vault:quiet","ts":2}]}' "$B/api/tags"
   echo "## a locked tag renamed: the record sent again moves nothing"; lockstate
+  # A new lock set by a device that gave the password lately is open for it (REVIEW.md 179); set with none given, shut.
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[{"tag":"quiet2","ts":1,"items":[{"target":"b/1-doc.md","label":"1","ts":1}]}],"drop":[],"log":[]}' "$B/api/tags"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d "{\"tagLocks\":{\"vault:quiet\":$TL,\"vault:quiet:inner\":$TL,\"quiet2\":$TL}}" "$B/api/config"
+  echo "## a new lock, the password given lately: open for the device that set it"; lockstate
+  curl -s -o /dev/null -b "$JAR" -X POST "$B/api/lock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[{"tag":"quiet3","ts":1,"items":[{"target":"b/1-doc.md","label":"1","ts":1}]}],"drop":[],"log":[]}' "$B/api/tags"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d "{\"tagLocks\":{\"quiet3\":$TL}}" "$B/api/config"
+  echo "## a new lock, no password given: shut for the device that set it, the others kept"; lockstate
+  for T in vault:quiet vault:quiet:inner quiet2 quiet3; do curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d "{\"target\":\"#$T\",\"password\":\"open sesame\"}" "$B/api/unlock"; done
   curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"tagLocks":{}}' "$B/api/config"
-  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[],"drop":["vault:quiet","vault:quiet:inner"],"log":[]}' "$B/api/tags"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[],"drop":["vault:quiet","vault:quiet:inner","quiet2","quiet3"],"log":[]}' "$B/api/tags"
   rm -rf "$R/hush"
   # The Move over page's record, a tag's front page and where a tag came from (ORGANIZATION.md, step 5), cleaned.
   echo "## move over record, cleaned"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"odd","at":5,"by":"phone","copy":"../hub.json","done":["copy","tags",7],"folders":{"Rosen":{"tag":"rosen","inner":["week 1",3],"nested":true},"x\u0001":{"tag":"bad"},"Music":{"skip":true,"tag":7}}},"tagFronts":[{"tag":"rosen","path":"Rosen/FRONTPAGE.md","ts":3},{"tag":"Rosen","path":"Rosen/other.md"},{"tag":"up","path":"../x.md"}],"tagFrom":[{"tag":"rosen","folder":"Rosen"},{"tag":"bad","folder":".hidden"}]}' "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(json.dumps([c.get("moveOver"), c.get("tagFronts"), c.get("tagFrom")], sort_keys=True))'

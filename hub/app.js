@@ -16513,6 +16513,11 @@ function movePanel(f, opened, redraw) {
   } });
 }
 // Applying, in order, each step kept as done when it is (STEPS in js/moveover.js).
+// A locked folder open on this device, made a tag with its lock: the tag is open here as the folder is (the hub opens
+// it for the device that gave the password: REVIEW.md 179), not shut on the device that is moving it over.
+function openWithFolders(writes) {
+  for (const x of writes.from) if (writes.tagLocks[x.tag] && unlocked.has(x.folder)) unlocked.add('#' + x.tag.toLowerCase());
+}
 async function applyMoveOver(report, say) {
   if (!net.online) throw new Error('the hub is out of reach');
   const root = config.root;
@@ -16558,6 +16563,7 @@ async function applyMoveOver(report, say) {
   if (!done().includes('locks')) {
     say('Locking the tags of locked folders…');
     if (Object.keys(plan.writes.tagLocks).length) {
+      openWithFolders(plan.writes);
       config = ours(await api('/api/config', 'PUT', { tagLocks: { ...tagLocks(), ...plan.writes.tagLocks } }));
       store.set(configSlot(), config);
       applyLocks();
@@ -16810,7 +16816,8 @@ function orgFolderRows() {
   return orgFoldersCache = { report, rows: report.folders.map((f) => {
     const r = reviewed(f, review[f.name]), held = groups.filter((g) => g.items.some((it) => it.target === encPath(f.name) + '/')).map((g) => g.tag);
     const w = moveWrites({ folders: [f] }, { [f.name]: r }, { locks: locks() });
-    const missing = w.tags.some((t) => { const g = groups.find((x) => tagFold(x.tag) === tagFold(t.tag)); return !g || t.targets.some((tt) => !g.items.some((it) => it.target === tt)); });
+    // A tag there and shut on this device is not missing what it cannot show: the hub sends it without its items.
+    const missing = w.tags.some((t) => { const g = groups.find((x) => tagFold(x.tag) === tagFold(t.tag)); return !g || (!tagShut(g.tag) && t.targets.some((tt) => !g.items.some((it) => it.target === tt))); });
     return { f, r, confirmed: !!review[f.name], held, due: !!review[f.name] && !r.skip && !!r.tag && missing };
   }) };
 }
@@ -17783,7 +17790,7 @@ async function orgApplySteps(say) {
         const at = Date.now(), fronts = (config.tagFronts || []).filter((x) => !writes.fronts.some((y) => tagFold(y.tag) === tagFold(x.tag)));
         const from = (config.tagFrom || []).filter((x) => !writes.from.some((y) => tagFold(y.tag) === tagFold(x.tag)));
         const patch = { tagFronts: [...fronts, ...writes.fronts.map((x) => ({ ...x, ts: at }))], tagFrom: [...from, ...writes.from] };
-        if (Object.keys(writes.tagLocks).length) patch.tagLocks = { ...tagLocks(), ...writes.tagLocks };
+        if (Object.keys(writes.tagLocks).length) { patch.tagLocks = { ...tagLocks(), ...writes.tagLocks }; openWithFolders(writes); }
         config = ours(await api('/api/config', 'PUT', patch));
         store.set(configSlot(), config);
         if (patch.tagLocks) applyLocks();

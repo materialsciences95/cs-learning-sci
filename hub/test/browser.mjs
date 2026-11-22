@@ -5571,6 +5571,147 @@ const checks = [
     await until(p, () => [...document.querySelectorAll('article.md img.held')].some((m) => !m.classList.contains('away') && m.naturalWidth === 64));
     check(t, (await look()).held === N, 'opened again, it is drawn again');
   }],
+  ['after organize', async (t) => {
+    // MIGRATION-READINESS.md, G2: a migration through Organize's own dialog, then every kind of page, counted before
+    // and after. Last of the suite, since it makes a tag of every top folder of the scratch workspace. The workspace
+    // is the suite's (folders three deep, a book's sample, PDFs, an album and loose sound, pictures, HTML pages, clips
+    // with tags in their front matter, a folder with a front page), with a locked folder, an old collection inside
+    // another, a tag to rename and made-up notes (a highlight, a timestamp on a track, a link to another note) added.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Vault2/FRONTPAGE.md', '# Vault two\n\nThe locked front.\n'], ['Vault2/inner/hidden.md', '# Hidden\n\nKept from other devices.\n'], ['Fronted/FRONTPAGE.md', '# Fronted\n\nThis folder’s own front page.\n'], ['Fronted/deep/er/leaf.md', '# Leaf\n\nThree folders down.\n']]) await put(f, text);
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    let c = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c.rev, locks: { ...(c.locks || {}), Vault2: { salt, hash } },
+      tags: [...(c.tags || []).filter((g) => g.tag !== 'aftertag'), { tag: 'aftertag', ts: 1, items: [{ label: 'top', target: 'shelf/top.md', ts: 1 }] }],
+      collections: [...(c.collections || []).filter((x) => !/^after/.test(x.id)), { id: 'afterout', name: 'After outer', ts: 1, items: [{ target: 'attack.md', ts: 1 }] }, { id: 'afterin', name: 'After inner', parent: 'afterout', ts: 1, items: [{ target: 'shelf/top.md', ts: 1 }] }] });
+    const n1 = await api('/api/notes', 'POST', { doc: 'shelf/top.md', quote: 'Some text to read', text: 'A made-up note on the top' });
+    await api('/api/notes', 'POST', { doc: 'media/quiet.wav', media: { t: 3, stamp: true }, text: 'a named moment' });
+    await api('/api/notes', 'POST', { doc: 'shelf/notes-a/one.md', quote: 'Some text', text: `see [the top](ann:${n1.id})` });
+    const notesBy = async () => { const by = {}; for (const n of await api('/api/notes')) by[n.doc] = (by[n.doc] || 0) + 1; return by; };
+    const notesWas = await notesBy(), docsWas = (await api('/api/docs')).map((d) => d.path).sort();
+    const p = await page(t);
+    const KINDS = ['book', 'document', 'music', 'recording', 'picture', 'video', 'clip', 'web', 'code'];
+    const kinds = async () => {
+      const out = {};
+      for (const k of KINDS) {
+        await open(p, `kind:${k}/`);
+        await until(p, () => document.querySelector('.pane.active article .kindSays, .pane.active article p.sub'));
+        out[k] = await p.evaluate(() => { const s = document.querySelector('.pane.active article .kindSays'); return s ? Number(/^([\d,]+)/.exec(s.textContent)?.[1].replace(/,/g, '')) : 0; });
+      }
+      return out;
+    };
+    const kindsWas = await kinds();
+    check(t, Object.values(kindsWas).reduce((a, b) => a + b, 0) > 20 && kindsWas.document > 5 && kindsWas.music > 2 && kindsWas.picture > 3 && kindsWas.clip >= 2, `before: every Kind's page counted (${JSON.stringify(kindsWas)})`);
+    // The migration, through the dialog, in one visit: the locked folder opened on this device first, as the user's
+    // would be to migrate it (the counts before and after are both taken with it locked).
+    await open(p, 'Vault2/FRONTPAGE.md');
+    await until(p, () => document.querySelector('.pane.active .lockbox input[type=password]'));
+    await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await p.click('.pane.active .lockbox button.main');
+    await until(p, () => !document.querySelector('.pane.active .lockbox'), undefined, 10000);
+    const organize = async () => {
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+    };
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await organize();
+    await tab('Folders');
+    await until(p, () => [...document.querySelectorAll('#organize .orgFolder b')].some((b) => b.textContent === 'shelf/'));
+    const folders = await p.evaluate(() => [...document.querySelectorAll('#organize .orgFolder b')].map((b) => b.textContent));
+    for (const f of folders) {
+      await p.evaluate((name) => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === name); const box = [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent))?.querySelector('input'); if (box && !box.checked) box.click(); }, f);
+      // Confirmed (a folder an earlier check made a tag already is confirmed and has nothing waiting).
+      await until(p, (name) => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === name); return [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent))?.querySelector('input').checked; }, f);
+    }
+    check(t, folders.includes('Vault2/') && folders.includes('Fronted/') && folders.length >= 8, `every top folder is in Organize's Folders, each confirmed as a tag (${folders.join(' ')})`);
+    await tab('Tags');
+    await until(p, () => [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /#aftertag/.test(l.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTagLine')].find((l) => /#aftertag/.test(l.textContent)).querySelector('button.quiet').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'kept:aftertag');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Rename/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Files');
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'shelf/notes-b/');
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 2 && rows.every((r) => r.dataset.path.startsWith('shelf/notes-b/')); }, undefined, 10000);
+    for (const f of ['shelf/notes-b/x.md', 'shelf/notes-b/y.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'After reading');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 40000);
+    const said = await p.evaluate(() => (document.querySelector('#organize .orgApplying')?.textContent || '') + [...document.querySelectorAll('#organize .orgBody ul.groupPlan li')].map((l) => l.textContent).join(' | '));
+    c = await api('/api/config');
+    const tag = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n.toLowerCase());
+    check(t, /folders? made/.test(said) && /renamed: #aftertag → #kept:aftertag/.test(said) && /collection made: “After reading”/.test(said), `applied, through the dialog (${said.slice(0, 400)})`);
+    check(t, tag('Vault2')?.items.some((i) => i.target === 'Vault2/') && !!c.tagLocks?.Vault2, `the locked folder, open on this device, is a locked tag that is open on this device too: Apply finished with it (${JSON.stringify(tag('Vault2')?.items.map((i) => i.target))})`);
+    await api('/api/lock', 'POST', {});
+    check(t, tag('shelf')?.items.some((i) => i.target === 'shelf/') && tag('shelf:notes-a') && tag('Fronted') && tag('kept:aftertag')?.items.some((i) => i.target === 'shelf/top.md') && !tag('aftertag'), `on the hub: the folders are tags, inner folders nested; the tag renamed under its parent (${(c.tags || []).map((g) => g.tag).join(' ')})`);
+    // Nothing lost: the hub's documents, and every Kind's count.
+    const docsNow = (await api('/api/docs')).map((d) => d.path).sort();
+    check(t, JSON.stringify(docsNow) === JSON.stringify(docsWas), `the hub lists the documents it listed before (${docsWas.length}, ${docsNow.length})`);
+    const kindsNow = await kinds();
+    check(t, JSON.stringify(kindsNow) === JSON.stringify(kindsWas), `every Kind's page counts what it counted before: no thing lost (${JSON.stringify(kindsNow)})`);
+    await open(p, 'kind:document/');
+    await until(p, () => document.querySelector('.pane.active .kindPage details.inboxFolder'));
+    const panels = await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindPage > .panels > details.inboxFolder > summary')].map((x) => x.textContent.trim().split(/\s/)[0]));
+    const has = (n) => panels.some((x) => new RegExp('^#' + n + '\\d').test(x));
+    check(t, has('shelf') && has('Fronted') && has('kept') && !has('Vault2') && /^Untagged/.test(panels.at(-1)), `the Documents page has its things under the new tags, the locked one's not shown, “Untagged” last (${panels.join(' ')})`);
+    // A tag's page: what it holds, its folder's front page at its top.
+    await open(p, 'tag:Fronted/');
+    await until(p, () => /own front page/.test(document.querySelector('.pane.active .tagFront')?.textContent || ''));
+    check(t, true, 'a tag made of a folder shows that folder’s front page at the top of its page');
+    await open(p, 'tag:shelf/');
+    await until(p, () => document.querySelector('.pane.active article h1'));
+    const shelf = await p.evaluate(() => document.querySelector('.pane.active article').textContent);
+    check(t, /shelf/.test(shelf) && /notes-a/.test(shelf), `the tag's page names what is under it (${shelf.slice(0, 160).replace(/\s+/g, ' ')})`);
+    // The file list: the tags as a tree.
+    const tree = await p.evaluate(() => document.getElementById('tree').textContent);
+    check(t, /shelf/.test(tree) && /kept/.test(tree) && /After reading/.test(tree), 'the file list has the tags and the new collection');
+    // The collections: the new one, and the old ones, now groups of tags, still holding what they held.
+    const coll = (n) => (c.collections || []).find((x) => x.name === n);
+    const made = coll('After reading');
+    await open(p, `collection:${made?.id}/`);
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'After reading' && document.querySelectorAll('.pane.active .collItems .thumb').length >= 2, undefined, 10000);
+    const held = await p.evaluate(() => [...document.querySelectorAll('.pane.active .collItems .thumb')].map((x) => x.dataset.item || x.dataset.path).sort().join(' '));
+    check(t, /x\.md/.test(held) && /y\.md/.test(held), `the collection made in Organize has its two files on its page (${held})`);
+    for (const [id, name, file] of [['afterout', 'After outer', 'attack.md'], ['afterin', 'After inner', 'top.md']]) {
+      await open(p, `collection:${id}/`);
+      await until(p, (n) => document.querySelector('.pane.active article h1')?.textContent === n, name);
+      await until(p, (f) => [...document.querySelectorAll('.pane.active article .thumb')].some((x) => (x.dataset.item || x.dataset.path || '').endsWith(f)), file, 10000);
+    }
+    check(t, coll('After outer')?.v === 2 && coll('After inner')?.v === 2, `the old collections, one inside the other, are groups of tags and their pages show what they held (${JSON.stringify([coll('After outer'), coll('After inner')].map((x) => ({ v: x?.v, own: x?.own, tags: x?.tags })))})`);
+    // The search: by a new tag's name.
+    await open(p, 'attack.md');
+    await p.fill('#find', '#kept:aftertag');
+    await until(p, () => document.querySelector('#found')?.textContent.length > 10, undefined, 10000);
+    const found = await p.evaluate(() => document.getElementById('found').textContent);
+    check(t, /aftertag/.test(found), `the search finds the renamed tag by its new name (${found.slice(0, 120).replace(/\s+/g, ' ')})`);
+    // Notes: on their documents as before, the highlight drawn, the link between notes there.
+    check(t, JSON.stringify(await notesBy()) === JSON.stringify(notesWas), `every note is on its document: the count for each as before (${JSON.stringify(notesWas)})`);
+    await open(p, 'shelf/top.md');
+    await until(p, () => document.querySelector('.pane.active article mark, .pane.active article .hl, .pane.active article [data-note]'), undefined, 10000);
+    check(t, true, 'the highlight is drawn on its document');
+    // Locks: the locked folder's tag is locked, and its files are not served once this device's unlock is ended.
+    c = await api('/api/config');
+    const shut = (await fetch(base + '/raw/Vault2/inner/hidden.md')).status;
+    check(t, !!c.tagLocks?.Vault2 && !!c.locks?.Vault2 && shut === 404, `the locked folder's tag is locked too, and the hub answers ${shut} for what is in it to a device without the password (${Object.keys(c.tagLocks || {}).join(' ')})`);
+    check(t, !(await api('/api/docs')).some((d) => d.path.startsWith('Vault2/')) && !JSON.stringify((c.tags || []).filter((g) => /^vault2/i.test(g.tag)).map((g) => g.items)).includes('hidden'), '  and lists nothing of it, in the documents or under its tag');
+    // Organize itself, after a reload.
+    await open(p, 'attack.md');
+    await organize();
+    await tab('Changes');
+    await until(p, () => /Applied/.test(document.querySelector('#organize .orgBody')?.textContent || ''));
+    check(t, await p.evaluate(() => !/begun and not finished/.test(document.querySelector('#organize .orgBody').textContent) && !!document.querySelector('#organize .orgKept, #organize .orgBody')), 'Organize, opened again after a reload, says what was applied and has nothing left to do');
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------

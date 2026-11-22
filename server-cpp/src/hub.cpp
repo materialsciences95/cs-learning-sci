@@ -4954,10 +4954,33 @@ static http::Response answer(http::Request &req) {
     // (guarded_locks). Before 22 November 2026 any paired device could take a lock away here.
     {
       std::set<std::pair<string, string>> shared = lock_passwords(file.p);
+      // A new lock with a password this device has given the hub lately (it holds the grant of a stored lock with that
+      // salt and hash) is open for it as that one is: a locked folder open here and made a tag by Organize or the Move
+      // over page leaves the tag open here too, not shut on the device that made it (REVIEW.md 179).
+      auto key_for = [](const char *kind, const string &k) { return !strcmp(kind, "tagLocks") ? "#" + lower(trim(k)) : !strcmp(kind, "collLocks") ? "collection:" + k : k; };
+      auto pw_of = [](const cJSON *l) { return std::make_pair(str_of(l, "salt"), str_of(l, "hash")); };
+      std::set<std::pair<string, string>> known;
+      for (const char *kind : {"locks", "tagLocks", "collLocks"}) {
+        const cJSON *l;
+        cJSON_ArrayForEach(l, cJSON_GetObjectItemCaseSensitive(file.p, kind))
+          if (l->string && !str_of(l, "hash").empty() && granted(device, key_for(kind, l->string))) known.insert(pw_of(l));
+      }
       for (const char *kind : {"locks", "tagLocks", "collLocks"}) {
         const cJSON *sent = cJSON_GetObjectItemCaseSensitive(body.p, kind);
         if (!cJSON_IsObject(sent)) continue;
         cJSON *clean = guarded_locks(sent, cJSON_GetObjectItemCaseSensitive(file.p, kind), shared, device, !strcmp(kind, "locks") ? 0 : !strcmp(kind, "tagLocks") ? 1 : 2);
+        {
+          const cJSON *l, *was;
+          cJSON_ArrayForEach(l, clean) {
+            if (!l->string || str_of(l, "hash").empty() || !known.count(pw_of(l))) continue;
+            bool had = false;
+            cJSON_ArrayForEach(was, cJSON_GetObjectItemCaseSensitive(file.p, kind)) if (was->string && key_for(kind, was->string) == key_for(kind, l->string) && !str_of(was, "hash").empty()) had = true;
+            if (had) continue;
+            std::lock_guard<std::mutex> g(grants_lock);
+            auto &mine = grants[device];
+            if (mine.size() < 4000) mine[key_for(kind, l->string)] = http::Clock::now();
+          }
+        }
         cJSON_DeleteItemFromObjectCaseSensitive(file.p, kind);
         if (strcmp(kind, "locks") && !cJSON_GetArraySize(clean)) cJSON_Delete(clean);
         else cJSON_AddItemToObject(file.p, kind, clean);
