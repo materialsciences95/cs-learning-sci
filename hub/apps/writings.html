@@ -87,6 +87,25 @@
   .emb .src { display: block; margin-top: var(--s3); padding: 0; border: 0; background: none; color: var(--accent); font: 12px/1.4 var(--ui); cursor: pointer; text-align: left;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .b.emb.sel { outline: 2px solid var(--accent); }
+  /* Pictures: one by itself at its own shape, more as a gallery of squares; pressed, one opens in the hub's gallery (its
+     lightbox), where the piece's pictures are stepped through. Each has a ⋯ for its own menu; the gallery's "+" is
+     shown only while it is selected (pressed beside its pictures), so the page stays blank. */
+  .b.pics { white-space: normal; margin: .4em 0 1.2em calc(var(--l, 0) * 1.4em); display: grid; gap: var(--s2); grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr));
+    cursor: default; user-select: none; -webkit-user-select: none; border-radius: var(--r-m); }
+  .b.pics.sel { outline: 2px solid var(--accent); outline-offset: var(--s1); }
+  .pics figure { position: relative; margin: 0; min-width: 0; }
+  .pics img { display: block; width: 100%; height: auto; border-radius: var(--r-m); background: var(--shade); cursor: zoom-in; }
+  .pics[data-n="1"] img { max-height: 75vh; object-fit: contain; }
+  .pics:not([data-n="1"]) img { aspect-ratio: 1; object-fit: cover; }
+  .pics img.none { aspect-ratio: 4 / 3; cursor: default; }
+  .pics figcaption { margin-top: var(--s2); color: var(--muted); font: 13px/1.4 var(--ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pics .pm { position: absolute; top: var(--s2); right: var(--s2); width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-m);
+    background: color-mix(in srgb, var(--paper) 82%, transparent); color: var(--ink); font-size: 16px; line-height: 1; cursor: pointer; opacity: 0; }
+  .pics figure:hover .pm, .pics .pm:focus-visible, .b.pics.sel .pm { opacity: .9; }
+  @media (hover: none) { .pics .pm { opacity: .75; } }
+  .pics .addPic { display: none; place-items: center; min-height: 64px; border: 1px dashed var(--rule); border-radius: var(--r-m); background: none; color: var(--muted); font-size: 22px; cursor: pointer; }
+  .b.pics.sel:not([data-n="1"]) .addPic { display: grid; }
+  body.dropping main { outline: 2px dashed var(--accent); outline-offset: calc(-1 * var(--s3)); }
 
   /* Outline: the same blocks as a tree, every block a bullet, indented by its depth, folded where asked. */
   body.outline .b { padding-left: calc(var(--d, 0) * 1.6em + 1.4em); margin-bottom: .3em; font-size: 1rem; }
@@ -96,8 +115,9 @@
   body.outline .b.folded::before { content: '▸'; color: var(--accent); }
   body.outline .b[data-k="h"] { font-size: 1.1rem; margin: .6em 0 .3em; }
   body.outline .b[data-k="q"] { border-left: 0; }
-  body.outline .b.emb { margin-left: calc(var(--d, 0) * 1.6em + 1.4em); }
-  body.outline .b.emb::before { left: calc(-1.4em + .4em); }
+  body.outline .b.emb, body.outline .b.pics { margin-left: calc(var(--d, 0) * 1.6em + 1.4em); }
+  body.outline .b.emb::before, body.outline .b.pics::before { left: calc(-1.4em + .4em); }
+  body.outline .b.pics { padding-left: 0; --cols: 4; }
   body.outline .b.hid { display: none; }
   #handle { position: absolute; z-index: 3; display: flex; gap: 0; touch-action: none; }
   #handle[hidden] { display: none; }
@@ -180,6 +200,7 @@
   <button class="ic" type="button" data-do="italic" title="Italic (⌘I, or *words*)"><i>I</i></button>
   <button class="ic" type="button" data-do="code" title="Code (`words`)">‹›</button>
   <button class="ic" type="button" data-do="link" title="Link (⌘K, or [words](address))">🔗</button>
+  <button class="ic" type="button" data-do="pic" title="Pictures (or paste or drop them here): more than one at once is a gallery"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/></svg></button>
   <span class="sep"></span>
   <button class="ic" type="button" data-do="out" title="Out a level (⇧Tab)">⇤</button>
   <button class="ic" type="button" data-do="in" title="In a level, under the one above (Tab)">⇥</button>
@@ -195,14 +216,15 @@
 <div id="shade" hidden></div>
 <div id="sheet" hidden role="dialog" aria-modal="true"></div>
 <div id="toast" hidden role="alert"></div>
+<input type="file" id="picInput" accept="image/*" multiple hidden>
 <script>
 'use strict';
 /* weave:begin */
 const Weave = (() => {
   const DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
-  const KINDS = ['h', 'p', 'li', 'q', 'e'];
+  const KINDS = ['h', 'p', 'li', 'q', 'e', 'pic'];
   const STATES = ['draft', 'published', 'gone'];
-  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000 };
+  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000, pics: 24 };
   const STAMP = /^\d{16}-\d{4}-[A-Za-z0-9_-]{1,40}$/;
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   const str = (x, most) => (typeof x === 'string' ? x.slice(0, most) : '');
@@ -247,6 +269,12 @@ const Weave = (() => {
     if (replies.length) out.replies = replies;
     return out;
   }
+  // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
+  // at the root), with what it shows in words and its size in pixels when known, so its room is kept before it loads.
+  const okPath = (x) => typeof x === 'string' && x.length > 0 && x.length <= 1000 && !x.startsWith('/') && !/(^|\/)\.{1,2}(\/|$)/.test(x) && !/[\u0000-\u001f]/.test(x);
+  const px = (n) => (Number.isInteger(n) && n > 0 && n <= 100000 ? n : 0);
+  const cleanPics = (v) => (Array.isArray(v) ? v : []).filter((x) => isObj(x) && okPath(x.path)).slice(0, MOST.pics)
+    .map((x) => ({ path: x.path, ...(typeof x.alt === 'string' && x.alt.trim() ? { alt: x.alt.trim().slice(0, 300) } : {}), ...(px(x.w) && px(x.h) ? { w: px(x.w), h: px(x.h) } : {}) }));
   const FIELD = {
     title: (v) => str(v, MOST.title),
     state: (v) => (STATES.includes(v) ? v : 'draft'),
@@ -261,12 +289,13 @@ const Weave = (() => {
     kind: (v) => (KINDS.includes(v) ? v : 'p'),
     text: (v) => str(v, MOST.text),
     emb: (v) => cleanEmb(v),
+    pics: cleanPics,
     gone: (v) => v === true,
   };
   const cleanReg = (r, clean) => (Array.isArray(r) && r.length === 2 && typeof r[1] === 'string' && STAMP.test(r[1]) ? [clean(r[0]), r[1]] : null);
   function cleanSnap(b) {
     if (!isObj(b) || !okId(b.id)) return null;
-    return { id: b.id, parent: BLOCK.parent(b.parent), pos: BLOCK.pos(b.pos), kind: BLOCK.kind(b.kind), text: BLOCK.text(b.text), ...(b.emb ? { emb: cleanEmb(b.emb) } : {}) };
+    return { id: b.id, parent: BLOCK.parent(b.parent), pos: BLOCK.pos(b.pos), kind: BLOCK.kind(b.kind), text: BLOCK.text(b.text), ...(b.emb ? { emb: cleanEmb(b.emb) } : {}), ...(Array.isArray(b.pics) ? { pics: cleanPics(b.pics) } : {}) };
   }
   function cleanVersion(x) {
     if (!isObj(x) || !okId(x.id)) return null;
@@ -332,7 +361,7 @@ const Weave = (() => {
   const field = (p, k, d) => val(p?.f?.[k], d);
   const title = (p) => field(p, 'title', '') || 'Untitled';
   const stateOf = (p) => field(p, 'state', 'draft');
-  const snap = (b) => ({ id: b.id, parent: val(b.parent, ''), pos: val(b.pos, 'i'), kind: val(b.kind, 'p'), text: val(b.text, ''), ...(val(b.emb, null) ? { emb: val(b.emb, null) } : {}) });
+  const snap = (b) => ({ id: b.id, parent: val(b.parent, ''), pos: val(b.pos, 'i'), kind: val(b.kind, 'p'), text: val(b.text, ''), ...(val(b.emb, null) ? { emb: val(b.emb, null) } : {}), ...(val(b.pics, []).length ? { pics: val(b.pics, []) } : {}) });
   const live = (p) => Object.values(p?.b || {}).filter((b) => !val(b.gone, false)).map(snap);
   const order = (x, y) => (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
   // The blocks as a tree, in the order they read: [{ ...block, depth, under (the parent it is drawn under) }]. A block
@@ -369,9 +398,9 @@ const Weave = (() => {
     const at = after ? sibs.findIndex((b) => b.id === after) : -1;
     return between(at >= 0 ? sibs[at].pos : null, sibs[at + 1]?.pos || null);
   }
-  function add(p, { parent = '', after = null, kind = 'p', text = '', emb = null } = {}, st, id = newId('b')) {
+  function add(p, { parent = '', after = null, kind = 'p', text = '', emb = null, pics = null } = {}, st, id = newId('b')) {
     const pos = placeAfter(p, parent, after);
-    p.b[id] = { id, parent: reg(BLOCK.parent(parent), st), pos: reg(pos, st), kind: reg(BLOCK.kind(kind), st), text: reg(BLOCK.text(text), st), ...(emb ? { emb: reg(cleanEmb(emb), st) } : {}) };
+    p.b[id] = { id, parent: reg(BLOCK.parent(parent), st), pos: reg(pos, st), kind: reg(BLOCK.kind(kind), st), text: reg(BLOCK.text(text), st), ...(emb ? { emb: reg(cleanEmb(emb), st) } : {}), ...(pics ? { pics: reg(cleanPics(pics), st) } : {}) };
     return id;
   }
   function move(p, id, parent, after, st) {
@@ -407,6 +436,7 @@ const Weave = (() => {
       if (!p.b[b.id]) p.b[b.id] = { id: b.id };
       for (const k of ['parent', 'pos', 'kind', 'text']) set(p, b.id, k, b[k], st);
       if (b.emb) set(p, b.id, 'emb', b.emb, st);
+      if (b.pics) set(p, b.id, 'pics', b.pics, st);
       set(p, b.id, 'gone', false, st);
     }
     for (const b of live(p)) if (!held.has(b.id)) set(p, b.id, 'gone', true, st);
@@ -414,11 +444,64 @@ const Weave = (() => {
     return before;
   }
 
+  // Notes brought in, brought up to date with the notes they came from (asked 22 November 2026: "an embedded note
+  // doesn't refresh when you edit the note later"). `fresh(id)` gives the note as it is now, in an embed's shape, or
+  // null when it is not to be had (removed, in a locked place, not read yet): then the embed stays as it was, so a
+  // piece never loses what it quotes. What it shows of the note is written again, under one stamp, only where it
+  // differs; versions keep what they held. Returns the ids of the pieces changed.
+  function refreshNotes(state, fresh, st) {
+    const out = [];
+    for (const p of Object.values(state?.pieces || {})) {
+      let changed = false;
+      for (const b of Object.values(p.b)) {
+        if (val(b.gone, false) || val(b.kind, 'p') !== 'e') continue;
+        const e = val(b.emb, null);
+        if (!e || e.kind !== 'note' || !e.id) continue;
+        const now = fresh(e.id);
+        if (!isObj(now)) continue;
+        const next = cleanEmb({ ...now, kind: 'note', id: e.id });
+        if (JSON.stringify(next) !== JSON.stringify(e)) { b.emb = reg(next, st); changed = true; }
+      }
+      if (changed) out.push(p.id);
+    }
+    return out;
+  }
+  // A picture's file given another path (the hub kept it under another name, or had the same bytes elsewhere): every
+  // block that shows it follows. Returns the ids of the pieces changed.
+  function repath(state, from, to, st) {
+    const out = [];
+    if (!okPath(to)) return out;
+    for (const p of Object.values(state?.pieces || {})) {
+      let changed = false;
+      for (const b of Object.values(p.b)) {
+        const pics = val(b.pics, []);
+        if (!pics.some((x) => x.path === from)) continue;
+        b.pics = reg(cleanPics(pics.map((x) => (x.path === from ? { ...x, path: to } : x))), st);
+        changed = true;
+      }
+      if (changed) out.push(p.id);
+    }
+    return out;
+  }
+  // Every picture a copy shows or showed (its versions too): what the reader will hand the app, and nothing else.
+  function picPaths(state) {
+    const out = new Set();
+    for (const p of Object.values(state?.pieces || {})) {
+      for (const b of Object.values(p.b)) for (const x of val(b.pics, [])) out.add(x.path);
+      for (const v of Object.values(p.vers)) for (const b of v.blocks) for (const x of b.pics || []) out.add(x.path);
+    }
+    return out;
+  }
+
   // ---- as markdown --------------------------------------------------------------------------------------------------
   const quoteLines = (t, pad = '') => String(t).split('\n').map((l) => pad + (l ? '> ' + l : '>')).join('\n');
   // Where a link from Apps/Writings/<name>.md to a file of the workspace goes: counted from the published file's folder.
   const encPath = (path) => String(path).split('/').map(encodeURIComponent).join('/');
   const fromWritings = (path) => '../../' + encPath(path);
+  // A picture, from the published file: one of Writings' own as "pictures/…", any other from the top of the workspace.
+  const picRef = (path) => (path.startsWith('Apps/Writings/') ? encPath(path.slice('Apps/Writings/'.length)) : fromWritings(path)).replace(/\(/g, '%28').replace(/\)/g, '%29');
+  // Pictures as markdown: one paragraph of them, so the hub draws more than one as a gallery.
+  const picsMd = (pics, pad = '') => pad + (pics || []).map((x) => `![${(x.alt || '').replace(/[[\]\n]/g, ' ')}](${picRef(x.path)})`).join(' ');
   function embMd(e, pad = '') {
     if (!e) return '';
     const parts = [];
@@ -447,8 +530,9 @@ const Weave = (() => {
       else if (b.kind === 'li') md = pad + '- ' + text.split('\n').join('\n' + pad + '  ');
       else if (b.kind === 'q') md = quoteLines(text, pad);
       else if (b.kind === 'e') md = embMd(b.emb, pad);
+      else if (b.kind === 'pic') md = (b.pics || []).length ? picsMd(b.pics, pad) : '';
       else md = text.split('\n').map((l) => pad + l).join('\n');
-      if (!md.trim() && b.kind !== 'e') { prev = b; continue; }
+      if (!md.trim()) { prev = b; continue; }
       const tight = prev && prev.kind === 'li' && b.kind === 'li';
       out.push((out.length ? (tight ? '\n' : '\n\n') : '') + md);
       prev = b;
@@ -532,7 +616,7 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
@@ -624,18 +708,25 @@ const blockMd = (b) => md(b).replace(/\n$/, '');
 const isBlock = (n) => n?.nodeType === 1 && n.classList.contains('b') && n.parentNode === body;
 const blockOf = (n) => { while (n && n.parentNode !== body) n = n.parentNode; return isBlock(n) ? n : null; };
 const blocks = () => [...body.children].filter(isBlock);
+// A block that is one thing, not typed into: something brought in, or pictures. What it holds is kept on it (`_emb`,
+// `_pics`), read back by commit and compared by redrawIfChanged.
+const SOLID = new Set(['e', 'pic']);
+const solid = (d) => !!d && SOLID.has(d.dataset.k);
+const dataOf = (d) => (d.dataset.k === 'e' ? d._emb || null : d.dataset.k === 'pic' ? d._pics || [] : null);
 function mkBlock(b) {
   const d = el('div', 'b');
   d.dataset.id = b.id;
   d.dataset.k = b.kind;
   d.dataset.d = String(b.depth || 0);
   if (b.kind === 'e') drawEmb(d, b.emb);
+  else if (b.kind === 'pic') drawPics(d, b.pics || []);
   else { d.innerHTML = inl(b.text || ''); if (!d.firstChild) d.append(el('br')); }
   return d;
 }
 function drawEmb(d, e) {
   d.classList.add('emb');
   d.contentEditable = 'false';
+  d._emb = e || null;
   d.replaceChildren();
   if (!e) return;
   if (e.colour) d.style.setProperty('--c', e.colour);
@@ -648,8 +739,159 @@ function drawEmb(d, e) {
   src.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); ask({ w: 'source', emb: e }); };
   d.append(src);
 }
+// Pictures: each a file of the hub's (Apps/Writings/pictures/<piece>/…), its bytes handed over by the reader when it
+// comes near the screen (this page, a stranger, reads nothing of the hub itself), drawn from a copy made here.
+// Pressed, a picture opens in the hub's own gallery (its lightbox, over this page), where the piece's pictures are
+// stepped through; ⋯ on it is its menu.
+const picUrls = new Map();   // path → a promise of this page's own address for its bytes ('' when it could not be had)
+function picUrl(path) {
+  if (!picUrls.has(path)) {
+    picUrls.set(path, !inHub ? Promise.resolve('') : ask({ w: 'pic', path }).then((a) => (a.blob instanceof Blob ? URL.createObjectURL(a.blob) : '')));
+    picUrls.get(path).then((u) => { if (!u) picUrls.delete(path); });   // asked again next time (the hub out of reach, the file not yet there)
+  }
+  return picUrls.get(path);
+}
+const picSeen = 'IntersectionObserver' in window ? new IntersectionObserver((list) => {
+  for (const x of list) if (x.isIntersecting) { picSeen.unobserve(x.target); loadPic(x.target); }
+}, { rootMargin: '600px 0px' }) : null;
+function loadPic(img) {
+  picUrl(img.dataset.path).then((u) => {
+    if (u) { img.src = u; img.classList.remove('none'); }
+    else { img.classList.add('none'); img.alt = (img.alt ? img.alt + ' · ' : '') + (inHub ? 'not on this device, and the hub is out of reach' : 'shown in the hub'); }
+  });
+}
+// A picture's name as it was chosen: those the app added begin with the time they were added (wrAddPics), left out.
+const picName = (path) => { const n = path.split('/').pop(); return path.startsWith('Apps/Writings/pictures/') ? n.replace(/^\S+ /, '') : n; };
+function drawPics(d, pics) {
+  d.classList.add('pics');
+  d.contentEditable = 'false';
+  d._pics = pics;
+  d.dataset.n = String(pics.length);
+  d.style.setProperty('--cols', String(pics.length <= 1 ? 1 : pics.length === 2 || phone.matches ? 2 : 3));
+  d.replaceChildren();
+  pics.forEach((x, i) => {
+    const fig = el('figure'), img = el('img');
+    img.dataset.path = x.path;
+    img.alt = x.alt || '';
+    img.title = x.alt || picName(x.path);
+    img.decoding = 'async';
+    if (x.w && x.h) { img.width = x.w; img.height = x.h; }
+    img.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); openPic(x.path); };
+    const m = el('button', 'pm', '⋯');
+    m.type = 'button';
+    m.title = 'This picture: describe, move, take out';
+    m.setAttribute('aria-label', 'This picture’s menu');
+    m.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); picMenu(d, i); };
+    fig.append(img, m);
+    if (x.alt) fig.append(el('figcaption', '', x.alt));
+    d.append(fig);
+    if (picSeen) picSeen.observe(img); else loadPic(img);
+  });
+  const more = el('button', 'addPic', '+');
+  more.type = 'button';
+  more.title = 'Add pictures to this gallery';
+  more.setAttribute('aria-label', more.title);
+  more.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); pickPictures(d); };
+  d.append(more);
+}
+function openPic(path) {
+  if (!inHub) return toast('Opened by itself: the pictures are the hub’s. Open Writings from the hub’s Apps.');
+  commit(); send();   // what was typed is kept first
+  // Every picture of the piece, in its order, for the hub's gallery to step through, starting at this one.
+  const all = [], seen = new Set();
+  for (const d of blocks()) for (const x of d._pics || []) if (!seen.has(x.path)) { seen.add(x.path); all.push({ path: x.path, alt: x.alt || picName(x.path) }); }
+  ask({ w: 'openPic', path, pics: all });
+}
+// One picture's menu: what it shows in words, its place in the gallery, out of the piece (undone with ⌘Z, or Undo).
+function picMenu(d, i) {
+  const pics = d._pics, x = pics[i];
+  if (!x) return;
+  const change = (next) => {
+    beforeShape();
+    if (!next.length) { const n = d.nextElementSibling || d.previousElementSibling; d.remove(); commit(); remember(true); if (n) putCaret(n, 0, true); }
+    else { drawPics(d, next); commit(); remember(true); }
+  };
+  const items = [
+    { label: 'Open', small: 'the hub’s gallery of this piece’s pictures', run: () => openPic(x.path) },
+    { label: x.alt ? 'Describe again…' : 'Describe…', small: 'what it shows, for its caption and for anyone who cannot see it', run: () => {
+      const t = prompt('What the picture shows (its caption)', x.alt || '');
+      if (t == null) return;
+      change(pics.map((y, j) => (j === i ? { ...y, alt: t.trim().slice(0, 300) } : y)).map((y) => (y.alt ? y : (({ alt, ...rest }) => rest)(y))));
+    } },
+  ];
+  if (pics.length > 1) {
+    items.push({ label: 'Move earlier', off: i === 0, run: () => { const n = [...pics]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; change(n); } });
+    items.push({ label: 'Move later', off: i === pics.length - 1, run: () => { const n = [...pics]; [n[i], n[i + 1]] = [n[i + 1], n[i]]; change(n); } });
+  }
+  items.push({ label: 'Add pictures to it…', run: () => pickPictures(d) });
+  items.push({ label: 'Take it out of the piece', small: 'its file stays on the hub', danger: true, run: () => { change(pics.filter((_, j) => j !== i)); toast('Taken out.', { label: 'Undo', run: undo }); } });
+  menuSheet(x.alt || picName(x.path), items);
+}
+// Pictures chosen, pasted or dropped: made smaller here first (at most 2400 pixels along, a photo's place and
+// camera data left behind by drawing it anew), handed to the reader, which keeps each as a file of the hub (on this
+// device until the hub has it), and put in the piece where the caret is: one block, a gallery if more than one; or
+// added to the gallery `into`.
+const PIC_SIDE = 2400, PIC_KEEP = 2 * 1024 * 1024;
+let picInto = null;
+function pickPictures(into = null) {
+  if (!inHub) return toast('Opened by itself: pictures are kept by the hub. Open Writings from the hub’s Apps.');
+  picInto = into;
+  $('#picInput').value = '';
+  $('#picInput').click();
+}
+$('#picInput').onchange = () => { const files = [...$('#picInput').files]; const into = picInto; picInto = null; if (files.length) addPictures(files, into); };
+async function shrink(file) {
+  const type = (file.type || '').toLowerCase();
+  if (!/^image\/(png|jpeg|gif|webp|avif|heic|heif|bmp)$/.test(type)) return { left: `“${file.name || 'a picture'}” is not a picture this can keep` };
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { return { left: `“${file.name || 'a picture'}” could not be read here${/hei[cf]/.test(type) ? ' (HEIC: only Safari reads it)' : ''}` }; }
+  const w = bmp.width, h = bmp.height, big = Math.max(w, h), base = (file.name || 'picture').replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim().slice(0, 60) || 'picture';
+  // A GIF as it is (it may move); a small PNG, WebP or AVIF as it is; anything else drawn anew, a photo as JPEG.
+  if (type === 'image/gif' || (/png|webp|avif/.test(type) && big <= PIC_SIDE && file.size <= PIC_KEEP)) { bmp.close?.(); return { blob: file, name: base + '.' + type.split('/')[1], w, h }; }
+  const k = Math.min(1, PIC_SIDE / big), cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+  const c = document.createElement('canvas');
+  c.width = cw; c.height = ch;
+  c.getContext('2d').drawImage(bmp, 0, 0, cw, ch);
+  bmp.close?.();
+  const photo = /jpeg|hei[cf]|bmp/.test(type), want = photo ? 'image/jpeg' : 'image/png';
+  const blob = await new Promise((ok) => c.toBlob(ok, want, 0.86));
+  if (!blob) return { left: `“${file.name || 'a picture'}” could not be made smaller here` };
+  return { blob, name: base + (blob.type === 'image/jpeg' ? '.jpg' : '.png'), w: cw, h: ch };
+}
+async function addPictures(files, into = null) {
+  if (!inHub) return toast('Opened by itself: pictures are kept by the hub. Open Writings from the hub’s Apps.');
+  beforeShape();
+  commit();
+  if (!piece) { piece = Weave.newPiece(state, titleEl.textContent.trim(), stamp()); setPref('piece', piece.id); }
+  const at = into ? null : curBlock();
+  say(files.length === 1 ? 'Adding the picture…' : `Adding ${files.length} pictures…`);
+  const made = [], left = [];
+  for (const f of files.slice(0, Weave.MOST.pics)) { const x = await shrink(f); if (x.blob) made.push(x); else left.push(x.left); }
+  if (files.length > Weave.MOST.pics) left.push(`at most ${Weave.MOST.pics} at once`);
+  let got = [];
+  if (made.length) {
+    const a = await ask({ w: 'addPics', piece: piece.id, files: made.map((x) => ({ name: x.name, blob: x.blob, w: x.w, h: x.h })) });
+    got = Array.isArray(a.pics) ? a.pics.filter((x) => x && typeof x.path === 'string') : [];
+    if (a.say) left.push(a.say);
+  }
+  if (got.length) {
+    if (into && into.isConnected) drawPics(into, [...into._pics, ...got].slice(0, Weave.MOST.pics));
+    else {
+      const d = at, depth = d ? Number(d.dataset.d) + (d.dataset.k === 'h' ? 1 : 0) : 0;
+      const nb = mkBlock({ id: Weave.newId('b'), kind: 'pic', depth, pics: got });
+      if (d && !solid(d) && !d.textContent) d.replaceWith(nb);
+      else if (d) family(d).pop().after(nb); else body.append(nb);
+      if (!nb.nextElementSibling || solid(nb.nextElementSibling)) nb.after(mkBlock({ id: Weave.newId('b'), kind: 'p', depth, text: '' }));
+      putCaret(nb.nextElementSibling, 0);
+    }
+    commit(); remember(true);
+  }
+  if (left.length) toast((got.length ? (got.length === 1 ? 'Added one. ' : `Added ${got.length}. `) : 'Not added: ') + left.join('; ') + '.');
+  else if (got.length) toast(got.length === 1 ? 'Picture added.' : `${got.length} pictures added, as a gallery.`);
+}
+const picFiles = (dt) => [...(dt?.files || [])].filter((f) => /^image\//i.test(f.type));
 function setKind(d, k) {
-  if (!d || d.dataset.k === 'e' || d.dataset.k === k) return;
+  if (!d || solid(d) || d.dataset.k === k) return;
   d.dataset.k = k;
 }
 // Depths that follow from one another (a block is at most one deeper than the one before it), the heading levels, how
@@ -676,7 +918,7 @@ function paint() {
     up[depth] = d;
     prev = depth;
   }
-  body.classList.toggle('blank', !all.length || (all.length === 1 && !all[0].textContent && all[0].dataset.k !== 'e'));
+  body.classList.toggle('blank', !all.length || (all.length === 1 && !all[0].textContent && !solid(all[0])));
   outlineSoon();
 }
 // The piece's headings, told to the reader for its contents button (the dial over every page: pageOutline), as the
@@ -737,7 +979,7 @@ function tidy() {
     if (!d.dataset.id || seen.has(d.dataset.id)) d.dataset.id = Weave.newId('b');
     seen.add(d.dataset.id);
     if (!Weave.KINDS.includes(d.dataset.k)) d.dataset.k = 'p';
-    if (d.dataset.k !== 'e' && !d.firstChild) d.append(el('br'));
+    if (!solid(d) && !d.firstChild) d.append(el('br'));
   }
 }
 
@@ -761,7 +1003,7 @@ function commit() {
   paint();
   const all = blocks();
   if (!piece) {
-    if (!titleEl.textContent.trim() && !all.some((d) => d.dataset.k === 'e' || d.textContent.trim())) return false;
+    if (!titleEl.textContent.trim() && !all.some((d) => solid(d) || d.textContent.trim())) return false;
     piece = Weave.newPiece(state, titleEl.textContent.trim(), stamp());
     setPref('piece', piece.id);
   }
@@ -772,7 +1014,7 @@ function commit() {
   for (const d of all) {
     const depth = Number(d.dataset.d) || 0;
     up.length = depth;
-    rows.push({ id: d.dataset.id, kind: d.dataset.k, parent: up[depth - 1] || '', text: d.dataset.k === 'e' ? '' : blockMd(d), el: d });
+    rows.push({ id: d.dataset.id, kind: d.dataset.k, parent: up[depth - 1] || '', text: solid(d) ? '' : blockMd(d), el: d });
     up[depth] = d.dataset.id;
   }
   const had = new Map(Weave.live(p).map((b) => [b.id, b]));
@@ -791,7 +1033,8 @@ function commit() {
   for (const r of rows) {
     if (!p.b[r.id]) p.b[r.id] = { id: r.id, gone: [true, '0000000000000000-0000-x'] };
     for (const k of ['parent', 'pos', 'kind']) Weave.set(p, r.id, k, r[k], st);
-    if (r.kind !== 'e') Weave.set(p, r.id, 'text', r.text, st);
+    if (!SOLID.has(r.kind)) Weave.set(p, r.id, 'text', r.text, st);
+    if (r.kind === 'pic') Weave.set(p, r.id, 'pics', r.el._pics || [], st);   // what was brought in is the reader's to bring up to date (refreshNotes), never written back from here
     Weave.set(p, r.id, 'gone', false, st);
   }
   const now = new Set(rows.map((r) => r.id));
@@ -866,8 +1109,8 @@ function draw() {
   lastSnap = snapOf();
   document.title = piece ? (F(piece, 'title', '') || 'Untitled') + ' · Writings' : 'Writings';
 }
-const rowsOfPage = () => blocks().map((d) => [d.dataset.id, d.dataset.k, d.dataset.d, d.dataset.k === 'e' ? '' : blockMd(d)].join('\u0001'));
-const rowsOfPiece = () => Weave.tree(piece).map((b) => [b.id, b.kind, String(b.depth), b.kind === 'e' ? '' : b.text].join('\u0001'));
+const rowsOfPage = () => blocks().map((d) => [d.dataset.id, d.dataset.k, d.dataset.d, solid(d) ? JSON.stringify(dataOf(d)) : blockMd(d)].join('\u0001'));
+const rowsOfPiece = () => Weave.tree(piece).map((b) => [b.id, b.kind, String(b.depth), b.kind === 'e' ? JSON.stringify(b.emb || null) : b.kind === 'pic' ? JSON.stringify(b.pics || []) : b.text].join('\u0001'));
 function redrawIfChanged() {
   if (!piece) return;
   const t = F(piece, 'title', '');
@@ -894,7 +1137,7 @@ function caretAt() {
 function putCaret(id, off = 0, end = false) {
   const d = typeof id === 'string' ? body.querySelector(`[data-id="${CSS.escape(id)}"]`) : id;
   if (!d) return;
-  if (d.dataset.k === 'e') { selectEmb(d); return; }
+  if (solid(d)) { selectEmb(d); return; }
   const sel = getSelection(), r = document.createRange();
   if (end) { r.selectNodeContents(d); r.collapse(false); }
   else {
@@ -918,8 +1161,7 @@ document.addEventListener('selectionchange', () => { const c = caretAt(); if (c)
 // ---- undo: snapshots of the piece, this page's own (a browser's undo knows nothing of blocks) -----------------------
 const undoStack = [], redoStack = [];
 let lastSnap = null;
-const snapOf = () => ({ title: titleEl.textContent, rows: blocks().map((d) => ({ id: d.dataset.id, kind: d.dataset.k, depth: Number(d.dataset.d) || 0, text: d.dataset.k === 'e' ? '' : blockMd(d), emb: d.dataset.k === 'e' ? embOf(d.dataset.id) : null })), caret: caretAt() && { id: caretAt().id, off: caretAt().off } });
-const embOf = (id) => (piece?.b[id] ? Weave.field({ f: { x: piece.b[id].emb } }, 'x', null) : null);
+const snapOf = () => ({ title: titleEl.textContent, rows: blocks().map((d) => ({ id: d.dataset.id, kind: d.dataset.k, depth: Number(d.dataset.d) || 0, text: solid(d) ? '' : blockMd(d), emb: d.dataset.k === 'e' ? d._emb : null, pics: d.dataset.k === 'pic' ? d._pics : null })), caret: caretAt() && { id: caretAt().id, off: caretAt().off } });
 let snapTimer = 0;
 const takeSnap = () => { snapTimer = 0; const s = snapOf(); if (lastSnap && (JSON.stringify(s.rows) !== JSON.stringify(lastSnap.rows) || lastSnap.title !== s.title)) { undoStack.push(lastSnap); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; } lastSnap = s; };
 function remember(now = false) {   // a step to go back to: at most one per pause in typing, one for each change of shape
@@ -951,7 +1193,7 @@ function liveMarkdown() {
   const sel = getSelection();
   if (!sel.isCollapsed || !sel.anchorNode || sel.anchorNode.nodeType !== 3) return false;
   const n = sel.anchorNode, d = blockOf(n);
-  if (!d || d.dataset.k === 'e') return false;
+  if (!d || solid(d)) return false;
   const before = n.textContent.slice(0, sel.anchorOffset);
   // What is typed from the block's start to the caret, whatever text nodes it is in (an empty one a split left).
   const lead = document.createRange();
@@ -1036,7 +1278,7 @@ function joinBack(d) {
   if (d.dataset.k !== 'p') { setKind(d, 'p'); commit(); putCaret(d, 0); return; }   // a heading, a bullet or a quote becomes text first
   if (Number(d.dataset.d) > 0 && body.classList.contains('outline') === false && !d.textContent) { d.dataset.d = String(Number(d.dataset.d) - 1); commit(); putCaret(d, 0); return; }
   if (!prev) return;
-  if (prev.dataset.k === 'e') { if (!d.textContent) { d.remove(); commit(); selectEmb(prev); } else selectEmb(prev); return; }
+  if (solid(prev)) { if (!d.textContent) { d.remove(); commit(); selectEmb(prev); } else selectEmb(prev); return; }
   const off = prev.textContent.length;
   if (prev.lastChild?.nodeName === 'BR') prev.lastChild.remove();
   while (d.firstChild) { if (d.firstChild.nodeName === 'BR' && !d.firstChild.nextSibling) { d.firstChild.remove(); break; } prev.append(d.firstChild); }
@@ -1071,7 +1313,7 @@ function moveBy(d, dir) {
     famAfter[famAfter.length - 1].after(...fam);
   }
   commit();
-  if (d.dataset.k === 'e') selectEmb(d); else putCaret(d, caretAt()?.off || 0);
+  if (solid(d)) selectEmb(d); else putCaret(d, caretAt()?.off || 0);
 }
 const mod = (e) => e.metaKey || e.ctrlKey;
 document.addEventListener('keydown', (e) => {
@@ -1100,10 +1342,22 @@ document.addEventListener('keydown', (e) => {
 // undo from the phone's own gesture (shake, three fingers) comes as an input of its own
 body.addEventListener('beforeinput', (e) => { if (e.inputType === 'historyUndo') { e.preventDefault(); undo(); } else if (e.inputType === 'historyRedo') { e.preventDefault(); redo(); } });
 body.addEventListener('click', (e) => {
-  const emb = e.target.closest('.emb');
-  if (emb && isBlock(emb)) { selectEmb(emb); placeHandle(emb); return; }
+  const emb = e.target.closest('.emb, .pics');
+  if (emb && isBlock(emb)) { if (!e.target.closest('img, button')) { selectEmb(emb); placeHandle(emb); } return; }
   const a = e.target.closest('a[href]');
   if (a && (mod(e) || !getSelection().isCollapsed === false && e.detail === 2)) { e.preventDefault(); openLink(a.getAttribute('href')); }
+});
+// Pictures dropped on the page: where they are let go.
+document.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); document.body.classList.add('dropping'); } });
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+document.addEventListener('drop', (e) => {
+  document.body.classList.remove('dropping');
+  const pics = picFiles(e.dataTransfer);
+  if (!pics.length) return;
+  e.preventDefault();
+  const r = document.caretRangeFromPoint?.(e.clientX, e.clientY), d = r && blockOf(r.startContainer);
+  if (d) { if (solid(d)) selectEmb(d); else putCaret(d, 0, true); }
+  addPictures(pics);
 });
 body.addEventListener('dblclick', (e) => { const a = e.target.closest('a[href]'); if (a) { e.preventDefault(); openLink(a.getAttribute('href')); } });
 function openLink(href) {
@@ -1163,6 +1417,9 @@ body.addEventListener('paste', (e) => {
   e.preventDefault();
   beforeShape();
   const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
+  // A picture copied (a screenshot, a picture from a page): into the piece as a picture, not its address as words.
+  const pics = picFiles(e.clipboardData);
+  if (pics.length && !text.trim()) { addPictures(pics); return; }
   const rows = html ? rowsFromHtml(html) : rowsFromText(text);
   if (!rows.length) return;
   const sel = getSelection();
@@ -1179,9 +1436,9 @@ body.addEventListener('paste', (e) => {
   }
   const d = curBlock(), base = d ? Number(d.dataset.d) : 0;
   let at = d;
-  if (d && d.dataset.k !== 'e' && d.textContent) { splitHere(); at = curBlock().previousElementSibling; }
+  if (d && !solid(d) && d.textContent) { splitHere(); at = curBlock().previousElementSibling; }
   const made = rows.map((r) => mkBlock({ id: Weave.newId('b'), kind: r.kind, depth: base + r.depth, text: r.text }));
-  if (at && at.dataset.k !== 'e' && !at.textContent) { at.replaceWith(...made); }
+  if (at && !solid(at) && !at.textContent) { at.replaceWith(...made); }
   else if (at) at.after(...made); else body.append(...made);
   commit(); remember(true);
   putCaret(made[made.length - 1], 0, true);
@@ -1200,6 +1457,7 @@ body.addEventListener('copy', (e) => {   // copied out as both: the words with t
 // ---- the text controls --------------------------------------------------------------------------------------------
 function format(what) {
   beforeShape();
+  if (what === 'pic') return pickPictures();
   const d = curBlock();
   if (['p', 'h', 'li', 'q'].includes(what)) { if (d) { setKind(d, what); commit(); remember(); putCaret(d, caretAt()?.off ?? 0, !caretAt()); } return; }
   if (what === 'in' || what === 'out') { shift(d, what === 'in' ? 1 : -1); remember(); return; }
@@ -1304,8 +1562,9 @@ function blockMenu(d) {
   const items = [['Text', () => format('p')], ['Heading', () => format('h')], ['Bullet', () => format('li')], ['Quote', () => format('q')],
     ['In a level', () => shift(d, 1)], ['Out a level', () => shift(d, -1)], ['Move up', () => moveBy(d, -1)], ['Move down', () => moveBy(d, 1)],
     ['Take it out, with what is under it', () => { for (const x of family(d)) x.remove(); commit(); remember(); }, true]];
-  if (d.dataset.k === 'e') items.splice(0, 4);
-  menuSheet(d.dataset.k === 'e' ? 'What was brought in' : (d.textContent.trim().slice(0, 60) || 'An empty line'), items.map(([label, run, danger]) => ({ label, run: () => { lastBlock = d; if (d.dataset.k !== 'e') putCaret(d, 0, true); run(); }, danger })));
+  if (solid(d)) items.splice(0, 4);
+  if (d.dataset.k === 'pic') items.unshift(['Add pictures to it…', () => pickPictures(d)]);
+  menuSheet(d.dataset.k === 'e' ? 'What was brought in' : d.dataset.k === 'pic' ? (d._pics.length === 1 ? 'A picture' : 'A gallery of ' + d._pics.length) : (d.textContent.trim().slice(0, 60) || 'An empty line'), items.map(([label, run, danger]) => ({ label, run: () => { lastBlock = d; if (!solid(d)) putCaret(d, 0, true); run(); }, danger })));
 }
 
 // ---- the sheet over the page --------------------------------------------------------------------------------------
@@ -1518,10 +1777,10 @@ function bringIn(items) {
   const made = items.map((emb) => { const id = Weave.newId('b'); return { id, emb, el: mkBlock({ id, kind: 'e', depth, emb }) }; });
   if (!piece) { piece = Weave.newPiece(state, titleEl.textContent.trim(), stamp()); setPref('piece', piece.id); }
   for (const m of made) piece.b[m.id] = { id: m.id, emb: [m.emb, stamp()], kind: ['e', stamp()], gone: [true, '0000000000000000-0000-x'] };
-  if (d && d.dataset.k !== 'e' && !d.textContent && !under) { d.replaceWith(...made.map((m) => m.el)); }
+  if (d && !solid(d) && !d.textContent && !under) { d.replaceWith(...made.map((m) => m.el)); }
   else if (at) at.after(...made.map((m) => m.el)); else body.append(...made.map((m) => m.el));
   const after = made[made.length - 1].el;
-  if (!after.nextElementSibling || after.nextElementSibling.dataset.k === 'e') after.after(mkBlock({ id: Weave.newId('b'), kind: under && d.dataset.k === 'li' ? 'li' : 'p', depth: under && d.dataset.k === 'li' ? depth : Number(d?.dataset.d || 0) + (under ? 1 : 0), text: '' }));
+  if (!after.nextElementSibling || solid(after.nextElementSibling)) after.after(mkBlock({ id: Weave.newId('b'), kind: under && d.dataset.k === 'li' ? 'li' : 'p', depth: under && d.dataset.k === 'li' ? depth : Number(d?.dataset.d || 0) + (under ? 1 : 0), text: '' }));
   commit(); remember(true);
   toast(items.length === 1 ? 'Brought in.' : `${items.length} brought in.`);
 }

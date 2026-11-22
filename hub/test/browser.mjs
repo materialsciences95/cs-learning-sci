@@ -1290,6 +1290,31 @@ const checks = [
     await until(p, (doc) => new URLSearchParams(location.search).get('doc') === doc && document.querySelectorAll('.pane').length >= 2, d, 10000).catch(() => {});
     const beside = await p.evaluate(() => ({ panes: document.querySelectorAll('.pane').length, writing: !!document.querySelector('.pane:not(.active) iframe.hubApp[data-app="writings"]'), active: new URLSearchParams(location.search).get('doc') }));
     check(t, emb.text.includes('without listing them') && emb.text.includes('and a reply to it') && emb.depth === '1' && emb.after === 'Opening line.' && beside.panes >= 2 && beside.writing && beside.active === d, `the note is in the piece under “Part one”, with its reply (${JSON.stringify(emb)}); its source opens beside the writing (${JSON.stringify(beside)})`);
+    // The note changed in the reader, the writing beside it: the piece shows it as it is now, and so does the hub's copy.
+    const soon = (fn, ms = 10000) => new Promise((ok) => { const end = Date.now() + ms; const go = () => { const v = fn(); if (v || Date.now() > end) ok(v); else setTimeout(go, 250); }; go(); });
+    const onDisk = () => (existsSync(data) ? readFileSync(data, 'utf8') : '');
+    await until(p, (id) => document.querySelector(`#notes .note[data-id="${id}"] .meta button`), n.id);
+    await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .meta button`)].find((b) => b.textContent === 'edit').click(), n.id);
+    await until(p, () => document.getElementById('input').value === 'For the essay');
+    await write(p, 'For the essay, said better');
+    f = await frameOf();
+    const refreshed = await f.waitForFunction(() => document.querySelector('#body .emb')?.textContent.includes('said better'), null, { timeout: 12000 }).then(() => true, () => false);
+    const refreshedHub = await soon(() => onDisk().includes('said better'));
+    check(t, refreshed && refreshedHub, `a note changed in the reader is changed in the piece it was brought into (${refreshed}), and in the hub's copy of the pieces (${refreshedHub})`);
+    // Pictures, chosen from the writing: made smaller on the device, kept as files of the hub under
+    // Apps/Writings/pictures/<piece>/; two are a gallery; one pressed opens the hub's gallery over the page.
+    const imgOf = async (w, h, type) => Buffer.from(await p.evaluate(([w, h, type]) => new Promise((ok) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#3a6b8c'; g.fillRect(0, 0, w, h); g.fillStyle = '#f4e7c5'; g.fillRect(w / 4, h / 4, w / 2, h / 2); c.toBlob(async (b) => ok([...new Uint8Array(await b.arrayBuffer())]), type, 0.9); }), [w, h, type]));
+    await f.evaluate(() => putCaret([...document.querySelectorAll('#body .b')].find((b) => b.textContent === 'Opening line.'), 0));
+    await f.setInputFiles('#picInput', [{ name: 'harbour.jpg', mimeType: 'image/jpeg', buffer: await imgOf(3000, 2000, 'image/jpeg') }, { name: 'map.png', mimeType: 'image/png', buffer: await imgOf(300, 200, 'image/png') }]);
+    await f.waitForFunction(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.src.startsWith('blob:') && i.naturalWidth > 0).length === 2, null, { timeout: 15000 }).catch(() => {});
+    const pics = await f.evaluate(() => { const g = document.querySelector('#body .b.pics'); return g ? { n: g._pics.length, w: g._pics[0].w, h: g._pics[0].h, cols: getComputedStyle(g).gridTemplateColumns.split(' ').length, shown: [...g.querySelectorAll('img')].filter((i) => i.naturalWidth > 0).length, paths: g._pics.map((x) => x.path) } : null; });
+    const picsHub = await soon(() => pics?.paths.every((x) => existsSync(join(ws, x))) && pics.paths.every((x) => onDisk().includes(JSON.stringify(x).slice(1, -1))));
+    check(t, pics?.n === 2 && pics.w === 2400 && pics.h === 1600 && pics.shown === 2 && pics.cols >= 2 && pics.paths.every((x) => x.startsWith('Apps/Writings/pictures/')) && picsHub, `two pictures chosen are a gallery in the piece, a photo made 2400 pixels along on the device, each a file of the hub under Apps/Writings/pictures/ (${JSON.stringify(pics)}, on the hub: ${picsHub})`);
+    await f.click('#body .b.pics figure:nth-child(2) img');
+    await until(p, () => document.querySelector('#gallery img')?.naturalWidth > 0, null, 8000).catch(() => {});
+    const lb = await p.evaluate(() => { const g = document.getElementById('gallery'); return g ? { count: g.querySelector('.viewbar small').textContent, shown: g.querySelector('.stage img')?.naturalWidth || 0 } : null; });
+    await p.keyboard.press('Escape');
+    check(t, lb?.count === '2 of 2' && lb.shown === 300, `a picture pressed opens in the hub's gallery, the piece's pictures stepped through from it (${JSON.stringify(lb)})`);
     // Published: a page of the hub; its citation opens the note.
     f = await frameOf();
     await f.click('#pieceBtn');
@@ -1298,13 +1323,22 @@ const checks = [
     const pub = join(ws, 'Apps', 'Writings', 'an-essay.md');
     await new Promise((ok) => { let i = 0; const go = () => (existsSync(pub) || ++i > 40 ? ok() : setTimeout(go, 250)); go(); });
     const md = existsSync(pub) ? readFileSync(pub, 'utf8') : '';
-    check(t, /^---\ntitle: "An essay"\ntags: \["writings"\]/.test(md) && md.includes(`(ann:${n.id})`) && md.includes('## Part one'), `published as Apps/Writings/an-essay.md under #writings, the note cited by its id (${JSON.stringify(md.slice(0, 80))})`);
+    check(t, /^---\ntitle: "An essay"\ntags: \["writings"\]/.test(md) && md.includes(`(ann:${n.id})`) && md.includes('## Part one') && md.includes('said better') && /\n!\[\]\(pictures\/[^)\s]+\.jpg\) !\[\]\(pictures\/[^)\s]+\.png\)\n/.test(md), `published as Apps/Writings/an-essay.md under #writings, the note cited by its id as it is now, the two pictures one paragraph (${JSON.stringify(md.slice(0, 80))})`);
     await p.goto(base + '/?doc=' + encodeURIComponent('Apps/Writings/an-essay.md'));
     await until(p, () => [...document.querySelectorAll('.pane.active a[href^="#note:"]')].length, null, 15000).catch(() => {});
     await p.evaluate(() => document.querySelector('.pane.active a[href^="#note:"]')?.click());
     const followed = await until(p, ([doc, id]) => new URLSearchParams(location.search).get('doc') === doc && document.querySelector(`#notes .note[data-id="${id}"]`), [d, n.id], 10000).then(() => true, () => false);
     const listed = await p.evaluate(() => document.querySelectorAll('#tree [data-page="app:writings"]').length);
     check(t, followed && listed >= 1, `the published page's citation opens the note's document (${followed}); a line for Writings under "Apps" (${listed})`);
+    // The published page's pictures: a grid, each opening the hub's gallery of the page's pictures.
+    await p.goto(base + '/?doc=' + encodeURIComponent('Apps/Writings/an-essay.md'));
+    await until(p, () => [...document.querySelectorAll('.pane.active .md p.gallery img')].filter((i) => i.naturalWidth > 0).length === 2, null, 15000).catch(() => {});
+    const grid = await p.evaluate(() => { const g = document.querySelector('.pane.active .md p.gallery'); return g ? { display: getComputedStyle(g).display, n: g.querySelectorAll('img').length, square: Math.abs(g.querySelector('img').getBoundingClientRect().width - g.querySelector('img').getBoundingClientRect().height) < 2 } : null; });
+    await p.evaluate(() => document.querySelector('.pane.active .md p.gallery img').click());
+    await until(p, () => document.querySelector('#gallery .stage img')?.naturalWidth > 0, null, 8000).catch(() => {});
+    const pubLb = await p.evaluate(() => document.querySelector('#gallery .viewbar small')?.textContent || '');
+    await p.keyboard.press('Escape');
+    check(t, grid?.display === 'grid' && grid.n === 2 && grid.square && pubLb === '1 of 2', `on the published page the pictures are a grid of squares (${JSON.stringify(grid)}), and one pressed opens the hub's gallery (${pubLb})`);
     // Left as it was for the checks after: no piece, no "writings" tag, no notes of this check's.
     rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
     for (const x of notesOnDisk().filter((y) => y.id === n.id || y.replyTo === n.id)) await api(`/api/notes/${x.id}`, 'DELETE');

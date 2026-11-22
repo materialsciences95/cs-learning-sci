@@ -2126,7 +2126,8 @@ async function moveOff(name, userAgent) {
 // on with the server's process stopped, it is kept on the device, opens again from there, and reaches the hub when it is
 // back; two devices that wrote different paragraphs apart both stand, on the hub and on each; published, it is a page of
 // the hub under the tag "writings"; the search rises over the lower half of the screen with the draft above it, and
-// so does the Bring in dialog, whose pick comes into the piece with its replies.
+// so does the Bring in dialog, whose pick comes into the piece with its replies, and is changed there when the note is
+// changed on another device; pictures added with the server stopped are kept and shown, and sent when it is back.
 async function writingsOff(name, userAgent) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -2217,6 +2218,41 @@ async function writingsOff(name, userAgent) {
     const emb = await fa.$eval('#body .emb', (e) => e.textContent);
     check(sheet.top > sheet.h * 0.35 && emb.includes('a passage worth quoting') && emb.includes('and a made-up reply'), `“Bring in” rises over the lower part of the screen only (its top at ${sheet.top} of ${sheet.h}), and a highlight comes in with its note and its reply (${JSON.stringify(emb.slice(0, 90))})`);
     await shot('writings-brought-in-phone.png');
+    // The note changed later on another device: the piece shows it as it is now, here and in the hub's copy.
+    const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const soon = (fn, ms = 15000) => new Promise((ok) => { const end = Date.now() + ms; const go = () => { const v = fn(); if (v || Date.now() > end) ok(v); else setTimeout(go, 250); }; go(); });
+    await json('/api/notes/wr-n1', 'PUT', { text: 'A made-up note, changed later' });
+    await json('/api/notes', 'POST', { doc: 'kept/notes.md', heading: '', headingText: 'Kept notes', replyTo: 'wr-n1', text: 'a later reply' });
+    const fresh = await fa.waitForFunction(() => { const e = document.querySelector('#body .emb'); return !!e && e.textContent.includes('changed later') && e.textContent.includes('a later reply'); }, null, { timeout: 20000 }).then(() => true, () => false);
+    const freshHub = await soon(() => readFileSync(data, 'utf8').includes('changed later'));
+    check(fresh && freshHub, `a note brought in and changed later on another device is changed in the piece, with its new reply (${fresh}), and in the hub's copy (${freshHub})`);
+    // Pictures, added with the server's process stopped: made smaller on the device, kept there and shown as a gallery
+    // of two, shown again when the app is opened again from the device; sent when the hub is back; one pressed opens
+    // the hub's gallery over the writing.
+    const imgOf = async (w, h, type) => Buffer.from(await fa.evaluate(([w, h, type]) => new Promise((ok) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#3a6b8c'; g.fillRect(0, 0, w, h); g.fillStyle = '#f4e7c5'; g.fillRect(w / 4, h / 4, w / 2, h / 2); c.toBlob(async (b) => ok([...new Uint8Array(await b.arrayBuffer())]), type, 0.9); }), [w, h, type]));
+    const shownPics = (f) => f.evaluate(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.src.startsWith('blob:') && i.naturalWidth > 0).length);
+    const [photo, map] = [await imgOf(3000, 2000, 'image/jpeg'), await imgOf(300, 200, 'image/png')];
+    await stopHub();
+    await fa.evaluate(() => putCaret(document.querySelector('#body .b'), 0));
+    await fa.setInputFiles('#picInput', [{ name: 'harbour.jpg', mimeType: 'image/jpeg', buffer: photo }, { name: 'map.png', mimeType: 'image/png', buffer: map }]);
+    await fa.waitForFunction(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.naturalWidth > 0).length === 2, null, { timeout: 15000 }).catch(() => {});
+    await waitStatus(fa, /Kept on this device/).catch(() => {});
+    const added = await fa.evaluate(() => { const g = document.querySelector('#body .b.pics'); return g ? { n: g._pics.length, w: g._pics[0].w, h: g._pics[0].h, status: document.getElementById('status').textContent, paths: g._pics.map((x) => x.path) } : null; });
+    await pa.reload(); fa = await frameOf(pa);
+    await fa.waitForFunction(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.naturalWidth > 0).length === 2, null, { timeout: 15000 }).catch(() => {});
+    const again = await shownPics(fa);
+    check(added?.n === 2 && added.w === 2400 && added.h === 1600 && /Kept on this device/.test(added.status) && again === 2 && !added.paths.some((x) => existsSync(join(ws, x))), `with the server stopped, two pictures added are a gallery, a photo made 2400 pixels along, kept on the device (“${added?.status}”), and shown again when the app opens from there (${again} of 2)`);
+    await shot('writings-pictures-phone.png');
+    await startHub();
+    await pa.reload(); fa = await frameOf(pa);
+    const sent = await soon(() => { const w = readFileSync(data, 'utf8'); return added.paths.every((x) => existsSync(join(ws, x)) && w.includes(JSON.stringify(x).slice(1, -1))); }, 20000);
+    await fa.waitForFunction(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.naturalWidth > 0).length === 2, null, { timeout: 15000 }).catch(() => {});
+    await fa.click('#body .b.pics figure:nth-child(1) img');
+    await pa.waitForFunction(() => document.querySelector('#gallery .stage img')?.naturalWidth > 0, null, { timeout: 8000 }).catch(() => {});
+    const lb = await pa.evaluate(() => { const g = document.getElementById('gallery'); if (!g) return null; const r = g.getBoundingClientRect(); return { count: g.querySelector('.viewbar small').textContent, w: g.querySelector('.stage img')?.naturalWidth || 0, cover: r.width >= innerWidth - 1 && r.height > innerHeight * 0.7 }; });
+    check(sent && lb?.count === '1 of 2' && lb.w === 2400 && lb.cover, `the hub back, the pictures reach it as files of Apps/Writings/pictures/ (${sent}); one pressed opens the hub's gallery over the writing, the screen's whole width (${JSON.stringify(lb)})`);
+    await shot('writings-gallery-phone.png');
+    await pa.evaluate(() => document.querySelector('#gallery .x')?.click());
     // The search, from the writing: half the screen from the foot, the draft above it.
     await pa.evaluate(async () => { const { store } = await import('/local.js'); store.set('view', { ...(store.get('view') || {}), nav: 'search' }); });
     await pa.waitForTimeout(800);   // written to the device's store a moment later

@@ -153,6 +153,51 @@ ok('the newest stamp is found, so a device writes after it', () => {
   assert.equal(W.latest(s), top);
 });
 
+ok('pictures: one a picture, more a gallery; kept by path, described, and nothing that climbs out', () => {
+  const s = fresh(), p = W.newPiece(s, 'Trip', st());
+  const one = W.add(p, { kind: 'pic', pics: [{ path: 'Apps/Writings/pictures/w1/a (1).jpg', alt: 'The harbour', w: 1600, h: 1200 }] }, st());
+  W.add(p, { after: one, kind: 'pic', pics: [{ path: 'Apps/Writings/pictures/w1/b.jpg' }, { path: 'inbox/my photo.png', alt: 'Me [there]' }, { path: '../etc/passwd' }, { path: '/abs.png' }, { path: 'a/./b.png' }] }, st());
+  assert.equal(md(p), '# Trip\n\n![The harbour](pictures/w1/a%20%281%29.jpg)\n\n![](pictures/w1/b.jpg) ![Me  there ](../../inbox/my%20photo.png)\n');
+  assert.deepEqual(W.live(p).find((b) => b.id === one).pics, [{ path: 'Apps/Writings/pictures/w1/a (1).jpg', alt: 'The harbour', w: 1600, h: 1200 }]);
+  const v = W.keep(p, { name: 'with pictures' });
+  W.set(p, one, 'pics', [], st());
+  assert.ok(!md(p).includes('harbour'));
+  W.restore(p, v.id, st());
+  assert.ok(md(p).includes('![The harbour]'), 'a version keeps its pictures');
+  assert.deepEqual([...W.picPaths(s)].sort(), ['Apps/Writings/pictures/w1/a (1).jpg', 'Apps/Writings/pictures/w1/b.jpg', 'inbox/my photo.png']);
+  // Kept by the hub under another path: every block that shows it follows, and a copy from elsewhere merges.
+  const other = W.clean(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(W.repath(s, 'Apps/Writings/pictures/w1/b.jpg', 'Apps/Writings/pictures/w1/b 2.jpg', st()), [p.id]);
+  assert.ok(md(s.pieces[p.id]).includes('pictures/w1/b%202.jpg'));
+  same(W.merge(s, other), W.merge(other, s));
+  assert.ok(md(W.merge(other, s).pieces[p.id]).includes('b%202.jpg'));
+  assert.deepEqual(W.repath(s, 'x.png', '../out.png', st()), []);
+});
+
+ok('notes brought in are brought up to date with their notes, and kept as they were when the note is not to be had', () => {
+  const s = fresh(), p = W.newPiece(s, 'Essay', st());
+  const emb = { kind: 'note', id: 'n1', quote: 'a line', text: 'first thought', doc: 'a.md', docTitle: 'A' };
+  const b = W.add(p, { kind: 'e', emb }, st());
+  W.add(p, { kind: 'e', emb: { kind: 'clip', path: 'Focus Aid clips/x.md', text: 'clip' } }, st());
+  const now = { n1: { ...emb, text: 'second thought', replies: [{ text: 'and a reply', ts: '2026-11-22T01:00:00Z' }] } };
+  assert.deepEqual(W.refreshNotes(s, (id) => now[id] || null, st()), [p.id]);
+  assert.ok(md(p).includes('second thought') && md(p).includes('↳ and a reply'));
+  assert.deepEqual(W.refreshNotes(s, (id) => now[id] || null, st()), [], 'the same again changes nothing');
+  assert.deepEqual(W.refreshNotes(s, () => null, st()), [], 'a note removed or locked: the embed stays');
+  assert.ok(md(p).includes('second thought'));
+  // Two devices refreshing the same note come to the same piece.
+  const a = W.clean(JSON.parse(JSON.stringify(s))), c = W.clean(JSON.parse(JSON.stringify(s)));
+  now.n1 = { ...now.n1, text: 'third' };
+  W.refreshNotes(a, (id) => now[id] || null, st('aa'));
+  W.refreshNotes(c, (id) => now[id] || null, st('bb'));
+  assert.equal(md(W.merge(a, c).pieces[p.id]), md(W.merge(c, a).pieces[p.id]));
+  assert.ok(md(W.merge(a, c).pieces[p.id]).includes('third'));
+  // A block taken out is left alone.
+  W.remove(p, b, st());
+  now.n1 = { ...now.n1, text: 'fourth' };
+  assert.deepEqual(W.refreshNotes(s, (id) => now[id] || null, st()), []);
+});
+
 ok("the app's copy is this module's", () => {
   const me = fs.readFileSync(new URL('../js/weave.js', import.meta.url), 'utf8');
   const app = fs.readFileSync(new URL('../apps/writings.html', import.meta.url), 'utf8');

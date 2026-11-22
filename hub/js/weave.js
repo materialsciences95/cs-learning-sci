@@ -11,9 +11,10 @@
 //   piece  { id, made (ms), f: { title, state ('draft' | 'published' | 'gone'), featured, tags ([names]), slug,
 //            published (ms) }, b: { <id>: block }, vers: { <id>: version } }
 //   block  { id, parent ('' for the top), pos (a place among its siblings), kind ('h' heading, 'p' text, 'li' bullet,
-//            'q' quote, 'e' something brought in), text, emb (what was brought in, for 'e'), gone (taken out) }
+//            'q' quote, 'e' something brought in, 'pic' pictures), text, emb (what was brought in, for 'e'), pics (for
+//            'pic': [{ path, alt, w, h }], one a picture, more a gallery; each a file of the workspace), gone (taken out) }
 //   version { id, at (ms), name, why ('saved' | 'published' | 'before restoring'), title, blocks: [{ id, parent, pos,
-//            kind, text, emb }] }: a piece as it was, never changed once made.
+//            kind, text, emb, pics }] }: a piece as it was, never changed once made.
 // Every field of a piece and of a block other than its id is a register, [value, stamp]: the stamp is the reader's own
 // (a hybrid logical clock, `stamp` in app.js: 16 digits of time, 4 of a counter, the device's name), so the later change
 // wins field by field, whatever the devices' clocks say. Two copies are brought together by `merge`: every register
@@ -25,9 +26,9 @@
 /* weave:begin */
 const Weave = (() => {
   const DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
-  const KINDS = ['h', 'p', 'li', 'q', 'e'];
+  const KINDS = ['h', 'p', 'li', 'q', 'e', 'pic'];
   const STATES = ['draft', 'published', 'gone'];
-  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000 };
+  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000, pics: 24 };
   const STAMP = /^\d{16}-\d{4}-[A-Za-z0-9_-]{1,40}$/;
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   const str = (x, most) => (typeof x === 'string' ? x.slice(0, most) : '');
@@ -72,6 +73,12 @@ const Weave = (() => {
     if (replies.length) out.replies = replies;
     return out;
   }
+  // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
+  // at the root), with what it shows in words and its size in pixels when known, so its room is kept before it loads.
+  const okPath = (x) => typeof x === 'string' && x.length > 0 && x.length <= 1000 && !x.startsWith('/') && !/(^|\/)\.{1,2}(\/|$)/.test(x) && !/[\u0000-\u001f]/.test(x);
+  const px = (n) => (Number.isInteger(n) && n > 0 && n <= 100000 ? n : 0);
+  const cleanPics = (v) => (Array.isArray(v) ? v : []).filter((x) => isObj(x) && okPath(x.path)).slice(0, MOST.pics)
+    .map((x) => ({ path: x.path, ...(typeof x.alt === 'string' && x.alt.trim() ? { alt: x.alt.trim().slice(0, 300) } : {}), ...(px(x.w) && px(x.h) ? { w: px(x.w), h: px(x.h) } : {}) }));
   const FIELD = {
     title: (v) => str(v, MOST.title),
     state: (v) => (STATES.includes(v) ? v : 'draft'),
@@ -86,12 +93,13 @@ const Weave = (() => {
     kind: (v) => (KINDS.includes(v) ? v : 'p'),
     text: (v) => str(v, MOST.text),
     emb: (v) => cleanEmb(v),
+    pics: cleanPics,
     gone: (v) => v === true,
   };
   const cleanReg = (r, clean) => (Array.isArray(r) && r.length === 2 && typeof r[1] === 'string' && STAMP.test(r[1]) ? [clean(r[0]), r[1]] : null);
   function cleanSnap(b) {
     if (!isObj(b) || !okId(b.id)) return null;
-    return { id: b.id, parent: BLOCK.parent(b.parent), pos: BLOCK.pos(b.pos), kind: BLOCK.kind(b.kind), text: BLOCK.text(b.text), ...(b.emb ? { emb: cleanEmb(b.emb) } : {}) };
+    return { id: b.id, parent: BLOCK.parent(b.parent), pos: BLOCK.pos(b.pos), kind: BLOCK.kind(b.kind), text: BLOCK.text(b.text), ...(b.emb ? { emb: cleanEmb(b.emb) } : {}), ...(Array.isArray(b.pics) ? { pics: cleanPics(b.pics) } : {}) };
   }
   function cleanVersion(x) {
     if (!isObj(x) || !okId(x.id)) return null;
@@ -157,7 +165,7 @@ const Weave = (() => {
   const field = (p, k, d) => val(p?.f?.[k], d);
   const title = (p) => field(p, 'title', '') || 'Untitled';
   const stateOf = (p) => field(p, 'state', 'draft');
-  const snap = (b) => ({ id: b.id, parent: val(b.parent, ''), pos: val(b.pos, 'i'), kind: val(b.kind, 'p'), text: val(b.text, ''), ...(val(b.emb, null) ? { emb: val(b.emb, null) } : {}) });
+  const snap = (b) => ({ id: b.id, parent: val(b.parent, ''), pos: val(b.pos, 'i'), kind: val(b.kind, 'p'), text: val(b.text, ''), ...(val(b.emb, null) ? { emb: val(b.emb, null) } : {}), ...(val(b.pics, []).length ? { pics: val(b.pics, []) } : {}) });
   const live = (p) => Object.values(p?.b || {}).filter((b) => !val(b.gone, false)).map(snap);
   const order = (x, y) => (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
   // The blocks as a tree, in the order they read: [{ ...block, depth, under (the parent it is drawn under) }]. A block
@@ -194,9 +202,9 @@ const Weave = (() => {
     const at = after ? sibs.findIndex((b) => b.id === after) : -1;
     return between(at >= 0 ? sibs[at].pos : null, sibs[at + 1]?.pos || null);
   }
-  function add(p, { parent = '', after = null, kind = 'p', text = '', emb = null } = {}, st, id = newId('b')) {
+  function add(p, { parent = '', after = null, kind = 'p', text = '', emb = null, pics = null } = {}, st, id = newId('b')) {
     const pos = placeAfter(p, parent, after);
-    p.b[id] = { id, parent: reg(BLOCK.parent(parent), st), pos: reg(pos, st), kind: reg(BLOCK.kind(kind), st), text: reg(BLOCK.text(text), st), ...(emb ? { emb: reg(cleanEmb(emb), st) } : {}) };
+    p.b[id] = { id, parent: reg(BLOCK.parent(parent), st), pos: reg(pos, st), kind: reg(BLOCK.kind(kind), st), text: reg(BLOCK.text(text), st), ...(emb ? { emb: reg(cleanEmb(emb), st) } : {}), ...(pics ? { pics: reg(cleanPics(pics), st) } : {}) };
     return id;
   }
   function move(p, id, parent, after, st) {
@@ -232,6 +240,7 @@ const Weave = (() => {
       if (!p.b[b.id]) p.b[b.id] = { id: b.id };
       for (const k of ['parent', 'pos', 'kind', 'text']) set(p, b.id, k, b[k], st);
       if (b.emb) set(p, b.id, 'emb', b.emb, st);
+      if (b.pics) set(p, b.id, 'pics', b.pics, st);
       set(p, b.id, 'gone', false, st);
     }
     for (const b of live(p)) if (!held.has(b.id)) set(p, b.id, 'gone', true, st);
@@ -239,11 +248,64 @@ const Weave = (() => {
     return before;
   }
 
+  // Notes brought in, brought up to date with the notes they came from (asked 22 November 2026: "an embedded note
+  // doesn't refresh when you edit the note later"). `fresh(id)` gives the note as it is now, in an embed's shape, or
+  // null when it is not to be had (removed, in a locked place, not read yet): then the embed stays as it was, so a
+  // piece never loses what it quotes. What it shows of the note is written again, under one stamp, only where it
+  // differs; versions keep what they held. Returns the ids of the pieces changed.
+  function refreshNotes(state, fresh, st) {
+    const out = [];
+    for (const p of Object.values(state?.pieces || {})) {
+      let changed = false;
+      for (const b of Object.values(p.b)) {
+        if (val(b.gone, false) || val(b.kind, 'p') !== 'e') continue;
+        const e = val(b.emb, null);
+        if (!e || e.kind !== 'note' || !e.id) continue;
+        const now = fresh(e.id);
+        if (!isObj(now)) continue;
+        const next = cleanEmb({ ...now, kind: 'note', id: e.id });
+        if (JSON.stringify(next) !== JSON.stringify(e)) { b.emb = reg(next, st); changed = true; }
+      }
+      if (changed) out.push(p.id);
+    }
+    return out;
+  }
+  // A picture's file given another path (the hub kept it under another name, or had the same bytes elsewhere): every
+  // block that shows it follows. Returns the ids of the pieces changed.
+  function repath(state, from, to, st) {
+    const out = [];
+    if (!okPath(to)) return out;
+    for (const p of Object.values(state?.pieces || {})) {
+      let changed = false;
+      for (const b of Object.values(p.b)) {
+        const pics = val(b.pics, []);
+        if (!pics.some((x) => x.path === from)) continue;
+        b.pics = reg(cleanPics(pics.map((x) => (x.path === from ? { ...x, path: to } : x))), st);
+        changed = true;
+      }
+      if (changed) out.push(p.id);
+    }
+    return out;
+  }
+  // Every picture a copy shows or showed (its versions too): what the reader will hand the app, and nothing else.
+  function picPaths(state) {
+    const out = new Set();
+    for (const p of Object.values(state?.pieces || {})) {
+      for (const b of Object.values(p.b)) for (const x of val(b.pics, [])) out.add(x.path);
+      for (const v of Object.values(p.vers)) for (const b of v.blocks) for (const x of b.pics || []) out.add(x.path);
+    }
+    return out;
+  }
+
   // ---- as markdown --------------------------------------------------------------------------------------------------
   const quoteLines = (t, pad = '') => String(t).split('\n').map((l) => pad + (l ? '> ' + l : '>')).join('\n');
   // Where a link from Apps/Writings/<name>.md to a file of the workspace goes: counted from the published file's folder.
   const encPath = (path) => String(path).split('/').map(encodeURIComponent).join('/');
   const fromWritings = (path) => '../../' + encPath(path);
+  // A picture, from the published file: one of Writings' own as "pictures/…", any other from the top of the workspace.
+  const picRef = (path) => (path.startsWith('Apps/Writings/') ? encPath(path.slice('Apps/Writings/'.length)) : fromWritings(path)).replace(/\(/g, '%28').replace(/\)/g, '%29');
+  // Pictures as markdown: one paragraph of them, so the hub draws more than one as a gallery.
+  const picsMd = (pics, pad = '') => pad + (pics || []).map((x) => `![${(x.alt || '').replace(/[[\]\n]/g, ' ')}](${picRef(x.path)})`).join(' ');
   function embMd(e, pad = '') {
     if (!e) return '';
     const parts = [];
@@ -272,8 +334,9 @@ const Weave = (() => {
       else if (b.kind === 'li') md = pad + '- ' + text.split('\n').join('\n' + pad + '  ');
       else if (b.kind === 'q') md = quoteLines(text, pad);
       else if (b.kind === 'e') md = embMd(b.emb, pad);
+      else if (b.kind === 'pic') md = (b.pics || []).length ? picsMd(b.pics, pad) : '';
       else md = text.split('\n').map((l) => pad + l).join('\n');
-      if (!md.trim() && b.kind !== 'e') { prev = b; continue; }
+      if (!md.trim()) { prev = b; continue; }
       const tight = prev && prev.kind === 'li' && b.kind === 'li';
       out.push((out.length ? (tight ? '\n' : '\n\n') : '') + md);
       prev = b;
@@ -357,12 +420,12 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
 export default Weave;
-export const { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
+export const { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
 
 // `node hub/js/weave.js --into <page>`: the part between the marks, written into the page between the same marks.
 if (typeof process !== 'undefined' && process.argv?.[1]?.endsWith('weave.js') && process.argv[2] === '--into') {

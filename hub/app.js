@@ -3400,6 +3400,7 @@ async function noteOp(op) {
   renderNotes();
   renderTree();
   refreshSheets(true);   // a sheet that is open shows the change
+  wrRefreshSoon();   // and a piece of Writings that brought it in
   renderNet();
   stampsChanged();
   await flush();
@@ -3525,6 +3526,7 @@ async function renamePending(from, to, carry = true) {
   if (!(await idb.readable('files', keyOf(to), { size: rec.blob.size }))) { await idb.del('files', keyOf(to)); return false; }
   await idb.del('files', keyOf(from));
   if (!carry) {
+    if (from.startsWith(WR_PICS)) wrRepath(from, to).catch(() => {});
     for (const op of outbox) if (op.kind === 'file' && op.path === from) op.path = to;
     for (const x of pendingFiles) if (x.path === from) x.path = to;
     allDocs.push({ path: to, group: to.split('/').slice(0, -1).join('/'), title: to.split('/').pop(), side: false, front: false });
@@ -3550,6 +3552,7 @@ async function renamePending(from, to, carry = true) {
     saveGroups();
   }
   for (const x of pendingFiles) if (x.path === from) x.path = to;
+  if (from.startsWith(WR_PICS)) wrRepath(from, to).catch(() => {});   // a picture of a piece of Writings: the piece follows
   // The hub's own file under the old name (listed from serverDocs) stays as it is; the one added here is listed anew.
   allDocs = allDocs.filter((d) => d.path !== from || serverDocs.includes(d));
   allDocs.push({ path: to, group: to.split('/').slice(0, -1).join('/'), title: to.split('/').pop(), side: false, front: false });
@@ -3585,6 +3588,7 @@ function mergedInto(from, to) {
   }
   if (retagged) saveGroups();
   taggedOnAdd.delete(from);
+  if (from.startsWith(WR_PICS)) wrRepath(from, to).catch(() => {});   // a picture of a piece: the piece shows the hub's file
   allDocs = allDocs.filter((d) => d.path !== from || serverDocs.includes(d));
   for (const pane of state.panes) { pane.tabs = [...new Set(pane.tabs.map((t) => (t === from ? to : t)))]; if (pane.active === from) pane.active = to; }
   if (blobUrls.has(from)) { URL.revokeObjectURL(blobUrls.get(from)); blobUrls.delete(from); }
@@ -7206,6 +7210,9 @@ async function drawDoc(pane, hash, keepScroll) {
     if (m.tagName === 'VIDEO') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; }
   }
   if (held.length) v.held = heldPictures(scroller, own, held);
+  // A paragraph of nothing but pictures, two or more (a gallery in a piece from Writings), drawn as a grid; each
+  // opens the hub's gallery of the document's pictures (onDocClick).
+  for (const para of article.querySelectorAll('p')) if (para.querySelectorAll(':scope > img').length > 1 && [...para.childNodes].every((n) => n.nodeName === 'IMG' || n.nodeName === 'BR' || (n.nodeType === 3 && !n.textContent.trim()))) para.classList.add('gallery');
   colourCode(article);
   hideAnswers(article);
   labelTables(article);
@@ -11502,6 +11509,17 @@ function wrLook() {
 }
 async function wrMessage(d, answer, frame) {
   if (d.w === 'outline') { frame.wrOutline = wrOutlineOf(d); return; }   // its headings, for the contents button (pageOutline)
+  if (d.w === 'pic') return answer({ blob: await wrPicBlob(d.path) });
+  if (d.w === 'addPics') return answer(await wrAddPics(d));
+  if (d.w === 'openPic') {   // the hub's own gallery (its lightbox), over the app, the piece's pictures stepped through
+    await wrLocal();
+    const ok = wrMayPic;
+    const items = (Array.isArray(d.pics) ? d.pics : []).slice(0, 2000).filter((x) => x && ok(x.path))
+      .map((x) => ({ key: 'p:' + x.path, path: x.path, kind: 'image', alt: typeof x.alt === 'string' ? x.alt.slice(0, 300) : '' }));
+    if (ok(d.path) && !items.some((x) => x.path === d.path)) items.unshift({ key: 'p:' + d.path, path: d.path, kind: 'image', alt: '' });
+    if (ok(d.path)) openGallery(items, 'p:' + d.path); else sayHere('That picture is not to be had here.');
+    return answer({ ok: true });
+  }
   if (d.w === 'load') return answer({ ...(await wrLoad()), prefs: store.get(appPrefsKey(WRITINGS)) || {} });
   if (d.w === 'save' && d.pieces && typeof d.pieces === 'object') return answer(await wrSave(d.pieces));
   if (d.w === 'pick') return answer({ items: await wrPick() });
@@ -11518,6 +11536,80 @@ async function wrMessage(d, answer, frame) {
     return answer({ ok: true });
   }
   answer({ ok: false });
+}
+// A note as a piece holds it (what Bring in and Send to Writings hand the app, and what refreshNotes compares with): its
+// words, its note, every reply under it however deep, oldest first, and where it is.
+function wrNoteEmb(n) {
+  const under = new Set([n.id]), replies = [];
+  for (let grew = true; grew; ) { grew = false; for (const x of notes) if (x.replyTo && under.has(x.replyTo) && !under.has(x.id)) { under.add(x.id); replies.push(x); grew = true; } }
+  replies.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  return { kind: 'note', id: n.id, quote: n.quote || '', text: n.text || '', doc: n.doc, docTitle: docName(n.doc), where: wrWhere(n), type: n.type || '', colour: types().find((t) => t.id === n.type)?.color || '', ts: n.ts || '', replies: replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) };
+}
+// Notes brought into pieces, brought up to date when their notes change (asked: "an embedded note doesn't refresh when
+// you edit the note later"): after the notes are read or one is changed here, every piece on this device is compared
+// with the notes as they are now, and what differs is written again (Weave.refreshNotes), kept, sent and shown. A
+// note that is not to be had (removed, in a locked place, its document not listed yet) leaves its embed as it was.
+let wrRefreshTimer = 0;
+function wrRefreshSoon() { clearTimeout(wrRefreshTimer); wrRefreshTimer = setTimeout(() => wrRefresh().catch(() => {}), 1200); }
+async function wrRefresh() {
+  if (!notes.length || !allDocs.length) return;
+  if (!wr && !(await idb.get('docs', wrMetaKey()).catch(() => null))) return;   // Writings never used on this device: nothing to read
+  await wrLocal();
+  if (!Object.keys(wr.state.pieces).length) return;
+  const byId = new Map(notes.map((n) => [n.id, n])), next = structuredClone(wr.state);
+  const ids = Weave.refreshNotes(next, (id) => { const n = byId.get(id); return n && !n.replyTo && docOf(n.doc) && !gateOf(n.doc) ? wrNoteEmb(n) : null; }, wrStamp());
+  if (!ids.length) return;
+  await wrSave(Object.fromEntries(ids.map((id) => [id, next.pieces[id]])));
+  wrPush({ state: JSON.stringify(wr.state) });
+}
+// A picture of a piece kept by the hub under another path (renamePending, mergedInto): the pieces follow.
+async function wrRepath(from, to) {
+  if (wrAdded.has(from)) wrAdded.add(to);
+  await wrLocal();
+  const next = structuredClone(wr.state), ids = Weave.repath(next, from, to, wrStamp());
+  if (!ids.length) return;
+  await wrSave(Object.fromEntries(ids.map((id) => [id, next.pieces[id]])));
+  wrPush({ state: JSON.stringify(wr.state) });
+}
+// Pictures for a piece, from the app (addPics): each a picture the app made (at most 2400 pixels along), added as any
+// file is (addFiles: kept on this device and read back first, sent when the hub answers, the same bytes on the hub
+// one file) under Apps/Writings/pictures/<piece>/, its name begun with the time so the folder reads in the order they
+// were added. Answered with where each went.
+const WR_PICS = 'Apps/Writings/pictures/', WR_PIC_TYPES = /^image\/(png|jpeg|gif|webp|avif)$/;
+const wrPicName = (path) => { const n = path.split('/').pop(); return path.startsWith(WR_PICS) ? n.replace(/^\S+ /, '') : n; };   // a piece's picture begins with the time it was added: left out
+const wrAdded = new Set();   // pictures the app added this visit: its to show before the piece holding them is saved here
+const wrMayPic = (path) => typeof path === 'string' && (wrAdded.has(path) || Weave.picPaths(wr.state).has(path)) && !gateOf(path);
+async function wrAddPics(d) {
+  const pid = typeof d.piece === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(d.piece) ? d.piece : '';
+  const files = Array.isArray(d.files) ? d.files.slice(0, Weave.MOST.pics) : [];
+  if (!pid || !files.length) return { pics: [], say: 'nothing to add' };
+  const pics = [], left = [];
+  for (const [i, f] of files.entries()) {
+    if (!(f?.blob instanceof Blob) || !WR_PIC_TYPES.test(f.blob.type) || !f.blob.size) { left.push('one was not a picture the hub keeps'); continue; }
+    const name = String(f.name || 'picture').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/^\.+/, '').trim().slice(0, 80) || 'picture';
+    const stamp = Date.now().toString(36) + String(i).padStart(2, '0');
+    const [path] = await addFiles([new File([f.blob], stamp + ' ' + name, { type: f.blob.type })], [], WR_PICS + pid);
+    if (!path) { left.push(`“${name}” was not kept (${net.said || 'see the hub’s line at the foot'})`); continue; }
+    const w = Number.isInteger(f.w) ? f.w : 0, h = Number.isInteger(f.h) ? f.h : 0;
+    wrAdded.add(path);
+    pics.push({ path, ...(w > 0 && h > 0 ? { w, h } : {}) });
+  }
+  return { pics, say: left.join('; ') };
+}
+// A picture's bytes for the app: only one a piece shows or showed (Weave.picPaths) or the app added this visit
+// (wrAdded), never one in a locked place; from
+// this device's copy, else from the hub, then kept here so the piece shows it with the hub out of reach.
+async function wrPicBlob(path) {
+  await wrLocal();
+  if (!wrMayPic(path)) return null;
+  let blob = onDevice(path) ? await keptBlob(path) : null;
+  if (!blob) {
+    const r = await call(rawUrl(path)).catch(() => null);
+    if (!r?.ok) return null;
+    blob = await r.blob();
+    keepSent(path, blob).catch(() => {});
+  }
+  return blob;
 }
 // Where in its document a note is, for the line under it in the piece: its heading, or nothing when that is only the
 // document's own title again ("Kept notes · Kept notes").
@@ -11629,7 +11721,7 @@ function wrPick() {
         go.disabled = true;
         const items = [];
         for (const r of picked.values()) {
-          if (r.n) items.push({ kind: 'note', id: r.n.id, quote: r.n.quote || '', text: r.n.text || '', doc: r.n.doc, docTitle: docName(r.n.doc), where: wrWhere(r.n), type: r.n.type || '', colour: colourOf(r.n.type) || '', ts: r.n.ts || '', replies: r.replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) });
+          if (r.n) items.push(wrNoteEmb(r.n));
           else items.push({ kind: 'clip', path: r.doc.path, docTitle: r.name, text: await wrClipText(r.doc.path) });
         }
         closeGate();
@@ -11671,8 +11763,7 @@ async function wrSendTo(n) {
     const list = el('div', 'wrFound');
     const put = async (pid, parent) => {
       closeGate();
-      const st = wrStamp(), replies = notes.filter((x) => x.replyTo && (x.replyTo === n.id || notes.find((y) => y.id === x.replyTo)?.replyTo === n.id)).sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
-      const emb = { kind: 'note', id: n.id, quote: n.quote || '', text: n.text || '', doc: n.doc, docTitle: docName(n.doc), where: wrWhere(n), type: n.type || '', colour: types().find((t) => t.id === n.type)?.color || '', ts: n.ts || '', replies: replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) };
+      const st = wrStamp(), emb = wrNoteEmb(n);
       const next = structuredClone(wr.state), p = pid ? next.pieces[pid] : Weave.newPiece(next, n.quote ? n.quote.slice(0, 60) : 'From my notes', st);
       const kids = Weave.kidsOf(p, parent);
       Weave.add(p, { parent, after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st);
@@ -13583,7 +13674,10 @@ function onDocClick(e, pane) {
   const mark = e.target.closest('mark');
   if (mark) return selectHighlight(mark.dataset.note, mark.getBoundingClientRect());
   // A picture in a document opens in the viewer, where it can be seen full size.
+  // One of a gallery (a paragraph of nothing but pictures, as a piece published from Writings writes them): the hub's
+  // gallery of the document's pictures, stepped through from it.
   const pic = e.target.closest('img[data-path]');
+  if (pic && !e.target.closest('a') && pic.closest('p.gallery')) return openGallery(docGallery(state.panes[pane].active), 'p:' + pic.dataset.path);
   if (pic && !e.target.closest('a') && docOf(pic.dataset.path)) return openDoc(pic.dataset.path, { pane, side: e.metaKey || e.ctrlKey || e.altKey });
   const a = e.target.closest('a');
   if (!a) return;
@@ -14377,6 +14471,7 @@ async function loadNotes({ quiet = false } = {}) {
       notes = got;
       seeStamps(notes);
       saveLocal();
+      wrRefreshSoon();
       if (quiet && notesShown(got) === shown) return;
       if (quiet && panelShown() === panel) { renderLatest(); renderTree(); refreshSheets(true); return; }
     }
@@ -18495,7 +18590,7 @@ function openGallery(items, key) {
     if (it.kind === 'video') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; } else m.alt = it.alt;
     (it.path ? pictureSrc(it.path) : Promise.resolve(it.src)).then((u) => { if (u) m.src = u; });
     stage.replaceChildren(m);
-    words.textContent = it.alt || (it.path ? it.path.split('/').pop() : '');
+    words.textContent = it.alt || (it.path ? wrPicName(it.path) : '');
     count.textContent = items.length > 1 ? `${i + 1} of ${items.length}` : '';
     steps[0].disabled = !items[i - 1];
     steps[1].disabled = !items[i + 1];
@@ -19748,6 +19843,7 @@ $('moved').onclick = () => { location.href = '/'; };
   try { notes = outbox.some((op) => op.kind !== 'file') ? store.get('notes:' + config.root) || [] : (await early.notes) || await api('/api/notes'); seeStamps(notes); saveLocal(); }
   catch { notes = store.get('notes:' + config.root) || []; }
   await loadDocs(early.docs);
+  wrRefreshSoon();   // a note brought into a piece of Writings and changed while this device was away
 
   const saved = store.get('layout:' + config.root);
   if (saved?.panes?.length) state = { ...state, ...saved, opened: (saved.opened || []).filter((k) => k.startsWith(':cat:') || k === ':colls' || k === ':unfiled'), groupsOpen: [] };   // every folder, subfolder and group starts closed, whatever was open last time
