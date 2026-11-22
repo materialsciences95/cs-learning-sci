@@ -35,9 +35,15 @@ export function stem(name) {
 export const titleKey = (title) => String(title || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 // The sets. `items`: [{ path, name, title, size }] (a book as one item at its file's path; `title` where the document
-// has one that is not its file name; `size` in bytes where known). `said`: { same: [[path]], apart: [[a, b]] }.
-// Returns [{ items: [item], exactPairs: [[a, b]] }] with two or more items each, in the order of the first item in
-// each; `exactPairs` are the same-size pairs in the set, for the page to confirm by hash.
+// has one that is not its file name; `size` in bytes where known). `said`: { same: [[path]], apart: [[a, b]], bytes:
+// [[path]] }: `bytes` the hub's index's sets of the same bytes (GET /api/same, ORGANIZATION.md step 8), one set whatever
+// the names (an "apart" pair still kept apart: the user said so).
+// Returns [{ items: [item], exactPairs: [[a, b]], copy: { path: n } }] with two or more items each, in the order of the
+// first item in each; `exactPairs` are the same-size pairs in the set not already named by the index, for the page to
+// confirm by hash; `copy` the number of each member's set of the same bytes, where the index names one (members with
+// the one number are copies), never expanded into pairs: a set may have a thousand. An empty file is no one's copy (every
+// empty file has the same bytes), and at most BYTES_MOST members of one set of the same bytes are joined as versions.
+export const BYTES_MOST = 200;
 export function alikeSets(items, said = {}) {
   const parent = new Map(), find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
   const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent.set(b, a); };
@@ -56,14 +62,26 @@ export function alikeSets(items, said = {}) {
   }
   for (const group of [...byStem.values(), ...byTitle.values()]) for (let i = 1; i < group.length; i++) if (may(group[0], group[i])) union(group[0], group[i]);
   for (const list of said.same || []) if (Array.isArray(list)) { const here = list.filter((p) => byPath.has(p)); for (let i = 1; i < here.length; i++) union(here[0], here[i]); }
+  const copyOf = new Map();   // path -> the number of its set of the same bytes
+  (said.bytes || []).forEach((list, k) => {
+    if (!Array.isArray(list)) return;
+    const here = list.filter((p) => typeof p === 'string' && byPath.has(p) && byPath.get(p).size !== 0).slice(0, BYTES_MOST);
+    for (const p of here) copyOf.set(p, k);
+    // Each joined to the first before it that it may be: "not the same" said of one does not split the others.
+    for (let i = 1; i < here.length; i++) for (let j = 0; j < i; j++) if (may(here[j], here[i])) { union(here[j], here[i]); break; }
+  });
   const sets = new Map();
   for (const path of byPath.keys()) { const r = find(path); (sets.get(r) || sets.set(r, []).get(r)).push(byPath.get(path)); }
   const out = [];
   for (const members of sets.values()) {
     if (members.length < 2) continue;
-    const exactPairs = [];
-    for (let i = 0; i < members.length; i++) for (let j = i + 1; j < members.length; j++) if (members[i].size != null && members[i].size === members[j].size && members[i].size > 0) exactPairs.push([members[i].path, members[j].path]);
-    out.push({ items: members, exactPairs });
+    const exactPairs = [], copy = {};
+    for (const m of members) if (copyOf.has(m.path)) copy[m.path] = copyOf.get(m.path);
+    const loose = members.filter((m) => !copyOf.has(m.path));
+    for (let i = 0; i < loose.length; i++) for (let j = i + 1; j < loose.length; j++) {
+      if (loose[i].size != null && loose[i].size === loose[j].size && loose[i].size > 0) exactPairs.push([loose[i].path, loose[j].path]);
+    }
+    out.push({ items: members, exactPairs, copy });
   }
   return out;
 }

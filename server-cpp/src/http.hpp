@@ -309,6 +309,7 @@ struct Response {
   std::string etag;   // set for the page's own files: the browser may keep them and ask "still this one?"
   bool hold = false;  // the handler wrote its own response and keeps the connection (event stream)
   bool close = false; // do not reuse the connection after this
+  bool idle = false;  // not counted as being answered (Options::busy): a question that is cheap and asked often
 };
 
 using Handler = std::function<Response(Request &)>;
@@ -321,6 +322,10 @@ struct Options {
   std::function<void()> listening; // called once the port is open
   long keepalive_ms = 5000; // how long an idle connection is kept for its next request
   size_t piece = 16384;    // bytes moved at a time when sending a file
+  // Told when a request begins to be answered (true) and when its answer has been sent whole (false), the body of a
+  // file sent in pieces included; a held connection, or an answer marked `idle`, ends as soon as the handler returns.
+  // The hub's background work waits while anything is being answered (hub.cpp, pass_wait).
+  std::function<void(bool)> busy;
 };
 
 inline const char *reason(int status) {
@@ -516,6 +521,13 @@ inline void handle_connection(std::shared_ptr<Conn> conn, const Handler &handler
     }
     req.plain_on_tls = plain_on_tls;
     Response res;
+    struct Busy {   // the answer counted from here until it has been sent (or the handler let it go)
+      const Options &o;
+      bool on;
+      explicit Busy(const Options &opts) : o(opts), on(static_cast<bool>(opts.busy)) { if (on) o.busy(true); }
+      void end() { if (on) { on = false; o.busy(false); } }
+      ~Busy() { end(); }
+    } busy(opt);
     try {
       res = handler(req);
     } catch (const std::bad_alloc &) {
@@ -525,12 +537,15 @@ inline void handle_connection(std::shared_ptr<Conn> conn, const Handler &handler
       res = error(500, "server error");
       res.close = true;
     }
+    if (res.hold || res.idle) busy.end();
     if (res.hold) return; // the handler keeps its own reference to the connection
     // A body the handler did not read would be taken for the next request.
     if (req.body_left > 0 && !req.discard_body(64 * 1024)) res.close = true;
     const std::string &want = req.header("connection");
     bool keep = !res.close && !plain_on_tls && want != "close" && active().load() * 4 < opt.max_conns * 3;
-    if (!write_response(*conn, res, keep, opt.piece) || !keep) return;
+    const bool sent = write_response(*conn, res, keep, opt.piece);
+    busy.end();
+    if (!sent || !keep) return;
   }
 }
 
