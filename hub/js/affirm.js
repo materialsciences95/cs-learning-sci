@@ -93,59 +93,65 @@ const make = (tag, cls, text) => { const e = document.createElement(tag); if (cl
 /**
  * The flyout's contents into `box`: a head (play, close), a field to add one, and the list, each with × to remove it.
  * `on`: { add(words) → true if kept, remove(id), play(), close() }. `said`: a line under the list (where it is kept).
+ * Drawn again whenever the list changes (a sync's answer may come while one is typing): the head and the field are
+ * made once and kept, so the field keeps its focus, its words and a phone's keyboard; only the list and the line
+ * under it are made again.
  */
 export function drawFly(box, list, on, said = '') {
-  const typed = box.querySelector('.aAdd input')?.value || '';
-  const head = make('div', 'aHead'), name = make('b', '', 'Affirmations'), tools = make('div', 'aTools');
-  const play = make('button', 'aPlay', '▶');
-  play.type = 'button';
-  play.title = 'Play them, full screen: one at a time, until pressed';
-  play.setAttribute('aria-label', 'Play the affirmations, full screen');
-  play.disabled = !list.items.length;
-  play.onclick = () => on.play();
-  const x = make('button', 'x', '×');
-  x.type = 'button';
-  x.title = 'Close';
-  x.setAttribute('aria-label', 'Close the affirmations');
-  x.onclick = () => on.close();
-  tools.append(play, x);
-  head.append(name, tools);
-  const form = make('form', 'aAdd'), field = make('input'), go = make('button', 'main', 'Add');
-  field.type = 'text';
-  field.maxLength = LIMITS.text;
-  field.placeholder = 'Add an affirmation…';
-  field.setAttribute('aria-label', 'New affirmation');
-  field.autocomplete = 'off';
-  field.value = typed;
-  go.type = 'submit';
-  go.disabled = !field.value.trim();
-  field.oninput = () => { go.disabled = !field.value.trim(); };
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    // Emptied before it is added: adding draws the flyout again, and the field drawn then starts from this one.
-    const words = field.value;
-    field.value = '';
-    const ok = on.add(words);
-    const now = box.querySelector('.aAdd input') || field;
-    if (!ok) now.value = words;
-    now.dispatchEvent(new Event('input'));
-    now.focus();
-  };
-  form.append(field, go);
-  const lines = make('ul', 'aList');
-  for (const item of list.items) {
-    const li = make('li'), words = make('span', '', item.text), out = make('button', 'x', '×');
-    out.type = 'button';
-    out.title = 'Remove it, in every app';
-    out.setAttribute('aria-label', `Remove “${item.text}”`);
-    out.onclick = () => on.remove(item.id);
-    li.append(words, out);
-    lines.append(li);
+  box.affOn = on;
+  let parts = box.affParts;
+  if (!parts || !box.contains(parts.form)) {
+    const head = make('div', 'aHead'), name = make('b', '', 'Affirmations'), tools = make('div', 'aTools');
+    const play = make('button', 'aPlay', '▶');
+    play.type = 'button';
+    play.title = 'Play them, full screen: one at a time, until pressed';
+    play.setAttribute('aria-label', 'Play the affirmations, full screen');
+    play.onclick = () => box.affOn.play();
+    const x = make('button', 'x', '×');
+    x.type = 'button';
+    x.title = 'Close';
+    x.setAttribute('aria-label', 'Close the affirmations');
+    x.onclick = () => box.affOn.close();
+    tools.append(play, x);
+    head.append(name, tools);
+    const form = make('form', 'aAdd'), field = make('input'), go = make('button', 'main', 'Add');
+    field.type = 'text';
+    field.maxLength = LIMITS.text;
+    field.placeholder = 'Add an affirmation…';
+    field.setAttribute('aria-label', 'New affirmation');
+    field.autocomplete = 'off';
+    go.type = 'submit';
+    go.disabled = true;
+    field.oninput = () => { go.disabled = !field.value.trim(); };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const words = field.value;
+      if (box.affOn.add(words)) field.value = '';
+      go.disabled = !field.value.trim();
+      field.focus();
+    };
+    form.append(field, go);
+    const rest = make('div', 'aRest');
+    parts = box.affParts = { play, form, rest };
+    box.replaceChildren(head, form, rest);
   }
-  const parts = [head, form];
-  parts.push(list.items.length ? lines : make('p', 'aNone', 'None yet. Add one above: it is shared with the job app and Time and Money.'));
-  if (said) parts.push(make('small', 'aSaid', said));
-  box.replaceChildren(...parts);
+  parts.play.disabled = !list.items.length;
+  const shown = [];
+  if (list.items.length) {
+    const lines = make('ul', 'aList');
+    for (const item of list.items) {
+      const li = make('li'), words = make('span', '', item.text), out = make('button', 'x', '×');
+      out.type = 'button';
+      out.title = 'Remove it, in every app';
+      out.setAttribute('aria-label', `Remove “${item.text}”`);
+      out.onclick = () => box.affOn.remove(item.id);
+      li.append(words, out);
+      lines.append(li);
+    }
+    shown.push(lines);
+  } else shown.push(make('p', 'aNone', 'None yet. Add one above: it is shared with the job app and Time and Money.'));
+  if (said) shown.push(make('small', 'aSaid', said));
+  parts.rest.replaceChildren(...shown);
 }
 
 /**
