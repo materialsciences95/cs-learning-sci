@@ -96,6 +96,9 @@ try {
 
   // The set's line in its folder, its strip, and the dialog.
   await start('FRONTPAGE.md');
+  // The short front page (21 November 2026) has the versions behind "Folders, as before…".
+  await until(() => document.querySelector('.pane.active .homeFolders button'));
+  await p.evaluate(() => { const b = document.querySelector('.pane.active .homeFolders button'); if (/Folders, as before/.test(b.textContent)) b.click(); });
   await until(() => document.querySelector('.pane.active details.alike .item .versions'));
   await p.evaluate(() => { const d = document.querySelector('.pane.active details.alike'); d.open = true; d.scrollIntoView(); d.querySelector('.item .versions').click(); });
   await until(() => document.querySelectorAll('.pane.active .versionsStrip .version').length === 3);

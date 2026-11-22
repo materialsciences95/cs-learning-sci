@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,music,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1622,6 +1622,62 @@ async function seekOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// A thing's details, the Music page and the Studio (ORGANIZATION.md, step 6; app.js, musicPart, studioBody, syncMeta;
+// js/meta.js), with the hub's process stopped: what the tracks said of themselves, read while the hub was in reach, is
+// kept on this device (the larger store alone), so the albums are drawn in track order with the hub off, and the
+// Studio's panels with them.
+function tagged(tags) {
+  const enc = (s) => new TextEncoder().encode(s), safe = (n) => [(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f];
+  const body = Object.entries(tags).flatMap(([k, v]) => { const b = [3, ...enc(v)]; return [...enc(k), ...safe(b.length), 0, 0, ...b]; });
+  return Buffer.from([...enc('ID3'), 4, 0, 0, ...safe(body.length), ...body, 0xff, 0xfb, 0x90, 0, ...new Array(2000).fill(0)]);
+}
+async function musicOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub-meta.jsonl'), { force: true });
+  mkdirSync(join(ws, 'Album test'), { recursive: true });
+  writeFileSync(join(ws, 'Album test', 'z first.mp3'), tagged({ TIT2: 'First', TPE1: 'Off Band', TALB: 'Offline Album', TRCK: '1' }));
+  writeFileSync(join(ws, 'Album test', 'a second.mp3'), tagged({ TIT2: 'Second', TPE1: 'Off Band', TALB: 'Offline Album', TRCK: '2' }));
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const albumOrder = () => p.evaluate(() => { const s = [...document.querySelectorAll('.pane.active .musicPage summary')].find((x) => x.querySelector('b')?.textContent === 'Offline Album'); return s ? [...s.parentNode.querySelectorAll('[data-path]')].map((x) => x.dataset.path) : null; });
+  const openAlbum = async () => {
+    await until(() => [...document.querySelectorAll('.pane.active .musicPage summary b')].some((b) => b.textContent === 'Albums'), null, 20000);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Albums').click());
+    await until(() => [...document.querySelectorAll('.pane.active .musicPage summary b')].some((b) => b.textContent === 'Offline Album'));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Offline Album').click());
+    await until(() => [...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Offline Album')?.parentNode.querySelectorAll('[data-path]').length === 2);
+  };
+  try {
+    await p.goto(base + '/?doc=' + encodeURIComponent('kind:music/'));
+    await until(() => document.querySelector('.pane.active .musicBar'), null, 20000);
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await until(() => [...document.querySelectorAll('.pane.active .musicBar button')].some((b) => /read the details of/.test(b.textContent)), null, 20000);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicBar button')].find((b) => /read the details of/.test(b.textContent)).click());
+    await openAlbum();
+    check((await albumOrder()).join() === 'Album test/z first.mp3,Album test/a second.mp3', 'with the hub in reach, the tracks read on the device and grouped as their album, in track order');
+    const kept = await p.evaluate(async () => { const { store } = await import('/local.js'); for (let i = 0; i < 40; i++) { if (Object.keys(localStorage).every((k) => !k.startsWith('meta:'))) { const db = await new Promise((ok) => { const r = indexedDB.open('hub'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); if (db) { const keys = await new Promise((ok) => { const t = db.transaction('kv').objectStore('kv').getAllKeys(); t.onsuccess = () => ok(t.result); t.onerror = () => ok([]); }); db.close(); if (keys.some((k) => String(k).startsWith('plain|meta:'))) return 'larger'; } } await new Promise((ok) => setTimeout(ok, 250)); } return Object.keys(localStorage).some((k) => k.startsWith('meta:')) ? 'small' : 'none'; });
+    check(kept === 'larger', `the details are kept on this device in the larger store alone, not the small one (${kept})`);
+    await stopHub();
+    await p.goto(base + '/?doc=' + encodeURIComponent('kind:music/'));
+    await openAlbum();
+    check((await albumOrder()).join() === 'Album test/z first.mp3,Album test/a second.mp3', 'with the hub off, the Music page still has the album, in track order, from what this device kept');
+    await shot('music-server-off-phone.png');
+    await p.goto(base + '/?doc=' + encodeURIComponent('studio:/'));
+    await until(() => document.querySelector('.pane.active .studioPage'), null, 20000);
+    const panels = await p.evaluate(() => [...document.querySelectorAll('.pane.active .studioPage summary b')].map((b) => b.textContent).join());
+    check(panels === 'Songs,Ideas,My tracks,Studying', `with the hub off, the Studio is drawn with its four panels (${panels})`);
+  } catch (e) { check(false, 'music: ' + e.message.split('\n')[0] + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  rmSync(join(ws, 'Album test'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub-meta.jsonl'), { force: true });
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // Kinds and the short home (21 November 2026, asked; app.js, kindBody, shortHome, drawKinds; js/kinds.js), with the
 // hub's process stopped, on a phone: the front page is short (the inbox's line, a tile for each Kind, the collections
 // last added to, the apps) with the folders one press away; a Kind's page has what is of that Kind under its tags, the
@@ -1669,7 +1725,7 @@ async function kindsOff(name, userAgent) {
     await until(() => document.querySelector('.pane.active .kindTile'), null, 20000);
     const home = await p.evaluate(() => {
       const a = document.querySelector('.pane.active article');
-      return { tiles: [...a.querySelectorAll('.kindTile')].map((b) => [b.dataset.path, b.querySelector('b').textContent, Number(b.querySelector('small').textContent)]),
+      return { tiles: [...a.querySelectorAll('.kindTile:not(.studioTile)')].map((b) => [b.dataset.path, b.querySelector('b').textContent, Number(b.querySelector('small').textContent)]),
         inbox: a.querySelector('details.homeInbox .fwords')?.textContent || '', heads: [...a.querySelectorAll('.library h5')].map((h) => h.firstChild.textContent),
         lately: [...a.querySelectorAll('.library.home details.inboxFolder:not(.homeInbox) > summary b')].map((b) => b.textContent), apps: [...a.querySelectorAll('.homeApps .tag')].map((b) => b.firstChild.textContent),
         folders: a.querySelectorAll('summary[data-folder]').length, sw: a.querySelector('.homeFolders button')?.textContent || '', wide: document.documentElement.scrollWidth > innerWidth + 1 };
@@ -1715,7 +1771,8 @@ async function kindsOff(name, userAgent) {
     // The file list has the Kinds too.
     await p.tap('#mFiles');
     await until(() => document.querySelector('#tree .sect.kinds .kindsBox'));
-    const nav = await p.evaluate(() => ({ open: document.querySelector('#tree .kindsBox').open, lines: [...document.querySelectorAll('#tree .kindsBox .file')].map((r) => r.dataset.page), parts: [...document.querySelectorAll('#tree .sect.kinds > details > summary')].map((s) => s.dataset.name) }));
+    const nav = await p.evaluate(() => ({ open: document.querySelector('#tree .kindsBox').open, lines: [...document.querySelectorAll('#tree .kindsBox .file')].map((r) => r.dataset.page).filter((x) => x.startsWith('kind:')), studio: !!document.querySelector('#tree .kindsBox .file[data-page="studio:/"]'), parts: [...document.querySelectorAll('#tree .sect.kinds > details > summary')].map((s) => s.dataset.name) }));
+    check(nav.studio, 'the Studio is a line beside the Kinds');
     check(nav.open && nav.lines.length === home.tiles.length && nav.lines.includes('kind:document/') && nav.parts.join() === 'Kinds,Lately,Apps', `the file list has them under the inbox, open: ${nav.lines.length} Kinds, then ${nav.parts.slice(1)}`);
     await shot('nav-server-off-phone.png');
   } catch (e) { check(false, 'kinds: ' + e.message.split('\n')[0] + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
@@ -2163,6 +2220,8 @@ try {
   if (runs('merged')) await mergedOff('[merged, as an iPhone] ', IPHONE);
   if (runs('move')) await moveOff('[move over] ', null);
   if (runs('move')) await moveOff('[move over, as an iPhone] ', IPHONE);
+  if (runs('music')) await musicOff('[music] ', null);
+  if (runs('music')) await musicOff('[music, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';

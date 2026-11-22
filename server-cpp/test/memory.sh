@@ -64,6 +64,11 @@ with open(d + '/.hub.tags.json', 'w') as f:
                "items": [{"label": "", "target": f"course-{t % 50:02d}-something-long-enough/{k:03d}-lesson.md", "ts": 1700000000000} for k in range(20)]}
         f.write(json.dumps(tag, separators=(',', ':')) + (',\n' if t < 1999 else '\n'))
     f.write(']\n')
+# A thing's details (ORGANIZATION.md, step 6): one for each of the 5,000 lessons, as the server writes them (a line each).
+with open(d + '/.hub-meta.jsonl', 'w') as f:
+    for i in range(5000):
+        f.write(json.dumps({"path": f"course-{i // 100:02d}-something-long-enough/{i % 100:03d}-lesson.md", "read": {"title": f"Lesson {i}", "artist": "A teacher of some length", "album": f"Course {i // 100}", "track": i % 100 + 1},
+                            "mine": {"genre": "lecture"}, "at": {"genre": "0001760000000000-0000-dev"}, "size": 120, "changed": 1700000000000, "rev": i + 1}, separators=(',', ':')) + '\n')
 open(d + '/hub.json', 'w').write('{"rev": 1, "revs": {"tags": 1}}\n')
 PYEOF
 
@@ -113,6 +118,9 @@ for PROFILE in desktop small; do
   request -X POST -H 'Content-Type: application/json' --data-binary '{"base":1000000,"set":[{"tag":"course-000:week-00","items":[{"target":"course-00-something-long-enough/000-lesson.md"}]}]}' $B/api/tags; step "one tag changed"
   [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary '{"base":0,"set":[{"tag":"course-000:week-00","items":[]}]}' $B/api/tags)" = 409 ] || { echo "FAIL: a stale change to a tag was not refused"; exit 1; }
   step "a stale change refused"
+  request "$B/api/meta"; step "details of 5,000"
+  EDITS="$(python3 -c 'import json; print(json.dumps({"items": [{"path": "course-%02d-something-long-enough/%03d-lesson.md" % (i // 100, i % 100), "fields": {"genre": "talk"}, "at": "0001760000000001-0000-dev"} for i in range(500)]}))')"
+  request -X PUT -H 'Content-Type: application/json' --data-binary "$EDITS" "$B/api/meta"; step "500 details edited"
   kill $EV 2>/dev/null
   wait "$EV" 2>/dev/null; EV=
   sleep 0.5; step "at rest"

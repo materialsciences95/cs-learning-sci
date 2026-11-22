@@ -2897,6 +2897,116 @@ static void index_file(const string &base, const string &rel, const string &hex,
   }
 }
 
+// ---- a thing's details (ORGANIZATION.md, step 6; decision 6: "Metadata starts from the file, your edits win, the file
+// is never changed") ---------------------------------------------------------------------------------------------------
+// What a file says of itself ("read": its title, artist, album artist, album, track, disc, year, genre) and what the user
+// said instead ("mine", field by field, each with the stamp of its last change in "at": the notes' hybrid clock), kept in
+// `.hub-meta.jsonl` at the top of the workspace (a hidden name: not listed, watched or served, and no upload can write
+// one), a line an entry: { rev, path, size, changed, read, mine, at }. A change appends the entry as it now is with the
+// next rev; a device asks for what changed since the rev it has (GET /api/meta?since=) and applies the lines in order, so
+// a later line for a path stands for it. Never parsed whole: read a line at a time; written again, each path's last line
+// only, once it has grown to twice what it was after the last time. The file is never written by any of this.
+static std::mutex meta_lock;
+static long long meta_rev = -1;            // the last rev written, worked out once per workspace (meta_root)
+static string meta_root;
+static uint64_t meta_compacted = 0;        // the file's size after it was last written again
+static const size_t META_FIELD_MOST = 300, META_BODY_MOST = 512u << 10;
+static const int META_ITEMS_MOST = 500;
+static const char *META_TEXT[] = {"title", "artist", "albumArtist", "album", "genre"};
+static const char *META_NUMBERS[] = {"track", "disc", "year"};
+static string meta_file() { return ROOT + "/.hub-meta.jsonl"; }
+// Each line of the file, parsed (each a few hundred bytes), in order; `fn` returns false to stop.
+static void each_meta(const std::function<bool(const cJSON *, const string &)> &fn) {
+  std::ifstream in(meta_file());
+  string line;
+  while (std::getline(in, line)) {
+    if (line.empty()) continue;
+    Json e(cJSON_Parse(line.c_str()));
+    if (!cJSON_IsObject(e.p) || !cJSON_IsString(cJSON_GetObjectItemCaseSensitive(e.p, "path"))) continue;
+    if (!fn(e.p, line)) break;
+  }
+}
+static long long meta_rev_now() {
+  if (meta_rev >= 0 && meta_root == ROOT) return meta_rev;
+  meta_root = ROOT;
+  meta_rev = 0;
+  meta_compacted = 0;
+  each_meta([](const cJSON *e, const string &) { const cJSON *r = cJSON_GetObjectItemCaseSensitive(e, "rev"); if (cJSON_IsNumber(r) && r->valuedouble > static_cast<double>(meta_rev)) meta_rev = static_cast<long long>(r->valuedouble); return true; });
+  uint64_t size = 0;
+  if (fs::file_size(meta_file(), size)) meta_compacted = size;
+  return meta_rev;
+}
+// The details of one kind ("read" or "mine") as they may be kept: the known fields only; text without control
+// characters, at most 300 bytes; a number a whole one (a year of four digits). `empty`: an empty value kept ("mine":
+// it means "none", and must outvote an older value), else left out ("read": nothing is not a value).
+static cJSON *meta_fields(const cJSON *sent, bool empty) {
+  cJSON *out = cJSON_CreateObject();
+  if (!cJSON_IsObject(sent)) return out;
+  for (const char *f : META_TEXT) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(sent, f);
+    if (plain_text(v, META_FIELD_MOST)) cJSON_AddStringToObject(out, f, v->valuestring);
+    else if (empty && cJSON_IsString(v) && !*v->valuestring) cJSON_AddStringToObject(out, f, "");
+  }
+  for (const char *f : META_NUMBERS) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(sent, f);
+    const bool year = !strcmp(f, "year");
+    if (cJSON_IsNumber(v) && v->valuedouble == std::floor(v->valuedouble) && v->valuedouble > 0 && v->valuedouble < 1e6 && (!year || (v->valuedouble >= 1000 && v->valuedouble <= 9999)))
+      cJSON_AddNumberToObject(out, f, v->valuedouble);
+    else if (empty && cJSON_IsString(v) && !*v->valuestring) cJSON_AddStringToObject(out, f, "");
+  }
+  return out;
+}
+static double meta_num(const cJSON *e, const char *k) { const cJSON *v = cJSON_GetObjectItemCaseSensitive(e, k); return cJSON_IsNumber(v) ? v->valuedouble : -1; }
+static bool meta_field(const char *name) {
+  for (const char *f : META_TEXT) if (!strcmp(f, name)) return true;
+  for (const char *f : META_NUMBERS) if (!strcmp(f, name)) return true;
+  return false;
+}
+// Written again with each path's last line only (the lines kept in order), under a temporary name put in place. Holds
+// a hash and a line number per line read: 16 bytes each.
+static void compact_meta() {
+  std::vector<std::pair<uint64_t, size_t>> last;   // path's hash, its last line
+  {
+    std::ifstream in(meta_file());
+    if (!in.is_open()) return;
+    string line;
+    size_t n = 0;
+    while (std::getline(in, line)) {
+      Json e(cJSON_Parse(line.c_str()));
+      const cJSON *p = cJSON_GetObjectItemCaseSensitive(e.p, "path");
+      if (cJSON_IsString(p)) {   // its path's hash, as written (two names in other cases are two files)
+        uint64_t h = 1469598103934665603ULL;
+        for (const char *c = p->valuestring; *c; c++) { h ^= static_cast<unsigned char>(*c); h *= 1099511628211ULL; }
+        last.push_back({h, n});
+      }
+      n++;
+    }
+    if (in.bad() || !in.eof()) return;   // not read to its end: never written over
+  }
+  std::stable_sort(last.begin(), last.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+  std::vector<size_t> keep;
+  for (size_t i = 0; i < last.size(); i++) if (i + 1 == last.size() || last[i + 1].first != last[i].first) keep.push_back(last[i].second);
+  std::sort(keep.begin(), keep.end());
+  last.clear(); last.shrink_to_fit();
+  const string tmp = meta_file() + "." + secure::random_hex(4) + ".tmp";
+  FILE *f = std::fopen(tmp.c_str(), "wb");
+  if (!f) return;
+  bool ok = true;
+  {
+    std::ifstream in(meta_file());   // closed before the file is put in place (Windows will not replace a file held open)
+    ok = in.is_open();
+    string line;
+    size_t n = 0, k = 0;
+    while (ok && std::getline(in, line)) {
+      if (k < keep.size() && keep[k] == n) { ok = std::fwrite(line.data(), 1, line.size(), f) == line.size() && std::fputc('\n', f) != EOF; k++; }
+      n++;
+    }
+    ok = ok && !in.bad() && in.eof() && k == keep.size();   // read to its end, every line kept written
+  }
+  if (std::fclose(f) == 0 && ok && sys::replace(tmp, meta_file())) fs::file_size(meta_file(), meta_compacted);
+  else ::unlink(tmp.c_str());   // left as it was; tried again at the next write
+}
+
 // ---- pages whose own player script is trusted -------------------------------------------------
 // An HTML file's own scripts never run (CSP_RAW), except in a page that holds, inline, a script the hub knows by its
 // SHA-256: the player that draws a song exported from Chordbook (the user's own app, which writes the song as JSON in
@@ -5039,6 +5149,167 @@ static http::Response answer(http::Request &req) {
     Json out(cJSON_CreateObject());
     const string there = same_in(ROOT, h->second, size);
     if (!there.empty() && !hidden_from(device, there)) cJSON_AddStringToObject(out.p, "same", there.c_str());
+    return json_response(out.p);
+  }
+
+  // A thing's details (see "a thing's details", above). GET /api/meta?since=<rev> → { rev, items: [entries changed
+  // since, in order] }, leaving out what is locked to the device; PUT /api/meta { items: [{ path, read?, fields?, at? }] }
+  // → { rev, items: [the entries as they now are] }.
+  if (p == "/api/meta" && (m == "GET" || m == "PUT")) {
+    std::lock_guard<std::mutex> g(meta_lock);
+    const long long now_rev = meta_rev_now();
+    if (m == "GET") {
+      long long since = 0;
+      if (auto it = req.query.find("since"); it != req.query.end()) {
+        char *end = nullptr;
+        since = std::strtoll(it->second.c_str(), &end, 10);
+        if (it->second.empty() || *end || since < 0) return http::error(400, "since: a rev");
+      }
+      uint64_t size = 0;
+      fs::file_size(meta_file(), size);
+      http::Response r;
+      Sink out;
+      std::shared_ptr<ListFile> file;
+      FILE *f = nullptr;
+      if (size > (256u << 10)) {
+        file = std::make_shared<ListFile>();
+        static std::atomic<unsigned long long> made{0};
+        file->path = CACHE + "/meta-" + std::to_string(++made) + ".json";
+        make_dirs(CACHE);
+        if (!(f = std::fopen(file->path.c_str(), "wb"))) file.reset();
+      }
+      if (f) out.file = f; else out.mem = &r.body;
+      const string head = "{\"rev\":" + std::to_string(now_rev) + ",\"items\":[";
+      out.put(head.data(), head.size());
+      bool first = true;
+      long long held = 0;   // lines left out, locked to this device: once it unlocks, it asks again from 0
+      if (since < now_rev) each_meta([&](const cJSON *e, const string &line) {
+        const cJSON *rv = cJSON_GetObjectItemCaseSensitive(e, "rev");
+        if (!cJSON_IsNumber(rv) || rv->valuedouble <= static_cast<double>(since)) return true;
+        if (hidden_from(device, str_of(e, "path"))) { held++; return true; }
+        if (!first) out.put(",", 1);
+        first = false;
+        out.put(line.data(), line.size());
+        return true;
+      });
+      const string tail = "],\"held\":" + std::to_string(held) + "}";
+      out.put(tail.data(), tail.size());
+      out.flush();
+      if (!file) return r;
+      if (std::fclose(f) != 0 || !out.ok || !fs::file_size(file->path, file->size)) return http::error(507, "storage is full");
+      cache_counted(static_cast<long long>(file->size));
+      http::Response sent = file_response(file->path, "application/json");
+      sent.keep = file;
+      return sent;
+    }
+    string text;
+    if (int bad = req.read_body(text, META_BODY_MOST)) return body_error(bad);
+    Json body(cJSON_Parse(text.c_str()));
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(body.p, "items");
+    if (!cJSON_IsArray(items)) return http::error(400, "items required");
+    if (cJSON_GetArraySize(items) > META_ITEMS_MOST) return http::error(413, "at most 500 items at once");
+    // The paths asked about, each once, cleaned; a path that is no file of the workspace's (or one locked to this
+    // device) is left out.
+    std::map<string, cJSON *> entries;   // path → its entry as it stands (from the file, or new); freed below
+    struct Free { std::map<string, cJSON *> &m; ~Free() { for (auto &kv : m) cJSON_Delete(kv.second); } } free_entries{entries};
+    std::vector<std::pair<string, const cJSON *>> asked;
+    const cJSON *it;
+    cJSON_ArrayForEach(it, items) {
+      Strings parts;
+      const string path = str_of(it, "path");
+      if (path.empty() || path.size() > 1000 || !clean_parts(path, parts, true)) continue;
+      const string rel = join(parts), abs = ROOT + "/" + rel;
+      struct stat st;
+      if (!inside(abs) || ::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || parts.back()[0] == '.' || hidden_from(device, rel)) continue;
+      if (lower(parts[0]) == "notes" || (parts.size() == 1 && lower(parts[0]) == "hub.json")) continue;   // the hub's own
+      asked.push_back({rel, it});
+      if (!entries.count(rel)) entries.emplace(rel, nullptr);
+    }
+    each_meta([&](const cJSON *e, const string &) {
+      auto at = entries.find(str_of(e, "path"));
+      if (at != entries.end()) { cJSON_Delete(at->second); at->second = cJSON_Duplicate(e, true); }
+      return true;
+    });
+    std::set<string> changed, reread;   // entries to write; those whose "read" was written (their size and time with it)
+    for (const auto &[rel, sent] : asked) {
+      cJSON *&ep = entries.at(rel);
+      if (!ep) {
+        ep = cJSON_CreateObject();
+        cJSON_AddStringToObject(ep, "path", rel.c_str());
+      }
+      for (const char *k : {"mine", "at"}) if (!cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(ep, k))) { cJSON_DeleteItemFromObjectCaseSensitive(ep, k); cJSON_AddItemToObject(ep, k, cJSON_CreateObject()); }
+      // No "read" until a device has read the file: an entry made by an edit alone has none (an empty one means "read,
+      // and it says nothing"), so every device still reads the file when it is played.
+      if (cJSON_HasObjectItem(ep, "read") && !cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(ep, "read"))) cJSON_DeleteItemFromObjectCaseSensitive(ep, "read");
+      // What was read from the file: replaces what was read before, whole, with the size and time of the file read.
+      if (const cJSON *rd = cJSON_GetObjectItemCaseSensitive(sent, "read"); cJSON_IsObject(rd)) {
+        cJSON *clean = meta_fields(rd, false);
+        const cJSON *had = cJSON_GetObjectItemCaseSensitive(ep, "read");
+        // Read again because the file changed (its size or time not those kept): written even when it says the same;
+        // never read before: written even when it is nothing (it was read).
+        struct stat fst;
+        const bool moved = ::stat((ROOT + "/" + rel).c_str(), &fst) == 0 && (meta_num(ep, "size") != static_cast<double>(fst.st_size) || meta_num(ep, "changed") != static_cast<double>(fst.st_mtime) * 1000);
+        if (!had || moved || dump(clean) != dump(had)) {
+          if (had) cJSON_ReplaceItemInObjectCaseSensitive(ep, "read", clean); else cJSON_AddItemToObject(ep, "read", clean);
+          changed.insert(rel);
+          reread.insert(rel);
+        } else cJSON_Delete(clean);
+      }
+      // What the user said: field by field, each only if its stamp is later than the one the field has.
+      const string at = str_of(sent, "at");
+      const cJSON *fields = cJSON_GetObjectItemCaseSensitive(sent, "fields");
+      if (stamp_ok(at) && cJSON_IsObject(fields)) {
+        Json clean(meta_fields(fields, true));
+        cJSON *mine = cJSON_GetObjectItemCaseSensitive(ep, "mine"), *stamps = cJSON_GetObjectItemCaseSensitive(ep, "at");
+        const cJSON *v;
+        cJSON_ArrayForEach(v, clean.p) {
+          if (!meta_field(v->string)) continue;
+          const string had = str_of(stamps, v->string);
+          if (!had.empty() && had >= at) continue;
+          cJSON_DeleteItemFromObjectCaseSensitive(mine, v->string);
+          cJSON_AddItemToObject(mine, v->string, cJSON_Duplicate(v, true));
+          cJSON_DeleteItemFromObjectCaseSensitive(stamps, v->string);
+          cJSON_AddStringToObject(stamps, v->string, at.c_str());
+          changed.insert(rel);
+        }
+      }
+    }
+    // Written: each entry changed, as it now is, with the next rev; the file's size and time only beside a "read" just
+    // written (they say which version of the file it was read from: an edit alone leaves them as they were).
+    long long rev = now_rev;
+    string lines;
+    for (const string &rel : changed) {
+      cJSON *ep = entries.at(rel);
+      struct stat st;
+      if (reread.count(rel) && ::stat((ROOT + "/" + rel).c_str(), &st) == 0) {
+        for (const char *k : {"size", "changed"}) cJSON_DeleteItemFromObjectCaseSensitive(ep, k);
+        cJSON_AddNumberToObject(ep, "size", static_cast<double>(st.st_size));
+        cJSON_AddNumberToObject(ep, "changed", static_cast<double>(st.st_mtime) * 1000);
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(ep, "rev");
+      cJSON_AddNumberToObject(ep, "rev", static_cast<double>(++rev));
+      lines += dump(ep) + "\n";
+    }
+    if (!lines.empty()) {
+      if (!room_for(lines.size() + 1)) return http::error(507, "storage is full");
+      // A line left torn by an append that failed before (the disk full, the power gone) is ended first, so it spoils
+      // only itself; after a failure here the last rev is worked out again from the file, whatever reached it.
+      FILE *f = std::fopen(meta_file().c_str(), "a+b");
+      if (!f) return http::error(500, "could not save");
+      bool ok = true;
+      if (std::fseek(f, -1, SEEK_END) == 0) { const int last = std::fgetc(f); if (last != EOF && last != '\n') { std::fseek(f, 0, SEEK_END); ok = std::fputc('\n', f) != EOF; } }
+      std::fseek(f, 0, SEEK_END);
+      ok = ok && std::fwrite(lines.data(), 1, lines.size(), f) == lines.size();
+      if (std::fclose(f) != 0 || !ok) { meta_rev = -1; return http::error(500, "could not save"); }
+      meta_rev = rev;
+      uint64_t size = 0;
+      if (fs::file_size(meta_file(), size) && size > std::max<uint64_t>(1u << 20, 2 * meta_compacted)) compact_meta();
+    }
+    Json out(cJSON_CreateObject());
+    cJSON_AddNumberToObject(out.p, "rev", static_cast<double>(rev));
+    cJSON *list = cJSON_AddArrayToObject(out.p, "items");
+    std::set<string> done;
+    for (const auto &[rel, sent] : asked) if (done.insert(rel).second) cJSON_AddItemToArray(list, cJSON_Duplicate(entries.at(rel), true));
     return json_response(out.p);
   }
 

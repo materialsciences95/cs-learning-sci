@@ -16,6 +16,7 @@ import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOf
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
+import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels } from './js/meta.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
 
@@ -3371,8 +3372,9 @@ function stamp() {
   return String(hlc.wall).padStart(16, '0') + '-' + String(hlc.n).padStart(4, '0') + '-' + deviceTag;
 }
 // The latest stamp on the notes the server sent: this device's next one comes after it, whatever its own clock says.
-function seeStamps(list) {
-  for (const n of list) for (const st of Object.values(n?.stamps || {})) {
+// `key`: where each item keeps its stamps ("stamps" on a note; "at" on a thing's details, step 6).
+function seeStamps(list, key = 'stamps') {
+  for (const n of list) for (const st of Object.values(n?.[key] || {})) {
     if (typeof st !== 'string' || st.length < 21) continue;
     const wall = Number(st.slice(0, 16)), k = Number(st.slice(17, 21));
     if (wall > hlc.wall || (wall === hlc.wall && k > hlc.n)) hlc = { wall, n: k };
@@ -3580,6 +3582,8 @@ function mergedInto(from, to) {
   }
   if (retagged) saveGroups();
   taggedOnAdd.delete(from);
+  const due = store.get(metaDueKey());   // details written for it while it waited (none are, as askDetails stands: kept safe all the same)
+  if (Array.isArray(due) && due.some((d) => d?.path === from)) store.set(metaDueKey(), due.map((d) => (d?.path === from ? { ...d, path: to } : d)));
   allDocs = allDocs.filter((d) => d.path !== from || serverDocs.includes(d));
   for (const pane of state.panes) { pane.tabs = [...new Set(pane.tabs.map((t) => (t === from ? to : t)))]; if (pane.active === from) pane.active = to; }
   if (blobUrls.has(from)) { URL.revokeObjectURL(blobUrls.get(from)); blobUrls.delete(from); }
@@ -4121,7 +4125,9 @@ $('scanBtn').onclick = () => openScan();
 let memoMod = null;
 const memoLib = () => (memoMod ||= import('/js/memo.js').catch((e) => { memoMod = null; throw e; }));
 const MEMO_DIR = 'Voice memos';
-async function openMemo() {
+// `now` (the quick memo button, ORGANIZATION.md step 6): recording starts as the dialog opens, from the same press;
+// `tags`: what the memo is put under once saved (the Studio's button: #idea).
+async function openMemo({ now = false, tags = [] } = {}) {
   let lib;
   try { lib = await memoLib(); } catch { return showGate('Voice memo', (c) => c.append(el('p', '', 'The recorder could not be loaded: the hub is out of reach and this page was kept before it had one. Open the hub once with it in reach.')), true); }
   const { pickFormat, extFor, memoLimit, stopAtBytes, memoName, clock, micRefusal, BITRATE } = lib;
@@ -4170,6 +4176,10 @@ async function openMemo() {
     return true;
   };
   if (!(await measure())) return;
+  if (tags.length) status.after(el('p', 'sub', 'Put under ' + tags.map((t) => '#' + t).join(', ') + ' once saved.'));
+  // Not tried on an iPhone yet: there recording stops when the hub leaves the screen (said on the quick button's first use).
+  if (now && ios && !store.get('memoQuickSaid')) { store.set('memoQuickSaid', true); status.after(el('p', 'sub', 'On an iPhone, recording stops if the hub leaves the screen (not yet tried there): what was recorded until then is kept.')); }
+  if (now) queueMicrotask(() => recB.click());
   const draw = () => {
     const s = elapsed();
     time.textContent = clock(s) + ' / ' + clock(limit.seconds);
@@ -4234,7 +4244,7 @@ async function openMemo() {
     // WebKit: the recorder's Blob is written as bytes, as keepSent does, so it reads back from IndexedDB.
     const file = new File([WEBKIT ? await made.arrayBuffer() : made], name, { type: made.type || 'audio/mp4' });
     const before = net.said;
-    const added = await addFiles([file], [], MEMO_DIR);
+    const added = await addFiles([file], tags, MEMO_DIR);
     saving = false;
     saveB.disabled = false;
     if (!added.length) return say((net.said !== before && net.said) || 'It could not be kept on this device. It is still here: try Save again.');
@@ -4533,6 +4543,7 @@ function tagGate(path) {
 const frontOf = (folder) => folder + '/FRONTPAGE.md';
 const INBOX = 'inbox';   // the folder added files go to
 const CONSOLE = 'devbox:console';   // the console's page (no file: see showConsole), listed first in the Code section
+const STUDIO_PATH = 'studio:/';   // the Studio (no file: see studioBody; ORGANIZATION.md, step 6)
 const MOVEOVER = 'moveover:/';   // the Move over page (no file: see showMoveOver; ORGANIZATION.md, step 5)
 const movedOver = () => moveRec().state === 'applied';
 // Whether there is anything to move over: not done yet, and a folder at the top that would become a tag.
@@ -4693,6 +4704,7 @@ function applyLocks() {
   docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
   for (const a of HUB_APPS) docMap.set(a.page, { path: a.page, title: a.name, gallery: 'app', side: false, front: false });   // the hub's own apps (showHubApp)
   docMap.set(MOVEOVER, { path: MOVEOVER, title: 'Move over', gallery: 'moveover', side: false, front: false });   // ORGANIZATION.md, step 5 (showMoveOver)
+  docMap.set(STUDIO_PATH, { path: STUDIO_PATH, title: 'Studio', gallery: 'studio', side: false, front: false });   // ORGANIZATION.md, step 6 (studioBody)
   // Each Kind's page (see kindBody): what is of that Kind, under its tags.
   for (const k of ITEM_KINDS) docMap.set(kindPath(k.id), { path: kindPath(k.id), title: k.name, gallery: 'kind', side: false, front: false });
   // Each collection's page (see collectionBody).
@@ -4763,6 +4775,7 @@ addEventListener('pagehide', () => { if (unlocked.size && !hub.url) try { naviga
 // After an unlock on the hub: what it left out of the list, and the items of a locked tag, are fetched again.
 async function afterServerUnlock() {
   try { config = ours(await api('/api/config')); store.set(configSlot(), config); groupsChanged(); } catch { /* the settings kept are used */ }
+  metaFromStart();   // the details it held back as locked: asked for again from the start (loadDocs syncs them)
   await loadDocs();
 }
 // The password form: to open a locked folder, or to choose the password of one that has none yet.
@@ -5014,6 +5027,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   renderPlayers();
   pinFront();   // behind the list: the front page's copy, if this device has none yet
   autoRun();   // anything new under a tag or collection that auto-downloads
+  syncMeta();   // the details changed on the hub since, and those written here meanwhile (ORGANIZATION.md, step 6)
 }
 
 // ---- only what is on this device ---------------------------------------------------------
@@ -7759,8 +7773,11 @@ async function playTrack(path, start = true) {
     save();
     for (const sum of treeEl.querySelectorAll('summary[data-folder]')) paintQuick(sum);
   }
+  if (start) notePlayed(path);   // recently played, on this device
+  fillDetails(path).then((read) => { if (read && music.path === path && 'mediaSession' in navigator && navigator.mediaSession.metadata) { const dt = detailsFor(path); if (dt.title) navigator.mediaSession.metadata.title = dt.title; if (dt.artist) navigator.mediaSession.metadata.artist = dt.artist; if (dt.album) navigator.mediaSession.metadata.album = dt.album; } });
   if ('mediaSession' in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: path.split('/').pop(), album: path.split('/').slice(0, -1).join(' / ') });
+    const dt = detailsFor(path);   // its details, where they are known: the lock screen names the song, not the file
+    navigator.mediaSession.metadata = new MediaMetadata({ title: dt.title || path.split('/').pop(), artist: dt.artist || '', album: dt.album || path.split('/').slice(0, -1).join(' / ') });
     // The artwork on the lock screen and in the system's controls: the track's thumbnail, once it is had.
     fileThumb(path).then((u) => { if (u && music.path === path && navigator.mediaSession.metadata) navigator.mediaSession.metadata.artwork = [{ src: new URL(u, location.href).href, sizes: '480x480', type: 'image/jpeg' }]; });
   }
@@ -11095,6 +11112,329 @@ const kindOpen = new Set();   // which panels of the Kinds' pages are open, whil
 function kSign(name) { const x = kindIcon(name); x.removeAttribute('title'); return x; }
 // Everything in sight of each Kind: Map id -> [items as asItems gives them (a book once)]. Not what is locked, put
 // away, or (with "only on this device") not kept.
+// ---- a thing's details, the Music page, the Studio (ORGANIZATION.md, step 6) -------------------------------------
+// What a file says of itself ("read": a song's title, artist, album artist, album, track, disc, year, genre) and what
+// was written in the hub instead ("mine", field by field, each with its stamp), kept on the hub (GET and PUT
+// /api/meta, server-cpp/API.md, "A thing's details") and here, in the larger store alone (local.js, `meta:`), so the
+// Music page draws with the hub out of reach. The file is never written (decision 6). An edit made here is kept here
+// first (`metaDue:`), then sent; a later stamp wins field by field, wherever it was made, as a note's parts do. The
+// values are text from anywhere a song came from: cleaned (cleanField), drawn only as text, never part of an address.
+const metaKey = () => 'meta:' + config.root;         // { rev, held, items: { path: entry } }
+const metaDueKey = () => 'metaDue:' + config.root;   // [{ path, fields, at }]: edits made here, not yet on the hub
+let metaParsed = null;   // the store above, parsed once per workspace: { root, rev, held, items: Map }
+function metaAll() {
+  if (metaParsed?.root === config.root) return metaParsed;
+  const s = store.get(metaKey()) || {}, items = new Map();
+  for (const [p, e] of Object.entries(s.items && typeof s.items === 'object' ? s.items : {})) if (e && typeof e === 'object') items.set(p, e);
+  return (metaParsed = { root: config.root, rev: Number(s.rev) || 0, held: !!s.held, items });
+}
+let metaSaveAt = 0;
+function saveMeta() { clearTimeout(metaSaveAt); metaSaveAt = setTimeout(() => { const m = metaAll(); store.set(metaKey(), { rev: m.rev, held: m.held, items: Object.fromEntries(m.items) }); }, 600); }
+const metaOf = (path) => metaAll().items.get(path) || null;
+// Read from its file already (an empty `read` too: read, and it said nothing); an entry made by an edit alone has none.
+const wasRead = (e) => !!e?.read && typeof e.read === 'object';
+function detailsFor(path) {
+  const out = {};
+  for (const [f, v] of Object.entries(detailsOf(metaOf(path)))) { const c = cleanField(f, v); if (c !== '') out[f] = c; }
+  return out;
+}
+// The edits not yet on the hub, over what came from it (a later stamp from elsewhere still wins).
+function overDue() { const m = metaAll(); for (const d of store.get(metaDueKey()) || []) if (d?.path) m.items.set(d.path, applyEdit(m.items.get(d.path) || { path: d.path }, d.fields, d.at)); }
+// Entries from the hub: kept, this device's clock moved past their stamps (so an edit made here next is later than any
+// it has seen, as with notes), the edits waiting here put back over them, and the pages drawn from them drawn again.
+function metaAnswer(r, { quiet = false } = {}) {
+  const m = metaAll(), list = (Array.isArray(r?.items) ? r.items : []).filter((e) => e && typeof e.path === 'string');
+  for (const e of list) m.items.set(e.path, e);
+  seeStamps(list, 'at');
+  overDue();
+  saveMeta();
+  if (list.length && !quiet) detailsChanged();
+}
+// What changed on the hub since the rev this device has, then what waits here. Once at a time. What the hub left out
+// as locked to this device ("held") is asked for again from the start once it is unlocked (afterServerUnlock).
+let metaSyncing = null;
+function syncMeta() {
+  if (!net.online) return Promise.resolve();
+  return (metaSyncing ||= (async () => {
+    try {
+      const m = metaAll();
+      let since = m.rev, r = await api('/api/meta?since=' + since);
+      if (Number(r?.rev) < m.rev) { m.items.clear(); m.rev = since = 0; r = await api('/api/meta?since=0'); }   // the hub's began again (put back as it was, another hub): fetched whole
+      if (!Array.isArray(r?.items)) return;
+      const had = m.items.size, list = r.items.filter((e) => e && typeof e.path === 'string');
+      for (const e of list) m.items.set(e.path, e);
+      seeStamps(list, 'at');
+      m.rev = Number(r.rev) || m.rev;
+      m.held = since === 0 ? Number(r.held) > 0 : m.held || Number(r.held) > 0;
+      overDue();
+      saveMeta();
+      await sendDetails();
+      if (list.length || had !== m.items.size) detailsChanged();
+    } catch { /* out of reach: another time */ } finally { metaSyncing = null; }
+  })());
+}
+function metaFromStart() { const m = metaAll(); if (m.held) m.rev = 0; }
+// What waits here, sent in parts the hub takes (EDITS_AT_ONCE items, and under its 512 KB a request). An edit is let go
+// once the hub has answered for its path, or has left the path out as no file of its own (gone); one on a file still
+// waiting to be sent from here, or locked, or that the list still has, waits. Refused as malformed (400) is let go, so
+// it is not sent again forever; anything else (out of reach, a pairing lapsed, a full disk) leaves it to be sent again.
+const DETAILS_BODY_MOST = 400 << 10;
+async function sendDetails() {
+  const ready = (store.get(metaDueKey()) || []).filter((d) => d?.path && !isPending(d.path));
+  for (let i = 0; i < ready.length && net.online;) {
+    const part = [];
+    for (let size = 16; i < ready.length && part.length < EDITS_AT_ONCE; i++) {
+      const n = JSON.stringify(ready[i]).length + 1;
+      if (part.length && size + n > DETAILS_BODY_MOST) break;
+      part.push(ready[i]);
+      size += n;
+    }
+    let r;
+    try { r = await api('/api/meta', 'PUT', { items: part }); } catch (e) { if (e.status !== 400) return; r = null; }
+    const answered = new Set((r?.items || []).map((x) => x?.path));
+    const done = new Set(part.filter((d) => !r || answered.has(d.path) || !(isPending(d.path) || gateOf(d.path) || docOf(d.path))).map((d) => d.path + '\u0000' + d.at));
+    store.set(metaDueKey(), (store.get(metaDueKey()) || []).filter((d) => !done.has(d.path + '\u0000' + d.at)));
+    if (r) metaAnswer(r);
+  }
+}
+// Written here, sent when the hub answers: `fields` only those changed, '' for "none".
+async function saveDetails(paths, fields) {
+  const at = stamp(), m = metaAll();
+  store.set(metaDueKey(), [...(store.get(metaDueKey()) || []), ...paths.map((path) => ({ path, fields, at }))]);
+  for (const p of paths) m.items.set(p, applyEdit(m.items.get(p) || { path: p }, fields, at));
+  saveMeta();
+  detailsChanged();
+  await sendDetails();
+}
+// What a sound file says of itself, read once (and again when the file changes): from the copy on this device, else by
+// ranges from the hub (js/meta.js reads only the tag, never the sound or the whole of its artwork). Only for what is
+// opened, played, or asked for: never a whole library in the background on a phone. `quiet`: the pages are not drawn
+// again for it (a run of many: readAllDetails draws them every few).
+const metaReading = new Map();
+function fillDetails(path, { quiet = false } = {}) {
+  if (!isAudio(path) || gateOf(path) || isPending(path) || !docOf(path)) return Promise.resolve(false);
+  const e = metaOf(path), d = docOf(path), same = wasRead(e) && !e.local && e.rev != null && (!d.changed || !e.changed || Math.floor(e.changed / 1000) === d.changed);
+  if (same || (e?.local && !net.online)) return Promise.resolve(false);
+  if (metaReading.has(path)) return metaReading.get(path);
+  const go = (async () => {
+    let read = e?.local && wasRead(e) ? e.read : null;
+    if (!read) { const r = byteReader(path); try { read = await audioMeta(r.read, () => r.size); } catch { return false; } }
+    const m = metaAll(), here = () => { m.items.set(path, { ...(m.items.get(path) || { path, mine: {}, at: {} }), read, local: true }); saveMeta(); if (!quiet) detailsChanged(); };
+    if (!net.online) { here(); return true; }
+    try { metaAnswer(await api('/api/meta', 'PUT', { items: [{ path, read }] }), { quiet }); } catch { here(); }
+    return true;
+  })().finally(() => metaReading.delete(path));
+  metaReading.set(path, go);
+  return go;
+}
+const unread = (list) => list.filter((it) => isAudio(it.path) && !isPending(it.path) && !wasRead(metaOf(it.path)));
+// "read the details of N tracks…": one run at a time while the reader is open, one track after another, whatever is
+// drawn meanwhile (the Music page is drawn again as details come in, every few tracks; its button says how far it is).
+let bulkRead = null;   // { root, done, total }
+const bulkSays = () => `reading… ${bulkRead.done} of ${bulkRead.total}`;
+async function readAllDetails(paths) {
+  if (bulkRead) return;
+  const run = (bulkRead = { root: config.root, done: 0, total: paths.length });
+  const say = () => { for (const b of document.querySelectorAll('button.readAll')) b.textContent = bulkSays(); };
+  try {
+    for (const p of paths) {
+      if (config.root !== run.root) break;   // another workspace now
+      if (net.online || onDevice(p)) await fillDetails(p, { quiet: true });
+      run.done++;
+      if (run.done % 10 === 0) detailsChanged(); else say();
+    }
+  } finally { bulkRead = null; detailsChanged(); }
+}
+// The pages drawn from the details, drawn again (once, a moment after the last change).
+let detailsRedraw = 0;
+function detailsChanged() {
+  clearTimeout(detailsRedraw);
+  detailsRedraw = setTimeout(() => {
+    for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p === kindPath('music') || p === STUDIO_PATH) showDoc(i, null, true); }
+  }, 300);
+}
+// The files among what is picked: a folder brings what is in it (not a book's pages: a book is one thing).
+function pickedFiles() {
+  const out = new Set();
+  for (const it of pick.items) {
+    const k = targetKind(it.target), p = targetPath(it.target);
+    if (k === 'file') out.add(p);
+    else if (k === 'folder') for (const d of docs) if (d.path.startsWith(p + '/') && !d.gallery && !d.front && !isFront(d.path) && !isBookPage(d.path)) out.add(d.path);
+  }
+  return [...out];
+}
+// Editing many at once: the fields of what is picked, each showing the value they share or "several"; only the fields
+// changed are saved, so twenty tracks get one album and keep their own titles. Where what is picked holds sound or
+// video (an album's folder with its artwork), only those are written to, and the dialog says how many were left.
+const DETAIL_NAMES = { title: 'Title', artist: 'Artist', albumArtist: 'Album artist', album: 'Album', track: 'Track', disc: 'Disc', year: 'Year', genre: 'Genre' };
+const hubOwn = (p) => /^notes\//i.test(p) || /^hub\.json$/i.test(p);   // the hub's own files: no details (the server refuses them too)
+async function askDetails(paths) {
+  paths = [...new Set(paths)].filter((p) => docOf(p) && !docOf(p).gallery && !gateOf(p) && !isPending(p) && !isBookPage(p) && !hubOwn(p));
+  const media = paths.filter((p) => isAudio(p) || isVideo(p)), left = media.length && media.length < paths.length ? paths.length - media.length : 0;
+  if (media.length) paths = media;
+  if (!paths.length) { net.said = 'Nothing picked has details to write: pick files that are on the hub (a folder brings what is in it).'; renderNet(); return; }
+  if (paths.length > 2000) { net.said = `That is ${paths.length} files: details are written for 2,000 at most at once.`; renderNet(); return; }
+  if (paths.length === 1) await Promise.race([fillDetails(paths[0]), new Promise((ok) => setTimeout(ok, 3000))]);   // what the file says, if it can be read now
+  const sound = media.length > 0, fields = sound ? FIELDS : ['title', 'artist', 'year', 'genre'];
+  const now = sharedDetails(paths.map((p) => metaOf(p) || {})), many = paths.length > 1;
+  showGate(many ? `Details of ${paths.length} files` : `Details: ${showName(paths[0])}`, (card) => {
+    card.append(el('p', 'sub', 'What is written here wins over what the file says, field by field, on every device; the file itself is never changed. Only the fields changed are saved' + (many ? ', for every file picked; “several” means they differ, and left empty each keeps its own.' : '.')));
+    if (left) card.append(el('p', 'sub', `Only the sound and video picked: ${countOf(left, 'other file')} left as ${left === 1 ? 'it is' : 'they are'}.`));
+    const boxes = new Map(), changed = new Set(), grid = el('div', 'detailsGrid');
+    for (const f of fields) {
+      const [w, box] = field(f === 'artist' && !sound ? 'Author' : DETAIL_NAMES[f]);
+      const v = now[f];
+      box.value = v === SEVERAL ? '' : String(v ?? '');
+      if (v === SEVERAL) box.placeholder = 'several';
+      box.maxLength = FIELD_MOST;
+      if (NUMBER_FIELDS.has(f)) box.inputMode = 'numeric';
+      box.oninput = () => changed.add(f);
+      boxes.set(f, box);
+      grid.append(w);
+    }
+    const say = el('p', 'sub'), ok = el('button', 'main', 'Save'), no = el('button', '', 'Cancel');
+    ok.onclick = async () => {
+      const out = {};
+      for (const f of changed) {
+        const raw = boxes.get(f).value.trim();
+        if (!raw && now[f] === SEVERAL) continue;   // "several", typed in and emptied again: left as each has it
+        if (!raw) { out[f] = ''; continue; }
+        const v = cleanField(f, raw);
+        if (v === '') { say.textContent = `${DETAIL_NAMES[f]}: ${f === 'year' ? 'a year of four digits' : 'a whole number'}, or nothing.`; return boxes.get(f).focus(); }
+        out[f] = v;
+      }
+      if (!Object.keys(out).length) return closeGate();
+      closeGate();
+      await saveDetails(paths, out);
+      net.said = `Details written for ${countOf(paths.length, 'file')}${net.online ? '' : ', on this device: sent when the hub answers'}.`;
+      renderNet();
+      setTimeout(() => { net.said = ''; renderNet(); }, 6000);
+    };
+    no.onclick = closeGate;
+    for (const b of boxes.values()) onEnter(b, () => ok.click());
+    card.append(grid, say, ok, no);
+    queueMicrotask(() => boxes.get('title')?.focus());
+  }, true);
+}
+// Recently played: this device's (decided: per device; one list for every device would go in hub.json, asked first).
+const PLAYED_MOST = 200;
+const playedKey = () => 'played:' + config.root;
+function notePlayed(path) {
+  const was = (store.get(playedKey()) || []).filter((x) => x?.path && x.path !== path);
+  store.set(playedKey(), [{ path, at: Date.now() }, ...was].slice(0, PLAYED_MOST));
+}
+// The Music page's own part, over its tags: carry on, recently added, recently played, albums, artists, what has no
+// album. Grouping and order are worked out here, before play is pressed: an album plays from a queue made in its order,
+// so the next track is known when the one before ends (readyNext), never worked out then.
+const MUSIC_RECENT = 24;
+function playInOrder(list, shuffle = false) {
+  const paths = list.map((it) => it.path).filter((p) => playable(p) && !gateOf(p));
+  if (!paths.length) { net.said = 'None of these is on this device, and the hub is out of reach.'; renderNet(); return; }
+  replaceQueue(shuffle ? mix([...paths]) : paths);
+  saveQueue();
+  playTrack(queue[0]);
+}
+const playBtn = (label, title, go) => { const b = el('button', 'qlink', label); b.type = 'button'; b.title = title; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); go(); }; return b; };
+function musicPart(article, pane, items) {
+  const nameOf = (it) => detailsFor(it.path).title || kindNameOf(it);
+  const latest = (it) => docOf(it.path)?.changed || 0;
+  const box = el('div', 'library kindPage musicPage'), run = el('div', 'panels');
+  // Mine, or everything (the tag `mine`): a switch kept on this device.
+  const bar = el('div', 'musicBar'), sw = el('div', 'seg');
+  sw.setAttribute('role', 'group');
+  sw.setAttribute('aria-label', 'Whose music');
+  for (const [label, mine, title] of [['Everything', false, 'All the music in the hub'], ['Mine', true, 'Only music tagged #mine: your own']]) {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('aria-pressed', !!state.musicMine === mine);
+    b.onclick = () => { if (!!state.musicMine === mine) return; state.musicMine = mine; save(); showDoc(pane, null, true); };
+    sw.append(b);
+  }
+  bar.append(sw);
+  const toRead = unread(items);
+  if (bulkRead || toRead.length) {   // offered with the hub out of reach too (what is kept here is read from here): drawn before the reader knows
+    const rb = el('button', 'quiet readAll', bulkRead ? bulkSays() : `read the details of ${countOf(toRead.length, 'track')}…`);
+    rb.type = 'button';
+    rb.disabled = !!bulkRead;
+    rb.title = 'Read the artist, album and track number from inside each track, one at a time (tracks not kept here are read from the hub, a little of each)';
+    rb.onclick = () => { rb.disabled = true; readAllDetails(toRead.map((it) => it.path)); rb.textContent = bulkRead ? bulkSays() : rb.textContent; };
+    bar.append(rb);
+  }
+  box.append(bar, sizeSlider(' auto'), run);
+  const panel = (key, sign, name, sub, list, extras = [], fill = null) => foldPanel({ key: 'music:' + key, opened: kindOpen, sign, name, sub, extras, cover: list[0] ? () => fileThumb(list[0].path) : null, fill: fill || ((d) => kindCards(d, list, pane)) });
+  // Carry on: what was playing, from where it was.
+  const was = store.get('heard:' + config.root), on = was?.path && items.find((it) => it.path === was.path);
+  if (on) {
+    const t = Number(was.t) || 0, go = playBtn('play', 'Go on from where it was', async () => { if (music.path === on.path) player.play().catch(() => {}); else { await playTrack(on.path); if (t > 1) seekMedia(on.path, t, true); } });
+    run.append(panel('carry', KIND_ICONS.audio, 'Carry on', `${nameOf(on)}${t > 1 ? ' · at ' + clock(t) : ''}${queue.length ? ` · ${countOf(queue.length, 'track')} in the queue` : ''}`, [on], [go]));
+  }
+  const recent = [...items].sort((a, b) => latest(b) - latest(a)).slice(0, MUSIC_RECENT);
+  if (recent.length) run.append(panel('added', KIND_ICONS.audio, 'Recently added', countOf(recent.length, 'track') + ', the latest first', recent));
+  const byPath = new Map(items.map((it) => [it.path, it])), played = (store.get(playedKey()) || []).map((x) => byPath.get(x?.path)).filter(Boolean).slice(0, MUSIC_RECENT);
+  if (played.length) run.append(panel('played', KIND_ICONS.audio, 'Recently played', countOf(played.length, 'track') + ' on this device, the latest first', played, [playBtn('play', 'Play these, the latest first', () => playInOrder(played))]));
+  const g = albumsOf(items, { detailsFor: (it) => detailsFor(it.path), nameOf: kindNameOf, latest });
+  const albumPanel = (a, key) => panel(key, KIND_ICONS.audio, a.album, [a.artist, countOf(a.tracks.length, 'track')].filter(Boolean).join(' · '), a.tracks, [playBtn('play', 'Play the album in its order', () => playInOrder(a.tracks))]);
+  if (g.albums.length) {
+    run.append(foldPanel({ key: 'music:albums', opened: kindOpen, sign: KIND_ICONS.audio, name: 'Albums', sub: countOf(g.albums.length, 'album') + ', by artist', fill: (d) => { const inner = el('div', 'panels kindIn'); inner.append(...g.albums.map((a) => albumPanel(a, 'album:' + a.key))); d.append(inner); } }));
+  }
+  if (g.artists.length) {
+    const byKey = new Map(g.albums.map((a) => [a.key, a]));
+    run.append(foldPanel({
+      key: 'music:artists', opened: kindOpen, sign: KIND_ICONS.audio, name: 'Artists', sub: countOf(g.artists.length, 'artist'),
+      fill: (d) => {
+        const inner = el('div', 'panels kindIn');
+        for (const ar of g.artists) {
+          const albums = ar.albums.map((k) => byKey.get(k)).filter(Boolean), inAlbum = new Set(albums.flatMap((a) => a.tracks.map((t) => t.path))), rest = ar.tracks.filter((t) => !inAlbum.has(t.path));
+          inner.append(panel('artist:' + ar.artist.toLowerCase(), KIND_ICONS.audio, ar.artist, [albums.length ? countOf(albums.length, 'album') : '', countOf(ar.tracks.length, 'track')].filter(Boolean).join(' · '), ar.tracks,
+            [playBtn('shuffle', 'Play every track of theirs, in a random order', () => playInOrder(ar.tracks, true))],
+            (x) => { if (albums.length) { const k = el('div', 'panels kindIn'); k.append(...albums.map((a) => albumPanel(a, 'artist-album:' + a.key))); x.append(k); } if (rest.length) kindCards(x, trackOrder(rest, { detailsFor: (it) => detailsFor(it.path), nameOf: kindNameOf }), pane); }));
+        }
+        d.append(inner);
+      },
+    }));
+  }
+  if (g.loose.length && g.albums.length) run.append(panel('loose', KIND_ICONS.audio, 'No album', countOf(g.loose.length, 'track') + ' whose details name no album (“Details…” in a menu gives them one)', g.loose));
+  article.append(box);
+  article.append(el('h5', 'musicTags', 'By tag'));
+}
+// The Studio (decided, A: ORGANIZATION.md, Section 11): a page of four fixed rules over Kinds and tags, nothing kept of
+// its own. A song exported from Chordbook is a page whose own title is "Chordbook" (nameAlike keeps it as `ownTitle`).
+const isSong = (it) => isHtml(it.path) && (docOf(it.path)?.ownTitle ?? docOf(it.path)?.title) === 'Chordbook';
+function studioBody(article, pane) {
+  const all = [...kindItems().entries()].flatMap(([kind, list]) => list.map((it) => ({ it, kind })));
+  const into = new Map(STUDIO.map((p) => [p.id, []]));
+  for (const { it, kind } of all) for (const id of studioPanels(kind, new Set([...docTags(it.path)].map((t) => t.toLowerCase())), { song: isSong(it) })) into.get(id).push(it);
+  article.append(el('p', 'sub kindSays', 'Where music is made and studied: four panels drawn from what things are and the tags they carry. Nothing is moved here; a thing in a panel stays where it is, under its Kind.'));
+  const bar = el('div', 'musicBar'), rec = el('button', 'main', 'Record an idea');
+  rec.type = 'button';
+  rec.title = 'Record a voice memo now, put under #idea';
+  rec.onclick = () => openMemo({ now: true, tags: ['idea'] });
+  bar.append(rec);
+  const box = el('div', 'library kindPage studioPage'), run = el('div', 'panels');
+  box.append(bar, sizeSlider(' auto'), run);
+  for (const p of STUDIO) {
+    const list = into.get(p.id);
+    run.append(foldPanel({
+      key: 'studio:' + p.id, opened: kindOpen, sign: KIND_ICONS[p.id === 'ideas' ? 'mic' : 'audio'], name: p.name, sub: list.length ? countOf(list.length, 'thing') + ' · ' + p.says : 'nothing yet · ' + p.says,
+      fill: (d) => {
+        if (!list.length) return d.append(el('p', 'sub', p.id === 'songs' ? 'A song exported from Chordbook, or anything tagged #song, shows here.' : `Put something under #${p.tag} (“Tag…” in its menu) and it shows here.`));
+        kindCards(d, list, pane);
+        if (p.id !== 'studying') return;
+        // Each track's timestamps and notes on its moments, one press to go to each (momentsOf, as the player's list).
+        for (const it of list) {
+          const moments = gateOf(it.path) ? [] : momentsOf(notes, it.path, 'all');
+          if (!moments.length) continue;
+          const row = el('div', 'tags studyMoments');
+          row.append(el('b', '', kindNameOf(it)));
+          for (const n of moments.slice(0, 40)) { const b = el('button', 'tag', `${atLabel(n.media)} ${momentName(n)}`.trim()); b.type = 'button'; b.onclick = () => seekMedia(it.path, n.media.t, true); row.append(b); }
+          d.append(row);
+        }
+      },
+    }));
+  }
+  article.append(box);
+}
 function kindItems() {
   const out = new Map(ITEM_KINDS.map((k) => [k.id, []]));
   for (const it of asItems(docs.filter((d) => !d.gallery && !d.front && !d.made && !isFront(d.path) && inView(d) && !gateOf(d.path)))) {
@@ -11127,13 +11467,20 @@ function kindCards(into, list, pane) {
   draw();
 }
 function kindBody(article, pane, id) {
-  const k = kindById(id), items = kindItems().get(id) || [];
+  const k = kindById(id), mineOnly = id === 'music' && state.musicMine;
+  // The Music page "mine" (ORGANIZATION.md, step 6): only what is under the tag `mine`, or one under it.
+  const items = (kindItems().get(id) || []).filter((it) => !mineOnly || [...docTags(it.path)].some((t) => tagFold(t) === 'mine' || tagFold(t).startsWith('mine:')));
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
-  if (!items.length) { article.append(el('p', 'sub', `No ${k.one}s in the hub yet${view.onlyKept ? ' that are kept on this device' : ''}.`)); return; }
+  if (!items.length) {
+    article.append(el('p', 'sub', `No ${k.one}s in the hub yet${mineOnly ? ' tagged #mine' : ''}${view.onlyKept ? ' that are kept on this device' : ''}.`));
+    if (mineOnly) { const b = el('button', '', 'Show everything'); b.type = 'button'; b.onclick = () => { state.musicMine = false; save(); showDoc(pane, null, true); }; article.append(b); }
+    return;
+  }
   const g = kindGroups(items), tagged = items.length - g.untagged.length;
   article.append(el('p', 'sub kindSays', `${countOf(items.length, k.one)}. ${!g.tags.length ? 'None carries a tag yet: “Tag…” in any item’s menu puts it under one.' : `${tagged} under ${countOf(g.tags.length, 'tag')}, the tag last added to first${g.untagged.length ? `; ${g.untagged.length} with no tag, last` : ''}.`}`));
+  if (id === 'music') musicPart(article, pane, items);
   const box = el('div', 'library kindPage'), run = el('div', 'panels');
-  box.append(sizeSlider(' auto'), run);
+  box.append(...(id === 'music' ? [] : [sizeSlider(' auto')]), run);   // the Music page has its slider over its own part
   // Nested tags as a tree of panels (ORGANIZATION.md, step 2): a parent's panel holds a panel for each tag under it,
   // then the cards of what carries the parent itself; a parent nobody made ("a" where only "a:b" is) is a line with
   // no page and nothing of its own. The top lines in the order of the tag last added to under each.
@@ -11356,6 +11703,8 @@ function drawKinds(section) {
     part(':kinds', 'Kinds', 'Everything in the hub by what it is: a page for each Kind', true, (kids, sum) => {
       sum.prepend(kSign('mixed'));
       for (const k of kinds) kids.append(line(kindPath(k.id), k.name, by.get(k.id).length, kSign(k.sign), (e) => { away(); openDoc(kindPath(k.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
+      // The Studio, beside Music (ORGANIZATION.md, Section 11): a page of its own, not a Kind.
+      kids.append(line(STUDIO_PATH, 'Studio', null, kSign('mic'), (e) => { away(); openDoc(STUDIO_PATH, { side: e.metaKey || e.ctrlKey || e.altKey }); }));
     });
   }
   const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
@@ -11406,6 +11755,15 @@ function shortHome(article, pane) {
     det.classList.add('homeInbox');
     box.append(panels([det]));
   }
+  // The quick memo (ORGANIZATION.md, step 6): a line drawn as the inbox's, that records at once.
+  {
+    const det = foldPanel({ key: 'home:memo', opened: new Set(), sign: KIND_ICONS.mic, name: 'Voice memo', sub: 'press to record now: kept on this device, then sent to the hub', fill: () => {} });
+    const sum = det.querySelector('summary');
+    sum.setAttribute('role', 'button');
+    sum.onclick = (e) => { e.preventDefault(); openMemo({ now: true }); };
+    det.classList.add('homeInbox', 'homeMemo');
+    box.append(panels([det]));
+  }
   // Until this workspace is moved over (ORGANIZATION.md, step 5): a line to its page, drawn as the inbox's.
   if (moveDue()) {
     const det = foldPanel({ key: 'home:moveover', opened: new Set(), sign: KIND_ICONS.mixed, name: 'Move over', sub: moveRec().done?.length ? 'begun, not finished: it goes on from where it stopped' : 'the folders at the top made tags, the collections groups of tags: see first, then apply', fill: () => {} });
@@ -11433,6 +11791,15 @@ function shortHome(article, pane) {
       b.onclick = (e) => openDoc(kindPath(k.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey });
       tiles.append(b);
     }
+    // The Studio, beside the Kinds (a page of its own: studioBody).
+    const st = el('button', 'kindTile studioTile');
+    st.type = 'button';
+    st.dataset.path = STUDIO_PATH;
+    st.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS.mic}</svg>`;
+    st.append(el('b', '', 'Studio'), el('small', '', 'songs, ideas'));
+    st.title = 'The Studio: songs, ideas, your tracks, what you are studying';
+    st.onclick = (e) => openDoc(STUDIO_PATH, { pane, side: e.metaKey || e.ctrlKey || e.altKey });
+    tiles.append(st);
     box.append(h, tiles);
   }
   const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
@@ -11534,7 +11901,7 @@ function addLibrary(article, pane, part = 'all') {
 // was: the engine reads every word in the article into the map highlights are anchored by, and `nav` is one of its blocks.
 function placeSteps(path, peek = false) {
   const g = docOf(path)?.gallery, steps = [];
-  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind' || g === 'moveover') {
+  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind' || g === 'moveover' || g === 'studio') {
     if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
     const way = g === 'collection' ? collectionChain(collections, collIdOf(path)) : [];
     for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
@@ -11556,6 +11923,7 @@ function stepName(path) {
   if (g === 'inbox') return 'Inbox';
   if (g === 'kind') return kindById(kindIdOf(path))?.name || 'Kind';
   if (g === 'moveover') return 'Move over';
+  if (g === 'studio') return 'Studio';
   if (isFront(path) && d?.title) return d.title;   // a folder's front page, by the title it was seen with
   if (g || isFront(path)) { const f = folderOf(path); return f ? f.split('/').pop() : tabName(path); }
   return tabName(path);
@@ -11682,7 +12050,7 @@ async function showConsole(pane) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : kind === 'studio' ? 'Studio' : lineName(folder)));
   scroller.append(article);
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
@@ -11691,6 +12059,7 @@ function showGallery(pane, path) {
   else if (kind === 'sheet') sheetBody(article, pane, sheetIdOf(path));
   else if (kind === 'tag') tagBody(article, pane, tagOfPath(path));
   else if (kind === 'kind') kindBody(article, pane, kindIdOf(path));
+  else if (kind === 'studio') studioBody(article, pane);
   else if (kind === 'inbox') inboxBody(article, pane, folder);
   else if (path.endsWith('/')) folderBody(article, pane, folder, ['one', 'set', 'folder'].includes(kind) ? null : kind);
   else {
@@ -11703,14 +12072,14 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
+  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind' || kind === 'studio') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
   // A collection's page has what is done to it under its title, as a folder's has; so has a tag's and a sheet's
   // (they were at the page's foot until 14 November 2026, far from the title they act on: REVIEW.md 132).
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); actsTop(article, acts); }
   if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); actsTop(article, acts); }
   if (kind === 'sheet') { const acts = el('div', 'editFront'); acts.append(...sheetActs(sheetIdOf(path))); actsTop(article, acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind') {
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind' && kind !== 'studio') {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
@@ -11720,7 +12089,7 @@ function showGallery(pane, path) {
     actsTop(article, acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind') { addLockTop(article, folder); addKeepTop(article, folder); }
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind' && kind !== 'studio') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
@@ -12133,7 +12502,7 @@ function itemFromPath(path) {
   if (!path) return null;
   if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path) };
   if (isSheetPath(path)) return sheetById(sheetIdOf(path)) ? { kind: 'sheet', id: sheetIdOf(path) } : null;
-  if (isKindPath(path) || path === MOVEOVER) return null;   // a Kind's page, or Move over, is the reader's own: nothing to keep, tag or remove
+  if (isKindPath(path) || path === MOVEOVER || path === STUDIO_PATH) return null;   // a Kind's page, or Move over, is the reader's own: nothing to keep, tag or remove
   if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6) };
   if (path.endsWith('/')) return { kind: 'folder', path: path.slice(0, -1) };
   const at = path.search(/\.epub\//i);
@@ -12199,6 +12568,7 @@ function itemActions(it) {
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
+    if (it.kind === 'file' && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
     put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
     out.push(showHereAct(it));
@@ -13464,7 +13834,7 @@ function outlineKind(pane = state.active) {
   if (isFront(path) && !folderOf(path)) return ['home', 'front page'];
   if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'inbox') return [g, g];
   if (g === 'kind') return ['kind', 'Kind'];
-  if (g === 'moveover') return ['doc', 'page'];
+  if (g === 'moveover' || g === 'studio') return ['doc', 'page'];
   if (g === 'music') return ['audio', 'music'];
   if (g || isFront(path)) return ['folder', 'folder'];
   if (isAudio(path)) return ['audio', 'sound'];
@@ -16360,7 +16730,11 @@ pickMore.hidden = true;
 pickMoreBtn.type = 'button';
 pickMoreBtn.title = 'What else can be done with what is picked: a collection, kept on this device or not, put away';
 pickMoreBtn.onclick = () => { pickMore.hidden = !pickMore.hidden; pickMoreBtn.setAttribute('aria-expanded', !pickMore.hidden); };
-pickMore.append(pickInto, pickKeep, pickDrop, pickAside);
+const pickDetails = el('button', '', 'details…');
+pickDetails.type = 'button';
+pickDetails.title = 'Write the details (title, artist, album, track…) of every file picked at once: only the fields changed are saved';
+pickDetails.onclick = () => { if (pick.items.length) askDetails(pickedFiles()); };
+pickMore.append(pickInto, pickDetails, pickKeep, pickDrop, pickAside);
 pickTop.append(pickCount, pickStop);
 // Organizing (a phone; "Tags, Collections…" in a line's menu): the bar is a sheet at the foot of the screen for putting what is
 // selected under tags and in collections, as many as wanted: it stays up after each, saying what was done, until "done"
@@ -16377,7 +16751,7 @@ selColl.onclick = () => pickInto.onclick();
 selMore.onclick = () => {
   if (!pick.items.length) return;
   const n = pick.items.length, then = (go) => async () => { await go(); if (pick.on) endPick(); };
-  const acts = [['Remove the copies from this device', then(() => keepPicked(false))], ['Put away on this device', () => pickAside.onclick()]];
+  const acts = [['Details…', () => askDetails(pickedFiles())], ['Remove the copies from this device', then(() => keepPicked(false))], ['Put away on this device', () => pickAside.onclick()]];
   if (net.online) acts.unshift(['Keep on this device', then(async () => { await keepPicked(true); net.said = `Keeping ${n === 1 ? 'it' : `the ${n}`} on this device.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); })]);
   const r = pickBar.getBoundingClientRect();
   showMenu(acts, r.right - 240, 8);
@@ -16414,6 +16788,15 @@ newBtn.onclick = () => {
     ['Capture a page…', () => goOutside(captureAddress())]], r.left, r.bottom > innerHeight - 280 ? r.top - 250 : r.bottom + 4);
 };
 groupBtn.before(newBtn);
+// The quick memo (ORGANIZATION.md, step 6): one press records at once, in the same recorder as the menu's.
+const quickMemo = el('button', 'ic');
+quickMemo.id = 'quickMemoBtn';
+quickMemo.type = 'button';
+quickMemo.innerHTML = $('memoBtn').innerHTML;
+quickMemo.title = 'Record a voice memo now: it starts at once, and is kept on this device, then sent to the hub';
+quickMemo.setAttribute('aria-label', quickMemo.title);
+quickMemo.onclick = () => openMemo({ now: true });
+newBtn.before(quickMemo);
 // What is in the collection, or under the tag, that is being added to (pick.into, pick.tag) already.
 function pickedAlready(target) {
   if (pick.into) return !!collById(pick.into)?.items.some((x) => x.target === target);
