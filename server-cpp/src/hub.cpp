@@ -1293,7 +1293,7 @@ static bool plain_text(const cJSON *v, size_t most) {
 // step 3: one rule language, the reader's js/rules.js). Every part optional, each left out when empty: "where"
 // (targets as a collection's items are, up to 1000 bytes), up to 50 of each list; "days" (the last so many, 1 to 36500)
 // or "since" (a time); "words" (text, up to 200 bytes). For a sheet ("notes"): "types" (highlight type ids) and "kinds"
-// ("note", "highlight"). For a collection: "tags" (tag names, text up to 160 bytes, each once in lower case), "kinds"
+// ("note", "highlight") and, since 22 November 2026 (ORGANIZATION.md, step 7), "clips" (true: clips shown as passages). For a collection: "tags" (tag names, text up to 160 bytes, each once in lower case), "kinds"
 // (Kind ids: 1 to 20 small letters) and "untagged" (true). Data, never code: the server reads nothing in it beyond this.
 // A tag's name as a list of a collection gives it: any "#" before it is not part of it (as the reader's cleanName).
 static string unhash(const char *t) { string s = t ? t : ""; size_t at = s.find_first_not_of('#'); return at == string::npos ? "" : s.substr(at); }
@@ -1333,6 +1333,7 @@ static cJSON *clean_rule(const cJSON *rule, bool notes) {
     if (n) cJSON_AddItemToObject(r, key, out); else cJSON_Delete(out);
   }
   if (!notes && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rule, "untagged"))) cJSON_AddBoolToObject(r, "untagged", true);
+  if (notes && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rule, "clips"))) cJSON_AddBoolToObject(r, "clips", true);   // Focus Aid's clips shown as passages (step 7)
   const cJSON *days = cJSON_GetObjectItemCaseSensitive(rule, "days"), *since = cJSON_GetObjectItemCaseSensitive(rule, "since"), *words = cJSON_GetObjectItemCaseSensitive(rule, "words");
   if (cJSON_IsNumber(days) && days->valuedouble >= 1 && days->valuedouble <= 36500) cJSON_AddNumberToObject(r, "days", static_cast<double>(static_cast<long>(days->valuedouble)));
   else if (cJSON_IsNumber(since) && since->valuedouble >= 0) cJSON_AddNumberToObject(r, "since", since->valuedouble);
@@ -3253,7 +3254,15 @@ static std::map<string, const cJSON *> stored_groups_of(const cJSON *stored) {
 // (collections do not nest). One sent with no "v" whose stored one is a group (a reader from before step 3) keeps the
 // stored group's fields: an older reader cannot turn a group back into a folder by not knowing of it. `all_items`
 // counts the items of every collection cleaned so far.
-static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSON *> &stored_groups, int &all_items) {
+// `reader`: the X-Hub-Reader the request carried (0 for none). A reader before 6 (steps 3 to 6) knows groups but not
+// what step 7 added to them, and drops those fields when it writes a group back: for it, they are kept as stored.
+static int reader_of(const http::Request &req) {
+  const string rv = req.header("x-hub-reader");
+  if (rv.empty() || rv.size() > 6 || !std::all_of(rv.begin(), rv.end(), [](unsigned char ch) { return std::isdigit(ch); })) return 0;
+  return std::stoi(rv);
+}
+static constexpr int READER_NOTES = 6;   // the first reader that writes a group's notes view (ORGANIZATION.md, step 7)
+static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSON *> &stored_groups, int &all_items, int reader = READER_NOTES) {
   const cJSON *id = cJSON_GetObjectItemCaseSensitive(c, "id"), *name = cJSON_GetObjectItemCaseSensitive(c, "name"), *parent = cJSON_GetObjectItemCaseSensitive(c, "parent");
   const cJSON *ts = cJSON_GetObjectItemCaseSensitive(c, "ts"), *items = cJSON_GetObjectItemCaseSensitive(c, "items");
   if (!coll_id(id) || !coll_plain(name, 100)) return nullptr;
@@ -3294,6 +3303,38 @@ static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSO
       all_items++;
     }
     if (nk) cJSON_AddItemToObject(o, "keep", keep); else cJSON_Delete(keep);
+    // A group that shows notes as well as, or in place of, its items (22 November 2026; ORGANIZATION.md, step 7: the
+    // sheets folded in): "show" ("notes" or "both"; left out for items alone), "notes" (a sheet's rule: clean_rule with
+    // notes), "group" ("type" or "date"; left out for by document), and a sheet's hand arrangement, "curated" with
+    // "order" ([{ "id" } | { "heading" }]) and "hidden" (note ids), counted with the items.
+    // From a reader that does not know them (before 6), as the hub has them for this group, if it has it.
+    const cJSON *nv = reader < READER_NOTES && sg != stored_groups.end() && from == c ? sg->second : from;
+    const string show = str_of(nv, "show"), lay = str_of(nv, "group");
+    if (show == "notes" || show == "both") cJSON_AddStringToObject(o, "show", show.c_str());
+    cJSON *nr = clean_rule(cJSON_GetObjectItemCaseSensitive(nv, "notes"), true);
+    if (cJSON_GetArraySize(nr)) cJSON_AddItemToObject(o, "notes", nr); else cJSON_Delete(nr);
+    if (lay == "type" || lay == "date") cJSON_AddStringToObject(o, "group", lay.c_str());
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(nv, "curated"))) {
+      cJSON_AddBoolToObject(o, "curated", true);
+      cJSON *order = cJSON_CreateArray(), *hidden = cJSON_CreateArray();
+      const cJSON *x;
+      cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(nv, "order")) {
+        const cJSON *nid = cJSON_GetObjectItemCaseSensitive(x, "id"), *head = cJSON_GetObjectItemCaseSensitive(x, "heading");
+        if (all_items >= COLL_ITEMS_ALL || (!coll_id(nid) && !coll_plain(head, 200))) continue;
+        cJSON *y = cJSON_CreateObject();
+        if (coll_id(nid)) cJSON_AddStringToObject(y, "id", nid->valuestring); else cJSON_AddStringToObject(y, "heading", head->valuestring);
+        cJSON_AddItemToArray(order, y);
+        all_items++;
+      }
+      std::set<string> seen_hidden;
+      cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(nv, "hidden")) {
+        if (all_items >= COLL_ITEMS_ALL || !coll_id(x) || !seen_hidden.insert(x->valuestring).second) continue;
+        cJSON_AddItemToArray(hidden, cJSON_CreateString(x->valuestring));
+        all_items++;
+      }
+      cJSON_AddItemToObject(o, "order", order);
+      cJSON_AddItemToObject(o, "hidden", hidden);
+    }
   }
   const cJSON *it;
   if (cJSON_IsArray(items)) cJSON_ArrayForEach(it, items) {
@@ -3378,7 +3419,15 @@ static http::Response config_response(const string &device, int status = 200) {
       cJSON *x;
       cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(cfg.p, "collections")) {
         if (str_of(x, "id") != k.substr(11)) continue;
-        for (const char *f : {"items", "keep", "tags", "rule", "except", "own"}) cJSON_DeleteItemFromObjectCaseSensitive(x, f);
+        // What may be said of it: its name and shape, never anything it holds or shows (an allowlist, so a field added
+        // later is shut too: since step 7 a group's notes rule, its order of notes and headings, its hidden notes; its "show" stays).
+        for (cJSON *f = x->child; f;) {
+          cJSON *next = f->next;
+          const string field = f->string ? f->string : "";
+          // "show" only says what kind of page it is (one of notes): the reader needs it to know a moved sheet's collection.
+          if (field != "id" && field != "name" && field != "v" && field != "ts" && field != "rev" && field != "parent" && field != "show") cJSON_Delete(cJSON_DetachItemViaPointer(x, f));
+          f = next;
+        }
         cJSON_AddItemToObject(x, "items", cJSON_CreateArray());
         cJSON_AddBoolToObject(x, "locked", true);
       }
@@ -4469,7 +4518,7 @@ static http::Response answer(http::Request &req) {
       const cJSON *c;
       cJSON_ArrayForEach(c, colls) {
         if (cJSON_GetArraySize(clean) >= COLLS_MOST || ids.count(str_of(c, "id"))) continue;
-        cJSON *o = clean_collection(c, stored_groups, all_items);
+        cJSON *o = clean_collection(c, stored_groups, all_items, reader_of(req));
         if (!o) continue;
         ids.insert(str_of(o, "id"));
         cJSON_AddItemToArray(clean, o);
@@ -4825,7 +4874,7 @@ static http::Response answer(http::Request &req) {
     const cJSON *c;
     cJSON_ArrayForEach(c, set) {
       if (sent.count(str_of(c, "id"))) continue;
-      cJSON *o = clean_collection(c, stored_groups, counted);
+      cJSON *o = clean_collection(c, stored_groups, counted, reader_of(req));
       if (!o) continue;
       cJSON_AddItemToArray(keep.p, o);
       sent[str_of(o, "id")] = o;
@@ -4853,7 +4902,10 @@ static http::Response answer(http::Request &req) {
       cJSON_AddItemToArray(out.p, cJSON_Duplicate(kv.second, true));
     }
     int n = 0, items = 0;
-    cJSON_ArrayForEach(c, out.p) { n++; items += cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(c, "items")) + cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(c, "keep")); }
+    cJSON_ArrayForEach(c, out.p) {
+      n++;
+      for (const char *k : {"items", "keep", "order", "hidden"}) items += cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(c, k));   // a curated order and hidden notes count too (step 7)
+    }
     if (n > COLLS_MOST || items > COLL_ITEMS_ALL) return http::error(413, "too many collections: at most 500, holding 20,000 items in all");
     fix_coll_parents(out.p);
     coll_revs(stored, out.p, rev);   // one set as it is stored keeps its rev: nothing changed, nothing written
@@ -5548,6 +5600,10 @@ static http::Response answer(http::Request &req) {
     if (media.p) { cJSON_AddItemToObject(note, "media", media.p); media.p = nullptr; }
     cJSON_AddStringToObject(note, "text", text.c_str());
     if (reply_ok) cJSON_AddStringToObject(note, "replyTo", reply_to.c_str());
+    // Where it was written, when not on its document (22 November 2026; ORGANIZATION.md, step 7, Section 12's step 2):
+    // { "sheet": "<id>" }, the sheet or collection whose page it was written on. An id, nothing else; else left out.
+    if (const cJSON *via = cJSON_GetObjectItemCaseSensitive(body.p, "via"); cJSON_IsObject(via) && coll_id(cJSON_GetObjectItemCaseSensitive(via, "sheet")))
+      cJSON_AddStringToObject(cJSON_AddObjectToObject(note, "via"), "sheet", cJSON_GetObjectItemCaseSensitive(via, "sheet")->valuestring);
     cJSON_AddStringToObject(note, "ts", ts_ok ? own_ts.c_str() : now_iso().c_str());
     cJSON_AddStringToObject(note, "status", text.empty() ? "highlight" : "open");
     if (const string at = str_of(body.p, "at"); stamp_ok(at)) {

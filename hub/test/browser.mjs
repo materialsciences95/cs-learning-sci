@@ -3285,7 +3285,7 @@ const checks = [
     await p.fill('#gate .sheetPart input[aria-label="Find a place by its name"]', 'sheetdoc');
     await until(p, () => /sheetdocs/.test(document.querySelector('#gate .sheetSug')?.textContent || ''));
     await p.click('#gate .sheetSug');
-    const placed = await p.evaluate(() => ({ said: document.querySelector('#gate .sheetFound').textContent, chips: [...document.querySelectorAll('#gate .sheetPart .sheetChips')].at(-1).textContent }));
+    const placed = await p.evaluate(() => ({ said: document.querySelector('#gate .sheetFound').textContent, chips: document.querySelector('#gate .sheetPart:has(input[aria-label="Find a place by its name"]) .sheetChips').textContent }));
     check(t, /^3 /.test(placed.said) && /sheetdocs/.test(placed.chips), `a place typed is offered by its name, and the dialog says how many the rule finds now (“${placed.said}”, ${placed.chips})`);
     await p.evaluate(() => document.querySelector('#gate .sheetChips .tag').click());
     const one = await p.evaluate(() => ({ said: document.querySelector('#gate .sheetFound').textContent, pressed: document.querySelector('#gate .sheetChips .tag').getAttribute('aria-pressed') }));
@@ -3293,10 +3293,12 @@ const checks = [
     await p.click('#gate button.main');
     await until(p, () => document.querySelector('.pane.active article.sheetPage h1')?.textContent === 'First type');
     let cfg;
-    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).sheets?.length; i++) await p.waitForTimeout(100);
-    const made = cfg.sheets?.[0];
-    check(t, made?.name === 'First type' && JSON.stringify(made.rule) === JSON.stringify({ types: [tA], where: ['sheetdocs/'] }) && made.group === 'doc' && !made.curated, `made, its page opens and it is on the hub with its rule (${JSON.stringify(made)})`);
-    const sp = 'sheet:' + made.id + '/';
+    const madeOf = (c) => (c.collections || []).find((x) => x.name === 'First type');
+    for (let i = 0; i < 40 && !madeOf(cfg = await api('/api/config')); i++) await p.waitForTimeout(100);
+    const made = madeOf(cfg);
+    // Since step 7 (ORGANIZATION.md) a new sheet is a collection that shows its notes: its place what it holds.
+    check(t, made?.v === 2 && made.show === 'notes' && JSON.stringify(made.notes) === JSON.stringify({ types: [tA] }) && JSON.stringify(made.rule) === JSON.stringify({ where: ['sheetdocs/'] }) && !made.group && !(cfg.sheets || []).length, `made, its page opens and it is on the hub as a collection showing its notes, its place what it holds (${JSON.stringify(made)})`);
+    const sp = 'collection:' + made.id + '/';
     const shown = await p.evaluate(() => ({
       groups: [...document.querySelectorAll('.pane.active .sheetGroup > h2')].map((h) => h.textContent),
       rows: [...document.querySelectorAll('.pane.active .sheetRow')].map((r) => ({ q: r.querySelector('.quote')?.textContent || '', style: r.querySelector('.quote') && getComputedStyle(r.querySelector('.quote')).fontStyle, bold: r.querySelector('.sheetText') && getComputedStyle(r.querySelector('.sheetText')).fontWeight, strong: !!r.querySelector('.sheetText strong'), reply: r.querySelector('.sheetReply')?.textContent || '' })),
@@ -3309,8 +3311,8 @@ const checks = [
     // Laid out by type, and by date: kept on the hub.
     await p.click('.pane.active .sheetBar button[data-lay="type"]');
     await until(p, () => document.querySelectorAll('.pane.active .sheetGroup').length === 1 && document.querySelector('.pane.active .sheetBar button[data-lay="type"]').getAttribute('aria-pressed') === 'true');
-    for (let i = 0; i < 40 && (cfg = await api('/api/config')).sheets[0].group !== 'type'; i++) await p.waitForTimeout(100);
-    check(t, cfg.sheets[0].group === 'type' && await p.evaluate(() => /top/i.test(document.querySelector('.pane.active .sheetRow .meta').textContent)), 'laid out by type: one part, each passage says its document, and the layout is kept on the hub');
+    for (let i = 0; i < 40 && madeOf(cfg = await api('/api/config')).group !== 'type'; i++) await p.waitForTimeout(100);
+    check(t, madeOf(cfg).group === 'type' && await p.evaluate(() => /top/i.test(document.querySelector('.pane.active .sheetRow .meta').textContent)), 'laid out by type: one part, each passage says its document, and the layout is kept on the hub');
     // A press on a passage's words: its document, the highlight, the way back to the sheet.
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .sheetRow .quote')].find((x) => x.textContent === 'Where we went').click());
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Trip notes' && document.querySelector('#notes .note.linkedTo'));
@@ -3324,14 +3326,14 @@ const checks = [
     await until(p, () => document.querySelectorAll('.pane.active .sheetRow').length === 3, null, 15000);
     check(t, true, 'a note made elsewhere since is on the open sheet by itself');
     // Its rule changed: only those with a note.
-    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((x) => /change what it finds/.test(x.textContent)).click());
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((x) => /the notes it finds/.test(x.textContent)).click());
     await until(p, () => document.querySelector('#gate .card.sheetAsk'));
     await p.evaluate(() => [...document.querySelectorAll('#gate .sheetChips .tag')].find((x) => x.textContent === 'with a note').click());
     await p.click('#gate button.main');
     await until(p, () => document.querySelectorAll('.pane.active .sheetRow').length === 2 && /with a note/.test(document.querySelector('.pane.active .sheetRule').textContent));
-    check(t, true, '“change what it finds…” narrows it, and its page says the rule in a line');
+    check(t, true, '“the notes it finds…” narrows it, and its page says the rule in a line');
     // A sheet made on another device reaches this one; one arranged by hand is under "Curated".
-    await api('/api/config', 'PUT', { sheets: [...(await api('/api/config')).sheets, { id: 'sElse', name: 'From elsewhere', ts: Date.now(), rule: { words: 'other type', where: ['sheetdocs/'] }, group: 'doc' }, { id: 'sCur', name: 'By hand', ts: Date.now(), rule: {}, group: 'doc', curated: true, items: [], hidden: [] }] });
+    await api('/api/config', 'PUT', { sheets: [...((await api('/api/config')).sheets || []), { id: 'sElse', name: 'From elsewhere', ts: Date.now(), rule: { words: 'other type', where: ['sheetdocs/'] }, group: 'doc' }, { id: 'sCur', name: 'By hand', ts: Date.now(), rule: {}, group: 'doc', curated: true, items: [], hidden: [] }] });
     await until(p, () => document.querySelector('#tree .file[data-path="sheet:sElse/"]') && document.querySelector('#tree summary[data-name="Curated"] ~ .kids .file[data-path="sheet:sCur/"]'), null, 15000);
     check(t, await p.evaluate(() => /1$/.test(document.querySelector('#tree .file[data-path="sheet:sElse/"]').textContent)), 'a sheet made on another device shows in the list without a reload, with its count; a curated one under “Curated”');
     // On a phone: the page inside the screen, a passage a full touch target, the dialog inside the screen.
@@ -3340,16 +3342,106 @@ const checks = [
     await until(m, () => document.querySelector('article.sheetPage .sheetRow .quote'));
     const ph = await m.evaluate(() => { const q = document.querySelector('article.sheetPage .sheetRow .quote').getBoundingClientRect(), a = document.querySelector('article.sheetPage'); return { h: q.height, right: q.right, wide: document.documentElement.scrollWidth, over: a.scrollWidth > a.clientWidth + 1 }; });
     check(t, ph.h >= 44 && ph.right <= 390 && ph.wide <= 390 && !ph.over, `on a phone the sheet is inside the screen and a passage is at least 44 px to press (${JSON.stringify(ph)})`);
-    await m.evaluate(() => [...document.querySelectorAll('article.sheetPage .editFront button')].find((x) => /change what it finds/.test(x.textContent)).click());
+    await m.evaluate(() => [...document.querySelectorAll('article.sheetPage .editFront button')].find((x) => /the notes it finds/.test(x.textContent)).click());
     await until(m, () => document.querySelector('#gate .card.sheetAsk'));
     const dlg = await m.evaluate(() => { const c = document.querySelector('#gate .card.sheetAsk').getBoundingClientRect(); return { left: c.left, right: c.right, top: c.top, bottom: c.bottom }; });
     check(t, dlg.left >= 0 && dlg.right <= 390 && dlg.top >= 0 && dlg.bottom <= 844, `and its dialog is inside the screen (${JSON.stringify(dlg)})`);
     // Deleted: asked twice, gone from the hub; the notes are where they were.
-    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((x) => x.textContent === 'delete sheet').click());
+    // An old sheet moved into a collection: its id kept, the same notes found, its old address going on to it.
+    await open(p, 'sheet:sElse/');
+    await until(p, () => [...document.querySelectorAll('.pane.active .editFront button')].some((x) => x.textContent === 'make it a collection…'));
+    const oldRows = await p.evaluate(() => [...document.querySelectorAll('.pane.active .sheetRow')].map((r) => r.dataset.id).join());
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((x) => x.textContent === 'make it a collection…').click());
+    await until(p, () => /notes of a collection/.test(document.querySelector('#gate')?.textContent || ''));
+    await p.click('#gate button.main');
+    await until(p, () => decodeURIComponent(location.search).includes('collection:sElse/') || document.querySelector('.pane.active article.sheetPage .collShow'), null, 8000);
+    for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections?.some((c) => c.id === 'sElse'); i++) await p.waitForTimeout(100);
+    const moved = cfg.collections.find((c) => c.id === 'sElse');
+    const newRows = await p.evaluate(() => [...document.querySelectorAll('.pane.active .sheetRow')].map((r) => r.dataset.id).join());
+    check(t, moved?.show === 'notes' && JSON.stringify(moved.rule) === JSON.stringify({ where: ['sheetdocs/'] }) && moved.notes?.words === 'other type' && !cfg.sheets.some((x) => x.id === 'sElse') && newRows === oldRows && newRows.length > 0, `“make it a collection…”: its id kept, its place what it holds, the same notes found (${oldRows} → ${newRows}; ${JSON.stringify(moved)})`);
+    await open(p, 'sheet:sElse/');
+    await until(p, () => document.querySelector('.pane.active .collShow button[data-show="notes"][aria-pressed="true"]'), null, 8000);
+    check(t, true, '  and its old address goes on to the collection, showing its notes');
+    // Items | Notes on its page.
+    await p.click('.pane.active .collShow button[data-show="items"]');
+    await until(p, () => !document.querySelector('.pane.active .sheetRow') && document.querySelector('.pane.active .collShow button[data-show="items"][aria-pressed="true"]'));
+    for (let i = 0; i < 40 && (cfg = await api('/api/config')).collections.find((c) => c.id === 'sElse').show; i++) await p.waitForTimeout(100);
+    check(t, !cfg.collections.find((c) => c.id === 'sElse').show, '“Items” shows what it holds, and is kept on the hub');
+    await p.click('.pane.active .collShow button[data-show="notes"]');
+    await until(p, () => document.querySelector('.pane.active .sheetRow'));
+    // Deleted: asked twice, gone from the hub; the notes are where they were.
+    await open(p, sp);
+    await until(p, () => [...document.querySelectorAll('.pane.active .editFront button')].some((x) => x.textContent === 'delete collection'));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].find((x) => x.textContent === 'delete collection').click());
     check(t, await p.evaluate(() => /really delete/.test([...document.querySelectorAll('.pane.active .editFront button')].at(-1).textContent)), 'deleting asks again first');
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].at(-1).click());
-    for (let i = 0; i < 40 && (cfg = await api('/api/config')).sheets?.some((s) => s.id === made.id); i++) await p.waitForTimeout(100);
-    check(t, !cfg.sheets.some((s) => s.id === made.id) && (await api('/api/notes')).length === n0 + 5, 'deleted, it is gone from the hub and every highlight and note is where it was');
+    for (let i = 0; i < 40 && (cfg = await api('/api/config')).collections?.some((s) => s.id === made.id); i++) await p.waitForTimeout(100);
+    check(t, !cfg.collections.some((s) => s.id === made.id) && (await api('/api/notes')).length === n0 + 5, 'deleted, it is gone from the hub and every highlight and note is where it was');
+  }],
+  ['clips in sheets, replies on a sheet', async (t) => {
+    // ORGANIZATION.md, step 7 and Section 12's steps 1 and 2: a collection that shows notes with "include clips" has each
+    // clip as a passage, its text read only near the screen; sixty rows at a time; "reply" under a passage writes a
+    // note that answers it (under a clip, a note on the clip) and says which page it was written on.
+    rmSync(join(ws, 'Focus Aid clips', 'sheettest'), { recursive: true, force: true });   // its own folder: the fixture's clips are another check's
+    const clip = (i) => `Focus Aid clips/sheettest/clip ${String(i).padStart(2, '0')}.md`;
+    for (let i = 1; i <= 65; i++) await fetch(base + '/api/upload?path=' + encodeURIComponent(clip(i)), { method: 'POST', body: `---\ntitle: "Clip ${i}"\ntags: [reading]\n---\n\nThe words of clip number ${i}, on consensus.\n` });
+    const hl = await api('/api/notes', 'POST', { doc: clip(2), quote: 'The words of clip number 2', text: '' });
+    const was = (await api('/api/config')).collections || [];
+    await api('/api/config', 'PUT', { collections: [...was.filter((c) => c.id !== 'clipsheet'), { id: 'clipsheet', name: 'Clips here', v: 2, tags: [], show: 'notes', notes: { clips: true }, rule: { where: ['Focus%20Aid%20clips/sheettest/'] }, items: [] }] });
+    const p = await page(t);
+    await open(p, 'collection:clipsheet/');
+    await until(p, () => document.querySelectorAll('.pane.active .sheetRow.sheetClip').length > 0, undefined, 10000);
+    const first = await p.evaluate(() => ({ rows: document.querySelectorAll('.pane.active .sheetRow').length, clips: document.querySelectorAll('.pane.active .sheetRow.sheetClip').length, more: document.querySelector('.pane.active .kindMore')?.textContent || '', count: document.querySelector('.pane.active .sheetCount').textContent }));
+    check(t, first.rows === 60 && /show 6 more \(6 left\)/.test(first.more) && /66 passages/.test(first.count), `sixty rows at a time: 65 clips and a highlight in one (${JSON.stringify(first)})`);
+    // A clip's time is its file's (the list gives seconds): this year, and found by "the last 7 days".
+    const dated = await p.evaluate(() => document.querySelector('.pane.active .sheetRow.sheetClip .meta')?.textContent || '');
+    const week = await api('/api/config');
+    // As the reader sends it (X-Hub-Reader 6): from a sender that does not say, the hub keeps a group's notes view as stored.
+    const put = await (await fetch(base + '/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Hub-Reader': '6' }, body: JSON.stringify({ base: week.rev, collections: week.collections.map((c) => (c.id === 'clipsheet' ? { ...c, notes: { clips: true, days: 7 } } : c)) }) })).json();
+    if (!put.collections?.some((c) => c.id === 'clipsheet' && c.notes?.days === 7)) throw new Error('the week rule not stored: ' + JSON.stringify(put).slice(0, 200));
+    await p.waitForLoadState('networkidle').catch(() => {});   // nothing of the page's in flight to be cut off by the reload
+    await p.reload();
+    await open(p, 'collection:clipsheet/');
+    await until(p, () => /the last 7 days/.test(document.querySelector('.pane.active .sheetRule')?.textContent || ''), undefined, 10000);
+    const weekCount = await p.evaluate(() => document.querySelector('.pane.active .sheetCount')?.textContent || '');
+    check(t, dated.includes(String(new Date().getFullYear())) && /66 passages/.test(weekCount), `a clip is dated by its file, and "the last 7 days" finds it (${JSON.stringify({ dated, weekCount })})`);
+    await until(p, () => /clip number \d+, on consensus/.test(document.querySelector('.pane.active .sheetClip .sheetClipText')?.textContent || ''), undefined, 10000);
+    const lazy = await p.evaluate(() => { const r = [...document.querySelectorAll('.pane.active .sheetClip .sheetClipText')]; return { firstRead: /consensus/.test(r[0].textContent), lastWaits: r.at(-1).textContent.trim() === '…', front: /title:|tags:/.test(r[0].textContent) }; });
+    check(t, lazy.firstRead && lazy.lastWaits && !lazy.front, `a clip's text is read when its row is near the screen, not before; its front matter is not shown (${JSON.stringify(lazy)})`);
+    await p.evaluate(() => document.querySelector('.pane.active .kindMore').click());
+    await until(p, () => document.querySelectorAll('.pane.active .sheetRow').length === 66);
+    check(t, true, '  “show more” draws the rest');
+    // A reply under a clip.
+    await p.evaluate(() => { const row = document.querySelector('.pane.active .sheetRow.sheetClip'); [...row.querySelectorAll('.meta button')].find((b) => b.textContent === 'reply').click(); });
+    await until(p, () => document.querySelector('.pane.active .sheetAnswer textarea'));
+    const which = await p.evaluate(() => document.querySelector('.pane.active .sheetAnswer').closest('.sheetRow').dataset.clip);
+    // The page drawn again while a reply is being written (a note made on another device): the box and its words stay.
+    await p.fill('.pane.active .sheetAnswer textarea', 'written under');
+    await p.evaluate(() => { document.querySelector('.pane.active .sheetAnswer textarea').dataset.old = '1'; });
+    const other = await api('/api/notes', 'POST', { doc: 'trips/notes.md', quote: '', text: 'made elsewhere meanwhile' });
+    await until(p, () => { const a = document.querySelector('.pane.active .sheetAnswer textarea'); return !!a && !a.dataset.old; }, undefined, 10000);
+    const kept = await p.evaluate(() => { const a = document.querySelector('.pane.active .sheetAnswer textarea'); return { words: a.value, row: a.closest('.sheetRow').dataset.clip, focused: document.activeElement === a }; });
+    check(t, kept.words === 'written under' && kept.row === which && kept.focused, `drawn again while a reply is being written, the box opens again with its words, under its row, still focused (${JSON.stringify(kept)})`);
+    await fetch(base + '/api/notes/' + other.id, { method: 'DELETE' });
+    await p.fill('.pane.active .sheetAnswer textarea', 'written under the clip');
+    await p.click('.pane.active .sheetAnswer button.main');
+    let notes, mine;
+    for (let i = 0; i < 50 && !(mine = (notes = await api('/api/notes')).find((n) => n.text === 'written under the clip')); i++) await p.waitForTimeout(100);
+    check(t, mine?.doc === which && !mine.replyTo && mine.via?.sheet === 'clipsheet' && !mine.quote, `a reply under a clip is a note on the clip, saying which page it was written on (${JSON.stringify(mine)})`);
+    await until(p, (w) => [...document.querySelectorAll('.pane.active .sheetRow.sheetClip')].some((r) => r.dataset.clip === w && /written under the clip/.test(r.querySelector('.sheetReply')?.textContent || '')), which, 10000);
+    check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .sheetRow').length === 60), '  shown under its clip, not as a row of its own');
+    // A reply under a highlight.
+    await p.evaluate((id) => { const row = document.querySelector(`.pane.active .sheetRow[data-id="${id}"]`) || [...document.querySelectorAll('.pane.active .sheetRow')].find((r) => r.dataset.id === id); row.scrollIntoView(); [...row.querySelectorAll('.meta button')].find((b) => b.textContent === 'reply').click(); }, hl.id).catch(async () => { await p.evaluate(() => document.querySelector('.pane.active .kindMore')?.click()); });
+    if (!(await p.$('.pane.active .sheetAnswer textarea'))) await p.evaluate((id) => { const row = [...document.querySelectorAll('.pane.active .sheetRow')].find((r) => r.dataset.id === id); [...row.querySelectorAll('.meta button')].find((b) => b.textContent === 'reply').click(); }, hl.id);
+    await until(p, () => document.querySelector('.pane.active .sheetAnswer textarea'));
+    await p.fill('.pane.active .sheetAnswer textarea', 'an answer to the highlight');
+    await p.click('.pane.active .sheetAnswer button.main');
+    for (let i = 0; i < 50 && !(mine = (await api('/api/notes')).find((n) => n.text === 'an answer to the highlight')); i++) await p.waitForTimeout(100);
+    check(t, mine?.replyTo === hl.id && mine.doc === clip(2) && mine.via?.sheet === 'clipsheet', `a reply under a highlight answers it (${JSON.stringify(mine)})`);
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, collections: left.collections.filter((c) => c.id !== 'clipsheet') });
+    for (const n of await api('/api/notes')) if (n.doc.startsWith('Focus Aid clips/sheettest/')) await fetch(base + '/api/notes/' + n.id, { method: 'DELETE' });
+    rmSync(join(ws, 'Focus Aid clips', 'sheettest'), { recursive: true, force: true });   // its own folder: the fixture's clips are another check's
   }],
   ['item menu', async (t) => {
     // The same few actions wherever a thing is seen: from the context menu on a computer, a long press on a phone.

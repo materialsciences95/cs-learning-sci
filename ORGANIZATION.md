@@ -290,7 +290,7 @@ Each step is usable on its own and can be undone. Nothing deletes or moves a fil
 5. **Existing folders become tags** (the migration of Section 8), through the one-time "Move over" page: a report first, a review per folder, a copy of the settings kept, and the "show storage folders" switch.
 6. **Metadata:** read from files, edited in the hub, edited in bulk. Music's display rule fully on its metadata. The Music page tailored to listening; the quick voice memo button; the Studio page.
 6½. **A sync dialog for conflicts and merges** (asked 22 November: "must need a sync dialog then, for conflicts, same w merges"; "simple cases go thru"): collections sent one at a time with records as tags are (what is left of F1); when both sides changed the same collection or tag, the two side by side, keep one or both; an upload that merges into the same bytes at another path says where and asks. What only one side changed goes through by itself. *Built (22 November): `TODO.md`, "The sync dialog"; `REVIEW.md` 161. Collections go one at a time with a rev each, brought together item by item against the hub's list as the device last had it; a tag's clash is a rename two ways (the rest goes by its records).*
-7. **Sheets folded into Collections;** Clip as a Kind.
+7. **Sheets folded into Collections;** Clip as a Kind. *Built 22 November ("Step 7 in depth", "Where it stands").*
 8. **Content identity everywhere** (if you confirm it): the same bytes are one item across devices and uploads; where each file came from shown.
 
 Each step updates `TODO.md`, `REVIEW.md`, `server-cpp/API.md` and `CLAUDE.md`, as the repository requires, and is checked with the server stopped.
@@ -541,6 +541,8 @@ For every step: a module of its own in `hub/js/` with "nothing of the reader in 
 
 #### Step 7 in depth. Sheets folded into Collections; Clip as a Kind
 
+**Where it stands (22 November): built** (`TODO.md`, "Step 7"; `REVIEW.md` 162), on `feature/step-7`, its pull request into `claude/new-system`, as designed below with Section 12's steps 1 and 2, with these differences. (1) The note-only parts are not added to `rules.js`: a collection that shows notes carries a sheet's rule as a field of its own, `notes` (types, kinds note/highlight, a time, words, and `clips`), cleaned as a sheet's rule is on both sides, and the place is what the collection holds (a collection holding nothing covers every document); so the rule for things and the rule for notes stay apart. (2) `show` is `"notes"` or `"both"`, left out for items alone; `group` is left out for by document. (3) The hand arrangement (`curated`, `order`, `hidden`) is kept and carried but not drawn, as it was not for sheets. (4) The clip's id from its front matter (the first hole below) is left for Section 12's step 3, with Focus Aid's side: a reply holds its clip by path until then. (5) Old sheets are moved into collections from a press (a sheet's menu, or the Sheets section's "move the sheets into collections…"), not by themselves, and a new sheet is made as a collection. Measured with 20,000 notes (`TODO.md`, "Step 7"). Not seen on the iPhone; not built on Windows.
+
 **Approach.** After step 3 there is one rule language and Collections that carry rules. A sheet then is a Collection with one more field saying it shows notes. Do it in this order: (a) Section 12's first two steps (clips in sheets, replies on a sheet's passages), which the plan says can be built on `main` before anything else; (b) the note-only parts added to `rules.js`; (c) sheets translated into Collections; (d) the sheet's page and the Collection's page made one page with two views.
 
 **Design.**
@@ -723,8 +725,8 @@ Your clips are mixed, so nothing should flow by default. **Proposed, one rule la
 
 ### Order, for this part
 
-1. **Clips in sheets**, on `main`, hub only. No sync needed; works with the hand export.
-2. **Replies on a sheet's passages.**
+1. **Clips in sheets**, on `main`, hub only. No sync needed; works with the hand export. *Built 22 November with step 7 of Section 10 (`TODO.md`, "Step 7").*
+2. **Replies on a sheet's passages.** *Built with it: a reply carries `via`, the page it was written on; shown in Focus Aid too is left for its side.*
 3. **Focus Aid exports the document's id and its URL.**
 4. **Focus Aid joins the suite:** its own sync between its devices, with pairing.
 5. **Clips delivered to the hub by rule,** with the controls above on both sides.
