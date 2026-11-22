@@ -4467,7 +4467,9 @@ const checks = [
     await p.fill('#organize .orgBar input[type="search"]', 'sorting, ch1');
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 1);
     await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
-    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
+    // Any term: the three Sorting files and whatever else holds "ch1" (other checks of the suite add such files before
+    // this one: the table is the whole workspace), never one holding neither.
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.filter((r) => r.dataset.path.startsWith('Sorting/')).length === 3 && rows.length >= 3; });
     check(t, true, 'two terms: the file with both; switched to any term, every file with either');
     await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
     await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
@@ -4654,6 +4656,26 @@ const checks = [
     await p.reload();
     await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
     const lineOf = (want) => p.evaluate((w) => [...document.querySelectorAll('#found .hit')].find((h) => h.querySelector('b')?.textContent === w)?.querySelector('small')?.textContent || '', want);
+    // Each line that is a file shows its Kind first, then the tags and collections it is in, those the search matches
+    // marked (22 November 2026, asked: "Kind should show on search result items … before its matching tags and collections").
+    const marks = (path) => p.evaluate((w) => { const h = [...document.querySelectorAll('#found .hit')].find((x) => x.dataset.path === w && x.querySelector('.hitMeta')); return h ? [...h.querySelector('.hitMeta').children].map((c) => (c.classList.contains('on') ? '*' : '') + c.className.split(' ')[0] + ':' + c.textContent) : null; }, path);
+    await p.fill('#find', 'paxos');
+    await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/paxos.md' && h.querySelector('.hitMeta .hitColl')));
+    let m = await marks('terms/paxos.md');
+    check(t, m?.[0] === 'hitKind:Document' && m.includes('hitColl:Reading list'), `a file found: its Kind first, then the collection it is in (${JSON.stringify(m)})`);
+    await p.fill('#find', 'raft, distributed');
+    await until(p, () => document.querySelector('#found button.findAny'));
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());   // any term: the file has "raft", the tag "distributed"
+    await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/raft.md' && h.querySelector('.hitMeta .hitTag')));
+    m = await marks('terms/raft.md');
+    check(t, m?.[0] === 'hitKind:Document' && m[1] === '*hitTag:#distributed-systems', `  a tag it carries that the search matches, after its Kind and marked (${JSON.stringify(m)})`);
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());   // every term again
+    for (const [typed, path, kind] of [['cs-learning', 'cs-learning.epub', 'Book'], ['photo-1', 'trips/pictures/photo-1.png', 'Picture']]) {
+      await p.fill('#find', typed);
+      await until(p, (w) => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path?.startsWith(w) && h.querySelector('.hitMeta .hitKind')), path);
+      const k = await p.evaluate((w) => [...document.querySelectorAll('#found .hit')].find((h) => h.dataset.path?.startsWith(w) && h.querySelector('.hitMeta'))?.querySelector('.hitKind')?.textContent, path);
+      check(t, k === kind, `  ${typed}: "${kind}" (${k})`);
+    }
     for (const typed of ['distributed', '#distrib']) {
       await p.fill('#find', typed);
       await until(p, () => [...document.querySelectorAll('#found .hit b')].some((b) => b.textContent === '#distributed-systems'));

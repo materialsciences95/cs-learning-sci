@@ -559,6 +559,15 @@
   .hit b { display: block; font-weight: 600; }
   .hit small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hit span { display: block; overflow-wrap: anywhere; }
+  /* A result's Kind, then the tags and collections it is in (drawFound, hitMeta; 22 November 2026): small marks over
+     the line, the Kind's filled, those the search matches in ink and heavier, the rest muted. Labels, not buttons. */
+  .hit .hitMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 2px 0; }
+  .hit .hitMeta span { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; overflow: hidden; white-space: nowrap; padding: 0 4px; border-radius: var(--r-xs); font: 12px/1.5 var(--head); color: var(--muted); }
+  .hit .hitMeta .hitKind { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); font-weight: 600; }
+  .hit .hitMeta .hitKind svg { flex: none; width: 12px; height: 12px; }
+  .hit .hitMeta :is(.hitTag, .hitColl) { border: 1px solid var(--rule); }
+  .hit .hitMeta .hitColl { font-style: italic; }   /* a collection's name, beside the tags' "#" */
+  .hit .hitMeta .on { color: var(--ink); font-weight: 600; border-color: var(--muted); }
   .hit:hover b { color: var(--accent); }
   .hit { position: relative; }
   .hit .pickBtn, .hit .refBtn { position: absolute; top: 4px; right: 0; }   /* tagging what was found, or referring to it in a note */

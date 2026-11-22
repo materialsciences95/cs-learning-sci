@@ -5312,11 +5312,13 @@ function drawFound() {
   foundEl.hidden = !finding;
   if (!finding) return;
   // `open` is how to come back to this result: it is kept, with the words, as the latest search (see keepSearch).
-  const row = (title, where, text, go, open) => {
+  // `about`: the file the line is (by its name, a line in it, a note on it), whose Kind and groups it shows (hitMeta).
+  const row = (title, where, text, go, open, about) => {
     const r = el('div', 'hit');
     r.tabIndex = 0;
     r.setAttribute('role', 'button');
     r.append(el('b', '', title));
+    if (about) r.append(hitMeta(about));
     if (where) r.append(el('small', '', where));
     if (text) r.append(el('span', '', text));
     // What it is, for a group being made or a reference in a note (see refParts): a note, or a file (at one of its saved links).
@@ -5326,6 +5328,34 @@ function drawFound() {
     foundEl.append(r);
   };
   const some = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  // The Kind of the file a line is, then the tags and collections it is in (22 November 2026, asked: "Kind should show
+  // on search result items from the global search, small overlay showing the kind of the file the result is, before its
+  // matching tags and collections"): a small mark with the Kind's sign and word (js/kinds.js; a page of a book is of
+  // its book's), then its tags and collections, those the search matches first and marked (`on`), three at most, then
+  // "+N". Labels, not buttons: the whole line is the button. Nothing locked is named: a locked file shows its Kind
+  // only (its name says as much), and a locked tag or collection is never listed.
+  const tagNames = new Map(tagsShown().map((g) => [g.tag.toLowerCase(), g.tag])), lockedTags = Object.keys(tagLocks()).map((k) => k.toLowerCase());
+  const openColls = collections.filter((c) => c.name && !collLocks()[c.id]), terms = findTag ? [] : findTerms;
+  const tagOn = (t) => (findTag ? findTag.tags.has(t) : terms.some((x) => tagMatches(t, x.text)));
+  const collOn = (c) => !findTag && terms.length > 0 && foundFind(terms, c.name, true) > 0;
+  const hitMeta = (path) => {
+    const m = el('div', 'hitMeta'), book = isBookPage(path) ? bookOf(path) : '', whole = book || path;
+    const k = kindById(itemKind({ path: whole, links: !!docOf(path)?.links, source: !book && isSource(path) }));
+    if (k) {
+      const kind = el('span', 'hitKind');
+      kind.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[k.sign] || KIND_ICONS.docs}</svg>`;
+      kind.append(HIT_KIND[k.id] || k.name);
+      kind.title = `Kind: ${k.name}`;
+      m.append(kind);
+    }
+    if (gateOf(path)) return m;
+    const tags = [...docTags(path)].filter((t) => !lockedTags.some((l) => isUnder(t, l))).map((t) => ({ on: tagOn(t), text: '#' + (tagNames.get(t) || t), cls: 'hitTag' }));
+    const colls = openColls.filter((c) => { const has = membersIn(c.id); return has.has(path) || (book && has.has(book)); }).map((c) => ({ on: collOn(c), text: c.name, cls: 'hitColl' }));
+    const all = [...tags, ...colls].sort((a, b) => b.on - a.on);   // matching first; tags before collections otherwise, as they came
+    for (const g of all.slice(0, 3)) { const x = el('span', g.cls + (g.on ? ' on' : ''), g.text); if (g.cls === 'hitColl') x.title = 'Collection'; m.append(x); }
+    if (all.length > 3) m.append(el('span', 'hitMore', `+${all.length - 3}`));
+    return m;
+  };
   // "#name" with no group of that name: the groups there are, as marks to press.
   if (findTag && !findTag.tags.size) {
     const every = tagsShown(true), near = every.filter((g) => g.tag.toLowerCase().includes(findTag.name)), list = near.length ? near : every;
@@ -5356,11 +5386,11 @@ function drawFound() {
     // A book is one line: found by its own name, it opens where it was last read; found by a page's name, at that page.
     if (d.book) {
       const page = (findTerms.length ? foundFind(findTerms, d.book + ' ' + d.title, findAny()) : d.book.toLowerCase().includes(finding)) ? null : d.pages[0], to = page ? page.path : bookTarget({ book: d.book, pages: docs.filter((x) => inBook(d.book, x.path) && inView(x)) });
-      row(d.title, shortPath(folderOf(d.path)), page ? page.title : 'Book', (e) => openDoc(to, { side: e.metaKey || e.ctrlKey || e.altKey }), { path: to });
+      row(d.title, shortPath(folderOf(d.path)), page ? page.title : 'Book', (e) => openDoc(to, { side: e.metaKey || e.ctrlKey || e.altKey }), { path: to }, to);
       continue;
     }
     const name = d.path.split('/').pop(), locked = gateOf(d.path);
-    row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path });
+    row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path }, d.path);
   }
   // Lines in the same document stay in their order; the documents go by freshness. Notes: by their document, then the newest first.
   // A line that holds a term as typed comes before one found by keywords alone; then by the document's freshness.
@@ -5372,17 +5402,17 @@ function drawFound() {
     // The highlights and notes, in the order of the documents they are on, then as they were made.
     const words = findTag.words, mine = taggedNotes(findTag.tags).filter((n) => !words || ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(words));
     mine.sort(newest);
-    for (const n of mine.slice(0, 100)) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
+    for (const n of mine.slice(0, 100)) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined }, n.doc);
     const tags = [...findTag.tags].map((t) => '#' + t).join(', ');
     foundEl.prepend(el('div', 'sub', `${tags}: ${some(names.length, 'file')}${names.length > most ? ` (the first ${most})` : ''}, ${mine.length} ${mine.length === 1 ? 'highlight or note' : 'highlights and notes'}${mine.length > 100 ? ' (the first 100)' : ''}${findTag.words ? ` with \u201c${findTag.words}\u201d` : ''}`));
     return;
   }
   for (const h of hits) {
     // A line of a document opens it there. What was found in a file of saved links is one of its items: the file opens at that item's card, or its row.
-    if (h.item != null) row(titleOf(docOf(h.path)), shortPath(h.path) + ', saved link', h.text, (e) => openDoc(h.path, { hash: 'item=' + h.item, side: aside(e) }), { path: h.path, hash: 'item=' + h.item });
-    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async (e) => { await openDoc(h.path, { side: aside(e) }); showFound(state.active, whereFind(findTerms, h.text).word || q); }, { path: h.path, words: whereFind(findTerms, h.text).word || q });
+    if (h.item != null) row(titleOf(docOf(h.path)), shortPath(h.path) + ', saved link', h.text, (e) => openDoc(h.path, { hash: 'item=' + h.item, side: aside(e) }), { path: h.path, hash: 'item=' + h.item }, h.path);
+    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async (e) => { await openDoc(h.path, { side: aside(e) }); showFound(state.active, whereFind(findTerms, h.text).word || q); }, { path: h.path, words: whereFind(findTerms, h.text).word || q }, h.path);
   }
-  for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
+  for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined }, n.doc);
   // What is put away on this device is left out of the results, and said to be.
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => matchesFind(d) && putAway(d.path))).length + (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && putAway(h.path)).length;
   if (away) foundEl.prepend(asideNote(away, drawFound));
@@ -5461,6 +5491,9 @@ function showFound(pane, q) {
 // a folder of nothing but pictures. Beside anything else, pictures are company (a cover with an album, the figures
 // of a text) and do not make a mix. Each folder's line carries the sign of its kind, and the folders added to the
 // workspace are listed under the five kinds (CATS), each kind one line that opens out.
+// A Kind's word on one thing (a search result's mark: drawFound): the singular, but where the Kind's own name says it
+// better of one thing (music, code, a saved page).
+const HIT_KIND = { book: 'Book', document: 'Document', music: 'Music', recording: 'Recording', picture: 'Picture', video: 'Video', clip: 'Clip', web: 'Web archive', code: 'Code' };
 const KIND_ICONS = {
   mixed: '<path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v7H3zM14 15h7v7h-7z"/>',
   audio: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
