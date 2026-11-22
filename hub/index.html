@@ -2066,6 +2066,15 @@
   .sheetRow .sheetReply { margin: 4px 0 0 32px; padding-left: 10px; border-left: 2px solid var(--rule); }
   .sheetRow .sheetReply p { margin: 0 0 4px; }
   .sheetRow .meta { margin: 4px 0 0 14px; font: var(--fs-xs) var(--head); color: var(--muted); }
+  /* A clip as a passage, a reply written on the page, and Items | Notes on a collection's (ORGANIZATION.md, step 7). */
+  .sheetRow.sheetClip .quote { font-style: normal; font-weight: 600; color: var(--ink); border-left-color: var(--rule); }
+  .sheetRow .sheetClipText { margin: 0 0 4px 14px; max-height: 360px; overflow: hidden; }
+  .sheetRow .sheetClipText p { margin: 0 0 4px; }
+  .sheetRow .sheetClipText img { max-width: 100%; height: auto; }
+  .sheetRow .sheetMore { margin: 4px 0 0 32px; }
+  .sheetRow .sheetAnswer { margin: 6px 0 0 32px; }
+  .sheetRow .sheetAnswer textarea { width: 100%; box-sizing: border-box; font: inherit; }
+  .collShow { margin: 8px 0; }
   #gate .card.sheetAsk { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
   .sheetAsk .sheetPart { margin: 12px 0 0; }
   #gate .sheetAsk input[hidden] { display: none !important; }

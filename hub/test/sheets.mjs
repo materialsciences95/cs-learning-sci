@@ -1,7 +1,7 @@
 // The sheets' helpers (hub/js/sheets.js) on their own, in Node: what is a sheet and what is not, the merge of two
 // lists made apart, what a rule finds (each part, and all of them), a carried note shown once, and the three layouts.
 //   node test/sheets.mjs
-import { validSheets, validRule, merge, threads, matches, matching, grouped, ruleLine, newId, sheetPath, isSheetPath, sheetIdOf, ID } from '../js/sheets.js';
+import { validSheets, validRule, merge, threads, matches, matching, grouped, ruleLine, newId, sheetPath, isSheetPath, sheetIdOf, ID, onClip, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from '../js/sheets.js';
 
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
@@ -80,6 +80,47 @@ const names = { typeName: (t) => t[0].toUpperCase() + t.slice(1), whereName: (t)
 check(ruleLine({}, names) === 'every highlight and note', 'a line: the empty rule');
 check(ruleLine({ types: ['question', 'unclear'], kinds: ['note'], where: ['maths/', '#exam'], days: 30, words: 'proof' }, names) === 'Question, Unclear · with a note · in maths, #exam · the last 30 days · “proof”', 'a line: every part: ' + ruleLine({ types: ['question', 'unclear'], kinds: ['note'], where: ['maths/', '#exam'], days: 30, words: 'proof' }, names));
 check(ruleLine({ since: 5 }, names) === 'since 1 Nov' && ruleLine({ days: 1 }, names) === 'the last day', 'a line: since a day, and one day');
+
+// Clips in sheets (ORGANIZATION.md, Section 12, steps 1 and 2): a clip the rule finds is a row of its own, a bare
+// highlight with no type; the notes written under it are its replies, not rows; without "clips" nothing changes.
+{
+  const clips = [{ path: 'Focus Aid clips/mac/c1.md', title: 'On consensus', ts: now - 3 * day }, { path: 'Focus Aid clips/mac/c2.md', title: 'Old clip', ts: now - 50 * day }];
+  const isClip = (p) => p.startsWith('Focus Aid clips/');
+  const withClips = [...notes,
+    { id: 'n-c1', doc: 'Focus Aid clips/mac/c1.md', text: 'a reply to the clip', status: 'open', ts: at(1), via: { sheet: 's1' } },
+    { id: 'n-c1r', doc: 'Focus Aid clips/mac/c1.md', replyTo: 'n-c1', text: 'and under it', status: 'open', ts: at(0.5) },
+    { id: 'n-c1h', doc: 'Focus Aid clips/mac/c1.md', quote: 'a passage', text: '', status: 'highlight', ts: at(2) }];
+  const keys = (rule, extra = {}) => matching({ rule }, withClips, { now, inWhere: () => true, clips, ...extra }).map(rowKey);
+  check(!keys({}).some((k) => k.startsWith('clip:')) && keys({}).includes('n-c1'), 'without "clips": no clip rows, a reply to a clip is a note as before');
+  const all = keys({ clips: true });
+  check(all.includes('clip:Focus Aid clips/mac/c1.md') && all.includes('clip:Focus Aid clips/mac/c2.md') && !all.includes('n-c1') && all.includes('n-c1h'), `with "clips": each clip a row, the notes written under it not rows of their own, a highlight in it still one (${all})`);
+  const row = matching({ rule: { clips: true } }, withClips, { now, inWhere: () => true, clips }).find((r) => r.clip?.path.endsWith('c1.md'));
+  check(row.replies.map((x) => x.id).join() === 'n-c1,n-c1r' && rowDoc(row) === 'Focus Aid clips/mac/c1.md', 'a clip\'s row has its replies, however deep, oldest first');
+  check(!keys({ clips: true, types: ['question'] }).some((k) => k.startsWith('clip:')), 'a rule that asks for types finds no clip (a clip has none)');
+  check(keys({ clips: true, kinds: ['highlight'] }).filter((k) => k.startsWith('clip:')).length === 2 && !keys({ clips: true, kinds: ['note'] }).some((k) => k.startsWith('clip:')), 'a clip counts as a bare highlight');
+  check(keys({ clips: true, days: 7 }).filter((k) => k.startsWith('clip:')).join() === 'clip:Focus Aid clips/mac/c1.md', 'the time is its file\'s');
+  check(keys({ clips: true, words: 'consensus' }).filter((k) => k.startsWith('clip:')).length === 1 && keys({ clips: true, words: 'leader' }, { clipText: (p) => (p.endsWith('c2.md') ? 'the leader is elected' : null) }).filter((k) => k.startsWith('clip:')).join() === 'clip:Focus Aid clips/mac/c2.md', 'words: in its title, and in its text where this device has it');
+  check(keys({ clips: true, where: ['x'] }, { inWhere: (d) => d.endsWith('c2.md') }).filter((k) => k.startsWith('clip:')).length === 1, 'where: its path');
+  check(onClip({ doc: 'Focus Aid clips/a.md', text: 'x' }, isClip) && !onClip({ doc: 'Focus Aid clips/a.md', text: 'x', quote: 'y' }, isClip) && !onClip({ doc: 'Focus Aid clips/a.md', text: 'x', replyTo: 'z' }, isClip) && !onClip({ doc: 'a.md', text: 'x' }, isClip), 'a reply to a clip: on a clip, on no passage, answering no note');
+  check(validRule({ clips: true }).clips === true && !('clips' in validRule({ clips: 'yes' })) && ruleLine({ clips: true }, names) === 'with clips', 'clips: true only, and said in the line');
+  check(grouped(matching({ rule: { clips: true } }, withClips, { now, inWhere: () => true, clips }), 'type', ctx).some((g) => g.key === '' && g.rows.some((r) => r.clip)), 'a clip row is laid out by type under "No type", by date by its file\'s time');
+  check(grouped(matching({ rule: { clips: true } }, withClips, { now, inWhere: () => true, clips }), 'date', ctx).flatMap((g) => g.rows).length === matching({ rule: { clips: true } }, withClips, { now, inWhere: () => true, clips }).length, '  every row once, by date');
+}
+
+// Sheets folded into collections (ORGANIZATION.md, step 7).
+{
+  const c = sheetToCollection({ id: 's9', name: 'Exam', ts: 4, rule: { types: ['question'], where: ['#exam', 'maths/', 'c/pointers.md', '#Exam'], days: 30, clips: true }, group: 'type', curated: true, items: [{ id: 'n1' }], hidden: ['n2'] }, { tagOf: (t) => (t === 'maths/' ? 'Maths' : null) });
+  check(same(c, { id: 's9', name: 'Exam', ts: 4, v: 2, tags: ['exam', 'Maths'], items: [], show: 'notes', rule: { where: ['c/pointers.md'] }, notes: { types: ['question'], days: 30, clips: true }, group: 'type', curated: true, order: [{ id: 'n1' }], hidden: ['n2'] }), 'a sheet as a collection: its id kept, a tag and a folder that is a tag\'s become its tags (each once), another place its rule, the rest its notes rule, its layout and arrangement kept: ' + JSON.stringify(c));
+  const plain = sheetToCollection({ id: 's8', name: 'All', rule: {}, group: 'doc' });
+  check(same(plain, { id: 's8', name: 'All', v: 2, tags: [], items: [], show: 'notes' }) && !holdsBy(plain) && holdsBy(c), 'one with no places holds nothing by any part (so its notes are every document\'s)');
+  check(showsNotes(c) && showsNotes({ show: 'both' }) && !showsNotes({ show: 'items' }) && !showsNotes({}), 'what shows notes');
+  check(same(notesRule({ notes: { types: ['q'], where: ['x/'] } }), { types: ['q'] }), 'a collection\'s notes rule has no places of its own');
+  // The same notes as the sheet found, the places now what the collection holds.
+  const sheet = { rule: { types: ['question'], where: ['maths/'] } }, inMaths = (d) => d.startsWith('maths/');
+  const before = matching(sheet, notes, { now, inWhere: inMaths }).map(rowKey), coll = sheetToCollection({ id: 'x', name: 'x', ...sheet }, { tagOf: () => 'maths' });
+  const after = matching({ rule: notesRule(coll) }, notes, { now, inWhere: () => true, member: inMaths }).map(rowKey);
+  check(same(before, after), `translated, it finds what the sheet found (${after})`);
+}
 
 console.log(bad ? `${bad} of ${n} FAILED` : `PASS: ${n} checks (sheets)`);
 process.exit(bad ? 1 : 0);

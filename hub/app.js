@@ -21,7 +21,7 @@ import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, S
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { CLIPS_DIR } from './js/kinds.js';
-import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
+import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
 // (sw.js keeps both), so this page never pairs one version's files with another's. Its text anchors and its highlights
@@ -101,8 +101,9 @@ function switchHub(url, doc) {
 const unreachable = (opts) => Object.assign(new Error('The server is not reachable.'), { offline: true, method: opts.method || 'GET' });
 // Which reader this is, as far as the shapes it reads and writes go (ORGANIZATION.md, step 5): sent with every request,
 // kept by the hub with the device, so the Move over page can say which devices have not started on it yet. 5: tags that
-// nest, collections as groups of tags, locks on tags and collections, the Move over record.
-const READER_V = 5;
+// nest, collections as groups of tags, locks on tags and collections, the Move over record. 6 (step 7): a group's notes
+// view (show, notes, group, curated, order, hidden); the hub keeps those as stored for a reader before 6, which drops them.
+const READER_V = 6;
 async function call(url, opts = {}) {
   // Known to be out of reach: nothing waits on it. Only the regular look for
   // the server (`probe`) goes out, and everything resumes when that succeeds.
@@ -3393,7 +3394,9 @@ function seeStamps(list, key = 'stamps') {
 // ---- the outbox: changes are applied here first, then sent ------------------------
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const makeNote = (fields) => ({ id: newId(), heading: '', headingText: '', quote: '', type: '', text: '', ...fields, ts: new Date().toISOString(), status: fields.text ? 'open' : 'highlight' });
+let notesTick = 0;   // counts every change to the notes here, for what is worked out from them (sheetRows' memo)
 async function noteOp(op) {
+  notesTick++;
   if (op.kind !== 'del' && !op.at) op.at = stamp();   // when it was made, which is what counts, however late it is sent
   if (op.kind === 'add') notes.push(op.note);
   if (op.kind === 'set') {
@@ -4729,6 +4732,8 @@ function applyLocks() {
   for (const c of collections) docMap.set(collPath(c.id), { path: collPath(c.id), title: c.name, gallery: 'collection', side: false, front: false });
   // Each sheet's page (see sheetBody).
   for (const x of sheets) docMap.set(sheetPath(x.id), { path: sheetPath(x.id), title: x.name, gallery: 'sheet', side: false, front: false });
+  // A sheet moved into a collection (step 7, its id kept): its old address still opens, and goes on to the collection.
+  for (const c of collections) if (showsNotes(c) && !docMap.has(sheetPath(c.id))) docMap.set(sheetPath(c.id), { path: sheetPath(c.id), title: c.name, gallery: 'sheet', side: false, front: false });
   fileTagIdx = tagIdx = null;   // the tags files give themselves are the list's (see fileTagged), so before the tags' pages
   registerTags();
   forgetMembers();
@@ -12527,7 +12532,7 @@ async function showConsole(pane) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : kind === 'studio' ? 'Studio' : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || collById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : kind === 'studio' ? 'Studio' : lineName(folder)));
   scroller.append(article);
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
@@ -14854,6 +14859,7 @@ async function loadNotes({ quiet = false } = {}) {
     try {
       const got = await api('/api/notes'), shown = quiet && notesShown(notes), panel = quiet && panelShown();
       notes = got;
+      notesTick++;
       seeStamps(notes);
       saveLocal();
       wrRefreshSoon();
@@ -15351,7 +15357,7 @@ function collSide(c, where, gone) {
   if (c.parent) box.append(el('p', 'sub', 'Inside “' + (collections.find((x) => x.id === c.parent)?.name || 'another collection') + '”'));
   return box;
 }
-const CLASH_SAYS = { name: 'its name', parent: 'where it is', v: 'its kind', own: 'its own tag', rule: 'its rule', except: 'what it leaves out' };
+const CLASH_SAYS = { name: 'its name', parent: 'where it is', v: 'its kind', own: 'its own tag', rule: 'its rule', except: 'what it leaves out', show: 'what its page shows', notes: 'the notes it finds', group: 'how its notes are laid out', curated: 'its arrangement', order: 'its arrangement', hidden: 'what it hides' };
 function showSyncAsks() {
   const q = syncAsks();
   if (!q.length) return closeGate();
@@ -16608,6 +16614,24 @@ function collectionBody(article, pane, id) {
   article.append(addB, ' ', autoBtn('collection:' + id, 'collAddB'));
   const group = isGroup(c);
   if (group) article.append(groupHead(pane, id));
+  // Items, or the notes on what it holds (ORGANIZATION.md, step 7: a sheet is a collection's note view). The choice is
+  // the collection's (`show`), the same on every device.
+  if (group) {
+    const sw = el('div', 'viewAs collShow');
+    sw.setAttribute('role', 'group');
+    sw.setAttribute('aria-label', 'Show');
+    for (const [v, t] of [['items', 'Items'], ['notes', 'Notes']]) {
+      const b = el('button', '', t);
+      b.type = 'button';
+      b.dataset.show = v;
+      b.setAttribute('aria-pressed', String((c.show === 'notes') === (v === 'notes')));
+      b.title = v === 'notes' ? 'The highlights and notes on what it holds, as a sheet shows them' : 'What it holds';
+      b.onclick = () => { const want = v === 'notes' ? 'notes' : undefined; if (c.show === want || (!want && c.show !== 'notes')) return; if (want) c.show = want; else delete c.show; saveCollections(); };
+      sw.append(b);
+    }
+    article.append(sw);
+    if (c.show === 'notes') { notesView(article, pane, noteSource('collection', id)); return; }
+  }
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   const listing = el('div', 'listing collItems');
   let sizes = new Map(), asked = false, room = group ? CARDS_AT_ONCE * 2 : Infinity;   // a group may gather thousands: so many at a time
@@ -16697,7 +16721,11 @@ function collectionActs(id) {
   drop.title = 'Take this collection out of the list. Nothing in it is removed from the hub.';
   drop.onclick = () => { if (drop.textContent === 'delete collection') return (drop.textContent = isGroup(c) ? 'really delete? (its tags and what carries them stay)' : 'really delete? (nothing in it is removed)'); const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(id); if (up && docOf(up)) openDoc(up); };
   // A group of tags does not nest (decided 21 November 2026): nothing goes inside it, and it is not moved into another.
-  return isGroup(c) ? [add, rules, rename, drop] : [add, inside, rename, move, rules, drop];
+  // Its notes view (step 7): what of the notes on what it holds it shows (a sheet's rule, without places).
+  const notesB = el('button', '', 'the notes it finds…');
+  notesB.title = 'The highlight types, kinds, time and words of the notes it shows under “Notes”, and whether clips are among them';
+  notesB.onclick = () => askSheet(null, null, id);
+  return isGroup(c) ? [add, rules, ...(c.show === 'notes' ? [notesB] : []), rename, drop] : [add, inside, rename, move, rules, drop];
 }
 // The collections, in the file list: one section, each collection a line that opens out to the collections in it and
 // then its items (a folder as its lines, a file as its line, a tag as a mark, another collection as a line to its page).
@@ -16805,20 +16833,26 @@ function drawCollections(section, draw, root, counts) {
 // headings: "curated") is the plan's second step; its shape is kept and sent already, and nothing here arranges yet.
 let sheets = [];
 const sheetById = (id) => sheets.find((s) => s.id === id);
+let clipsRoot = null;
 function loadSheets() {
+  if (clipsRoot !== config.root) { clipsRoot = config.root; clipTexts.clear(); clipWords.clear(); clipWordsSize = 0; }   // another workspace: its clips are others
   const root = config.root, mine = validSheets(store.get('sheets:' + root)), theirs = validSheets(config.sheets), due = store.get('sheetsDue:' + root);
   sheets = due && mine ? mergeSheets(theirs || [], mine) : theirs || mine || [];
+  const moved = sheets.length - (sheets = unmoved(sheets)).length;   // moved on another device, the list not yet sent
   store.set('sheets:' + root, sheets);
   if (!due || typeof baseOf('sheets') !== 'number') setBase('sheets', config);   // merged with the hub's just now, or the hub's taken
-  if (due) sendSheets();
+  if (due || moved) sendSheets();
 }
+// The sheets left once those moved into collections are taken out: a sheet whose id is a collection that shows notes
+// was moved (moveSheets), and a merge of the lists, which only adds, must not bring it back.
+const unmoved = (list) => list.filter((x) => { const c = collById(x.id); return !(showsNotes(c) || c?.locked); });
 // Sent as the collections are, guarded by `base:sheets`; after a refusal, merged with the hub's (the later of each sheet).
 let sheetsSending = null, sheetsAgain = false;
 function sendSheets() {
   const root = config.root;
   store.set('sheetsDue:' + root, true);
   if (sheetsSending) { sheetsAgain = true; return sheetsSending; }
-  sheetsSending = sendList('sheets', () => sheets, (theirs) => { sheets = mergeSheets(validSheets(theirs) || [], sheets); store.set('sheets:' + root, sheets); }, () => sheetsAgain, (v) => { sheetsAgain = v; })
+  sheetsSending = sendList('sheets', () => sheets, (theirs) => { sheets = unmoved(mergeSheets(validSheets(theirs) || [], sheets)); store.set('sheets:' + root, sheets); }, () => sheetsAgain, (v) => { sheetsAgain = v; })
     .then((c) => { if (c && root === config.root) store.set('sheetsDue:' + root, false); })
     .finally(() => { sheetsSending = null; });
   return sheetsSending;
@@ -16833,10 +16867,11 @@ function saveSheets() {
 function sheetsChanged() {
   if (store.get('sheetsDue:' + config.root)) return;
   setBase('sheets', config);
-  const theirs = validSheets(config.sheets) || [];
-  if (JSON.stringify(theirs) === JSON.stringify(sheets)) return;
+  const given = validSheets(config.sheets) || [], theirs = unmoved(given);
+  if (JSON.stringify(theirs) === JSON.stringify(sheets)) { if (theirs.length < given.length) sendSheets(); return; }
   sheets = theirs;
   store.set('sheets:' + config.root, sheets);
+  if (theirs.length < given.length) sendSheets();   // a moved sheet the hub still lists (its list not yet sent there): taken out
   applyLocks();
   refreshSheets();
 }
@@ -16844,23 +16879,135 @@ function sheetsChanged() {
 // the list of sheets did not).
 function refreshSheets(pagesOnly = false) {
   if (!pagesOnly) renderTree();
-  for (let i = 0; i < views.length; i++) if (isSheetPath(state.panes[i]?.active)) showDoc(i, null, true);
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (isSheetPath(p) || (isCollPath(p) && showsNotes(collById(collIdOf(p))))) showDoc(i, null, true); }
 }
-// What a rule finds now: [{ note, replies }], oldest first (js/sheets.js, matching). Notes on what is locked are left out.
-function sheetRows(sheet) {
-  const where = sheet.rule.where?.length ? new Set(sheet.rule.where.flatMap((t) => expandTarget(t))) : null;
-  return sheetMatching(sheet, notes.filter((n) => !gateOf(n.doc)), { now: Date.now(), inWhere: (doc) => where.has(doc) || [...where].some((p) => bookSet.has(p) && inBook(p, doc)) });
+// What a rule finds now: [{ note, replies } | { clip, replies }], oldest first (js/sheets.js, matching). Notes on what
+// is locked are left out, and so are clips there. `member`: the collection's (notesRows), where it is a collection's.
+// Worked out again only when something it reads changed: the notes (notesTick), the list (docs), the locks, the rule,
+// or what the collection holds (its members, compared as a set). 20,000 notes take a second to match.
+const rowsMemo = new Map();
+// What the locks are now, for the memo: one mark while nothing is locked (so a change of layout, which saves the
+// collections and so forgets the lock index, does not match every note again), else the index itself.
+const lockMark = () => (!Object.keys(locks()).length && !Object.keys(tagLocks()).length && !Object.keys(collLocks()).length ? 'none' : lockIdx);
+const sameSet = (a, b) => a === b || (!!a && !!b && a.size === b.size && [...a].every((x) => b.has(x)));
+function sheetRows(sheet, member = null, memoKey = '') {
+  if (memoKey) {
+    // What else it reads: the places its `where` stands for now (a tag's items change with the tags), the hour for a
+    // time ("the last 7 days"), and, for words looked for in clips, how many clips' texts this device has read.
+    const where = whereOf(sheet.rule), r = sheet.rule;
+    const key = [notesTick, notes.length, JSON.stringify(r), r.days ? Math.floor(Date.now() / 3600000) : '', r.clips && r.words ? clipTextsTick : ''].join('|'), had = rowsMemo.get(memoKey), locks = lockMark();
+    if (had && had.key === key && had.docs === docs && sameSet(had.members, member?.set) && sameSet(had.where, where) && had.locks === locks && locks !== null) return had.rows;
+    const rows = sheetRows(sheet, member);
+    rowsMemo.set(memoKey, { key, docs, members: member?.set, where, locks: lockMark(), rows });
+    if (rowsMemo.size > 200) rowsMemo.delete(rowsMemo.keys().next().value);
+    return rows;
+  }
+  const where = whereOf(sheet.rule);
+  const ctx = { now: Date.now(), inWhere: (doc) => where.has(doc) || [...where].some((p) => bookSet.has(p) && inBook(p, doc)) };
+  if (member) ctx.member = member;
+  if (sheet.rule.clips) {
+    ctx.clips = clipList();
+    ctx.clipText = (p) => clipWords.get(p) ?? null;   // its words alone: no front matter, no pictures
+    if (sheet.rule.words) readClipWords(ctx.clips);
+  }
+  return sheetMatching(sheet, notes.filter((n) => !gateOf(n.doc)), ctx);
+}
+const whereOf = (rule) => (rule.where?.length ? new Set(rule.where.flatMap((t) => expandTarget(t))) : null);
+// Words looked for in clips find them in their text where this device has it, drawn or not: the kept clips' texts are
+// read from this device (never fetched: a clip not kept is matched by its title until its row is drawn), four at a
+// time, kept for the words alone (no pictures, at most 20,000 characters each, 4 million in all), and the pages that
+// show notes drawn again once when they are in.
+const clipWords = new Map();
+let clipWordsSize = 0, clipTextsTick = 0, clipWordsBusy = false;
+// A clip's words kept for matching: what the reader would draw of it, as text (front matter and pictures left out), at
+// most 20,000 characters. Says whether it had any.
+function keepClipWords(path, text) {
+  const words = text && clipWordsSize < 4e6 ? liftPictures(withoutFront(text)).text.slice(0, 20000) : '';
+  clipWordsSize += words.length - (clipWords.get(path)?.length || 0);
+  clipWords.set(path, words);
+  if (words) clipTextsTick++;
+  return !!words;
+}
+async function readClipWords(clips) {
+  if (clipWordsBusy) return;
+  const due = clips.filter((c) => kept.has(c.path) && !clipWords.has(c.path));
+  if (!due.length || clipWordsSize >= 4e6) return;
+  clipWordsBusy = true;
+  let got = 0;
+  try {
+    for (let i = 0; i < due.length && clipWordsSize < 4e6; i += 4) {
+      await Promise.all(due.slice(i, i + 4).map(async (c) => {
+        const rec = await idb.get('docs', keyOf(c.path)).catch(() => null);
+        if (keepClipWords(c.path, typeof rec?.text === 'string' ? rec.text : '')) got++;   // '' when it has no text here: not read again this visit
+      }));
+    }
+  } finally { clipWordsBusy = false; }
+  if (got) refreshSheets(true);
+}
+// Focus Aid's clips there are (ORGANIZATION.md, Section 12, step 1): each { path, title, ts }, nothing locked.
+const clipList = () => docs.filter((d) => d.path.startsWith(CLIPS_DIR) && /\.md$/i.test(d.path) && !gateOf(d.path)).map((d) => ({ path: d.path, title: titleOf(d) || showName(d.path), ts: (d.changed || 0) * 1000 }));   // the list's `changed` is in seconds
+const isClip = (p) => typeof p === 'string' && p.startsWith(CLIPS_DIR);
+// The notes a collection shows (step 7): its notes rule (a sheet's, js/sheets.js notesRule) over what it holds, or, when
+// it holds nothing by its tags, its rule, what was kept or its items, over every document.
+function notesRows(id) {
+  const c = collById(id);
+  if (!c || c.locked || gateOf(collPath(id))) return [];   // locked: sent shut, holding nothing it could be matched over
+  if (!holdsBy(c)) return sheetRows({ rule: notesRule(c) }, null, 'c:' + id);
+  const m = groupIn(id).members, books = [...m].filter((p) => bookSet.has(p));
+  const member = (doc) => m.has(doc) || books.some((b) => inBook(b, doc));
+  member.set = m;
+  return sheetRows({ rule: notesRule(c) }, member, 'c:' + id);
+}
+// A page of notes, the sheet's or the collection's: what it is called, finds and how it is laid out, and how to change that.
+function noteSource(kind, id) {
+  if (kind === 'sheet') {
+    const s = sheetById(id);
+    return s && { kind, id, name: s.name, rule: s.rule, group: s.group, rows: () => sheetRows(s, null, 's:' + id), setGroup: (v) => changeSheet(id, { group: v }), via: id };
+  }
+  const c = collById(id);
+  return c && { kind, id, name: c.name, rule: notesRule(c), group: c.group || 'doc', rows: () => notesRows(id), setGroup: (v) => { c.group = v === 'doc' ? undefined : v; if (!c.group) delete c.group; saveCollections(); }, via: id };
 }
 const sheetNames = {
   typeName: (id) => types().find((t) => t.id === id)?.name || id,
   whereName: (t) => targetLabel(t),
   dateLabel: (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }),
 };
+// A new sheet is a collection that shows its notes (ORGANIZATION.md, step 7): its places become what it holds
+// (sheetToCollection: a tag, a folder that is a tag's, or its rule's `where`). Its page is the collection's.
 function makeSheet(name, rule) {
-  const s = { id: newSheetId(), name: name.trim().slice(0, 100), ts: Date.now(), rule: validRule(rule), group: 'doc' };
-  sheets = [...sheets, s];
+  const c = sheetToCollection({ id: newCollectionId(), name: name.trim().slice(0, 100), ts: Date.now(), rule: validRule(rule), group: 'doc' }, { tagOf: tagOfFolder });
+  collections = [...collections, c];
+  saveCollections();
+  return c;
+}
+// The tag that holds a folder (made by Move over, step 5: `tagFrom`), for a sheet's place that is that folder.
+function tagOfFolder(target) {
+  if (targetKind(target) !== 'folder') return null;
+  const folder = targetPath(target), from = (config.tagFrom || []).find((x) => x.folder === folder);
+  return from && groups.some((g) => lowEq(g.tag, from.tag)) ? from.tag : null;
+}
+// The old sheets moved into collections that show their notes, each keeping its id (so `sheet:<id>/` in tabs, trails
+// and links goes on to `collection:<id>/`): the collections written first, then the sheets taken out of their list.
+// Nothing about a note changes. `ids`: which; all of them when none is given.
+function moveSheets(ids = sheets.map((x) => x.id)) {
+  // A sheet whose id is taken by a collection of items (made apart, by chance) stays a sheet: nothing of either is lost.
+  const picked = sheets.filter((x) => ids.includes(x.id) && (!collById(x.id) || showsNotes(collById(x.id)))), moving = picked.filter((x) => !collById(x.id));
+  if (!picked.length) return 0;
+  if (moving.length) {
+    collections = [...collections, ...moving.map((x) => sheetToCollection(x, { tagOf: tagOfFolder }))];
+    saveCollections();
+  }
+  sheets = sheets.filter((x) => !picked.includes(x));   // one whose collection is there already (moved before, brought back by a merge) is only taken out
   saveSheets();
-  return s;
+  for (const x of picked) sheetMovedTo(x.id);
+  return picked.length;
+}
+// A sheet's address in the tabs and the way back, as its collection's.
+function sheetMovedTo(id) {
+  const from = sheetPath(id), to = collPath(id);
+  for (const pane of state.panes) { pane.tabs = [...new Set(pane.tabs.map((t) => (t === from ? to : t)))]; if (pane.active === from) pane.active = to; }
+  for (const t of trail) for (const x of t || []) if (x.path === from) x.path = to;   // the way back
+  save();
 }
 function changeSheet(id, fields) {
   const s = sheetById(id);
@@ -16878,30 +17025,31 @@ function deleteSheet(id) {
 }
 // The documents a sheet draws from, as a tag's are counted for keeping (tagHere): those that can be kept, those not
 // here yet. A page of a book counts as its page; going to a note needs its document on this device.
-function sheetHere(id) {
-  const s = sheetById(id), paths = new Set(s ? sheetRows(s).map((r) => r.note.doc) : []);
+function sheetHere(id, src = noteSource('sheet', id)) {
+  const paths = new Set(src ? src.rows().map(rowDoc) : []);
   const items = docs.filter((d) => paths.has(d.path) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
   const missing = items.filter((d) => !kept.has(d.path));
   return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, busy: keeping?.label === 'sheet:' + id };
 }
-async function keepSheet(id) {
-  const { missing } = sheetHere(id);
+async function keepSheet(id, src = noteSource('sheet', id)) {
+  const { missing } = sheetHere(id, src);
   if (missing.length) await keepAll('sheet:' + id, missing);   // each counts only once read back from this device (keepCopy)
   refreshSheets();
 }
 // "New sheet" and "change what it finds…": its name and its rule, each part optional, with how many it finds now said
 // as the rule is made. `id`: the sheet being changed; `from`: a rule to start from.
-function askSheet(id = null, from = null) {
-  const s = id ? sheetById(id) : null;
-  if (id && !s) return;
-  const rule = structuredClone(s?.rule || from || {});
+// `coll`: a collection's notes (step 7): the same dialog without places (they are what the collection holds).
+function askSheet(id = null, from = null, coll = null) {
+  const s = id ? sheetById(id) : coll ? collById(coll) : null;
+  if ((id || coll) && !s) return;
+  const rule = structuredClone((coll ? notesRule(s) : s?.rule) || from || {});
   rule.types = rule.types || []; rule.kinds = rule.kinds || []; rule.where = rule.where || [];
-  showGate(s ? `“${s.name}”: what it finds` : 'A new sheet', (card) => {
+  showGate(coll ? `“${s.name}”: the notes it finds` : s ? `“${s.name}”: what it finds` : 'A new sheet', (card) => {
     card.classList.add('sheetAsk');
     const [nameWrap, name] = field('Its name'), found = el('p', 'sub sheetFound'), go = el('button', 'main', s ? 'Save' : 'Make it');
     name.value = s?.name || '';
     name.maxLength = 100;
-    const count = () => { const n = sheetRows({ rule: validRule(rule) }).length; found.textContent = n ? `${n} ${n === 1 ? 'highlight or note' : 'highlights and notes'} now. It fills itself as more are made.` : 'Nothing yet: it fills itself as highlights and notes are made.'; };
+    const count = () => { const n = (coll ? sheetRows({ rule: validRule(rule) }, holdsBy(s) ? (doc) => groupIn(coll).members.has(doc) : null) : sheetRows({ rule: validRule(rule) })).length; found.textContent = n ? `${n} ${n === 1 ? 'highlight or note' : 'highlights and notes'} now. It fills itself as more are made.` : 'Nothing yet: it fills itself as highlights and notes are made.'; };
     const chips = (label, list, all, paint) => {
       const row = el('div', 'tags sheetChips');
       for (const [value, text, colour] of all) {
@@ -16963,31 +17111,52 @@ function askSheet(id = null, from = null) {
     words.value = rule.words || '';
     words.maxLength = 200;
     words.oninput = () => { rule.words = words.value; count(); };
+    // Focus Aid's clips as passages of their own (Section 12, step 1): off unless asked.
+    const clipsWrap = el('div', 'sheetPart'), clipsRow = el('div', 'tags sheetChips'), clipsB = el('button', 'tag', 'include clips');
+    clipsB.type = 'button';
+    clipsB.title = 'Show each clip from Focus Aid it finds as a passage: its own text, counted as a bare highlight';
+    const drawClips = () => clipsB.setAttribute('aria-pressed', String(!!rule.clips));
+    clipsB.onclick = () => { if (rule.clips) delete rule.clips; else rule.clips = true; drawClips(); count(); };
+    drawClips();
+    clipsRow.append(clipsB);
+    clipsWrap.append(el('h5', '', 'Clips'), clipsRow);
     go.onclick = () => {
       if (!name.value.trim()) { name.focus(); return; }
       closeGate();
-      if (s) changeSheet(id, { name: name.value, rule });
-      else openDoc(sheetPath(makeSheet(name.value, rule).id));
+      if (coll) { const r = validRule(rule); delete r.where; s.name = name.value.trim().slice(0, 100); if (Object.keys(r).length) s.notes = r; else delete s.notes; saveCollections(); }
+      else if (s) changeSheet(id, { name: name.value, rule });
+      else openDoc(collPath(makeSheet(name.value, rule).id));
     };
     onEnter(name, () => go.click());
     onEnter(words, () => go.click());
     card.append(nameWrap);
     if (types().length) card.append(chips('Highlight types', rule.types, types().map((t) => [t.id, t.name, t.color])));
-    card.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights']]), whereWrap, whenWrap, wordsWrap, found, go);
+    const whereNow = el('p', 'sub', holdsBy(s) ? 'Where: what it holds (its tags and rules).' : 'Where: everywhere (it holds nothing by a tag or a rule yet).');
+    card.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights']]), coll ? whereNow : whereWrap, whenWrap, wordsWrap, clipsWrap, found, go);
     drawWhere();
     count();
   }, true);
 }
-// A sheet's page: what it finds in a line, how it is laid out (by document, by type, by date), then each passage: its
-// words in italics on its colour, what was written on it in bold, the user's own replies one step in, and where it is. Nothing answers a note: a sheet
-// only shows what the user made (CLAUDE.md, "Notes"). A press on
-// the words goes to them in their document (followLink: the way back comes here again).
+// A sheet's page, or a collection's notes (ORGANIZATION.md, step 7: one page with two views): what it finds in a line,
+// how it is laid out (by document, by type, by date), then each passage: its words in italics on its colour, what was
+// written on it in bold, the user's own replies one step in, and where it is. A clip is a passage of its own, its
+// text drawn as a document's is (by the reader's renderer and cleaning alone) and fetched only when its row comes near
+// the screen, four at a time, from this device's copy first (Section 12, step 1). Under each, "reply": a note written
+// here, through the outbox as every note is, carrying the page it was written on (`via`: Section 12, step 2). Nothing
+// answers a note: a sheet only shows what the user made (CLAUDE.md, "Notes"). A press on the words goes to them in
+// their document (followLink: the way back comes here again). Rows are drawn sixty at a time.
+const SHEET_ROWS_AT_ONCE = CARDS_AT_ONCE;
 function sheetBody(article, pane, id) {
-  const s = sheetById(id);
-  if (!s) { article.append(el('p', 'say', 'This sheet is gone.')); return; }
-  const rows = sheetRows(s), all = rows.flatMap((r) => [r.note, ...r.replies]);
+  const src = noteSource('sheet', id);
+  if (src) return notesView(article, pane, src);
+  // Moved into a collection (its id kept): the page goes on there, in its notes view.
+  if (collById(id)) { sheetMovedTo(id); openDoc(collPath(id), { pane }); return; }
+  article.append(el('p', 'say', 'This sheet is gone.'));
+}
+function notesView(article, pane, src) {
+  const rows = src.rows(), all = rows.flatMap((r) => [...(r.note ? [r.note] : []), ...r.replies]);
   article.classList.add('sheetPage');
-  article.append(el('p', 'sub sheetRule', sheetRuleLine(s.rule, sheetNames)));
+  article.append(el('p', 'sub sheetRule', sheetRuleLine(src.rule, sheetNames) + (src.kind === 'collection' ? ' · among what it holds' : '')));
   const bar = el('div', 'listBar sheetBar'), lay = el('div', 'viewAs');
   lay.setAttribute('role', 'group');
   lay.setAttribute('aria-label', 'Laid out by');
@@ -16995,95 +17164,244 @@ function sheetBody(article, pane, id) {
     const b = el('button', '', t);
     b.type = 'button';
     b.dataset.lay = v;
-    b.setAttribute('aria-pressed', s.group === v);
-    b.onclick = () => { if (s.group !== v) changeSheet(id, { group: v }); };
+    b.setAttribute('aria-pressed', src.group === v);
+    b.onclick = () => { if (src.group !== v) src.setGroup(v); };
     lay.append(b);
   }
   bar.append(lay, el('small', 'sub sheetCount', `${rows.length} ${rows.length === 1 ? 'passage' : 'passages'}`));
-  if (rows.length) {
+  if (all.length) {
     const out = el('select', 'exportNotes');
-    out.title = 'Save what this sheet shows, oldest first, with the colour legend on top';
-    out.setAttribute('aria-label', 'Export this sheet');
+    out.title = 'Save what this page shows, oldest first, with the colour legend on top';
+    out.setAttribute('aria-label', 'Export these notes');
     for (const [v, t] of [['', 'export…'], ['png', 'as image (PNG)'], ['html', 'as web page (HTML)'], ['pdf', 'as PDF (print dialog)'], ['md', 'as Markdown (.md)']]) out.append(new Option(t, v));
-    out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(all, f, s.name); };
+    out.onchange = () => { const f = out.value; out.value = ''; if (f) exportNotes(all, f, src.name); };
     bar.append(out);
   }
   article.append(bar);
-  // Keeping what it draws from: the sheet itself is on this device as the notes are; going to a passage needs its document.
-  const h = sheetHere(id);
+  // Keeping what it draws from: the notes are on this device already; going to a passage needs its document.
+  const h = sheetHere(src.id, src);
   if (h.items.length) {
     const line = el('p', 'sub sheetKeep');
     if (h.busy) line.textContent = `keeping… ${keeping.done} of ${keeping.total}`;
     else if (h.all) line.textContent = `Every document it draws from is on this device (${h.items.length}).`;
     else {
       line.textContent = `${h.here} of the ${h.items.length} ${h.items.length === 1 ? 'document' : 'documents'} it draws from ${h.here === 1 ? 'is' : 'are'} on this device. `;
-      if (net.online && !keeping) { const b = el('button', 'qlink', `keep the ${h.missing.length === 1 ? 'other' : h.here ? 'rest' : 'documents'} here (${h.missing.length})`); b.onclick = () => keepSheet(id); line.append(b); }
+      if (net.online && !keeping) { const b = el('button', 'qlink', `keep the ${h.missing.length === 1 ? 'other' : h.here ? 'rest' : 'documents'} here (${h.missing.length})`); b.onclick = () => keepSheet(src.id, src); line.append(b); }
       else if (!net.online) line.append('The hub is out of reach: those not here cannot be opened until it answers.');
     }
     article.append(line);
   }
-  if (!rows.length) { article.append(el('p', 'sub', 'Nothing found yet. It fills itself as highlights and notes are made; “change what it finds…” below widens it.')); return; }
+  if (src.rule.clips && src.rule.words && !net.online) article.append(el('p', 'sub', 'The hub is out of reach: the words are looked for in the text of the clips on this device, and in every clip’s title.'));
+  if (!rows.length) { article.append(el('p', 'sub', src.kind === 'sheet' ? 'Nothing found yet. It fills itself as highlights and notes are made; “change what it finds…” below widens it.' : 'No highlight or note on what it holds yet. It fills itself as they are made; “the notes it finds…” below widens it.')); return; }
   const docTitle = (p) => { const d = docOf(p); return d ? (isBinary(p) || isMedia(p) ? showName(p) : titleOf(d) || showName(p)) : p.split('/').pop() + ' (not on the hub now)'; };
   const ctx = { docOrder: docs.map((d) => d.path), docTitle, types: types().map((t) => t.id), typeName: sheetNames.typeName,
     dayLabel: (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }) };
   const go = (n, e) => followLink(n.id, { side: !!e && (e.metaKey || e.ctrlKey || e.altKey) });
-  for (const g of sheetGrouped(rows, s.group, ctx)) {
-    const sec = el('section', 'sheetGroup'), head = el('h2', '', g.label);
-    head.append(el('small', '', ' · ' + g.rows.length));
-    if (s.group === 'doc' && docOf(g.key)) {
-      head.classList.add('goes');
-      head.tabIndex = 0;
-      head.setAttribute('role', 'link');
-      head.title = 'Open this document';
-      head.onclick = (e) => openDoc(g.key, { pane, side: e.metaKey || e.ctrlKey || e.altKey });
-      head.onkeydown = (e) => { if (e.key === 'Enter') openDoc(g.key, { pane }); };
-    } else if (s.group === 'type' && g.key) head.style.borderLeft = `10px solid ${typeOf(g.key).color}`;
-    sec.append(head);
-    for (const { note: n, replies } of g.rows) {
-      const row = el('div', 'sheetRow'), there = !!docOf(n.doc), reach = there && (net.online || kept.has(n.doc));
-      row.dataset.id = n.id;
-      if (n.quote || timed(n)) {
-        const q = el('button', 'quote', timed(n) ? '▶ ' + atLabel(n.media) + (n.quote ? '  ' + n.quote : '') : n.quote);
-        q.type = 'button';
-        if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
-        q.title = !there ? 'Its document is not on the hub now' : reach ? 'Go to this passage' : 'Its document is not on this device, and the hub is out of reach';
-        q.disabled = !reach;
-        q.onclick = (e) => go(n, e);
-        row.append(q);
+  const near = clipWatcher();
+  let room = SHEET_ROWS_AT_ONCE, drawn = 0;
+  const host = el('div', 'sheetRows');
+  const draw = () => {
+    host.replaceChildren();
+    drawn = 0;
+    for (const g of sheetGrouped(rows, src.group, ctx)) {
+      if (drawn >= room) break;
+      const sec = el('section', 'sheetGroup'), head = el('h2', '', g.label);
+      head.append(el('small', '', ' · ' + g.rows.length));
+      if (src.group === 'doc' && docOf(g.key)) {
+        head.classList.add('goes');
+        head.tabIndex = 0;
+        head.setAttribute('role', 'link');
+        head.title = 'Open this document';
+        head.onclick = (e) => openDoc(g.key, { pane, side: e.metaKey || e.ctrlKey || e.altKey });
+        head.onkeydown = (e) => { if (e.key === 'Enter') openDoc(g.key, { pane }); };
+      } else if (src.group === 'type' && g.key) head.style.borderLeft = `10px solid ${typeOf(g.key).color}`;
+      sec.append(head);
+      for (const r of g.rows) {
+        if (drawn >= room) break;
+        drawn++;
+        sec.append(r.clip ? clipRow(r, src, near, docTitle) : noteRow(r, src, go, docTitle));
       }
-      if (n.text) { const t = noteText(n.text, { at: n.id, chain: [n.id] }); t.classList.add('sheetText'); row.append(t); }
-      for (const r of replies) {
-        if (!r.text) continue;
-        const d = el('div', 'sheetReply');
-        d.append(noteText(r.text, { at: r.id, chain: [r.id] }));
-        row.append(d);
-      }
-      const meta = el('div', 'meta');
-      meta.append(new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
-      if (n.type && s.group !== 'type') meta.append(' · ', typeOf(n.type).name);
-      if (n.headingText && !timed(n)) meta.append(' · ', n.headingText);
-      if (s.group !== 'doc') meta.append(' · ', docTitle(n.doc));
-      if (n.from) meta.append(' · carried from another version');
-      if (reach && !n.quote && !timed(n)) { const b = el('button', 'qlink', 'go to it'); b.onclick = (e) => go(n, e); meta.append(' · ', b); }
-      if (there && !reach) meta.append(' · not on this device');
-      row.append(meta);
-      sec.append(row);
+      host.append(sec);
     }
-    article.append(sec);
+    if (drawn < rows.length) {
+      const more = el('button', 'qlink kindMore', `show ${Math.min(SHEET_ROWS_AT_ONCE, rows.length - drawn)} more (${rows.length - drawn} left)`);
+      more.type = 'button';
+      more.onclick = () => { room += SHEET_ROWS_AT_ONCE; draw(); };
+      host.append(more);
+    }
+  };
+  draw();
+  article.append(host);
+}
+// One passage of a note (or highlight), with its replies and the reply box.
+function noteRow({ note: n, replies }, src, go, docTitle) {
+  const row = el('div', 'sheetRow'), there = !!docOf(n.doc), reach = there && (net.online || kept.has(n.doc));
+  row.dataset.id = n.id;
+  if (n.quote || timed(n)) {
+    const q = el('button', 'quote', timed(n) ? '▶ ' + atLabel(n.media) + (n.quote ? '  ' + n.quote : '') : n.quote);
+    q.type = 'button';
+    if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
+    q.title = !there ? 'Its document is not on the hub now' : reach ? 'Go to this passage' : 'Its document is not on this device, and the hub is out of reach';
+    q.disabled = !reach;
+    q.onclick = (e) => go(n, e);
+    row.append(q);
   }
+  if (n.text) { const t = noteText(n.text, { at: n.id, chain: [n.id] }); t.classList.add('sheetText'); row.append(t); }
+  sheetReplies(row, replies);
+  const meta = el('div', 'meta');
+  meta.append(new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+  if (n.type && src.group !== 'type') meta.append(' · ', typeOf(n.type).name);
+  if (n.headingText && !timed(n)) meta.append(' · ', n.headingText);
+  if (src.group !== 'doc') meta.append(' · ', docTitle(n.doc));
+  if (n.from) meta.append(' · carried from another version');
+  if (isClip(n.doc) && !there) meta.append(' · its clip is not here');
+  if (reach && !n.quote && !timed(n)) { const b = el('button', 'qlink', 'go to it'); b.onclick = (e) => go(n, e); meta.append(' · ', b); }
+  if (there && !reach) meta.append(' · not on this device');
+  meta.append(' · ', replyButton(row, { doc: n.doc, replyTo: n.id, heading: n.heading, headingText: n.headingText }, src));
+  row.append(meta);
+  return row;
+}
+// The replies under a passage: the first three shown, the rest behind "N more replies" (collapsed with their count).
+function sheetReplies(row, replies) {
+  const said = replies.filter((r) => r.text);
+  const put = (r) => { const d = el('div', 'sheetReply'); d.dataset.id = r.id; d.append(noteText(r.text, { at: r.id, chain: [r.id] })); return d; };
+  for (const r of said.slice(0, 3)) row.append(put(r));
+  if (said.length > 3) {
+    const more = el('button', 'qlink sheetMore', `${said.length - 3} more ${said.length - 3 === 1 ? 'reply' : 'replies'}`);
+    more.type = 'button';
+    more.onclick = () => { more.replaceWith(...said.slice(3).map(put)); };
+    row.append(more);
+  }
+}
+// A clip as a passage: its title, its text once near the screen (or "not on this device"), its replies and the box.
+function clipRow({ clip: c, replies }, src, near, docTitle) {
+  const row = el('div', 'sheetRow sheetClip'), there = !!docOf(c.path);
+  row.dataset.clip = c.path;
+  const head = el('button', 'quote', c.title);
+  head.type = 'button';
+  head.title = there ? 'Open this clip' : 'This clip is not on the hub now';
+  head.disabled = !there || (!net.online && !kept.has(c.path));
+  head.onclick = (e) => openDoc(c.path, { side: e.metaKey || e.ctrlKey || e.altKey });
+  const body = el('div', 'sheetClipText');
+  body.append(el('small', 'sub', '…'));
+  row.append(head, body);
+  near(row, c.path, body);
+  sheetReplies(row, replies);
+  const meta = el('div', 'meta');
+  meta.append('clip · ', new Date(c.ts || Date.now()).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+  if (src.group !== 'doc') meta.append(' · ', docTitle(c.path));
+  meta.append(' · ', replyButton(row, { doc: c.path }, src));
+  row.append(meta);
+  return row;
+}
+// A clip's text, read once per visit of the page and kept for its words (`clipTexts`, at most 600): from this
+// device's copy first, else from the hub; drawn by the reader's own renderer and cleaning, its front matter and any
+// pictures written into it left out (pictures.js; a relative picture pointed at the hub's copy).
+const clipTexts = new Map();
+async function clipTextOf(path) {
+  if (clipTexts.has(path)) return clipTexts.get(path);
+  let text = null, from = '';
+  if (kept.has(path)) { const rec = await idb.get('docs', keyOf(path)).catch(() => null); if (rec?.text != null) { text = rec.text; from = 'kept'; } }
+  if (text == null && net.online) {
+    try { const r = await call('/api/doc?path=' + encodeURIComponent(path), { wait: 6000 }); if (r.ok) { text = await r.text(); from = 'hub'; } } catch { /* out of reach */ }
+  }
+  const got = { text, from };
+  if (text != null) {
+    clipTexts.set(path, got);
+    if (clipTexts.size > 600) clipTexts.delete(clipTexts.keys().next().value);
+    if (!clipWords.has(path)) keepClipWords(path, text);
+  }
+  return got;
+}
+// Rows come near the screen; their clips are read four at a time.
+function clipWatcher() {
+  const queue = [], busy = { n: 0 };
+  const pump = () => {
+    while (busy.n < 4 && queue.length) {
+      const { path, body } = queue.shift();
+      busy.n++;
+      clipTextOf(path).then(({ text }) => {
+        if (!body.isConnected) return;
+        if (text == null) { body.replaceChildren(el('small', 'sub', net.online ? 'Its text could not be read.' : 'Not on this device: its text needs the hub.')); return; }
+        const lifted = liftPictures(withoutFront(text)), html = safeHtml(lifted.text);
+        for (const img of html.querySelectorAll('img[src]')) { const s2 = img.getAttribute('src'); if (s2 && !/^[a-z]+:/i.test(s2) && !s2.startsWith('/')) img.src = rawUrl(resolve(path, s2)); }
+        body.replaceChildren(html);
+        if (lifted.pics.length) body.append(el('small', 'sub', `${countOf(lifted.pics.length, 'picture')} in it: open the clip to see ${lifted.pics.length === 1 ? 'it' : 'them'}`));
+      }).finally(() => { busy.n--; pump(); });
+    }
+  };
+  const io = new IntersectionObserver((seen) => {
+    for (const e of seen) if (e.isIntersecting) { io.unobserve(e.target); const w = e.target._clip; if (w) { queue.push(w); pump(); } }
+  }, { rootMargin: '600px 0px' });
+  return (row, path, body) => { row._clip = { path, body }; io.observe(row); };
+}
+// "reply": a small box under the passage; what is written is a note answering it (or, under a clip, a note on the clip),
+// with the page it was written on (`via`), kept on this device at once and sent through the outbox.
+// What is being written in a reply box, kept while the page is drawn again (a note made elsewhere, the list changed):
+// by the page and the row, so the box opens again with its words, and its focus where it had it.
+const replyDrafts = new Map();
+let replyFocus = '';
+function replyButton(row, to, src) {
+  const b = el('button', 'qlink', 'reply'), key = src.via + '|' + (to.replyTo || 'clip:' + to.doc);
+  b.type = 'button';
+  const open = (words = '', focus = true, again = false) => {
+    if (row.querySelector('.sheetAnswer')) { row.querySelector('.sheetAnswer textarea').focus(); return; }
+    const box = el('div', 'sheetAnswer'), text = el('textarea'), send = el('button', 'main', 'Reply'), shut = el('button', 'quiet', 'Cancel');
+    text.rows = 3;
+    text.value = words;
+    text.setAttribute('aria-label', 'Your reply');
+    send.type = shut.type = 'button';
+    const done = () => { replyDrafts.delete(key); if (replyFocus === key) replyFocus = ''; box.remove(); };
+    shut.onclick = done;
+    send.onclick = async () => {
+      const t = text.value.trim();
+      if (!t) { text.focus(); return; }
+      if (gateOf(to.doc)) return;   // locked meanwhile: nothing written there
+      send.disabled = true;
+      const n = makeNote({ ...to, text: t, via: { sheet: src.via } });
+      if (!n.replyTo) delete n.replyTo;
+      done();
+      await noteOp({ kind: 'add', note: n });
+    };
+    replyDrafts.set(key, words);
+    text.addEventListener('input', () => replyDrafts.set(key, text.value));
+    text.addEventListener('focus', () => { replyFocus = key; });
+    text.addEventListener('blur', () => { if (replyFocus === key && box.isConnected) setTimeout(() => { if (document.activeElement !== text && box.isConnected) replyFocus = ''; }); });
+    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } });   // a line break is Enter alone
+    const acts = el('div', 'syncActs');
+    acts.append(send, shut);
+    box.append(text, acts);
+    row.querySelector('.meta')?.before(box);
+    if (focus) text.focus({ preventScroll: again });
+  };
+  b.onclick = () => open();
+  if (replyDrafts.has(key)) {   // drawn again while a reply was being written: open it again as it was
+    const had = replyFocus === key;
+    queueMicrotask(() => { if (row.querySelector('.meta')) open(replyDrafts.get(key), had, true); });
+  }
+  return b;
 }
 // What is done to a sheet, under its page.
 function sheetActs(id) {
   const s = sheetById(id);
   if (!s) return [];
-  const change = el('button', '', 'change what it finds…'), copy = el('button', '', 'another like it…'), drop = el('button', '', 'delete sheet');
+  const change = el('button', '', 'change what it finds…'), copy = el('button', '', 'another like it…'), drop = el('button', '', 'delete sheet'), move = el('button', '', 'make it a collection…');
+  move.title = 'A sheet is now the note view of a collection: this one moves into one, its id kept, finding the same notes';
+  move.onclick = () => showGate(`Make “${s.name}” a collection`, (card) => {
+    const c = sheetToCollection(s, { tagOf: tagOfFolder });
+    card.append(el('p', '', 'Sheets are now the notes of a collection: its page shows them under “Notes”, and “Items” shows what it holds.'),
+      el('p', 'sub', `It holds ${c.tags.length ? c.tags.map((t) => '#' + t).join(', ') : ''}${c.tags.length && c.rule ? ' and ' : ''}${c.rule ? countOf(c.rule.where.length, 'place') : ''}${!c.tags.length && !c.rule ? 'nothing by a tag or a place, so its notes are from everywhere' : ''}. It finds the same notes as now; no note changes.`));
+    const go = el('button', 'main', 'Make it a collection');
+    go.onclick = () => { closeGate(); moveSheets([id]); openDoc(collPath(id)); };
+    card.append(go);
+  }, true);
   change.title = 'Its name, and the highlight types, kinds, places, time and words it looks for';
   change.onclick = () => askSheet(id);
   copy.title = 'A new sheet that starts from this one\'s rule';
   copy.onclick = () => askSheet(null, s.rule);
   drop.title = 'Take this sheet out of the list. The highlights and notes it shows stay where they are.';
   drop.onclick = () => { if (drop.textContent === 'delete sheet') return (drop.textContent = 'really delete? (no highlight or note is removed)'); deleteSheet(id); if (config.front && docOf(config.front)) openDoc(config.front); };
-  return [change, copy, drop];
+  return [change, copy, move, drop];
 }
 // The sheets, in the file list: one section, always there (its "+" is how the first is made), and under it the kinds of
 // sheet as lines that open out: "Live" (filled by a rule) and, once there is one, "Curated" (arranged by hand).
@@ -17092,7 +17410,8 @@ function drawSheets(section) {
   const det = el('details'), sum = el('summary', '', 'Sheets'), kids = el('div', 'kids'), add = el('button', 'plus', '+');
   sum.dataset.name = 'Sheets';
   sum.prepend(kindIcon('sheet'));
-  if (sheets.length) sum.append(el('small', '', ' · ' + sheets.length));
+  const howMany = sheets.length + collections.filter((c) => c.show === 'notes' && !sheetById(c.id)).length;
+  if (howMany) sum.append(el('small', '', ' · ' + howMany));
   add.title = 'Make a new sheet';
   add.setAttribute('aria-label', add.title);
   add.onclick = (e) => { e.preventDefault(); e.stopPropagation(); askSheet(); };
@@ -17108,16 +17427,16 @@ function drawSheets(section) {
     holdOpen(d, ':sheets:' + key);
     d.addEventListener('toggle', () => { state.opened = state.opened.filter((p) => p !== ':sheets:' + key + ':shut'); if (!d.open) state.opened.push(':sheets:' + key + ':shut'); save(); });
     for (const s of list) {
-      const row = el('div', 'file'), n = sheetRows(s).length;
+      const at = s.coll ? collPath(s.id) : sheetPath(s.id), row = el('div', 'file'), n = s.coll ? notesRows(s.id).length : sheetRows(s, null, 's:' + s.id).length;
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
-      row.dataset.path = sheetPath(s.id);
+      row.dataset.path = at;
       row.dataset.name = s.name;
       row.title = sheetRuleLine(s.rule, sheetNames);
       row.append(el('span', 'name', s.name), el('small', '', String(n)));
-      if (state.panes.some((p) => p.tabs.includes(sheetPath(s.id)))) row.classList.add('open');
-      if (activeDoc() === sheetPath(s.id)) row.classList.add('active');
-      row.onclick = (e) => { away(); openDoc(sheetPath(s.id), { side: e.metaKey || e.ctrlKey || e.altKey }); };
+      if (state.panes.some((p) => p.tabs.includes(at))) row.classList.add('open');
+      if (activeDoc() === at) row.classList.add('active');
+      row.onclick = (e) => { away(); openDoc(at, { side: e.metaKey || e.ctrlKey || e.altKey }); };
       row.onkeydown = (e) => { if (e.key === 'Enter') row.click(); };
       k.append(row);
     }
@@ -17126,10 +17445,24 @@ function drawSheets(section) {
     sec.append(d);
     kids.append(sec);
   };
-  const live = sheets.filter((s) => !s.curated), curated = sheets.filter((s) => s.curated);
-  if (!sheets.length) { const none = el('button', 'qlink', 'Highlights and notes from anywhere, on one page. Make the first…'); none.onclick = () => askSheet(); kids.append(none); }
+  // Since step 7 a sheet is a collection that shows notes: those are listed here too, opening at the collection.
+  const asSheet = (c) => ({ id: c.id, name: c.name, rule: notesRule(c), curated: c.curated, coll: true });
+  const all = [...sheets, ...collections.filter((c) => c.show === 'notes' && !sheetById(c.id)).map(asSheet)];
+  const live = all.filter((s) => !s.curated), curated = all.filter((s) => s.curated);
+  if (!all.length) { const none = el('button', 'qlink', 'Highlights and notes from anywhere, on one page. Make the first…'); none.onclick = () => askSheet(); kids.append(none); }
   if (live.length) kind('live', 'Live', 'Filled by a rule: each shows whatever its rule finds now', live);
   if (curated.length) kind('curated', 'Curated', 'Arranged by hand', curated);
+  if (sheets.length) {
+    const line = el('button', 'qlink', `move ${sheets.length === 1 ? 'the sheet' : `the ${sheets.length} sheets`} into collections…`);
+    line.title = 'Each becomes the note view of a collection, its id kept, finding the same notes; nothing about a note changes';
+    line.onclick = (e) => { e.preventDefault(); showGate('Sheets into collections', (card) => {
+      card.append(el('p', '', `${countOf(sheets.length, 'sheet')} become${sheets.length === 1 ? 's' : ''} the notes of a collection each: the page shows them under “Notes”, and “Items” shows what it holds. Each keeps its id, so a tab or a link to it goes on to the collection, and finds the same notes. No note changes.`));
+      const go = el('button', 'main', 'Move them');
+      go.onclick = () => { const n = moveSheets(); closeGate(); net.said = `${countOf(n, 'sheet')} moved into collections.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 8000); };
+      card.append(go);
+    }, true); };
+    kids.append(line);
+  }
   section(' cat sheets').append(det);
 }
 
