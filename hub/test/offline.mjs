@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,music,writings,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,writings,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -2206,6 +2206,62 @@ async function moveOff(name, userAgent) {
   await ctx.close(); await away.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Organize (part "organize", 22 November 2026; TODO.md, "Organize: the migration dialog"): opened with the hub's process
+// stopped, its table is drawn from what this device holds; a tag put on a file then is kept in the draft through a
+// reload with the hub still stopped, and Apply waits, saying why; with the hub back, Apply is offered again and writes it.
+async function organizeOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  await json('/api/config', 'PUT', { tags: [], moveOver: null });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (pg, fn, arg, timeout = 15000) => pg.waitForFunction(fn, arg, { timeout });
+  const start = async () => { await p.goto(base + '/'); await until(p, () => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const openOrg = async () => {
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 0);
+  };
+  const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await stopHub();
+    await start();
+    await openOrg();
+    check(true, 'with the hub stopped, Organize opens and its table is drawn from what this device holds');
+    await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden]) .orgInline input'));
+    const path = await p.evaluate(() => document.querySelector('#organize .orgSide').dataset.path);
+    await p.fill('#organize .orgSide .orgInline input', 'sorted-offline');
+    await p.press('#organize .orgSide .orgInline input', 'Enter');
+    await until(p, () => document.querySelector('#organize .orgSide .orgTag.add')?.textContent.startsWith('+#sorted-offline'));
+    await p.evaluate(() => document.querySelector('#organize .orgClose').click());
+    await start();
+    await openOrg();
+    await until(p, () => /Changes \(1\)/.test(document.querySelector('#organize .orgTab:last-child').textContent));
+    check(true, '  a tag put on a file in the draft is kept through a reload, the hub still stopped');
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent)));
+    const waits = await p.evaluate(() => { const b = [...document.querySelectorAll('#organize .orgBody button.main')].find((x) => /^Apply/.test(x.textContent)); return b.disabled && /out of reach/.test(document.querySelector('#organize .orgApplying').textContent); });
+    check(waits, '  Apply waits for the hub, and says so');
+    await startHub();
+    await until(p, () => { const b = [...document.querySelectorAll('#organize .orgBody button.main')].find((x) => /^Apply/.test(x.textContent)); return b && !b.disabled; }, null, 30000);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), null, 20000);
+    const c = await fetch(base + '/api/config').then((r) => r.json());
+    check(c.tags?.some((g) => g.tag === 'sorted-offline' && g.items.some((it) => decodeURIComponent(it.target) === path)), `  the hub back: Apply is offered again and writes it (${(c.tags || []).map((g) => g.tag).join(', ')})`);
+  } catch (e) { check(false, 'organize: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // Writings (part "writings", 22 November 2026): a piece written on a phone is kept on the device and on the hub; written
 // on with the server's process stopped, it is kept on the device, opens again from there, and reaches the hub when it is
 // back; two devices that wrote different paragraphs apart both stand, on the hub and on each; published, it is a page of
@@ -2404,6 +2460,8 @@ try {
   if (runs('merged')) await mergedOff('[merged, as an iPhone] ', IPHONE);
   if (runs('move')) await moveOff('[move over] ', null);
   if (runs('move')) await moveOff('[move over, as an iPhone] ', IPHONE);
+  if (runs('organize')) await organizeOff('[organize] ', null);
+  if (runs('organize')) await organizeOff('[organize, as an iPhone] ', IPHONE);
   if (runs('music')) await musicOff('[music] ', null);
   if (runs('music')) await musicOff('[music, as an iPhone] ', IPHONE);
   if (runs('writings')) await writingsOff('[writings] ', null);

@@ -415,10 +415,11 @@ const checks = [
     const panels = [];
     for (const label of await q.evaluate(() => [...document.querySelectorAll('#settings a, #settings button')].map((x) => x.textContent.trim()).filter((x) => x.endsWith('…')))) {
       await q.evaluate((l) => [...document.querySelectorAll('#settings a, #settings button')].find((x) => x.textContent.trim() === l).click(), label);
-      await until(q, () => !document.getElementById('gate').hidden, null, 5000).catch(() => {});
-      const front = await q.evaluate(() => { const g = document.getElementById('gate'); return !g.hidden && g.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2)); });
+      // A dialog in #gate, or Organize's own (#organize, 22 November 2026), which stands over the reader by itself.
+      await until(q, () => !document.getElementById('gate').hidden || document.getElementById('organize'), null, 5000).catch(() => {});
+      const front = await q.evaluate(() => { const g = document.getElementById('gate').hidden ? document.getElementById('organize') : document.getElementById('gate'); return !!g && g.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2)); });
       panels.push(`${label} ${front ? 'in front' : 'HIDDEN'}`);
-      await q.evaluate(() => { const x = document.querySelector('#gate .card > .x') || [...document.querySelectorAll('#gate button')].find((b) => /^(close|cancel)$/i.test(b.textContent.trim())); if (x) x.click(); else { const g = document.getElementById('gate'); g.hidden = true; g.replaceChildren(); } });
+      await q.evaluate(() => { const o = document.querySelector('#organize .orgClose'); if (o) return o.click(); const x = document.querySelector('#gate .card > .x') || [...document.querySelectorAll('#gate button')].find((b) => /^(close|cancel)$/i.test(b.textContent.trim())); if (x) x.click(); else { const g = document.getElementById('gate'); g.hidden = true; g.replaceChildren(); } });
     }
     check(t, panels.length >= 5 && panels.every((x) => x.endsWith('in front')), `on a phone, each panel the search's settings open comes in front of it (${panels.join('; ')})`);
   }],
@@ -4351,6 +4352,137 @@ const checks = [
     check(t, !(after.tags || []).some((g) => g.tag === 'Moving'), '  and the reader does not send the tags it had back over it');
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.id !== 'oldshelf'), moveOver: null });   // as it was before this check
+  }],
+  ['organize', async (t) => {
+    // Organize, the migration dialog (22 November 2026, asked; TODO.md, "Organize: the migration dialog"): opened from
+    // the settings, every file in one table; tags, details and a collection put in a draft, which survives the dialog
+    // closed and the page loaded again, with where it was; a folder confirmed, a tag renamed under a parent, exact
+    // copies found by content and one taken off; nothing written to the hub until Apply; then each part on the hub.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Sorting/ch1/a.md', '# Sort A\n\nOne.\n'], ['Sorting/ch2/b.md', '# Sort B\n\nTwo.\n'], ['Sorting/dup one.txt', 'the same bytes here\n'], ['Elsewhere/dup two.txt', 'the same bytes here\n'], ['Elsewhere/about.md', '# About\n\nBeside the copy.\n']]) await put(f, text);
+    await put('Tunes/01 song.wav', silence(1));
+    const before = await api('/api/config');
+    await api('/api/config', 'PUT', { base: before.rev, tags: [...(before.tags || []).filter((g) => g.tag !== 'oldtag'), { tag: 'oldtag', ts: 1, items: [{ label: 'a', target: 'Sorting/ch1/a.md', ts: 1 }] }] });
+    const was = await api('/api/config');
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const openOrg = async () => {
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+    };
+    await openOrg();
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 5);
+    const rowsOf = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].map((r) => r.dataset.path));
+    const drawn = (await rowsOf()).length, total = await p.evaluate(() => Number(/(\d+) files?/.exec(document.querySelector('#organize .orgCount').textContent)?.[1] || 0));
+    check(t, total > drawn && drawn > 5, `opened from the settings: every file in one table, counted, only the lines in sight drawn (${drawn} of ${total})`);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#organize .orgHead .orgSort')].map((b) => b.textContent).join() === 'Name,Folder,Kind,Type,Size,Changed,Tags'), 'its columns: name, folder, Kind, type, size, when it changed, tags');
+    await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
+    await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Sorting/')) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
+    check(t, true, 'words typed narrow the table');
+    await until(p, () => /KB|B$/.test([...document.querySelectorAll('#organize .orgSpace > .orgRow .orgSize')].map((x) => x.textContent).join(' ')) && !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 10000);
+    check(t, true, 'the sizes come from the hub, a folder at a time');
+    // Pick the two lessons and tag them, nested.
+    const pick = (path) => p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), path);
+    await pick('Sorting/ch1/a.md');
+    await pick('Sorting/ch2/b.md');
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'course: week 1');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.pending .orgTag.add').length === 2);
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgRow.pending .orgTag.add').textContent === '+#course:week-1'), 'Tag…: the tag in the draft, nested by its colon, shown as coming');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'Reading list');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    // The track's details, from its side.
+    await p.fill('#organize .orgBar input[type="search"]', 'song');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 1);
+    await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden]) .detailsGrid'));
+    const album = p.locator('#organize .orgSide .detailsGrid label').filter({ hasText: /^Album$/ }).locator('input');
+    await album.fill('Blue');
+    await album.press('Tab');
+    await until(p, () => document.querySelector('#organize .orgSide .detailsGrid label.edited'));
+    check(t, true, 'a file pressed opens at the side; its details written there go in the draft');
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-files.png') });
+    const count = await p.evaluate(() => document.querySelector('#organize .orgTab:last-child').textContent);
+    check(t, /Changes \(\d+\)/.test(count), `the changes counted on their tab (${count})`);
+    check(t, JSON.stringify((await api('/api/config')).tags) === JSON.stringify(was.tags) && !(await api('/api/config')).collections?.some((c) => c.name === 'Reading list'), 'nothing is written to the hub before Apply');
+    // Closed, the page loaded again: picked up where it was.
+    await p.evaluate(() => document.querySelector('#organize .orgClose').click());
+    await until(p, () => !document.getElementById('organize'));
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    await openOrg();
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]')?.value === 'song' && document.querySelector('#organize .orgSide:not([hidden])') && /Changes \(\d+\)/.test(document.querySelector('#organize .orgTab:last-child').textContent));
+    check(t, true, 'closed and the page loaded again: the draft, what was asked and the file at the side are as they were');
+    // Folders → tags: one confirmed.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Folders')).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgFolder b')].some((b) => b.textContent === 'Sorting/'));
+    await p.evaluate(() => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === 'Sorting/'); const box = [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent)).querySelector('input'); box.click(); });
+    await until(p, () => [...document.querySelectorAll('#organize .orgFolder.pending b')].some((b) => b.textContent === 'Sorting/'));
+    check(t, true, 'a folder confirmed is in the draft (the Move over page’s review, the same list)');
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-folders.png') });
+    // Tags: oldtag renamed under a parent.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent === 'Tags').click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /#oldtag/.test(l.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTagLine')].find((l) => /#oldtag/.test(l.textContent)).querySelector('button.quiet').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'papers:oldtag');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Rename/.test(b.textContent)).click());
+    await until(p, () => /oldtag → #papers:oldtag/.test(document.querySelector('#organize .orgBody').textContent) && [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /was #oldtag/.test(l.textContent)));
+    check(t, true, 'a tag renamed under a parent, in the draft: the tree shows it there');
+    // Duplicates: checked by content, the other copy taken off.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Duplicates')).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
+    const dupSet = 'dup one.txt';
+    await until(p, (n) => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes(n)), dupSet, 15000);
+    check(t, await p.evaluate((n) => [...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).textContent.includes('dup two.txt'), dupSet), 'the two files the reader does not list are in the table too, and found to be one by content');
+    await p.evaluate((n) => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click(), dupSet);
+    await until(p, (n) => /taken off when applied/.test([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n))?.textContent || ''), dupSet);
+    check(t, true, 'exact copies found by the hub’s SHA-256; the copy not kept is to be taken off');
+    // Changes: looked over, then applied.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Changes')).click());
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#organize .orgChanges li > span')].map((x) => x.textContent));
+    check(t, lines.some((l) => /^Folder Sorting\/ becomes #Sorting/.test(l)) && lines.some((l) => /^Rename #oldtag → #papers:oldtag/.test(l)) && lines.some((l) => /^Put #course:week-1 on 2 files/.test(l)) && lines.some((l) => /^Album: “Blue” on 1 file/.test(l)) && lines.some((l) => /^New collection “Reading list”/.test(l)) && lines.some((l) => /^Take off the hub: /.test(l)), `the draft as lines (${lines.join(' | ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    const c = await api('/api/config'), tag = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n.toLowerCase());
+    check(t, tag('course:week-1')?.items.map((it) => it.target).sort().join() === 'Sorting/ch1/a.md,Sorting/ch2/b.md', `the tag put on both files, on the hub (${JSON.stringify(tag('course:week-1')?.items)})`);
+    check(t, tag('papers:oldtag')?.items.some((it) => it.target === 'Sorting/ch1/a.md') && !tag('oldtag'), 'the tag renamed under its parent, what it held kept');
+    check(t, tag('Sorting')?.items.some((it) => it.target === 'Sorting/'), 'the folder confirmed is a tag that holds it');
+    const reading = (c.collections || []).find((x) => x.name === 'Reading list');
+    check(t, reading?.v === 2 && reading.own && tag(reading.own)?.items.length === 2, `the collection made as a group of tags, its files under its own tag (${JSON.stringify(reading)})`);
+    const meta = await api('/api/meta?since=0'), song = meta.items.find((e) => e.path === 'Tunes/01 song.wav');
+    check(t, song?.mine?.album === 'Blue', `the track's details written on the hub (${JSON.stringify(song?.mine)})`);
+    const removed = await api('/api/removed');
+    const gone = ['Sorting/dup one.txt', 'Elsewhere/dup two.txt'].filter((x) => removed.some((r) => r.from === x));
+    check(t, gone.length === 1, `one of the two exact copies taken off the hub, kept aside (${gone})`);
+    check(t, (await api('/api/config/copies')).some((x) => x.copy === c.moveOver?.copy), 'a copy of the settings was kept before anything was written');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#organize button.danger')].some((b) => /Put the settings back/.test(b.textContent)) && !/Changes \(/.test(document.querySelector('#organize .orgTab:last-child').textContent)), 'after: what was done, the draft empty, and a way to put the settings back');
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-changes.png') });
+    // On a phone: the same dialog, a line per file of two rows, the side as a sheet.
+    const q = await page(t, PHONE);
+    await open(q, 'attack.md');
+    await q.evaluate(() => document.getElementById('settingsBtn').click());
+    await until(q, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await q.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(q, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 3);
+    const look = await q.evaluate(() => { const r = document.querySelector('#organize .orgSpace > .orgRow'), c = document.querySelector('#organize .orgCard').getBoundingClientRect(); return { h: r.getBoundingClientRect().height, line2: getComputedStyle(r.querySelector('.orgLine2')).display, w: c.width, wide: document.documentElement.scrollWidth <= innerWidth }; });
+    check(t, look.h === 56 && look.line2 === 'block' && look.w === 390 && look.wide, `on a phone: the whole screen, a line of two rows each (${JSON.stringify(look)})`);
+    await q.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
+    await until(q, () => document.querySelector('#organize .orgSide:not([hidden])'));
+    const sheet = await q.evaluate(() => { const s = document.querySelector('#organize .orgSide').getBoundingClientRect(); return { bottom: Math.round(s.bottom), left: s.left, w: s.width }; });
+    check(t, sheet.bottom === 844 && sheet.left === 0 && sheet.w === 390, `the side is a sheet at the foot of the screen (${JSON.stringify(sheet)})`);
+    if (process.env.HUB_SHOTS) await q.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-phone.png') });
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.name !== 'Reading list'), moveOver: null });
   }],
   ['the sync dialog', async (t) => {
     // ORGANIZATION.md, Section 10, 6½ (22 November 2026): collections sent one at a time; what only one side changed

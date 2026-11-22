@@ -83,6 +83,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tags.mjs
       - name: The rule language (hub/js/rules.js), what a collection takes in and leaves out
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/rules.mjs
+      - name: Organize (hub/js/organize.js), the migration dialog's draft and the plan Apply writes
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/organize.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet

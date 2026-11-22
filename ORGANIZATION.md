@@ -212,6 +212,10 @@ You asked for a one-time interface to transfer and manage what is already in all
 - **It runs on the hub's own computer or any paired device,** needs the hub in reach (it is the one thing here that can't be done offline), and can be stopped and picked up later; what you've reviewed is remembered.
 - **Afterwards** the page becomes a short record of what was done, and the "show storage folders" switch stays for anything that can't be found.
 
+### Organize, the dialog (asked and built 22 November)
+
+You asked for "the one time/occasional data migration interface": folder names to tags (suggested, seen and tweaked before confirming), every file in a table with its size and type, its details editable, nested tags, collections, duplicates and similar files; an option in the settings that brings up a dialog, keeps what is done and picks up where it was left. Built as **Organize** (`TODO.md`, "Organize: the migration dialog"; `REVIEW.md` 164). It is the Move over page grown into a workbench rather than a second system: its "Folders → tags" part *is* the Move over review (the same `"moveOver".folders`), and applying confirmed folders before the move over is applied moves the workspace over as that page does. What differs: everything is a **draft kept on the device** (with where the dialog was) and nothing reaches the hub until "Apply", which keeps a copy of the settings first and goes in steps kept as done; and it works on files one by one as well as on folders (tags on or off, details, collections, copies taken off, versions said). Left: the draft does not follow you to another device; a file's Kind cannot be changed yet (step 1's store for that is not built).
+
 **On your phone (offline is a core requirement):**
 
 - Kept copies are keyed by path, and paths don't change, so **every copy you have kept stays kept and opens with the server off.** Nothing is fetched again or evicted by the change.
