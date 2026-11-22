@@ -525,6 +525,14 @@ Content-Type: application/json; charset=utf-8
 200 {"ok": true}
 ## engine note 2 gone
 200 {"ok": true}
+## highlight over two pdf pages
+200 {"doc": "b/paper.pdf", "heading": "", "headingText": "pages 1\u20132", "id": "<id>", "mg": {"anchor": {"position": {"end": 99, "start": 90}, "quote": {"exact": "risks are", "prefix": "the ", "suffix": ""}, "unit": "p1", "unitIndex": 0}, "doc": "b34531a9d344f4405422a9f1edb6b33fdc50c69fb28f4c723e8deed368a43674", "more": [{"position": {"end": 4, "start": 0}, "quote": {"exact": "ours", "prefix": "", "suffix": " alone"}, "unit": "p2", "unitIndex": 1}]}, "quote": "risks are ours", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
+## pages kept on edit
+200 {"doc": "b/paper.pdf", "heading": "", "headingText": "pages 1\u20132", "id": "<id>", "mg": {"anchor": {"position": {"end": 99, "start": 90}, "quote": {"exact": "risks are", "prefix": "the ", "suffix": ""}, "unit": "p1", "unitIndex": 0}, "doc": "b34531a9d344f4405422a9f1edb6b33fdc50c69fb28f4c723e8deed368a43674", "more": [{"position": {"end": 4, "start": 0}, "quote": {"exact": "ours", "prefix": "", "suffix": " alone"}, "unit": "p2", "unitIndex": 1}]}, "quote": "risks are ours", "status": "open", "text": "on both pages", "ts": "<ts>", "type": ""}
+## more not a list
+200 {"doc": "b/paper.pdf", "heading": "", "headingText": "page 1", "id": "<id>", "mg": {"anchor": {"quote": {"exact": "risks", "prefix": "", "suffix": ""}, "unit": "p1", "unitIndex": 0}, "doc": "b34531a9d344f4405422a9f1edb6b33fdc50c69fb28f4c723e8deed368a43674"}, "quote": "risks are ours", "status": "open", "text": "on both pages", "ts": "<ts>", "type": ""}
+## engine note 3 gone
+200 {"ok": true}
 ## a moment of a video
 200 {"doc": "b/clip.mp4", "heading": "", "headingText": "12:34", "id": "<id>", "media": {"end": 790, "t": 754.2}, "quote": "", "status": "highlight", "text": "", "ts": "<ts>", "type": "question"}
 ## a stretch that ends before it starts

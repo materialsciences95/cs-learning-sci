@@ -1,4 +1,4 @@
-// One kept copy for each set of the same bytes (step 8b; REVIEW.md 174): hub/app.js keeps the copies it holds in
+// One kept copy for each set of the same bytes (step 8b; REVIEW.md 175): hub/app.js keeps the copies it holds in
 // `records` (each under its own path) and says what opens here through `kept`, a view that also counts a path held by
 // another with the same bytes. A copy read straight from the store by its own key would miss the held ones, and a
 // record taken out by hand would break the path that relies on it. So this reads app.js and fails on:
