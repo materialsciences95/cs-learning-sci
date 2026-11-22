@@ -629,13 +629,16 @@ const checks = [
     await until(p, () => /!\[pasted [^\]]+\]\(inbox\/pasted%20[^)]+\.png\)/.test(document.getElementById('input').value), null, 10000);
     await until(p, () => document.querySelector('#notePics img.notePic')?.naturalWidth > 0, null, 10000);
     const pasted = /\(inbox\/([^)]+)\)/.exec(await p.inputValue('#input'))[1];
-    // A picture copied from a page as HTML, with no file (written into it as data): the same.
-    await p.evaluate((b64) => {
-      const i = document.getElementById('input'), dt = new DataTransfer();
+    // A picture copied from a page as HTML, with no file (written into it as data): the same. Another picture than the
+    // first: the same bytes twice would be one file on the hub (ORGANIZATION.md, step 4), and the note one picture.
+    await p.evaluate(() => {
+      const i = document.getElementById('input'), dt = new DataTransfer(), c = document.createElement('canvas');
+      c.width = c.height = 3;
+      c.getContext('2d').fillRect(0, 0, 2, 2);
       i.setSelectionRange(i.value.length, i.value.length);
-      dt.setData('text/html', `<p>copied</p><img alt="x" src="data:image/png;base64,${b64}">`);
+      dt.setData('text/html', `<p>copied</p><img alt="x" src="${c.toDataURL('image/png')}">`);
       i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-    }, PNG);
+    });
     await until(p, () => document.getElementById('input').value.match(/\]\(inbox\//g)?.length === 2, null, 10000);
     await until(p, () => !document.querySelector('#tree .pending, .pending'), null, 15000).catch(() => {});
     check(t, true, `a picture pasted (a file, or copied HTML with the picture in it) is added to the inbox, written into the note, and shown under the box (${decodeURIComponent(pasted)})`);
@@ -3983,6 +3986,45 @@ const checks = [
     await until(p, () => document.querySelector('#gate .tagRow input')?.value === '#graphs');
     await p.click('#gate button.main');
     check(t, (await waitTag('graphs', (g) => g.items.length === 2)).items.some((it) => it.target === 'inbox/second.md'), 'from a tag, “files from this device…” adds them with the tag written in');
+  }],
+  ['uploads flattened', async (t) => {
+    // ORGANIZATION.md, step 4 (22 November 2026): a folder uploaded is put under one tag, its own name to begin with;
+    // its inner folders are ticks, nested under that tag; a tag that exists already says so, and they join it; the
+    // folder is kept on the hub's disk under a free name when its own is taken; a file the hub had already elsewhere is
+    // not sent again (asked first by its SHA-256), and is put under the tags where it is.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Course/old.md'), { method: 'POST', body: '# Old course\n' });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('elsewhere/dup.md'), { method: 'POST', body: '# The same bytes\n\nTwice.\n' });
+    await api('/api/config', 'PUT', { tags: [{ tag: 'course', ts: 1, items: [{ label: 'Old', target: 'Course/old.md' }] }] });
+    const dir = join(work, 'upload-src', 'Course');
+    rmSync(join(work, 'upload-src'), { recursive: true, force: true });
+    for (const [rel, text] of [['readme.md', '# Read me\n'], ['week 1/a.md', '# A\n'], ['week 2/b.md', '# B\n'], ['dup.md', '# The same bytes\n\nTwice.\n']]) { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); }
+    const p = await page(t);
+    await open(p, 'FRONTPAGE.md');
+    await p.setInputFiles('#folderInput', dir);
+    await until(p, () => !document.getElementById('gate').hidden && document.querySelector('#gate details.innerTags'));
+    const seen = await p.evaluate(() => ({
+      tag: document.querySelector('#gate .tagRow input').value, says: document.querySelector('#gate .tagSays').textContent,
+      inner: document.querySelector('#gate details.innerTags summary').textContent, kept: document.querySelector('#gate details.keptAs summary').textContent,
+      add: document.querySelector('#gate button.main').textContent,
+    }));
+    check(t, seen.tag === '#Course' && /#course is a tag already, with 1 item/.test(seen.says) && seen.add === 'Add, under #course', `one tag box, the folder's name in it; the tag there already is named, and joined (${seen.tag} | ${seen.says} | ${seen.add})`);
+    check(t, /2 of 2/.test(seen.inner) && /“Course 2\/”/.test(seen.kept), `the inner folders ticked; kept as “Course 2/”, since “Course” is taken (${seen.inner} | ${seen.kept})`);
+    await p.evaluate(() => { const i = document.querySelector('#gate .tagRow input'); i.value = ''; i.dispatchEvent(new Event('input')); });
+    const none = await p.evaluate(() => [document.querySelector('#gate button.main').textContent, document.querySelector('#gate .tagSays').textContent]);
+    check(t, none[0] === 'Add with no tag' && /Untagged/.test(none[1]), `emptied, the button says so, and where they go (${none.join(' | ')})`);
+    await p.evaluate(() => { const i = document.querySelector('#gate .tagRow input'); i.value = '#course'; i.dispatchEvent(new Event('input')); });
+    await p.click('#gate button.main');
+    await until(p, () => /added/.test(document.querySelector('#gate p')?.textContent || '') && [...document.querySelectorAll('#gate button.main')].some((b) => b.textContent === 'OK'), undefined, 15000);
+    const said = await p.evaluate(() => [...document.querySelectorAll('#gate p')].map((x) => x.textContent).join(' | '));
+    const files = (await api('/api/files?path=' + encodeURIComponent('Course 2'))).map((f) => f.path).filter((x) => !x.endsWith('/FRONTPAGE.md')).sort();
+    check(t, files.join() === 'Course 2/readme.md,Course 2/week 1/a.md,Course 2/week 2/b.md' && /1 the hub had already elsewhere/.test(said), `kept in “Course 2/”, the copy the hub had not sent again (${files.join(', ')} | ${said})`);
+    let tags = [];
+    const of = (n) => (tags.find((g) => g.tag === n)?.items || []).map((x) => x.target).sort().join();
+    for (let i = 0; i < 50 && !of('course:week-2'); i++) { await p.waitForTimeout(100); tags = (await api('/api/config')).tags; }
+    check(t, of('course') === 'Course%202/,Course/old.md,elsewhere/dup.md' && of('course:week-1') === 'Course%202/week%201/' && of('course:week-2') === 'Course%202/week%202/',
+      `the tag holds the folder, each inner folder its nested tag, the merged file is under the tag where it is (${of('course')} | ${of('course:week-1')} | ${of('course:week-2')})`);
+    const index = readFileSync(join(ws, '.hub-index', 'by-path.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    check(t, index.some((x) => x.path === 'Course 2/week 1/a.md' && /^[0-9a-f]{64}$/.test(x.sha256) && x.from?.device), 'the hub keeps each file’s SHA-256 and the device it came from');
   }],
   ['a phone: lines, sheets, selecting', async (t) => {
     // 12 November 2026 (REVIEW.md 125): on a phone a line is its name and its keep mark; since 14 November a long press

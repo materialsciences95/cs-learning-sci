@@ -77,7 +77,7 @@ declare -A RESTKB=( [desktop]=2048 [small]=2048 )
 declare -A CACHEKB=( [desktop]=16384 [small]=4096 )
 FAIL=0
 for PROFILE in desktop small; do
-  OUT="$WORK/heap-$PROFILE.txt"; rm -f "$OUT"; rm -rf "$WORK/ws/.hub-cache" "$WORK/ws/up"
+  OUT="$WORK/heap-$PROFILE.txt"; rm -f "$OUT"; rm -rf "$WORK/ws/.hub-cache" "$WORK/ws/up" "$WORK/ws/.hub-index"
   HEAPCOUNT_OUT="$OUT" LD_PRELOAD="$PWD/build/heapcount.so" "${HUBD:-./hubd}" "$WORK/ws" --port $PORT --www ../hub --state "$WORK/state-$PROFILE" --profile $PROFILE > "$WORK/log-$PROFILE.txt" 2>&1 &
   SRV=$!
   READY=
@@ -95,6 +95,12 @@ for PROFILE in desktop small; do
   request $B/api/docs; step "the list, first"
   request $B/api/docs; step "the list, again"
   request -X POST --data-binary '# x' "$B/api/upload?path=up/a.md"; step "an upload"
+  # The small profile's largest upload, hashed as it arrives and asked to merge (ORGANIZATION.md, step 4): one SHA-256
+  # state and the pieces, never the file whole. Then the same bytes again, answered from the index.
+  [ -f "$WORK/fifty.bin" ] || head -c $((50 * 1024 * 1024 - 1024)) /dev/urandom > "$WORK/fifty.bin"
+  request -X POST -H 'Content-Type: application/octet-stream' -T "$WORK/fifty.bin" "$B/api/upload?path=up/fifty.bin&merge=1"; step "50 MB uploaded, hashed"
+  [ "$(curl -s -X POST -T "$WORK/fifty.bin" "$B/api/upload?path=up/fifty%20again.bin&merge=1" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("same"))')" = up/fifty.bin ] || { echo "FAIL: the same 50 MB again was not merged"; exit 1; }
+  step "the same 50 MB, merged"
   curl -fsS -N -D "$WORK/events.headers" $B/api/events > /dev/null & EV=$!
   sleep 3
   kill -0 "$EV" 2>/dev/null && grep -q '^HTTP/1.1 200' "$WORK/events.headers" || { echo "FAIL: event stream did not stay open"; exit 1; }

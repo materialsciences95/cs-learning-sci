@@ -460,6 +460,21 @@ print(sorted((d['title'].replace(sys.argv[1], '<long>'), d.get('asked', '').repl
   req "replaced content"      body "$B/api/doc?path=up/new%20file.md"
   req "replace, nothing there" body -X POST --data-binary '# Fresh' "$B/api/upload?path=up/fresh.md&replace=1"
   req "files of a folder"     body "$B/api/files?path=up"
+  # The same bytes are one item (ORGANIZATION.md, step 4): an upload that asks to merge is not written again.
+  FRESH_SHA=$(printf '# Fresh' | sha256sum | cut -c1-64)
+  req "upload the same bytes, merged" body -X POST --data-binary '# Fresh' "$B/api/upload?path=mg/fresh%20copy.md&merge=1"
+  req "the merged copy not written"   status-only "$B/raw/mg/fresh%20copy.md"
+  req "the same bytes, not merging"   body -X POST --data-binary '# Fresh' "$B/api/upload?path=mg/plain.md"
+  req "other bytes, merging"          body -X POST --data-binary '# Other' "$B/api/upload?path=mg/other.md&merge=1&from=old%20drive"
+  req "other bytes, a taken name"     body -X POST --data-binary '# Third' "$B/api/upload?path=mg/other.md&merge=1"
+  req "have, the same bytes"          body "$B/api/have?sha256=$FRESH_SHA&size=7"
+  req "have, another size"            body "$B/api/have?sha256=$FRESH_SHA&size=8"
+  req "have, not a hash"              body "$B/api/have?sha256=xyz&size=7"
+  echo "## the index of where they came from"; "$PY" -c "
+import json, sys
+for l in open(sys.argv[1]):
+    o = json.loads(l)
+    if o['path'].startswith('mg/'): print(o['path'], o['size'], o['sha256'][:12], o.get('from', {}).get('label'), 'device' in o.get('from', {}))" "$WORK/cpp/ws/.hub-index/by-path.jsonl"
   req "files, no such folder" body "$B/api/files?path=nope"
   req "files, a file"         body "$B/api/files?path=code.c"
   req "files, escape"         body "$B/api/files?path=../.."

@@ -2434,6 +2434,102 @@ static string file_sha256(const string &abs, unsigned long long size, long long 
   return hex;
 }
 
+// ---- the index of what a workspace holds, by its bytes ---------------------------------------------------------------
+// ORGANIZATION.md, step 4 (and step 8, which fills it for the files that were there before it): the same bytes arriving
+// again are the same item, so an upload that asks (`merge=1`) is not written a second time when a file with its SHA-256
+// and its size is in the workspace already; the answer names that file instead. Kept across restarts, unlike `prints`,
+// in the workspace's hidden `.hub-index/` (not listed, watched or served; an upload cannot write a hidden name):
+//   by-hash/<first two hex digits>   lines "sha256 TAB size TAB mtime TAB path": "is this here, and where" reads one
+//                                    small file and nothing else; a bucket past 64 KB is written again without its
+//                                    lines that no longer hold.
+//   by-path.jsonl                    a line for each file indexed: { path, size, mtime, sha256, at, from? }, where it
+//                                    came from (the paired device, the path as it was sent, the label given at upload).
+// A line is believed only while the file at its path has that size and time, as `prints` is; anything else is passed over.
+static std::mutex index_lock;
+static bool hex64(const string &h) { return h.size() == 64 && std::all_of(h.begin(), h.end(), [](unsigned char c) { return std::isdigit(c) || (c >= 'a' && c <= 'f'); }); }
+static string bucket_file(const string &base, const string &hex) { return base + "/.hub-index/by-hash/" + hex.substr(0, 2); }
+struct IndexLine { string hex, rel; unsigned long long size = 0; long long mtime = 0; };
+static bool index_line(const string &line, IndexLine &l) {
+  size_t a = line.find('\t'), b = a == string::npos ? a : line.find('\t', a + 1), c = b == string::npos ? b : line.find('\t', b + 1);
+  if (c == string::npos) return false;
+  l.hex = line.substr(0, a);
+  l.rel = line.substr(c + 1);
+  char *end = nullptr;
+  const string sz = line.substr(a + 1, b - a - 1), mt = line.substr(b + 1, c - b - 1);
+  l.size = std::strtoull(sz.c_str(), &end, 10);
+  if (sz.empty() || *end) return false;
+  l.mtime = std::strtoll(mt.c_str(), &end, 10);
+  if (mt.empty() || *end) return false;
+  Strings parts;
+  return hex64(l.hex) && clean_parts(l.rel, parts, true) && join(parts) == l.rel;
+}
+// Whether the line still holds: a plain file at its path, inside the workspace, of its size and time.
+static bool index_holds(const string &base, const IndexLine &l) {
+  const string abs = base + "/" + l.rel;
+  struct stat st;
+  return ::stat(abs.c_str(), &st) == 0 && S_ISREG(st.st_mode) && static_cast<unsigned long long>(st.st_size) == l.size
+    && static_cast<long long>(st.st_mtime) == l.mtime && within(abs, base);
+}
+// The path of a file in `base` with these bytes (its SHA-256 and its size), other than `besides`; "" when there is none.
+static string same_in(const string &base, const string &hex, unsigned long long size, const string &besides = "") {
+  if (!hex64(hex)) return "";
+  std::lock_guard<std::mutex> g(index_lock);
+  std::ifstream in(bucket_file(base, hex));
+  string line, found;
+  IndexLine l;
+  while (std::getline(in, line)) {
+    if (line.compare(0, 64, hex) != 0 || !index_line(line, l) || l.size != size || l.rel == besides) continue;
+    if (index_holds(base, l)) found = l.rel;   // the last line that holds: the one indexed latest
+  }
+  return found;
+}
+static void index_file(const string &base, const string &rel, const string &hex, unsigned long long size, long long mtime, const string &device, const string &sent, const string &label) {
+  if (!hex64(hex)) return;
+  std::lock_guard<std::mutex> g(index_lock);
+  const string bucket = bucket_file(base, hex);
+  make_dirs(dirname_of(bucket));
+  struct stat st;
+  if (::stat(bucket.c_str(), &st) == 0 && st.st_size > (64 << 10)) {
+    // Written again with only the lines that still hold, each path once (its latest line), so a bucket stays small.
+    std::ifstream in(bucket);
+    string line, kept;
+    std::map<string, string> last;
+    IndexLine l;
+    while (std::getline(in, line)) if (index_line(line, l) && index_holds(base, l)) last[l.rel] = line;
+    for (const auto &kv : last) kept += kv.second + "\n";
+    in.close();
+    const string tmp = bucket + "." + secure::random_hex(4) + ".tmp";
+    if (FILE *f = std::fopen(tmp.c_str(), "wb")) {
+      const bool ok = std::fwrite(kept.data(), 1, kept.size(), f) == kept.size();
+      if (std::fclose(f) == 0 && ok) sys::replace(tmp, bucket); else ::unlink(tmp.c_str());
+    }
+  }
+  if (FILE *f = std::fopen(bucket.c_str(), "ab")) {
+    std::fprintf(f, "%s\t%llu\t%lld\t%s\n", hex.c_str(), size, mtime, rel.c_str());
+    std::fclose(f);
+  }
+  Json line(cJSON_CreateObject());
+  cJSON_AddStringToObject(line.p, "path", rel.c_str());
+  cJSON_AddNumberToObject(line.p, "size", static_cast<double>(size));
+  cJSON_AddNumberToObject(line.p, "mtime", static_cast<double>(mtime));
+  cJSON_AddStringToObject(line.p, "sha256", hex.c_str());
+  cJSON_AddStringToObject(line.p, "at", now_iso().c_str());
+  if (!device.empty() || !sent.empty() || !label.empty()) {
+    cJSON *from = cJSON_AddObjectToObject(line.p, "from");
+    if (!device.empty()) cJSON_AddStringToObject(from, "device", device.c_str());
+    if (!sent.empty() && sent != rel) cJSON_AddStringToObject(from, "rel", sent.c_str());
+    if (!label.empty()) cJSON_AddStringToObject(from, "label", label.c_str());
+  }
+  // Bounded until step 8 compacts it: past 16 MB (about 80,000 uploads) nothing more of where things came from is written.
+  const string paths = base + "/.hub-index/by-path.jsonl";
+  if (::stat(paths.c_str(), &st) == 0 && st.st_size > (16 << 20)) return;
+  if (FILE *f = std::fopen(paths.c_str(), "ab")) {
+    const string text = dump(line.p, false) + "\n";
+    std::fwrite(text.data(), 1, text.size(), f);
+    std::fclose(f);
+  }
+}
+
 // ---- pages whose own player script is trusted -------------------------------------------------
 // An HTML file's own scripts never run (CSP_RAW), except in a page that holds, inline, a script the hub knows by its
 // SHA-256: the player that draws a song exported from Chordbook (the user's own app, which writes the song as JSON in
@@ -4231,6 +4327,20 @@ static http::Response answer(http::Request &req) {
     return json_response(out.p);
   }
 
+  // Whether the workspace holds a file with these bytes (the index by content, above): { "same": path } or {}. Asked by a
+  // device before it sends a small file (under 16 MB, which it can hash itself), so a duplicate is not sent over wifi.
+  if (p == "/api/have" && m == "GET") {
+    auto h = req.query.find("sha256"), z = req.query.find("size");
+    if (h == req.query.end() || z == req.query.end() || !hex64(h->second)) return http::error(400, "sha256 and size wanted");
+    char *end = nullptr;
+    const unsigned long long size = std::strtoull(z->second.c_str(), &end, 10);
+    if (z->second.empty() || *end) return http::error(400, "sha256 and size wanted");
+    Json out(cJSON_CreateObject());
+    const string there = same_in(ROOT, h->second, size);
+    if (!there.empty()) cJSON_AddStringToObject(out.p, "same", there.c_str());
+    return json_response(out.p);
+  }
+
   // A file's SHA-256 (see file_sha256): { path, size, sha256 }.
   if (p == "/api/sha256" && m == "GET") {
     Strings parts;
@@ -4522,12 +4632,36 @@ static http::Response answer(http::Request &req) {
       return json_response(out.p);
     }
     const unsigned long long old_size = replace ? exists_size : 0;
+    // Where it came from, as the upload dialog names it ("old hard drive"): a short line of text, kept in the index only.
+    string label = req.query.count("from") ? req.query.at("from") : "";
+    if (label.size() > 80 || std::any_of(label.begin(), label.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) label.clear();
     if (!room_in(base, req.content_length)) return http::error(507, "storage is full");
     make_dirs(dirname_of(abs));
-    if (int bad = req.save_body(tmp, profile.max_upload, profile.piece)) return bad == 507 ? http::error(507, "storage is full") : bad == 500 ? refuse(500, "could not save") : body_error(bad);
+    // The SHA-256 is worked out as the body arrives: one state, no second read of the file (ORGANIZATION.md, step 4).
+    struct Sha { mbedtls_sha256_context c; Sha() { mbedtls_sha256_init(&c); mbedtls_sha256_starts(&c, 0); } ~Sha() { mbedtls_sha256_free(&c); } } sha;
+    if (int bad = req.save_body(tmp, profile.max_upload, profile.piece, [&](const char *d, size_t n) { mbedtls_sha256_update(&sha.c, reinterpret_cast<const unsigned char *>(d), n); }))
+      return bad == 507 ? http::error(507, "storage is full") : bad == 500 ? refuse(500, "could not save") : body_error(bad);
+    unsigned char sum[32];
+    mbedtls_sha256_finish(&sha.c, sum);
+    const string hex = secure::hex(sum, sizeof sum);
+    cJSON_AddStringToObject(out.p, "sha256", hex.c_str());
+    // The same bytes here already, at another path, and the upload asked to merge: nothing is written; the answer names
+    // that file, which the reader then puts under the upload's tags. Never for a replacement (an edited scan, an app's
+    // own file), which means that path and no other.
+    if (req.query.count("merge") && !replace) {
+      const string there = same_in(base, hex, req.content_length, join(parts));
+      if (!there.empty()) {
+        ::unlink(tmp.c_str());
+        cJSON_AddStringToObject(out.p, "same", there.c_str());
+        cJSON_AddStringToObject(out.p, "root", base.c_str());
+        return json_response(out.p);
+      }
+    }
     if (!sys::replace(tmp, abs)) { ::unlink(tmp.c_str()); return http::error(500, "could not save"); }
     changed(abs, static_cast<long long>(req.content_length) - static_cast<long long>(old_size));   // what it adds; less than nothing if it shrank
     if (join(parts) != asked) { std::lock_guard<std::mutex> g(store_lock); remember_name(base, join(parts), asked); }
+    struct stat saved_st;
+    if (::stat(abs.c_str(), &saved_st) == 0) index_file(base, join(parts), hex, req.content_length, static_cast<long long>(saved_st.st_mtime), device, asked, label);
     touch_tree();
     cJSON_AddBoolToObject(out.p, "saved", true);
     if (replace) cJSON_AddBoolToObject(out.p, "replaced", true);

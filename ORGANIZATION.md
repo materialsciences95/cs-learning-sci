@@ -420,6 +420,8 @@ For every step: a module of its own in `hub/js/` with "nothing of the reader in 
 
 #### Step 4 in depth. Uploads flattened
 
+**Where it stands (22 November): built** (`TODO.md`, "Step 4"; `REVIEW.md` 157), on `feature/step-4`, as designed below, with these differences. (1) The lasting index of step 8 was built here, its write side and its lookup (`.hub-index/`, by-hash buckets and `by-path.jsonl`), rather than waiting for step 8: it is the index designed there, not a temporary one, filled by uploads; step 8 adds the background pass over files already there and the compaction. (2) Merging is asked for (`merge=1`), never applied by itself, so a caller that means one path (an app's own file, an edited scan) is never answered with another. (3) Inner folders are ticked by default unless mostly sound or more than 30; the plan left the default open. (4) Folder uploads still go straight to the hub; the offline case is files added (queued with their tags as before), which merge when sent. Left: the background pass, showing where a file came from, inner folders past the first level.
+
 **Approach.** The upload dialogs already have a "Tags" box (`tagField`) and already put an uploaded folder under a tag as one folder target (`tagFolders`). So: (a) turn that box into the one input the plan describes, filled with the folder's name; (b) inner folders as ticks; (c) the warning when the tag exists; (d) merge by content, which is the only part that needs the server.
 
 **Design.**

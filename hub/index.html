@@ -1449,6 +1449,19 @@
   .upFile.big .nm { color: var(--muted); text-decoration: line-through; }
   #gate .upFile button.link { flex: none; display: inline; padding: 0; font-size: 13px; }
   #gate .tagRow + .tags { margin: -4px 0 10px; }
+  /* Uploads, flattened (ORGANIZATION.md, step 4): the note on a tag that exists, the inner folders as ticks, where it is kept */
+  #gate .tagSays { margin: -4px 0 10px; }
+  #gate details.innerTags, #gate details.keptAs { margin: 0 0 8px; border-top: 1px solid var(--rule); }
+  #gate details.innerTags > summary, #gate details.keptAs > summary { padding: 6px 0; cursor: pointer; color: var(--muted); font-size: 13px; }
+  #gate details.innerTags select { margin: 4px 0; }
+  #gate details.innerTags .fly { max-height: min(12rem, 30vh); overflow-y: auto; }
+  #gate details.innerTags .check { display: flex; align-items: baseline; gap: 4px; padding: 2px 0; font-size: 14px; }
+  #gate details.innerTags .check small { color: var(--muted); }
+  #gate .upFolder { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+  #gate .upFolder .nm { flex: 1 1 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #gate .upFolder .tagRow { display: flex; align-items: baseline; gap: 4px; margin: 0; flex: 1 1 8rem; }
+  #gate .upFolder .tagRow input { flex: 1; min-width: 0; }
+  #gate .upFolder .sub { flex-basis: 100%; margin: 0; }
   #gate .tags .tag { font-size: 13px; padding: 2px 8px; }
   #gate .tags .tag[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   /* the latest searches, over the main front page's title */
