@@ -110,7 +110,7 @@ export function validDraft(raw, now = Date.now()) {
   for (const k of own(out.view.scroll)) if (!TABS.includes(k) || !Number.isFinite(out.view.scroll[k])) delete out.view.scroll[k];
   if (d.applying && typeof d.applying === 'object') out.applying = { done: (Array.isArray(d.applying.done) ? d.applying.done : []).filter((s) => APPLY_STEPS.includes(s)), copy: typeof d.applying.copy === 'string' ? d.applying.copy : '', at: Number.isFinite(d.applying.at) ? d.applying.at : now,
     // What a run stopped part way had done and said so far (the tags renamed, the lines for the record): text only.
-    said: (Array.isArray(d.applying.said) ? d.applying.said : []).filter((s) => typeof s === 'string').slice(0, 40).map((s) => s.slice(0, 2000)), renamed: (Array.isArray(d.applying.renamed) ? d.applying.renamed : []).filter((s) => typeof s === 'string').slice(0, RENAMES_MOST).map((s) => s.slice(0, 400)) };
+    said: (Array.isArray(d.applying.said) ? d.applying.said : []).filter((s) => typeof s === 'string').slice(0, 40).map((s) => s.slice(0, 2000)), removed: Number.isInteger(d.applying.removed) && d.applying.removed > 0 ? d.applying.removed : 0, renamed: (Array.isArray(d.applying.renamed) ? d.applying.renamed : []).filter((s) => typeof s === 'string').slice(0, RENAMES_MOST).map((s) => s.slice(0, 400)) };
   if (d.last && typeof d.last === 'object') out.last = { at: Number.isFinite(d.last.at) ? d.last.at : 0, copy: typeof d.last.copy === 'string' ? d.last.copy : '', said: (Array.isArray(d.last.said) ? d.last.said : []).filter((s) => typeof s === 'string').slice(0, 40) };
   return out;
 }

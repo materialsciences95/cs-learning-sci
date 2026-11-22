@@ -4804,6 +4804,76 @@ const checks = [
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^(nest|stopped)/.test(g.tag)) });
   }],
+  ['organize: Apply stopped at the collections and among the removals', async (t) => {
+    // MIGRATION-READINESS.md, G5 (REVIEW.md 178): the hub refuses the collection, then the second of two copies to
+    // take off. Each time Apply stops and says so; gone on with, the collection is made once, both copies are taken
+    // off, and the record says each thing once, the tags written before the first stop among them.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Halt/a.md', '# Halt A\n\nOne.\n'], ['Halt/b.md', '# Halt B\n\nTwo.\n'], ['Halt/c1.txt', 'the very same bytes, three times\n'], ['Halt/c2.txt', 'the very same bytes, three times\n'], ['Halt/c3.txt', 'the very same bytes, three times\n']]) await put(f, text);
+    const p = await page(t);
+    await open(p, 'attack.md');
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await tab('Files');
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'Halt/');
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 5 && rows.every((r) => r.dataset.path.startsWith('Halt/')); }, undefined, 10000);
+    for (const f of ['Halt/a.md', 'Halt/b.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'halted');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'Halt list');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Duplicates');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes('c1.txt')), undefined, 15000);
+    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt')).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click());
+    await until(p, () => /taken off when applied/.test([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt'))?.textContent || ''));
+    await tab('Changes');
+    const press = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    const stoppedNow = async () => {
+      await until(p, () => /^Stopped: /.test(document.querySelector('#organize .orgApplying')?.textContent || '') && !document.querySelector('#organize .orgBody button.main[disabled]'), undefined, 20000);
+      await p.waitForTimeout(600);
+      return p.evaluate(() => document.querySelector('#organize .orgApplying').textContent);
+    };
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent)));
+    // The hub refuses the collection.
+    const refuse = (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"could not save"}' });
+    await p.route('**/api/collections', refuse);
+    await press();
+    let why = await stoppedNow(), c = await api('/api/config');
+    const lists = () => (c.collections || []).filter((x) => x.name === 'Halt list').length, tagged = () => ((c.tags || []).find((g) => g.tag === 'halted')?.items || []).map((i) => i.target).sort().join();
+    const copies = async () => 3 - (await api('/api/removed')).filter((r) => /^Halt\/c\d\.txt$/.test(r.from)).length;
+    check(t, /collections could not be sent/.test(why) && lists() === 0 && tagged() === 'Halt/a.md,Halt/b.md' && await copies() === 3, `the hub refusing the collection, Apply stops there: the tags are on the hub, the collection is not, no copy is taken off (“${why}”)`);
+    await p.unroute('**/api/collections', refuse);
+    // The hub takes one copy off and refuses the next.
+    let dels = 0;
+    const second = (route) => { if (route.request().method() !== 'DELETE') return route.continue().catch(() => {}); if (++dels === 1) return route.continue().catch(() => {}); return refuse(route); };
+    await p.route('**/api/file?*', second);
+    await press();
+    why = await stoppedNow();
+    c = await api('/api/config');
+    check(t, dels === 2 && lists() === 1 && await copies() === 2, `gone on with, the collection is made, once; the hub refusing the second copy, Apply stops with one taken off (“${why}”; ${dels} asked)`);
+    await p.unroute('**/api/file?*', second);
+    await press();
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    c = await api('/api/config');
+    check(t, lists() === 1 && tagged() === 'Halt/a.md,Halt/b.md' && await copies() === 1, `gone on with again: one collection, the tag on both files, one copy of the three left (${lists()}, ${tagged()}, ${await copies()})`);
+    const record = await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody ul.groupPlan li')].map((l) => l.textContent));
+    const once = (re) => record.filter((l) => re.test(l)).length === 1;
+    check(t, once(/put on files/) && once(/1 collection made: “Halt list”/) && once(/^2 copies taken off/), `the record says the tags, the collection and both copies, each once (${record.join(' | ')})`);
+    for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
+  }],
   ['names by pattern', async (t) => {
     // Organize's names by pattern (22 November 2026, asked): the names of downloaded books matched by a pattern with
     // named parts, new names made from them, put in the draft for the files that match; applied, the name is the

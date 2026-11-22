@@ -17822,11 +17822,14 @@ async function orgApplySteps(say) {
       say('Writing the tags…');
       groups = tagsAfter(groups, plan, { target: encPath, labelOf });
       saveGroups();
-      await sendGroups();
-      check('tags');
+      // Said in the same turn as they are written here: gone on with after a stop, the plan finds them written and
+      // would say nothing of them (REVIEW.md 178).
       const on = plan.put.reduce((n, x) => n + x.paths.length, 0), off = plan.out.reduce((n, x) => n + x.paths.length, 0);
       if (on) said.push(`${countOf(plan.put.length, 'tag')} put on files (${on} in all).`);
       if (off) said.push(`${countOf(plan.out.length, 'tag')} taken off files (${off} in all).`);
+      orgChanged(true);
+      await sendGroups();
+      check('tags');
     }
     mark('tags');
   }
@@ -17836,9 +17839,10 @@ async function orgApplySteps(say) {
       say('Making the collections…');
       collections = [...collections, ...make];
       saveCollections();
+      said.push(`${countOf(make.length, 'collection')} made: ${make.map((c) => `“${c.name}”`).join(', ')}.`);
+      orgChanged(true);
       await collSending;
       check('collections');
-      said.push(`${countOf(make.length, 'collection')} made: ${make.map((c) => `“${c.name}”`).join(', ')}.`);
     }
     mark('collections');
   }
@@ -17873,13 +17877,15 @@ async function orgApplySteps(say) {
     mark('names');
   }
   if (!done('remove')) {
-    let n = 0;
+    // Counted with the steps done: a run stopped among them and gone on with says all that were taken off.
+    let i = 0;
     for (const p of plan.remove) {
-      say(`Taking off copies… ${n + 1} of ${plan.remove.length}`);
-      try { await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); n++; } catch (e) { if (e?.status !== 404) throw e; }
+      say(`Taking off copies… ${++i} of ${plan.remove.length}`);
+      try { await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); d.applying.removed = (d.applying.removed || 0) + 1; } catch (e) { if (e?.status !== 404) throw e; }
       d.remove = d.remove.filter((x) => x !== p);
       orgChanged(true);
     }
+    const n = d.applying.removed || 0;
     if (n) said.push(`${countOf(n, 'copy', 'copies')} taken off the hub (in “removed folders…” in the settings for seven days).`);
     mark('remove');
   }
