@@ -4579,6 +4579,28 @@ const checks = [
     await until(p, () => [...document.querySelectorAll('#found .hit')].filter((h) => h.dataset.path?.startsWith('terms/')).length >= 2, undefined, 10000);
     const order = await lines();
     check(t, order.indexOf('terms/paxos.md') < order.indexOf('terms/raft.md'), `one term: found as typed (paxos) before found by keywords (raft) (${order})`);
+    // Tags and collections by their names, with or without "#": pressed, their pages.
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => g.tag !== 'distributed-systems'), { tag: 'distributed-systems', ts: 1, items: [{ label: 'raft', target: 'terms/raft.md', ts: 1 }] }], collections: [...(c0.collections || []).filter((x) => x.id !== 'rdlist'), { id: 'rdlist', name: 'Reading list', ts: 1, items: [{ target: 'terms/paxos.md', ts: 1 }] }] });
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    const lineOf = (want) => p.evaluate((w) => [...document.querySelectorAll('#found .hit')].find((h) => h.querySelector('b')?.textContent === w)?.querySelector('small')?.textContent || '', want);
+    for (const typed of ['distributed', '#distrib']) {
+      await p.fill('#find', typed);
+      await until(p, () => [...document.querySelectorAll('#found .hit b')].some((b) => b.textContent === '#distributed-systems'));
+      check(t, /^tag/.test(await lineOf('#distributed-systems')), `"${typed}": the tag among what is found, said to be a tag`);
+    }
+    await p.evaluate(() => [...document.querySelectorAll('#found .hit')].find((h) => h.querySelector('b')?.textContent === '#distributed-systems').click());
+    await until(p, () => new URLSearchParams(location.search).get('doc') === 'tag:distributed-systems/');
+    check(t, true, 'pressed, the tag\'s page');
+    await p.fill('#find', 'reading');
+    await until(p, () => [...document.querySelectorAll('#found .hit b')].some((b) => b.textContent === 'Reading list'));
+    check(t, /^collection/.test(await lineOf('Reading list')), 'a collection by its name, said to be one');
+    await p.evaluate(() => [...document.querySelectorAll('#found .hit')].find((h) => h.querySelector('b')?.textContent === 'Reading list').click());
+    await until(p, () => new URLSearchParams(location.search).get('doc') === 'collection:rdlist/');
+    check(t, true, 'pressed, the collection\'s page');
+    const c1 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c1.rev, tags: (c1.tags || []).filter((g) => g.tag !== 'distributed-systems'), collections: (c1.collections || []).filter((x) => x.id !== 'rdlist') });
   }],
   ['the sync dialog', async (t) => {
     // ORGANIZATION.md, Section 10, 6½ (22 November 2026): collections sent one at a time; what only one side changed

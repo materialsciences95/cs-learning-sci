@@ -5287,6 +5287,18 @@ function drawFound() {
     return;
   }
   const fresh = freshness(), byFresh = (a, b) => fresh(b) - fresh(a);
+  // Tags and collections by their names (22 November 2026, asked: "Tags should come up in search results, tapping goes
+  // to the tags page, same w collections. Comes up either by # or just by typing the name"), first: "#name" the tags
+  // it names, words (each term) any tag a level of which they find (js/tags.js, matches) and any collection whose
+  // name has them. Pressed, the tag's or the collection's page.
+  {
+    const typed = findTag ? [findTag.name].filter(Boolean) : findTerms.map((t) => t.text);
+    const tagsFound = findTag ? tagsShown().filter((g) => findTag.tags.has(g.tag.toLowerCase())) : typed.length && finding.length >= 2 ? tagsShown().filter((g) => (findAny() ? typed.some : typed.every).call(typed, (w) => tagMatches(g.tag, w))) : [];
+    const collsFound = typed.length && finding.length >= 2 ? collections.filter((c) => c.name && foundFind(parseFind(typed.join(', ')), c.name, findAny() || !!findTag)) : [];
+    for (const g of tagsFound.slice(0, 8)) row('#' + g.tag, 'tag', `${countOf(tagCount(g), 'thing')}${Object.keys(tagLocks()).some((k) => k.toLowerCase() === g.tag.toLowerCase()) ? ' · locked' : ''}`, (e) => openDoc(tagPath(g.tag), { side: aside(e) }), { path: tagPath(g.tag) });
+    for (const c of collsFound.slice(0, 6)) row(c.name, 'collection', isGroup(c) ? `a group of ${countOf((c.tags || []).length, 'tag')}` : countOf((c.items || []).length, 'item'), (e) => openDoc(collPath(c.id), { side: aside(e) }), { path: collPath(c.id) });
+    if (tagsFound.length > 8 || collsFound.length > 6) foundEl.append(el('div', 'sub', `and ${[tagsFound.length > 8 ? countOf(tagsFound.length - 8, 'tag') : '', collsFound.length > 6 ? countOf(collsFound.length - 6, 'collection') : ''].filter(Boolean).join(' and ')} more: type more of the name`));
+  }
   const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path, findAny()));
   const names = asItems(docs.filter((d) => matchesFind(d) && inView(d))).sort((a, b) => nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
   for (const d of names.slice(0, most)) {
