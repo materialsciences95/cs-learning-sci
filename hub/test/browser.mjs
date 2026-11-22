@@ -433,13 +433,13 @@ const checks = [
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('#panes .pane .tab.active'));
     const sides = () => p.evaluate(() => [...document.querySelectorAll('.pane')].map((e) => ({ tabs: [...e.querySelectorAll('.tab[title]')].map((b) => b.title), active: e.querySelector('.tab.active')?.title || null })));
-    const split = (i, label) => p.evaluate(([i, label]) => { const b = [...document.querySelectorAll('.pane')][i].querySelector('.tabs > button.split'); return b && b.textContent === label && (b.click(), true); }, [i, label]);
+    const split = (i, label) => p.evaluate(([i, label]) => { const b = [...document.querySelectorAll('.pane')][i].querySelector('.tabs button.split'); return b && b.textContent === label && (b.click(), true); }, [i, label]);
     const was = await sides();
-    check(t, await split(0, 'open on right'), `one pane: its tab bar says "open on right" (${JSON.stringify(was)})`);
+    check(t, await split(0, 'to the right →'), `one pane: its tab bar says "to the right →" (${JSON.stringify(was)})`);
     await until(p, () => document.querySelectorAll('.pane').length === 2 && document.querySelectorAll('.pane')[1].querySelector('.tab.active'));
     let s = await sides();
     check(t, s.length === 2 && s[1].active === 'c-lessons-project/README.md' && !s[0].tabs.includes('c-lessons-project/README.md') && s[0].active, `"open on right" moves it to a pane on the right, something left on the left (${JSON.stringify(s)})`);
-    check(t, await split(1, 'to other side'), 'two panes: the tab bar says "to other side"');
+    check(t, await split(1, '← main'), 'two panes: the right one\'s bar says "← main"');
     await until(p, () => document.querySelectorAll('.pane').length === 1 && document.querySelector('.pane .tab.active')?.title === 'c-lessons-project/README.md');
     s = await sides();
     check(t, s.length === 1 && s[0].tabs.join() === ['FRONTPAGE.md', 'c-lessons-project/README.md'].join(), `"to other side" from the right closes the right pane, the tab after those on the left (${JSON.stringify(s)})`);
@@ -449,7 +449,7 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Open in a new tab').click());
     await until(p, () => document.querySelectorAll('.pane')[0].querySelector('.tab.active')?.title === 'c-lessons-project/dyn_array.c');
     const before = await sides();
-    check(t, await split(0, 'open on right'), `  with three tabs on the left (${JSON.stringify(before)})`);
+    check(t, await split(0, 'to the right →'), `  with three tabs on the left (${JSON.stringify(before)})`);
     await until(p, () => document.querySelectorAll('.pane')[1]?.querySelector('.tab.active')?.title === 'c-lessons-project/dyn_array.c');
     s = await sides();
     check(t, s[0].tabs.join() === before[0].tabs.filter((x) => x !== 'c-lessons-project/dyn_array.c').join() && s[1].tabs.join() === 'c-lessons-project/dyn_array.c', `only that tab goes across, the others staying (${JSON.stringify(s)})`);
@@ -1354,15 +1354,16 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#gate .wrPick .wrRow')].find((r) => r.textContent.includes('Part one')).click());
     const onHub = await new Promise((ok) => { let i = 0; const go = () => { const w = existsSync(data) ? readFileSync(data, 'utf8') : ''; if (w.includes(n.id) || ++i > 40) ok(w.includes(n.id)); else setTimeout(go, 250); }; go(); });
     check(t, rows.join('|') === 'An essay|Part one|A new piece' && onHub, `"Send to Writings…" offers each piece and its headings (${rows.join(' | ')}), and the note goes in, on the hub too (${onHub})`);
-    // Back in the writing: the note under the heading, with its reply; its source opened beside the writing.
+    // Back in the writing: the note under the heading, with its reply; its source opened in a tab of its own beside the
+    // writing's, in the same pane (22 November 2026, asked: nothing opens on the right unless asked for).
     await open(p, 'app:writings');
     f = await frameOf();
     await f.waitForSelector('#body .emb');
     const emb = await f.evaluate(() => { const e = document.querySelector('#body .emb'); return { text: e.textContent, depth: e.dataset.d, after: e.previousElementSibling?.textContent }; });
     await f.click('#body .emb .src');
-    await until(p, (doc) => new URLSearchParams(location.search).get('doc') === doc && document.querySelectorAll('.pane').length >= 2, d, 10000).catch(() => {});
-    const beside = await p.evaluate(() => ({ panes: document.querySelectorAll('.pane').length, writing: !!document.querySelector('.pane:not(.active) iframe.hubApp[data-app="writings"]'), active: new URLSearchParams(location.search).get('doc') }));
-    check(t, emb.text.includes('without listing them') && emb.text.includes('and a reply to it') && emb.depth === '1' && emb.after === 'Opening line.' && beside.panes >= 2 && beside.writing && beside.active === d, `the note is in the piece under “Part one”, with its reply (${JSON.stringify(emb)}); its source opens beside the writing (${JSON.stringify(beside)})`);
+    await until(p, (doc) => new URLSearchParams(location.search).get('doc') === doc, d, 10000).catch(() => {});
+    const beside = await p.evaluate(() => ({ panes: document.querySelectorAll('section.pane').length, tabs: [...document.querySelectorAll('#panes .pane .tab')].map((x) => x.title), active: new URLSearchParams(location.search).get('doc') }));
+    check(t, emb.text.includes('without listing them') && emb.text.includes('and a reply to it') && emb.depth === '1' && emb.after === 'Opening line.' && beside.panes === 1 && beside.tabs.includes('app:writings') && beside.tabs.includes(d) && beside.active === d, `the note is in the piece under “Part one”, with its reply (${JSON.stringify(emb)}); its source opens in a tab beside the writing's, in the main pane (${JSON.stringify(beside)})`);
     // The note changed in the reader, the writing beside it: the piece shows it as it is now, and so does the hub's copy.
     const soon = (fn, ms = 10000) => new Promise((ok) => { const end = Date.now() + ms; const go = () => { const v = fn(); if (v || Date.now() > end) ok(v); else setTimeout(go, 250); }; go(); });
     const onDisk = () => (existsSync(data) ? readFileSync(data, 'utf8') : '');
@@ -1370,6 +1371,7 @@ const checks = [
     await p.evaluate((id) => [...document.querySelectorAll(`#notes .note[data-id="${id}"] .meta button`)].find((b) => b.textContent === 'edit').click(), n.id);
     await until(p, () => document.getElementById('input').value === 'For the essay');
     await write(p, 'For the essay, said better');
+    await open(p, 'app:writings');   // its tab, beside the document's in the same pane
     f = await frameOf();
     const refreshed = await f.waitForFunction(() => document.querySelector('#body .emb')?.textContent.includes('said better'), null, { timeout: 12000 }).then(() => true, () => false);
     const refreshedHub = await soon(() => onDisk().includes('said better'));
