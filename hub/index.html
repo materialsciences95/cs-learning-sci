@@ -376,10 +376,10 @@
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
   [role="button"] { cursor: pointer; }
   /* Buttons and links show they are being pressed; with a mouse, also when pointed at.
-     Colour swatches and the drag handles keep their own look. */
-  button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):active, a:active { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
+     Colour swatches, the drag handles and TAATAP (the script word over the page) keep their own look. */
+  button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):not(#taatap):active, a:active { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
   @media (hover: hover) and (pointer: fine) {
-    button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):hover, a:hover { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
+    button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):not(#taatap):hover, a:hover { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
   }
 
   /* Roomier text: more space between lines, words and paragraphs. */
@@ -453,6 +453,7 @@
   #sideTools .setSwitches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; padding: 4px 8px; border-radius: var(--r-ctl, 0); background: var(--shade); }
   #sideTools .setSwitches > button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 4px 2px 2px; border-color: transparent; background: none; color: inherit; text-align: left; line-height: 1.2; }
   #sideTools .setSwitches > button:hover { color: var(--accent); }
+  #sideTools .setSwitches > #fullToggle { display: none; }   /* a phone's (below) */
   #sideTools .setSwitches > button[aria-pressed]::before { content: ''; flex: none; display: grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: var(--r-xs); box-sizing: border-box; font: 700 12px/1 system-ui, sans-serif; }
   #sideTools .setSwitches > button[aria-pressed="true"]::before { content: '✓'; border-color: var(--ink); background: var(--ink); color: var(--paper); }
   /* the text size: A−, the size now, A+, as one control on a line of its own */
@@ -478,6 +479,35 @@
   #flourish { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
   #flourish::before { content: var(--panel-on) attr(data-text); position: absolute; right: -.06em; bottom: .25em; font: 400 clamp(120px, 17vw, 240px)/1.1 "Ballet", var(--head); color: color-mix(in srgb, var(--ink) 9%, transparent); white-space: nowrap; }
   @media (max-width: 760px) { #flourish::before { font-size: 120px; bottom: .6em; } }
+  /* TAATAP (22 November 2026): the job app's word for the affirmations, here too, at the top of the page in Pinyon
+     Script, faint, in the accent: over the top of the page being read, its right side, under the tab bar (a phone's bar),
+     and put away once the page is scrolled on (.away; app.js). It is the button: pressed, the affirmations (#affirmFly,
+     under it on a computer, a sheet at the foot on a phone); ▶ there plays them full screen (.affirmPlayer). */
+  #taatap { position: absolute; z-index: 6; top: 40px; right: 24px; margin: 0; padding: 0 8px; border: 0; background: none; font: 400 32px/1.2 "Pinyon Script", var(--head); letter-spacing: .02em; color: color-mix(in srgb, var(--accent) 34%, transparent); transition: color .2s, opacity .3s; white-space: nowrap; }
+  #taatap:hover, #taatap[aria-expanded="true"], #taatap:focus-visible { color: var(--accent); background: none; }
+  #taatap.away:not([aria-expanded="true"]) { opacity: 0; pointer-events: none; }
+  #taatap.playing { opacity: 0; }
+  #taatap.onApp:not([aria-expanded="true"]) { display: none; }   /* over an app's own buttons: put away (chrome) */
+  #affirmFly { position: fixed; z-index: 39; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 520px); padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 14px var(--head); }
+  #affirmFly[hidden] { display: none; }
+  #affirmFly .aHead { display: flex; align-items: center; gap: 8px; }
+  #affirmFly .aHead b { flex: 1; }
+  #affirmFly .aTools { display: flex; gap: 4px; }
+  #affirmFly .x { flex: none; min-width: 32px; min-height: 32px; padding: 0 8px; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; }
+  #affirmFly .aPlay { min-width: 32px; min-height: 32px; padding: 0 10px; font-size: 14px; color: var(--accent); }
+  #affirmFly .aAdd { display: flex; gap: 8px; }
+  #affirmFly .aAdd input { flex: 1; min-width: 0; padding: 6px 8px; font: 14px var(--head); }
+  #affirmFly .aRest { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }   /* the list and the line under it: drawn again; the field above is kept */
+  #affirmFly .aList { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
+  #affirmFly .aList li { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 0 4px 8px; border-top: 1px solid var(--rule); line-height: 1.4; }
+  #affirmFly .aList li span { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  #affirmFly .aNone { margin: 4px 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  #affirmFly .aSaid { color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
+  .affirmPlayer { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 40px; background: radial-gradient(ellipse at 50% 40%, #1d1b22, #050506 75%); cursor: pointer; outline: none; }
+  .affirmPlayer p { max-width: min(80%, 900px); margin: 0; font: 400 32px/1.5 var(--serif); color: #fff; text-align: center; opacity: 0; transition: opacity 1.5s ease-in-out; overflow-wrap: anywhere; white-space: pre-line; }
+  .affirmPlayer p.on { opacity: 1; }
+  .affirmPlayer small { position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); color: rgba(255, 255, 255, .4); font: 13px var(--head); }
+  @media (prefers-reduced-motion: reduce) { .affirmPlayer p { transition: none; } #taatap { transition: none; } }
   #hubHome svg { flex: none; width: 17px; height: 17px; color: var(--muted); }
   #hubHome:hover, #hubHome:hover svg { color: var(--accent); }
   #hubHome .st { flex: none; border: 0; padding: 0 2px; font-size: var(--fs-xs); font-weight: 400; color: var(--muted); }   /* the front page's keep mark (see renderTree) */
@@ -530,6 +560,15 @@
   .hit b { display: block; font-weight: 600; }
   .hit small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hit span { display: block; overflow-wrap: anywhere; }
+  /* A result's Kind, then the tags and collections it is in (drawFound, hitMeta; 22 November 2026): small marks over
+     the line, the Kind's filled, those the search matches in ink and heavier, the rest muted. Labels, not buttons. */
+  .hit .hitMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 2px 0; }
+  .hit .hitMeta span { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; overflow: hidden; white-space: nowrap; padding: 0 4px; border-radius: var(--r-xs); font: 12px/1.5 var(--head); color: var(--muted); }
+  .hit .hitMeta .hitKind { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); font-weight: 600; }
+  .hit .hitMeta .hitKind svg { flex: none; width: 12px; height: 12px; }
+  .hit .hitMeta :is(.hitTag, .hitColl) { border: 1px solid var(--rule); }
+  .hit .hitMeta .hitColl { font-style: italic; }   /* a collection's name, beside the tags' "#" */
+  .hit .hitMeta .on { color: var(--ink); font-weight: 600; border-color: var(--muted); }
   .hit:hover b { color: var(--accent); }
   .hit { position: relative; }
   .hit .pickBtn, .hit .refBtn { position: absolute; top: 4px; right: 0; }   /* tagging what was found, or referring to it in a note */
@@ -927,6 +966,133 @@
   /* the gate: unlocking, pairing, and the panels for devices and the passphrase. In front of everything that is the
      reader's, the search among them: with search to get around a phone's search fills the screen (z-index 30), and
      a panel opened from its settings was behind it, out of sight until the search was put away. */
+  /* Organize, the migration dialog (22 November 2026, asked; TODO.md, "Organize: the migration dialog"): over the reader,
+     under the small dialogs it opens (#gate). A table of every file (its lines drawn as they come into sight, each the
+     same height: 34 px, 56 px on a phone, as ROW in orgFiles), a side for one file, and four more parts. */
+  #organize { position: fixed; inset: 0; z-index: 34; display: flex; align-items: stretch; justify-content: center; padding: 24px; background: rgba(0, 0, 0, .4); font: 14px/1.45 var(--head); color: var(--ink); }
+  body.organizing { overflow: hidden; }
+  #organize .orgCard { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; width: min(100%, 1280px); height: 100%; background: var(--paper); border: 1px solid var(--rule); border-radius: var(--r-card); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); overflow: hidden; }
+  #organize .orgCard.withSide { grid-template-columns: minmax(0, 1fr) 360px; }
+  #organize .sub { color: var(--muted); }
+  #organize .orgTop { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 16px 20px 8px; }
+  #organize .orgTop h2 { margin: 0; font-size: 20px; }
+  #organize .orgSub { flex: 1 1 320px; margin: 0; font-size: 13px; }
+  #organize .orgClose { margin-left: auto; font-size: 14px; }
+  #organize .orgTabs { grid-column: 1 / -1; display: flex; gap: 4px; padding: 0 20px; border-bottom: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; }
+  #organize .orgTab { flex: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 10px 6px; font-size: 14px; color: var(--muted); white-space: nowrap; }
+  #organize .orgTab.on { color: var(--ink); border-bottom-color: var(--accent); }
+  #organize .orgBody { grid-column: 1; grid-row: 3; display: flex; flex-direction: column; min-height: 0; padding: 12px 20px 0; }
+  #organize .orgSay { grid-column: 1; grid-row: 4; margin: 0; padding: 6px 20px 10px; min-height: 1.5em; font-size: 13px; }
+  #organize .orgLead { margin: 0 0 8px; font-size: 13px; }
+  #organize h4 { margin: 16px 0 4px; font-size: 15px; }
+  #organize h5 { margin: 16px 0 4px; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
+  #organize .orgBar { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 0 0 8px; }
+  #organize .orgBar input[type="search"] { flex: 1 1 220px; }
+  #organize :is(input[type="search"], input[type="text"], input:not([type]), select) { min-width: 0; max-width: 100%; padding: 4px 8px; border: 1px solid var(--field-edge); border-radius: var(--r-ctl); background: var(--field); color: var(--ink); font: 14px var(--head); }
+  #organize select { font-size: 13px; }
+  #organize .orgCount { margin: 0 0 6px; font-size: 13px; }
+  /* Names by pattern: the two fields side by side (one above the other on a phone), what they say, the new names in the table's last column */
+  #organize .orgPattern { margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--r-box); background: var(--shade); }
+  #organize .orgPatFields { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px 12px; }
+  #organize :is(.orgPatFields, .orgSide) > label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  #organize .orgPatFields input { font: 14px ui-monospace, Menlo, Consolas, monospace; }
+  #organize .orgPatHelp { margin: 6px 0 0; font-size: 12px; }
+  #organize :is(.orgPatSay, .orgPatParts) { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+  #organize .orgPatSay.bad { color: var(--bad); }
+  #organize .orgNewName { font-size: 13px; }
+  #organize .orgNewName.none { color: var(--muted); }
+  #organize .orgName.renamed { font-style: italic; }
+  #organize .orgSelBar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px; padding: 6px 8px; border-radius: var(--r-box); background: var(--shade); }
+  #organize .orgSelBar[hidden] { display: none; }
+  #organize .orgTable { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0 0 4px; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
+  #organize .orgRow { display: grid; grid-template-columns: 24px minmax(150px, 2.2fr) minmax(90px, 1.3fr) 76px 52px 64px 104px 104px 104px minmax(120px, 1.6fr); align-items: center; gap: 8px; height: 34px; padding: 0 8px; box-sizing: border-box; border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
+  #organize :is(.orgHead, .orgSpace) { min-width: 1000px; }   /* ten columns: a narrower window scrolls the table sideways, its heading with it */
+  #organize .orgHead { position: sticky; top: 0; z-index: 1; background: var(--shade); border-bottom-color: var(--rule); }
+  #organize .orgSort { border: 0; padding: 0; text-align: left; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+  #organize .orgSort.on { color: var(--ink); font-weight: 600; }
+  #organize .orgSort[aria-sort="ascending"]::after { content: " ↑"; }
+  #organize .orgSort[aria-sort="descending"]::after { content: " ↓"; }
+  #organize .orgScroll { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  #organize .orgSpace { position: relative; }
+  #organize .orgSpace > .orgRow { position: absolute; left: 0; right: 0; cursor: pointer; }
+  #organize .orgSpace > .orgRow:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  #organize .orgRow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #organize .orgRow.pending { box-shadow: inset 3px 0 0 var(--wait); }
+  #organize .orgRow.removing .orgName { text-decoration: line-through; color: var(--muted); }
+  #organize .orgCk { display: flex; align-items: center; }
+  #organize .orgCk input { margin: 0; }
+  #organize :is(.orgDir, .orgKind, .orgType, .orgDate) { font-size: 13px; color: var(--muted); }
+  #organize :is(.orgSize, .orgDate) { font-variant-numeric: tabular-nums; }
+  #organize .orgSize { text-align: right; font-size: 13px; }
+  #organize .orgMark { margin: 0 4px 0 0; color: var(--accent); }
+  #organize .orgLine2 { display: none; }
+  #organize .orgTags { display: flex; gap: 4px; }
+  #organize .orgTag { display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 999px; font-size: 12px; white-space: nowrap; }
+  #organize .orgTag:is(.folder, .file) { border-style: dashed; color: var(--muted); }
+  #organize .orgTag.add { border-color: var(--wait); color: var(--wait); }
+  #organize .orgTag.off { text-decoration: line-through; color: var(--muted); }
+  #organize .orgTag button { border: 0; padding: 0 2px; font-size: 12px; }
+  #organize .orgNone { padding: 16px; }
+  #organize .orgSide { position: relative; grid-column: 2; grid-row: 3 / 5; overflow: auto; overscroll-behavior: contain; padding: 12px 16px 16px; border-left: 1px solid var(--rule); background: var(--paper); }
+  #organize .orgSide[hidden] { display: none; }
+  #organize .orgSide h3 { margin: 0 32px 4px 0; font-size: 16px; overflow-wrap: anywhere; }
+  #organize .orgDates { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px; font-size: 13px; }
+  #organize .orgSideX { position: absolute; top: 8px; right: 8px; font-size: 18px; }
+  #organize .orgPath { margin: 0 0 4px; font-size: 13px; overflow-wrap: anywhere; }
+  #organize .orgChips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+  #organize .orgInline { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 6px 0; }
+  #organize .orgInline > input { flex: 1 1 140px; }
+  #organize .detailsGrid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); align-items: start; }
+  #organize .detailsGrid > label { position: relative; }
+  #organize .detailsGrid > label.edited { color: var(--wait); }
+  #organize .detailsGrid > label button { position: absolute; top: 0; right: 0; padding: 0 4px; border: 0; font-size: 13px; }
+  #organize .orgList { margin: 4px 0; padding: 0 0 0 16px; }
+  #organize .orgList li { margin: 2px 0; }
+  #organize .orgList .qlink { display: inline; margin: 0 6px 0 0; text-align: left; overflow-wrap: anywhere; }
+  #organize .orgList li button.quiet { margin: 0 0 0 6px; }
+  #organize .orgFolder { padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  #organize .orgFolder.pending { padding-left: 8px; box-shadow: inset 3px 0 0 var(--wait); }
+  #organize .orgFolderHead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  #organize .orgFolderHead small { font-size: 13px; }
+  #organize .orgStatus { margin-left: auto; font-size: 13px; color: var(--muted); }
+  #organize .orgStatus.due { color: var(--wait); }
+  #organize .orgStatus.ok { color: var(--ok); }
+  #organize .orgWarn { margin: 4px 0; font-size: 13px; color: var(--wait); }
+  #organize label.checkRow { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; }
+  #organize .orgInner summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+  #organize .orgInner label.check { display: flex; gap: 6px; align-items: center; padding: 2px 0 2px 16px; font-size: 13px; }
+  #organize .orgTagLine { display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
+  #organize .orgTagLine .qlink { display: inline; margin: 0; }
+  #organize .orgTagLine small { flex: 1 1 auto; font-size: 13px; }
+  #organize .orgSet { padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  #organize .orgSet > button { margin: 4px 8px 0 0; }
+  #organize .orgSet > small { display: block; }
+  #organize .orgChanges { list-style: none; margin: 0; padding: 0; }
+  #organize .orgChanges li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
+  #organize .orgChanges li > span { flex: 1 1 auto; }
+  #organize .orgChanges li > small { order: 3; flex: 1 1 100%; font-size: 13px; }
+  #organize .orgApplying { min-height: 1.5em; }
+  #organize .groupPlan { margin: 4px 0 8px; padding: 0 0 0 16px; }
+  #gate label.checkRow { display: flex; gap: 8px; align-items: center; margin: 6px 0; color: var(--ink); font-size: 14px; }
+  #gate label.checkRow input { display: inline; width: auto; margin: 0; }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    #organize { padding: 0; }
+    #organize .orgCard, #organize .orgCard.withSide { width: 100%; grid-template-columns: minmax(0, 1fr); border: 0; border-radius: 0; }
+    #organize .orgTop { padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
+    #organize .orgSub { order: 3; flex-basis: 100%; }
+    #organize .orgPatFields { grid-template-columns: minmax(0, 1fr); }
+    #organize :is(.orgTabs, .orgBody, .orgSay) { padding-left: 12px; padding-right: 12px; }
+    #organize .orgSay { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+    #organize :is(input[type="search"], input[type="text"], input:not([type])) { font-size: 16px; }
+    #organize .orgRow { grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: auto auto; row-gap: 2px; height: 56px; }
+    #organize .orgHead { height: 34px; grid-template-rows: auto; }
+    #organize :is(.orgHead, .orgSpace) { min-width: 0; }
+    #organize .orgHead .orgSort:not([data-col="name"]) { display: none; }
+    #organize .orgSpace > .orgRow > :is(.orgDir, .orgKind, .orgType, .orgSize, .orgDate, .orgTags) { display: none; }
+    #organize .orgSpace > .orgRow > .orgCk { grid-row: 1 / 3; }
+    #organize .orgSpace > .orgRow > .orgLine2 { display: block; grid-column: 2; font-size: 12px; color: var(--muted); }
+    #organize .orgSide { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; grid-column: 1; max-height: 80%; border-left: 0; border-top: 1px solid var(--rule); border-radius: var(--r-panel) var(--r-panel) 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  }
   #gate { position: fixed; inset: 0; z-index: 35; display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; padding: 8vh 16px; background: rgba(0, 0, 0, .4); font: 15px/1.5 var(--head); }   /* the veil a phone's drawers have (#backdrop): the dialog stands off the page, in a dark theme too (it was the paper at 94%, the dialog's own colour: REVIEW.md 132) */
   #gate[hidden] { display: none; }
   #gate .card { position: relative; width: min(100%, 440px); padding: 20px 24px; background: var(--paper); border: 1px solid var(--rule); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
@@ -1715,6 +1881,9 @@
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     :root, [data-theme] { --fs-xs: 13px; }
     #seek, #seek.full { position: fixed; z-index: 30; inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+    /* Search mode on a phone (22 November 2026: it stood against the left edge, a gap on the right): the box set down a
+       little over what is behind, blurred, as on a computer, but as far from either side of the screen. */
+    body.seek #seek:not(.full):not(.half) { left: 12px; right: 12px; width: auto; }
     #seek .seekX { width: 40px; height: 40px; font-size: 22px; }
     #seek .seekGear { width: 40px; height: 40px; padding: 8px; }
     #seek :is(.seekNotesB, .seekFullB), body.seek .tabs > .seekB { display: none; }   /* the top bar has Notes and Search; the search is the whole screen already */
@@ -1839,6 +2008,8 @@
   #bare .in, #bare[aria-pressed="true"] .out { display: none; }
   #bare[aria-pressed="true"] .in { display: inline; }
   #bare[aria-pressed="true"] { color: var(--accent); }
+  #bareFull .in, #bareFull[aria-pressed="true"] .out { display: none; }   /* full screen's toggle on a phone (readingKey in app.js): the corners out, or in */
+  #bareFull[aria-pressed="true"] .in { display: inline; }
   body.bare #mobileBar, body.bare .tabs { display: none; }
   /* over the page's top left corner while the bars are away: a gear (settings, and the bars back) and a PDF's page, both muted */
   #bareBar { display: none; position: absolute; z-index: 4; top: 6px; left: 8px; align-items: center; gap: 4px; color: var(--muted); opacity: .6; pointer-events: none; }
@@ -1855,6 +2026,7 @@
   #bareBar button[hidden] { display: none; }
   #bareLess, #bareMore { font: 600 16px/1 var(--head); }
   #bareBar #bareFind { width: auto; padding: 0 10px; border-radius: var(--r-panel); font: 600 12px/1 var(--head); }
+  #bareFind svg { display: none; }
   #bareBar small { padding: 2px 8px; border-radius: var(--r-box); background: color-mix(in srgb, var(--paper) 78%, transparent); font: var(--fs-xs) var(--head); white-space: nowrap; }
   #bareBar small:empty { display: none; }
   /* A PDF's page, pressed, becomes a box to key another page into (pageBox); the outline has one too, above its pages. */
@@ -2204,6 +2376,11 @@
     #mobileBar #mFind svg { width: 20px; height: 20px; vertical-align: middle; }
     #mobileBar #mWhere[hidden] { display: none; }
     #mobileBar #mTools { display: none !important; }   /* a PDF's controls are in ⋯ */
+    /* TAATAP on a phone: under the bar, smaller; its flyout a sheet at the foot, swiped down to close (swipeDown). */
+    #taatap { top: 4px; right: 8px; font-size: 28px; }
+    #affirmFly { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 75vh; padding: 12px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 0; }
+    #affirmFly .aAdd input { font-size: 16px; }   /* 16 px: an iPhone does not zoom into the field */
+    .affirmPlayer p { max-width: 100%; font-size: 24px; }
     .tabs { display: none !important; }
     #mobileBar .pageAsk { font-size: 13px; }
     /* The button that brings a PDF's own bar out: that bar is put away here, for the room. The page being read is said on the PDF's tab, whose name is cut shorter for it. */
@@ -2216,6 +2393,16 @@
     #bareBar #bareTools:not([hidden]) { display: block; }
     #work { grid-row: 2; padding-left: 0 !important; }
     #tocBtn { display: block; right: 6px; }
+    /* Full screen on a phone (22 November 2026; readingKey in app.js): with a document or a book in front its toggle is
+       over the page's top left, first of the small things there while the bars are away and alone while they are out;
+       the crumbs come down clear of it (as on a phone on its side, below). */
+    body.fullable:not(.lightbox) #bareBar { display: flex; }   /* a picture over the page has its own full screen */
+    #bareBar #bareFind { width: 30px; padding: 6px; border-radius: 50%; }   /* the magnifier, as in the top bar: the row is short, TAATAP at its right */
+    #bareFind span { display: none; }
+    #bareFind svg { display: block; }
+    body.fullable:not(.bare) #bareBar > :not(#bareFull) { display: none; }
+    body:is(.fullable, .bare) #work .md { padding-top: 32px; }   /* the toggle is 6 to 36 px down */
+    #sideTools .setSwitches > #fullToggle { display: flex; }
     body:has(.devboxHost) #tocBtn { display: none; }   /* the console has no contents, and its first line is where the button would be */
     .pageCover { display: none; }   /* on a phone: #coverBtn, beside the contents button */
     #coverBtn:not([hidden]) { display: block; }
@@ -2366,6 +2553,7 @@
     .tab { padding: 4px 8px 4px 12px; }
     .scroller { padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
     .md { max-width: 46em; padding-top: 4px; }
+    body:is(.fullable, .bare) #work .md { padding-top: 24px; }   /* on its side, as before: the height is short */
     #composer { padding: 2px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left)); }
     #grip { height: 10px; margin: -2px auto 0; }
     #ctxRow { margin-bottom: 2px; }
@@ -2577,6 +2765,47 @@
   body.selecting :is(.file, .item, .hit, .accFile, .thumb, summary):has(> .pickBtn[aria-pressed="true"], .meta > .pickBtn[aria-pressed="true"]) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
   body.selecting :is(#tree, #found, .tagList, .latest) .st { display: none; }
   body.selecting #side { padding-bottom: 130px; }
+  /* Keyboard shortcuts (22 November 2026; app.js "keyboard shortcuts", js/keys.js). The right pane's own bar: "← to main"
+     and "× close right", said in words, in ink rather than muted, so the right pane is one press from gone. */
+  .tabs > .rightActs { display: flex; flex: none; margin-left: auto; position: sticky; right: 0; z-index: 1; background: var(--shade); border-left: 1px solid var(--rule); }
+  .tabs > .rightActs button { border: 0; padding: 0 10px; white-space: nowrap; background: none; color: var(--ink); }
+  .tabs > .rightActs button + button { border-left: 1px solid var(--rule); }
+  .tabs > .rightActs button:hover { color: var(--accent); }
+  /* The flyout's keys: a small bare letter over a button's top right corner (on a computer), the colour the arrows are on ringed. */
+  #flyout.keyed { padding-top: 12px; }
+  #flyout.keyed [data-key] { position: relative; overflow: visible; }
+  #flyout.keyed [data-key]::after { content: attr(data-key); position: absolute; top: -12px; right: -4px;
+    color: var(--muted); font: 600 var(--fs-xs)/1.3 var(--head); pointer-events: none; }   /* the letter alone: no box, no ground (asked) */
+  #flyout .mg-fl-kbd { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* The lists a key opens: themes as lines, apps as cards left to right, and the list of every key. */
+  #gate .card.keyPick { width: min(100%, 520px); }
+  #gate .card.cardsPick { width: min(100%, 760px); }
+  .pickLines { display: flex; flex-direction: column; gap: 2px; max-height: 56vh; overflow-y: auto; margin: 8px 0; }
+  .pickLines .pickLine { display: flex; align-items: center; gap: 8px; text-align: left; border: 0; padding: 6px 10px; border-radius: var(--r-ctl); }
+  .pickLines .pickLine small { margin-left: auto; color: var(--muted); }
+  .pickLine[aria-selected="true"], .appCard[aria-selected="true"] { background: var(--shade); outline: 2px solid var(--accent); outline-offset: -2px; }
+  .appCards { display: flex; gap: 12px; overflow-x: auto; padding: 8px 4px 12px; margin: 8px 0; scroll-snap-type: x proximity; }
+  .appCard { flex: none; width: 132px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 8px 12px; border-radius: var(--r-card); scroll-snap-align: start; }
+  .appCard .appSign { display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--r-panel); background: var(--shade); color: var(--accent); font: 600 28px var(--head); }
+  .appCard .pickName { font-weight: 600; text-align: center; }
+  .appCard small { color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .appCard .appSign svg { width: 32px; height: 32px; }
+  /* In the search's "Apps" panel: the same cards, smaller. */
+  #seekNow .appCards { margin: 0 8px 8px; padding: 4px 4px 8px; }
+  #seekNow .appCard { width: 104px; padding: 12px 6px 10px; }
+  #seekNow .appCard .appSign { width: 48px; height: 48px; border-radius: var(--r-card); }
+  #seekNow .appCard .appSign svg { width: 26px; height: 26px; }
+  #seekNow .appCard.appAdd .appSign { background: none; border: 1px dashed var(--rule); color: var(--muted); }
+  .keyFoot { margin: 0; }
+  #gate .card.keysCard { width: min(100%, 640px); max-height: 86vh; overflow-y: auto; }
+  .keyTable { width: 100%; border-collapse: collapse; margin: 4px 0 12px; font-size: var(--fs-xs); }
+  .keyTable td { padding: 4px 8px 4px 0; border-top: 1px solid var(--rule); vertical-align: top; }
+  .keyTable td.keyKeys { white-space: nowrap; width: 1%; }
+  .keyTable small { display: block; color: var(--muted); }
+  kbd { padding: 0 4px; border: 1px solid var(--rule); border-radius: var(--r-xs); background: var(--shade); font: 12px var(--mono, monospace); }
+  #gate .keySwitch { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--ink); }
+  #gate .keySwitch input { flex: none; width: auto; margin: 0; padding: 0; }
+  #tagAsk .tagColl { margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -2599,7 +2828,7 @@
         <div class="label">Text</div>
         <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
         <div class="label">Getting around</div>
-        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button></div></div>
+        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="fullToggle" title="On a phone, a document or a book opens full screen: the top bar away. The corners over the page's top left bring it back for that document, or put it away again. This device only">documents full screen</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="keysBtn" title="Every keyboard shortcut, and the flyout's keys (?)">keyboard shortcuts…</button></div></div>
       </div>
       <div class="label">Connection</div>
       <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>
@@ -2616,7 +2845,7 @@
     <button id="moved" hidden title="The hub has another workspace open now"></button>
     <button id="keptOnly" hidden title="The lists are showing only what is kept on this device. Press to show everything."></button>
     <div id="pickNote" role="status">Choose what to open in a new tab. It opens beside what is already open.</div>
-    <div id="findWrap"><input id="find" type="search" placeholder="Find a file, or words in files and notes" aria-label="Find a file, or words in files and notes" autocomplete="off" spellcheck="false"><button id="findClear" class="ic" type="button" hidden aria-label="Clear what is being looked for" title="Clear (Escape)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="findWrap"><input id="find" type="search" placeholder="Find a file, or words in files and notes (a, b: more terms)" aria-label="Find a file, or words in files and notes; terms between a comma and a space, each a keyword or the words as typed" autocomplete="off" spellcheck="false"><button id="findClear" class="ic" type="button" hidden aria-label="Clear what is being looked for" title="Clear (Escape)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="found" hidden role="status"></div>
     <div id="tree"></div>
     <div class="label" id="tocLabel">Outline</div>
@@ -2624,6 +2853,8 @@
     <div id="mini" hidden></div>
   </nav>
   <div id="work" role="main"><div id="flourish" aria-hidden="true"></div>
+    <button id="taatap" type="button" aria-label="TAATAP: affirmations" aria-expanded="false" aria-controls="affirmFly" title="Affirmations">TAATAP</button>
+    <div id="affirmFly" role="dialog" aria-label="Affirmations" hidden></div>
     <div id="panes"></div>
     <button id="tocBtn" type="button" aria-label="Contents of this document" aria-expanded="false" title="Contents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M3 5h3M9 5h12M3 12h3M9 12h9M3 19h3M9 19h6"/></svg></button>
     <div id="dial" hidden></div>
