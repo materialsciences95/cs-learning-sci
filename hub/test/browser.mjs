@@ -1247,6 +1247,69 @@ const checks = [
     check(t, listed >= 1, `a line for it under "Apps" (${listed})`);
   }],
 
+  // Writings, an app of the hub (22 November 2026, asked; REVIEW.md 160): a piece written in it saved on the hub; a note
+  // sent to it under one of its headings from the note's menu, with its reply; its source opened beside the writing,
+  // the note box hidden while the writing is in front; published, a page of the hub whose citation opens the note.
+  ['Writings, an app of the hub', async (t) => {
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+    const data = join(ws, 'Apps', 'Writings', 'writings.json'), d = 'discrete-math/lessons/6-counting.md';
+    const n = await api('/api/notes', 'POST', { doc: d, quote: 'without listing them', text: 'For the essay' });
+    await api('/api/notes', 'POST', { doc: d, replyTo: n.id, text: 'and a reply to it' });
+    const p = await page(t);
+    const head = await p.request.get(base + '/apps/writings.html');
+    check(t, head.ok() && /(^|;)\s*sandbox\b/.test(head.headers()['content-security-policy'] || '') && !/allow-same-origin/.test(head.headers()['content-security-policy'] || ''), 'served as a stranger: a sandbox without allow-same-origin');
+    const frameOf = async () => { await until(p, () => document.querySelector('.pane iframe.hubApp[data-app="writings"]'), null, 15000); const f = await (await p.$('.pane iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 10000 }); return f; };
+    await open(p, 'app:writings');
+    let f = await frameOf();
+    await f.click('#title');
+    await p.keyboard.type('An essay');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('# Part one');
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('Opening line.');
+    await f.waitForFunction(() => document.getElementById('status').textContent.includes('Saved on the hub'), null, { timeout: 10000 });
+    const composer = await p.evaluate(() => getComputedStyle(document.getElementById('composer')).display);
+    check(t, existsSync(data) && readFileSync(data, 'utf8').includes('Opening line.') && composer === 'none', `a piece written is saved on the hub as Apps/Writings/writings.json, and the note box is hidden while the writing is in front (${composer})`);
+    // Send to Writings, from the note's menu, under the heading.
+    await open(p, d);
+    await until(p, (id) => document.querySelector(`#notes .note[data-id="${id}"]`), n.id);
+    await p.click(`#notes .note[data-id="${n.id}"]`, { button: 'right' });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent.startsWith('Send to Writings')));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Send to Writings')).click());
+    await until(p, () => document.querySelector('#gate .wrPick .wrRow'));
+    const rows = await p.evaluate(() => [...document.querySelectorAll('#gate .wrPick .wrRow .nm')].map((x) => x.textContent));
+    await p.evaluate(() => [...document.querySelectorAll('#gate .wrPick .wrRow')].find((r) => r.textContent.includes('Part one')).click());
+    const onHub = await new Promise((ok) => { let i = 0; const go = () => { const w = existsSync(data) ? readFileSync(data, 'utf8') : ''; if (w.includes(n.id) || ++i > 40) ok(w.includes(n.id)); else setTimeout(go, 250); }; go(); });
+    check(t, rows.join('|') === 'An essay|Part one|A new piece' && onHub, `"Send to Writings…" offers each piece and its headings (${rows.join(' | ')}), and the note goes in, on the hub too (${onHub})`);
+    // Back in the writing: the note under the heading, with its reply; its source opened beside the writing.
+    await open(p, 'app:writings');
+    f = await frameOf();
+    await f.waitForSelector('#body .emb');
+    const emb = await f.evaluate(() => { const e = document.querySelector('#body .emb'); return { text: e.textContent, depth: e.dataset.d, after: e.previousElementSibling?.textContent }; });
+    await f.click('#body .emb .src');
+    await until(p, (doc) => new URLSearchParams(location.search).get('doc') === doc && document.querySelectorAll('.pane').length >= 2, d, 10000).catch(() => {});
+    const beside = await p.evaluate(() => ({ panes: document.querySelectorAll('.pane').length, writing: !!document.querySelector('.pane:not(.active) iframe.hubApp[data-app="writings"]'), active: new URLSearchParams(location.search).get('doc') }));
+    check(t, emb.text.includes('without listing them') && emb.text.includes('and a reply to it') && emb.depth === '1' && emb.after === 'Opening line.' && beside.panes >= 2 && beside.writing && beside.active === d, `the note is in the piece under “Part one”, with its reply (${JSON.stringify(emb)}); its source opens beside the writing (${JSON.stringify(beside)})`);
+    // Published: a page of the hub; its citation opens the note.
+    f = await frameOf();
+    await f.click('#pieceBtn');
+    await f.click('#sheet .line');
+    await f.waitForFunction(() => /Published/.test(document.getElementById('status').textContent), null, { timeout: 10000 });
+    const pub = join(ws, 'Apps', 'Writings', 'an-essay.md');
+    await new Promise((ok) => { let i = 0; const go = () => (existsSync(pub) || ++i > 40 ? ok() : setTimeout(go, 250)); go(); });
+    const md = existsSync(pub) ? readFileSync(pub, 'utf8') : '';
+    check(t, /^---\ntitle: "An essay"\ntags: \["writings"\]/.test(md) && md.includes(`(ann:${n.id})`) && md.includes('## Part one'), `published as Apps/Writings/an-essay.md under #writings, the note cited by its id (${JSON.stringify(md.slice(0, 80))})`);
+    await p.goto(base + '/?doc=' + encodeURIComponent('Apps/Writings/an-essay.md'));
+    await until(p, () => [...document.querySelectorAll('.pane.active a[href^="#note:"]')].length, null, 15000).catch(() => {});
+    await p.evaluate(() => document.querySelector('.pane.active a[href^="#note:"]')?.click());
+    const followed = await until(p, ([doc, id]) => new URLSearchParams(location.search).get('doc') === doc && document.querySelector(`#notes .note[data-id="${id}"]`), [d, n.id], 10000).then(() => true, () => false);
+    const listed = await p.evaluate(() => document.querySelectorAll('#tree [data-page="app:writings"]').length);
+    check(t, followed && listed >= 1, `the published page's citation opens the note's document (${followed}); a line for Writings under "Apps" (${listed})`);
+    // Left as it was for the checks after: no piece, no "writings" tag, no notes of this check's.
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+    for (const x of notesOnDisk().filter((y) => y.id === n.id || y.replyTo === n.id)) await api(`/api/notes/${x.id}`, 'DELETE');
+  }],
+
   // With search to get around, the notices laid over the page (here "a newer version of the reader is ready") come into
   // the search while it is open, under its box, where they are not hidden by it; and go back over the page when it closes.
   ['newer version, in the search', async (t) => {

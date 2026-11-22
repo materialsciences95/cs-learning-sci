@@ -17,6 +17,8 @@ import { validCollections, newId as newCollectionId, merge as mergeCollections, 
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
+import Weave from './js/weave.js';
+import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -169,7 +171,9 @@ function withoutFront(md) {
 }
 function safeHtml(markdown) {
   const box = document.createElement('template');
-  box.innerHTML = DOMPurify.sanitize(marked.parse(markdown), CLEAN);
+  // `[words](ann:<id>)`, a link to a note by its id (a piece published from Writings cites so), as a note's text is
+  // read (forMarkdown): the cleaning would drop the scheme; onDocClick follows it.
+  box.innerHTML = DOMPurify.sanitize(marked.parse(forMarkdown(markdown)), CLEAN);
   // Pictures and media on other sites are not fetched: loading them would tell
   // that site what you are reading. A link is left in their place.
   for (const m of box.content.querySelectorAll('img, video, audio, source, track')) {
@@ -1763,6 +1767,7 @@ async function cameBack() {
   if (store.get('folderPicsDue:' + config.root)) sendFolderPicks();   // a folder's picture chosen while out of reach
   if (store.get('autoKeepDue:' + config.root)) sendAutoKeep();
   for (const a of appDataDue()) appSend(a);   // what an app of the hub changed while out of reach (showHubApp)   // an auto-download turned on or off while out of reach
+  wrLocal().then((w) => w.due && wrSend(), () => {});   // what Writings kept here while the hub was out of reach
   autoFailed.clear();   // what failed out of reach is tried again (loadDocs, below, looks)
   // Started without the server: now it can say which device this is.
   if (!session) { try { const r = await call('/api/session', { quiet: true }); if (r.status === 401) return askToPair(); if (r.ok) session = await r.json(); } catch { return; } }
@@ -4538,7 +4543,10 @@ const movedOver = () => moveRec().state === 'applied';
 // Whether there is anything to move over: not done yet, and a folder at the top that would become a tag.
 const moveDue = () => !movedOver() && allDocs.some((d) => { const at = d.path.indexOf('/'); return at > 0 && !SKIP_TOPS.some((x) => x.toLowerCase() === d.path.slice(0, at).toLowerCase()); });
 // The hub's own apps, each a page at app:<id> (see showHubApp, under "Apps").
-const HUB_APPS = [{ id: 'yt-shelf', name: 'YouTube Shelf', page: 'app:yt-shelf', src: '/apps/yt-shelf.html', data: 'Apps/YouTube Shelf/youtube-shelf.json' }];
+const HUB_APPS = [{ id: 'yt-shelf', name: 'YouTube Shelf', page: 'app:yt-shelf', src: '/apps/yt-shelf.html', data: 'Apps/YouTube Shelf/youtube-shelf.json' },
+  // Writings (22 November 2026): its pieces merged block by block, not guarded (`wr…`, after showHubApp); what is opened
+  // while writing goes beside it (`beside`: openDoc).
+  { id: 'writings', name: 'Writings', page: 'app:writings', src: '/apps/writings.html', data: 'Apps/Writings/writings.json', weave: true, beside: true }];
 const hubAppOf = (path) => HUB_APPS.find((a) => a.page === path);
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
@@ -6186,6 +6194,7 @@ function openSeek() {
 function closeSeek() {
   if (seekEl.hidden) return;
   seekEl.hidden = true;
+  seekEl.classList.remove('half');   // opened from Writings on a phone (wrSearch)
   seekNoticesIn(false);
   seekEl.classList.remove('full');
   paintSeekFull();
@@ -6464,6 +6473,8 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
   // beside it, so the note's document stays where it is.
   if (looking && !looking.ending && !phone.matches && !back && !starting && pane === looking.pane && path !== looking.doc) side = true;
+  // Opened while writing (an app with `beside`: Writings) goes beside it on a computer, so the writing stays in sight.
+  if (!phone.matches && !back && !starting && hubAppOf(state.panes[pane]?.active)?.beside && path !== state.panes[pane]?.active) side = true;
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
   // Asked for the other side while it is open on this one (the tab bar's "open on right" / "to other side", or the
@@ -11227,6 +11238,9 @@ const appDataKey = (a) => 'appdata:' + a.id + ':' + config.root;   // { text, ba
 const appPrefsKey = (a) => 'appprefs:' + a.id;   // this device's, whatever the hub
 const APP_DATA_MOST = 20 * 1024 * 1024;   // as the app's own limit for a file it opens
 function showHubApp(pane, app) {
+  // Drawn again where it is already open (the list of documents came again, a theme changed): it goes on as it is, not
+  // loaded afresh, so nothing typed in it a moment ago is lost (22 November 2026, found with Writings).
+  if (views[pane].body.querySelector(`:scope > .hubAppBox > iframe.hubApp[data-app="${app.id}"]`)) return;
   const v = views[pane], frame = el('iframe', 'hubApp'), token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
   // As a gallery's frame (cardsFrame): same-origin allowed here only so that the service worker may answer for it with
   // the hub out of reach; the page's own policy keeps it a stranger (sw.js hands over none without that sandbox).
@@ -11257,6 +11271,7 @@ window.addEventListener('message', async (e) => {
     store.set(appPrefsKey(app), p);
     return;
   }
+  if (app.weave) return typeof d.w === 'string' ? wrMessage(d, answer, frame) : undefined;   // Writings: merged, not guarded (wrMessage)
   if (d.shelf === 'load') return answer({ ...(await appLoad(app)), prefs: store.get(appPrefsKey(app)) || {} });
   if (d.shelf === 'save' && typeof d.text === 'string') {
     if (d.text.length > APP_DATA_MOST) return answer({ ok: false, say: 'Too large to keep on the hub (over 20 MB).' });
@@ -11318,6 +11333,362 @@ function appSend(app) {
   return appSending;
 }
 const appDataDue = () => HUB_APPS.filter((a) => store.get(appDataKey(a))?.due);
+// ---- Writings (hub/apps/writings.html; 22 November 2026, asked) ---------------------------------------------------
+// An app of the hub for articles and longer pieces. Its pieces are kept by the reader, as YouTube Shelf's file is, but
+// merged rather than guarded: each piece is blocks whose every field carries this reader's clock stamp (js/weave.js),
+// so two devices that wrote apart come to the same piece, the later write winning field by field, and nothing is ever
+// written beside. Where they are:
+// - on this device, in the larger store (the `docs` store, under keys beginning `app writings `, which are no path and
+//   hold no `|`, so the lists of copies pass them by): one record for each piece, written when it changes and read
+//   back before the app is told it is kept, and one for what is known of the hub (`base`, the hub's SHA-256 when last
+//   the same; `due`, changed here since; `pub`, what each published page holds);
+// - on the hub, in one file, Apps/Writings/writings.json: sent a few seconds after the writing stops, replacing the
+//   hub's only while it is still the one last read (else the hub's is merged in here first, and sent again);
+// - a published piece, also as a page of the hub, Apps/Writings/<slug>.md: the version kept when it was published, with
+//   front matter carrying its title and tags ("writings" first), so the hub's own lists, tag pages, grids and notes
+//   take it from there (asked: "the current article lists/views and gallery parts can just be integrated into the hubs
+//   UI"). It is written again only when it is published again, never as the draft is typed.
+// What the app may ask: `load`, `save` (pieces), `pick` (the Bring in dialog, wrPick), `search` (the hub's search, with
+// what it opens going beside the writing: openDoc), `source` (where something brought in is from, opened beside),
+// `openPublished`. It gets nothing else of the reader's: the notes it is shown are those picked in the reader's dialog.
+const WRITINGS = HUB_APPS.find((a) => a.id === 'writings');
+const WR_PUB = 'Apps/Writings/';
+const wrPrefix = () => 'app writings ' + encodeURIComponent(config.root) + ' ';
+const wrMetaKey = () => 'app writings ' + encodeURIComponent(config.root);
+let wr = null;   // { root, state, base, due, pub } as last read from this device or written to it
+let wrChain = Promise.resolve();
+const wrQueue = (job) => (wrChain = wrChain.then(job, job));
+async function wrLocal() {
+  if (wr && wr.root === config.root) return wr;
+  const root = config.root, pieces = {};
+  const meta = (await idb.get('docs', wrMetaKey()).catch(() => null)) || {};
+  let m = {};
+  try { m = JSON.parse(meta.text || '{}'); } catch {}
+  for (const key of (await idb.keys('docs').catch(() => null)) || []) {
+    if (typeof key !== 'string' || !key.startsWith(wrPrefix())) continue;
+    const rec = await idb.get('docs', key).catch(() => null);
+    try { const p = JSON.parse(rec?.text || 'null'); if (p?.id) pieces[p.id] = p; } catch {}
+  }
+  if (root !== config.root) return wrLocal();   // another workspace was opened meanwhile
+  wr = { root, state: Weave.clean({ pieces }), base: typeof m.base === 'string' ? m.base : '', due: m.due === true, pub: m.pub && typeof m.pub === 'object' ? m.pub : {} };
+  return wr;
+}
+// Written to this device and read back; { ok } or { ok: false, err } with the browser's own reason.
+async function wrPut(key, text) {
+  if (!(await idb.put('docs', { key, root: config.root, path: '', text, ts: Date.now() }))) return { ok: false, err: idb.refused || new DOMException('The write was not completed.', 'UnknownError') };
+  if (!(await idb.readable('docs', key, { length: text.length }))) return { ok: false, err: new DOMException('It was written, and could not be read back.', 'UnknownError') };
+  return { ok: true };
+}
+const wrKeepMeta = () => wrPut(wrMetaKey(), JSON.stringify({ base: wr.base, due: wr.due, pub: wr.pub }));
+async function wrKeep(ids) {
+  for (const id of ids) { const p = wr.state.pieces[id]; if (!p) continue; const r = await wrPut(wrPrefix() + id, JSON.stringify(p)); if (!r.ok) return r; }
+  return wrKeepMeta();
+}
+// What the browser said, in words, with what it reports of its room when it was for want of room (noteRefusal says it
+// in the reader too).
+async function wrRefusal(err) {
+  const full = err?.name === 'QuotaExceededError' || /quota|no space|full/i.test(err?.message || '');
+  noteRefusal(err, WRITINGS.data);
+  if (!full) return { full, say: 'Not kept on this device: ' + (err?.message || err?.name || 'the browser refused it') + '. Keep this page open; it is tried again with the next change.' };
+  const e = await navigator.storage?.estimate?.().catch(() => null);
+  return { full, say: 'Not kept on this device: the browser has no room left for it' + (e?.quota ? ` (it reports ${mb(e.usage || 0)} used of the ${mb(e.quota)} it allows here)` : '') + '. Remove kept copies under “On this device”, then write on: it is tried again with the next change.' };
+}
+const wrStamp = () => { seeStamps([{ stamps: { w: Weave.latest(wr.state) } }]); return stamp(); };
+function wrPush(x) { for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', ...x }, '*'); }
+const wrTime = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+let wrTimer = 0;
+const wrLater = (ms = 3000) => { clearTimeout(wrTimer); wrTimer = setTimeout(() => wrSend(), ms); };
+async function wrLoad() {
+  await wrLocal();
+  let say = '', bad = false;
+  try {
+    const r = await call(rawUrl(WRITINGS.data), { cache: 'no-store', quiet: true });
+    if (r.ok) {
+      const blob = await r.blob(), theirs = Weave.parse(await blob.text()), merged = Weave.merge(wr.state, theirs);
+      const was = wr.state, more = JSON.stringify(merged) !== JSON.stringify(theirs);
+      wr.state = merged;
+      wr.base = await sha256Of(blob);
+      wr.due = wr.due || more;
+      const fresh = Object.keys(merged.pieces).filter((id) => JSON.stringify(merged.pieces[id]) !== JSON.stringify(was.pieces[id]));
+      const k = await wrQueue(() => wrKeep(fresh));
+      say = k.ok ? 'From the hub · kept on this device' : (await wrRefusal(k.err)).say;
+      bad = !k.ok;
+    } else if (r.status === 404) say = Object.keys(wr.state.pieces).length ? 'On this device, sent to the hub as you write' : 'A blank page: what you write is kept on this device and on the hub';
+    else say = 'This device’s copy: the hub answered ' + r.status;
+  } catch { say = Object.keys(wr.state.pieces).length ? 'The hub is out of reach: this device’s copy, sent when it answers' : 'The hub is out of reach: what you write is kept on this device and sent when it answers'; }
+  if (wr.due) wrLater(800);
+  return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook() };
+}
+// The app's pieces as they now are, merged in here (whatever it sends, nothing of what is here is lost), kept on this
+// device and read back, then sent to the hub a little later.
+function wrSave(pieces) {
+  return wrQueue(async () => {
+    await wrLocal();
+    const incoming = Weave.clean({ pieces }), ids = Object.keys(incoming.pieces);
+    wr.state = Weave.merge(wr.state, incoming);
+    wr.due = true;
+    const k = await wrKeep(ids);
+    wrLater();
+    if (!k.ok) return { ok: false, ...(await wrRefusal(k.err)) };
+    return { ok: true, say: 'Kept on this device' + (net.online ? '' : ' · the hub is out of reach, sent when it answers') };
+  });
+}
+let wrSending = null;
+function wrSend() {
+  if (wrSending) { wrSending.then(() => wr?.due && wrLater(500)); return wrSending; }
+  wrSending = (async () => { try { for (let i = 0; i < 4; i++) if ((await wrQueue(wrSendOnce)) !== 'again') break; } finally { wrSending = null; } })();
+  return wrSending;
+}
+async function wrSendOnce() {
+  await wrLocal();
+  if (!wr.due) return wrPublish();
+  const sent = wr.state, text = JSON.stringify(sent);
+  if (text.length > APP_DATA_MOST) { wrPush({ say: 'Kept on this device only: the pieces are over 20 MB together, more than the hub takes in one file.', bad: true }); return; }
+  try {
+    const r0 = await call('/api/sha256?path=' + encodeURIComponent(WRITINGS.data), { quiet: true });
+    const hubSha = r0.ok ? (await r0.json()).sha256 : null;
+    if (r0.status === 404 || (r0.ok && hubSha === wr.base)) {
+      const blob = new Blob([text], { type: 'application/json' });
+      const r = await call('/api/upload?path=' + encodeURIComponent(WRITINGS.data) + (r0.status === 404 ? '' : '&replace=1'), { method: 'POST', body: blob, quiet: true });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { wrPush({ say: 'Kept on this device; not saved on the hub: ' + (j.error || 'it answered ' + r.status), bad: true }); return; }
+      if (j.skipped) return 'again';   // made on another device a moment ago: its copy is merged in next
+      wr.base = await sha256Of(blob);
+      if (wr.state === sent) wr.due = false;
+      await wrKeepMeta();
+      wrPush({ say: 'Saved on the hub · ' + wrTime() });
+      return wr.due ? 'again' : wrPublish();
+    }
+    if (!r0.ok) { wrPush({ say: 'Kept on this device: the hub answered ' + r0.status, bad: true }); return; }
+    // Changed on the hub (another device) since it was last read here: the two merged, kept here, then sent.
+    const r2 = await call(rawUrl(WRITINGS.data), { cache: 'no-store', quiet: true });
+    if (!r2.ok) return;
+    const blob = await r2.blob(), theirs = Weave.parse(await blob.text()), was = wr.state;
+    wr.state = Weave.merge(wr.state, theirs);
+    wr.base = await sha256Of(blob);
+    const k = await wrKeep(Object.keys(wr.state.pieces).filter((id) => JSON.stringify(wr.state.pieces[id]) !== JSON.stringify(was.pieces[id])));
+    if (!k.ok) { wrPush({ say: (await wrRefusal(k.err)).say, bad: true }); return; }
+    wrPush({ state: JSON.stringify(wr.state), say: 'Brought together with what another device wrote' });
+    return 'again';
+  } catch {
+    wrPush({ say: 'Kept on this device · the hub is out of reach, sent when it answers' });
+  }
+}
+// A published piece's page: the version kept when it was last published, written to the hub when it differs from what
+// this device last wrote there (`pub`: the page's SHA-256 and path). Never over a file of the workspace's own: only in
+// Apps/Writings/.
+async function wrPublish() {
+  for (const p of Object.values(wr.state.pieces)) {
+    if (Weave.stateOf(p) !== 'published') continue;
+    const slug = Weave.field(p, 'slug', ''), text = Weave.toMarkdown(p, { published: true });
+    if (!slug || !text) continue;
+    const path = WR_PUB + slug + '.md', blob = new Blob([text], { type: 'text/markdown' }), mark = (await sha256Of(blob)) + ' ' + path;
+    if (wr.pub[p.id] === mark) continue;
+    try {
+      const r = await call('/api/upload?path=' + encodeURIComponent(path) + '&replace=1', { method: 'POST', body: blob, quiet: true });
+      if (!r.ok) { wrPush({ say: `Not published: the hub answered ${r.status}. Tried again with the next change.`, bad: true }); return; }
+    } catch { return; }
+    wr.pub[p.id] = mark;
+    await wrKeepMeta();
+    wrPush({ say: `Published · “${Weave.title(p)}” is a page of the hub (${path})` });
+    loadDocs().catch(() => {});
+  }
+}
+// The reader's colours and reading font, for the app to be drawn as a page of the hub.
+function wrLook() {
+  const cs = getComputedStyle(views[state.active]?.root || document.body), vars = {};
+  for (const k of ['paper', 'ink', 'muted', 'rule', 'accent', 'shade', 'mark', 'field', 'quote', 'bad']) { const v = cs.getPropertyValue('--' + k).trim(); if (v) vars[k] = v; }
+  return { vars, font: cs.getPropertyValue('--body').trim() || undefined };
+}
+async function wrMessage(d, answer, frame) {
+  if (d.w === 'outline') { frame.wrOutline = wrOutlineOf(d); return; }   // its headings, for the contents button (pageOutline)
+  if (d.w === 'load') return answer({ ...(await wrLoad()), prefs: store.get(appPrefsKey(WRITINGS)) || {} });
+  if (d.w === 'save' && d.pieces && typeof d.pieces === 'object') return answer(await wrSave(d.pieces));
+  if (d.w === 'pick') return answer({ items: await wrPick() });
+  if (d.w === 'search') { wrSearch(); return answer({ ok: true }); }
+  if (d.w === 'source' && d.emb && typeof d.emb === 'object') {
+    const e = d.emb, side = !phone.matches;
+    if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
+    else if (typeof e.path === 'string' && docOf(e.path) && !gateOf(e.path)) openDoc(e.path, { side });
+    return answer({ ok: true });
+  }
+  if (d.w === 'openPublished' && typeof d.slug === 'string') {
+    const path = WR_PUB + d.slug.replace(/[^a-z0-9-]/g, '') + '.md';
+    if (docOf(path)) openDoc(path, { side: !phone.matches }); else sayHere('Not on the hub yet: it is sent when the hub answers.');
+    return answer({ ok: true });
+  }
+  answer({ ok: false });
+}
+// Where in its document a note is, for the line under it in the piece: its heading, or nothing when that is only the
+// document's own title again ("Kept notes · Kept notes").
+const wrWhere = (n) => (n.headingText && n.headingText.trim() !== docName(n.doc).trim() ? n.headingText : '');
+// What the app says of its piece for the contents button: a title, a line or two, and its headings (each an id the app
+// goes to when sent "goto"), held to their shapes, since the frame is a stranger.
+function wrOutlineOf(d) {
+  const str = (x, most) => (typeof x === 'string' ? x.slice(0, most) : '');
+  return {
+    title: str(d.title, 300),
+    says: (Array.isArray(d.says) ? d.says : []).slice(0, 3).map((x) => str(x, 120)).filter(Boolean),
+    lines: (Array.isArray(d.lines) ? d.lines : []).slice(0, OUTLINE_MAX).filter((l) => l && typeof l.id === 'string' && /^[\w-]{1,40}$/.test(l.id)).map((l) => ({ id: l.id, level: Math.max(1, Math.min(3, Number(l.level) || 1)), text: str(l.text, 200) || 'Untitled heading' })),
+  };
+}
+// The search, from the writing (asked: "a transparent icon to search to find tags to look through and have that on the
+// side while browsing", "can open other books etc from that search dialog … but easily come back to writings"): the
+// hub's own, and what is opened from it goes beside the writing on a computer (openDoc), or in its place on a phone,
+// where back comes to it again. On a phone the search rises from the foot, half the screen, so the draft still shows
+// above it (asked: "maybe a panel from the bottom, u should be able to see the draft text still").
+function wrSearch() {
+  if (seekOn()) { seekEl.classList.toggle('half', phone.matches); openSeek(); return; }
+  if (phone.matches && !document.body.classList.contains('m-side')) drawer('side');
+  findBox.focus();
+}
+// The Bring in dialog: highlights and notes (with their replies) and clips, found by words, highlight type and place (a
+// tag, a collection, a document), each line one line, the whole on hover; pressed, it is ticked; "Bring in" hands the
+// ticked ones to the app, as they are now (the words copied, so the piece reads the same offline and once published,
+// and a link back by the note's id). Notes in a locked place are never shown. On a phone it is a sheet over the
+// lower part of the screen (wrPickSheet), the draft still in sight above it.
+function wrPick() {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (items) => { if (done) return; done = true; resolve(items); };
+    const rule = { types: [], where: [], words: '' }, picked = new Map();
+    showGate('Bring in', (card) => {
+      card.classList.add('sheetAsk', 'wrPick');
+      const words = el('input'), found = el('div', 'wrFound'), go = el('button', 'main', 'Bring in'), count = el('p', 'sub');
+      words.type = 'search';
+      words.placeholder = 'Words in the passage, the note, a reply or a clip’s name';
+      words.setAttribute('aria-label', 'Words to find');
+      words.autocomplete = 'off';
+      const kinds = new Set(['notes', 'clips']);
+      const chipRow = (list, all, onChange) => {
+        const row = el('div', 'tags sheetChips');
+        for (const [value, text, colour] of all) {
+          const b = el('button', 'tag', text);
+          b.type = 'button';
+          if (colour) b.style.borderLeft = `10px solid ${colour}`;
+          const paint = () => b.setAttribute('aria-pressed', list.has ? list.has(value) : list.includes(value));
+          b.onclick = () => { if (list.has) { if (list.has(value)) list.delete(value); else list.add(value); } else if (list.includes(value)) list.splice(list.indexOf(value), 1); else list.push(value); paint(); onChange(); };
+          paint();
+          row.append(b);
+        }
+        return row;
+      };
+      const whereRow = el('div', 'tags sheetChips'), whereBox = el('input'), sugs = el('div', 'sheetSugs');
+      whereBox.placeholder = 'only in: a tag, a collection or a document';
+      whereBox.setAttribute('aria-label', 'Only what is in this place');
+      whereBox.autocomplete = 'off';
+      const drawWhere = () => {
+        whereRow.replaceChildren(...rule.where.map((t) => { const b = el('button', 'tag', targetLabel(t) + ' ×'); b.type = 'button'; b.title = 'Take this place out'; b.onclick = () => { rule.where.splice(rule.where.indexOf(t), 1); drawWhere(); draw(); }; return b; }));
+      };
+      whereBox.oninput = () => {
+        const typed = whereBox.value.trim();
+        sugs.replaceChildren(...(typed ? addables(typed, null) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 6).map((o) => {
+          const b = el('button', 'sheetSug', o.label);
+          b.type = 'button';
+          b.append(el('small', '', o.where || ''));
+          b.onclick = () => { rule.where.push(o.target); whereBox.value = ''; sugs.replaceChildren(); drawWhere(); draw(); };
+          return b;
+        }));
+      };
+      onEnter(whereBox, () => sugs.querySelector('button')?.click());
+      const colourOf = (id) => types().find((t) => t.id === id)?.color || '';
+      const draw = () => {
+        rule.words = words.value.trim();
+        const rows = [];
+        if (kinds.has('notes')) for (const { note: n, replies } of sheetRows({ rule: validRule(rule) }).reverse().slice(0, 200)) rows.push({ key: 'n' + n.id, n, replies });
+        if (kinds.has('clips') && !rule.types.length) {
+          const where = rule.where.length ? new Set(rule.where.flatMap((t) => expandTarget(t))) : null, w = foldWords(rule.words);
+          for (const doc of docs) {
+            if (!doc.path.startsWith(CLIPS_DIR) || gateOf(doc.path) || (where && !where.has(doc.path))) continue;
+            const name = titleOf(doc);
+            if (w && !w.split(' ').every((x) => foldWords(name + ' ' + (doc.tags || []).join(' ')).includes(x))) continue;
+            rows.push({ key: 'c' + doc.path, doc, name });
+            if (rows.length > 260) break;
+          }
+        }
+        found.replaceChildren();
+        for (const r of rows) {
+          const b = el('button', 'wrRow');
+          b.type = 'button';
+          const words = r.n ? (r.n.quote ? '“' + r.n.quote + '”' + (r.n.text ? ' ' + r.n.text : '') : r.n.text) : r.name;
+          const where = r.n ? docName(r.n.doc) + (r.n.headingText ? ' · ' + r.n.headingText : '') + (r.replies.length ? ` · ${r.replies.length} repl${r.replies.length === 1 ? 'y' : 'ies'}` : '') : 'clip · ' + r.doc.path.split('/').slice(1, -1).join('/');
+          b.append(el('span', 'nm', words.replace(/\s+/g, ' ')), el('small', '', where));
+          b.title = words + '\n' + where;
+          if (r.n?.type && colourOf(r.n.type)) b.style.borderLeftColor = colourOf(r.n.type);
+          const paint = () => b.setAttribute('aria-pressed', picked.has(r.key));
+          b.onclick = () => { if (picked.has(r.key)) picked.delete(r.key); else picked.set(r.key, r); paint(); say(); };
+          paint();
+          found.append(b);
+        }
+        if (!rows.length) found.append(el('p', 'sub', rule.words || rule.where.length || rule.types.length ? 'Nothing found with these.' : 'No highlights, notes or clips yet.'));
+        say();
+      };
+      const say = () => { go.textContent = picked.size ? `Bring in ${picked.size}` : 'Bring in'; go.disabled = !picked.size; };
+      words.oninput = draw;
+      go.onclick = async () => {
+        go.disabled = true;
+        const items = [];
+        for (const r of picked.values()) {
+          if (r.n) items.push({ kind: 'note', id: r.n.id, quote: r.n.quote || '', text: r.n.text || '', doc: r.n.doc, docTitle: docName(r.n.doc), where: wrWhere(r.n), type: r.n.type || '', colour: colourOf(r.n.type) || '', ts: r.n.ts || '', replies: r.replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) });
+          else items.push({ kind: 'clip', path: r.doc.path, docTitle: r.name, text: await wrClipText(r.doc.path) });
+        }
+        closeGate();
+        finish(items);
+      };
+      const part = (label, ...nodes) => { const w = el('div', 'sheetPart'); w.append(el('h5', '', label), ...nodes); return w; };
+      card.append(words);
+      card.append(chipRow(kinds, [['notes', 'highlights and notes'], ['clips', 'clips']], draw));
+      if (types().length) card.append(chipRow(rule.types, types().map((t) => [t.id, t.name, t.color]), draw));
+      card.append(part('Only in', whereRow, whereBox, sugs), found, count, go);
+      draw();
+      queueMicrotask(() => { if (!phone.matches) words.focus(); });
+    }, true);
+    // Closed without bringing anything in (its ×, a swipe, Escape): nothing.
+    const watch = new MutationObserver(() => { if (gate.hidden || !gate.querySelector('.wrPick')) { watch.disconnect(); finish([]); } });
+    watch.observe(gate, { attributes: true, childList: true });
+  });
+}
+const foldWords = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// A clip's words, from this device's copy or the hub, its front matter left out; at most what a block holds.
+async function wrClipText(path) {
+  let text = '';
+  try { const rec = await idb.get('docs', keyOf(path)); if (typeof rec?.text === 'string') text = rec.text; } catch {}
+  if (!text) { try { const r = await call(rawUrl(path), { quiet: true }); if (r.ok) text = await r.text(); } catch {} }
+  return text.replace(/^---\n[\s\S]*?\n(---|\.\.\.)\n/, '').trim().slice(0, Weave.MOST.emb);
+}
+// "Send to Writings…" from a highlight's or a note's menu (asked: "can send highlights and their anno threads to
+// writings and specific articles, chapters"): which piece, and under which of its headings (or at its end, or a new
+// piece); the highlight comes in with its note and replies, written into this device's copy here and sent as any
+// change, and drawn at once in the app if it is open.
+async function wrSendTo(n) {
+  await wrLocal();
+  const pieces = Object.values(wr.state.pieces).filter((p) => Weave.stateOf(p) !== 'gone');
+  const latest = (p) => Number(Weave.latest({ pieces: { x: p } }).slice(0, 16)) || p.made || 0;
+  pieces.sort((a, b) => latest(b) - latest(a));
+  showGate('Send to Writings', (card) => {
+    card.classList.add('sheetAsk', 'wrPick');
+    card.append(el('p', 'sub', (n.quote ? '“' + n.quote.slice(0, 120) + (n.quote.length > 120 ? '…”' : '”') : n.text.slice(0, 120)) + ' — into which piece, and where in it?'));
+    const list = el('div', 'wrFound');
+    const put = async (pid, parent) => {
+      closeGate();
+      const st = wrStamp(), replies = notes.filter((x) => x.replyTo && (x.replyTo === n.id || notes.find((y) => y.id === x.replyTo)?.replyTo === n.id)).sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+      const emb = { kind: 'note', id: n.id, quote: n.quote || '', text: n.text || '', doc: n.doc, docTitle: docName(n.doc), where: wrWhere(n), type: n.type || '', colour: types().find((t) => t.id === n.type)?.color || '', ts: n.ts || '', replies: replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) };
+      const next = structuredClone(wr.state), p = pid ? next.pieces[pid] : Weave.newPiece(next, n.quote ? n.quote.slice(0, 60) : 'From my notes', st);
+      const kids = Weave.kidsOf(p, parent);
+      Weave.add(p, { parent, after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st);
+      const res = await wrSave({ [p.id]: p });
+      wrPush({ state: JSON.stringify(wr.state) });
+      sayHere(res.ok ? `Sent to “${Weave.title(p)}”.` : res.say);
+    };
+    const line = (label, small, run, depth = 0) => { const b = el('button', 'wrRow', ''); b.type = 'button'; b.append(el('span', 'nm', label), el('small', '', small)); b.title = label; b.style.paddingLeft = 8 + depth * 16 + 'px'; b.onclick = run; return b; };
+    for (const p of pieces) {
+      list.append(line(Weave.title(p), Weave.stateOf(p) === 'published' ? 'published · at its end' : 'at its end', () => put(p.id, '')));
+      for (const h of Weave.tree(p).filter((b) => b.kind === 'h')) list.append(line(h.text || 'a heading', 'under this heading', () => put(p.id, h.id), h.depth + 1));
+    }
+    list.append(line('A new piece', 'starting with this', () => put(null, '')));
+    card.append(list);
+  }, true);
+}
 // The lines the file list has for these (renderTree, under the inbox): the Kinds, each to its page; the collections
 // last added to; the apps. Three sections that open and close, the first open until it is closed.
 function drawKinds(section) {
@@ -12276,6 +12647,7 @@ function itemActions(it) {
     // a line of its own that goes to its moment (the same target as any note's).
     if (isStamp(n)) put(n.text ? 'Rename…' : 'Name it…', () => nameStamp(n.id));
     put('Tag…', () => askTag({ label: noteLabel(n), target: `${target(n.doc)}#note:${n.id}` }));
+    if (!isStamp(n) && !n.replyTo) put('Send to Writings…', () => wrSendTo(n));   // with its replies, into a piece, under a heading (wrSendTo)
     put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => { if (it.el?.closest('#stampFly')) sayHere(`Put in “${c.name}”.`); else openDoc(collPath(c.id)); }));
     if (isStamp(n)) put('Delete timestamp', () => noteOp({ kind: 'del', id: n.id }), true);
   }
@@ -13216,6 +13588,10 @@ function onDocClick(e, pane) {
   const a = e.target.closest('a');
   if (!a) return;
   const href = a.getAttribute('href') || '';
+  // A link to a note or a highlight by its id (`ann:<id>`, drawn as `#note:<id>`: safeHtml), as a piece published from
+  // Writings cites one: followed as a note's is.
+  const ann = href.startsWith('#note:') ? annId(href) : '';
+  if (ann && notes.some((n) => n.id === ann)) { e.preventDefault(); return followLink(ann, { side: e.metaKey || e.ctrlKey || e.altKey }); }
   if (href.startsWith('#')) { e.preventDefault(); return jumpTo(pane, decodeURIComponent(href.slice(1))); }
   if (/^[a-z]+:/i.test(href)) { a.target = '_blank'; a.rel = 'noopener'; return; }
   const [file, hash] = href.split('#');
@@ -13537,7 +13913,18 @@ function pageOutline(pane = state.active) {
   const scrolls = (s) => { o.top = () => { s.scrollTop = 0; }; o.end = () => { s.scrollTop = s.scrollHeight; }; };
   const through = (at, room) => { if (room > 40) o.says.push(Math.round(Math.min(1, Math.max(0, at / room)) * 100) + '% through'); };
   if (path === CONSOLE) { o.says.push('small programs, run on this device'); o.none = 'The console has no contents.'; return o; }
-  if (hubAppOf(path)) { o.says.push('an app of the hub; what it keeps is a file on the hub'); o.none = 'An app has no contents here.'; return o; }
+  if (hubAppOf(path)) {
+    // Writings tells the reader its piece's headings (wrOutlineOf); pressed, the app goes to one.
+    const fr = v.body.querySelector(':scope > .hubAppBox > iframe.hubApp'), ol = fr?.wrOutline;
+    if (ol) {
+      o.title = ol.title || o.title;
+      o.says.push(...ol.says);
+      o.lines = ol.lines.map((l) => ({ level: l.level, text: l.text, go: () => fr.contentWindow?.postMessage({ w: 'goto', id: l.id }, '*') }));
+      o.none = 'No headings in this piece yet.';
+      return o;
+    }
+    o.says.push('an app of the hub; what it keeps is a file on the hub'); o.none = 'An app has no contents here.'; return o;
+  }
   // A page the reader drew: a front page with what is under it, a folder, a collection, a tag, a sheet, the inbox.
   if ((of?.gallery || isFront(path)) && v.scroller) {
     const g = of?.gallery, art = v.scroller.querySelector('article');
