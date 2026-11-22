@@ -171,6 +171,22 @@ Tested by `test/contract.sh` ("set locks" with a real hash, the folder-lock requ
 
 `PUT /api/front` with `{ "markdown": "…" }` → the new config. Writes `FRONTPAGE.md`. 400 without `markdown`. With `"folder": "some/folder"` it writes that folder's own `FRONTPAGE.md` instead; 400 if the folder does not exist or the path tries to leave the workspace.
 
+## Affirmations
+
+TAATAP's affirmations (22 November 2026; `REVIEW.md` 163): one list shared by the apps of the suite, the reader (the script word at the top of its page, `hub/js/affirm.js`), the job app (its companion, `klyle-11/job-app-app` `frontend/scripts/hub-affirmations.mjs`, trades its workspace's list at each sync) and Time and Money (its desktop app, on this computer). Kept in the state folder (`affirmations.json`, owner-only), not in the workspace: the same whichever workspace is open.
+
+`GET /api/affirmations` → `{ "items": [{ "id", "text", "createdAt" }], "removed": [{ "id", "at" }] }`: the affirmations, newest first (by `createdAt`, then `id`), and the ids removed, by `id`.
+
+`POST /api/affirmations` with the same shape (either list may be left out) → the merged whole list, in the same shape. What is sent is merged into what is kept, never put in its place: an affirmation is only added or removed, never edited, and
+
+- the items are a union by `id`; a removed `id` is taken out and never listed again, whatever is sent later (an app that had not heard of the removal cannot bring it back);
+- the removals are a union by `id`, the earliest `at` kept;
+- one `id` sent with different words (no app does that) keeps the earlier `createdAt`, then the smaller `text`;
+
+so merging is the same in any order and any number of times (`SUITE.html`, "Syncing"). What is not valid is left out, silently: `id` 1–100 of `A–Z a–z 0–9 . _ : -`; `text` not only spaces, at most 2000 UTF-16 units (as JavaScript counts), no control characters but newline and tab; `createdAt` and `at` `YYYY-MM-DDT…`, at most 40 printable characters. At most 2000 items (more are not taken) and 10000 removals (past that the earliest removed are let go of). 400 `json object required`; 500 if `affirmations.json` is there and cannot be read (it is left as it is, not written over). A change is told to open pages as `event: affirmations` on `/api/events`.
+
+Who may: as for any route, a paired device, or this computer's own requests (`127.0.0.1`, no `Origin`), which is how the job app's companion and Time and Money's desktop app reach it with no pairing (unless the hub was started with `--pair-local`; they then say so).
+
 ## Notes and highlights
 
 Stored in `notes/notes.json`. Before each write, what the file held is kept beside it under hidden names: `notes/.notes.prev.json` (the version just before) and `notes/.notes.<day>.json` (the first version of each of the last seven days). `hub.json` likewise keeps `.hub.prev.json`. None of them is listed or served; to undo a change that went wrong, copy one back.

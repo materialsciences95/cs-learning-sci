@@ -774,6 +774,14 @@ open(p,"a").write(last*8000)' "$R/.hub-meta.jsonl"
   # Sound listed and served as sound since 15 November 2026 (REVIEW.md 143): AIFF, FLAC, AAC, Opus, Ogg as ".oga".
   for f in tone.aiff tone.AIF tone.flac tone.aac tone.opus tone.oga; do curl -s -b "$JAR" -X POST --data-binary 'FORMxxxxAIFF' "$B/api/upload?path=sound/$f" > /dev/null; hreq "sound: $f" -H 'Range: bytes=0-3' "$B/raw/sound/$f"; done
   echo "## sound: listed"; curl -s -b "$JAR" "$B/api/docs" | "$PY" -c 'import sys,json; print(" ".join(sorted(d["path"] for d in json.load(sys.stdin) if d["path"].startswith("sound/"))))' | tr -d '\r'
+  # TAATAP's affirmations, shared by the apps of the suite: what is sent is merged in, what is not valid left out, a
+  # removed id kept and winning over an old copy of the list that still has it.
+  req "affirmations, none yet"      body "$B/api/affirmations"
+  req "add affirmations"            body -X POST "${J[@]}" -d '{"items":[{"id":"a1","text":"I am calm","createdAt":"2026-11-01T10:00:00Z"},{"id":"a2","text":"Breathe\nslowly","createdAt":"2026-11-02T10:00:00Z"},{"id":"bad id!","text":"x","createdAt":"2026-11-01T10:00:00Z"},{"id":"a3","text":"   ","createdAt":"2026-11-01T10:00:00Z"},{"id":"a4","text":"ok","createdAt":"yesterday"},{"id":"a5","text":"bell\u0007","createdAt":"2026-11-01T10:00:00Z"}]}' "$B/api/affirmations"
+  req "remove an affirmation"       body -X POST "${J[@]}" -d '{"removed":[{"id":"a1","at":"2026-11-03T10:00:00Z"},{"id":"bad id!","at":"2026-11-03T10:00:00Z"}]}' "$B/api/affirmations"
+  req "an old copy brings none back" body -X POST "${J[@]}" -d '{"items":[{"id":"a1","text":"I am calm","createdAt":"2026-11-01T10:00:00Z"}]}' "$B/api/affirmations"
+  req "affirmations kept"           body "$B/api/affirmations"
+  req "affirmations, not an object" body -X POST "${J[@]}" -d '[1]' "$B/api/affirmations"
   ID="$(curl -s -b "$JAR" "$B/api/devices" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[0]["id"])' | tr -d '\r')"
   req "unpair"                  body -X DELETE "$B/api/devices/$ID"
   req "after unpairing"         body "$B/api/config"
