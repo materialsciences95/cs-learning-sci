@@ -4474,13 +4474,21 @@ async function sendReplace(op, blob) {
 const sideEl = $('side');
 // Files and folders are dropped on the sidebar; with search to get around, which has none, on the search (which a drag
 // of files over the reader opens: see the search's own section).
+// The dashed outline that says "drop here" goes whenever the drag is over, however it ended (22 November 2026: on an
+// iPhone a long press that drags a photo or a link counts as files, and a drop with none in it, or a drag let go
+// elsewhere, left the search with the outline for good): on any drop, at the drag's end, and when no drag has passed
+// over it for a moment (a drag over it says so many times a second).
 function dropTarget(box) {
-  box.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); box.classList.add('drop'); } });
-  box.addEventListener('dragleave', () => box.classList.remove('drop'));
+  let still = 0;
+  const off = () => { clearTimeout(still); box.classList.remove('drop'); };
+  box.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); box.classList.add('drop'); clearTimeout(still); still = setTimeout(off, 400); } });
+  box.addEventListener('dragleave', off);
+  document.addEventListener('dragend', off, true);
+  document.addEventListener('drop', off, true);
   box.addEventListener('drop', async (e) => {
+    off();
     if (!e.dataTransfer?.files.length) return;
     e.preventDefault();
-    box.classList.remove('drop');
     const loose = [...e.dataTransfer.files], inFolders = await droppedFolders(e.dataTransfer);   // read at once: what was dropped cannot be asked about later
     if (inFolders?.length) offerUpload(inFolders); else if (!inFolders) addOrScan(loose);
   });

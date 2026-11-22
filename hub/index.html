@@ -1870,6 +1870,9 @@
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     :root, [data-theme] { --fs-xs: 13px; }
     #seek, #seek.full { position: fixed; z-index: 30; inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+    /* Search mode on a phone (22 November 2026: it stood against the left edge, a gap on the right): the box set down a
+       little over what is behind, blurred, as on a computer, but as far from either side of the screen. */
+    body.seek #seek:not(.full):not(.half) { left: 12px; right: 12px; width: auto; }
     #seek .seekX { width: 40px; height: 40px; font-size: 22px; }
     #seek .seekGear { width: 40px; height: 40px; padding: 8px; }
     #seek :is(.seekNotesB, .seekFullB), body.seek .tabs > .seekB { display: none; }   /* the top bar has Notes and Search; the search is the whole screen already */
