@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,writings,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -2122,6 +2122,163 @@ async function moveOff(name, userAgent) {
   await ctx.close(); await away.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Writings (part "writings", 22 November 2026): a piece written on a phone is kept on the device and on the hub; written
+// on with the server's process stopped, it is kept on the device, opens again from there, and reaches the hub when it is
+// back; two devices that wrote different paragraphs apart both stand, on the hub and on each; published, it is a page of
+// the hub under the tag "writings"; the search rises over the lower half of the screen with the draft above it, and
+// so does the Bring in dialog, whose pick comes into the piece with its replies, and is changed there when the note is
+// changed on another device; pictures added with the server stopped are kept and shown, and sent when it is back.
+async function writingsOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'notes.md'), '# Kept notes\n\nHere is a passage worth quoting, for the test.\n');
+  const notesFile = join(ws, 'notes', 'notes.json'), hadNotes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : null;
+  mkdirSync(join(ws, 'notes'), { recursive: true });
+  const old = hadNotes ? JSON.parse(hadNotes) : [];
+  writeFileSync(notesFile, JSON.stringify([...old.filter((n) => !/^wr-/.test(n.id)),
+    { id: 'wr-n1', doc: 'kept/notes.md', heading: '', headingText: 'Kept notes', quote: 'a passage worth quoting', type: '', text: 'A made-up note for the test', ts: '2026-11-20T10:00:00Z', status: 'open' },
+    { id: 'wr-n2', doc: 'kept/notes.md', heading: '', headingText: 'Kept notes', quote: '', type: '', text: 'and a made-up reply', ts: '2026-11-20T11:00:00Z', status: 'open', replyTo: 'wr-n1' }]));
+  await startHub();
+  const data = join(ws, 'Apps', 'Writings', 'writings.json');
+  const ctxOf = () => browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const a = await ctxOf(), b = await ctxOf();
+  a.setDefaultTimeout(15000); b.setDefaultTimeout(15000);
+  const pa = await a.newPage(), pb = await b.newPage();
+  for (const p of [pa, pb]) p.on('pageerror', (e) => errors.push(e.message));
+  const frameOf = async (p) => { await p.waitForFunction(() => document.querySelector('.pane.active iframe.hubApp[data-app="writings"]'), null, { timeout: 20000 }); const f = await (await p.$('.pane.active iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 15000 }); return f; };
+  const openApp = async (p) => { await p.goto(base + '/?doc=' + encodeURIComponent('app:writings')); return frameOf(p); };
+  const shot = async (file) => { if (shots) await pa.screenshot({ path: join(shots, (userAgent ? 'iphone-' : '') + file) }); };
+  const status = (f) => f.textContent('#status');
+  const waitStatus = (f, re, timeout = 15000) => f.waitForFunction((src) => new RegExp(src).test(document.getElementById('status').textContent), re.source, { timeout });
+  const pieceMd = (f) => f.evaluate(() => (piece ? Weave.toMarkdown(piece, { front: false }) : ''));
+  const typeAt = async (f, p, sel, text) => { await f.click(sel); await f.evaluate((s) => { const d = document.querySelector(s), r = document.createRange(); r.selectNodeContents(d); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); }, sel); await p.keyboard.type(text); };
+  try {
+    for (const p of [pa, pb]) { await p.goto(base + '/'); await p.evaluate(() => navigator.serviceWorker.ready); }
+    // Written on a phone, with the hub in reach: kept on the device and on the hub.
+    let fa = await openApp(pa);
+    const alone = await fa.evaluate(() => { try { localStorage.length; return 'storage'; } catch { return 'none'; } });
+    await fa.click('#title');
+    await pa.keyboard.type('Field notes');
+    await pa.keyboard.press('Enter');
+    await pa.keyboard.type('The first paragraph, from the phone.');
+    await pa.keyboard.press('Enter');
+    await pa.keyboard.type('The second paragraph.');
+    await waitStatus(fa, /Saved on the hub/);
+    check(alone === 'none' && existsSync(data) && readFileSync(data, 'utf8').includes('second paragraph'), `written in the app (no storage of its own: ${alone}), it is saved on the hub as Apps/Writings/writings.json`);
+    // The second device reads it.
+    let fb = await openApp(pb);
+    await fb.waitForFunction(() => document.getElementById('body').textContent.includes('second paragraph'), null, { timeout: 10000 });
+    // Both apart, the server's process stopped: each writes a paragraph of its own.
+    await stopHub();
+    await typeAt(fa, pa, '#body .b:nth-child(1)', ' Phone, apart.');
+    await waitStatus(fa, /Kept on this device/);
+    const saidA = await status(fa);
+    await typeAt(fb, pb, '#body .b:nth-child(2)', ' Laptop, apart.');
+    await waitStatus(fb, /Kept on this device/);
+    // Opened again with the hub out of reach: from this device's copy.
+    await pa.reload();
+    fa = await frameOf(pa);
+    await fa.waitForFunction(() => document.getElementById('body').textContent.includes('Phone, apart.'), null, { timeout: 15000 }).catch(() => {});
+    const offline = await fa.evaluate(() => ({ text: document.getElementById('body').textContent, status: document.getElementById('status').textContent }));
+    check(/Kept on this device/.test(saidA) && offline.text.includes('Phone, apart.') && /out of reach/.test(offline.status), `with the server stopped, a change is said kept only once read back on the device (“${saidA}”), and the app opens again from there (${JSON.stringify(offline.status)})`);
+    // The hub back: each device's change reaches it, and each comes to the same piece.
+    await startHub();
+    await pa.reload(); fa = await frameOf(pa);
+    await waitStatus(fa, /Saved on the hub|From the hub/);
+    await pb.reload(); fb = await frameOf(pb);
+    await fb.waitForFunction(() => document.getElementById('body').textContent.includes('Phone, apart.'), null, { timeout: 15000 }).catch(() => {});
+    await waitStatus(fb, /Saved on the hub/).catch(() => {});
+    await pa.reload(); fa = await frameOf(pa);
+    await fa.waitForFunction(() => document.getElementById('body').textContent.includes('Laptop, apart.'), null, { timeout: 15000 }).catch(() => {});
+    const [ma, mb] = [await pieceMd(fa), await pieceMd(fb)], onHub = readFileSync(data, 'utf8');
+    check(ma === mb && ma.includes('from the phone. Phone, apart.') && ma.includes('second paragraph. Laptop, apart.') && onHub.includes('Phone, apart.') && onHub.includes('Laptop, apart.'), `two devices that wrote different paragraphs apart both stand, on the hub and on each (${JSON.stringify(ma)})`);
+    // The contents button over the page: the piece's headings, told by the app; pressed, the app goes to one.
+    await typeAt(fa, pa, '#body .b:last-child', '');
+    await pa.keyboard.press('Enter');
+    await pa.keyboard.type('# Part two');
+    await pa.keyboard.press('Enter');
+    await pa.keyboard.type('Under it.');
+    await fa.evaluate(() => { document.getElementById('title').focus(); });   // the caret away from the heading
+    await pa.waitForFunction(() => document.querySelector('.pane.active iframe.hubApp')?.wrOutline?.lines.length, null, { timeout: 5000 }).catch(() => {});
+    await pa.evaluate(() => { if (document.getElementById('dial').hidden) document.getElementById('tocBtn').click(); });
+    const dial = await pa.evaluate(() => ({ kind: document.getElementById('tocBtn').dataset.kind, says: document.querySelector('#dial .dialWords small')?.textContent || '', lines: [...document.querySelectorAll('#dial .d')].map((d) => d.textContent.trim()) }));
+    await pa.evaluate(() => [...document.querySelectorAll('#dial .d')].find((d) => d.textContent.includes('Part two'))?.click());
+    const went = await fa.waitForFunction(() => getSelection().anchorNode?.parentElement?.closest?.('.b')?.textContent === 'Part two' || getSelection().anchorNode?.closest?.('.b')?.textContent === 'Part two', null, { timeout: 4000 }).then(() => true, () => false);
+    check(dial.lines.some((l) => l.includes('Part two')) && /words/.test(dial.says) && went, `the contents button lists the piece's headings (${JSON.stringify(dial)}), and pressed, the app goes to one (${went})`);
+    await pa.evaluate(() => { if (!document.getElementById('dial').hidden) document.getElementById('tocBtn').click(); });
+    // Bring in: the reader's dialog, over the lower part of the screen, the draft above it; the pick comes in with its reply.
+    await typeAt(fa, pa, '#body .b:last-child', '');
+    await fa.click('#bringBtn');
+    await pa.waitForSelector('#gate .card.wrPick .wrRow');
+    const sheet = await pa.evaluate(() => { const c = document.querySelector('#gate .card.wrPick').getBoundingClientRect(), f = document.querySelector('.pane.active iframe.hubApp').getBoundingClientRect(); return { top: Math.round(c.top), h: innerHeight, frameTop: Math.round(f.top) }; });
+    await pa.evaluate(() => [...document.querySelectorAll('#gate .wrPick .wrRow')].find((r) => r.textContent.includes('a passage worth quoting')).click());
+    await pa.evaluate(() => document.querySelector('#gate .wrPick button.main').click());
+    await fa.waitForSelector('#body .emb');
+    const emb = await fa.$eval('#body .emb', (e) => e.textContent);
+    check(sheet.top > sheet.h * 0.35 && emb.includes('a passage worth quoting') && emb.includes('and a made-up reply'), `“Bring in” rises over the lower part of the screen only (its top at ${sheet.top} of ${sheet.h}), and a highlight comes in with its note and its reply (${JSON.stringify(emb.slice(0, 90))})`);
+    await shot('writings-brought-in-phone.png');
+    // The note changed later on another device: the piece shows it as it is now, here and in the hub's copy.
+    const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const soon = (fn, ms = 15000) => new Promise((ok) => { const end = Date.now() + ms; const go = () => { const v = fn(); if (v || Date.now() > end) ok(v); else setTimeout(go, 250); }; go(); });
+    await json('/api/notes/wr-n1', 'PUT', { text: 'A made-up note, changed later' });
+    await json('/api/notes', 'POST', { doc: 'kept/notes.md', heading: '', headingText: 'Kept notes', replyTo: 'wr-n1', text: 'a later reply' });
+    const fresh = await fa.waitForFunction(() => { const e = document.querySelector('#body .emb'); return !!e && e.textContent.includes('changed later') && e.textContent.includes('a later reply'); }, null, { timeout: 20000 }).then(() => true, () => false);
+    const freshHub = await soon(() => readFileSync(data, 'utf8').includes('changed later'));
+    check(fresh && freshHub, `a note brought in and changed later on another device is changed in the piece, with its new reply (${fresh}), and in the hub's copy (${freshHub})`);
+    // Pictures, added with the server's process stopped: made smaller on the device, kept there and shown as a gallery
+    // of two, shown again when the app is opened again from the device; sent when the hub is back; one pressed opens
+    // the hub's gallery over the writing.
+    const imgOf = async (w, h, type) => Buffer.from(await fa.evaluate(([w, h, type]) => new Promise((ok) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = '#3a6b8c'; g.fillRect(0, 0, w, h); g.fillStyle = '#f4e7c5'; g.fillRect(w / 4, h / 4, w / 2, h / 2); c.toBlob(async (b) => ok([...new Uint8Array(await b.arrayBuffer())]), type, 0.9); }), [w, h, type]));
+    const shownPics = (f) => f.evaluate(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.src.startsWith('blob:') && i.naturalWidth > 0).length);
+    const [photo, map] = [await imgOf(3000, 2000, 'image/jpeg'), await imgOf(300, 200, 'image/png')];
+    await stopHub();
+    await fa.evaluate(() => putCaret(document.querySelector('#body .b'), 0));
+    await fa.setInputFiles('#picInput', [{ name: 'harbour.jpg', mimeType: 'image/jpeg', buffer: photo }, { name: 'map.png', mimeType: 'image/png', buffer: map }]);
+    await fa.waitForFunction(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.naturalWidth > 0).length === 2, null, { timeout: 15000 }).catch(() => {});
+    await waitStatus(fa, /Kept on this device/).catch(() => {});
+    const added = await fa.evaluate(() => { const g = document.querySelector('#body .b.pics'); return g ? { n: g._pics.length, w: g._pics[0].w, h: g._pics[0].h, status: document.getElementById('status').textContent, paths: g._pics.map((x) => x.path) } : null; });
+    await pa.reload(); fa = await frameOf(pa);
+    await fa.waitForFunction(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.naturalWidth > 0).length === 2, null, { timeout: 15000 }).catch(() => {});
+    const again = await shownPics(fa);
+    check(added?.n === 2 && added.w === 2400 && added.h === 1600 && /Kept on this device/.test(added.status) && again === 2 && !added.paths.some((x) => existsSync(join(ws, x))), `with the server stopped, two pictures added are a gallery, a photo made 2400 pixels along, kept on the device (“${added?.status}”), and shown again when the app opens from there (${again} of 2)`);
+    await shot('writings-pictures-phone.png');
+    await startHub();
+    await pa.reload(); fa = await frameOf(pa);
+    const sent = await soon(() => { const w = readFileSync(data, 'utf8'); return added.paths.every((x) => existsSync(join(ws, x)) && w.includes(JSON.stringify(x).slice(1, -1))); }, 20000);
+    await fa.waitForFunction(() => [...document.querySelectorAll('#body .b.pics img')].filter((i) => i.naturalWidth > 0).length === 2, null, { timeout: 15000 }).catch(() => {});
+    await fa.click('#body .b.pics figure:nth-child(1) img');
+    await pa.waitForFunction(() => document.querySelector('#gallery .stage img')?.naturalWidth > 0, null, { timeout: 8000 }).catch(() => {});
+    const lb = await pa.evaluate(() => { const g = document.getElementById('gallery'); if (!g) return null; const r = g.getBoundingClientRect(); return { count: g.querySelector('.viewbar small').textContent, w: g.querySelector('.stage img')?.naturalWidth || 0, cover: r.width >= innerWidth - 1 && r.height > innerHeight * 0.7 }; });
+    check(sent && lb?.count === '1 of 2' && lb.w === 2400 && lb.cover, `the hub back, the pictures reach it as files of Apps/Writings/pictures/ (${sent}); one pressed opens the hub's gallery over the writing, the screen's whole width (${JSON.stringify(lb)})`);
+    await shot('writings-gallery-phone.png');
+    await pa.evaluate(() => document.querySelector('#gallery .x')?.click());
+    // The search, from the writing: half the screen from the foot, the draft above it.
+    await pa.evaluate(async () => { const { store } = await import('/local.js'); store.set('view', { ...(store.get('view') || {}), nav: 'search' }); });
+    await pa.waitForTimeout(800);   // written to the device's store a moment later
+    await pa.reload(); fa = await frameOf(pa);
+    await pa.waitForTimeout(400);
+    await pa.evaluate(() => { if (!document.getElementById('seek').hidden) document.querySelector('#seek .seekX')?.click(); });   // Search mode opens on the search; closed, the writing is under it
+    await fa.click('#searchBtn');
+    await pa.waitForFunction(() => !document.getElementById('seek').hidden, null, { timeout: 8000 }).catch(() => {});
+    const half = await pa.evaluate(() => { const s = document.getElementById('seek'); return { open: !s.hidden, half: s.classList.contains('half'), top: Math.round(s.getBoundingClientRect().top), h: innerHeight, shade: getComputedStyle(document.getElementById('seekShade')).display }; });
+    check(half.open && half.half && half.top > half.h * 0.3 && half.shade === 'none', `the search opened from the writing rises over the lower part only, nothing blurred above it (${JSON.stringify(half)})`);
+    await shot('writings-search-phone.png');
+    await pa.evaluate(() => document.querySelector('#seek .seekX')?.click());
+    // Published: a page of the hub under "writings", from the version kept then.
+    await fa.click('#pieceBtn');
+    await fa.click('#sheet .line');
+    await waitStatus(fa, /Published/);
+    const page = join(ws, 'Apps', 'Writings', 'field-notes.md');
+    const pub = existsSync(page) ? readFileSync(page, 'utf8') : '';
+    check(/^---\ntitle: "Field notes"\ntags: \["writings"\]/.test(pub) && pub.includes('Phone, apart.') && pub.includes('(ann:wr-n1)'), `published, it is Apps/Writings/field-notes.md, tagged “writings”, its highlight cited by its id (${JSON.stringify(pub.slice(0, 120))})`);
+  } catch (e) { check(false, 'writings: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await a.close(); await b.close();
+  rmSync(join(ws, 'kept', 'notes.md'), { force: true });
+  rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+  if (hadNotes != null) writeFileSync(notesFile, hadNotes); else rmSync(notesFile, { force: true });
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -2163,6 +2320,8 @@ try {
   if (runs('merged')) await mergedOff('[merged, as an iPhone] ', IPHONE);
   if (runs('move')) await moveOff('[move over] ', null);
   if (runs('move')) await moveOff('[move over, as an iPhone] ', IPHONE);
+  if (runs('writings')) await writingsOff('[writings] ', null);
+  if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';
