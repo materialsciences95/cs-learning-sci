@@ -14,6 +14,7 @@ import { copySet, copyMarkdown, writeRich } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
+import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
 
@@ -1139,18 +1140,28 @@ async function updateFolder(folder) {
     if (!was) send.push({ path, file, fresh: true });
     else if (was.size !== file.size || file.lastModified / 1000 > was.changed + 2) send.push({ path, file, fresh: false });
   }
-  let added = 0, updated = 0, failed = 0;
+  // A changed file is a new version beside the old one, never written over it (ORGANIZATION.md, step 4, decision 1):
+  // it goes to the next free name in its folder ("notes 2.md") and the two are said to be versions of one document
+  // (hub.json's "alike"), the newer shown first. Only an edited scan replaces its file, on purpose, and moves its notes.
+  let added = 0, updated = 0, failed = 0, same = 0;
+  const versions = [], taken = new Set([...have.keys(), ...allDocs.map((d) => d.path)]);
   for (const [i, { path, file, fresh }] of send.entries()) {
     line.textContent = `Sending ${i + 1} of ${send.length}\u2026`;
+    let to = path;
+    if (!fresh) for (let n = 2; taken.has(to); n++) to = path.replace(/(\.[^./]*)?$/, ` ${n}$1`);
+    taken.add(to);
     try {
-      const r = await call('/api/upload?path=' + encodeURIComponent(path) + (fresh ? '' : '&replace=1'), { method: 'POST', body: file }).then((res) => res.json()).catch(() => ({}));
-      if (r.replaced) updated++; else if (r.saved) added++; else failed++;
+      const r = await call('/api/upload?path=' + encodeURIComponent(to) + '&merge=1', { method: 'POST', body: file }).then((res) => res.json()).catch(() => ({}));
+      if (r.same) same++;
+      else if (r.saved && !fresh) { updated++; versions.push([path, r.path || to]); }
+      else if (r.saved) added++; else failed++;
     } catch { failed += send.length - i; break; }   // out of reach: the rest would go the same way
   }
   if (src.handle) await folderHandles.set(folder, src.handle);
+  if (versions.length) await saveAlike({ same: [...(config.alike?.same || []), ...versions], apart: config.alike?.apart || [] });
   if (added || updated) await loadDocs();
   const some = (n, what) => `${n} ${what}`;
-  done((send.length ? [added && some(added, 'added'), updated && some(updated, 'updated'), failed && some(failed, 'not sent (press "update\u2026" again to retry)')].filter(Boolean).join(', ') + '.' : 'Nothing is new or changed.')
+  done((send.length ? [added && some(added, 'added'), updated && some(updated, 'changed, each added beside the one before as its newer version'), same && some(same, 'the hub had already elsewhere, so not sent again'), failed && some(failed, 'not sent (press "update\u2026" again to retry)')].filter(Boolean).join(', ') + '.' : 'Nothing is new or changed.')
     + ` ${src.files.length - skipped - send.length} as they were.` + (skipped ? ` ${skipped} hidden or over 50 MB left out.` : ''));
 }
 // A browser's folder picker refuses some folders outright ("it contains system files": a home folder, a drive's top, a
@@ -1245,8 +1256,11 @@ function nameBox(folder, onChange) {
 // found again afterwards and tagged. Names are typed with a space between (a "#" before one is allowed and not
 // needed); the tags used lately are offered under the box as marks that write a name in, or take it out again. A name
 // not used yet makes the tag. `tags()`: the names, each once, written as a tag of that name already is.
-function tagField(preset = []) {
-  const wrap = el('label', 'tagRow', 'Tags '), box = el('input'), chips = el('div', 'tags');
+// `opt.says` (an upload's dialogs; ORGANIZATION.md, step 4, decision 9): a line under it naming each tag typed that is
+// there already, with what is under it now ("#rosen, 212 items: these join it"), compared folded ("Week-One" is "week
+// one"), and, when it is left empty, where the things go then (`opt.none`).
+function tagField(preset = [], opt = {}) {
+  const wrap = el('label', 'tagRow', 'Tags '), box = el('input'), chips = el('div', 'tags'), says = el('p', 'sub tagSays');
   box.type = 'text';
   box.autocomplete = 'off';
   box.spellcheck = false;
@@ -1256,9 +1270,15 @@ function tagField(preset = []) {
   box.value = preset.map((t) => '#' + t).join(' ');
   wrap.append(box);
   const typed = () => box.value.split(/[\s,]+/).map(tagName).filter(Boolean);
-  const tags = () => [...new Map(typed().map((t) => [t.toLowerCase(), groups.find((g) => g.tag.toLowerCase() === t.toLowerCase())?.tag || t])).values()];
+  const tags = () => [...new Map(typed().map((t) => { const k = existingTag(t, groups)?.tag || t; return [k.toLowerCase(), k]; })).values()];
   const paint = () => {
     const now = new Set(tags().map((t) => t.toLowerCase()));
+    if (opt.says) {
+      const there = tags().map((t) => groups.find((g) => g.tag === t)).filter(Boolean);
+      says.textContent = !tags().length ? opt.none || '' : there.length ? there.map((g) => `#${g.tag} is a tag already, with ${g.items.length} ${g.items.length === 1 ? 'item' : 'items'} under it`).join('; ') + `: ${there.length === 1 ? 'these join it' : 'these join them'}. Type another name to keep them apart.` : '';
+      says.hidden = !says.textContent;
+      opt.onChange?.(tags());
+    }
     const offered = [...new Set([FAV, ...recentGroups().map((g) => g.tag), ...preset])].slice(0, 8);
     chips.replaceChildren(...offered.map((t) => {
       const b = el('button', 'tag', '#' + t), on = now.has(t.toLowerCase());
@@ -1271,14 +1291,83 @@ function tagField(preset = []) {
   };
   box.addEventListener('input', paint);
   paint();
-  return { els: [wrap, chips], tags };
+  return { els: opt.says ? [wrap, chips, says] : [wrap, chips], tags, paint };
 }
-// The folders that arrived, put under the tags asked for in the dialog. What was done, to say (or '').
-function tagFolders(tags, folders) {
-  const there = folders.filter((f) => allDocs.some((d) => d.path.startsWith(f + '/')));
-  if (!tags.length || !there.length) return '';
-  for (const t of tags) addToTag(t, there.map((f) => ({ label: refLabel(f.split('/').pop()) + '/', target: encPath(f) + '/' })));
-  return `Put under ${tags.map((t) => '#' + t).join(' ')}.`;
+// The folders that arrived, put under the tags asked for in the dialog (ORGANIZATION.md, step 4): each tag holds the
+// folder as one item, an inner folder ticked holds its own, and a file the hub had already elsewhere (merged by its
+// bytes) is held by the path it is at. `plans`: [{ folder, tags, inner: [{ name, tag }] }]; `merged`: [{ rel, same }].
+// What was done, to say (or '').
+function tagFolders(plans, merged = []) {
+  const put = new Map();
+  for (const { folder, tags, inner = [] } of plans) {
+    const there = allDocs.some((d) => d.path.startsWith(folder + '/'));
+    const targets = [...(there ? folderTargets(folder, tags, inner.filter((i) => allDocs.some((d) => d.path.startsWith(folder + '/' + i.name + '/')))) : []), ...mergedTargets(merged, folder, tags, inner)];
+    for (const { tag, target, label } of targets) { if (!put.has(tag)) put.set(tag, []); put.get(tag).push({ label: refLabel(label), target }); }
+  }
+  if (!put.size) return '';
+  for (const [t, items] of put) addToTag(t, items);
+  const names = [...put.keys()];
+  return `Put under ${names.slice(0, 6).map((t) => '#' + t).join(' ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}.`;
+}
+// "Also tag by inner folder" (decision 5): the first level of folders inside, each a tick, and one choice for all of
+// them, nested under the upload's first tag (course:week-1) or on their own (week-1). Unticked for a folder that is
+// mostly sound (Music orders itself by its own details); ticked otherwise, while there are no more than 30 of them.
+function innerBox(files, folder) {
+  const list = innerFolders(files, folder);
+  if (!list.length) return { els: [], inner: () => [] };
+  const sound = mostlySound(files), on = !sound && list.length <= 30;
+  const box = el('details', 'innerTags'), sum = el('summary', '', ''), rows = el('div', 'fly'), how = el('select');
+  how.append(new Option('nested under the tag (course:week-1)', 'nested'), new Option('as tags of their own (week-1)', 'own'));
+  how.title = 'How the inner folders are named as tags';
+  const ticks = list.map(({ name, count }) => {
+    const row = el('label', 'check'), tick = el('input');
+    tick.type = 'checkbox';
+    tick.checked = on;
+    row.append(tick, ` ${name} `, el('small', '', `${count} ${count === 1 ? 'file' : 'files'}`));
+    rows.append(row);
+    tick.onchange = paint;
+    return { name, tick };
+  });
+  let main = '';
+  function paint() {
+    const n = ticks.filter((t) => t.tick.checked).length;
+    sum.textContent = `Also tag by inner folder: ${n ? `${n} of ${list.length}` : 'none'}` + (sound ? ' (mostly sound: Music orders itself by its own details)' : '');
+  }
+  how.onchange = paint;
+  box.append(sum, how, rows);
+  paint();
+  return {
+    els: [box],
+    setMain: (t) => { main = t; },
+    inner: () => ticks.filter((t) => t.tick.checked).map((t) => ({ name: t.name, tag: innerTag(main, t.name, how.value === 'nested') })).filter((i) => i.tag),
+  };
+}
+// Where it is kept on the hub's disk, and where it came from, behind one line (the disk is a storage detail now): the
+// folder's own name, or the next free one ("Music 2") when that is taken, with "change…" for the box that names it
+// (nameBox); and an optional "came from" label ("old hard drive"), kept by the hub with each file (`from`).
+function keptBox(folder, onChange) {
+  const as = nameBox(folder, onChange), box = el('details', 'keptAs'), sum = el('summary', '', ''), from = el('input'), fromRow = el('label', 'nameRow', 'Came from ');
+  as.wrap.querySelector('input').value = freeFolder(hubName(folder) || folder, takenName);
+  from.maxLength = 80;
+  from.placeholder = 'optional: old hard drive, laptop…';
+  from.title = 'Kept by the hub with each file, so it can say later where things came from. Never written into a file.';
+  fromRow.append(from);
+  const paint = () => { sum.textContent = `Kept on the hub’s disk as “${as.name()}/”` + (from.value.trim() ? `, from “${from.value.trim()}”` : ''); };
+  as.wrap.querySelector('input').addEventListener('input', paint);
+  from.addEventListener('input', paint);
+  box.append(sum, as.wrap, as.says, fromRow);
+  return { els: [box], name: as.name, from: () => from.value.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80), paint: () => { as.paint(); paint(); } };
+}
+// Whether the hub has a file with these bytes already (GET /api/have, by the SHA-256 worked out here): the path it is
+// at, or ''. Only for a small file (worthAsking), and only where the browser can hash (a secure address: the hub's
+// https name or localhost); anything that goes wrong is '' and the file is simply sent, the hub deciding then.
+async function hashHave(file) {
+  try {
+    if (!crypto?.subtle) return '';
+    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const r = await call('/api/have?sha256=' + sum + '&size=' + file.size, { quiet: true });
+    return r.ok ? (await r.json()).same || '' : '';
+  } catch (e) { if (e?.offline) throw e; return ''; }
 }
 // The folder chosen is remembered for "update\u2026" under the name it goes by here.
 function pickedAs(from, to) { if (to !== from && picked.has(from)) { picked.set(to, picked.get(from)); picked.delete(from); } }
@@ -1312,9 +1401,18 @@ async function offerUpload(files) {
   }
   const front = () => (pick.value === '-' ? null : { from: tops.find((f) => f.rel === pick.value)?.file || null });
   const add = el('button', 'main', '');
-  const as = nameBox(folder, (n) => { add.textContent = `Add to this workspace, as the folder “${n}”`; });
-  const tagged = tagField();
-  add.onclick = () => { const to = as.name(); pickedAs(folder, to); if (chosen.code.size) markCode([to]); runUpload(underName(ok, folder, to), null, to, front(), lock.checked, [], tagged.tags()); };
+  // One input names the tag for everything in the folder, the folder's name to begin with (ORGANIZATION.md, step 4):
+  // the tag is what is shown, the folder on the disk is where it is kept. Left empty, it says so on the button.
+  const inner = innerBox(files, folder);
+  const named = (t) => { inner.setMain?.(t[0] || ''); add.textContent = t.length ? `Add, under ${t.slice(0, 3).map((x) => '#' + x).join(' ')}` : 'Add with no tag'; };
+  const as = keptBox(folder);
+  const tagged = tagField([asTag(hubName(folder) || folder)].filter(Boolean), { says: true, none: 'With no tag it is still on its Kinds\u2019 pages, under \u201cUntagged\u201d.', onChange: named });
+  add.onclick = () => {
+    const to = as.name(), tags = tagged.tags();
+    pickedAs(folder, to);
+    if (chosen.code.size) markCode([to]);
+    runUpload(underName(ok, folder, to), null, to, front(), lock.checked, [], { plans: [{ folder: to, tags, inner: inner.inner() }], from: as.from() });
+  };
   const fresh = el('button', '', 'Open as its own workspace, in place of this one');
   fresh.title = 'Nothing is deleted: the current workspace stays on disk and in the workspace menu';
   fresh.onclick = () => runUpload(ok, as.name(), as.name(), front());
@@ -1327,8 +1425,9 @@ async function offerUpload(files) {
   lock.onchange = () => { fresh.disabled = lock.checked; fresh.title = lock.checked ? 'A lock is for a folder inside a workspace' : 'Nothing is deleted: the current workspace stays on disk and in the workspace menu'; };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
-  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, as.wrap, as.says, pick, ...tagged.els, lockWrap, add, fresh, anotherFolder(files), cancel, ...servedHint()), true);
+  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, ...tagged.els, ...inner.els, ...as.els, pick, lockWrap, add, fresh, anotherFolder(files), cancel, ...servedHint()), true);
   as.paint();
+  tagged.paint();
   add.focus();
 }
 // On the hub's own computer an upload is a second copy of a folder already on its disk: it can be shown where it is instead.
@@ -1366,16 +1465,28 @@ async function offerUploads(files, folders) {
   const counts = new Map();
   const controls = chooseControls(files, info, choose);
   const list = el('div', 'fly');
-  const names = new Map();   // each folder's name in the hub, as typed in its line
+  const names = new Map(), own = new Map();   // each folder's name on the hub's disk, and its own tag, as in its line
+  const kept = new Set();   // the names given so far, so two folders of one name in this upload are kept apart too
   for (const f of folders) {
-    const row = el('div'), out = el('button', 'link', 'leave out'), as = nameBox(f);
-    names.set(f, as);
+    const row = el('div', 'upFolder'), out = el('button', 'link', 'leave out'), tag = el('input'), tagRow = el('label', 'tagRow', '#');
+    const disk = freeFolder(hubName(f) || f, (x) => takenName(x) || kept.has(x.toLowerCase()));
+    kept.add(disk.toLowerCase());
+    names.set(f, { name: () => disk });
+    tag.value = asTag(hubName(f) || f);
+    tag.autocomplete = 'off';
+    tag.spellcheck = false;
+    tag.setAttribute('autocapitalize', 'off');
+    tag.title = `The tag for what is in \u201c${f}\u201d (empty: none). Kept on the hub\u2019s disk as \u201c${disk}/\u201d.`;
+    tagRow.append(tag);
+    own.set(f, () => { const t = tagName(tag.value); return t ? [existingTag(t, groups)?.tag || t] : []; });
     const n = el('small');
     counts.set(f, n);
-    row.append(as.wrap, n, out, as.says);
+    const nm = el('span', 'nm', f);
+    nm.title = f;
+    row.append(nm, tagRow, n, out);
+    if (disk !== f) row.append(el('p', 'sub', `Kept on the hub\u2019s disk as \u201c${disk}/\u201d, since \u201c${f}\u201d is taken there.`));
     out.onclick = () => offerUpload(files.filter(({ rel }) => rel.split('/')[0] !== f));
     list.append(row);
-    as.paint();
   }
   const frontOfUpload = (f) => {
     const tops = files.filter(({ rel, file }) => file && rel.startsWith(f + '/') && rel.split('/').length === 2 && /\.md$/i.test(rel));
@@ -1385,51 +1496,66 @@ async function offerUploads(files, folders) {
   const lockWrap = el('label', 'check'), lock = el('input');
   lock.type = 'checkbox';
   lockWrap.append(lock, ' Lock these folders: ask for a password before showing them');
-  const tagged = tagField();
+  const tagged = tagField([], { says: true });
+  tagged.els[0].firstChild.textContent = 'Also under ';
+  const from = el('input'), fromRow = el('label', 'nameRow', 'Came from ');
+  from.maxLength = 80;
+  from.placeholder = 'optional: old hard drive, laptop…';
+  fromRow.append(from);
   const add = el('button', 'main', `Add all ${folders.length} to this workspace`);
   add.onclick = () => {
     const fronts = new Map(folders.map((f) => [f, frontOfUpload(f)])), to = (f) => names.get(f).name();
     let all = ok;
     for (const f of folders) { all = underName(all, f, to(f)); pickedAs(f, to(f)); }
     if (chosen.code.size) markCode(folders.filter((f) => chosen.code.has(f)).map(to));
-    runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })), tagged.tags());
+    const also = tagged.tags(), plans = folders.map((f) => ({ folder: to(f), tags: [...new Map([...own.get(f)(), ...also].map((t) => [t.toLowerCase(), t])).values()], inner: [] }));
+    runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })), { plans, from: from.value.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80) });
   };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
   choose(controls.now());
-  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, ...tagged.els, lockWrap, add, anotherFolder(files), cancel, ...servedHint()), true);
+  showGate(`Upload ${folders.length} folders`, (card) => card.append(said, ...controls.els, list, ...tagged.els, fromRow, lockWrap, add, anotherFolder(files), cancel, ...servedHint()), true);
   add.focus();
 }
 
 // Send the files one at a time. `workspace` set: they become a workspace of
 // their own (the top folder name is dropped); otherwise they join this one.
 // `more`: further folders among the files ({ folder, front } each), when several are uploaded at once.
-// `tags`: the tags the folders go under once they are here (the dialog's "Tags"; not for a workspace of its own).
-async function runUpload(files, workspace, folder, front, lock, more = [], tags = []) {
+// `tagging`: { plans: [{ folder, tags, inner }], from }: the tags each folder goes under once it is here (tagFolders;
+// not for a workspace of its own), and where the files came from, kept by the hub with each (ORGANIZATION.md, step 4).
+async function runUpload(files, workspace, folder, front, lock, more = [], tagging = {}) {
   uploading = true;
-  try { await sendUpload(files, workspace, folder, front, lock, more, tags); } finally {
+  try { await sendUpload(files, workspace, folder, front, lock, more, tagging); } finally {
     uploading = false;
     // What this upload changed is in the list it fetched at the end; anything else (notes) is still due.
     for (const f of changedFiles) if (!f.endsWith('notes.json')) changedFiles.delete(f);
     if (changedFiles.size && !changeTimer) changeTimer = setTimeout(applyChanges, 250);
   }
 }
-async function sendUpload(files, workspace, folder, front, lock, more, tags = []) {
+async function sendUpload(files, workspace, folder, front, lock, more, tagging = {}) {
   const line = el('p');
   let box;
   showGate(more.length ? `Upload ${more.length + 1} folders` : `Upload “${folder}”`, (card) => { box = card; card.append(line); });
   let saved = 0, skipped = 0, failed = 0, root = '', shortened = 0;
   const whyNot = new Map(); // reason -> how many files
   const notSaved = [];      // the first few files that were tried and refused, by name
+  const merged = [];        // { rel, same }: the same bytes were on the hub already, at `same` (ORGANIZATION.md, step 4)
+  const from = tagging.from ? '&from=' + encodeURIComponent(tagging.from) : '';
   for (const [i, { rel, file }] of files.entries()) {
     line.textContent = `Uploading ${i + 1} of ${files.length}…`;
     const path = workspace ? rel.split('/').slice(1).join('/') : rel;
-    const q = '?path=' + encodeURIComponent(path) + (workspace ? '&workspace=' + encodeURIComponent(workspace) : '');
+    // Into this workspace the same bytes are one item: asked to merge, the hub keeps one copy and names it.
+    const q = '?path=' + encodeURIComponent(path) + (workspace ? '&workspace=' + encodeURIComponent(workspace) : '&merge=1' + from);
     let why = '', stop = false;
     try {
+      // A small file is asked about first, by its SHA-256 worked out here, so a copy the hub has is not sent over the
+      // network at all; a large one is sent, and the hub, hashing it as it arrives, decides (js/uploads.js, worthAsking).
+      const have = !workspace && worthAsking(file.size) ? await hashHave(file) : '';
+      if (have) { merged.push({ rel, same: have }); continue; }
       const res = await call('/api/upload' + q, { method: 'POST', body: file });
       const r = await res.json().catch(() => ({}));
-      if (r.saved) { saved++; root = r.root; } else if (r.skipped) skipped++; else why = r.error || 'error ' + res.status;
+      if (r.same) merged.push({ rel, same: r.same });
+      else if (r.saved) { saved++; root = r.root; } else if (r.skipped) skipped++; else why = r.error || 'error ' + res.status;
       if (r.shortened && (r.saved || r.skipped)) shortened++;
       stop = res.status === 401 || res.status === 403 || res.status === 507; // the rest would fail the same way
     } catch {
@@ -1443,7 +1569,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tags = []
     if (why) { failed++; whyNot.set(why, (whyNot.get(why) || 0) + 1); if (notSaved.length < 5) notSaved.push(rel.split('/').pop() + ` (${(file.size / 1048576).toFixed(1)} MB)`); }
     if (stop) { const rest = files.length - i - 1; if (rest) { failed += rest; whyNot.set('not tried after that', rest); } break; }
   }
-  line.textContent = `${saved} added` + (skipped ? `, ${skipped} already here and left alone` : '') + '.'
+  line.textContent = `${saved} added` + (merged.length ? `, ${merged.length} the hub had already elsewhere (one copy kept, put under the tags where ${merged.length === 1 ? 'it is' : 'they are'})` : '') + (skipped ? `, ${skipped} already here and left alone` : '') + '.'
     + (shortened ? ` ${shortened} had a name too long for the hub's system: ${shortened === 1 ? 'it is' : 'they are'} kept under a shorter one, and listed by the name you gave.` : '');
   if (failed) box.append(el('p', 'say', `${failed} not saved: ` + [...whyNot].map(([w, n]) => `${n} × ${w}`).join('; ') + (notSaved.length ? '. Refused: ' + notSaved.join('; ') : '') + '. Nothing was lost on your computer; upload the folder again to retry (files already here are skipped).'));
   const done = el('button', 'main', 'OK');
@@ -1464,7 +1590,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tags = []
       if (one.front && !docOf(one.folder + '/FRONTPAGE.md')) { await api('/api/front', 'PUT', { markdown: await frontText(one.front, one.folder), folder: one.folder }); await loadDocs(); }
       if (lock && saved + skipped && !locks()[one.folder]) { await saveLocks({ ...locks(), [one.folder]: {} }); applyLocks(); renderTree(); }
     }
-    const put = tagFolders(tags, [folder, ...more.map((m) => m.folder)]);
+    const put = tagFolders(tagging.plans || [], merged);
     if (put) done.before(el('p', 'sub', put));
     if (docOf(folder + '/FRONTPAGE.md')) openDoc(folder + '/FRONTPAGE.md');
     done.focus();
@@ -3305,7 +3431,8 @@ async function flush() {
         if (!moot) { refused.push({ what: opLabel(op), why, ts: Date.now() }); store.set('refused:' + config.root, refused); }
       }
       if (op.kind === 'file' && (!r || r.ok)) {
-        const said = r ? await r.clone().json().catch(() => null) : null, at = said?.path || op.path;
+        const said = r ? await r.clone().json().catch(() => null) : null, at = said?.same || said?.path || op.path;
+        if (said?.same && said.same !== op.path) mergedInto(op.path, said.same);
         // On the hub now. It stays on this device as a kept copy, so what was added here still opens without the server.
         if (r && f?.blob) await keepSent(at, f.blob, op.replace);
         await idb.del('files', keyOf(op.path));
@@ -3333,9 +3460,11 @@ async function flush() {
 // skip counts as sent only when the hub's file is this one (sent before, its answer lost on the way back): the same
 // size, then the same bytes. Otherwise the file is given the next free name ("photo 2.jpg") and sent again, and the
 // notes made on it, and pictures in notes that show it, follow it there (renamePending). Throws when out of reach.
+// Since ORGANIZATION.md's step 4 it asks to merge: the same bytes on the hub already, at another path, are not written
+// again, and the answer names that file (`same`), which flush then treats as where this one went (mergedInto).
 async function sendFile(op, blob) {
   for (let tries = 0; tries < 50; tries++) {
-    const r = await call('/api/upload?path=' + encodeURIComponent(op.path), { method: 'POST', body: blob });
+    const r = await call('/api/upload?path=' + encodeURIComponent(op.path) + '&merge=1', { method: 'POST', body: blob });
     if (!r.ok) return r;
     if (!(await r.clone().json().catch(() => null))?.skipped) return r;
     const folder = op.path.split('/').slice(0, -1).join('/');
@@ -3418,6 +3547,39 @@ async function renamePending(from, to, carry = true) {
   renderTree();
   renderNotes();
   return true;
+}
+// A file added here whose bytes the hub had already, at `to` (ORGANIZATION.md, step 4: the same bytes are one item):
+// nothing was written there, so everything that named the waiting file names the hub's instead: its notes and the
+// pictures in notes that show it, the tags it was put under as it was added, its tabs. The copy kept on this device is
+// kept again under `to` by flush (keepSent, read back) before the waiting one is let go.
+function mergedInto(from, to) {
+  const refFrom = '](' + mdRef(from) + ')', refTo = '](' + mdRef(to) + ')';
+  const retext = (t) => (typeof t === 'string' ? t.split(refFrom).join(refTo) : t);
+  const renote = (n) => { if (!n) return; if (n.doc === from) n.doc = to; n.text = retext(n.text); };
+  for (const op of outbox) {
+    if (op.kind === 'add') renote(op.note);
+    if (op.kind === 'set' && op.fields) { if (op.fields.doc === from) op.fields.doc = to; if ('text' in op.fields) op.fields.text = retext(op.fields.text); }
+  }
+  for (const n of notes) renote(n);
+  // A note still being written that shows it (a picture pasted twice is the same bytes twice): its text follows too.
+  const box = $('input');
+  if (box?.value.includes(refFrom)) { const at = box.selectionStart; box.value = retext(box.value); box.setSelectionRange(at, at); box.dispatchEvent(new Event('input')); }
+  let retagged = false;
+  for (const g of groups) {
+    const had = g.items.some((it) => it.target === encPath(to));
+    for (const it of g.items) if (it.target === encPath(from)) { it.target = encPath(to); it.label = refLabel(to.split('/').pop()); retagged = true; }
+    if (had) { const seen = new Set(); g.items = g.items.filter((it) => !seen.has(it.target) && seen.add(it.target)); }
+  }
+  if (retagged) saveGroups();
+  taggedOnAdd.delete(from);
+  allDocs = allDocs.filter((d) => d.path !== from || serverDocs.includes(d));
+  for (const pane of state.panes) { pane.tabs = [...new Set(pane.tabs.map((t) => (t === from ? to : t)))]; if (pane.active === from) pane.active = to; }
+  if (blobUrls.has(from)) { URL.revokeObjectURL(blobUrls.get(from)); blobUrls.delete(from); }
+  net.said = `\u201c${from.split('/').pop()}\u201d was on the hub already, as \u201c${to}\u201d: the two are one, and what was put on this one is on that.`;
+  setTimeout(() => { net.said = ''; renderNet(); }, 15000);
+  saveLocal();
+  applyLocks();
+  renderNotes();
 }
 // A file sent from here, kept on this device as a copy of the hub's (as its keep mark would), so it opens without the
 // server as it did while it waited. The file itself is kept, as a picture, a PDF or a song is kept; a document the
@@ -3572,7 +3734,7 @@ function addOrScan(files, tags = []) {
   let list = files.filter((f) => f.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim());
   if (!list.length) return;
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024), size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
-  const said = el('p'), rows = el('div', 'fly upFiles'), photoSays = el('p', 'sub'), tagged = tagField(tags);
+  const said = el('p'), rows = el('div', 'fly upFiles'), photoSays = el('p', 'sub'), tagged = tagField(tags, { says: true });
   const add = el('button', 'main', ''), scan = el('button', '', ''), more = el('button', '', 'Add more files…'), cancel = el('button', 'link', 'Cancel');
   const ok = () => list.filter((f) => f.size <= limit);
   const paint = () => {

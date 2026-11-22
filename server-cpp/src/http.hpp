@@ -260,7 +260,8 @@ struct Request {
   // for the whole body, each piece must arrive within 30 seconds of the last,
   // so an upload of gigabytes that stalls frees its connection in half a minute
   // rather than at the end of its many hours.
-  int save_body(const std::string &file, size_t max, size_t piece) {
+  // `each`, when given, sees every piece as it is written (the upload works out the file's SHA-256 so, never reading it twice).
+  int save_body(const std::string &file, size_t max, size_t piece, const std::function<void(const char *, size_t)> &each = {}) {
     if (content_length > max) return 413;
     body_deadline();
     const Clock::time_point end = conn->deadline;
@@ -273,7 +274,7 @@ struct Request {
       long n = conn->read(chunk.data(), std::min(chunk.size(), body_left));
       if (n <= 0) status = 408;
       else if (std::fwrite(chunk.data(), 1, static_cast<size_t>(n), f) != static_cast<size_t>(n)) status = 507;
-      else body_left -= static_cast<size_t>(n);
+      else { body_left -= static_cast<size_t>(n); if (each) each(chunk.data(), static_cast<size_t>(n)); }
     }
     if (std::fclose(f) != 0 && !status) status = 507;
     if (status) ::unlink(file.c_str());

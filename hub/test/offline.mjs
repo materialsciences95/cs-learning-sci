@@ -568,7 +568,7 @@ async function addedOffline(name, userAgent) {
     'memo.md': Buffer.from('# Written on the train\n\nAdded with the hub out of reach.\n'),
     'paper.pdf': pdf(),
     'photo.png': Buffer.from(PNG, 'base64'),
-    'clash.png': Buffer.from(PNG, 'base64'),
+    'clash.png': Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('this device')]),   // not photo.png's bytes: those would be one item with it (part "merged")
     'same.wav': silence(1),
   };
   await start('README.md');
@@ -2007,6 +2007,53 @@ async function groupsOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// A file added with the hub out of reach whose bytes the hub had already, elsewhere (part "merged"; ORGANIZATION.md,
+// step 4): once the hub is back it is not written a second time; the tag it was given as it was added holds the hub's
+// file instead, and that file is kept on this device and opens with the hub stopped again.
+async function mergedOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  rmSync(join(ws, 'elsewhere'), { recursive: true, force: true });
+  await startHub();
+  const bytes = '# Song notes\n\nThe same bytes, added twice.\n';
+  await fetch(base + '/api/upload?path=' + encodeURIComponent('elsewhere/song notes.md'), { method: 'POST', body: bytes });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.waitForTimeout(1000);
+    await stopHub();
+    await start('README.md');
+    await p.setInputFiles('#fileInput', [{ name: 'dup copy.md', mimeType: 'text/markdown', buffer: Buffer.from(bytes) }, { name: 'fresh.md', mimeType: 'text/markdown', buffer: Buffer.from('# Fresh\n\nNew here.\n') }]);
+    await until(() => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 2);
+    await p.evaluate(() => { const i = document.querySelector('#gate .tagRow input'); i.value = '#trip'; i.dispatchEvent(new Event('input')); });
+    await p.evaluate(() => document.querySelector('#gate button.main').click());
+    const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
+    for (let i = 0; i < 60 && (await waiting()).length < 2; i++) await p.waitForTimeout(250);
+    check((await waiting()).join() === 'inbox/dup copy.md,inbox/fresh.md', `two files added with the hub off are held to be sent (${(await waiting()).join(', ')})`);
+    await startHub();
+    const tagged = async () => ((await (await fetch(base + '/api/config')).json()).tags || []).find((g) => g.tag === 'trip')?.items.map((x) => x.target).sort().join() || '';
+    for (let i = 0; i < 120 && ((await waiting()).length || !/elsewhere/.test(await tagged())); i++) await p.waitForTimeout(250);
+    check(!existsSync(join(ws, 'inbox', 'dup copy.md')) && existsSync(join(ws, 'inbox', 'fresh.md')), 'once the hub is back the new file is on it, and the one it had already is not written again');
+    check(await tagged() === 'elsewhere/song%20notes.md,inbox/fresh.md', `the tag given as they were added holds the hub's file in place of the copy (${await tagged()})`);
+    const kept = () => p.evaluate(async () => { const { idb } = await import('/local.js'); const root = (await import('/local.js')).store.get('hub:config')?.root; return !!(await idb.get('docs', root + '|elsewhere/song notes.md')); });
+    for (let i = 0; i < 60 && !(await kept()); i++) await p.waitForTimeout(250);
+    check(await kept(), 'the hub’s file is kept on this device under its own path');
+    await stopHub();
+    await start('elsewhere/song notes.md');
+    await until(() => /The same bytes, added twice/.test(document.querySelector('#panes article')?.textContent || ''), null, 20000);
+    check(true, 'and it opens with the hub stopped again');
+    check(await p.evaluate(() => !document.querySelector('#tree .st.wait')), 'nothing is left marked as waiting to be sent');
+  } catch (e) { check(false, 'merged: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -2044,6 +2091,8 @@ try {
   if (runs('auto')) await autoKeepOff('[auto-download, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoNested('[auto-download nested] ', null);
   if (runs('auto')) await autoNested('[auto-download nested, as an iPhone] ', IPHONE);
+  if (runs('merged')) await mergedOff('[merged] ', null);
+  if (runs('merged')) await mergedOff('[merged, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';
