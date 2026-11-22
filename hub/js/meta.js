@@ -15,6 +15,10 @@ export const MAX_TAG = 16 << 20;   // the most of a tag that is read
 export const FIELD_MOST = 300;     // bytes of one value
 export const FIELDS = ['title', 'artist', 'albumArtist', 'album', 'track', 'disc', 'year', 'genre'];
 export const NUMBER_FIELDS = new Set(['track', 'disc', 'year']);
+// The name the hub shows for a file (22 November 2026: Organize's names by pattern, js/rename.js), kept and stamped as
+// the details are but not one of them: never read from a file, and not among a details dialog's fields.
+export const NAME_FIELD = 'name';
+export const EDITABLE = [...FIELDS, NAME_FIELD];
 export const EDITS_AT_ONCE = 500;  // the most items in one PUT /api/meta
 
 export const ascii = (b, at, n) => String.fromCharCode(...b.subarray(at, at + n));
@@ -336,7 +340,7 @@ export function applyEdit(entry, fields, at) {
   const out = { ...(entry || {}), mine: { ...(entry?.mine || {}) }, at: { ...(entry?.at || {}) } };
   if (!STAMP.test(at)) return out;
   for (const [f, v] of Object.entries(fields || {})) {
-    if (!FIELDS.includes(f)) continue;
+    if (!EDITABLE.includes(f)) continue;
     if (out.at[f] && out.at[f] >= at) continue;
     out.mine[f] = cleanField(f, v);
     out.at[f] = at;

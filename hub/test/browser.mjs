@@ -4497,6 +4497,55 @@ const checks = [
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.name !== 'Reading list'), moveOver: null });
   }],
+  ['names by pattern', async (t) => {
+    // Organize's names by pattern (22 November 2026, asked): the names of downloaded books matched by a pattern with
+    // named parts, new names made from them, put in the draft for the files that match; applied, the name is the
+    // file's "name" detail on the hub and what the reader calls it, while the file on the disk keeps its own.
+    const names = ['482913 --- -- [Penguin Classics] - [2019] The Art of Sorting --- -- [libgen.rs]-rhfhdjdcode [Ada Lovelace].pdf', '771204 --- -- [Ox Press] - [2021] Graphs Gently --- -- [z-lib]-qq9code [Alan Turing].pdf', 'plain notes.md'];
+    for (const n of names) await fetch(base + '/api/upload?path=' + encodeURIComponent('Downloads/' + n), { method: 'POST', body: n.endsWith('.md') ? '# Plain\n\nText.\n' : '%PDF-1.4\n%%EOF\n' });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 3);
+    await p.fill('#organize .orgBar input[type="search"]', 'Downloads/');
+    await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3, undefined, 10000);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBar button')].find((b) => /^Names by pattern/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgPattern input'));
+    await p.fill('#organize .orgPattern input[data-key="pmatch"]', '{code:######} --- -- [{publisher}] - [{year:####}] {title} --- -- [{site}]-{*} [{author}]');
+    await p.fill('#organize .orgPattern input[data-key="pto"]', '{author} - {title} ({year})');
+    await until(p, () => /^2 of 3 files shown match/.test(document.querySelector('#organize .orgPatSay').textContent) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 2);
+    const preview = await p.evaluate(() => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].map((x) => x.textContent).sort());
+    check(t, JSON.stringify(preview) === JSON.stringify(['→ Ada Lovelace - The Art of Sorting (2019).pdf', '→ Alan Turing - Graphs Gently (2021).pdf']), `the files that match, each with its new name (${preview.join(' | ')})`);
+    check(t, /code = “482913”.*author = “Ada Lovelace”/.test(await p.evaluate(() => document.querySelector('#organize .orgPatParts').textContent)) || /code = “771204”/.test(await p.evaluate(() => document.querySelector('#organize .orgPatParts').textContent)), 'the parts of the first are shown');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgPattern label.checkRow')].find((l) => /as details/.test(l.textContent)).querySelector('input').click());
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgPattern button.main')].find((b) => /new names in the draft/.test(b.textContent)).click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow .orgName.renamed').length === 2);
+    check(t, /New names in the draft for 2 files/.test(await p.evaluate(() => document.querySelector('#organize .orgSay').textContent)), 'put in the draft for the two that match');
+    // Another template from the same parts, used again from "used lately" later: here, the draft's line.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Changes')).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgChanges li > span')].some((x) => /^New names for 2 files/.test(x.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    const meta = await api('/api/meta?since=0'), entry = meta.items.filter((e) => e.path === 'Downloads/' + names[0]).pop();   // the file's latest line
+    check(t, entry?.mine?.name === 'Ada Lovelace - The Art of Sorting (2019).pdf' && entry.mine.title === 'The Art of Sorting' && entry.mine.artist === 'Ada Lovelace' && entry.mine.year === 2019, `on the hub: the name, and the parts as details (${JSON.stringify(entry?.mine)})`);
+    check(t, existsSync(join(ws, 'Downloads', names[0])) && !existsSync(join(ws, 'Downloads', 'Ada Lovelace - The Art of Sorting (2019).pdf')), 'the file on the disk keeps its own name');
+    await p.evaluate(() => document.querySelector('#organize .orgClose').click());
+    await open(p, 'Downloads/' + names[0]);
+    await until(p, () => [...document.querySelectorAll('.pane.active .tab')].some((x) => /Ada Lovelace - The Art of Sorting/.test(x.textContent)), undefined, 10000);
+    check(t, true, 'the reader calls it by its new name (its tab)');
+    // The same pattern, a different new name: picked up again from "used lately".
+    await p.locator('#settingsBtn').click();
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on')?.textContent.startsWith('Changes'));   // it opens where it was left
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent === 'Files').click());
+    await until(p, () => document.querySelector('#organize .orgPattern select'));
+    check(t, await p.evaluate(() => [...document.querySelector('#organize .orgPattern select').options].some((o) => /\{author\} - \{title\} \(\{year\}\)/.test(o.textContent))), 'the pattern is offered again under "used lately", the dialog picked up with its panel open');
+    await p.fill('#organize .orgPattern input[data-key="pto"]', '{year} - {title:upper}');
+    await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].some((x) => x.textContent === '→ 2019 - THE ART OF SORTING.pdf'));
+    check(t, true, 'a different new name from the same parts');
+  }],
   ['the sync dialog', async (t) => {
     // ORGANIZATION.md, Section 10, 6½ (22 November 2026): collections sent one at a time; what only one side changed
     // goes through by itself; a clash (the name changed here and on the hub) is asked about, the two side by side, and

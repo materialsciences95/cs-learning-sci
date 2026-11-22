@@ -3016,7 +3016,9 @@ static string meta_root;
 static uint64_t meta_compacted = 0;        // the file's size after it was last written again
 static const size_t META_FIELD_MOST = 300, META_BODY_MOST = 512u << 10;
 static const int META_ITEMS_MOST = 500;
-static const char *META_TEXT[] = {"title", "artist", "albumArtist", "album", "genre"};
+// "name" (22 November 2026): the name the hub shows for the file, given in the reader (Organize, by pattern or by hand);
+// the file on the disk keeps its own. Text like the others.
+static const char *META_TEXT[] = {"title", "artist", "albumArtist", "album", "genre", "name"};
 static const char *META_NUMBERS[] = {"track", "disc", "year"};
 static string meta_file() { return ROOT + "/.hub-meta.jsonl"; }
 // Each line of the file, parsed (each a few hundred bytes), in order; `fn` returns false to stop.
@@ -3229,6 +3231,131 @@ static http::Response damaged_error(const char *what) { return http::error(500, 
 // Whether a path is the page's own folder or inside it: nothing there may be changed through the API.
 static bool in_page_folder(const string &abs) { return abs == WWW || starts_with(abs, WWW + "/"); }
 
+// ---- the search's terms (22 November 2026; hub/js/find.js holds the same rules: keep the two the same) ----------------
+// What was asked is cut into terms at each comma followed by a space ("raft, leader election"); a comma with no space
+// after it is part of a term ("1,000"). A term is found in a text as a string (as typed, anywhere) or as keywords (each
+// of its words of two characters or more at the start of a word, in any order); a string ranks above keywords. A
+// document (or a saved link) is found when every term is, or, with `any`, when one is. Terms of fewer than two
+// characters are left out; at most eight. Letter case: the text and the terms are lowered (ASCII letters, as before).
+struct SearchTerm { string text; Strings words; };
+static const size_t SEARCH_TERMS_MOST = 8;
+static size_t chars_of(const string &s) { size_t n = 0; for (unsigned char c : s) n += (c & 0xC0) != 0x80; return n; }
+static bool word_char(unsigned char c) { return std::isalnum(c) || c >= 0x80; }
+static std::vector<SearchTerm> search_terms(const string &q) {
+  std::vector<SearchTerm> out;
+  size_t at = 0;
+  for (;;) {
+    size_t cut = at;
+    for (;;) { cut = q.find(',', cut); if (cut == string::npos || (cut + 1 < q.size() && std::isspace(static_cast<unsigned char>(q[cut + 1])))) break; cut++; }
+    string t = q.substr(at, cut == string::npos ? string::npos : cut - at);
+    while (!t.empty() && (t.back() == ',' || std::isspace(static_cast<unsigned char>(t.back())))) t.pop_back();
+    size_t lead = 0;
+    while (lead < t.size() && std::isspace(static_cast<unsigned char>(t[lead]))) lead++;
+    t.erase(0, lead);
+    bool seen = false;
+    for (const SearchTerm &x : out) seen = seen || x.text == t;
+    if (chars_of(t) >= 2 && !seen) {
+      SearchTerm term{t, {}};
+      size_t w = 0;
+      while (w < t.size()) {
+        size_t e = t.find(' ', w);
+        const string word = t.substr(w, e == string::npos ? string::npos : e - w);
+        if (chars_of(word) >= 2 && std::find(term.words.begin(), term.words.end(), word) == term.words.end()) term.words.push_back(word);
+        if (e == string::npos) break;
+        w = e + 1;
+      }
+      out.push_back(term);
+      if (out.size() >= SEARCH_TERMS_MOST) break;
+    }
+    if (cut == string::npos) break;
+    at = cut + 1;
+  }
+  return out;
+}
+// Where `word` starts a word in `hay`, from `from`, or npos.
+static size_t word_at(const string &hay, const string &word, size_t from = 0) {
+  for (size_t at = hay.find(word, from); at != string::npos; at = hay.find(word, at + 1))
+    if (at == 0 || !word_char(static_cast<unsigned char>(hay[at - 1]))) return at;
+  return string::npos;
+}
+// 2: the term as a string; 1: as keywords; 0: not there.
+static int term_in(const SearchTerm &t, const string &hay) {
+  if (hay.find(t.text) != string::npos) return 2;
+  if (t.words.empty()) return 0;
+  for (const string &w : t.words) if (word_at(hay, w) == string::npos) return 0;
+  return 1;
+}
+// 0: not found (every term, or with `any` one, is wanted); 1: found, some term only as keywords; 2: found, each term
+// that was found as a string (the closer finds, put first).
+static int terms_found(const std::vector<SearchTerm> &terms, const string &hay, bool any) {
+  bool one = false, strings = true;
+  for (const SearchTerm &t : terms) {
+    const int in = term_in(t, hay);
+    if (!in && !any) return 0;
+    one = one || in > 0;
+    strings = strings && in != 1;
+  }
+  return one ? (strings ? 2 : 1) : 0;
+}
+// What a search found so far: the closer finds (every term found as a string) and the rest, each up to 60; the walk
+// stops once there are 60 of the first, and the answer is the first then the rest, 60 in all. So keyword finds early
+// in the walk never crowd out a document further on that has the very words.
+struct SearchHits {
+  cJSON *close = cJSON_CreateArray(), *rest = cJSON_CreateArray();
+  int close_n = 0, rest_n = 0;
+  static const int MOST = 60;
+  bool full() const { return close_n >= MOST; }
+  bool room(int strength) const { return strength == 2 ? close_n < MOST : rest_n < MOST; }
+  void add(cJSON *hit, int strength) { if (strength == 2) { cJSON_AddItemToArray(close, hit); close_n++; } else { cJSON_AddItemToArray(rest, hit); rest_n++; } }
+  cJSON *answer() {   // gives up both arrays
+    cJSON *out = close;
+    int n = close_n;
+    for (cJSON *x = rest->child; x && n < MOST;) { cJSON *next = x->next; cJSON_AddItemToArray(out, cJSON_DetachItemViaPointer(rest, x)); n++; x = next; }
+    cJSON_Delete(rest);
+    close = rest = nullptr;
+    return out;
+  }
+  ~SearchHits() { cJSON_Delete(close); cJSON_Delete(rest); }
+};
+// An HTML page's text as it is searched (22 November 2026): each tag, each comment, and what is inside <script> and
+// <style> made spaces where it stands, its line breaks kept, so that a keyword never finds the page's own markup
+// ("body", "title", "table") and every line keeps its number. Done in place: no second copy of the page is held.
+// hub/js/find.js has the same (markupAway), for the copies a device searches with the hub out of reach.
+static size_t find_ci(const string &t, const char *needle, size_t from) {
+  const size_t n = std::strlen(needle);
+  for (size_t i = from; i + n <= t.size(); i++) {
+    size_t k = 0;
+    while (k < n && std::tolower(static_cast<unsigned char>(t[i + k])) == needle[k]) k++;
+    if (k == n) return i;
+  }
+  return string::npos;
+}
+static void markup_away(string &t) {
+  const auto blank = [&t](size_t a, size_t b) { for (size_t k = a; k < b && k < t.size(); k++) if (t[k] != '\n') t[k] = ' '; };
+  size_t i = 0;
+  while ((i = t.find('<', i)) != string::npos) {
+    if (t.compare(i, 4, "<!--") == 0) { size_t e = t.find("-->", i + 4); e = e == string::npos ? t.size() : e + 3; blank(i, e); i = e; continue; }
+    const size_t e = t.find('>', i);
+    if (e == string::npos) { blank(i, t.size()); break; }
+    string name;
+    for (size_t k = i + 1; k < e && std::isalnum(static_cast<unsigned char>(t[k])); k++) name += static_cast<char>(std::tolower(static_cast<unsigned char>(t[k])));
+    blank(i, e + 1);
+    i = e + 1;
+    if (name == "script" || name == "style") {
+      size_t c = find_ci(t, name == "script" ? "</script" : "</style", i);
+      if (c == string::npos) c = t.size();
+      blank(i, c);
+      i = c;
+    }
+  }
+}
+// The first term found in `hay` as a string, else the first of a term's words: where and how long.
+static bool term_where(const std::vector<SearchTerm> &terms, const string &hay, size_t &at, size_t &len) {
+  for (const SearchTerm &t : terms) if ((at = hay.find(t.text)) != string::npos) { len = t.text.size(); return true; }
+  for (const SearchTerm &t : terms) for (const string &w : t.words) if ((at = word_at(hay, w)) != string::npos) { len = w.size(); return true; }
+  return false;
+}
+
 // ---- search --------------------------------------------------------------------------------
 // Lines that contain the words asked for, in the documents that can be read
 // as text. Upper and lower case count as the same (for plain letters).
@@ -3244,7 +3371,7 @@ static string around(const string &text, size_t a, size_t b, size_t at, size_t l
 // items, their names and addresses, not by its lines. A hit has `item`, the
 // item's place in the file, where a line's has `line`: the page of cards is
 // asked to open at that item (/cards/<file>?item=).
-static void search_links(const string &abs, const string &name, const string &rel, const string &needle, cJSON *out, int &left) {
+static void search_links(const string &abs, const string &name, const string &rel, const std::vector<SearchTerm> &terms, bool any, SearchHits &out) {
   struct stat st;
   if (::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || static_cast<unsigned long long>(st.st_size) > most_in_memory()) return;
   string text;
@@ -3253,7 +3380,7 @@ static void search_links(const string &abs, const string &name, const string &re
   // in the text as it stands first. That is sound only for words a file cannot have written another way (JSON
   // and HTML may write a quote, an "&" or a letter outside ASCII as an escape; JSON's "\/" is allowed for here).
   bool plain = true;
-  for (unsigned char c : needle) plain = plain && c != 0 && (std::isalnum(c) || c == ' ' || std::strchr("/.-_:=?%~,", c) != nullptr);
+  for (const SearchTerm &t : terms) for (unsigned char c : t.text) plain = plain && c != 0 && (std::isalnum(c) || c == ' ' || std::strchr("/.-_:=?%~,", c) != nullptr);
   if (plain) {
     string hay;
     hay.reserve(text.size());
@@ -3261,12 +3388,12 @@ static void search_links(const string &abs, const string &name, const string &re
       if (text[i] == '\\' && i + 1 < text.size() && text[i + 1] == '/') continue;
       hay += static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
     }
-    if (hay.find(needle) == string::npos) return;
+    if (!terms_found(terms, hay, any)) return;
   }
   bool more = false;
   const std::vector<links::Item> list = links::find(name, text, static_cast<size_t>(-1), more);
   int in_file = 0;
-  for (size_t k = 0; k < list.size() && in_file < 3 && left > 0; k++) {
+  for (size_t k = 0; k < list.size() && in_file < 3 && !out.full(); k++) {
     const links::Item &it = list[k];
     // Its name first, then each of its addresses.
     std::vector<const string *> where = {&it.title};
@@ -3275,41 +3402,58 @@ static void search_links(const string &abs, const string &name, const string &re
     where.push_back(&it.preview);
     where.push_back(&it.page);
     for (const links::Link &l : it.media) where.push_back(&l.url);
+    string all;   // the item as one text: found when every term (or one) is in it
+    for (const string *s : where) { all += lower(*s); all += '\n'; }
+    const int strength = terms_found(terms, all, any);
+    if (!strength || !out.room(strength)) continue;
     for (const string *s : where) {
-      const size_t at = lower(*s).find(needle);
-      if (at == string::npos) continue;
+      size_t at = 0, len = 0;
+      if (!term_where(terms, lower(*s), at, len)) continue;
       cJSON *hit = cJSON_CreateObject();
       cJSON_AddStringToObject(hit, "path", rel.c_str());
       cJSON_AddNumberToObject(hit, "item", static_cast<double>(k));
-      cJSON_AddStringToObject(hit, "text", ((s == &it.title || it.title.empty() ? "" : it.title + " \xC2\xB7 ") + around(*s, 0, s->size(), at, needle.size())).c_str());
-      cJSON_AddItemToArray(out, hit);
+      cJSON_AddStringToObject(hit, "text", ((s == &it.title || it.title.empty() ? "" : it.title + " \xC2\xB7 ") + around(*s, 0, s->size(), at, len)).c_str());
+      out.add(hit, strength);
       in_file++;
-      left--;
       break;
     }
   }
 }
 // Each file is searched in its first 2 MB, or only as far as most_held if that is less.
-static void search_tree(const string &dir, const string &rel, const Strings &ignore, const string &needle, cJSON *out, int &left) {
+static void search_tree(const string &dir, const string &rel, const Strings &ignore, const std::vector<SearchTerm> &terms, bool any, SearchHits &out) {
   if (depth_of(rel) > profile.max_depth) return;
   each_entry(dir, [&](const string &name, bool is_dir, uint64_t size, int64_t) {
-    if (left <= 0) return;
+    if (out.full()) return;
     string r = rel.empty() ? name : rel + "/" + name, abs = dir + "/" + name;
     if (name[0] == '.' || matches(r, ignore) || link_out(abs)) return;
     if (is_dir) {
       if (name == "node_modules" || name == "notes" || abs == WWW) return;
-      search_tree(abs, r, ignore, needle, out, left);
+      search_tree(abs, r, ignore, terms, any, out);
       return;
     }
-    if (is_link_file(name) ? has_addresses(abs) : is_html(name) && is_bookmarks(abs)) { search_links(abs, name, r, needle, out, left); return; }
+    if (is_link_file(name) ? has_addresses(abs) : is_html(name) && is_bookmarks(abs)) { search_links(abs, name, r, terms, any, out); return; }
     if (!readable(name)) return;
     string text;
     if (!read_start(abs, text, static_cast<size_t>(std::min<uint64_t>(size, std::min<size_t>(2u << 20, most_in_memory()))))) return;
+    if (is_html(name)) markup_away(text);   // its words, not its markup
     const string low = lower(text);
-    size_t at = 0;
+    const int strength = terms_found(terms, low, any);   // the document as a whole: every term (or one) somewhere in it
+    if (!strength || !out.room(strength)) return;
+    // Its lines that hold a term as a string or a word of one, in their order, three at most: the first few places of
+    // each, put in order, one hit a line.
+    std::vector<std::pair<size_t, size_t>> places;   // where, how long
+    for (const SearchTerm &t : terms) {
+      for (size_t a = low.find(t.text), k = 0; a != string::npos && k < 3; a = low.find(t.text, a + 1), k++) places.push_back({a, t.text.size()});
+      for (const string &w : t.words) for (size_t a = word_at(low, w), k = 0; a != string::npos && k < 3; a = word_at(low, w, a + 1), k++) places.push_back({a, w.size()});
+    }
+    std::sort(places.begin(), places.end());
     int line = 1, in_file = 0;
-    size_t counted = 0;
-    while (in_file < 3 && left > 0 && (at = low.find(needle, at)) != string::npos) {
+    size_t counted = 0, line_end = 0;
+    bool any_line = false;
+    for (const auto &pl : places) {
+      if (in_file >= 3 || !out.room(strength)) break;
+      const size_t at = pl.first;
+      if (any_line && at < line_end) continue;   // this line has a hit already
       for (; counted < at; counted++) if (text[counted] == '\n') line++;
       size_t a = text.rfind('\n', at), b = text.find('\n', at);
       a = a == string::npos ? 0 : a + 1;
@@ -3317,11 +3461,11 @@ static void search_tree(const string &dir, const string &rel, const Strings &ign
       cJSON *hit = cJSON_CreateObject();
       cJSON_AddStringToObject(hit, "path", r.c_str());
       cJSON_AddNumberToObject(hit, "line", line);
-      cJSON_AddStringToObject(hit, "text", around(text, a, b, at, needle.size()).c_str());
-      cJSON_AddItemToArray(out, hit);
+      cJSON_AddStringToObject(hit, "text", around(text, a, b, at, pl.second).c_str());
+      out.add(hit, strength);
       in_file++;
-      left--;
-      at = b;
+      line_end = b + 1;
+      any_line = true;
     }
   });
 }
@@ -4250,10 +4394,14 @@ static http::Response answer(http::Request &req) {
   if (p == "/api/search" && m == "GET") {
     auto it = req.query.find("q");
     string q = it == req.query.end() ? "" : lower(squeeze(it->second));
-    if (q.size() < 2 || q.size() > 100) return http::error(400, "search for 2 to 100 characters");
-    Json cfg(read_config()), hits(cJSON_CreateArray());
-    int left = 60;
-    search_tree(ROOT, "", list_of(cfg.p, "ignore"), q, hits.p, left);
+    if (q.size() < 2 || q.size() > 200) return http::error(400, "search for 2 to 200 characters");
+    const std::vector<SearchTerm> terms = search_terms(q);
+    if (terms.empty()) return http::error(400, "search for 2 to 200 characters");   // nothing but commas and letters alone
+    auto any = req.query.find("any");
+    Json cfg(read_config());
+    SearchHits found;
+    search_tree(ROOT, "", list_of(cfg.p, "ignore"), terms, any != req.query.end() && any->second == "1", found);
+    Json hits(found.answer());
     std::shared_ptr<const LockSet> lockset = locks_now();
     const std::vector<size_t> closed = lockset->rules.empty() ? std::vector<size_t>{} : closed_for(*lockset, device);
     for (int i = cJSON_GetArraySize(hits.p) - 1; !closed.empty() && i >= 0; i--)

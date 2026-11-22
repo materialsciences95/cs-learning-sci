@@ -5,7 +5,7 @@
 import {
   emptyDraft, validDraft, addTags, dropTags, setFields, renameInDraft, through, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh,
   rowOf, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
-  afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets,
+  afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern,
 } from '../js/organize.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
@@ -124,6 +124,24 @@ check(!d2.remove.length, 'everything said of one file taken back');
 const done = afterApply(d, ['3 tags'], '.hub.moveover.x.json', 50);
 check(draftCount(done) === 0 && done.hashes['x/copy.mp3'] && done.last.copy === '.hub.moveover.x.json' && done.view.tab === d.view.tab, 'after applying: an empty draft, the content checks and the record kept');
 check(nextApply(['copy', 'folders']) === 'renames' && nextApply(APPLY_STEPS) === null, 'applying goes on from the first step not done');
+
+// Names the hub is to show (by pattern, js/rename.js): kept in the draft, planned only where they differ, taken back.
+const nd = emptyDraft();
+setNames(nd, { 'b/x.pdf': 'Ada - Art (2019).pdf', 'b/y.pdf': 'a/b\u0001c.pdf', 'b/z.pdf': 'Same.pdf' });
+check(nd.names['b/x.pdf'] === 'Ada - Art (2019).pdf' && nd.names['b/y.pdf'] === 'a-b c.pdf', `names kept, cleaned of slashes and control characters (${nd.names['b/y.pdf']})`);
+setNames(nd, { 'b/y.pdf': null });
+check(!('b/y.pdf' in nd.names), 'null takes a name out of the draft');
+const np = planApply(nd, { exists: () => true, nameOf: (p) => (p === 'b/z.pdf' ? 'Same.pdf' : p.split('/').pop()) });
+check(eq(np.names, [{ path: 'b/x.pdf', name: 'Ada - Art (2019).pdf' }]), 'only names that differ from what the hub shows now are written');
+check(rowOf({ path: 'b/x.pdf' }, { draft: nd }).newName === 'Ada - Art (2019).pdf' && rowOf({ path: 'b/x.pdf' }, { draft: nd }).pending, 'a line shows its new name, and is changed');
+const nl = changeLines(nd).find((l) => l.kind === 'names');
+check(nl && nl.paths.length === 2 && eq(nl.examples[0], ['x.pdf', 'Ada - Art (2019).pdf']), 'the names as one line of the draft, with examples');
+dropChange(nd, nl.undo);
+check(Object.keys(nd.names).length === 0, 'taken back, every name goes');
+keepPattern(nd, '{a} - {b}', '{b} - {a}'); keepPattern(nd, '{x}', '{x}'); keepPattern(nd, '{a} - {b}', '{b} - {a}');
+const kept2 = validDraft(keepable(nd));
+check(eq(kept2.view.patterns, [{ match: '{a} - {b}', to: '{b} - {a}' }, { match: '{x}', to: '{x}' }]), 'patterns used lately kept, the newest first, each once, through a reload');
+check(APPLY_STEPS.indexOf('names') > APPLY_STEPS.indexOf('details') && APPLY_STEPS.indexOf('names') < APPLY_STEPS.indexOf('remove'), 'names are applied after the details and before copies are taken off');
 
 console.log(`${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);

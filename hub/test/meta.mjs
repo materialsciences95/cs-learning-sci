@@ -142,6 +142,7 @@ const emptied = applyEdit(e, { album: '' }, s3);
 check(valueOf(emptied, 'album') === '' && emptied.at.album === s3 && eq(detailsOf(emptied), { title: 'Read title' }), 'an emptied field is kept as none, with its stamp');
 check(valueOf(applyEdit(e, { album: 'x' }, 'not a stamp'), 'album') === 'My album', 'an edit without a good stamp changes nothing');
 check(!('evil' in applyEdit(e, { evil: 'x' }, s3).mine), 'a field not known is dropped');
+{ const named = applyEdit(e, { name: 'Smith - Song.mp3' }, s3); check(valueOf(named, 'name') === 'Smith - Song.mp3' && named.at.name === s3 && !('name' in detailsOf(named)), 'the name the hub shows is kept and stamped as a detail is, but is not one of the details'); }
 check(!('read' in applyEdit({ path: 'm/new.mp3' }, { album: 'Mine' }, s1)), 'an entry made by an edit alone has nothing read: its file is still read');
 check(eq(mergeEntry({ path: 'p', read: { title: 'Here' } }, { path: 'p', read: {} }).read, {}) && eq(mergeEntry({ path: 'p', read: { title: 'Here' } }, { path: 'p', mine: {} }).read, { title: 'Here' }) && !('read' in mergeEntry({ path: 'p' }, { path: 'p', mine: {} })), 'brought together: the hub’s read wins (empty too), else this one’s, else none');
 const theirs = applyEdit({ path: 'm/a.mp3', read: { album: 'Read album' } }, { album: 'Theirs', artist: 'Them' }, s1);

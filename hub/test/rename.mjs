@@ -1,0 +1,65 @@
+// Names by pattern (hub/js/rename.js) in Node: the user's own example of a downloaded book's name, its parts, the
+// new names made from them by two templates, empty parts leaving nothing behind, what is refused and why.
+//   node test/rename.mjs
+import { compile, partsOf, format, plan, detailsFrom, templateNames, splitName, cleanName, placeOf, withTail, NAME_MOST } from '../js/rename.js';
+let n = 0, bad = 0;
+const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// The example (22 November 2026): "123456 (6 digit code) --- -- [publisher] - [year] [title] --- -- [site dl from]-rhfhdjdcode [author]".
+const P = '{code:######} --- -- [{publisher}] - [{year:####}] {title} --- -- [{site}]-{*} [{author}]';
+const file = '482913 --- -- [Penguin Classics] - [2019] The Art of Sorting --- -- [libgen.rs]-rhfhdjdcode [Ada Lovelace].pdf';
+const c = compile(P);
+check(!c.error && eq(c.names, ['code', 'publisher', 'year', 'title', 'site', 'author']), `the pattern is read, its parts named (${c.error || c.names})`);
+const parts = partsOf(c, file);
+check(parts && parts.code === '482913' && parts.publisher === 'Penguin Classics' && parts.year === '2019' && parts.title === 'The Art of Sorting' && parts.site === 'libgen.rs' && parts.author === 'Ada Lovelace' && parts.ext === 'pdf', `its parts from the name (${JSON.stringify(parts)})`);
+check(eq(format('{author} - {title} ({year})', parts), 'Ada Lovelace - The Art of Sorting (2019).pdf'), 'a new name from them, its ending kept');
+check(eq(format('{year} {publisher} - {title:upper} [{code}]', parts), '2019 Penguin Classics - THE ART OF SORTING [482913].pdf'), 'another new name from the same parts, one in capitals');
+check(eq(format('{title:title}', { title: 'the art of sorting', ext: 'pdf' }), 'The Art Of Sorting.pdf') && eq(format('{author:lower}', parts), 'ada lovelace.pdf'), 'each word capitalised, and small letters');
+check(eq(format('{author} - {title}.{ext}', parts), 'Ada Lovelace - The Art of Sorting.pdf') && eq(format('{title}.pdf', parts), 'The Art of Sorting.pdf'), '{ext} placed by the template; an ending written into it not doubled');
+check(eq(format('{author} - {title} ({year}) [{site}]', { title: 'T', ext: 'epub' }), 'T.epub'), 'parts with nothing in them leave no empty brackets or dangling dashes');
+check(eq(format('{author} -  - {title}', { author: 'A', title: 'B', ext: '' }), 'A - B'), 'a separator doubled by an empty part is one');
+check(partsOf(c, '48291 --- -- [P] - [2019] T --- -- [s]-x [A].pdf') === null, 'five digits where six are asked: no match');
+check(partsOf(c, '482913 --- -- [p] - [2019] T --- -- [s]-x [A]') !== null, 'a name with no ending matches too');
+check(partsOf(compile('{a} - {b}'), 'One_-_Two.md')?.b === 'Two', 'a space in the pattern matches underscores too');
+check(partsOf(compile('chapter {n:#+} {title}'), 'CHAPTER 12 Trees.md')?.n === '12', 'letter case does not matter; #+ for any number of digits');
+check(eq(splitName('a/b.c/d.tar.gz'), ['d.tar', 'gz']) && eq(splitName('README'), ['README', '']), 'a name and its ending');
+
+// Refused, saying why.
+for (const [p, why] of [['', 'empty'], ['{', 'not closed'], ['a } b', 'stray brace'], ['{1x}', 'bad name'], ['{a} {A}', 'named twice'], ['{name}', "the hub's own"], ['{a:abc}', 'bad kind'], ['{a}'.repeat(13), 'too many']]) check(compile(p).error, `refused: ${why}`);
+check(templateNames('{a:shout}').error && templateNames('{a').error && !templateNames('{a} {b:upper}').error, 'a template is checked too');
+
+// The plan for many: a name that does not match, one that would not change, two given one name in one folder.
+const files = [
+  { path: 'books/482913 --- -- [P] - [2019] T --- -- [s]-x [A].pdf' },
+  { path: 'books/111111 --- -- [Q] - [2019] T --- -- [s]-y [A].pdf' },
+  { path: 'books/other.pdf' },
+  { path: 'more/222222 --- -- [P] - [2020] U --- -- [s]-z [B].pdf' },
+];
+const pl = plan(files, P, '{author} - {title} ({year})');
+check(!pl.error && pl.renamed.length === 3 && eq(pl.missed, ['books/other.pdf']), `the plan: three renamed, one that does not match (${pl.error})`);
+check(eq(pl.clashes, [['books/482913 --- -- [P] - [2019] T --- -- [s]-x [A].pdf', 'books/111111 --- -- [Q] - [2019] T --- -- [s]-y [A].pdf']]), 'two given one name in one folder are said');
+check(plan(files, P, '{author} - {missing}').error.includes('{missing}'), 'a template asking for a part the pattern has not is refused');
+check(plan([{ path: 'x/A - B.md' }], '{a} - {b}', '{a} - {b}').same === 1, 'a name that would not change is counted apart');
+check(eq(detailsFrom(parts), { year: '2019', title: 'The Art of Sorting', artist: 'Ada Lovelace' }), 'the parts that are details: title, author (as artist), year');
+
+// Names are cleaned: no slash, no control character, bounded with the ending kept.
+check(cleanName('a/b\\c\u0001d', 'md') === 'a-b-c d.md', 'no slash or control character in a name');
+check(cleanName('x'.repeat(400), 'pdf').length === NAME_MOST && cleanName('x'.repeat(400), 'pdf').endsWith('.pdf'), 'a long name cut, its ending kept');
+const slow = Date.now();
+partsOf(compile('{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k} x'), 'a '.repeat(120) + 'y');
+check(Date.now() - slow < 1000, `a pattern of many parts against a long name that does not match ends quickly (${Date.now() - slow} ms)`);
+
+// The folder at the end (asked: "append the folder name (last slug or whole path) to the end of the new in hub filename").
+check(JSON.stringify(placeOf('Books/Computing/x.pdf')) === JSON.stringify({ folder: 'Computing', path: 'Books - Computing' }) && placeOf('top.md').folder === '' && placeOf('top.md').path === '', 'where a file is: its folder, and its whole path');
+check(placeOf('a/b/x.md', (f) => (f === 'a/b' ? 'Week One' : '')).folder === 'Week One', 'a folder by the reader\'s name for it');
+check(withTail('{a} - {b}', 'folder') === '{a} - {b} - {folder}' && withTail('{a}.{ext}', 'path') === '{a} - {path}.{ext}' && withTail('{a}', '') === '{a}', 'put at the end, before an ending the template places itself');
+const tailed = plan([{ path: 'Books/Computing/482913 --- -- [P] - [2019] T --- -- [s]-x [A].pdf' }], P, '{author} - {title}', { tail: 'folder' });
+check(tailed.renamed[0]?.to === 'A - T - Computing.pdf', `the folder's name at the end of the new name, its ending after it (${tailed.renamed[0]?.to})`);
+check(plan([{ path: 'Books/Computing/482913 --- -- [P] - [2019] T --- -- [s]-x [A].pdf' }], P, '{author} - {title}', { tail: 'path' }).renamed[0]?.to === 'A - T - Books - Computing.pdf', 'or the whole path');
+check(plan([{ path: 'top 482913 x.pdf' }], 'top {code:######} {rest}', '{rest}', { tail: 'folder' }).renamed[0]?.to === 'x.pdf', 'at the top there is no folder, and nothing is added');
+check(plan([{ path: 'Week 1/notes.md' }], '{title}', '{title}', { tail: 'folder' }).renamed[0]?.to === 'notes - Week 1.md', 'with {title} matching any name, the folder is added to every name');
+check(compile('{folder}').error && compile('{path}').error, '{folder} and {path} are the hub\'s own, not a pattern\'s');
+
+console.log(`${n - bad} of ${n} checks passed`);
+process.exit(bad ? 1 : 0);

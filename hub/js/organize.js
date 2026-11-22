@@ -12,6 +12,7 @@ import { cleanName, fold, isUnder } from './tags.js';
 import { cleanField, FIELDS } from './meta.js';
 import { ID, newId } from './collections.js';
 import { asTag } from './uploads.js';
+import { cleanName as cleanFileName } from './rename.js';
 
 // Bounds: a draft lives in the device's small store (mirrored into IndexedDB), so it may not grow with the library.
 export const PATHS_MOST = 5000;          // files a draft may hold tag changes for, and details for (each)
@@ -22,6 +23,7 @@ export const ALIKE_MOST = 500;           // versions said one, and pairs said ap
 export const REMOVE_MOST = 500;          // exact copies to take off the hub
 export const HASHES_MOST = 5000;         // what "check by content" found, kept so it is not asked again
 export const SELECTED_MOST = 2000;       // the rows picked, kept for picking up
+export const PATTERNS_KEPT = 10;         // name patterns used lately, offered again
 export const TABS = ['files', 'folders', 'tags', 'same', 'changes'];
 export const SHOWS = ['all', 'untagged', 'changed', 'exact', 'similar'];
 export const COLUMNS = ['name', 'folder', 'kind', 'type', 'size', 'changed', 'added', 'opened', 'tags'];
@@ -39,7 +41,7 @@ const own = (o) => Object.keys(o).filter((k) => Object.prototype.hasOwnProperty.
 const dict = () => Object.create(null);
 
 export function emptyDraft(now = Date.now()) {
-  return { v: 1, at: now, add: dict(), drop: dict(), meta: dict(), renames: [], colls: [], alike: { same: [], apart: [] }, remove: [], hashes: dict(), view: {} };
+  return { v: 1, at: now, add: dict(), drop: dict(), meta: dict(), names: dict(), renames: [], colls: [], alike: { same: [], apart: [] }, remove: [], hashes: dict(), view: {} };
 }
 
 // A draft as it was kept (on this device, maybe by an older reader, maybe damaged): only what a draft may hold, each
@@ -66,6 +68,8 @@ export function validDraft(raw, now = Date.now()) {
     }
     if (Object.keys(kept).length) out.meta[p] = kept;
   }
+  // The names the hub is to show for files (js/rename.js): a name with no slash or control character, at most 200.
+  for (const p of own(obj(d.names)).slice(0, PATHS_MOST)) { const n = typeof d.names[p] === 'string' ? cleanFileName(d.names[p]) : ''; if (plain(p) && n) out.names[p] = n; }
   for (const r of Array.isArray(d.renames) ? d.renames : []) {
     const from = typeof r?.from === 'string' ? cleanName(r.from) : '', to = typeof r?.to === 'string' ? cleanName(r.to) : '';
     if (from && to && !sameTag(from, to) && out.renames.length < RENAMES_MOST) out.renames.push({ from, to });
@@ -97,6 +101,9 @@ export function validDraft(raw, now = Date.now()) {
     scroll: obj(v.scroll),
     sel: [...new Set((Array.isArray(v.sel) ? v.sel : []).filter((p) => plain(p)))].slice(0, SELECTED_MOST),
     open: plain(v.open) ? v.open : '',
+    // Names by pattern: the panel open or not, what is typed in it, and the last few used, to choose again.
+    pattern: { on: !!v.pattern?.on, match: typeof v.pattern?.match === 'string' ? v.pattern.match.slice(0, 300) : '', to: typeof v.pattern?.to === 'string' ? v.pattern.to.slice(0, 300) : '', only: v.pattern?.only !== false, details: !!v.pattern?.details, tail: ['folder', 'path'].includes(v.pattern?.tail) ? v.pattern.tail : '' },
+    patterns: (Array.isArray(v.patterns) ? v.patterns : []).filter((x) => typeof x?.match === 'string' && typeof x?.to === 'string' && x.match.length <= 300 && x.to.length <= 300).slice(0, PATTERNS_KEPT).map((x) => ({ match: x.match, to: x.to })),
   };
   for (const k of own(out.view.scroll)) if (!TABS.includes(k) || !Number.isFinite(out.view.scroll[k])) delete out.view.scroll[k];
   if (d.applying && typeof d.applying === 'object') out.applying = { done: (Array.isArray(d.applying.done) ? d.applying.done : []).filter((s) => APPLY_STEPS.includes(s)), copy: typeof d.applying.copy === 'string' ? d.applying.copy : '', at: Number.isFinite(d.applying.at) ? d.applying.at : now };
@@ -162,6 +169,24 @@ export function setFields(d, paths, fields) {
     if (Object.keys(m).length) d.meta[p] = m; else delete d.meta[p];
   }
   return over;
+}
+// Names the hub is to show for files: `names` { path: name }, a name cleaned (no slash, no control character), and
+// null or '' taking it out of the draft. Returns how many could not be held.
+export function setNames(d, names) {
+  let over = 0;
+  for (const [p, raw] of Object.entries(names)) {
+    if (!plain(p)) continue;
+    const n = raw == null || raw === '' ? '' : cleanFileName(raw);
+    if (!n) { delete d.names[p]; continue; }
+    if (!d.names[p] && own(d.names).length >= PATHS_MOST) { over++; continue; }
+    d.names[p] = n;
+  }
+  return over;
+}
+// A pattern and its template kept among the last used (the newest first), to be chosen again.
+export function keepPattern(d, match, to) {
+  if (!match || !to) return;
+  d.view.patterns = [{ match, to }, ...(d.view.patterns || []).filter((x) => x.match !== match || x.to !== to)].slice(0, PATTERNS_KEPT);
 }
 // A tag renamed: everything under it follows (a parent renamed renames its children), on the hub and in the draft's
 // own changes, which are planned under the new name. "a" renamed "course:a" is how a tag is put under a parent.
@@ -251,10 +276,10 @@ export function rowOf(item, ctx) {
     path, name: item.name || path.split('/').pop(), folder: folderOf(path), top: topOf(path),
     kind: ctx.kind?.(item) || '', type: typeOf(path), size: Number.isFinite(item.size) ? item.size : null, changed: item.changed || 0,
     added: Number.isFinite(item.added) && item.added > 0 ? item.added : null, opened: Number.isFinite(item.opened) && item.opened > 0 ? item.opened : null,
-    tags, adds, details: { ...now, ...mine }, edited: Object.keys(mine),
+    tags, adds, details: { ...now, ...mine }, edited: Object.keys(mine), newName: d.names[path] || null,
     exact: ctx.exact?.(path) ?? -1, similar: ctx.similar?.(path) ?? -1,
     remove: removing,
-    pending: adds.length > 0 || tags.some((t) => t.off) || Object.keys(mine).length > 0 || removing || inColl,
+    pending: adds.length > 0 || tags.some((t) => t.off) || Object.keys(mine).length > 0 || removing || inColl || !!d.names[path],
   };
 }
 // The Sets rowOf looks in, made once for a table.
@@ -277,7 +302,7 @@ export function filterRows(rows, f = {}) {
     }
     for (const t of tagsAsked) if (!live.some((x) => isUnder(x, t) || fold(x).includes(fold(t)))) return false;
     if (plainWords.length) {
-      const hay = foldText([r.path, r.name, r.type, ...live, ...Object.values(r.details)].join(' '));
+      const hay = foldText([r.path, r.name, r.newName || '', r.type, ...live, ...Object.values(r.details)].join(' '));
       if (!plainWords.every((w) => hay.includes(w))) return false;
     }
     return true;
@@ -372,13 +397,16 @@ export function planApply(d, ctx = {}) {
   const was = ctx.alike || {}, saidSame = (l) => (was.same || []).some((s) => l.every((p) => s.includes(p)));
   const saidApart = ([a, b]) => (was.apart || []).some(([x, y]) => (x === a && y === b) || (x === b && y === a));
   const alike = { same: d.alike.same.map((l) => l.filter(exists)).filter((l) => l.length > 1 && !saidSame(l)), apart: d.alike.apart.filter(([a, b]) => exists(a) && exists(b) && !saidApart([a, b])) };
+  // Names: those that differ from the name the hub shows now (`ctx.nameOf`), one write each.
+  const names = [];
+  for (const p of own(d.names)) { if (!exists(p)) { gone.add(p); continue; } if ((ctx.nameOf?.(p) || '') !== d.names[p]) names.push({ path: p, name: d.names[p] }); }
   const keepNotes = [], remove = [];
   for (const p of d.remove) { if (!exists(p)) gone.add(p); else if ((ctx.notes?.(p) || 0) > 0) keepNotes.push(p); else remove.push(p); }
   const plan = {
-    renames, put: [...put.values()], out: [...out.values()], notOut: [...notOut.values()], colls, meta: [...byFields.values()], alike, remove, keepNotes, gone: [...gone].sort(natural),
+    renames, put: [...put.values()], out: [...out.values()], notOut: [...notOut.values()], colls, meta: [...byFields.values()], names, alike, remove, keepNotes, gone: [...gone].sort(natural),
   };
   plan.count = plan.renames.length + plan.put.reduce((n, x) => n + x.paths.length, 0) + plan.out.reduce((n, x) => n + x.paths.length, 0) + plan.colls.length
-    + plan.meta.reduce((n, x) => n + x.paths.length, 0) + plan.alike.same.length + plan.alike.apart.length + plan.remove.length;
+    + plan.meta.reduce((n, x) => n + x.paths.length, 0) + plan.names.length + plan.alike.same.length + plan.alike.apart.length + plan.remove.length;
   return plan;
 }
 // The tags with the plan's renames, tags put on and tags taken off, and the collections' own tags holding their files:
@@ -412,7 +440,7 @@ export const collectionsOf = (plan, now = Date.now()) => plan.colls.map((c) => (
 
 // The steps of applying, in order; each can be applied twice without harm, and what is done is kept in the draft
 // (`applying.done`), so a run stopped part way goes on from the first not done.
-export const APPLY_STEPS = ['copy', 'folders', 'renames', 'tags', 'collections', 'alike', 'details', 'remove'];
+export const APPLY_STEPS = ['copy', 'folders', 'renames', 'tags', 'collections', 'alike', 'details', 'names', 'remove'];
 export const nextApply = (done = []) => APPLY_STEPS.find((s) => !done.includes(s)) || null;
 // Whether a step changes the hub's settings (and so wants the copy kept before it).
 export const SETTINGS_STEPS = new Set(['folders', 'renames', 'tags', 'collections', 'alike']);
@@ -429,7 +457,7 @@ export function afterApply(d, said = [], copy = '', now = Date.now()) {
 // How many changes the draft holds, for the badge: a tag on a file, a file's details, a rename, a collection, a set of
 // versions, a copy to remove each count one.
 export function draftCount(d) {
-  let n = d.renames.length + d.colls.length + d.alike.same.length + d.alike.apart.length + d.remove.length + own(d.meta).length;
+  let n = d.renames.length + d.colls.length + d.alike.same.length + d.alike.apart.length + d.remove.length + own(d.meta).length + own(d.names).length;
   for (const p of own(d.add)) n += d.add[p].length;
   for (const p of own(d.drop)) n += d.drop[p].length;
   return n;
@@ -450,6 +478,8 @@ export function changeLines(d) {
   const fields = new Map();
   for (const p of own(d.meta)) for (const [f, v] of Object.entries(d.meta[p])) { const k = f + '\u0000' + v; (fields.get(k) || fields.set(k, { field: f, value: v, paths: [] }).get(k)).paths.push(p); }
   for (const e of [...fields.values()].sort((a, b) => FIELDS.indexOf(a.field) - FIELDS.indexOf(b.field) || natural(a.value, b.value))) lines.push({ kind: 'meta', field: e.field, value: e.value, paths: e.paths.sort(natural), undo: { kind: 'meta', field: e.field, value: e.value } });
+  const named = own(d.names).sort(natural);
+  if (named.length) lines.push({ kind: 'names', paths: named, examples: named.slice(0, 3).map((p) => [p.split('/').pop(), d.names[p]]), undo: { kind: 'names' } });
   for (const c of d.colls) lines.push({ kind: 'coll', id: c.id, name: c.name, tags: c.tags.map((t) => through(t, d.renames)), paths: c.paths, undo: { kind: 'coll', id: c.id } });
   for (const [i, l] of d.alike.same.entries()) lines.push({ kind: 'same', paths: l, undo: { kind: 'same', i } });
   for (const [i, l] of d.alike.apart.entries()) lines.push({ kind: 'apart', paths: l, undo: { kind: 'apart', i } });
@@ -465,13 +495,14 @@ export function dropChange(d, u) {
   else if (u.kind === 'rename') d.renames.splice(u.i, 1);
   else if (u.kind === 'meta') { for (const p of own(d.meta)) if (d.meta[p][u.field] === u.value) { delete d.meta[p][u.field]; if (!Object.keys(d.meta[p]).length) delete d.meta[p]; } }
   else if (u.kind === 'coll') d.colls = d.colls.filter((c) => c.id !== u.id);
+  else if (u.kind === 'names') { for (const p of own(d.names)) delete d.names[p]; }
   else if (u.kind === 'same') d.alike.same.splice(u.i, 1);
   else if (u.kind === 'apart') d.alike.apart.splice(u.i, 1);
   else if (u.kind === 'remove') d.remove = d.remove.filter((p) => p !== u.path);
 }
 // Everything the draft says of one file taken out (its row's "undo all").
 export function forgetPath(d, path) {
-  delete d.add[path]; delete d.drop[path]; delete d.meta[path];
+  delete d.add[path]; delete d.drop[path]; delete d.meta[path]; delete d.names[path];
   d.remove = d.remove.filter((p) => p !== path);
   for (const c of d.colls) c.paths = c.paths.filter((p) => p !== path);
 }

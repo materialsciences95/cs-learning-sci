@@ -595,6 +595,13 @@ for l in open(sys.argv[1]):
   req "search, a saved name"    body "$B/api/search?q=clip%20as"
   req "search, a bookmark"      body "$B/api/search?q=site.example/page"
   req "search skips hidden"     body "$B/api/search?q=secret"
+  # Terms between commas (22 November 2026; hub/js/find.js): each found as a string or as keywords; every term, or any.
+  req "search: two terms in one document"   body "$B/api/search?q=first,%20body%20one"
+  req "search: two terms, never together"   body "$B/api/search?q=tenth,%20body%20one"
+  req "search: either term will do"         body "$B/api/search?q=tenth,%20body%20one&any=1"
+  req "search: keywords in any order"       body "$B/api/search?q=one%20body"
+  req "search: a comma with no space after" body "$B/api/search?q=first,body"
+  req "search: nothing but commas"          body "$B/api/search?q=,%20,%20,"
   req "raw hidden file"         body "$B/raw/.hidden.md"
   req "doc hidden file"         body "$B/api/doc?path=.hidden.md"
   TAG="$(curl -s -o /dev/null -D - "$B/app.js" | tr -d '\r' | awk -F': ' 'tolower($1)=="etag"{print $2}')"
@@ -684,6 +691,7 @@ for l in open(sys.argv[1]):
   echo "## meta: read and an edit"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","read":{"title":"From the file","artist":"Someone","track":3,"year":1999,"genre":"x\u0001y","odd":"no"},"fields":{"title":"Mine","year":2001,"bpm":120},"at":"0001760000000002-0000-dev1"}]}' "$B/api/meta" | metas
   echo "## meta: an older stamp loses, field by field"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":"Older","album":"Newer field"},"at":"0001760000000001-0000-dev2"}]}' "$B/api/meta" | metas
   echo "## meta: an empty value outvotes an older one"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":"","track":""},"at":"0001760000000003-0000-dev2"}]}' "$B/api/meta" | metas
+  echo "## meta: a name given in the hub (Organize), kept as a detail is"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/2-doc.md","fields":{"name":"Smith - Second (2019).md"},"at":"0001760000000003-0000-dev3"}]}' "$B/api/meta" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["items"][0]["mine"])'
   echo "## meta: the same again changes nothing"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":""},"at":"0001760000000003-0000-dev2"}]}' "$B/api/meta" | metas
   echo "## meta: bad values and a bad stamp kept out"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"year":12,"disc":1.5,"artist":7},"at":"0001760000000009-0000-dev2"},{"path":"a/1-doc.md","fields":{"album":"no stamp"},"at":"yesterday"}]}' "$B/api/meta" | metas
   echo "## meta: no file, outside, hidden: left out"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/none.md","read":{"title":"x"}},{"path":"../x","read":{"title":"x"}},{"path":"a","read":{"title":"x"}},{"path":"hub.json","read":{"title":"x"}},{"path":"notes/notes.json","read":{"title":"x"}},{"path":".hub-meta.jsonl","read":{"title":"x"}}]}' "$B/api/meta" | metas

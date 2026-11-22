@@ -980,6 +980,17 @@
   #organize :is(input[type="search"], input[type="text"], input:not([type]), select) { min-width: 0; max-width: 100%; padding: 4px 8px; border: 1px solid var(--field-edge); border-radius: var(--r-ctl); background: var(--field); color: var(--ink); font: 14px var(--head); }
   #organize select { font-size: 13px; }
   #organize .orgCount { margin: 0 0 6px; font-size: 13px; }
+  /* Names by pattern: the two fields side by side (one above the other on a phone), what they say, the new names in the table's last column */
+  #organize .orgPattern { margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--r-box); background: var(--shade); }
+  #organize .orgPatFields { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px 12px; }
+  #organize :is(.orgPatFields, .orgSide) > label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  #organize .orgPatFields input { font: 14px ui-monospace, Menlo, Consolas, monospace; }
+  #organize .orgPatHelp { margin: 6px 0 0; font-size: 12px; }
+  #organize :is(.orgPatSay, .orgPatParts) { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+  #organize .orgPatSay.bad { color: var(--bad); }
+  #organize .orgNewName { font-size: 13px; }
+  #organize .orgNewName.none { color: var(--muted); }
+  #organize .orgName.renamed { font-style: italic; }
   #organize .orgSelBar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px; padding: 6px 8px; border-radius: var(--r-box); background: var(--shade); }
   #organize .orgSelBar[hidden] { display: none; }
   #organize .orgTable { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0 0 4px; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
@@ -1058,6 +1069,7 @@
     #organize .orgCard, #organize .orgCard.withSide { width: 100%; grid-template-columns: minmax(0, 1fr); border: 0; border-radius: 0; }
     #organize .orgTop { padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
     #organize .orgSub { order: 3; flex-basis: 100%; }
+    #organize .orgPatFields { grid-template-columns: minmax(0, 1fr); }
     #organize :is(.orgTabs, .orgBody, .orgSay) { padding-left: 12px; padding-right: 12px; }
     #organize .orgSay { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
     #organize :is(input[type="search"], input[type="text"], input:not([type])) { font-size: 16px; }

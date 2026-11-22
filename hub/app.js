@@ -18,8 +18,9 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
-import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels } from './js/meta.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
+import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, withTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { CLIPS_DIR } from './js/kinds.js';
@@ -337,9 +338,11 @@ const isBookPage = (path) => /\.epub\//i.test(path);
 // A page of a book, named anywhere but among the book's own pages, says whose it is after its name: "Contents" alone
 // could be any book's. The book goes by its title, else by its file's name.
 const bookOf = (path) => path.slice(0, path.search(/\.epub\//i) + 5);
-const bookName = (path) => docOf(path)?.bookTitle || givenName(bookOf(path)).replace(/\.epub$/i, '');
+const bookName = (path) => hubNameOf(bookOf(path)).replace(/\.epub$/i, '') || docOf(path)?.bookTitle || givenName(bookOf(path)).replace(/\.epub$/i, '');
 const withBook = (path, name) => (isBookPage(path) && !name.endsWith(' - ' + bookName(path)) ? name + ' - ' + bookName(path) : name);
-const titleOf = (d) => withBook(d.path, pageTitle(d));
+// A name given in the hub is the file's title too: with its ending where the title would have been the file's name (a
+// PDF's), without it where the title is the document's own (a heading).
+const titleOf = (d) => { const own = !isBookPage(d.path) && hubNameOf(d.path); return own ? (d.title === d.path.split('/').pop() ? own : own.replace(/\.[A-Za-z0-9]{1,8}$/, '')) : withBook(d.path, pageTitle(d)); };
 // The same for what a group (#fav and the rest) holds: it was saved under the page's name alone, or a note's words.
 const shownLabel = (item) => {
   try {
@@ -11162,6 +11165,22 @@ function saysCount(folder) {
 // knows what it is, and says so by how it shows it). Anything else keeps its whole name: "notes.md" and "notes.c" are two things.
 // What a part of a path was called when it came, where the hub saved it under a shorter name because the whole was too
 // long for its system (`asked` in the list; see fit_path in hub.cpp): the list shows the name given, the path stays short.
+// The names given in the hub (22 November 2026: Organize, by pattern or by hand; a file's "name" detail, kept with its
+// details and the same on every device): what the reader calls the file wherever it names it (givenName, titleOf, a
+// book's name, a download's name). The file on the disk keeps its own, so nothing that names it by its path changes.
+let hubNames = new Map(), hubNamesAt = -1;
+function hubNameOf(path) {
+  const at = metaVer + '|' + config.root;   // another workspace has other names
+  if (hubNamesAt !== at) {
+    hubNames = new Map();
+    for (const [p, e] of metaAll().items) { const n = valueOf(e, NAME_FIELD); if (typeof n === 'string' && n) hubNames.set(p, n); }
+    hubNamesAt = at;
+  }
+  return hubNames.get(path) || '';
+}
+// A name given or taken back, here or on another device: the lists and tabs say it.
+let namesAt = 0;
+function namesChanged() { clearTimeout(namesAt); namesAt = setTimeout(() => { alikeIdx = null; renderTree(); views.forEach((_, i) => renderTabs(i)); if (org) { orgRowsAt = null; orgRepaint(); } }, 200); }
 const givenNames = new Map();
 function learnGivenNames() {
   givenNames.clear();
@@ -11171,7 +11190,7 @@ function learnGivenNames() {
     for (let i = 0; i < s.length && i < a.length; i++) if (s[i] !== a[i]) givenNames.set(s.slice(0, i + 1).join('/'), a[i]);
   }
 }
-const givenName = (path) => givenNames.get(path) || path.split('/').pop();
+const givenName = (path) => hubNameOf(path) || givenNames.get(path) || path.split('/').pop();
 const showName = (path) => { const name = givenName(path); return isMedia(path) ? name.replace(/\.[^.]+$/, '') : name; };
 // Folders as cards (a set's page; the library on the front page): for each, a picture from inside it (see
 // folderThumb), its name, and how much it holds. Pressing a card goes into the folder: to its page; or, where the
@@ -11257,8 +11276,8 @@ function metaAll() {
   for (const [p, e] of Object.entries(s.items && typeof s.items === 'object' ? s.items : {})) if (e && typeof e === 'object') items.set(p, e);
   return (metaParsed = { root: config.root, rev: Number(s.rev) || 0, held: !!s.held, items });
 }
-let metaSaveAt = 0;
-function saveMeta() { clearTimeout(metaSaveAt); metaSaveAt = setTimeout(() => { const m = metaAll(); store.set(metaKey(), { rev: m.rev, held: m.held, items: Object.fromEntries(m.items) }); }, 600); }
+let metaSaveAt = 0, metaVer = 0;
+function saveMeta() { metaVer++; clearTimeout(metaSaveAt); metaSaveAt = setTimeout(() => { const m = metaAll(); store.set(metaKey(), { rev: m.rev, held: m.held, items: Object.fromEntries(m.items) }); }, 600); }
 const metaOf = (path) => metaAll().items.get(path) || null;
 // Read from its file already (an empty `read` too: read, and it said nothing); an entry made by an edit alone has none.
 const wasRead = (e) => !!e?.read && typeof e.read === 'object';
@@ -11278,6 +11297,7 @@ function metaAnswer(r, { quiet = false } = {}) {
   overDue();
   saveMeta();
   if (list.length && !quiet) detailsChanged();
+  if (list.some((e) => e.at && NAME_FIELD in e.at)) namesChanged();
 }
 // What changed on the hub since the rev this device has, then what waits here. Once at a time. What the hub left out
 // as locked to this device ("held") is asked for again from the start once it is unlocked (afterServerUnlock).
@@ -11325,6 +11345,17 @@ async function sendDetails() {
     store.set(metaDueKey(), (store.get(metaDueKey()) || []).filter((d) => !done.has(d.path + '\u0000' + d.at)));
     if (r) metaAnswer(r);
   }
+}
+// Many files, each with fields of its own (Organize's names and details), in one go: one stamp, one save, one send.
+async function saveDetailsMany(list) {
+  if (!list.length) return;
+  const at = stamp(), m = metaAll();
+  store.set(metaDueKey(), [...(store.get(metaDueKey()) || []), ...list.map(({ path, fields }) => ({ path, fields, at }))]);
+  for (const { path, fields } of list) m.items.set(path, applyEdit(m.items.get(path) || { path }, fields, at));
+  saveMeta();
+  detailsChanged();
+  if (list.some((x) => NAME_FIELD in x.fields)) namesChanged();
+  await sendDetails();
 }
 // Written here, sent when the hub answers: `fields` only those changed, '' for "none".
 async function saveDetails(paths, fields) {
@@ -16534,6 +16565,7 @@ const orgPlanCtx = () => {
   return {
     tags: (p) => orgTagsOf(ix, p), details: (p) => detailsFor(p), exists: (p) => !!docOf(p) || orgSizes.got.has(p) || docs.some((x) => x.path.startsWith(p + '/')),
     notes: (p) => (/\.epub$/i.test(p) ? notes.filter((n) => inBook(p, n.doc)).length : counts.get(p) || 0), alike: config.alike || {},
+    nameOf: (p) => hubNameOf(p) || p.split('/').pop(),
   };
 };
 // The folders at the top and what each would become, from the Move over page's review. `due`: confirmed, not left as
@@ -16698,7 +16730,63 @@ function orgFiles(host) {
     orgSelect('Show', [['all', 'Everything'], ['untagged', 'No tag'], ['changed', 'Changed in the draft'], ['exact', 'Exact copies'], ['similar', 'Alike by name']], v.show, (x) => { v.show = x; orgView(); }),
     orgSelect('Order', ORG_COLS.flatMap(([c, n]) => [[c + ':1', `${n} ↑`], [c + ':-1', `${n} ↓`]]), `${v.sort.col}:${v.sort.dir}`, (x) => { const [col, dir] = x.split(':'); v.sort = { col, dir: Number(dir) }; orgView(); }, 'The order of the table (or press a column’s heading)'));
   const orderSel = bar.lastChild;
+  const patBtn = orgBtn(v.pattern.on ? 'Names by pattern ✓' : 'Names by pattern…', v.pattern.on ? 'main' : '', () => { v.pattern.on = !v.pattern.on; orgKeep(); orgTab('files'); }, 'Match the files’ names against a pattern with named parts, and give them new names made from those parts');
+  bar.append(patBtn);
   const count = el('p', 'sub orgCount'), selBar = el('div', 'orgSelBar');
+  // Names by pattern (js/rename.js): what the names look like now, with their parts named; what the new names are made
+  // of. The table shows only the files that match (or all, each saying), with each one's new name in the last column.
+  const pat = v.pattern, patBox = el('div', 'orgPattern');
+  let patC = null, patT = null, patMatch = new Map();
+  // Each file's parts by the pattern, with where it is ({folder}, {path}: its folders by the names the reader gives them).
+  const placeOfRow = (r) => namePlace(r.path, givenName);
+  const patOf = (r) => { if (!patMatch.has(r.path)) { const parts = patC?.tokens ? nameParts(patC, r.path.split('/').pop()) : null; patMatch.set(r.path, parts && Object.assign(parts, placeOfRow(r))); } return patMatch.get(r.path); };
+  const newNameOf = (parts) => (parts && patT && !patT.error ? formatName(withTail(pat.to, pat.tail), parts) : '');
+  const patSay = el('p', 'sub orgPatSay'), patParts = el('p', 'sub orgPatParts');
+  const readPattern = () => { patC = compileName(pat.match); patT = templateNames(pat.to); patMatch = new Map(); };
+  if (pat.on) {
+    const [mw, matchIn] = field('Names like'), [tw, toIn] = field('New names');
+    matchIn.value = pat.match; toIn.value = pat.to;
+    matchIn.placeholder = '{code:######} --- -- [{publisher}] - [{year:####}] {title} --- -- [{site}]-{*} [{author}]';
+    toIn.placeholder = '{author} - {title} ({year})';
+    matchIn.dataset.key = 'pmatch'; toIn.dataset.key = 'pto';
+    for (const box of [matchIn, toIn]) { box.spellcheck = false; box.autocapitalize = 'off'; }
+    let typing = 0;
+    const typed = () => { clearTimeout(typing); typing = setTimeout(() => { pat.match = matchIn.value; pat.to = toIn.value; readPattern(); orgView(); }, 200); };
+    matchIn.oninput = typed; toIn.oninput = typed;
+    const only = el('label', 'checkRow'), onlyBox = el('input'), asDetails = el('label', 'checkRow'), detailsBox = el('input');
+    onlyBox.type = detailsBox.type = 'checkbox';
+    onlyBox.checked = pat.only; detailsBox.checked = pat.details;
+    only.append(onlyBox, ' show only the files that match');
+    asDetails.append(detailsBox, ' also write title, author, album, year… as details');
+    asDetails.title = 'Parts named title, author (or artist), albumArtist, album, year, track, disc or genre are written into the files’ details too';
+    onlyBox.onchange = () => { pat.only = onlyBox.checked; orgView(); };
+    detailsBox.onchange = () => { pat.details = detailsBox.checked; orgKeep(); };
+    const help = el('p', 'sub orgPatHelp', '{name} any text · {name:####} digits, one # each · {name:#+} any number of digits · {*} anything, not kept · the rest is the names’ own text (a space matches spaces or _). New names: the same parts, :upper :lower :title for their case; the ending (.pdf) is kept unless {ext} is used; {name} is the old name, {folder} the folder’s, {path} every folder’s. To add the folder to every name as it is: {title} for both.');
+    const tail = orgSelect('Folder at the end', [['', 'nothing added at the end'], ['folder', 'its folder’s name at the end'], ['path', 'its whole path at the end']], pat.tail, (x) => { pat.tail = x; orgView(); }, 'Put the folder the file is in (its last part, or every folder above it too) at the end of each new name, before its ending');
+    const lately = (v.patterns || []).length ? orgSelect('Used lately', [['', 'Used lately…'], ...v.patterns.map((x, i) => [String(i), `${x.match}  →  ${x.to}`])], '', (i) => { const x = v.patterns[Number(i)]; if (!x) return; pat.match = x.match; pat.to = x.to; orgKeep(); orgTab('files'); }, 'A pattern and new names used before') : null;
+    const pickAll = orgBtn('Pick those that match', '', () => { const s = sel(); for (const r of shown) if (patOf(r)) s.add(r.path); setSel(s); }, 'Add every file shown that matches to what is picked');
+    const put = orgBtn('Put the new names in the draft', 'main', () => putNames(), 'The picked files that match, or, with none picked, every file shown that matches');
+    const grid = el('div', 'orgPatFields');
+    grid.append(mw, tw);
+    const acts = el('div', 'orgInline');
+    acts.append(tail, only, asDetails, ...(lately ? [lately] : []), pickAll, put);
+    patBox.append(grid, help, patSay, patParts, acts);
+  }
+  readPattern();
+  // The new names put in the draft: for the picked files that match, else every file shown that matches.
+  const putNames = () => {
+    if (patC?.error || patT?.error) return orgSay(patC?.error || patT?.error);
+    const s = sel(), matching = shown.filter((r) => patOf(r)), picked = matching.filter((r) => s.has(r.path)), targets = picked.length ? picked : matching;
+    if (!targets.length) return orgSay('No file shown matches the pattern.');
+    const pl = namePlan(targets.map((r) => ({ path: r.path, name: r.path.split('/').pop(), place: placeOfRow(r) })), pat.match, pat.to, { tail: pat.tail });
+    if (pl.error) return orgSay(pl.error);
+    const over = setNames(d, Object.fromEntries(pl.renamed.map((x) => [x.path, x.to])));
+    let detailed = 0;
+    if (pat.details) for (const x of pl.renamed) { const f = detailsFrom(x.parts); if (Object.keys(f).length) { setFields(d, [x.path], f); detailed++; } }
+    keepPattern(d, pat.match, pat.to);
+    orgChanged();
+    orgSay(`New names in the draft for ${countOf(pl.renamed.length - over, 'file')}${picked.length ? ' (the picked that match)' : ''}${pl.same ? `; ${pl.same} already so` : ''}${detailed ? `; details for ${detailed}` : ''}${pl.clashes.length ? `; ${countOf(pl.clashes.length, 'name')} given to more than one file in one folder (shown alike; they stay apart files)` : ''}${over ? `; ${over} could not be held (apply, then go on)` : ''}.`);
+  };
   const table = el('div', 'orgTable'), headRow = el('div', 'orgRow orgHead'), scroll = el('div', 'orgScroll'), space = el('div', 'orgSpace');
   const allBox = el('input');
   allBox.type = 'checkbox';
@@ -16714,7 +16802,7 @@ function orgFiles(host) {
   }
   scroll.append(headRow, space);   // the heading in the scrolling box, held at its top: a narrow window scrolls both sideways together
   table.append(scroll);
-  host.append(bar, count, selBar, table);
+  host.append(bar, ...(pat.on ? [patBox] : []), count, selBar, table);
   const ROW = () => (phone.matches ? 56 : 34);
   let shown = [], drawn = new Map(), last = -1;
   const sel = () => new Set(v.sel);
@@ -16760,11 +16848,17 @@ function orgFiles(host) {
     for (const t of r.adds.slice(0, 4)) tags.append(el('span', 'orgTag add', '+#' + t));
     for (const t of r.tags.filter((t) => t.off).slice(0, 2)) tags.append(el('span', 'orgTag off', '#' + t.tag));
     if (live.length + r.adds.length > 8) tags.append(el('small', '', `+${live.length + r.adds.length - 8}`));
-    const name = cell('orgName', r.name, r.path);
+    const name = cell('orgName', r.newName || r.name, r.newName ? `${r.path}\nnamed in the draft: ${r.newName}` : r.path);
+    if (r.newName) name.classList.add('renamed');
     if (r.exact >= 0) name.prepend(el('span', 'orgMark', '='));
     else if (r.similar >= 0) name.prepend(el('span', 'orgMark', '≈'));
     const when = (t) => cell('orgDate', whenText(t), t ? new Date(t * 1000).toLocaleString() : '');
-    row.append(c0, name, cell('orgDir', r.folder ? r.folder + '/' : 'at the top', r.folder), cell('orgKind', kindText(r.kind)), cell('orgType', r.type), cell('orgSize', sizeText(r.size)), when(r.changed), when(r.added), when(r.opened), tags);
+    let lastCell = tags;
+    if (pat.on) {   // the new name the pattern would give, in the place of the tags
+      const parts = patOf(r), to = newNameOf(parts);
+      lastCell = cell('orgNewName' + (to ? '' : ' none'), parts ? (to ? '→ ' + to : patT?.error ? 'matches' : '→') : 'no match', to || '');
+    }
+    row.append(c0, name, cell('orgDir', r.folder ? r.folder + '/' : 'at the top', r.folder), cell('orgKind', kindText(r.kind)), cell('orgType', r.type), cell('orgSize', sizeText(r.size)), when(r.changed), when(r.added), when(r.opened), lastCell);
     // On a phone, one line under the name: the time ordered by first, when the order is by one.
     const byTime = ({ changed: 'changed', added: 'added', opened: 'opened' })[v.sort.col], first = byTime ? (r[byTime] ? `${byTime} ${whenText(r[byTime])}` : `not ${byTime === 'opened' ? 'opened here' : byTime === 'added' ? 'known when added' : 'dated'}`) : '';
     row.append(cell('orgLine2', [first, kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' ')].filter(Boolean).join(' · ')));
@@ -16780,6 +16874,16 @@ function orgFiles(host) {
   org.paintTable = () => {
     const rows = orgRows(), s = sel();
     shown = sortRows(filterRows(rows, v), v.sort);
+    if (pat.on) {
+      const before = shown.length;
+      const matching = patC?.tokens ? shown.filter((r) => patOf(r)) : [];
+      if (pat.only && patC?.tokens) shown = matching;
+      headRow.querySelector('.orgSort[data-col="tags"]').textContent = 'New name';
+      const s = sel(), first = matching[0] && patOf(matching[0]);
+      patSay.textContent = patC?.error ? patC.error : `${matching.length} of ${countOf(before, 'file')} shown match${matching.some((r) => s.has(r.path)) ? ` · ${matching.filter((r) => s.has(r.path)).length} of them picked: only those get new names` : ''}${patT?.error && pat.to ? ' · ' + patT.error : ''}`;
+      patSay.classList.toggle('bad', !!(patC?.error || (pat.to && patT?.error)));
+      patParts.textContent = first ? 'The first: ' + patC.names.map((n) => `${n} = “${first[n]}”`).join(' · ') : '';
+    }
     orderSel.value = `${v.sort.col}:${v.sort.dir}`;   // the menu follows a heading pressed
     for (const b of headRow.querySelectorAll('.orgSort')) { b.classList.toggle('on', b.dataset.col === v.sort.col); b.setAttribute('aria-sort', b.dataset.col === v.sort.col ? (v.sort.dir === 1 ? 'ascending' : 'descending') : 'none'); }
     space.style.height = shown.length * ROW() + 'px';
@@ -16845,6 +16949,19 @@ function orgOpenSide(path, again = false) {
   const addRow = el('div', 'orgInline');
   addRow.append(tagIn, go);
   side.append(chips, addRow);
+  // The name the hub shows (by pattern in Files, or here by hand): the file on the disk keeps its own.
+  side.append(el('h5', '', 'Name in the hub'));
+  const own = path.split('/').pop(), now = hubNameOf(path), [nw, nameIn] = field(r.newName ? 'In the draft' : now ? 'Given in the hub' : 'Its own name, as on the disk');
+  nameIn.value = r.newName || now || own;
+  nameIn.maxLength = 200;
+  nameIn.dataset.key = 'sideName';
+  nameIn.onchange = () => {
+    const typed = cleanFileName(nameIn.value) || own, hub = now || own;
+    setNames(d, { [path]: typed === hub ? null : typed });   // as the hub has it already: nothing in the draft
+    orgChanged();
+  };
+  side.append(nw, el('p', 'sub', r.newName || now ? `On the disk: ${own}. Notes, tags and copies on devices follow the file, not its name.` : 'A name given here is what the reader calls it everywhere; the file on the disk keeps this one.'));
+  if (r.newName) { const back = orgBtn('↺ not this name', 'quiet', () => { setNames(d, { [path]: null }); orgChanged(); }); side.append(back); }
   // Details.
   side.append(el('h5', '', 'Details'));
   const sound = isAudio(path) || isVideo(path), fields = sound ? FIELDS : ['title', 'artist', 'year', 'genre'], grid = el('div', 'detailsGrid');
@@ -17253,6 +17370,7 @@ function orgChangesTab(host) {
     else if (l.kind === 'add') item(`Put #${l.tag} on ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
     else if (l.kind === 'drop') item(`Take #${l.tag} off ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
     else if (l.kind === 'meta') item(`${DETAIL_NAMES[l.field]}: ${l.value === '' ? 'none' : `“${l.value}”`} on ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
+    else if (l.kind === 'names') item(`New names for ${countOf(l.paths.length, 'file')}`, l.examples.map(([a, b]) => `${a} → ${b}`).join('; ') + (l.paths.length > 3 ? ` and ${l.paths.length - 3} more` : '') + ' (the files on the disk keep their own)', undo, 'Every new name taken back (one at a time: the file’s side in Files)');
     else if (l.kind === 'coll') item(`New collection “${l.name}”`, [l.tags.length ? 'gathers ' + l.tags.map((t) => '#' + t).join(' ') : '', l.paths.length ? `${countOf(l.paths.length, 'file')} put in it` : ''].filter(Boolean).join('; '), undo);
     else if (l.kind === 'same') item('Versions of one document', few(l.paths), undo);
     else if (l.kind === 'apart') item('Not the same document', l.paths.join(' and '), undo);
@@ -17400,10 +17518,18 @@ async function orgApply(say) {
   if (!done('details')) {
     if (plan.meta.length) {
       say('Writing the details…');
-      for (const m of plan.meta) await saveDetails(m.paths, m.fields);
+      await saveDetailsMany(plan.meta.flatMap((m) => m.paths.map((path) => ({ path, fields: m.fields }))));
       said.push(`Details written for ${countOf(plan.meta.reduce((n, m) => n + m.paths.length, 0), 'file')}${store.get(metaDueKey())?.length ? ' (some still waiting to be sent: they go when the hub answers)' : ''}.`);
     }
     mark('details');
+  }
+  if (!done('names')) {
+    if (plan.names.length) {
+      say('Writing the new names…');
+      await saveDetailsMany(plan.names.map((x) => ({ path: x.path, fields: { [NAME_FIELD]: x.name } })));
+      said.push(`New names for ${countOf(plan.names.length, 'file')}, shown everywhere in the reader (the files on the disk keep theirs)${store.get(metaDueKey())?.length ? '; some still waiting to be sent: they go when the hub answers' : ''}.`);
+    }
+    mark('names');
   }
   if (!done('remove')) {
     let n = 0;
