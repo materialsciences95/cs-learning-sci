@@ -79,6 +79,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/autokeep.mjs
       - name: Kinds (hub/js/kinds.js), what each thing is and how a Kind's page groups them
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/kinds.mjs
+      - name: Keyboard shortcuts (hub/js/keys.js), which press is which on a Mac and elsewhere
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/keys.mjs
       - name: Tags (hub/js/tags.js), nested names and the records that carry a rename or a removal across
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tags.mjs
       - name: The rule language (hub/js/rules.js), what a collection takes in and leaves out

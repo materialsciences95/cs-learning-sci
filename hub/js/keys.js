@@ -1,0 +1,130 @@
+// The reader's keyboard shortcuts (22 November 2026, asked): which key does what, how each is written for this
+// computer, and which press a keydown is. Nothing of the reader in it: app.js does what each one names (`runKey`), and
+// the list it draws (`showKeys`, the "?" dialog) and the flyout's letters come from here, so the keys are said in one
+// place. `npm run test:keys`.
+//
+// `mod` is ⌘ on a Mac and Ctrl elsewhere. Keys are matched by where they are on the keyboard (`code`), not by what they
+// type, so ⌥ on a Mac (which types ¡ ™ £ …) and another keyboard layout's letters press the same shortcut.
+//
+// Some of the keys asked for are the system's or the browser's and never reach a page: ⌘Tab and ⌘Space (macOS),
+// ⌘1 to ⌘8 in a browser's tab (they choose its tabs), Ctrl+N and Ctrl+Tab in a browser's tab on Windows and Linux.
+// Each such shortcut has a second key that any page is given (`alt`), said beside it; and where a key is the browser's
+// only in a tab, an installed hub (its own window, with no tabs) has it too. `gone` says which, for the list.
+
+// [id, keys, what it does, (note for the list)]. A key: modifiers joined by "+", then the key ("mod+shift+space").
+export const SHORTCUTS = [
+  ['nav', ['mod+o'], 'Open or close the way around: the file list, or the search in Search mode'],
+  ['searchMode', ['mod+1', 'alt+1'], 'Switch to Search mode (the search is the way around)', 'tab'],
+  ['listMode', ['mod+2', 'alt+2'], 'Switch to the file list', 'tab'],
+  ['tags', ['mod+3', 'alt+3'], 'Tag what is open, or put it in a collection', 'tab'],
+  ['music', ['mod+7', 'alt+7'], 'Music', 'tab'],
+  ['themes', ['mod+8', 'alt+8'], 'Choose a theme (the arrows try each, Enter keeps it)', 'tab'],
+  ['settings', ['mod+,', 'alt+,'], 'Settings, in either mode (also: ⌘ and ⇧ pressed together and let go)'],
+  ['notes', ['ctrl+n', 'alt+n'], 'Open or close the notes on the right', 'ctrlN'],
+  ['zoomIn', ['mod+='], 'Larger: a PDF\'s pages, or the text'],
+  ['zoomOut', ['mod+-'], 'Smaller'],
+  ['zoomReset', ['mod+0'], 'Back to the usual size'],
+  ['nextTab', ['ctrl+tab', 'alt+]'], 'Next tab (through both panes; also with the tabs put away)', 'ctrlTab'],
+  ['prevTab', ['ctrl+shift+tab', 'alt+['], 'Tab before', 'ctrlTab'],
+  ['apps', ['mod+shift+space', 'alt+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
+  ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
+  ['closeTab', ['alt+w'], 'Close the tab in front'],
+  ['closeRight', ['alt+shift+w'], 'Close the right pane'],
+  ['find', ['mod+f'], 'Find in what is open'],
+  ['search', ['mod+k', '/'], 'Search'],
+  ['help', ['?'], 'These shortcuts'],
+].map(([id, keys, says, gone]) => ({ id, keys, says, gone: gone || '' }));
+
+// Over the flyout (words selected, or a highlight pressed): what each key does there. Listed, and shown as small letters
+// over its buttons on a computer (`hint`).
+export const FLYOUT_KEYS = [
+  { keys: ['enter'], says: 'Highlight in the colour in use (or the one chosen with the arrows)', hint: '↵' },
+  { keys: ['arrowright', 'arrowleft'], says: 'Choose another colour', hint: '→' },
+  { keys: ['a', 'n', 'tab', 'ctrl+n'], says: 'Write a note on it (the note box)', hint: 'A' },
+  { keys: ['v'], says: 'A voice memo on it: records at once, once you have said yes the first time', hint: 'V' },
+  { keys: ['escape'], says: 'Put the flyout away' },
+];
+
+// Why a key may never reach the page, said under it in the list.
+export const GONE = {
+  tab: '⌘1 to ⌘8 choose a browser\'s tabs: in a browser tab use ⌥ and the number; the installed hub has both',
+  ctrlN: 'Ctrl+N is a new window on Windows and Linux: there, Alt+N',
+  ctrlTab: 'Ctrl+Tab is the browser\'s in a browser tab (⌘Tab is the Mac\'s own, never a page\'s): Alt+] and Alt+[ always work',
+  space: '⌘Space is Spotlight\'s, never a page\'s: ⌘⇧Space, or ⌥Space',
+};
+
+const CODES = { ',': 'Comma', '.': 'Period', '=': 'Equal', '-': 'Minus', '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', '/': 'Slash', space: 'Space', tab: 'Tab', enter: 'Enter', escape: 'Escape', arrowright: 'ArrowRight', arrowleft: 'ArrowLeft' };
+function parse(key) {
+  if (key === '?' || key === '/') return { char: key };   // by what it types: "?" is a shifted key on most layouts, not all
+  const parts = key.split('+'), last = parts.pop() || '+';
+  const code = /^[a-z]$/.test(last) ? 'Key' + last.toUpperCase() : /^[0-9]$/.test(last) ? 'Digit' + last : CODES[last] || last;
+  return { code, mod: parts.includes('mod'), ctrl: parts.includes('ctrl'), alt: parts.includes('alt'), shift: parts.includes('shift') };
+}
+// Whether a keydown is this key. On a Mac, `mod` is ⌘ and `ctrl` the Control key; elsewhere both are Ctrl. Every
+// modifier not named must be up, except Shift for "mod+=" (the + is a shifted = on most keyboards) and the numeric pad.
+export function pressed(e, key, mac) {
+  const k = parse(key);
+  if (k.char) return e.key === k.char && !e.metaKey && !e.ctrlKey && !e.altKey;
+  const meta = !!e.metaKey, ctrl = !!e.ctrlKey;
+  const wantMeta = mac ? k.mod : false, wantCtrl = mac ? k.ctrl : k.mod || k.ctrl;
+  if (meta !== wantMeta || ctrl !== wantCtrl || !!e.altKey !== k.alt) return false;
+  if (k.code === 'Equal') return e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+' || e.key === '=';
+  if (k.code === 'Minus') return (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') && !e.shiftKey;
+  if (k.code === 'Digit0') return (e.code === 'Digit0' || e.code === 'Numpad0') && !e.shiftKey;
+  return e.code === k.code && !!e.shiftKey === k.shift;
+}
+// The shortcut a keydown is, or null. `typing`: the press was in a box of text, where only ⌘ (Ctrl) keys count (a
+// letter, ? or ⌥ and a key type there; Ctrl+N moves down a line in a Mac's text).
+export function shortcutOf(e, mac, typing = false) {
+  for (const s of SHORTCUTS) for (const key of s.keys) {
+    if (typing && !key.startsWith('mod+')) continue;
+    if (pressed(e, key, mac)) return s.id;
+  }
+  return null;
+}
+// The flyout's key for a keydown: 'enter', 'next', 'prev', 'note', 'voice', 'away', or null.
+export function flyoutKeyOf(e, mac) {
+  const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+  if (plain && e.key === 'Enter' && !e.shiftKey) return 'enter';
+  if (plain && !e.shiftKey && e.key === 'ArrowRight') return 'next';
+  if (plain && !e.shiftKey && e.key === 'ArrowLeft') return 'prev';
+  if (plain && !e.shiftKey && (e.code === 'KeyA' || e.code === 'KeyN' || e.key === 'Tab')) return 'note';
+  if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'KeyN') return 'note';
+  if (plain && !e.shiftKey && e.code === 'KeyV') return 'voice';
+  if (e.key === 'Escape') return 'away';
+  return null;
+}
+// How a key is written on this computer: "⌘⇧Space" on a Mac, "Ctrl+Shift+Space" elsewhere.
+export function keyLabel(key, mac) {
+  if (key === '?' || key === '/') return key;
+  const parts = key.split('+'), last = parts.pop() || '+';
+  const name = { space: 'Space', tab: 'Tab', enter: 'Enter', escape: 'Esc', arrowright: '→', arrowleft: '←', '=': mac ? '+' : '+', '-': '−' }[last] || last.toUpperCase();
+  if (mac) return parts.map((p) => ({ mod: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧' }[p])).join('') + name;
+  return [...parts.map((p) => ({ mod: 'Ctrl', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift' }[p])), name].join('+');
+}
+// ⌘ and ⇧ pressed together and let go with nothing else pressed (asked: "cmd + shift to open settings"). A key held
+// longer than `most` ms, or any other key between, is not it: ⌘⇧4 (a picture of the screen) and the like stay theirs.
+export function chordTap(mac, most = 700) {
+  const held = new Set(), modName = mac ? 'Meta' : 'Control';
+  let at = 0, both = false, spoiled = false;
+  const ours = (e) => e.key === modName || e.key === 'Shift';
+  return {
+    down(e) {
+      if (!ours(e)) { spoiled = true; return; }
+      if (!held.size) { at = e.timeStamp; both = false; spoiled = !!e.altKey || (mac ? e.ctrlKey : e.metaKey); }
+      held.add(e.key);
+      if (held.size === 2) both = true;
+    },
+    // true: it was the tap. Called on every keyup.
+    up(e) {
+      if (!ours(e)) { if (held.size) spoiled = true; return false; }
+      held.delete(e.key);
+      if (held.size) return false;
+      const was = both && !spoiled && e.timeStamp - at <= most;
+      both = false;
+      spoiled = false;
+      return was;
+    },
+    reset() { held.clear(); both = false; spoiled = false; },
+  };
+}

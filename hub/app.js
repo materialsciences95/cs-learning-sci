@@ -20,6 +20,7 @@ import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_M
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels } from './js/meta.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
+import { SHORTCUTS, FLYOUT_KEYS, GONE, shortcutOf, flyoutKeyOf, keyLabel, chordTap } from './js/keys.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
 
@@ -755,8 +756,12 @@ function setNotesOpen(open) {
 // (state.bareSide, kept apart from the choice made upright, state.bare), and a press on the strip along the page's top
 // edge (#bareEdge), or the gear, brings them back.
 const sidewaysNow = () => matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').matches;
-const bareOn = () => (sidewaysNow() ? state.bareSide ?? true : !!state.bare);
-function setBare(on) { if (sidewaysNow()) state.bareSide = on; else state.bare = on; save(); paintBare(); }
+// A PDF in front on a computer is read full screen to begin with (22 November 2026, asked: "pdfs full screen mode is
+// default"): the bars are away for it unless brought back for PDFs (state.barePdf, kept apart from the choice made
+// for everything else, state.bare), and come back as they were when something else is in front (chrome → paintBare).
+const pdfFront = () => !phone.matches && isPdf(activeDoc() || '');
+const bareOn = () => (sidewaysNow() ? state.bareSide ?? true : pdfFront() ? state.barePdf ?? true : !!state.bare);
+function setBare(on) { if (sidewaysNow()) state.bareSide = on; else if (pdfFront()) state.barePdf = on; else state.bare = on; save(); paintBare(); }
 function paintBare() {
   const on = bareOn(), b = $('bare');
   document.body.classList.toggle('bare', on);
@@ -837,7 +842,7 @@ $('mFind').onclick = () => openFind();
 bareBar.append(bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
-  if (sidewaysNow()) state.bareSide = false; else state.bare = false;
+  if (sidewaysNow()) state.bareSide = false; else if (pdfFront()) state.barePdf = false; else state.bare = false;
   paintBare();
   if (seekOn()) { save(); openSeek(); setSettingsOpen(true); return; }
   setSideOpen(true);
@@ -6497,8 +6502,11 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
   // beside it, so the note's document stays where it is.
   if (looking && !looking.ending && !phone.matches && !back && !starting && pane === looking.pane && path !== looking.doc) side = true;
-  // Opened while writing (an app with `beside`: Writings) goes beside it on a computer, so the writing stays in sight.
-  if (!phone.matches && !back && !starting && hubAppOf(state.panes[pane]?.active)?.beside && path !== state.panes[pane]?.active) side = true;
+  // Opened while writing (an app with `beside`: Writings) goes in a tab of its own beside it, in the same pane, so the
+  // writing stays one press away (22 November 2026, asked: nothing opens on the right unless asked for; it went to the
+  // right pane before). The right pane is asked for: ⌥\\ or "to the right" on the tab bar, ⇧Enter in the apps, a
+  // ⌘/Ctrl/Alt press on a line (aside).
+  if (!back && !starting && !side && hubAppOf(state.panes[pane]?.active)?.beside && path !== state.panes[pane]?.active) keep = true;
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
   // Asked for the other side while it is open on this one (the tab bar's "open on right" / "to other side", or the
@@ -6771,11 +6779,22 @@ function renderTabs(pane) {
     };
     bar.append(tab);
   }
+  // Moving a tab across, and on the right pane closing it (22 November 2026, asked: "easier to close a right tab when
+  // it's open, move it over"): the right pane's bar ends with "← main" and "× close", together and always in sight
+  // however many tabs it has (.rightActs, held at the bar's right end), each with its key (keyLabel); the main pane's
+  // with "to the right →".
   if (p.active) {
-    const split = el('button', 'split', state.panes.length > 1 ? 'to other side' : 'open on right');
-    split.title = state.panes.length > 1 ? 'Move this document to the other pane' : 'Move this document to a pane on the right';
+    const right = pane === 1 && state.panes.length > 1;
+    const split = el('button', 'split' + (right ? ' toMain' : ''), right ? '← main' : 'to the right →');
+    split.title = (right ? 'Move this document to the main pane' : state.panes.length > 1 ? 'Move this document to the right pane' : 'Open this document in a pane on the right') + ` (${keyLabel('alt+\\', MAC)})`;
     split.onclick = () => openDoc(p.active, { pane, side: true });
-    bar.append(split);
+    if (right) {
+      const acts = el('span', 'rightActs'), shut = el('button', 'split closeRight', '× close');
+      shut.title = `Close the right pane and its tabs (${keyLabel('alt+shift+w', MAC)})`;
+      shut.onclick = () => closeRightPane();
+      acts.append(split, shut);
+      bar.append(acts);
+    } else bar.append(split);
   }
   // On a phone, at the end of the bar: the list of files, to open one more from (see addTab).
   const add = el('button', 'newTab keep', '+');
@@ -7030,6 +7049,7 @@ async function drawDoc(pane, hash, keepScroll) {
           dressBook(v);
           d.addEventListener('pointermove', (e) => frameHere(v, e.target), { passive: true });   // focus: the block under the pointer
         }
+        d.addEventListener('keydown', keysIn, true);   // the shortcuts and the flyout's keys, pressed inside the page (see keysIn)
         if (frame.step) d.addEventListener('keydown', (e) => { if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) stepKey(e); });
         // Find from inside the page too (a key pressed in a frame is the frame's), and what was found painted on it again.
         d.addEventListener('keydown', (e) => { if (e.key === 'f' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && openFind()) e.preventDefault(); });
@@ -7764,7 +7784,6 @@ async function playTrack(path, start = true) {
   // A track playing gives way to this one: with crossfade on, it fades out in an element of its own as this fades in.
   const turn = ++playTurn;   // a track asked for after this one, while this one is still being read, wins
   const fadeFrom = start && fadeOn() && music.path && !player.paused && !player.ended && !player.error && player.currentTime > 0.2;
-  const fromSilence = start && (!music.path || player.paused || player.ended);   // nothing was playing (12 November 2026, asked)
   endFade();   // a fade still under way ends here: its old track stops
   fadeAsked = null;
   if (start) { wanted = true; cut = false; }
@@ -7809,9 +7828,8 @@ async function playTrack(path, start = true) {
   sayHeard(true);
   readyNext();
   if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
-  // Played from silence on a computer: the player opens in the right pane, beside what is being read, unless a pane
-  // shows it already. Not on a phone (one pane: it would cover what is read) or when the player is what is open.
-  if (fromSilence && !phone.matches && !state.panes.some((x) => isAudio(x?.active || ''))) openDoc(path, { pane: 0, side: true });
+  // Played from silence, nothing is opened (22 November 2026, asked: nothing opens on the right by itself; the player
+  // opened in the right pane here before). It is under the list (#mini), whose → opens it on the right when wanted.
 }
 // Next, or previous. "Previous" first goes back to the start of the track; a
 // second press within three seconds goes to the track before.
@@ -8358,11 +8376,11 @@ function renderPlayers() {
     mini.replaceChildren(title, row);
   } else if (music.path) {
     const title = el('a', '', '♪ ' + name);
-    title.title = phone.matches ? 'Open the player and the queue, from the foot of the screen' : 'Open the player and playlist to the side; press again to open it in the main pane';
-    // The player opens to the right first, leaving what is being read where it is.
-    // With the player already there, the next press opens it in the main pane. On a phone, which shows one pane, it
-    // rises from the foot of the screen instead (openPlaySheet), over the list and whatever is open.
-    title.onclick = () => (phone.matches ? openPlaySheet() : openDoc(music.path, isAudio(state.panes[1]?.active) ? { pane: 0 } : { pane: 0, side: true }));
+    title.title = phone.matches ? 'Open the player and the queue, from the foot of the screen' : 'Open the player and playlist in the main pane (→ beside it: on the right)';
+    // The player opens in the main pane, in a tab of its own (22 November 2026, asked: nothing on the right unless asked
+    // for; it opened to the right first before). The → beside it is the right. On a phone, which shows one pane, it rises
+    // from the foot of the screen instead (openPlaySheet), over the list and whatever is open.
+    title.onclick = () => (phone.matches ? openPlaySheet() : openDoc(music.path, { pane: 0, keep: true }));
     // Beside the name, the same two ways said plainly (12 November 2026, asked): ○ opens the player here, in the main
     // pane; → in the right pane (not on a phone, which shows one pane).
     const head = el('div', 'mini-head'), here = el('button', 'ic mini-open', '○');
@@ -9844,7 +9862,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   };
   less.onclick = () => setZoom(zoom / 1.25);
   more.onclick = () => setZoom(zoom * 1.25);
-  v.zoom = { path, by: (times) => setZoom(zoom * times) };   // for the small − and + over the page while the bars are away
+  v.zoom = { path, by: (times) => setZoom(zoom * times), set: (z) => setZoom(z) };   // `set`: ⌘0 (zoomKey)   // for the small − and + over the page while the bars are away
   // Two fingers on the pages make them larger or smaller, as − and + do, the spot between the fingers staying under
   // them. While the fingers move the pages are stretched as they were drawn; when they lift, drawn again at the size.
   const pz = { d: 0, z: 1, live: 1 };
@@ -11624,6 +11642,13 @@ window.addEventListener('message', async (e) => {
   const app = HUB_APPS.find((a) => a.id === frame.dataset.app);
   if (!app) return;
   const answer = (x) => e.source.postMessage({ shelf: 'answer', id: d.id, ...x }, '*');
+  // A key of the reader's shortcuts pressed in the app (its frame keeps its keys): only what keys.js names does anything.
+  if (d.hubKey && typeof d.hubKey === 'object') {
+    const k = d.hubKey, str = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '');
+    const id = shortcutOf({ code: str(k.code, 32), key: str(k.key, 8), metaKey: !!k.metaKey, ctrlKey: !!k.ctrlKey, altKey: !!k.altKey, shiftKey: !!k.shiftKey }, MAC);
+    if (id && !['find', 'search', 'help'].includes(id) && !gateOpen()) runKey(id);
+    return;
+  }
   if (typeof d.openOutside === 'string' && outsideUrl(d.openOutside)) return goOutside(d.openOutside);   // a link out of the app: asked about first
   if (d.shelf === 'pref' && typeof d.key === 'string' && d.key.length <= 100) {
     const p = { ...(store.get(appPrefsKey(app)) || {}) };
@@ -11878,14 +11903,14 @@ async function wrMessage(d, answer, frame) {
   if (d.w === 'pick') return answer({ items: await wrPick() });
   if (d.w === 'search') { wrSearch(); return answer({ ok: true }); }
   if (d.w === 'source' && d.emb && typeof d.emb === 'object') {
-    const e = d.emb, side = !phone.matches;
+    const e = d.emb, side = false;   // a tab of its own beside the writing's, in the same pane (openDoc: `beside`); not the right pane unless asked (22 November 2026)
     if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
     else if (typeof e.path === 'string' && docOf(e.path) && !gateOf(e.path)) openDoc(e.path, { side });
     return answer({ ok: true });
   }
   if (d.w === 'openPublished' && typeof d.slug === 'string') {
     const path = WR_PUB + d.slug.replace(/[^a-z0-9-]/g, '') + '.md';
-    if (docOf(path)) openDoc(path, { side: !phone.matches }); else sayHere('Not on the hub yet: it is sent when the hub answers.');
+    if (docOf(path)) openDoc(path); else sayHere('Not on the hub yet: it is sent when the hub answers.');   // beside the writing, in its pane
     return answer({ ok: true });
   }
   answer({ ok: false });
@@ -14617,6 +14642,7 @@ function chrome({ notes: withNotes = true } = {}) {
   const now = state.active + '\n' + activeDoc(), moved = now !== focused;
   if (moved) {
     focused = now;
+    paintBare();   // a PDF in front is read with the bars away (pdfFront)
     if (pageFind && (pageFind.pane !== state.active || pageFind.key !== findKeyOf(activeDoc()))) endFind();   // the find bar is the page's, or the book's
     pendingQuote = '';
     pendingTime = null;
@@ -19279,7 +19305,8 @@ let touchTimer;
 // The engine draws it and says what was pressed; what each press does is the reader's. Its look is the reader's theme,
 // through the engine's --mg-flyout-* variables (index.html).
 let flyHl = null;   // the highlight the flyout was shown over, if any
-const fly = new Flyout({ element: $('flyout'), actions: {
+// What each press does, kept by name so the keys over the flyout (flyKey, "keyboard shortcuts") do the same.
+const flyActs = {
   type: (id) => pickType(id),
   // On a fresh selection, "note" highlights it first; the highlight is then the one being annotated: the box says so.
   note: async () => { if (!flyHl) await highlightSelection(curType().id); input.focus(); },
@@ -19301,7 +19328,8 @@ const fly = new Flyout({ element: $('flyout'), actions: {
     else if (!editingNote && !replyTo) return startAnnotation(hl);
     input.focus();
   } }),
-} });
+};
+const fly = new Flyout({ element: $('flyout'), actions: flyActs });
 // What the flyout is placed against for words selected: on a touch screen the end of the selection, where the finger
 // left the last handle, so that it goes beside the words (the engine's `side`, its default there) and iOS's own Copy and
 // Look Up menu, over or under them, does not cover it; elsewhere the words' whole box, with the flyout above them.
@@ -20334,6 +20362,327 @@ if ('serviceWorker' in navigator) {
 }
 $('fresh').onclick = () => location.reload();
 $('moved').onclick = () => { location.href = '/'; };
+
+// ---- keyboard shortcuts (22 November 2026, asked) ----------------------------------------------------------------
+// One list of keys (js/keys.js: what each is, how it is written here, which press a keydown is); what each does is
+// here (runKey). ⌘ on a Mac, Ctrl elsewhere. Some keys asked for are the system's or the browser's and never reach a
+// page (⌘Tab, ⌘Space; ⌘1…⌘8 and Ctrl+Tab in a browser's tab; Ctrl+N on Windows and Linux): each has a second key
+// that does, said beside it in the list ("?", showKeys). Over the flyout (words selected, a highlight pressed) the
+// keys are its own (flyKey): Enter highlights, the arrows choose a colour, A, N, Tab or Ctrl+N write a note, V
+// records; on a computer small letters over its buttons say so (paintFlyKeys), unless turned off in the list.
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+const typingIn = (e) => !!e.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+// A key pressed inside a page shown in a frame (a book's page, an HTML page) arrives there: it is handed to the same
+// two listeners (the frame's own keys for its arrows come after, and are stopped when the flyout takes them).
+function keysIn(e) { flyKey(e); if (!e.defaultPrevented) shortcutKey(e); }
+
+// The flyout's keys. `flyAt`: the colour the arrows are on (an index of the swatches), null until an arrow is pressed.
+let flyAt = null;
+const flyEl = $('flyout');
+const flySwatches = () => [...flyEl.querySelectorAll('.mg-fl-sw:not(.mg-fl-one)')];
+function flyKey(e) {
+  if (!fly.shown || flyEl.hidden || gateOpen() || typingIn(e)) return;
+  const k = flyoutKeyOf(e, MAC);
+  if (!k) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const hl = flyHl, here = flyEl.querySelector('.mg-fl-here');
+  if (k === 'away') { hideFlyout(); flyAt = null; return; }
+  if (k === 'enter') {
+    if (here) return here.click();   // picking a link: "Link here" is all it offers
+    const sw = flySwatches(), chosen = flyAt != null ? sw[flyAt] : null;
+    if (chosen) { flyAt = null; return chosen.click(); }
+    const ok = flyEl.querySelector('.mg-fl-ok');   // the short form's check: the colour in use
+    if (ok) return ok.click();
+    if (!hl) return void (flyEl.querySelector('.mg-fl-sw.mg-fl-cur') || sw[0])?.click();
+    return hideFlyout();   // over a highlight, Enter keeps it as it is
+  }
+  if (k === 'next' || k === 'prev') {
+    if (here) return;
+    const one = flyEl.querySelector('.mg-fl-one');
+    if (one) one.click();   // the short form opens every colour in its place first
+    const sw = flySwatches();
+    if (!sw.length) return;
+    const cur = Math.max(0, sw.findIndex((b) => b.classList.contains('mg-fl-cur')));
+    flyAt = ((flyAt ?? cur) + (k === 'next' ? 1 : -1) + sw.length) % sw.length;
+    paintFlyKeys();
+    return;
+  }
+  if (here) return;
+  if (k === 'note') { hideFlyout(); flyAt = null; return void (hl ? flyActs.newAnnotation() : flyActs.note()); }
+  if (k === 'voice') {
+    if (!flyActs.record) return;
+    if (store.get('vRecords') === true) { hideFlyout(); flyAt = null; return void flyActs.record(); }
+    hideFlyout();
+    askRecordAtOnce();
+  }
+}
+// V the first time (or while it is set to ask): a word first, since the microphone is opened at once. "Record" with
+// "From now on, V records at once" ticked (as it is the first time) is the yes that lets V record without asking; it
+// is turned back in "Keyboard shortcuts" (?), where the same tick is.
+function askRecordAtOnce() {
+  showGate('Record a voice memo on this?', (card) => {
+    card.append(el('p', 'sub', 'V over selected words or a highlight starts a voice memo on them, as the microphone in the flyout does. The microphone is used only while it records.'));
+    const [tickRow, tick] = switchRow('From now on, V records at once', store.get('vRecords') !== false);
+    const go = el('button', 'main', 'Record'), no = el('button', '', 'Cancel');
+    go.onclick = () => { store.set('vRecords', tick.checked); closeGate(); flyActs.record(); };
+    no.onclick = closeGate;
+    card.append(tickRow, go, no);
+    card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeGate(); } });
+    queueMicrotask(() => go.focus());
+  }, true);
+}
+function switchRow(label, on) {
+  const row = el('label', 'keySwitch'), box = el('input');
+  box.type = 'checkbox';
+  box.checked = on;
+  row.append(box, document.createTextNode(' ' + label));
+  return [row, box];
+}
+// The small letters over the flyout's buttons, on a computer: ↵ on the colour Enter takes, → beside it, A on "note"
+// (or "+ new annotation" over a highlight), V on the microphone. Drawn again whenever the engine draws the flyout.
+const flyKeysOn = () => !touch.matches && store.get('flyKeys') !== false;
+function paintFlyKeys() {
+  for (const b of flyEl.querySelectorAll('[data-key]')) b.removeAttribute('data-key');
+  flyEl.classList.remove('keyed');
+  for (const b of flyEl.querySelectorAll('.mg-fl-kbd')) b.classList.remove('mg-fl-kbd');
+  if (!fly.shown) return;
+  const sw = flySwatches();
+  if (flyAt != null && sw[flyAt]) sw[flyAt].classList.add('mg-fl-kbd');   // where the arrows are, drawn whether or not the letters are
+  if (!flyKeysOn() || flyEl.querySelector('.mg-fl-here')) return;
+  const mark = (b, k) => { if (b) b.dataset.key = k; };
+  const enterOn = flyAt != null ? sw[flyAt] : flyEl.querySelector('.mg-fl-ok') || (!flyHl ? flyEl.querySelector('.mg-fl-sw.mg-fl-cur') || sw[0] : null);
+  mark(enterOn, '↵');
+  const at = enterOn && sw.includes(enterOn) ? sw.indexOf(enterOn) : sw.findIndex((b) => b.classList.contains('mg-fl-cur'));
+  if (sw.length > 1) mark(sw[(at + 1) % sw.length] === enterOn ? null : sw[(at + 1) % sw.length], '→');
+  else mark(flyEl.querySelector('.mg-fl-one'), '→');
+  mark(flyHl ? flyEl.querySelector('.mg-fl-new') : flyEl.querySelector('.mg-fl-bar > .mg-fl-word:not(.mg-fl-record):not(.mg-fl-copy)'), 'A');
+  mark(flyEl.querySelector('.mg-fl-record'), 'V');
+  flyEl.classList.add('keyed');
+}
+new MutationObserver(() => { if (!flyEl.hidden && fly.shown) paintFlyKeys(); else flyAt = null; }).observe(flyEl, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+
+// Everything else.
+const tapped = chordTap(MAC);
+addEventListener('keyup', (e) => { if (tapped.up(e) && !gateOpen()) runKey('settings'); }, true);
+addEventListener('blur', () => tapped.reset());
+function shortcutKey(e) {
+  tapped.down(e);
+  if (e.defaultPrevented) return;
+  const id = shortcutOf(e, MAC, typingIn(e));
+  if (!id || ['find', 'search'].includes(id)) return;   // ⌘F and ⌘K, / are the find's and the search's own listeners
+  if (gateOpen() && id !== 'help') return;   // a dialog is up: its keys are its own
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  runKey(id, e);
+}
+addEventListener('keydown', flyKey, true);
+addEventListener('keydown', shortcutKey, true);
+function runKey(id) {
+  const a = activeDoc() || '';
+  switch (id) {
+    case 'nav': return toggleNav();
+    case 'searchMode': return setNav('search');
+    case 'listMode': return setNav('list');
+    case 'settings': return toggleSettings();
+    case 'notes':
+      if (phone.matches) return drawer(document.body.classList.contains('m-right') ? null : 'right');
+      setNotesOpen(!state.notesOpen); save(); return;
+    case 'zoomIn': return zoomKey(1);
+    case 'zoomOut': return zoomKey(-1);
+    case 'zoomReset': return zoomKey(0);
+    case 'themes': return showThemes();
+    case 'music': return openDoc(kindPath('music'), { pane: 0 });
+    case 'tags': return !tagAsk.hidden && tagAsk.querySelector('.tagColl') ? tagAsk.querySelector('.tagColl').click() : tagThis();   // pressed again: the collections
+    case 'nextTab': return cycleTab(1);
+    case 'prevTab': return cycleTab(-1);
+    case 'apps': return showApps();
+    case 'otherSide': if (a && !phone.matches) openDoc(a, { pane: state.active, side: true }); return;
+    case 'closeTab': if (a) closeTab(state.active, a); return;
+    case 'closeRight': return closeRightPane();
+    case 'help': return gateOpen() ? closeGate() : showKeys();
+  }
+}
+// ⌘O: the way around, open or closed: the file list (a drawer on a phone), or in Search mode the search.
+function toggleNav() {
+  if (seekOn()) return seekEl.hidden ? openSeek() : closeSeek();
+  if (phone.matches) return drawer(document.body.classList.contains('m-side') ? null : 'side');
+  setSideOpen(!state.sideOpen);
+  save();
+  if (state.sideOpen) focusTree();
+}
+// ⌘1 and ⌘2: Search mode and the file list, as "search to get around" in the settings switches them, without
+// opening the settings.
+function setNav(to) {
+  if (view.nav === to || (to === 'list' && !seekOn())) { if (to === 'search') openSeek(); else if (!state.sideOpen && !phone.matches) { setSideOpen(true); save(); } return; }
+  view.nav = to;
+  store.set('view', view);
+  applySeek();
+  if (seekOn()) openSeek();
+  else { if (!state.sideOpen) { setSideOpen(true); save(); } if (phone.matches) drawer('side'); else focusTree(); }
+}
+// ⌘, (or ⌘ and ⇧ tapped): the settings, where each mode keeps them (the search's, or the list's), or put away.
+function toggleSettings() {
+  if (!$('settings').hidden) { setSettingsOpen(false); if (seekOn()) closeSeek(); return; }
+  if (seekOn()) { openSeek(); setSettingsOpen(true); return; }
+  if (!state.sideOpen) { setSideOpen(true); save(); }
+  if (phone.matches && !document.body.classList.contains('m-side')) drawer('side');
+  setSettingsOpen(true);
+  $('settings').scrollIntoView({ block: 'nearest' });
+}
+// ⌘+ and ⌘−: what is open, larger or smaller, never the browser's zoom: a PDF's pages (as its own − and +), anything
+// else the text (as the settings' A− A+). ⌘0: back to the usual.
+function zoomKey(dir) {
+  const v = views[state.active], a = activeDoc() || '';
+  if (isPdf(a) && v?.zoom?.path === a) return dir ? v.zoom.by(dir > 0 ? 1.25 : 1 / 1.25) : v.zoom.set?.(1);
+  view.fs = dir ? Math.max(14, Math.min(28, view.fs + dir)) : 18;
+  applyView();
+}
+// ⌘3: what is open, under a tag (the box of "Tag…"), and at its foot a collection ("Add to a collection…").
+function tagThis() {
+  const a = activeDoc() || '', at = { left: innerWidth / 2 - 170, right: innerWidth / 2 + 170, top: 72, bottom: 72 };
+  const target = isCollPath(a) ? 'collection:' + collIdOf(a) : docOf(a) && !docOf(a).gallery && !gateOf(a) ? encPath(a) : null;
+  if (!target) return sayHere('Nothing here to tag: open a document, a file or a collection first.');
+  const label = isCollPath(a) ? refLabel(docOf(a).title) : refLabel(isMedia(a) ? showName(a) : titleOf(docOf(a)) || a);
+  const coll = el('button', 'quiet tagColl', 'Add to a collection…');
+  coll.type = 'button';
+  coll.title = `Put it in a collection (${keyLabel('mod+3', MAC)} again)`;
+  coll.onclick = () => { closeTagAsk(); chooseCollection([target], (c) => openDoc(collPath(c.id))); };
+  askTag({ label, target }, at);
+  tagAsk.append(coll);
+}
+// ⌥] and ⌥[ (Ctrl+Tab where it reaches the page): the next tab and the one before, through both panes, left to right;
+// also with the tabs put away, where a PDF is read full screen.
+function cycleTab(step) {
+  const all = state.panes.flatMap((p, i) => p.tabs.map((t) => [i, t]));
+  if (all.length < 2) return;
+  const at = Math.max(0, all.findIndex(([i, t]) => i === state.active && t === state.panes[i].active));
+  const [pane, path] = all[(at + step + all.length) % all.length];
+  goToTab(pane, path);
+}
+async function goToTab(pane, path) {
+  const p = state.panes[pane];
+  if (p.active !== path) { remember(pane); leave(pane); p.active = path; }
+  state.active = pane;
+  renderTabs(pane);
+  await showDoc(pane);
+  chrome();
+}
+// "× close right" (and ⌥⇧W): the right pane goes with its tabs (each is a press of back, or the latest, away).
+async function closeRightPane() {
+  if (state.panes.length < 2) return;
+  remember(1);
+  leave(1);
+  state.panes.splice(1, 1);
+  trail.splice(1, 1);
+  state.active = 0;
+  scrollMem.clear();
+  save();
+  await buildPanes();
+  chrome();
+}
+// A list a dialog chooses from with the arrows (themes, apps): Enter or a press takes one, Escape puts it away.
+// `cards`: big tiles, left to right (the apps); else lines. `look(item)`: as it is moved onto (a theme tried).
+function pickList(title, items, { cards = false, at = 0, look, take, gone, sub } = {}) {
+  showGate(title, (card) => {
+    card.classList.add('keyPick');
+    if (cards) card.classList.add('cardsPick');
+    if (sub) card.append(el('p', 'sub', sub));
+    const list = el('div', cards ? 'appCards' : 'pickLines');
+    list.setAttribute('role', 'listbox');
+    let i = Math.max(0, Math.min(at, items.length - 1));
+    const btns = items.map((it, n) => {
+      const b = el('button', cards ? 'appCard' : 'pickLine');
+      b.type = 'button';
+      b.setAttribute('role', 'option');
+      if (cards) { const sign = el('span', 'appSign'); sign.innerHTML = it.icon || ''; if (!it.icon) sign.textContent = it.name.slice(0, 1); b.append(sign); }
+      else if (it.swatch) { const s = el('span', 'pickSwatch'); s.style.background = it.swatch; b.append(s); }
+      b.append(el('span', 'pickName', it.name));
+      if (it.small) b.append(el('small', '', it.small));
+      b.onclick = (e) => { closeGate(); take(it, e.shiftKey); };
+      b.onfocus = () => { i = n; mark(); };
+      return b;
+    });
+    const mark = () => { btns.forEach((b, n) => b.setAttribute('aria-selected', n === i)); look?.(items[i]); };
+    list.append(...btns);
+    card.append(list);
+    if (cards) card.append(el('p', 'sub keyFoot', `← → to choose · Enter: a new tab here · ⇧Enter: on the right · Esc`));
+    else card.append(el('p', 'sub keyFoot', '↑ ↓ to try each · Enter keeps it · Esc puts it back'));
+    card.addEventListener('keydown', (e) => {
+      const back = cards ? 'ArrowLeft' : 'ArrowUp', on = cards ? 'ArrowRight' : 'ArrowDown';
+      if (e.key === back || e.key === on || (cards && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) || (!cards && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))) {
+        e.preventDefault();
+        const forward = e.key === on || e.key === 'ArrowDown' || e.key === 'ArrowRight';
+        i = (i + (forward ? 1 : -1) + items.length) % items.length;
+        btns[i].focus();
+      } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); closeGate(); take(items[i], e.shiftKey); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeGate(); gone?.(); }
+    });
+    queueMicrotask(() => { btns[i]?.focus(); btns[i]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+  }, true);
+  const x = gate.querySelector('.card > .x');
+  if (x && gone) x.addEventListener('click', gone);
+}
+// ⌘8: the themes, each tried as the arrows go to it (not kept), the one Enter takes kept; Escape puts back the one there was.
+function showThemes() {
+  const sel = $('theme'), was = sel.value;
+  const items = [...sel.options].map((o) => ({ value: o.value, name: o.text, small: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '' }));
+  pickList('Theme', items, {
+    at: items.findIndex((t) => t.value === was),
+    look: (t) => setTheme(t.value, false),
+    take: (t) => setTheme(t.value),
+    gone: () => setTheme(was, false),
+  });
+}
+// ⌘⇧Space (⌥Space): the apps as cards, left to right: the hub's own (opened in a new tab of the main pane, or with ⇧
+// on the right), the Studio, the console and Music, then the apps added on this device (outside the hub: asked first,
+// goOutside).
+function showApps() {
+  const items = [
+    ...HUB_APPS.map((a) => ({ name: a.name, page: a.page, small: 'app' })),
+    { name: 'Music', page: kindPath('music'), small: 'kind' },
+    { name: 'Studio', page: STUDIO_PATH, small: 'music studio' },
+    { name: 'Console', page: CONSOLE, small: 'devbox' },
+    ...ownApps().map((a) => ({ name: a.name, url: a.url, small: (() => { try { return new URL(a.url).host; } catch { return ''; } })() })),
+  ].filter((it) => it.url || docOf(it.page));
+  pickList('Apps', items, {
+    cards: true,
+    take: (it, right) => {
+      if (it.url) return goOutside(it.url);
+      if (right && !phone.matches) return openDoc(it.page, { side: true, keep: true });
+      openDoc(it.page, { pane: phone.matches ? state.active : 0, keep: true });
+    },
+  });
+}
+// "?": every key, as written on this computer, with what it does and, where the browser or the system keeps it, the
+// key that reaches the page; and the two switches of the flyout's keys.
+$('keysBtn').onclick = () => showKeys();
+function showKeys() {
+  showGate('Keyboard shortcuts', (card) => {
+    card.classList.add('keysCard');
+    const table = (rows) => {
+      const t = el('table', 'keyTable');
+      for (const r of rows) {
+        const tr = el('tr'), k = el('td', 'keyKeys'), w = el('td');
+        r.keys.forEach((key, n) => { if (n) k.append(' '); k.append(el('kbd', '', keyLabel(key, MAC))); });
+        w.append(r.says);
+        if (r.gone && GONE[r.gone]) w.append(el('small', '', GONE[r.gone]));
+        tr.append(k, w);
+        t.append(tr);
+      }
+      return t;
+    };
+    card.append(el('div', 'label', 'Anywhere'), table(SHORTCUTS));
+    card.append(el('div', 'label', 'Over the flyout (words selected, or a highlight)'), table(FLYOUT_KEYS));
+    const [lettersRow, letters] = switchRow('Show these letters over the flyout\'s buttons', store.get('flyKeys') !== false);
+    letters.onchange = () => store.set('flyKeys', letters.checked);
+    const [vRow, v] = switchRow('V records at once (else it asks first)', store.get('vRecords') === true);
+    v.onchange = () => store.set('vRecords', v.checked);
+    card.append(lettersRow, vRow);
+    card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeGate(); } });
+    queueMicrotask(() => { card.querySelector(':scope > .x')?.focus({ preventScroll: true }); card.scrollTop = 0; });   // the list from its top, not the switches at its foot
+  }, true);
+}
 
 (async function init() {
   // Private copies first: if they are encrypted, ask for the passphrase.
