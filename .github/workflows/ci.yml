@@ -85,10 +85,18 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tags.mjs
       - name: The rule language (hub/js/rules.js), what a collection takes in and leaves out
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/rules.mjs
+      - name: Organize (hub/js/organize.js), the migration dialog's draft and the plan Apply writes
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/organize.mjs
+      - name: Names by pattern (hub/js/rename.js), parts of a file's name and new names made of them
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/rename.mjs
+      - name: The search's terms (hub/js/find.js), each a keyword or a string, every term or any
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/find.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet
         run: node hub/test/scale.mjs
+      - name: Every module the page loads kept by the service worker, so it starts with the hub out of reach
+        run: node hub/test/shell.mjs
       - name: Build the server
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" hubd
       - name: Server tests (unit checks, recorded answers, links, folders served where they are)

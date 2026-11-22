@@ -15,6 +15,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, re
 import { dirname, join, resolve } from 'node:path';
 import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { barsOut } from './phone-bars.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
@@ -415,10 +416,11 @@ const checks = [
     const panels = [];
     for (const label of await q.evaluate(() => [...document.querySelectorAll('#settings a, #settings button')].map((x) => x.textContent.trim()).filter((x) => x.endsWith('…')))) {
       await q.evaluate((l) => [...document.querySelectorAll('#settings a, #settings button')].find((x) => x.textContent.trim() === l).click(), label);
-      await until(q, () => !document.getElementById('gate').hidden, null, 5000).catch(() => {});
-      const front = await q.evaluate(() => { const g = document.getElementById('gate'); return !g.hidden && g.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2)); });
+      // A dialog in #gate, or Organize's own (#organize, 22 November 2026), which stands over the reader by itself.
+      await until(q, () => !document.getElementById('gate').hidden || document.getElementById('organize'), null, 5000).catch(() => {});
+      const front = await q.evaluate(() => { const g = document.getElementById('gate').hidden ? document.getElementById('organize') : document.getElementById('gate'); return !!g && g.contains(document.elementFromPoint(innerWidth / 2, innerHeight / 2)); });
       panels.push(`${label} ${front ? 'in front' : 'HIDDEN'}`);
-      await q.evaluate(() => { const x = document.querySelector('#gate .card > .x') || [...document.querySelectorAll('#gate button')].find((b) => /^(close|cancel)$/i.test(b.textContent.trim())); if (x) x.click(); else { const g = document.getElementById('gate'); g.hidden = true; g.replaceChildren(); } });
+      await q.evaluate(() => { const o = document.querySelector('#organize .orgClose'); if (o) return o.click(); const x = document.querySelector('#gate .card > .x') || [...document.querySelectorAll('#gate button')].find((b) => /^(close|cancel)$/i.test(b.textContent.trim())); if (x) x.click(); else { const g = document.getElementById('gate'); g.hidden = true; g.replaceChildren(); } });
     }
     check(t, panels.length >= 5 && panels.every((x) => x.endsWith('in front')), `on a phone, each panel the search's settings open comes in front of it (${panels.join('; ')})`);
   }],
@@ -1156,6 +1158,74 @@ const checks = [
     check(t, true, '  a press at the top brings them back');
     await m.setViewportSize({ width: 390, height: 844 });
     check(t, await m.evaluate(() => !document.body.classList.contains('bare')), '  upright, as they were chosen there');
+  }],
+
+  ['documents full screen on a phone', async (t) => {
+    // Asked 22 November 2026: "Open books docs in phone in fullscreen by default, with a transparent button on top with
+    // the others. Actually just a toggle fullscreen button not menu button" (readingKey in app.js). The default is kept
+    // here (fullScreen: true; every other phone check starts with it off, phone-bars.mjs).
+    const m = await page(t, { ...PHONE, fullScreen: true });
+    const look = () => m.evaluate(() => {
+      const shown = (e) => !!e && !e.hidden && getComputedStyle(e).display !== 'none' && !!e.getClientRects().length;
+      const b = document.getElementById('bareFull'), bar = document.getElementById('bareBar'), on = [...bar.children].filter(shown);
+      const crumbs = document.querySelector('.pane.active .md .crumbs'), bb = b.getBoundingClientRect(), cr = crumbs?.getBoundingClientRect();
+      return { full: document.body.classList.contains('bare'), topBar: shown(document.getElementById('mobileBar')), toggle: shown(b), first: on[0] === b,
+        pressed: b.getAttribute('aria-pressed'), shown: on.map((e) => e.id), clear: !shown(b) || !cr || cr.top >= bb.bottom - 1 };
+    });
+    const md = 'discrete-math/sources/1-functions-and-proofs.md', other = 'discrete-math/lessons/4-relations.md';
+    await open(m, md);
+    await until(m, () => document.body.classList.contains('bare') && document.querySelector('.pane.active .md h1'));
+    let s = await look();
+    check(t, s.full && !s.topBar && s.toggle && s.first && s.pressed === 'true' && s.clear, `a document opens full screen: the top bar away, the toggle first over the page's top left, the crumbs clear of it (${JSON.stringify(s)})`);
+    await m.tap('#bareFull');
+    await until(m, () => !document.body.classList.contains('bare'));
+    s = await look();
+    check(t, s.topBar && s.toggle && s.shown.join() === 'bareFull' && s.pressed === 'false' && s.clear, `  pressed, the top bar is back and the toggle stays there, alone (${JSON.stringify(s)})`);
+    await m.tap('#bareFull');
+    await until(m, () => document.body.classList.contains('bare'));
+    check(t, !(await look()).topBar, '  pressed again, full screen again');
+    await m.tap('#bareFull');
+    await until(m, () => !document.body.classList.contains('bare'));
+    await open(m, md);   // loaded again: the choice is the document's, kept with the layout
+    await until(m, () => document.querySelector('.pane.active .md h1') && document.getElementById('bareFull').getAttribute('aria-pressed') === 'false');
+    await m.waitForTimeout(300);
+    check(t, !(await look()).full, '  the choice is kept for that document across a reload');
+    await open(m, other);
+    await until(m, () => document.body.classList.contains('bare') && document.querySelector('.pane.active .md h1'));
+    check(t, !(await look()).topBar, '  another document opens full screen again');
+    // A book: the choice is the book's, any page of it.
+    const page2 = 'cs-learning.epub/EPUB/text/ch002.xhtml', page3 = 'cs-learning.epub/EPUB/text/ch003.xhtml';
+    const bookIn = () => until(m, () => [...document.querySelectorAll('iframe')].some((x) => x.srcdoc && x.contentDocument?.body?.innerText.length > 100), null, 15000);
+    await open(m, page2);
+    await bookIn();
+    await until(m, () => document.body.classList.contains('bare'));
+    check(t, (await look()).toggle, 'a page of a book opens full screen too, the toggle over it');
+    await m.tap('#bareFull');
+    await until(m, () => !document.body.classList.contains('bare'));
+    await open(m, page3);
+    await bookIn();
+    await m.waitForTimeout(300);
+    s = await look();
+    check(t, !s.full && s.topBar, `  another page of the same book keeps the book's choice (${JSON.stringify(s)})`);
+    // A page that is not a document: the top bar, which is the way about there, and no toggle.
+    await open(m, 'FRONTPAGE.md');
+    await until(m, () => document.querySelector('.pane.active .md, .pane.active .home'));
+    await m.waitForTimeout(500);
+    s = await look();
+    check(t, !s.full && s.topBar && !s.toggle, `the front page keeps its top bar, with no toggle (${JSON.stringify(s)})`);
+    // The setting switched off: a document opens with its bar, as a page does, and the toggle is still over it.
+    await m.evaluate(() => document.getElementById('fullToggle').click());
+    check(t, await m.evaluate(() => document.getElementById('fullToggle').getAttribute('aria-pressed') === 'false'), 'the settings\' "documents full screen", switched off');
+    await open(m, 'discrete-math/lessons/5-induction.md');
+    await until(m, () => document.querySelector('.pane.active .md h1'));
+    await m.waitForTimeout(300);
+    s = await look();
+    check(t, !s.full && s.topBar && s.toggle, `  a document then opens with its top bar, the toggle over it (${JSON.stringify(s)})`);
+    // A computer: as it was.
+    const c = await page(t);
+    await open(c, md);
+    await until(c, () => document.querySelector('.pane.active .md h1'));
+    check(t, await c.evaluate(() => !document.body.classList.contains('bare') && document.getElementById('bareFull').hidden && getComputedStyle(document.getElementById('fullToggle')).display === 'none'), 'a computer: no full screen by itself, no toggle, no switch');
   }],
 
   ['outbox', async (t) => {
@@ -4354,6 +4424,277 @@ const checks = [
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.id !== 'oldshelf'), moveOver: null });   // as it was before this check
   }],
+  ['organize', async (t) => {
+    // Organize, the migration dialog (22 November 2026, asked; TODO.md, "Organize: the migration dialog"): opened from
+    // the settings, every file in one table; tags, details and a collection put in a draft, which survives the dialog
+    // closed and the page loaded again, with where it was; a folder confirmed, a tag renamed under a parent, exact
+    // copies found by content and one taken off; nothing written to the hub until Apply; then each part on the hub.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Sorting/ch1/a.md', '# Sort A\n\nOne.\n'], ['Sorting/ch2/b.md', '# Sort B\n\nTwo.\n'], ['Sorting/dup one.txt', 'the same bytes here\n'], ['Elsewhere/dup two.txt', 'the same bytes here\n'], ['Elsewhere/about.md', '# About\n\nBeside the copy.\n']]) await put(f, text);
+    await put('Tunes/01 song.wav', silence(1));
+    const before = await api('/api/config');
+    await api('/api/config', 'PUT', { base: before.rev, tags: [...(before.tags || []).filter((g) => g.tag !== 'oldtag'), { tag: 'oldtag', ts: 1, items: [{ label: 'a', target: 'Sorting/ch1/a.md', ts: 1 }] }] });
+    const was = await api('/api/config');
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const openOrg = async () => {
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+    };
+    await openOrg();
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 5);
+    const rowsOf = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].map((r) => r.dataset.path));
+    const drawn = (await rowsOf()).length, total = await p.evaluate(() => Number(/(\d+) files?/.exec(document.querySelector('#organize .orgCount').textContent)?.[1] || 0));
+    check(t, total > drawn && drawn > 5, `opened from the settings: every file in one table, counted, only the lines in sight drawn (${drawn} of ${total})`);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#organize .orgHead .orgSort')].map((b) => b.textContent).join() === 'Name,Folder,Kind,Type,Size,Changed,Added,Opened,Tags'), 'its columns: name, folder, Kind, type, size, when it changed, when it was added, when it was opened here, tags');
+    // Sorted by a heading: when opened on this device (attack.md was, just now), and when added to the hub (the files
+    // uploaded by this check are the newest), the latest first on the first press.
+    const sortBy = async (col) => { await p.evaluate((c) => document.querySelector(`#organize .orgHead .orgSort[data-col="${c}"]`).click(), col); await until(p, (c) => document.querySelector(`#organize .orgHead .orgSort[data-col="${c}"]`).getAttribute('aria-sort') === 'descending', col); };
+    await sortBy('opened');
+    await until(p, () => document.querySelector('#organize .orgSpace > .orgRow')?.dataset.path === 'attack.md');
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow').children[8].textContent !== ''), 'by when opened here: the file just opened first, its day shown');
+    const disk = (await api('/api/files?path=Sorting')).some((f) => typeof f.added === 'number');
+    await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 10000);
+    await sortBy('added');
+    const firstAdded = await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow').dataset.path);
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-by-added.png') });
+    check(t, !disk || ['Sorting/ch1/a.md', 'Sorting/ch2/b.md', 'Sorting/dup one.txt', 'Elsewhere/dup two.txt', 'Elsewhere/about.md', 'Tunes/01 song.wav'].includes(firstAdded), `by when added: one of the files just uploaded first (${disk ? firstAdded : 'this disk keeps no time a file was made'})`);
+    await p.evaluate(() => document.querySelector('#organize .orgHead .orgSort[data-col="folder"]').click());
+    await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
+    await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Sorting/')) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
+    check(t, true, 'words typed narrow the table');
+    // Terms between ", " (as the reader's search): every one, or any one with the switch.
+    await p.fill('#organize .orgBar input[type="search"]', 'sorting, ch1');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 1);
+    await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
+    // Any term: the three Sorting files and whatever else holds "ch1" (other checks of the suite add such files before
+    // this one: the table is the whole workspace), never one holding neither.
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.filter((r) => r.dataset.path.startsWith('Sorting/')).length === 3 && rows.length >= 3; });
+    check(t, true, 'two terms: the file with both; switched to any term, every file with either');
+    await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
+    await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
+    await until(p, () => /KB|B$/.test([...document.querySelectorAll('#organize .orgSpace > .orgRow .orgSize')].map((x) => x.textContent).join(' ')) && !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 10000);
+    check(t, true, 'the sizes come from the hub, a folder at a time');
+    // Pick the two lessons and tag them, nested.
+    const pick = (path) => p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), path);
+    await pick('Sorting/ch1/a.md');
+    await pick('Sorting/ch2/b.md');
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'course: week 1');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.pending .orgTag.add').length === 2);
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgRow.pending .orgTag.add').textContent === '+#course:week-1'), 'Tag…: the tag in the draft, nested by its colon, shown as coming');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'Reading list');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    // The track's details, from its side.
+    await p.fill('#organize .orgBar input[type="search"]', 'song');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 1);
+    await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden]) .detailsGrid'));
+    const album = p.locator('#organize .orgSide .detailsGrid label').filter({ hasText: /^Album$/ }).locator('input');
+    await album.fill('Blue');
+    await album.press('Tab');
+    await until(p, () => document.querySelector('#organize .orgSide .detailsGrid label.edited'));
+    check(t, true, 'a file pressed opens at the side; its details written there go in the draft');
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-files.png') });
+    const count = await p.evaluate(() => document.querySelector('#organize .orgTab:last-child').textContent);
+    check(t, /Changes \(\d+\)/.test(count), `the changes counted on their tab (${count})`);
+    check(t, JSON.stringify((await api('/api/config')).tags) === JSON.stringify(was.tags) && !(await api('/api/config')).collections?.some((c) => c.name === 'Reading list'), 'nothing is written to the hub before Apply');
+    // Closed, the page loaded again: picked up where it was.
+    await p.evaluate(() => document.querySelector('#organize .orgClose').click());
+    await until(p, () => !document.getElementById('organize'));
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    await openOrg();
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]')?.value === 'song' && document.querySelector('#organize .orgSide:not([hidden])') && /Changes \(\d+\)/.test(document.querySelector('#organize .orgTab:last-child').textContent));
+    check(t, true, 'closed and the page loaded again: the draft, what was asked and the file at the side are as they were');
+    // Folders → tags: one confirmed.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Folders')).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgFolder b')].some((b) => b.textContent === 'Sorting/'));
+    await p.evaluate(() => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === 'Sorting/'); const box = [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent)).querySelector('input'); box.click(); });
+    await until(p, () => [...document.querySelectorAll('#organize .orgFolder.pending b')].some((b) => b.textContent === 'Sorting/'));
+    check(t, true, 'a folder confirmed is in the draft (the Move over page’s review, the same list)');
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-folders.png') });
+    // Tags: oldtag renamed under a parent.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent === 'Tags').click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /#oldtag/.test(l.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTagLine')].find((l) => /#oldtag/.test(l.textContent)).querySelector('button.quiet').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'papers:oldtag');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Rename/.test(b.textContent)).click());
+    await until(p, () => /oldtag → #papers:oldtag/.test(document.querySelector('#organize .orgBody').textContent) && [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /was #oldtag/.test(l.textContent)));
+    check(t, true, 'a tag renamed under a parent, in the draft: the tree shows it there');
+    // Duplicates: checked by content, the other copy taken off.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Duplicates')).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
+    const dupSet = 'dup one.txt';
+    await until(p, (n) => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes(n)), dupSet, 15000);
+    check(t, await p.evaluate((n) => [...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).textContent.includes('dup two.txt'), dupSet), 'the two files the reader does not list are in the table too, and found to be one by content');
+    await p.evaluate((n) => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click(), dupSet);
+    await until(p, (n) => /taken off when applied/.test([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n))?.textContent || ''), dupSet);
+    check(t, true, 'exact copies found by the hub’s SHA-256; the copy not kept is to be taken off');
+    // Changes: looked over, then applied.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Changes')).click());
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#organize .orgChanges li > span')].map((x) => x.textContent));
+    check(t, lines.some((l) => /^Folder Sorting\/ becomes #Sorting/.test(l)) && lines.some((l) => /^Rename #oldtag → #papers:oldtag/.test(l)) && lines.some((l) => /^Put #course:week-1 on 2 files/.test(l)) && lines.some((l) => /^Album: “Blue” on 1 file/.test(l)) && lines.some((l) => /^New collection “Reading list”/.test(l)) && lines.some((l) => /^Take off the hub: /.test(l)), `the draft as lines (${lines.join(' | ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    const c = await api('/api/config'), tag = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n.toLowerCase());
+    check(t, tag('course:week-1')?.items.map((it) => it.target).sort().join() === 'Sorting/ch1/a.md,Sorting/ch2/b.md', `the tag put on both files, on the hub (${JSON.stringify(tag('course:week-1')?.items)})`);
+    check(t, tag('papers:oldtag')?.items.some((it) => it.target === 'Sorting/ch1/a.md') && !tag('oldtag'), 'the tag renamed under its parent, what it held kept');
+    check(t, tag('Sorting')?.items.some((it) => it.target === 'Sorting/'), 'the folder confirmed is a tag that holds it');
+    const reading = (c.collections || []).find((x) => x.name === 'Reading list');
+    check(t, reading?.v === 2 && reading.own && tag(reading.own)?.items.length === 2, `the collection made as a group of tags, its files under its own tag (${JSON.stringify(reading)})`);
+    const meta = await api('/api/meta?since=0'), song = meta.items.find((e) => e.path === 'Tunes/01 song.wav');
+    check(t, song?.mine?.album === 'Blue', `the track's details written on the hub (${JSON.stringify(song?.mine)})`);
+    const removed = await api('/api/removed');
+    const gone = ['Sorting/dup one.txt', 'Elsewhere/dup two.txt'].filter((x) => removed.some((r) => r.from === x));
+    check(t, gone.length === 1, `one of the two exact copies taken off the hub, kept aside (${gone})`);
+    check(t, (await api('/api/config/copies')).some((x) => x.copy === c.moveOver?.copy), 'a copy of the settings was kept before anything was written');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#organize button.danger')].some((b) => /Put the settings back/.test(b.textContent)) && !/Changes \(/.test(document.querySelector('#organize .orgTab:last-child').textContent)), 'after: what was done, the draft empty, and a way to put the settings back');
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-changes.png') });
+    // On a phone: the same dialog, a line per file of two rows, the side as a sheet.
+    const q = await page(t, PHONE);
+    await open(q, 'attack.md');
+    await q.evaluate(() => document.getElementById('settingsBtn').click());
+    await until(q, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await q.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(q, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 3);
+    const look = await q.evaluate(() => { const r = document.querySelector('#organize .orgSpace > .orgRow'), c = document.querySelector('#organize .orgCard').getBoundingClientRect(); return { h: r.getBoundingClientRect().height, line2: getComputedStyle(r.querySelector('.orgLine2')).display, w: c.width, wide: document.documentElement.scrollWidth <= innerWidth }; });
+    check(t, look.h === 56 && look.line2 === 'block' && look.w === 390 && look.wide, `on a phone: the whole screen, a line of two rows each (${JSON.stringify(look)})`);
+    await q.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
+    await until(q, () => document.querySelector('#organize .orgSide:not([hidden])'));
+    const sheet = await q.evaluate(() => { const s = document.querySelector('#organize .orgSide').getBoundingClientRect(); return { bottom: Math.round(s.bottom), left: s.left, w: s.width }; });
+    check(t, sheet.bottom === 844 && sheet.left === 0 && sheet.w === 390, `the side is a sheet at the foot of the screen (${JSON.stringify(sheet)})`);
+    if (process.env.HUB_SHOTS) await q.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-phone.png') });
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.name !== 'Reading list'), moveOver: null });
+  }],
+  ['names by pattern', async (t) => {
+    // Organize's names by pattern (22 November 2026, asked): the names of downloaded books matched by a pattern with
+    // named parts, new names made from them, put in the draft for the files that match; applied, the name is the
+    // file's "name" detail on the hub and what the reader calls it, while the file on the disk keeps its own.
+    const names = ['482913 --- -- [Penguin Classics] - [2019] The Art of Sorting --- -- [libgen.rs]-rhfhdjdcode [Ada Lovelace].pdf', '771204 --- -- [Ox Press] - [2021] Graphs Gently --- -- [z-lib]-qq9code [Alan Turing].pdf', 'plain notes.md'];
+    for (const n of names) await fetch(base + '/api/upload?path=' + encodeURIComponent('Downloads/' + n), { method: 'POST', body: n.endsWith('.md') ? '# Plain\n\nText.\n' : '%PDF-1.4\n%%EOF\n' });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 3);
+    await p.fill('#organize .orgBar input[type="search"]', 'Downloads/');
+    await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3, undefined, 10000);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBar button')].find((b) => /^Names by pattern/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgPattern input'));
+    await p.fill('#organize .orgPattern input[data-key="pmatch"]', '{code:######} --- -- [{publisher}] - [{year:####}] {title} --- -- [{site}]-{*} [{author}]');
+    await p.fill('#organize .orgPattern input[data-key="pto"]', '{author} - {title} ({year})');
+    await until(p, () => /^2 of 3 files shown match/.test(document.querySelector('#organize .orgPatSay').textContent) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 2);
+    const preview = await p.evaluate(() => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].map((x) => x.textContent).sort());
+    check(t, JSON.stringify(preview) === JSON.stringify(['→ Ada Lovelace - The Art of Sorting (2019).pdf', '→ Alan Turing - Graphs Gently (2021).pdf']), `the files that match, each with its new name (${preview.join(' | ')})`);
+    check(t, /code = “482913”.*author = “Ada Lovelace”/.test(await p.evaluate(() => document.querySelector('#organize .orgPatParts').textContent)) || /code = “771204”/.test(await p.evaluate(() => document.querySelector('#organize .orgPatParts').textContent)), 'the parts of the first are shown');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgPattern label.checkRow')].find((l) => /as details/.test(l.textContent)).querySelector('input').click());
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgPattern button.main')].find((b) => /new names in the draft/.test(b.textContent)).click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow .orgName.renamed').length === 2);
+    check(t, /New names in the draft for 2 files/.test(await p.evaluate(() => document.querySelector('#organize .orgSay').textContent)), 'put in the draft for the two that match');
+    // Another template from the same parts, used again from "used lately" later: here, the draft's line.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Changes')).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgChanges li > span')].some((x) => /^New names for 2 files/.test(x.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    const meta = await api('/api/meta?since=0'), entry = meta.items.filter((e) => e.path === 'Downloads/' + names[0]).pop();   // the file's latest line
+    check(t, entry?.mine?.name === 'Ada Lovelace - The Art of Sorting (2019).pdf' && entry.mine.title === 'The Art of Sorting' && entry.mine.artist === 'Ada Lovelace' && entry.mine.year === 2019, `on the hub: the name, and the parts as details (${JSON.stringify(entry?.mine)})`);
+    check(t, existsSync(join(ws, 'Downloads', names[0])) && !existsSync(join(ws, 'Downloads', 'Ada Lovelace - The Art of Sorting (2019).pdf')), 'the file on the disk keeps its own name');
+    await p.evaluate(() => document.querySelector('#organize .orgClose').click());
+    await open(p, 'Downloads/' + names[0]);
+    await until(p, () => [...document.querySelectorAll('.pane.active .tab')].some((x) => /Ada Lovelace - The Art of Sorting/.test(x.textContent)), undefined, 10000);
+    check(t, true, 'the reader calls it by its new name (its tab)');
+    // The same pattern, a different new name: picked up again from "used lately".
+    await p.locator('#settingsBtn').click();
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on')?.textContent.startsWith('Changes'));   // it opens where it was left
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent === 'Files').click());
+    await until(p, () => document.querySelector('#organize .orgPattern select[aria-label="Used lately"]'));
+    check(t, await p.evaluate(() => [...document.querySelector('#organize .orgPattern select[aria-label="Used lately"]').options].some((o) => /\{author\} - \{title\} \(\{year\}\)/.test(o.textContent))), 'the pattern is offered again under "used lately", the dialog picked up with its panel open');
+    await p.fill('#organize .orgPattern input[data-key="pto"]', '{year} - {title:upper}');
+    await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].some((x) => x.textContent === '→ 2019 - THE ART OF SORTING.pdf'));
+    check(t, true, 'a different new name from the same parts');
+    // The folder at the end (asked: "append the folder name (last slug or whole path) to the end of the new in hub filename").
+    await p.selectOption('#organize .orgPattern select[aria-label="Folder at the end"]', 'folder');
+    await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].some((x) => x.textContent === '→ 2019 - THE ART OF SORTING - Downloads.pdf'));
+    check(t, true, 'its folder\'s name put at the end of the new name, before its ending');
+  }],
+  ['search terms', async (t) => {
+    // The search by terms between ", " (22 November 2026, asked), each found as a string or as keywords: every term
+    // must be found, or (the switch) any one; a line holding a term as typed comes first.
+    for (const [f, text] of [['terms/raft.md', '# Raft notes\n\nThe election of a leader comes first.\n'], ['terms/paxos.md', '# Paxos notes\n\nA leader election here, as written.\n']]) await fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body: text });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const lines = () => p.evaluate(() => [...document.querySelectorAll('#found .hit')].map((h) => h.dataset.path).filter((x) => x?.startsWith('terms/')));
+    await p.fill('#find', 'raft, leader election');
+    await until(p, () => /in documents/.test(document.querySelector('#found .sub')?.textContent || ''), undefined, 10000);
+    const every = await lines();
+    check(t, every.includes('terms/raft.md') && !every.includes('terms/paxos.md'), `two terms: the document with both (raft as written, "leader election" as keywords), not the one with only the second (${every})`);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#found button.findAny')].some((b) => /every term/.test(b.textContent))), 'a switch says every term is wanted');
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());
+    await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/paxos.md'), undefined, 10000);
+    check(t, true, 'switched to any term: the other document too');
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());
+    await p.fill('#find', 'leader election');
+    await until(p, () => [...document.querySelectorAll('#found .hit')].filter((h) => h.dataset.path?.startsWith('terms/')).length >= 2, undefined, 10000);
+    const order = await lines();
+    check(t, order.indexOf('terms/paxos.md') < order.indexOf('terms/raft.md'), `one term: found as typed (paxos) before found by keywords (raft) (${order})`);
+    // Tags and collections by their names, with or without "#": pressed, their pages.
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => g.tag !== 'distributed-systems'), { tag: 'distributed-systems', ts: 1, items: [{ label: 'raft', target: 'terms/raft.md', ts: 1 }] }], collections: [...(c0.collections || []).filter((x) => x.id !== 'rdlist'), { id: 'rdlist', name: 'Reading list', ts: 1, items: [{ target: 'terms/paxos.md', ts: 1 }] }] });
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    const lineOf = (want) => p.evaluate((w) => [...document.querySelectorAll('#found .hit')].find((h) => h.querySelector('b')?.textContent === w)?.querySelector('small')?.textContent || '', want);
+    // Each line that is a file shows its Kind first, then the tags and collections it is in, those the search matches
+    // marked (22 November 2026, asked: "Kind should show on search result items … before its matching tags and collections").
+    const marks = (path) => p.evaluate((w) => { const h = [...document.querySelectorAll('#found .hit')].find((x) => x.dataset.path === w && x.querySelector('.hitMeta')); return h ? [...h.querySelector('.hitMeta').children].map((c) => (c.classList.contains('on') ? '*' : '') + c.className.split(' ')[0] + ':' + c.textContent) : null; }, path);
+    await p.fill('#find', 'paxos');
+    await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/paxos.md' && h.querySelector('.hitMeta .hitColl')));
+    let m = await marks('terms/paxos.md');
+    check(t, m?.[0] === 'hitKind:Document' && m.includes('hitColl:Reading list'), `a file found: its Kind first, then the collection it is in (${JSON.stringify(m)})`);
+    await p.fill('#find', 'raft, distributed');
+    await until(p, () => document.querySelector('#found button.findAny'));
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());   // any term: the file has "raft", the tag "distributed"
+    await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/raft.md' && h.querySelector('.hitMeta .hitTag')));
+    m = await marks('terms/raft.md');
+    check(t, m?.[0] === 'hitKind:Document' && m[1] === '*hitTag:#distributed-systems', `  a tag it carries that the search matches, after its Kind and marked (${JSON.stringify(m)})`);
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());   // every term again
+    for (const [typed, path, kind] of [['cs-learning', 'cs-learning.epub', 'Book'], ['photo-1', 'trips/pictures/photo-1.png', 'Picture']]) {
+      await p.fill('#find', typed);
+      await until(p, (w) => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path?.startsWith(w) && h.querySelector('.hitMeta .hitKind')), path);
+      const k = await p.evaluate((w) => [...document.querySelectorAll('#found .hit')].find((h) => h.dataset.path?.startsWith(w) && h.querySelector('.hitMeta'))?.querySelector('.hitKind')?.textContent, path);
+      check(t, k === kind, `  ${typed}: "${kind}" (${k})`);
+    }
+    for (const typed of ['distributed', '#distrib']) {
+      await p.fill('#find', typed);
+      await until(p, () => [...document.querySelectorAll('#found .hit b')].some((b) => b.textContent === '#distributed-systems'));
+      check(t, /^tag/.test(await lineOf('#distributed-systems')), `"${typed}": the tag among what is found, said to be a tag`);
+    }
+    await p.evaluate(() => [...document.querySelectorAll('#found .hit')].find((h) => h.querySelector('b')?.textContent === '#distributed-systems').click());
+    await until(p, () => new URLSearchParams(location.search).get('doc') === 'tag:distributed-systems/');
+    check(t, true, 'pressed, the tag\'s page');
+    await p.fill('#find', 'reading');
+    await until(p, () => [...document.querySelectorAll('#found .hit b')].some((b) => b.textContent === 'Reading list'));
+    check(t, /^collection/.test(await lineOf('Reading list')), 'a collection by its name, said to be one');
+    await p.evaluate(() => [...document.querySelectorAll('#found .hit')].find((h) => h.querySelector('b')?.textContent === 'Reading list').click());
+    await until(p, () => new URLSearchParams(location.search).get('doc') === 'collection:rdlist/');
+    check(t, true, 'pressed, the collection\'s page');
+    const c1 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c1.rev, tags: (c1.tags || []).filter((g) => g.tag !== 'distributed-systems'), collections: (c1.collections || []).filter((x) => x.id !== 'rdlist') });
+  }],
   ['the sync dialog', async (t) => {
     // ORGANIZATION.md, Section 10, 6½ (22 November 2026): collections sent one at a time; what only one side changed
     // goes through by itself; a clash (the name changed here and on the hub) is asked about, the two side by side, and
@@ -4883,7 +5224,7 @@ let failed = 0;
 try {
   prepare();
   await startHub();
-  browser = await launch();
+  browser = barsOut(await launch());   // phones start with documents' full screen off: see phone-bars.mjs
   console.log(`browser: ${browser.version()} | hub: ${base} on ${ws}`);
   for (const [name, fn] of run) {
     const t = { contexts: [], errors: [], done: [], failed: false };

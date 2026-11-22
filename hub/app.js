@@ -18,7 +18,11 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels } from './js/meta.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
+import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
+const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
+import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap } from './js/keys.js';
@@ -337,9 +341,11 @@ const isBookPage = (path) => /\.epub\//i.test(path);
 // A page of a book, named anywhere but among the book's own pages, says whose it is after its name: "Contents" alone
 // could be any book's. The book goes by its title, else by its file's name.
 const bookOf = (path) => path.slice(0, path.search(/\.epub\//i) + 5);
-const bookName = (path) => docOf(path)?.bookTitle || givenName(bookOf(path)).replace(/\.epub$/i, '');
+const bookName = (path) => hubNameOf(bookOf(path)).replace(/\.epub$/i, '') || docOf(path)?.bookTitle || givenName(bookOf(path)).replace(/\.epub$/i, '');
 const withBook = (path, name) => (isBookPage(path) && !name.endsWith(' - ' + bookName(path)) ? name + ' - ' + bookName(path) : name);
-const titleOf = (d) => withBook(d.path, pageTitle(d));
+// A name given in the hub is the file's title too: with its ending where the title would have been the file's name (a
+// PDF's), without it where the title is the document's own (a heading).
+const titleOf = (d) => { const own = !isBookPage(d.path) && hubNameOf(d.path); return own ? (d.title === d.path.split('/').pop() ? own : own.replace(/\.[A-Za-z0-9]{1,8}$/, '')) : withBook(d.path, pageTitle(d)); };
 // The same for what a group (#fav and the rest) holds: it was saved under the page's name alone, or a note's words.
 const shownLabel = (item) => {
   try {
@@ -641,7 +647,7 @@ applyPaneThemes();
 // Reading aids: text size, roomier spacing, and a focus mode that fades
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
-const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, ...(store.get('view') || {}) };
+const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, ...(store.get('view') || {}) };
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
   $('fsNow').textContent = view.fs + ' px';
@@ -653,6 +659,7 @@ function applyView() {
   $('pagesToggle').setAttribute('aria-pressed', view.pages);
   $('focusToggle').setAttribute('aria-pressed', view.focus);
   $('turnToggle').setAttribute('aria-pressed', view.scrollTurn);
+  $('fullToggle').setAttribute('aria-pressed', view.phoneFull !== false);
   store.set('view', view);
   dressBooks();
   if (!view.scrollTurn) for (const v of views) if (v.frame?.hint) v.frame.hint.hidden = true;   // nothing to scroll on to
@@ -665,6 +672,7 @@ $('pagesToggle').onclick = () => { view.pages = !view.pages; applyView(); };
 $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
+$('fullToggle').onclick = () => { view.phoneFull = view.phoneFull === false; applyView(); paintBare(); };   // see readingKey
 $('smaller').onclick = () => { view.fs = Math.max(14, view.fs - 1); applyView(); };
 $('bigger').onclick = () => { view.fs = Math.min(28, view.fs + 1); applyView(); };
 applyView();
@@ -758,6 +766,24 @@ function setNotesOpen(open) {
 // (state.bareSide, kept apart from the choice made upright, state.bare), and a press on the strip along the page's top
 // edge (#bareEdge), or the gear, brings them back.
 const sidewaysNow = () => matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').matches;
+// Full screen on a phone (22 November 2026, asked: "Open books docs in phone in fullscreen by default, with a
+// transparent button on top with the others. Actually just a toggle fullscreen button not menu button"). A document or a
+// book comes in front with the bars put away, whichever way the phone is held; the toggle over the page's top left
+// (#bareFull, first of the small things there, and there too while the bars are out) or the note box's (#bare) brings
+// them back, for as long as that document is in front (a book: any of its pages), and the next document opened is full
+// screen again. The choice is the reading's (state.fullHere: { key, on }), kept with the layout so a reload keeps it. A
+// page that is not a document (the front page, a folder's, a collection's, a tag's, a Kind's, an app, a picture, sound)
+// keeps the choice made for pages as before (state.bare upright, state.bareSide on its side): there the top bar is the
+// way about. A computer and a tablet are as they were. The settings' "documents full screen" (view.phoneFull, this
+// device's, on unless switched off) is the default: switched off, a document's bars are as a page's, as before, and the
+// toggle over the page is the note box's button brought up there.
+function readingKey(path = activeDoc()) {
+  if (!path || !phone.matches || gateOf(path) || path === CONSOLE || hubAppOf(path) || isFront(path) || isMedia(path)) return null;
+  const of = docOf(path);
+  if (!of || of.gallery || of.links) return null;
+  return isBookPage(path) ? 'book:' + bookOf(path) : path;
+}
+const fullKey = () => (view.phoneFull !== false ? readingKey() : null);   // the reading whose own choice it is, if any
 // A PDF in front on a computer is read full screen to begin with (22 November 2026, asked: "pdfs full screen mode is
 // default"): the bars are away for it unless brought back for PDFs (state.barePdf, kept apart from the choice made
 // for everything else, state.bare), and come back as they were when something else is in front (chrome → paintBare).
@@ -765,15 +791,32 @@ const sidewaysNow = () => matchMedia('(pointer: coarse) and (max-height: 500px) 
 // them away or bring them back under the pointer, and the right pane's "← main" and "× close" stay in sight beside
 // anything that is not a PDF.
 const pdfFront = () => !phone.matches && state.panes.length > 0 && state.panes.every((p) => isPdf(p.active || ''));
-const bareOn = () => (sidewaysNow() ? state.bareSide ?? true : pdfFront() ? state.barePdf ?? true : !!state.bare);
-function setBare(on) { if (sidewaysNow()) state.bareSide = on; else if (pdfFront()) state.barePdf = on; else state.bare = on; save(); paintBare(); }
+// Whose choice it is: a phone's document's own (fullKey), a computer's PDFs' (pdfFront), else the pages' (the two
+// first never both: one is a phone's, the other a computer's).
+const bareOn = () => {
+  const key = fullKey();
+  if (key) return state.fullHere?.key === key ? !!state.fullHere.on : true;
+  return sidewaysNow() ? state.bareSide ?? true : pdfFront() ? state.barePdf ?? true : !!state.bare;
+};
+// Where the choice is kept: the reading's, or the pages'. setBare also keeps it and draws it.
+function putBare(on) {
+  const key = fullKey();
+  if (key) state.fullHere = { key, on };
+  else if (sidewaysNow()) state.bareSide = on; else if (pdfFront()) state.barePdf = on; else state.bare = on;
+}
+function setBare(on) { putBare(on); save(); paintBare(); }
 function paintBare() {
-  const on = bareOn(), b = $('bare');
+  const on = bareOn(), b = $('bare'), reading = !!readingKey();
   document.body.classList.toggle('bare', on);
+  document.body.classList.toggle('fullable', reading);   // a phone with a document in front: the toggle over the page is there either way
   b.setAttribute('aria-pressed', on);
   b.title = on ? 'Show the tabs and the top bar again' : 'Put the tabs and the top bar away, for more room to read';
   b.setAttribute('aria-label', b.title);
-  if (on) paintBareWhere();
+  bareFull.hidden = !reading;   // made a little further down: paintBare is first called once the page has started
+  bareFull.setAttribute('aria-pressed', on);
+  bareFull.title = on ? 'Leave full screen: the top bar back' : 'Full screen: the top bar away';
+  bareFull.setAttribute('aria-label', bareFull.title);
+  if (on || reading) paintBareWhere();
 }
 $('bare').onclick = () => setBare(!bareOn());
 // The skip buttons, first in the order Tab goes in: to what the pane in use shows (a document's text, a book's or a page's
@@ -844,10 +887,18 @@ bareFind.onclick = () => openFind();
 bareWhere.title = 'Go to a page';
 bareWhere.onclick = () => pageBox(bareWhere, state.active);
 $('mFind').onclick = () => openFind();
-bareBar.append(bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
+// Full screen's toggle on a phone, first over the page's top left (see readingKey): drawn as the note box's (#bare), the
+// corners out or in. While the bars are out it is there alone (the rest of this bar is in the top bar then).
+const bareFull = el('button', 'ic');
+bareFull.id = 'bareFull';
+bareFull.type = 'button';
+bareFull.hidden = true;
+bareFull.append($('bare').querySelector('svg').cloneNode(true));
+bareFull.onclick = () => setBare(!bareOn());
+bareBar.append(bareFull, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
-  if (sidewaysNow()) state.bareSide = false; else if (pdfFront()) state.barePdf = false; else state.bare = false;
+  putBare(false);
   paintBare();
   if (seekOn()) { save(); openSeek(); setSettingsOpen(true); return; }
   setSideOpen(true);
@@ -861,7 +912,9 @@ function paintBareWhere() {
   const v = views[state.active], w = v?.where, bar = v?.body?.querySelector('.viewbar'), shown = !!bar?.offsetHeight;
   bareBar.style.top = (shown ? bar.getBoundingClientRect().bottom - $('work').getBoundingClientRect().top : 0) + 6 + 'px';
   const open = state.panes[state.active]?.active, said = shown && !!bar.querySelector('.pdfwhere')?.offsetHeight;   // `said`: the PDF's own bar is showing, page, − and + and all
-  bareWhere.textContent = w && w.path === open && !said ? w.text : '';
+  const at = w && w.path === open && !said ? w.text : '';
+  bareWhere.textContent = phone.matches ? at.replace(/^page (\d+) of (\d+)$/, '$1 / $2') : at;   // a phone's row is short: TAATAP has its top right corner
+  bareWhere.title = at ? at + ': go to a page' : 'Go to a page';
   bareLess.hidden = bareMore.hidden = !(v?.zoom?.path === open && isPdf(open || '')) || said;
   bareTools.hidden = !isPdf(open || '');
   bareFind.hidden = !(isPdf(open || '') ? v?.pdfFind?.path === open : findable(open));
@@ -1625,6 +1678,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
 // A phone: a narrow window, or a touch screen turned on its side (wider than a narrow window, but short). On its side its
 // drawers sit beside the page (`docked`), so choosing something in one leaves it open.
 const phone = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)'), touch = matchMedia('(pointer: coarse)');
+phone.addEventListener('change', () => paintBare());   // full screen is a phone's (readingKey)
 const docked = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)');
 const away = () => { if (!docked.matches) drawer(null); };   // a drawer goes once something in it is chosen, unless it is beside the page
 // A pinch on a picture or a video makes that larger or smaller, where the reader as a whole stays as it is: the
@@ -2094,6 +2148,9 @@ function renderHubs() {
   // This workspace's Move over page (ORGANIZATION.md, step 5), from here as from the short home.
   const move = el('div', '');
   move.append(el('span', 'sub', 'This workspace: '), link(config.moveOver?.state === 'applied' ? 'moved over: its record' : 'move over', () => { setSettingsOpen(false); openDoc(MOVEOVER); }));
+  // Organize (TODO.md, "Organize: the migration dialog"): every file in a table, the changes a draft until applied.
+  const waiting = orgWaiting();
+  move.append(el('span', 'sub', ' · '), link(waiting ? `organize… (${countOf(waiting, 'change')} waiting)` : 'organize…', () => { setSettingsOpen(false); openOrganize(); }));
   box.replaceChildren(row(HOME), ...hubs.map(row), link('add a hub…', addHub), move);
 }
 function addHub() {
@@ -2568,6 +2625,7 @@ function paintSaved() {
 }
 function renderNet() {
   paintSaved();
+  if (org && org.online !== net.online) { org.online = net.online; if (!org.busy && orgDraft().view.tab !== 'files') orgRepaint(); if (net.online) orgFetchSizes(); }   // Organize: Apply waits for the hub, and is offered again when it answers
   // The phone's top bar says it in words too, for a screen reader and on pointing at it: a colour alone says nothing to some.
   const dot = document.querySelector('#mobileBar .dot');
   if (dot) { dot.setAttribute('role', 'img'); dot.title = net.online ? 'Connected to the server' : 'Not connected: working from this device'; dot.setAttribute('aria-label', dot.title); }
@@ -4473,13 +4531,21 @@ async function sendReplace(op, blob) {
 const sideEl = $('side');
 // Files and folders are dropped on the sidebar; with search to get around, which has none, on the search (which a drag
 // of files over the reader opens: see the search's own section).
+// The dashed outline that says "drop here" goes whenever the drag is over, however it ended (22 November 2026: on an
+// iPhone a long press that drags a photo or a link counts as files, and a drop with none in it, or a drag let go
+// elsewhere, left the search with the outline for good): on any drop, at the drag's end, and when no drag has passed
+// over it for a moment (a drag over it says so many times a second).
 function dropTarget(box) {
-  box.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); box.classList.add('drop'); } });
-  box.addEventListener('dragleave', () => box.classList.remove('drop'));
+  let still = 0;
+  const off = () => { clearTimeout(still); box.classList.remove('drop'); };
+  box.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); box.classList.add('drop'); clearTimeout(still); still = setTimeout(off, 400); } });
+  box.addEventListener('dragleave', off);
+  document.addEventListener('dragend', off, true);
+  document.addEventListener('drop', off, true);
   box.addEventListener('drop', async (e) => {
+    off();
     if (!e.dataTransfer?.files.length) return;
     e.preventDefault();
-    box.classList.remove('drop');
     const loose = [...e.dataTransfer.files], inFolders = await droppedFolders(e.dataTransfer);   // read at once: what was dropped cannot be asked about later
     if (inFolders?.length) offerUpload(inFolders); else if (!inFolders) addOrScan(loose);
   });
@@ -5152,15 +5218,22 @@ $('keptOnly').onclick = () => setOnlyKept(false);
 // folders in the list stay as they were left, open or closed.
 // "#name" finds what carries that tag instead (see tagQuery): the documents in the group, or in a folder or book in
 // it, and every highlight and note on them, at once and without the server; words after it narrow both.
-let finding = '', findTimer = 0, findRun = 0;
+// Since 22 November 2026 (asked: "search by both keyword and string matching in the same search bar, search terms
+// separated by ", " comma and any given comma separated term is treated as a keyword or string match"; js/find.js):
+// what is typed is terms between ", ", each found as a string or as keywords; every term must be found, or any one
+// (state.findAny, the switch over what was found). The server's search reads the same way (/api/search, any=1).
+let finding = '', findTimer = 0, findRun = 0, findTerms = [];
+const findAny = () => !!state.findAny;
 let findTag = null;   // what "#name" in the box asks for (tagQuery), or null for words
 let inside = null;   // what was last found inside the documents and notes, and for which words: { q, hits, mine }
 const findBox = $('find'), findClear = $('findClear'), foundEl = $('found');
 const matchesFind = (d) => !finding || (findTag
   ? !gateOf(d.path) && hasTag(docTags(d.path, true), findTag.tags) && (d.title + ' ' + d.path).toLowerCase().includes(findTag.words)   // nothing in a locked folder is named for its tags
-  : ((gateOf(d.path) ? '' : d.title + ' ') + d.path).toLowerCase().includes(finding));   // a locked folder's title is not matched
+  : findTerms.length ? foundFind(findTerms, (gateOf(d.path) ? '' : d.title + ' ' + givenName(d.path) + ' ') + d.path, findAny()) > 0
+    : ((gateOf(d.path) ? '' : d.title + ' ') + d.path).toLowerCase().includes(finding));   // a locked folder's title (and a name given it in the hub) is not matched
 findBox.addEventListener('input', () => {
   finding = findBox.value.trim().toLowerCase();
+  findTerms = parseFind(finding);
   findTag = tagQuery(finding);
   findClear.hidden = !findBox.value;
   renderTree();
@@ -5172,23 +5245,30 @@ findBox.addEventListener('input', () => {
 const clearFind = () => { findBox.value = ''; asideShown.on = false; findBox.dispatchEvent(new Event('input')); };
 findBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { clearFind(); findBox.blur(); } });
 findClear.onclick = () => { clearFind(); findBox.focus(); };   // the × over the end of the box
-async function findInside(q) {
+async function findInside(q, terms = parseFind(q), any = findAny()) {
+  const asked = [...q].slice(0, QUERY_MOST).join('');   // the hub reads 200 characters, as js/find.js does
   try {
-    const r = await call('/api/search?q=' + encodeURIComponent(q), { quiet: true });
+    const r = await call('/api/search?q=' + encodeURIComponent(asked) + (any ? '&any=1' : ''), { quiet: true });
     if (r.ok) return await r.json();
+    if (r.status === 400) return [];   // nothing to look for in it (commas, letters alone): not "out of reach", which would answer from the copies alone
   } catch { /* out of reach: fall through to what is kept here */ }
+  // The copies kept on this device, read the way the server reads (js/find.js): a document is found when every term
+  // (or one) is in it; its lines that hold a term, or a word of one, are shown, three at most.
   const hits = [];
   for (const d of docs) {
     if (hits.length >= 60) break;
     if (isBinary(d.path) || !kept.has(d.path) || gateOf(d.path)) continue;
     const copy = await idb.get('docs', keyOf(d.path));
     if (!copy?.text) continue;
-    const lines = copy.text.split('\n');
+    const start = copy.text.length > FIND_HEAD ? copy.text.slice(0, FIND_HEAD) : copy.text;   // its first 2 MB, as the hub searches (REVIEW.md 167)
+    const text = isHtml(d.path) ? markupAway(start) : start;
+    if (!foundFind(terms, text, any)) continue;
+    const lines = text.split('\n');
     let n = 0;
     for (let i = 0; i < lines.length && n < 3; i++) {
-      const at = lines[i].toLowerCase().indexOf(q);
-      if (at < 0) continue;
-      hits.push({ path: d.path, line: i + 1, text: lines[i].slice(Math.max(0, at - 60), at + q.length + 100).trim() });
+      const w = whereFind(terms, lines[i]);
+      if (w.at < 0) continue;
+      hits.push({ path: d.path, line: i + 1, text: lines[i].slice(Math.max(0, w.at - 60), w.at + w.len + 100).replace(/\s+/g, ' ').trim() });
       n++;
     }
   }
@@ -5197,9 +5277,10 @@ async function findInside(q) {
 async function runFind() {
   const q = finding, run = ++findRun;
   if (findTag) return;   // worked out as it is drawn (drawFound), so it follows the notes and the groups as they change
-  const hits = (await findInside(q)).filter((h) => docOf(h.path) && !gateOf(h.path));   // nothing from a locked folder, its front page included
+  const terms = findTerms, any = findAny();
+  const hits = (await findInside(q, terms, any)).filter((h) => docOf(h.path) && !gateOf(h.path));   // nothing from a locked folder, its front page included
   if (run !== findRun || q !== finding) return;                       // typed on since: this answer is out of date
-  const mine = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc) && ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(q)).slice(0, 20);
+  const mine = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc) && foundFind(terms, (n.text || '') + ' ' + (n.quote || ''), any)).slice(0, 20);
   inside = { q, hits, mine };
   drawFound();
 }
@@ -5241,11 +5322,13 @@ function drawFound() {
   foundEl.hidden = !finding;
   if (!finding) return;
   // `open` is how to come back to this result: it is kept, with the words, as the latest search (see keepSearch).
-  const row = (title, where, text, go, open) => {
+  // `about`: the file the line is (by its name, a line in it, a note on it), whose Kind and groups it shows (hitMeta).
+  const row = (title, where, text, go, open, about) => {
     const r = el('div', 'hit');
     r.tabIndex = 0;
     r.setAttribute('role', 'button');
     r.append(el('b', '', title));
+    if (about) r.append(hitMeta(about));
     if (where) r.append(el('small', '', where));
     if (text) r.append(el('span', '', text));
     // What it is, for a group being made or a reference in a note (see refParts): a note, or a file (at one of its saved links).
@@ -5255,6 +5338,34 @@ function drawFound() {
     foundEl.append(r);
   };
   const some = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  // The Kind of the file a line is, then the tags and collections it is in (22 November 2026, asked: "Kind should show
+  // on search result items from the global search, small overlay showing the kind of the file the result is, before its
+  // matching tags and collections"): a small mark with the Kind's sign and word (js/kinds.js; a page of a book is of
+  // its book's), then its tags and collections, those the search matches first and marked (`on`), three at most, then
+  // "+N". Labels, not buttons: the whole line is the button. Nothing locked is named: a locked file shows its Kind
+  // only (its name says as much), and a locked tag or collection is never listed.
+  const tagNames = new Map(tagsShown().map((g) => [g.tag.toLowerCase(), g.tag])), lockedTags = Object.keys(tagLocks()).map((k) => k.toLowerCase());
+  const openColls = collections.filter((c) => c.name && !collLocks()[c.id]), terms = findTag ? [] : findTerms;
+  const tagOn = (t) => (findTag ? findTag.tags.has(t) : terms.some((x) => tagMatches(t, x.text)));
+  const collOn = (c) => !findTag && terms.length > 0 && foundFind(terms, c.name, true) > 0;
+  const hitMeta = (path) => {
+    const m = el('div', 'hitMeta'), book = isBookPage(path) ? bookOf(path) : '', whole = book || path;
+    const k = kindById(itemKind({ path: whole, links: !!docOf(path)?.links, source: !book && isSource(path) }));
+    if (k) {
+      const kind = el('span', 'hitKind');
+      kind.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[k.sign] || KIND_ICONS.docs}</svg>`;
+      kind.append(HIT_KIND[k.id] || k.name);
+      kind.title = `Kind: ${k.name}`;
+      m.append(kind);
+    }
+    if (gateOf(path)) return m;
+    const tags = [...docTags(path)].filter((t) => !lockedTags.some((l) => isUnder(t, l))).map((t) => ({ on: tagOn(t), text: '#' + (tagNames.get(t) || t), cls: 'hitTag' }));
+    const colls = openColls.filter((c) => { const has = membersIn(c.id); return has.has(path) || (book && has.has(book)); }).map((c) => ({ on: collOn(c), text: c.name, cls: 'hitColl' }));
+    const all = [...tags, ...colls].sort((a, b) => b.on - a.on);   // matching first; tags before collections otherwise, as they came
+    for (const g of all.slice(0, 3)) { const x = el('span', g.cls + (g.on ? ' on' : ''), g.text); if (g.cls === 'hitColl') x.title = 'Collection'; m.append(x); }
+    if (all.length > 3) m.append(el('span', 'hitMore', `+${all.length - 3}`));
+    return m;
+  };
   // "#name" with no group of that name: the groups there are, as marks to press.
   if (findTag && !findTag.tags.size) {
     const every = tagsShown(true), near = every.filter((g) => g.tag.toLowerCase().includes(findTag.name)), list = near.length ? near : every;
@@ -5266,36 +5377,52 @@ function drawFound() {
     return;
   }
   const fresh = freshness(), byFresh = (a, b) => fresh(b) - fresh(a);
-  const names = asItems(docs.filter((d) => matchesFind(d) && inView(d))).sort((a, b) => byFresh(a.path, b.path)), most = findTag ? 50 : 20;
+  // Tags and collections by their names (22 November 2026, asked: "Tags should come up in search results, tapping goes
+  // to the tags page, same w collections. Comes up either by # or just by typing the name"), first: "#name" the tags
+  // it names, words (each term) any tag a level of which they find (js/tags.js, matches) and any collection whose
+  // name has them. Pressed, the tag's or the collection's page.
+  {
+    const typed = findTag ? [findTag.name].filter(Boolean) : findTerms.map((t) => t.text);
+    const tagsFound = findTag ? tagsShown().filter((g) => findTag.tags.has(g.tag.toLowerCase())) : typed.length && finding.length >= 2 ? tagsShown().filter((g) => (findAny() ? typed.some : typed.every).call(typed, (w) => tagMatches(g.tag, w))) : [];
+    const collsFound = typed.length && finding.length >= 2 ? collections.filter((c) => c.name && foundFind(parseFind(typed.join(', ')), c.name, findAny() || !!findTag)) : [];
+    // A locked one says so and nothing of what it holds (the hub sends it shut: a count would be 0, or tell too much).
+    for (const g of tagsFound.slice(0, 8)) row('#' + g.tag, 'tag', Object.keys(tagLocks()).some((k) => k.toLowerCase() === g.tag.toLowerCase()) ? 'locked' : countOf(tagCount(g), 'thing'), (e) => openDoc(tagPath(g.tag), { side: aside(e) }), { path: tagPath(g.tag) });
+    for (const c of collsFound.slice(0, 6)) row(c.name, 'collection', collLocks()[c.id] ? 'locked' : isGroup(c) ? `a group of ${countOf((c.tags || []).length, 'tag')}` : countOf((c.items || []).length, 'item'), (e) => openDoc(collPath(c.id), { side: aside(e) }), { path: collPath(c.id) });
+    if (tagsFound.length > 8 || collsFound.length > 6) foundEl.append(el('div', 'sub', `and ${[tagsFound.length > 8 ? countOf(tagsFound.length - 8, 'tag') : '', collsFound.length > 6 ? countOf(collsFound.length - 6, 'collection') : ''].filter(Boolean).join(' and ')} more: type more of the name`));
+  }
+  const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path, findAny()));
+  const names = asItems(docs.filter((d) => matchesFind(d) && inView(d))).sort((a, b) => nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
   for (const d of names.slice(0, most)) {
     // A book is one line: found by its own name, it opens where it was last read; found by a page's name, at that page.
     if (d.book) {
-      const page = d.book.toLowerCase().includes(finding) ? null : d.pages[0], to = page ? page.path : bookTarget({ book: d.book, pages: docs.filter((x) => inBook(d.book, x.path) && inView(x)) });
-      row(d.title, shortPath(folderOf(d.path)), page ? page.title : 'Book', (e) => openDoc(to, { side: e.metaKey || e.ctrlKey || e.altKey }), { path: to });
+      const page = (findTerms.length ? foundFind(findTerms, d.book + ' ' + d.title, findAny()) : d.book.toLowerCase().includes(finding)) ? null : d.pages[0], to = page ? page.path : bookTarget({ book: d.book, pages: docs.filter((x) => inBook(d.book, x.path) && inView(x)) });
+      row(d.title, shortPath(folderOf(d.path)), page ? page.title : 'Book', (e) => openDoc(to, { side: e.metaKey || e.ctrlKey || e.altKey }), { path: to }, to);
       continue;
     }
     const name = d.path.split('/').pop(), locked = gateOf(d.path);
-    row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path });
+    row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path }, d.path);
   }
   // Lines in the same document stay in their order; the documents go by freshness. Notes: by their document, then the newest first.
-  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => byFresh(a.path, b.path) || i - j).map(([h]) => h);
+  // A line that holds a term as typed comes before one found by keywords alone; then by the document's freshness.
+  const strong = (h) => (findTerms.some((t) => h.text.toLowerCase().includes(t.text)) ? 1 : 0);
+  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h);
   const newest = (a, b) => byFresh(a.doc, b.doc) || String(b.ts || '').localeCompare(String(a.ts || ''));
   const mine = (inside?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
   if (findTag) {
     // The highlights and notes, in the order of the documents they are on, then as they were made.
     const words = findTag.words, mine = taggedNotes(findTag.tags).filter((n) => !words || ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(words));
     mine.sort(newest);
-    for (const n of mine.slice(0, 100)) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
+    for (const n of mine.slice(0, 100)) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined }, n.doc);
     const tags = [...findTag.tags].map((t) => '#' + t).join(', ');
     foundEl.prepend(el('div', 'sub', `${tags}: ${some(names.length, 'file')}${names.length > most ? ` (the first ${most})` : ''}, ${mine.length} ${mine.length === 1 ? 'highlight or note' : 'highlights and notes'}${mine.length > 100 ? ' (the first 100)' : ''}${findTag.words ? ` with \u201c${findTag.words}\u201d` : ''}`));
     return;
   }
   for (const h of hits) {
     // A line of a document opens it there. What was found in a file of saved links is one of its items: the file opens at that item's card, or its row.
-    if (h.item != null) row(titleOf(docOf(h.path)), shortPath(h.path) + ', saved link', h.text, (e) => openDoc(h.path, { hash: 'item=' + h.item, side: aside(e) }), { path: h.path, hash: 'item=' + h.item });
-    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async (e) => { await openDoc(h.path, { side: aside(e) }); showFound(state.active, q); }, { path: h.path, words: q });
+    if (h.item != null) row(titleOf(docOf(h.path)), shortPath(h.path) + ', saved link', h.text, (e) => openDoc(h.path, { hash: 'item=' + h.item, side: aside(e) }), { path: h.path, hash: 'item=' + h.item }, h.path);
+    else row(...foundWhere(h.path, ', line ' + h.line), h.text.replace(/[*_`#>|]+/g, ' ').replace(/\s+/g, ' ').trim(), async (e) => { await openDoc(h.path, { side: aside(e) }); showFound(state.active, whereFind(findTerms, h.text).word || q); }, { path: h.path, words: whereFind(findTerms, h.text).word || q }, h.path);
   }
-  for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined });
+  for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined }, n.doc);
   // What is put away on this device is left out of the results, and said to be.
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => matchesFind(d) && putAway(d.path))).length + (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && putAway(h.path)).length;
   if (away) foundEl.prepend(asideNote(away, drawFound));
@@ -5303,8 +5430,18 @@ function drawFound() {
   if (finding.length < 3) said += '. From three letters on, documents and notes are looked inside too.';
   else if (!inside) said += '. Looking inside documents and notes…';
   else said += `, ${some(hits.length, 'line')} in documents${hits.length >= 60 ? ' (the first 60)' : ''}, ${mine.length} in notes${net.online ? '' : ' · searched the copies on this device only'}`;
-  if (inside && !names.length && !hits.length && !mine.length) said = `Nothing found for “${q}”${net.online ? '' : ' in the copies on this device'}.`;
-  foundEl.prepend(el('div', 'sub', said));
+  if (inside && !names.length && !hits.length && !mine.length) said = `Nothing found for ${findTerms.length > 1 ? saidFind(findTerms) : `“${q}”`}${net.online ? '' : ' in the copies on this device'}.`;
+  const head = el('div', 'sub', said);
+  // Several terms: found when every one is, or (the switch) when any one is.
+  if (findTerms.length > 1) {
+    const sw = el('button', 'quiet findAny', findAny() ? 'any term · every term?' : 'every term · any term?');
+    sw.type = 'button';
+    sw.title = findAny() ? 'Shown: what has any one of the terms. Press for what has every one' : 'Shown: what has every one of the terms. Press for what has any one';
+    sw.setAttribute('aria-pressed', String(findAny()));
+    sw.onclick = () => { state.findAny = !findAny(); save(); renderTree(); inside = null; drawFound(); clearTimeout(findTimer); if (finding.length >= 3) runFind(); };
+    head.append(' ', sw);
+  }
+  foundEl.prepend(head);
 }
 // The latest searches: for each set of words, the one result that was opened from it (the last, if several
 // were). Kept on this device, per workspace, the newest first; listed on the main front page (appendSearches).
@@ -5364,6 +5501,9 @@ function showFound(pane, q) {
 // a folder of nothing but pictures. Beside anything else, pictures are company (a cover with an album, the figures
 // of a text) and do not make a mix. Each folder's line carries the sign of its kind, and the folders added to the
 // workspace are listed under the five kinds (CATS), each kind one line that opens out.
+// A Kind's word on one thing (a search result's mark: drawFound): the singular, but where the Kind's own name says it
+// better of one thing (music, code, a saved page).
+const HIT_KIND = { book: 'Book', document: 'Document', music: 'Music', recording: 'Recording', picture: 'Picture', video: 'Video', clip: 'Clip', web: 'Web archive', code: 'Code' };
 const KIND_ICONS = {
   mixed: '<path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v7H3zM14 15h7v7h-7z"/>',
   audio: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
@@ -6414,7 +6554,7 @@ bareSeek.setAttribute('aria-label', 'Search');
 bareSeek.innerHTML = SEEK_ICON;
 bareSeek.hidden = true;
 bareSeek.onclick = () => openSeek();
-bareBar.prepend(bareSeek);
+bareFull.after(bareSeek);   // after full screen's toggle, which is first while a document is in front on a phone
 // Switched on from the sidebar's settings, the sidebar goes: the search opens on the settings, to show where they went.
 // Switched off from the search, the sidebar comes back on them.
 $('navToggle').onclick = () => {
@@ -6582,6 +6722,7 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   }
   if (!back && (p.active !== path || hash)) leave(pane);
   state.recent = [...new Set([path, p.active, ...(state.recent || [])])].filter(Boolean).slice(0, 12);   // the latest opened (and what was left for it), for the list beside back
+  noteOpened(path);
   for (let f = folderOf(path); f; f = folderOf(f)) (state.last ||= {})[f] = path;   // the last opened in each folder it is in: the folder's quick open
   p.active = path;
   state.active = pane;
@@ -11197,6 +11338,22 @@ function saysCount(folder) {
 // knows what it is, and says so by how it shows it). Anything else keeps its whole name: "notes.md" and "notes.c" are two things.
 // What a part of a path was called when it came, where the hub saved it under a shorter name because the whole was too
 // long for its system (`asked` in the list; see fit_path in hub.cpp): the list shows the name given, the path stays short.
+// The names given in the hub (22 November 2026: Organize, by pattern or by hand; a file's "name" detail, kept with its
+// details and the same on every device): what the reader calls the file wherever it names it (givenName, titleOf, a
+// book's name, a download's name). The file on the disk keeps its own, so nothing that names it by its path changes.
+let hubNames = new Map(), hubNamesAt = -1;
+function hubNameOf(path) {
+  const at = metaVer + '|' + config.root;   // another workspace has other names
+  if (hubNamesAt !== at) {
+    hubNames = new Map();
+    for (const [p, e] of metaAll().items) { const n = valueOf(e, NAME_FIELD); if (typeof n === 'string' && n) hubNames.set(p, n); }
+    hubNamesAt = at;
+  }
+  return hubNames.get(path) || '';
+}
+// A name given or taken back, here or on another device: the lists and tabs say it.
+let namesAt = 0;
+function namesChanged() { clearTimeout(namesAt); namesAt = setTimeout(() => { alikeIdx = null; renderTree(); views.forEach((_, i) => renderTabs(i)); if (org) { orgRowsAt = null; orgRepaint(); } }, 200); }
 const givenNames = new Map();
 function learnGivenNames() {
   givenNames.clear();
@@ -11206,7 +11363,7 @@ function learnGivenNames() {
     for (let i = 0; i < s.length && i < a.length; i++) if (s[i] !== a[i]) givenNames.set(s.slice(0, i + 1).join('/'), a[i]);
   }
 }
-const givenName = (path) => givenNames.get(path) || path.split('/').pop();
+const givenName = (path) => hubNameOf(path) || givenNames.get(path) || path.split('/').pop();
 const showName = (path) => { const name = givenName(path); return isMedia(path) ? name.replace(/\.[^.]+$/, '') : name; };
 // Folders as cards (a set's page; the library on the front page): for each, a picture from inside it (see
 // folderThumb), its name, and how much it holds. Pressing a card goes into the folder: to its page; or, where the
@@ -11292,8 +11449,8 @@ function metaAll() {
   for (const [p, e] of Object.entries(s.items && typeof s.items === 'object' ? s.items : {})) if (e && typeof e === 'object') items.set(p, e);
   return (metaParsed = { root: config.root, rev: Number(s.rev) || 0, held: !!s.held, items });
 }
-let metaSaveAt = 0;
-function saveMeta() { clearTimeout(metaSaveAt); metaSaveAt = setTimeout(() => { const m = metaAll(); store.set(metaKey(), { rev: m.rev, held: m.held, items: Object.fromEntries(m.items) }); }, 600); }
+let metaSaveAt = 0, metaVer = 0;
+function saveMeta() { metaVer++; clearTimeout(metaSaveAt); metaSaveAt = setTimeout(() => { const m = metaAll(); store.set(metaKey(), { rev: m.rev, held: m.held, items: Object.fromEntries(m.items) }); }, 600); }
 const metaOf = (path) => metaAll().items.get(path) || null;
 // Read from its file already (an empty `read` too: read, and it said nothing); an entry made by an edit alone has none.
 const wasRead = (e) => !!e?.read && typeof e.read === 'object';
@@ -11313,6 +11470,7 @@ function metaAnswer(r, { quiet = false } = {}) {
   overDue();
   saveMeta();
   if (list.length && !quiet) detailsChanged();
+  if (list.some((e) => e.at && NAME_FIELD in e.at)) namesChanged();
 }
 // What changed on the hub since the rev this device has, then what waits here. Once at a time. What the hub left out
 // as locked to this device ("held") is asked for again from the start once it is unlocked (afterServerUnlock).
@@ -11360,6 +11518,17 @@ async function sendDetails() {
     store.set(metaDueKey(), (store.get(metaDueKey()) || []).filter((d) => !done.has(d.path + '\u0000' + d.at)));
     if (r) metaAnswer(r);
   }
+}
+// Many files, each with fields of its own (Organize's names and details), in one go: one stamp, one save, one send.
+async function saveDetailsMany(list) {
+  if (!list.length) return;
+  const at = stamp(), m = metaAll();
+  store.set(metaDueKey(), [...(store.get(metaDueKey()) || []), ...list.map(({ path, fields }) => ({ path, fields, at }))]);
+  for (const { path, fields } of list) m.items.set(path, applyEdit(m.items.get(path) || { path }, fields, at));
+  saveMeta();
+  detailsChanged();
+  if (list.some((x) => NAME_FIELD in x.fields)) namesChanged();
+  await sendDetails();
 }
 // Written here, sent when the hub answers: `fields` only those changed, '' for "none".
 async function saveDetails(paths, fields) {
@@ -11491,6 +11660,7 @@ async function askDetails(paths) {
 const PLAYED_MOST = 200;
 const playedKey = () => 'played:' + config.root;
 function notePlayed(path) {
+  noteOpened(path);
   const was = (store.get(playedKey()) || []).filter((x) => x?.path && x.path !== path);
   store.set(playedKey(), [{ path, at: Date.now() }, ...was].slice(0, PLAYED_MOST));
 }
@@ -13468,7 +13638,10 @@ document.addEventListener('pointerover', (e) => {
   itemDots.classList.remove('inRow');
   if (itemDots.parentNode !== document.body) document.body.append(itemDots);
   const r = it.el.getBoundingClientRect();
-  itemDots.style.left = Math.max(0, r.right - 26) + 'px';
+  // A line found by the search has its "open on right" arrow at its right end (rightBtn): the ⋯ comes just before it,
+  // never over it (22 November 2026: with longer lists of what was found, it lay over the arrow and took its press).
+  const arrow = it.el.querySelector(':scope > .sideB'), end = arrow && arrow.offsetParent ? arrow.getBoundingClientRect().left - 2 : r.right;
+  itemDots.style.left = Math.max(0, end - 26) + 'px';
   itemDots.style.top = (r.top + Math.min(r.height, 28) / 2 - 11) + 'px';
 });
 document.addEventListener('pointerout', (e) => {
@@ -13880,6 +14053,7 @@ function paintPhoneBar() {
   b.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, b); };
   b.onclick = () => { if (listed) listed = false; else goBack(state.active); };
   $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
+  bareFind.innerHTML = '<span>find</span>' + SEEK_ICON;   // the word on a computer; on a phone the magnifier, as in its top bar (the row over the page is short there)
   $('mHead').onclick = (e) => {
     if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
     if (!$('tocBtn').hidden && getComputedStyle($('tocBtn')).display !== 'none') $('tocBtn').click();
@@ -14806,6 +14980,7 @@ function chrome({ notes: withNotes = true } = {}) {
   }
   renderOutline();
   paintTocBtn();
+  paintBare();   // on a phone a document in front is full screen by its own choice (readingKey), a page by the pages'
   renderContext();
   if (withNotes || moved) renderNotes(false);
   paintWay();   // the way back along links followed, over the page now in front
@@ -16421,10 +16596,11 @@ function moveDevices(article) {
 }
 // "Put it back as it was": the copy kept before applying, back in place of the settings (and the tags), with every
 // setting changed since. Said first: how old the copy is, and how many tags were made since.
-async function askMoveBack(pane) {
+// `want`: the copy to put back (Organize's, kept before it applied); none: the Move over page's, else the latest.
+async function askMoveBack(pane, want = '') {
   let copies = [];
   try { copies = await api('/api/config/copies'); } catch (e) { sayHere('The hub is out of reach: putting it back waits until it answers.'); return; }
-  const rec = moveRec(), copy = copies.find((c) => c.copy === rec.copy) || copies[copies.length - 1];
+  const rec = moveRec(), copy = want ? copies.find((c) => c.copy === want) : copies.find((c) => c.copy === rec.copy) || copies[copies.length - 1];
   if (!copy) { sayHere('There is no copy of the settings left to put back.'); return; }
   showGate('Put it back as it was', (card) => {
     const days = Math.floor((Date.now() - Date.parse(copy.at)) / 86400000), go = el('button', 'danger', 'Put it back'), said = el('p', 'sub');
@@ -16447,6 +16623,7 @@ async function askMoveBack(pane) {
         store.set('sheets:' + config.root, sheets);
         closeGate();
         await locksChanged();
+        if (org) orgChanged();
         sayHere('Put back as it was.');
       } catch (e) {
         go.disabled = false;
@@ -16455,6 +16632,1138 @@ async function askMoveBack(pane) {
       }
     };
   }, true);
+}
+// When each file was last opened on this device (22 November 2026, asked: "sorts by … datetime uploaded and accessed"):
+// Organize's "Opened" column. A document opened in a pane, a book by any of its pages (kept under the book's file),
+// a track played. Not the disk's access time, which the hub's own reads (thumbnails, search, hashing) would move.
+// This device's alone, like "recently played" (one list for every device would be kept on the hub: ORGANIZATION.md,
+// Section 13, F7). The latest OPENED_MOST, in both stores (`opened:` in local.js's MIRRORED); written a moment later.
+const OPENED_MOST = 5000;
+const openedKey = () => 'opened:' + config.root;
+let openedNow = null, openedRoot = null, openedAt = 0;
+function openedAll() {
+  if (!openedNow || openedRoot !== config.root) {
+    const raw = store.get(openedKey());
+    openedNow = new Map(raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.entries(raw).filter(([p, t]) => typeof p === 'string' && Number.isFinite(t)) : []);
+    openedRoot = config.root;
+  }
+  return openedNow;
+}
+function noteOpened(path) {
+  const d = typeof path === 'string' ? docOf(path) : null;
+  if (!d || d.gallery || d.made || d.front) return;   // the reader's own pages (a collection's, a Kind's, Move over…) and the front page are not files to sort
+  const at = path.search(/\.epub\//i), key = at >= 0 ? path.slice(0, at + 5) : path, all = openedAll();
+  all.delete(key);
+  all.set(key, Date.now());
+  while (all.size > OPENED_MOST) all.delete(all.keys().next().value);
+  clearTimeout(openedAt);
+  const root = openedRoot;
+  openedAt = setTimeout(() => { if (root === config.root) store.set('opened:' + root, Object.fromEntries(openedAll())); }, 800);
+}
+const openedOf = (path) => openedAll().get(path) || 0;
+
+// ---- Organize: the migration dialog (22 November 2026, asked; TODO.md, "Organize: the migration dialog") -------------
+// A dialog over the reader, opened from the settings ("organize…" under Hubs), for the occasional big sort-out: every
+// file of this workspace in one table (its name, folder, Kind, type, size, when it changed, its tags), what to change
+// written into a draft and nothing written to the hub until "Apply". The draft is kept on this device as it is made
+// (`organize:<root>`, mirrored into IndexedDB), with where the dialog was (its tab, what it shows and in which order,
+// what is picked, how far down), so it can be closed at any point and picked up where it was. Five parts:
+//   Files     the table; pick lines (a press, or ⇧ for a run) and put tags on or take them off (nested with a colon),
+//             write their details, make a collection of them; a line pressed opens what is known of it at the side.
+//   Folders   each folder at the top and the tag it would become: the Move over page's review (hub.json's
+//             "moveOver".folders), the same list, so the two never disagree. A folder is applied once confirmed.
+//   Tags      every tag as a tree, how many things each holds; renamed (put under a parent with "parent:name").
+//   Same      exact copies (the hub's SHA-256 of files of one size, asked one at a time) and documents alike by name;
+//             versions said one or not, extra copies taken off the hub (kept aside seven days; never one with notes).
+//   Changes   the draft as lines, each taken back by itself; what Apply would do, auto-download's part in it; Apply.
+// Applying keeps a copy of the hub's settings first and goes in fixed steps, each kept as done (js/organize.js,
+// APPLY_STEPS), so a run stopped part way goes on from the next. What is worked out: js/organize.js.
+const orgKey = () => 'organize:' + config.root;
+let orgD = null, orgRoot = null, orgVer = 0, orgSaveAt = 0;
+function orgDraft() {
+  if (!orgD || orgRoot !== config.root) { orgD = validDraft(store.get(orgKey())); orgRoot = config.root; }
+  return orgD;
+}
+// Kept on this device (in a moment, or at once): the draft, and where the dialog was.
+function orgKeep(now = false) {
+  clearTimeout(orgSaveAt);
+  const root = orgRoot, d = orgD, go = () => { if (d && root === config.root) store.set('organize:' + root, orgKeepable(d)); };
+  if (now) go(); else orgSaveAt = setTimeout(go, 300);
+}
+// The draft changed: kept, and what shows it drawn again.
+function orgChanged(now = false) {
+  orgVer++;
+  orgKeep(now);
+  if (org) { orgPaintCount(); orgRepaint(); }
+}
+// Only what the table shows changed (what is asked, the order, what is picked): kept, the table drawn again.
+function orgView() { orgKeep(); org?.paintTable?.(); }
+const orgWaiting = () => { const d = orgDraft(); return orgCount(d) + orgFolderDue().length; };
+
+// The files as the table lists them: what may be shown, a book as one thing, nothing waiting to be sent or locked;
+// and, as the sizes come in, the files the hub keeps but the reader does not list (a .txt, a .zip: `unlisted`, of no
+// Kind), so that every file is in the table.
+function orgItems() {
+  const items = asItems(docs.filter((d) => !d.gallery && !d.made && !d.front && !gateOf(d.path) && !isPending(d.path) && !hubOwn(d.path)));
+  const have = new Set(items.map((it) => it.path));
+  for (const [path, f] of orgSizes.got) if (!have.has(path) && !isBookPage(path) && !hubOwn(path) && !gateOf(path) && !path.split('/').some((x) => x.startsWith('.'))) items.push({ path, changed: f.changed || 0, unlisted: true });
+  return items;
+}
+// Which tags a file carries and how: under the tag itself ("own", which can be taken off it), through a folder it is in
+// ("folder"), or in its own front matter ("file"). Worked out once per change of the tags.
+function orgTagIdx() {
+  const own = new Map(), dirs = new Map(), file = new Map(), put = (m, k, t) => (m.get(k) || m.set(k, []).get(k)).push(t);
+  for (const g of groups) for (const it of g.items) {
+    const k = targetKind(it.target);
+    if (k !== 'file' && k !== 'folder') continue;
+    const p = targetPathAsGiven(it.target);
+    if (p) put(k === 'file' ? own : dirs, k === 'file' ? p : p + '/', g.tag);
+  }
+  for (const [tag, e] of fileTagged()) for (const p of e.paths) put(file, p, tag);
+  return { own, dirs, file };
+}
+function orgTagsOf(ix, path) {
+  const out = [], seen = new Set(), add = (tag, how) => { const k = tag.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push({ tag, how }); } };
+  for (const t of ix.own.get(path) || []) add(t, 'own');
+  for (const t of ix.file.get(path) || []) add(t, 'file');
+  for (let at = path.indexOf('/'); at >= 0; at = path.indexOf('/', at + 1)) for (const t of ix.dirs.get(path.slice(0, at + 1)) || []) add(t, 'folder');
+  return out;
+}
+// The sizes, from the hub, a folder at the top at a time (three at once; /api/files answers for a folder, not for the
+// whole): kept for this visit while the list of documents is the same. A file at the top, or in a folder served where
+// it is, has none ("—").
+const orgSizes = { at: null, got: new Map(), asked: new Set(), done: 0, total: 0 };
+function orgFetchSizes() {
+  if (orgSizes.at !== docs) { orgSizes.at = docs; orgSizes.got = new Map(); orgSizes.asked = new Set(); orgSizes.done = 0; }
+  if (!net.online || hub.url) return;
+  const served = new Set(config.served || []), tops = [...new Set(orgItems().map((it) => topOf(it.path)).filter((t) => t && !served.has(t)))];
+  const todo = tops.filter((t) => !orgSizes.asked.has(t));
+  orgSizes.total = tops.length;
+  let running = 0, i = 0, at = docs;
+  const next = () => {
+    while (running < 3 && i < todo.length) {
+      const top = todo[i++];
+      orgSizes.asked.add(top);
+      running++;
+      api('/api/files?path=' + encodeURIComponent(top)).then((list) => { if (orgSizes.at === at) for (const f of list || []) orgSizes.got.set(f.asked || f.path, f); })
+        .catch(() => {}).finally(() => { running--; if (orgSizes.at !== at) return; orgSizes.done++; orgRowsAt = null; if (org) { clearTimeout(org.sizeAt); org.sizeAt = setTimeout(orgRepaint, 250); } next(); });
+    }
+  };
+  next();
+}
+const orgSizeOf = (it) => orgSizes.got.get(it.path)?.size ?? null;   // a book's is its .epub file's
+// The table's lines, made again when the documents, the tags, the draft, the sizes or the sets change.
+let orgRowsAt = null, orgRowsCache = [];
+function orgRows() {
+  alikeIndex();   // made first, so the key below holds it
+  const key = [docs, groups, orgVer, alikeIdx];
+  if (orgRowsAt && orgRowsAt.every((x, i) => x === key[i])) return orgRowsCache;
+  const d = orgDraft(), ix = orgTagIdx(), items = orgItems(), alive = new Set(items.map((it) => it.path));
+  const fresh = Object.create(null);
+  for (const it of items) { const h = d.hashes[it.path]; if (h && hashFresh(h, orgSizeOf(it) ?? h.size, it.changed || 0)) fresh[it.path] = h; }
+  const exact = new Map(), similar = new Map();
+  exactSets(fresh, alive).forEach((s, i) => s.paths.forEach((p) => exact.set(p, i)));
+  alikeIndex().sets.forEach((s, i) => s.items.forEach((x) => similar.set(x.path, i)));
+  const ctx = {
+    ...rowSets(d), draft: d, kind: (it) => (it.unlisted ? 'other' : itemKind({ path: it.path, links: !!it.links, source: !it.book && isSource(it.path) })),
+    tags: (p) => orgTagsOf(ix, p), details: (p) => detailsFor(p), exact: (p) => exact.get(p) ?? -1, similar: (p) => similar.get(p) ?? -1,
+  };
+  orgRowsCache = items.map((it) => rowOf({ path: it.path, name: it.book ? it.title : showName(it.path), changed: it.changed || it.pages?.[0]?.changed || 0, size: orgSizeOf(it), added: orgSizes.got.get(it.path)?.added || 0, opened: Math.floor(openedOf(it.path) / 1000) }, ctx));
+  orgRowsAt = key;
+  return orgRowsCache;
+}
+const orgPlanCtx = () => {
+  const ix = orgTagIdx(), counts = new Map();
+  for (const n of notes) counts.set(n.doc, (counts.get(n.doc) || 0) + 1);
+  return {
+    tags: (p) => orgTagsOf(ix, p), details: (p) => detailsFor(p), exists: (p) => !!docOf(p) || orgSizes.got.has(p) || docs.some((x) => x.path.startsWith(p + '/')),
+    notes: (p) => (/\.epub$/i.test(p) ? notes.filter((n) => inBook(p, n.doc)).length : counts.get(p) || 0), alike: config.alike || {},
+    nameOf: (p) => hubNameOf(p) || p.split('/').pop(),
+  };
+};
+// The folders at the top and what each would become, from the Move over page's review. `due`: confirmed, not left as
+// it is, and some tag it would write not there yet.
+let orgFoldersAt = null, orgFoldersCache = null;
+function orgFolderRows() {
+  const key = [allDocs, groups, config, orgVer];
+  if (orgFoldersAt && orgFoldersAt.every((x, i) => x === key[i])) return orgFoldersCache;
+  orgFoldersAt = key;
+  const report = moveNow(), review = moveRec().folders || {};
+  return orgFoldersCache = { report, rows: report.folders.map((f) => {
+    const r = reviewed(f, review[f.name]), held = groups.filter((g) => g.items.some((it) => it.target === encPath(f.name) + '/')).map((g) => g.tag);
+    const w = moveWrites({ folders: [f] }, { [f.name]: r }, { locks: locks() });
+    const missing = w.tags.some((t) => { const g = groups.find((x) => tagFold(x.tag) === tagFold(t.tag)); return !g || t.targets.some((tt) => !g.items.some((it) => it.target === tt)); });
+    return { f, r, confirmed: !!review[f.name], held, due: !!review[f.name] && !r.skip && !!r.tag && missing };
+  }) };
+}
+const orgFolderDue = () => orgFolderRows().rows.filter((x) => x.due);
+const orgReportOf = (due) => { const report = moveNow(); return { ...report, folders: report.folders.filter((f) => due.some((x) => x.f.name === f.name)) }; };
+
+// ---- the dialog ------------------------------------------------------------------------------------------------------
+let org = null;   // while it is open: { root, card, tabs, body, say, count, side, … }
+const ORG_TABS = [['files', 'Files'], ['folders', 'Folders → tags'], ['tags', 'Tags'], ['same', 'Duplicates & similar'], ['changes', 'Changes']];
+function openOrganize() {
+  if (org) return;
+  const d = orgDraft(), root = el('div'), card = el('div', 'orgCard'), head = el('div', 'orgTop');
+  root.id = 'organize';
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
+  root.setAttribute('aria-label', 'Organize this workspace');
+  const title = el('h2', '', 'Organize'), sub = el('p', 'sub orgSub'), close = el('button', 'quiet orgClose', 'Close');
+  close.title = 'Close: everything changed here is kept as a draft on this device, to pick up where you were';
+  close.onclick = closeOrganize;
+  head.append(title, sub, close);
+  const tabs = el('div', 'orgTabs'), body = el('div', 'orgBody'), say = el('p', 'sub orgSay');
+  tabs.setAttribute('role', 'tablist');
+  say.setAttribute('aria-live', 'polite');
+  card.append(head, tabs, body, say);
+  root.append(card);
+  // Keys stay in the dialog: the reader's own (/ for the search, ⌥← for back) are not for it. Escape closes it, unless
+  // a dialog over it is open or a field is being typed in.
+  root.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape' && !gateOpen() && !(e.target.matches?.('input[type="search"]') && e.target.value)) { e.preventDefault(); if (org?.side && !org.side.hidden) orgCloseSide(); else closeOrganize(); }
+  });
+  document.body.append(root);
+  document.body.classList.add('organizing');
+  $('app').inert = true;   // the reader behind it takes no press or focus while it is open (the small dialogs it opens are beside it)
+  org = { root, card, sub, tabs, body, say, tabBtns: new Map(), side: null, last: -1, busy: false, sizeAt: 0, online: net.online };
+  for (const [id, name] of ORG_TABS) {
+    const b = el('button', 'orgTab', name);
+    b.type = 'button';
+    b.setAttribute('role', 'tab');
+    b.onclick = () => orgTab(id);
+    tabs.append(b);
+    org.tabBtns.set(id, b);
+  }
+  orgFetchSizes();
+  orgPaintCount();
+  orgTab(d.view.tab || 'files');
+  if (d.view.open && d.view.tab === 'files') orgOpenSide(d.view.open);
+  queueMicrotask(() => close.focus());
+}
+function closeOrganize() {
+  if (!org) return;
+  orgKeepScroll();
+  orgChanged(true);
+  org.root.remove();
+  document.body.classList.remove('organizing');
+  $('app').inert = false;
+  org = null;
+}
+// Said under the dialog for a while (what was put in the draft, what could not be).
+function orgSay(text) {
+  if (!org) return;
+  org.say.textContent = text;
+  clearTimeout(org.sayAt);
+  org.sayAt = setTimeout(() => { if (org) org.say.textContent = ''; }, 7000);
+}
+function orgPaintCount() {
+  if (!org) return;
+  const d = orgDraft(), n = orgWaiting();
+  org.sub.textContent = d.applying ? 'Applying was begun and not finished: open Changes to go on from where it stopped.'
+    : n ? `${countOf(n, 'change')} in the draft, kept on this device. Nothing reaches the hub until “Apply” under Changes.`
+      : d.last?.at ? `Applied ${new Date(d.last.at).toLocaleString()}. Nothing new in the draft.` : 'Nothing is changed on the hub until “Apply” under Changes: what you do here is a draft, kept on this device as you go.';
+  org.tabBtns.get('changes').textContent = n ? `Changes (${n})` : 'Changes';
+}
+function orgKeepScroll() {
+  if (!org) return;
+  const d = orgDraft(), s = org.body.querySelector('.orgScroll');
+  if (s) d.view.scroll[d.view.tab] = Math.round(s.scrollTop);
+}
+function orgTab(id) {
+  if (!org) return;
+  orgKeepScroll();
+  const d = orgDraft();
+  d.view.tab = ORG_TABS.some(([t]) => t === id) ? id : 'files';
+  for (const [t, b] of org.tabBtns) { b.setAttribute('aria-selected', String(t === d.view.tab)); b.classList.toggle('on', t === d.view.tab); }
+  if (d.view.tab !== 'files') orgCloseSide(true);
+  org.body.replaceChildren();
+  ({ files: orgFiles, folders: orgFoldersTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[d.view.tab](org.body);
+  const s = org.body.querySelector('.orgScroll');
+  if (s) s.scrollTop = d.view.scroll[d.view.tab] || 0;
+  orgKeep();
+}
+// Drawn again after a change, in the next frame (so a field left by Tab has handed focus on), keeping where the list
+// is and the field that has focus (by its data-key: the part is drawn anew, so the element is another).
+function orgRepaint() {
+  if (!org || org.paintAt) return;
+  org.paintAt = requestAnimationFrame(() => { if (org) { org.paintAt = 0; orgRepaintNow(); } });
+}
+function orgRepaintNow() {
+  const tab = orgDraft().view.tab, a = document.activeElement, focused = a?.closest?.('#organize') ? a.dataset.key : null;
+  const back = () => { if (focused) org.root.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true }); };
+  if (tab === 'files') { org.paintTable?.(); if (org.side && !org.side.hidden) orgOpenSide(org.side.dataset.path, true); back(); return; }
+  if (org.busy) return;
+  const s = org.body.querySelector('.orgScroll'), at = s?.scrollTop || 0;
+  org.body.replaceChildren();
+  ({ folders: orgFoldersTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[tab](org.body);
+  const s2 = org.body.querySelector('.orgScroll');
+  if (s2) s2.scrollTop = at;
+  back();
+}
+const orgSelect = (label, options, value, onchange, title = '') => {
+  const s = el('select');
+  s.setAttribute('aria-label', label);
+  if (title) s.title = title;
+  for (const [v, t] of options) s.append(new Option(t, v));
+  s.value = value;
+  s.onchange = () => onchange(s.value);
+  return s;
+};
+const orgBtn = (text, cls, go, title = '') => { const b = el('button', cls, text); b.type = 'button'; if (title) b.title = title; b.onclick = go; return b; };
+const sizeText = (n) => (n == null ? '—' : n < 1024 ? n + ' B' : n < 1 << 20 ? Math.round(n / 1024) + ' KB' : n < 1 << 30 ? (n / (1 << 20)).toFixed(1) + ' MB' : (n / (1 << 30)).toFixed(2) + ' GB');
+const dayText = (s) => (s ? new Date(s * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+// A time in the table: this year's with its hour and minute (files of one day still show their order), an older one by its day.
+const whenText = (s) => { if (!s) return ''; const d = new Date(s * 1000); return d.getFullYear() === new Date().getFullYear() ? d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : dayText(s); };
+const kindText = (id) => (id === 'other' ? 'not read here' : kindById(id)?.one || id || '');
+
+// ---- Files: the table ------------------------------------------------------------------------------------------------
+// Changed: when the file was last written (on the hub, or where a folder served where it is keeps it). Added: when it
+// was made on the hub's disk, for an upload when it arrived (/api/files' "added", where the disk keeps it). Opened:
+// when it was last opened on this device (noteOpened).
+const ORG_COLS = [['name', 'Name'], ['folder', 'Folder'], ['kind', 'Kind'], ['type', 'Type'], ['size', 'Size'], ['changed', 'Changed'], ['added', 'Added'], ['opened', 'Opened'], ['tags', 'Tags']];
+const ORG_COL_SAYS = { changed: 'When it was last written', added: 'When it came to the hub (made on the hub’s disk; not every disk keeps this)', opened: 'When it was last opened on this device' };
+function orgFiles(host) {
+  const d = orgDraft(), v = d.view, all = orgRows();
+  const bar = el('div', 'orgBar'), find = el('input');
+  find.type = 'search';
+  find.placeholder = 'Find files: words, #tag; more terms after “, ”';
+  find.setAttribute('aria-label', 'Find in the table: terms between a comma and a space, each a keyword or the words as typed, or #tag');
+  find.value = v.q || '';
+  find.dataset.key = 'find';
+  let typed = 0;
+  find.oninput = () => { clearTimeout(typed); typed = setTimeout(() => { v.q = find.value; orgView(); }, 150); };
+  const kinds = new Map();
+  for (const r of all) kinds.set(r.kind, (kinds.get(r.kind) || 0) + 1);
+  const tops = [...new Set(all.map((r) => r.top))].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  // Several terms: every one wanted, or (pressed) any one, as in the reader's search.
+  const anyBtn = orgBtn(v.any ? 'any term' : 'every term', 'quiet orgAny', () => { v.any = !v.any; anyBtn.textContent = v.any ? 'any term' : 'every term'; anyBtn.setAttribute('aria-pressed', String(v.any)); orgView(); }, 'With terms between “, ”: show the files that have every term, or any one (pressed again, the other)');
+  anyBtn.setAttribute('aria-pressed', String(!!v.any));
+  bar.append(find, anyBtn,
+    orgSelect('Kind', [['', 'Every Kind'], ...ITEM_KINDS.filter((k) => kinds.get(k.id)).map((k) => [k.id, `${k.name} (${kinds.get(k.id)})`]), ...(kinds.get('other') ? [['other', `Not read by the reader (${kinds.get('other')})`]] : [])], v.kind, (x) => { v.kind = x; orgView(); }),
+    orgSelect('Folder', [['', 'Every folder'], ...(all.some((r) => !r.top) ? [['/', 'At the top']] : []), ...tops.map((t) => [t, t + '/'])], v.top, (x) => { v.top = x; orgView(); }),
+    orgSelect('Show', [['all', 'Everything'], ['untagged', 'No tag'], ['changed', 'Changed in the draft'], ['exact', 'Exact copies'], ['similar', 'Alike by name']], v.show, (x) => { v.show = x; orgView(); }),
+    orgSelect('Order', ORG_COLS.flatMap(([c, n]) => [[c + ':1', `${n} ↑`], [c + ':-1', `${n} ↓`]]), `${v.sort.col}:${v.sort.dir}`, (x) => { const [col, dir] = x.split(':'); v.sort = { col, dir: Number(dir) }; orgView(); }, 'The order of the table (or press a column’s heading)'));
+  const orderSel = bar.lastChild;
+  const patBtn = orgBtn(v.pattern.on ? 'Names by pattern ✓' : 'Names by pattern…', v.pattern.on ? 'main' : '', () => { v.pattern.on = !v.pattern.on; orgKeep(); orgTab('files'); }, 'Match the files’ names against a pattern with named parts, and give them new names made from those parts');
+  bar.append(patBtn);
+  const count = el('p', 'sub orgCount'), selBar = el('div', 'orgSelBar');
+  // Names by pattern (js/rename.js): what the names look like now, with their parts named; what the new names are made
+  // of. The table shows only the files that match (or all, each saying), with each one's new name in the last column.
+  const pat = v.pattern, patBox = el('div', 'orgPattern');
+  let patC = null, patT = null, patMatch = new Map();
+  // Each file's parts by the pattern, with where it is ({folder}, {path}: its folders by the names the reader gives them).
+  const placeOfRow = (r) => namePlace(r.path, givenName);
+  const patOf = (r) => { if (!patMatch.has(r.path)) { const parts = patC?.tokens ? nameParts(patC, r.path.split('/').pop()) : null; patMatch.set(r.path, parts && Object.assign(parts, placeOfRow(r))); } return patMatch.get(r.path); };
+  const newNameOf = (parts) => (parts && patT && !patT.error ? formatName(pat.to, parts, nameTail(parts, pat.tail)) : '');
+  const patSay = el('p', 'sub orgPatSay'), patParts = el('p', 'sub orgPatParts');
+  const readPattern = () => { patC = compileName(pat.match); patT = templateNames(pat.to); patMatch = new Map(); };
+  if (pat.on) {
+    const [mw, matchIn] = field('Names like'), [tw, toIn] = field('New names');
+    matchIn.value = pat.match; toIn.value = pat.to;
+    matchIn.placeholder = '{code:######} --- -- [{publisher}] - [{year:####}] {title} --- -- [{site}]-{*} [{author}]';
+    toIn.placeholder = '{author} - {title} ({year})';
+    matchIn.dataset.key = 'pmatch'; toIn.dataset.key = 'pto';
+    for (const box of [matchIn, toIn]) { box.spellcheck = false; box.autocapitalize = 'off'; }
+    let typing = 0;
+    const typed = () => { clearTimeout(typing); typing = setTimeout(() => { pat.match = matchIn.value; pat.to = toIn.value; readPattern(); orgView(); }, 200); };
+    matchIn.oninput = typed; toIn.oninput = typed;
+    const only = el('label', 'checkRow'), onlyBox = el('input'), asDetails = el('label', 'checkRow'), detailsBox = el('input');
+    onlyBox.type = detailsBox.type = 'checkbox';
+    onlyBox.checked = pat.only; detailsBox.checked = pat.details;
+    only.append(onlyBox, ' show only the files that match');
+    asDetails.append(detailsBox, ' also write title, author, album, year… as details');
+    asDetails.title = 'Parts named title, author (or artist), albumArtist, album, year, track, disc or genre are written into the files’ details too';
+    onlyBox.onchange = () => { pat.only = onlyBox.checked; orgView(); };
+    detailsBox.onchange = () => { pat.details = detailsBox.checked; orgKeep(); };
+    const help = el('p', 'sub orgPatHelp', '{name} any text · {name:####} digits, one # each · {name:#+} any number of digits · {*} anything, not kept · the rest is the names’ own text (a space matches spaces or _). New names: the same parts, :upper :lower :title for their case; the ending (.pdf) is kept unless {ext} is used; {name} is the old name, {folder} the folder’s, {path} every folder’s. To add the folder to every name as it is: {title} for both.');
+    const tail = orgSelect('Folder at the end', [['', 'nothing added at the end'], ['folder', 'its folder’s name at the end'], ['path', 'its whole path at the end']], pat.tail, (x) => { pat.tail = x; orgView(); }, 'Put the folder the file is in (its last part, or every folder above it too) at the end of each new name, before its ending');
+    const lately = (v.patterns || []).length ? orgSelect('Used lately', [['', 'Used lately…'], ...v.patterns.map((x, i) => [String(i), `${x.match}  →  ${x.to}`])], '', (i) => { const x = v.patterns[Number(i)]; if (!x) return; pat.match = x.match; pat.to = x.to; orgKeep(); orgTab('files'); }, 'A pattern and new names used before') : null;
+    const pickAll = orgBtn('Pick those that match', '', () => { const s = sel(); for (const r of shown) if (patOf(r)) s.add(r.path); setSel(s); }, 'Add every file shown that matches to what is picked');
+    const put = orgBtn('Put the new names in the draft', 'main', () => putNames(), 'The picked files that match, or, with none picked, every file shown that matches');
+    const grid = el('div', 'orgPatFields');
+    grid.append(mw, tw);
+    const acts = el('div', 'orgInline');
+    acts.append(tail, only, asDetails, ...(lately ? [lately] : []), pickAll, put);
+    patBox.append(grid, help, patSay, patParts, acts);
+  }
+  readPattern();
+  // The new names put in the draft: for the picked files that match, else every file shown that matches.
+  const putNames = () => {
+    if (patC?.error || patT?.error) return orgSay(patC?.error || patT?.error);
+    const s = sel(), matching = shown.filter((r) => patOf(r)), picked = matching.filter((r) => s.has(r.path)), targets = picked.length ? picked : matching;
+    if (!targets.length) return orgSay('No file shown matches the pattern.');
+    const pl = namePlan(targets.map((r) => ({ path: r.path, name: r.path.split('/').pop(), place: placeOfRow(r) })), pat.match, pat.to, { tail: pat.tail });
+    if (pl.error) return orgSay(pl.error);
+    const over = setNames(d, Object.fromEntries(pl.renamed.map((x) => [x.path, x.to])));
+    let detailed = 0;
+    if (pat.details) for (const x of pl.renamed) { const f = detailsFrom(x.parts); if (Object.keys(f).length) { setFields(d, [x.path], f); detailed++; } }
+    keepPattern(d, pat.match, pat.to);
+    orgChanged();
+    orgSay(`New names in the draft for ${countOf(pl.renamed.length - over, 'file')}${picked.length ? ' (the picked that match)' : ''}${pl.same ? `; ${pl.same} already so` : ''}${detailed ? `; details for ${detailed}` : ''}${pl.clashes.length ? `; ${countOf(pl.clashes.length, 'name')} given to more than one file in one folder (shown alike; they stay apart files)` : ''}${over ? `; ${over} could not be held (apply, then go on)` : ''}.`);
+  };
+  const table = el('div', 'orgTable'), headRow = el('div', 'orgRow orgHead'), scroll = el('div', 'orgScroll'), space = el('div', 'orgSpace');
+  const allBox = el('input');
+  allBox.type = 'checkbox';
+  allBox.setAttribute('aria-label', 'Pick every line shown');
+  allBox.title = 'Pick every line shown (again: none)';
+  const boxCell = el('span', 'orgCk');
+  boxCell.append(allBox);
+  headRow.append(boxCell);
+  for (const [c, n] of ORG_COLS) {
+    const b = orgBtn(n, 'orgSort', () => { v.sort = { col: c, dir: v.sort.col === c ? -v.sort.dir : ['size', 'changed', 'added', 'opened'].includes(c) ? -1 : 1 }; orgView(); }, `Order by ${n.toLowerCase()}${ORG_COL_SAYS[c] ? ': ' + ORG_COL_SAYS[c].toLowerCase() : ''} (pressed again, the other way)`);
+    b.dataset.col = c;
+    headRow.append(b);
+  }
+  scroll.append(headRow, space);   // the heading in the scrolling box, held at its top: a narrow window scrolls both sideways together
+  table.append(scroll);
+  host.append(bar, ...(pat.on ? [patBox] : []), count, selBar, table);
+  const ROW = () => (phone.matches ? 56 : 34);
+  let shown = [], drawn = new Map(), last = -1;
+  const sel = () => new Set(v.sel);
+  const setSel = (s) => { v.sel = [...s].slice(0, SELECTED_MOST); orgView(); };
+  const paintSel = () => {
+    const s = sel(), n = shown.filter((r) => s.has(r.path)).length;
+    allBox.checked = n > 0 && n === shown.length;
+    allBox.indeterminate = n > 0 && n < shown.length;
+    selBar.replaceChildren();
+    selBar.hidden = !s.size;
+    if (!s.size) return;
+    const paths = [...s];
+    selBar.append(el('b', '', `${s.size} picked`),
+      orgBtn('Tag…', '', () => orgAskTag(paths), 'Put the picked files under a tag (a colon nests: course:week-1)'),
+      orgBtn('Untag…', '', () => orgAskUntag(paths), 'Take a tag off the picked files'),
+      orgBtn('Details…', '', () => orgAskDetails(paths), 'Write the details of the picked files (title, artist, album…); the files themselves are never changed'),
+      orgBtn('Collection…', '', () => orgAskCollection(paths), 'Make a collection of the picked files'),
+      orgBtn('Clear', 'quiet', () => setSel(new Set())));
+  };
+  allBox.onchange = () => { const s = sel(); if (allBox.checked) for (const r of shown) s.add(r.path); else for (const r of shown) s.delete(r.path); setSel(s); };
+  const cell = (cls, text, title) => { const c = el('span', cls, text); if (title) c.title = title; return c; };
+  const line = (r, i) => {
+    const row = el('div', 'orgRow' + (r.pending ? ' pending' : '') + (r.remove ? ' removing' : ''));
+    row.dataset.path = r.path;
+    row.style.top = i * ROW() + 'px';
+    const ck = el('input');
+    ck.type = 'checkbox';
+    ck.checked = sel().has(r.path);
+    ck.setAttribute('aria-label', 'Pick ' + r.name);
+    ck.onclick = (e) => {
+      e.stopPropagation();
+      const s = sel();
+      if (e.shiftKey && last >= 0) { const [a, b] = [Math.min(last, i), Math.max(last, i)]; for (let k = a; k <= b; k++) (ck.checked ? s.add(shown[k].path) : s.delete(shown[k].path)); }
+      else if (ck.checked) s.add(r.path); else s.delete(r.path);
+      last = i;
+      setSel(s);
+    };
+    const c0 = el('span', 'orgCk');
+    c0.append(ck);
+    const live = r.tags.filter((t) => !t.off);
+    const tags = el('span', 'orgTags');
+    for (const t of live.slice(0, 4)) tags.append(el('span', 'orgTag ' + t.how, '#' + t.tag));
+    for (const t of r.adds.slice(0, 4)) tags.append(el('span', 'orgTag add', '+#' + t));
+    for (const t of r.tags.filter((t) => t.off).slice(0, 2)) tags.append(el('span', 'orgTag off', '#' + t.tag));
+    if (live.length + r.adds.length > 8) tags.append(el('small', '', `+${live.length + r.adds.length - 8}`));
+    const name = cell('orgName', r.newName || r.name, r.newName ? `${r.path}\nnamed in the draft: ${r.newName}` : r.path);
+    if (r.newName) name.classList.add('renamed');
+    if (r.exact >= 0) name.prepend(el('span', 'orgMark', '='));
+    else if (r.similar >= 0) name.prepend(el('span', 'orgMark', '≈'));
+    const when = (t) => cell('orgDate', whenText(t), t ? new Date(t * 1000).toLocaleString() : '');
+    let lastCell = tags;
+    if (pat.on) {   // the new name the pattern would give, in the place of the tags
+      const parts = patOf(r), to = newNameOf(parts);
+      lastCell = cell('orgNewName' + (to ? '' : ' none'), parts ? (to ? '→ ' + to : patT?.error ? 'matches' : '→') : 'no match', to || '');
+    }
+    row.append(c0, name, cell('orgDir', r.folder ? r.folder + '/' : 'at the top', r.folder), cell('orgKind', kindText(r.kind)), cell('orgType', r.type), cell('orgSize', sizeText(r.size)), when(r.changed), when(r.added), when(r.opened), lastCell);
+    // On a phone, one line under the name: the time ordered by first, when the order is by one.
+    const byTime = ({ changed: 'changed', added: 'added', opened: 'opened' })[v.sort.col], first = byTime ? (r[byTime] ? `${byTime} ${whenText(r[byTime])}` : `not ${byTime === 'opened' ? 'opened here' : byTime === 'added' ? 'known when added' : 'dated'}`) : '';
+    row.append(cell('orgLine2', [first, kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' ')].filter(Boolean).join(' · ')));
+    row.onclick = () => orgOpenSide(r.path);
+    return row;
+  };
+  const paint = () => {
+    const h = ROW(), top = Math.max(0, scroll.scrollTop - headRow.offsetHeight), a = Math.max(0, Math.floor(top / h) - 12), b = Math.min(shown.length, Math.ceil((top + scroll.clientHeight) / h) + 12);
+    for (const [i, node] of drawn) if (i < a || i >= b) { node.remove(); drawn.delete(i); }
+    for (let i = a; i < b; i++) if (!drawn.has(i)) { const node = line(shown[i], i); space.append(node); drawn.set(i, node); }
+  };
+  scroll.addEventListener('scroll', () => requestAnimationFrame(paint), { passive: true });
+  org.paintTable = () => {
+    const rows = orgRows(), s = sel();
+    shown = sortRows(filterRows(rows, v), v.sort, pat.on ? { tags: (r) => newNameOf(patOf(r)) || null } : {});   // with the pattern, the last column is the new name
+    if (pat.on) {
+      const before = shown.length;
+      const matching = patC?.tokens ? shown.filter((r) => patOf(r)) : [];
+      if (pat.only && patC?.tokens) shown = matching;
+      headRow.querySelector('.orgSort[data-col="tags"]').textContent = 'New name';
+      const s = sel(), first = matching[0] && patOf(matching[0]);
+      patSay.textContent = patC?.error ? patC.error : `${matching.length} of ${countOf(before, 'file')} shown match${matching.some((r) => s.has(r.path)) ? ` · ${matching.filter((r) => s.has(r.path)).length} of them picked: only those get new names` : ''}${patT?.error && pat.to ? ' · ' + patT.error : ''}`;
+      patSay.classList.toggle('bad', !!(patC?.error || (pat.to && patT?.error)));
+      patParts.textContent = first ? 'The first: ' + patC.names.map((n) => `${n} = “${first[n]}”`).join(' · ') : '';
+    }
+    orderSel.value = `${v.sort.col}:${v.sort.dir}`;   // the menu follows a heading pressed
+    for (const b of headRow.querySelectorAll('.orgSort')) { b.classList.toggle('on', b.dataset.col === v.sort.col); b.setAttribute('aria-sort', b.dataset.col === v.sort.col ? (v.sort.dir === 1 ? 'ascending' : 'descending') : 'none'); }
+    space.style.height = shown.length * ROW() + 'px';
+    for (const node of drawn.values()) node.remove();
+    drawn = new Map();
+    const bytes = shown.reduce((n, r) => n + (r.size || 0), 0), unknown = shown.filter((r) => r.size == null).length;
+    const sizing = orgSizes.done < orgSizes.total ? ` · sizes: ${orgSizes.done} of ${countOf(orgSizes.total, 'folder')} read` : '';
+    count.textContent = `${shown.length === rows.length ? countOf(rows.length, 'file') : `${shown.length} of ${countOf(rows.length, 'file')}`} · ${sizeText(bytes)}${unknown ? ` (${unknown} of no known size)` : ''}${sizing}${s.size ? ` · ${s.size} picked` : ''}`;
+    paintSel();
+    paint();
+    if (!shown.length) space.append(el('p', 'sub orgNone', rows.length ? 'Nothing shown matches. Change what is asked above.' : 'No files in this workspace yet.'));
+  };
+  org.paintTable();
+}
+// What is known of one file, at the side (a sheet from the foot on a phone): its place, Kind, type, size and day, its
+// tags and how it has each, its details, its copies and alike documents, and "Open" (the dialog closes; its draft
+// and place are kept for when it is opened again).
+function orgOpenSide(path, again = false) {
+  if (!org) return;
+  const r = orgRows().find((x) => x.path === path);
+  if (!r) return orgCloseSide();
+  const d = orgDraft();
+  if (!org.side) { org.side = el('aside', 'orgSide'); org.side.setAttribute('aria-label', 'This file'); org.card.append(org.side); if (phone.matches) swipeDown(org.side, () => orgCloseSide()); }
+  const side = org.side, keepAt = again ? side.scrollTop : 0;
+  side.hidden = false;
+  side.dataset.path = path;
+  org.card.classList.add('withSide');
+  if (d.view.open !== path) { d.view.open = path; orgKeep(); }
+  side.replaceChildren();
+  const x = orgBtn('×', 'quiet orgSideX', () => orgCloseSide(), 'Close this side');
+  x.setAttribute('aria-label', 'Close');
+  side.append(x, el('h3', '', r.name), el('p', 'sub orgPath', r.path));
+  side.append(el('p', 'sub', [kindText(r.kind), r.type, sizeText(r.size)].filter((t) => t && t !== '—').join(' · ')));
+  const dates = el('p', 'sub orgDates');
+  for (const [k, label] of [['changed', 'Changed'], ['added', 'Added'], ['opened', 'Opened here']]) if (r[k]) dates.append(el('span', '', `${label} ${new Date(r[k] * 1000).toLocaleString()}`));
+  if (dates.childNodes.length) side.append(dates);
+  // Tags.
+  side.append(el('h5', '', 'Tags'));
+  const chips = el('div', 'orgChips');
+  for (const t of r.tags) {
+    const c = el('span', 'orgTag ' + t.how + (t.off ? ' off' : ''), '#' + t.tag);
+    c.title = t.how === 'own' ? 'Under this tag itself' : t.how === 'folder' ? 'Through a folder it is in: taken off the folder, not this file' : 'Given by the file itself (its front matter): changed in the file';
+    if (t.how === 'own') {
+      const b = orgBtn(t.off ? '↺' : '×', 'quiet', () => { (t.off ? addTags : dropTags)(d, [path], [t.tag]); orgChanged(); }, t.off ? 'Keep this tag after all' : 'Take this tag off (in the draft)');
+      b.setAttribute('aria-label', (t.off ? 'Keep ' : 'Take off ') + t.tag);
+      c.append(b);
+    }
+    chips.append(c);
+  }
+  for (const t of r.adds) {
+    const c = el('span', 'orgTag add', '+#' + t), b = orgBtn('×', 'quiet', () => { dropTags(d, [path], [t]); orgChanged(); }, 'Not this tag after all');
+    b.setAttribute('aria-label', 'Not ' + t);
+    c.append(b);
+    chips.append(c);
+  }
+  if (!r.tags.length && !r.adds.length) chips.append(el('small', 'sub', 'No tag.'));
+  const tagIn = el('input'), go = orgBtn('Add', '', () => { const t = tagName(tagIn.value); if (!t) return tagIn.focus(); addTags(d, [path], [t]); tagIn.value = ''; orgChanged(); });
+  tagIn.placeholder = 'a tag (course:week-1 nests)';
+  tagIn.setAttribute('aria-label', 'A tag to put on it');
+  tagIn.setAttribute('list', orgTagList());
+  tagIn.dataset.key = 'sideTag';
+  onEnter(tagIn, () => go.click());
+  const addRow = el('div', 'orgInline');
+  addRow.append(tagIn, go);
+  side.append(chips, addRow);
+  // The name the hub shows (by pattern in Files, or here by hand): the file on the disk keeps its own.
+  side.append(el('h5', '', 'Name in the hub'));
+  const own = path.split('/').pop(), now = hubNameOf(path), [nw, nameIn] = field(r.newName ? 'In the draft' : now ? 'Given in the hub' : 'Its own name, as on the disk');
+  nameIn.value = r.newName || now || own;
+  nameIn.maxLength = 200;
+  nameIn.dataset.key = 'sideName';
+  nameIn.onchange = () => {
+    const typed = cleanFileName(nameIn.value) || own, hub = now || own;
+    setNames(d, { [path]: typed === hub ? null : typed });   // as the hub has it already: nothing in the draft
+    orgChanged();
+  };
+  side.append(nw, el('p', 'sub', r.newName || now ? `On the disk: ${own}. Notes, tags and copies on devices follow the file, not its name.` : 'A name given here is what the reader calls it everywhere; the file on the disk keeps this one.'));
+  if (r.newName) { const back = orgBtn('↺ not this name', 'quiet', () => { setNames(d, { [path]: null }); orgChanged(); }); side.append(back); }
+  // Details.
+  side.append(el('h5', '', 'Details'));
+  const sound = isAudio(path) || isVideo(path), fields = sound ? FIELDS : ['title', 'artist', 'year', 'genre'], grid = el('div', 'detailsGrid');
+  for (const f of fields) {
+    const [w, box] = field(f === 'artist' && !sound ? 'Author' : DETAIL_NAMES[f]);
+    box.value = String(r.details[f] ?? '');
+    box.maxLength = FIELD_MOST;
+    box.dataset.key = 'side:' + f;
+    if (NUMBER_FIELDS.has(f)) box.inputMode = 'numeric';
+    if (r.edited.includes(f)) { w.classList.add('edited'); const back = orgBtn('↺', 'quiet', () => { setFields(d, [path], { [f]: null }); orgChanged(); }, 'Back to what the hub has'); back.setAttribute('aria-label', 'Undo ' + f); w.append(back); }
+    box.onchange = () => {
+      const raw = box.value.trim(), v = raw === '' ? '' : cleanField(f, raw);
+      if (raw && v === '') { orgSay(`${DETAIL_NAMES[f]}: ${f === 'year' ? 'a year of four digits' : 'a whole number'}, or nothing.`); return; }
+      setFields(d, [path], { [f]: String(detailsFor(path)[f] ?? '') === String(v) ? null : v });
+      orgChanged();
+    };
+    grid.append(w);
+  }
+  side.append(grid, el('p', 'sub', 'Kept with the hub, winning over what the file says; the file itself is never changed.'));
+  // Copies and alike.
+  const sets = [];
+  if (r.exact >= 0) sets.push(['Exact copies', orgRows().filter((x) => x.exact === r.exact && x.path !== path)]);
+  if (r.similar >= 0) sets.push(['Alike by name', orgRows().filter((x) => x.similar === r.similar && x.path !== path)]);
+  for (const [name, list] of sets) {
+    side.append(el('h5', '', name));
+    const ul = el('ul', 'orgList');
+    for (const o of list.slice(0, 20)) { const li = el('li'); li.append(orgBtn(o.path, 'qlink', () => orgOpenSide(o.path), 'Look at this one')); ul.append(li); }
+    side.append(ul);
+  }
+  const acts = el('div', 'orgInline');
+  acts.append(orgBtn('Open', 'main', () => { const book = /\.epub$/i.test(path) ? asItems(docs.filter((x) => x.path.startsWith(path + '/'))).find((x) => x.book === path) : null; closeOrganize(); openDoc(book ? bookTarget(book) : path); }, 'Open it in the reader; Organize keeps its draft and place for when it is opened again'));
+  if (r.pending) acts.append(orgBtn('Take back its changes', '', () => { forgetPath(d, path); orgChanged(); }, 'Everything the draft says of this file taken out'));
+  side.append(acts);
+  side.scrollTop = keepAt;
+}
+function orgCloseSide(quiet = false) {
+  if (!org?.side) return;
+  org.side.hidden = true;
+  org.card.classList.remove('withSide');
+  const d = orgDraft();
+  if (d.view.open) { d.view.open = ''; if (!quiet) orgKeep(); }
+}
+// The tags there are and those the draft makes, offered as one is typed (a datalist in the dialog).
+function orgTagList() {
+  let list = org.root.querySelector('#orgTagNames');
+  if (!list) { list = el('datalist'); list.id = 'orgTagNames'; org.root.append(list); }
+  if (org.tagListAt?.[0] === orgVer && org.tagListAt[1] === groups) return list.id;
+  org.tagListAt = [orgVer, groups];
+  const d = orgDraft(), names = new Set(tagsShown().map((t) => t.tag));
+  for (const p of Object.keys(d.add)) for (const t of d.add[p]) names.add(t);
+  for (const c of d.colls) for (const t of c.tags) names.add(t);
+  list.replaceChildren(...[...names].sort((a, b) => a.localeCompare(b)).slice(0, 3000).map((t) => new Option(t)));
+  return list.id;
+}
+// Tag…: one name (a colon nests), put on every file picked, in the draft.
+function orgAskTag(paths) {
+  showGate(`Tag ${countOf(paths.length, 'file')}`, (card) => {
+    const [w, box] = field('Tag (a colon nests it: course:week-1)'), ok = el('button', 'main', 'Put on them'), no = el('button', '', 'Cancel'), said = el('p', 'sub');
+    box.setAttribute('list', orgTagList());
+    box.oninput = () => { const t = tagName(box.value), had = t && tagsShown().find((x) => tagFold(x.tag) === tagFold(t)); said.textContent = had ? `#${had.tag} is a tag already (${countOf(tagCount(had), 'thing')}): they join it.` : t && t.includes(':') ? `Nested: under #${tagParent(t)}.` : ''; };
+    ok.onclick = () => { const t = tagName(box.value); if (!t) return box.focus(); const over = addTags(orgDraft(), paths, [t]); closeGate(); orgChanged(); orgSay(`#${t} put on ${countOf(paths.length - over, 'file')} in the draft${over ? `; ${over} could not be held (the draft holds tags for ${PATHS_MOST} files at most: apply, then go on)` : ''}.`); };
+    no.onclick = closeGate;
+    onEnter(box, () => ok.click());
+    card.append(w, said, ok, no);
+    queueMicrotask(() => box.focus());
+  }, true);
+}
+// Untag…: the tags the picked files have of their own (which can be taken off), and those the draft would put on.
+function orgAskUntag(paths) {
+  const picked = new Set(paths), rows = orgRows().filter((r) => picked.has(r.path)), count = new Map(), fromFolder = new Set();
+  for (const r of rows) {
+    for (const t of r.tags) { if (t.how === 'own' && !t.off) count.set(t.tag, (count.get(t.tag) || 0) + 1); else if (t.how !== 'own') fromFolder.add(t.tag); }
+    for (const t of r.adds) count.set(t, (count.get(t) || 0) + 1);
+  }
+  showGate(`Take tags off ${countOf(paths.length, 'file')}`, (card) => {
+    if (!count.size) card.append(el('p', 'sub', 'None of them is under a tag of its own.'));
+    const ticks = [...count].sort((a, b) => a[0].localeCompare(b[0])).map(([t, n]) => {
+      const row = el('label', 'checkRow'), tick = el('input');
+      tick.type = 'checkbox';
+      row.append(tick, ` #${t} `, el('small', '', `(${n} of them)`));
+      card.append(row);
+      return { t, tick };
+    });
+    if (fromFolder.size) card.append(el('p', 'sub', `Through a folder or their own front matter (taken off there, not here): ${[...fromFolder].slice(0, 12).map((t) => '#' + t).join(' ')}${fromFolder.size > 12 ? ' …' : ''}.`));
+    const ok = el('button', 'main', 'Take them off'), no = el('button', '', 'Cancel');
+    ok.disabled = !count.size;
+    ok.onclick = () => {
+      const which = ticks.filter((x) => x.tick.checked).map((x) => x.t);
+      if (!which.length) return closeGate();
+      for (const tg of which) dropTags(orgDraft(), rows.filter((r) => r.adds.includes(tg) || r.tags.some((t) => t.how === 'own' && !t.off && t.tag === tg)).map((r) => r.path), [tg]);   // only the files that have it
+      closeGate();
+      orgChanged();
+      orgSay(`${which.map((t) => '#' + t).join(' ')} taken off in the draft.`);
+    };
+    no.onclick = closeGate;
+    card.append(ok, no);
+  }, true);
+}
+// Details…: the fields of what is picked, each with the value they share or "several", as "Details…" in the reader.
+function orgAskDetails(paths) {
+  const picked = new Set(paths), rows = orgRows().filter((r) => picked.has(r.path) && !/\.epub$/i.test(r.path));
+  if (!rows.length) return orgSay('Nothing picked has details to write (a book’s are its own).');
+  const sound = rows.some((r) => isAudio(r.path) || isVideo(r.path)), fields = sound ? FIELDS : ['title', 'artist', 'year', 'genre'];
+  const now = {};
+  for (const f of fields) { const vals = new Set(rows.map((r) => String(r.details[f] ?? ''))); now[f] = vals.size === 1 ? [...vals][0] : SEVERAL; }
+  showGate(`Details of ${countOf(rows.length, 'file')}`, (card) => {
+    card.append(el('p', 'sub', 'Only the fields changed are put in the draft; “several” means they differ, and left so each keeps its own. Kept with the hub once applied; the files themselves are never changed.'));
+    const grid = el('div', 'detailsGrid'), boxes = new Map(), changed = new Set();
+    for (const f of fields) {
+      const [w, box] = field(f === 'artist' && !sound ? 'Author' : DETAIL_NAMES[f]);
+      box.value = now[f] === SEVERAL ? '' : now[f];
+      if (now[f] === SEVERAL) box.placeholder = 'several';
+      box.maxLength = FIELD_MOST;
+      if (NUMBER_FIELDS.has(f)) box.inputMode = 'numeric';
+      box.oninput = () => changed.add(f);
+      boxes.set(f, box);
+      grid.append(w);
+    }
+    const said = el('p', 'sub'), ok = el('button', 'main', 'Put in the draft'), no = el('button', '', 'Cancel');
+    ok.onclick = () => {
+      const out = {};
+      for (const f of changed) {
+        const raw = boxes.get(f).value.trim();
+        if (!raw && now[f] === SEVERAL) continue;
+        if (!raw) { out[f] = ''; continue; }
+        const v = cleanField(f, raw);
+        if (v === '') { said.textContent = `${DETAIL_NAMES[f]}: ${f === 'year' ? 'a year of four digits' : 'a whole number'}, or nothing.`; return boxes.get(f).focus(); }
+        out[f] = v;
+      }
+      closeGate();
+      if (!Object.keys(out).length) return;
+      const over = setFields(orgDraft(), rows.map((r) => r.path), out);
+      orgChanged();
+      orgSay(`Details put in the draft for ${countOf(rows.length - over, 'file')}${over ? `; ${over} could not be held` : ''}.`);
+    };
+    no.onclick = closeGate;
+    for (const b of boxes.values()) onEnter(b, () => ok.click());
+    card.append(grid, said, ok, no);
+  }, true);
+}
+// Collection…: a new one (a group of tags, step 3: what is put in goes under a tag of its name, and it may gather other
+// tags too), or one already in the draft.
+function orgAskCollection(paths, tags = []) {
+  const d = orgDraft();
+  showGate(paths.length ? `A collection of ${countOf(paths.length, 'file')}` : 'A collection of tags', (card) => {
+    if (d.colls.length && paths.length) {
+      card.append(el('p', 'sub', 'Put them in one already in the draft:'));
+      for (const c of d.colls) card.append(orgBtn(`“${c.name}” (${countOf(c.paths.length, 'file')})`, '', () => { addToNew(d, c.id, paths); closeGate(); orgChanged(); orgSay(`Put in “${c.name}” in the draft.`); }));
+    }
+    const [nw, name] = field(d.colls.length && paths.length ? 'Or a new one: its name' : 'Its name'), [tw, more] = field('It gathers these tags too (optional, a space between)');
+    more.value = tags.join(' ');
+    more.setAttribute('list', orgTagList());
+    const said = el('p', 'sub', 'A group of tags: it shows everything carrying any of its tags. What is put in it goes under a tag of its own name.');
+    const ok = el('button', 'main', 'Make it in the draft'), no = el('button', '', 'Cancel');
+    ok.onclick = () => {
+      if (!name.value.trim()) return name.focus();
+      const taken = collections.find((c) => c.name.toLowerCase() === name.value.trim().toLowerCase()) || d.colls.find((c) => c.name.toLowerCase() === name.value.trim().toLowerCase());
+      if (taken && !ok.dataset.sure) { said.textContent = `There is a collection called “${taken.name}” already: press again to make a second one of that name.`; ok.dataset.sure = '1'; return; }
+      const c = newCollection(d, { name: name.value, tags: more.value.split(/[\s,]+/).map(tagName).filter(Boolean), paths }, newCollectionId);
+      closeGate();
+      if (!c) return orgSay(`The draft holds ${COLLS_MOST} new collections at most: apply, then go on.`);
+      orgChanged();
+      orgSay(`“${c.name}” made in the draft.`);
+    };
+    no.onclick = closeGate;
+    onEnter(name, () => ok.click());
+    card.append(nw, tw, said, ok, no);
+    queueMicrotask(() => name.focus());
+  }, true);
+}
+
+// ---- Folders → tags ----------------------------------------------------------------------------------------------------
+function orgFoldersTab(host) {
+  const { report, rows } = orgFolderRows(), applied = moveRec().state === 'applied', scroll = el('div', 'orgScroll');
+  host.append(el('p', 'sub orgLead', `Each folder at the top, and the tag it would become: the tag holds the folder, so everything in it carries the tag, and nothing on the disk moves. ${applied ? 'This workspace was moved over already: a folder confirmed here is made a tag on its own.' : 'The same list as the Move over page: applying it here moves the workspace over as that page would (the collections made groups of tags too).'} A folder is applied once confirmed; changing its tag or its inner folders confirms it.`));
+  const bar = el('div', 'orgBar');
+  const left = rows.filter((x) => !x.confirmed).length;
+  bar.append(orgBtn(`Confirm the ${left} suggested`, '', () => { const folders = { ...(moveRec().folders || {}) }; for (const x of rows) folders[x.f.name] ||= reviewed(x.f); saveReview(folders); orgChanged(); orgSay('Every folder not confirmed yet confirmed as suggested.'); }, 'Every folder not confirmed yet, as suggested: its own name as its tag, its inner folders as proposed'),
+    orgBtn('Open the Move over page', 'quiet', () => { closeOrganize(); openDoc(MOVEOVER); }));
+  bar.firstChild.disabled = !left;
+  host.append(bar);
+  for (const pair of report.sameTag) host.append(el('p', 'sub orgWarn', `${pair.map((n) => `“${n}”`).join(' and ')} would be one tag (#${asTag(pair[0])}): give one another name, or let them share it.`));
+  if (!rows.length) host.append(el('p', 'sub', 'No folder at the top to make a tag.'));
+  const sizeIn = (name) => { let n = 0, any = false; for (const [p, f] of orgSizes.got) if (p.startsWith(name + '/')) { n += f.size || 0; any = true; } return any ? n : null; };
+  for (const x of rows) {
+    const { f, r } = x, row = el('div', 'orgFolder' + (x.due ? ' pending' : '')), headLine = el('div', 'orgFolderHead');
+    headLine.append(el('b', '', f.name + '/'), el('small', 'sub', [countOf(f.count, 'file'), sizeText(sizeIn(f.name)), f.locked ? 'locked' : '', f.served ? 'served where it is' : '', f.front ? 'has a front page' : ''].filter((t) => t && t !== '—').join(' · ')));
+    const status = x.held.length && !x.due ? `held by ${x.held.map((t) => '#' + t).join(' ')}` : r.skip ? 'left as it is' : x.confirmed ? 'confirmed: applied with the rest' : 'suggested';
+    headLine.append(el('span', 'orgStatus ' + (x.due ? 'due' : x.confirmed ? 'ok' : ''), status));
+    const tagIn = el('input');
+    tagIn.value = r.tag;
+    tagIn.setAttribute('aria-label', `The tag ${f.name} becomes`);
+    tagIn.dataset.key = 'ftag:' + f.name;
+    tagIn.disabled = r.skip;
+    const keep = (patch) => { reviewChanged(f.name, { tag: r.tag, inner: r.inner, nested: r.nested, skip: r.skip, ...patch }); orgChanged(); };
+    tagIn.onchange = () => keep({ tag: asTag(tagIn.value) || '' });
+    const inner = orgSelect('Inner folders', [['none', 'no inner folders as tags'], ['nested', `inner folders nested (#${r.tag || 'tag'}:…)`], ['own', 'inner folders as tags of their own']], !r.inner.length ? 'none' : r.nested ? 'nested' : 'own',
+      (v) => keep(v === 'none' ? { inner: [] } : { inner: r.inner.length ? r.inner : f.inner.map((i) => i.name), nested: v === 'nested' }), `${countOf(f.inner.length, 'inner folder')}`);
+    inner.disabled = r.skip || !f.inner.length;
+    const conf = el('label', 'checkRow'), confBox = el('input');
+    confBox.type = 'checkbox';
+    confBox.checked = x.confirmed && !r.skip;
+    confBox.disabled = r.skip;
+    conf.append(confBox, ' confirmed');
+    confBox.onchange = () => { if (confBox.checked) keep({}); else { const folders = { ...(moveRec().folders || {}) }; delete folders[f.name]; saveReview(folders); orgChanged(); } };
+    const skip = el('label', 'checkRow'), skipBox = el('input');
+    skipBox.type = 'checkbox';
+    skipBox.checked = r.skip;
+    skip.append(skipBox, ' leave as it is');
+    skipBox.onchange = () => keep({ skip: skipBox.checked });
+    const ctl = el('div', 'orgInline');
+    ctl.append(el('span', 'sub', '→ #'), tagIn, inner, conf, skip);
+    row.append(headLine, ctl);
+    const had = !r.skip && r.tag && groups.find((g) => tagFold(g.tag) === tagFold(r.tag));
+    if (had && !x.held.includes(had.tag)) row.append(el('p', 'sub orgWarn', `#${had.tag} is a tag already, with ${countOf(had.items.length, 'item')}: this folder joins it.`));
+    if (r.inner.length && f.inner.length) {
+      const det = el('details', 'orgInner'), sum = el('summary', '', `${r.inner.length} of ${countOf(f.inner.length, 'inner folder')} as tags`);
+      det.append(sum);
+      for (const i of f.inner) {
+        const lab = el('label', 'check'), tick = el('input');
+        tick.type = 'checkbox';
+        tick.checked = r.inner.includes(i.name);
+        tick.onchange = () => keep({ inner: tick.checked ? [...r.inner, i.name] : r.inner.filter((n) => n !== i.name) });
+        lab.append(tick, ` ${r.nested ? `#${r.tag}:` : '#'}${asTag(i.name)} `, el('small', '', countOf(i.count, 'file')));
+        det.append(lab);
+      }
+      row.append(det);
+    }
+    scroll.append(row);
+  }
+  host.append(scroll);
+}
+
+// ---- Tags: the tree ------------------------------------------------------------------------------------------------------
+function orgTagsTab(host) {
+  const d = orgDraft(), shownTags = tagsShown();
+  const coming = new Map();
+  for (const p of Object.keys(d.add)) for (const t of d.add[p]) { const n = orgThrough(t, d.renames), k = n.toLowerCase(); coming.set(k, { tag: n, n: (coming.get(k)?.n || 0) + 1 }); }
+  for (const c of d.colls) { const own = tagName(c.name) || 'collection'; coming.set(own.toLowerCase(), { tag: own, n: (coming.get(own.toLowerCase())?.n || 0) + c.paths.length }); }
+  const names = [...new Set([...shownTags.map((t) => orgThrough(t.tag, d.renames)), ...[...coming.values()].map((x) => x.tag)])];
+  const was = new Map(shownTags.map((t) => [orgThrough(t.tag, d.renames).toLowerCase(), t]));
+  host.append(el('p', 'sub orgLead', 'Every tag, nested by its colons. Rename one to put it under another (“week-1” renamed “course:week-1”); everything under it follows. A rename is in the draft until applied. Press a name to see what carries it.'));
+  const picked = new Set(), bar = el('div', 'orgBar');
+  const fromTags = orgBtn('Collection of the ticked tags…', '', () => orgAskCollection([], [...picked]), 'A collection that gathers the tags ticked below');
+  fromTags.disabled = true;
+  bar.append(fromTags);
+  host.append(bar);
+  if (d.renames.length) host.append(el('p', 'sub', 'Renamed in the draft: ' + d.renames.map((r) => `#${r.from} → #${r.to}`).join(', ')));
+  const scroll = el('div', 'orgScroll orgTree');
+  const draw = (nodes, into, depth) => {
+    for (const nd of nodes) {
+      const t = was.get(nd.path.toLowerCase()), c = coming.get(nd.path.toLowerCase()), line = el('div', 'orgTagLine');
+      line.style.paddingLeft = 8 + depth * 16 + 'px';
+      const tick = el('input');
+      tick.type = 'checkbox';
+      tick.setAttribute('aria-label', 'Tick #' + nd.path);
+      tick.onchange = () => { if (tick.checked) picked.add(nd.path); else picked.delete(nd.path); fromTags.disabled = !picked.size; };
+      const name = orgBtn((depth ? '' : '#') + nd.name, 'qlink', () => { d.view.q = '#' + nd.path; d.view.show = 'all'; orgTab('files'); }, 'What carries #' + nd.path);
+      const n = t ? tagCount(t) : 0;
+      line.append(tick, name, el('small', 'sub', [n ? countOf(n, 'thing') : nd.made ? '' : 'only the tags under it', c ? `+${c.n} in the draft` : '', t && t.tag.toLowerCase() !== nd.path.toLowerCase() ? `was #${t.tag}` : ''].filter(Boolean).join(' · ')));
+      if (t) line.append(orgBtn('rename…', 'quiet', () => orgAskRename(t.tag, nd.path), 'Rename it, or put it under another tag with “parent:name”'));
+      into.append(line);
+      draw(nd.kids, into, depth + 1);
+    }
+  };
+  draw(tagTree(names), scroll, 0);
+  if (!names.length) scroll.append(el('p', 'sub', 'No tag yet.'));
+  host.append(scroll);
+}
+function orgAskRename(tag, now) {
+  showGate(`Rename #${now}`, (card) => {
+    const [w, box] = field('Its new name (a colon puts it under a parent: course:week-1)'), said = el('p', 'sub'), ok = el('button', 'main', 'Rename in the draft'), no = el('button', '', 'Cancel');
+    box.value = now;
+    const files = filesCarrying(tag);
+    if (files) said.textContent = `${countOf(files, 'file')} carry it in their own front matter: they will be shown under the new name.`;
+    ok.onclick = () => {
+      const to = tagName(box.value);
+      if (!to || tagFold(to) === tagFold(now)) return box.focus();
+      if (!renameInDraft(orgDraft(), now, to)) return orgSay('The draft holds no more renames: apply, then go on.');
+      closeGate();
+      orgChanged();
+      orgSay(`#${now} renamed #${to} in the draft.`);
+    };
+    no.onclick = closeGate;
+    onEnter(box, () => ok.click());
+    card.append(w, said, ok, no);
+    queueMicrotask(() => { box.focus(); box.select(); });
+  }, true);
+}
+
+// ---- Duplicates & similar ------------------------------------------------------------------------------------------------
+const ORG_SETS_AT_ONCE = 60;
+function orgSameTab(host) {
+  const d = orgDraft(), rows = orgRows(), byPath = new Map(rows.map((r) => [r.path, r])), ctx = orgPlanCtx();
+  const scroll = el('div', 'orgScroll');
+  host.append(scroll);
+  // Exact copies: files of one size checked by the hub's SHA-256, one at a time.
+  scroll.append(el('h4', '', 'Exact copies'));
+  const cands = sameSize(rows, { least: 1 }), unchecked = cands.flatMap((g) => g.paths).filter((p) => { const r = byPath.get(p), h = d.hashes[p]; return !hashFresh(h, r.size, r.changed); });
+  const sizesLeft = orgSizes.done < orgSizes.total;
+  const lead = el('p', 'sub');
+  lead.textContent = !cands.length ? (sizesLeft ? 'The sizes are still being read; files of one size show here as they come.' : 'No two files are the same size, so none is an exact copy of another.')
+    : `${countOf(cands.reduce((n, g) => n + g.paths.length, 0), 'file')} share a size with another (${countOf(cands.length, 'size')}). ${unchecked.length ? `${unchecked.length} not checked by content yet: the hub reads each whole, one at a time.` : 'All checked.'}`;
+  scroll.append(lead);
+  if (unchecked.length) {
+    const go = orgBtn(org.hashing ? 'Stop checking' : `Check ${countOf(unchecked.length, 'file')} by content`, '', () => { if (org.hashing) { org.hashing.stop = true; return; } orgHash(unchecked); }, 'The hub works out each file’s SHA-256 (the same bytes have the same one); nothing is changed');
+    go.disabled = !net.online || !!hub.url;
+    scroll.append(go);
+    if (org.hashing) scroll.append(el('p', 'sub', `Checked ${org.hashing.done} of ${org.hashing.total}…`));
+    if (!net.online) scroll.append(el('p', 'sub', 'The hub is out of reach: checking waits until it answers.'));
+  }
+  const sets = exactSets(Object.fromEntries(rows.filter((r) => r.exact >= 0).map((r) => [r.path, d.hashes[r.path]])));
+  const kept = (p) => keptHere(p);
+  for (const s of sets.slice(0, ORG_SETS_AT_ONCE)) {
+    const box = el('div', 'orgSet'), keeper = keeperOf(s.paths, (p) => ({ notes: ctx.notes(p), kept: kept(p) }));
+    box.append(el('b', '', `${countOf(s.paths.length, 'copy', 'copies')} of ${sizeText(s.size)}`));
+    const ul = el('ul', 'orgList');
+    for (const p of s.paths) {
+      const li = el('li'), n = ctx.notes(p), removing = d.remove.includes(p);
+      li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }, 'Look at this one'), el('small', 'sub', [p === keeper ? 'kept' : '', n ? countOf(n, 'note') : '', kept(p) ? 'on this device' : '', removing ? 'taken off when applied' : ''].filter(Boolean).join(' · ')));
+      if (p !== keeper || removing) {
+        const b = orgBtn(removing ? 'keep it' : 'take it off', 'quiet', () => { markRemove(d, [p], !removing); orgChanged(); }, removing ? 'Keep this copy after all' : 'Take this copy off the hub when applied (kept aside seven days)');
+        b.disabled = !removing && n > 0;
+        if (b.disabled) b.title = 'It has notes on it: it is not taken off (its notes would be left with nothing to show them on)';
+        li.append(b);
+      }
+      ul.append(li);
+    }
+    const extra = s.paths.filter((p) => p !== keeper && !ctx.notes(p) && !d.remove.includes(p));
+    box.append(ul);
+    if (extra.length) box.append(orgBtn(`Take off the ${countOf(extra.length, 'other copy', 'other copies')}`, '', () => { markRemove(d, extra); orgChanged(); }, 'Every copy but the one kept, taken off the hub when applied (each kept aside seven days); copies with notes stay'));
+    scroll.append(box);
+  }
+  if (sets.length > ORG_SETS_AT_ONCE) scroll.append(el('p', 'sub', `And ${countOf(sets.length - ORG_SETS_AT_ONCE, 'set')} more: take these first, then come back.`));
+  // Alike by name: versions and copies of one document (js/alike.js), and what was said of them.
+  scroll.append(el('h4', '', 'Alike by name'));
+  const alike = alikeIndex().sets.filter((s) => s.items.length > 1);
+  if (!alike.length) scroll.append(el('p', 'sub', 'No documents alike by name or title.'));
+  else scroll.append(el('p', 'sub', `${countOf(alike.length, 'set')} of documents whose names or titles are alike: versions of one document, or not. Said once, for every device.`));
+  const saidSame = (paths) => d.alike.same.some((l) => paths.every((p) => l.includes(p))), saidApart = (paths) => paths.slice(1).every((p) => d.alike.apart.some(([a, b]) => (a === paths[0] && b === p) || (b === paths[0] && a === p)));
+  for (const s of alike.slice(0, ORG_SETS_AT_ONCE)) {
+    const paths = s.items.map((x) => x.path), box = el('div', 'orgSet'), ul = el('ul', 'orgList');
+    for (const p of paths) { const li = el('li'), r = byPath.get(p); li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }), el('small', 'sub', [r ? sizeText(r.size) : '', r ? dayText(r.changed) : '', ctx.notes(p) ? countOf(ctx.notes(p), 'note') : ''].filter((t) => t && t !== '—').join(' · '))); ul.append(li); }
+    const same = saidSame(paths), apart = saidApart(paths);
+    box.append(ul, el('small', 'sub', same ? 'Versions of one document, in the draft.' : apart ? 'Not the same, in the draft.' : ''),
+      orgBtn('versions of one document', same ? 'main' : '', () => { sayAlike(d, paths, true); orgChanged(); }, 'Said to be one document: shown as one, its versions behind it'),
+      orgBtn('not the same', apart ? 'main' : '', () => { sayAlike(d, paths, false); orgChanged(); }, 'Said to be different documents: never shown as versions of each other'));
+    scroll.append(box);
+  }
+  if (alike.length > ORG_SETS_AT_ONCE) scroll.append(el('p', 'sub', `And ${countOf(alike.length - ORG_SETS_AT_ONCE, 'set')} more.`));
+}
+const keptHere = (p) => kept.has(p) || (/\.epub$/i.test(p) && [...kept].some((k) => k.startsWith(p + '/')));
+// Checked by content: the hub's SHA-256 of each file, one at a time (it reads the whole file; a Raspberry Pi is slow at
+// it), kept in the draft as each is found, so leaving and coming back does not ask again. Stoppable.
+async function orgHash(paths) {
+  if (!org || org.hashing) return;
+  const run = org.hashing = { done: 0, total: paths.length, stop: false }, d = orgDraft(), at = orgRoot, rowOfPath = new Map(orgRows().map((r) => [r.path, r]));
+  orgRepaint();
+  for (const p of paths) {
+    if (run.stop || !org || orgRoot !== at || !net.online) break;
+    try {
+      const r = await api('/api/sha256?path=' + encodeURIComponent(p));
+      const row = rowOfPath.get(p);
+      if (r?.sha256) keepHash(d, p, { sha256: r.sha256, size: r.size, changed: row?.changed || 0 });
+    } catch { /* gone, or locked: left unchecked */ }
+    run.done++;
+    if (run.done % 5 === 0 || run.done === run.total) { orgChanged(); }
+  }
+  if (org?.hashing === run) org.hashing = null;
+  orgChanged();
+}
+
+// ---- Changes, and applying -------------------------------------------------------------------------------------------------
+function orgChangesTab(host) {
+  const d = orgDraft(), lines = changeLines(d), { rows: folderRows } = orgFolderRows(), due = folderRows.filter((x) => x.due), scroll = el('div', 'orgScroll');
+  host.append(scroll);
+  if (d.last?.at && !lines.length && !due.length && !d.applying) {
+    scroll.append(el('h4', '', `Applied ${new Date(d.last.at).toLocaleString()}`));
+    const ul = el('ul', 'groupPlan');
+    for (const t of d.last.said) ul.append(el('li', '', t));
+    scroll.append(ul);
+    if (d.last.copy) {
+      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); details written stay (each can be written again), and copies taken off are in “removed folders…” in the settings for seven days.'));
+      scroll.append(orgBtn('Put the settings back as they were…', 'danger', () => askMoveBack(state.active, d.last.copy)));
+    }
+  }
+  if (!lines.length && !due.length && !d.applying) { if (!d.last?.at) scroll.append(el('p', 'sub', 'Nothing in the draft yet. Pick files in Files, confirm folders in Folders → tags, rename tags in Tags, or say what is the same under Duplicates & similar.')); return; }
+  const fname = (p) => p.split('/').pop();
+  const few = (paths) => paths.slice(0, 3).map(fname).join(', ') + (paths.length > 3 ? ` and ${paths.length - 3} more` : '');
+  const list = el('ul', 'orgChanges');
+  const item = (text, small, undo, title = 'Take this back') => {
+    const li = el('li');
+    li.append(el('span', '', text));
+    if (small) li.append(el('small', 'sub', small));
+    if (undo) li.append(orgBtn('take back', 'quiet', undo, title));
+    list.append(li);
+  };
+  for (const x of due) item(`Folder ${x.f.name}/ becomes #${x.r.tag}${x.r.inner.length ? `, ${countOf(x.r.inner.length, 'inner folder')} ${x.r.nested ? 'nested under it' : 'as tags of their own'}` : ''}`, countOf(x.f.count, 'file'), () => { const folders = { ...(moveRec().folders || {}) }; delete folders[x.f.name]; saveReview(folders); orgChanged(); }, 'Not confirmed after all (it stays suggested)');
+  if (due.length && moveRec().state !== 'applied') {
+    const mp = movePlan(orgReportOf(due));
+    item('Moving over, as the Move over page does', [mp.translated.length ? `${countOf(mp.translated.length, 'collection')} made ${mp.translated.length === 1 ? 'a group' : 'groups'} of tags (${mp.translated.map((t) => `“${t.name}”`).join(', ')})` : '', mp.writes.fronts.length ? `${countOf(mp.writes.fronts.length, 'front page')} shown on ${mp.writes.fronts.length === 1 ? 'its' : 'their'} tag’s page` : '', Object.keys(mp.writes.tagLocks).length ? `${countOf(Object.keys(mp.writes.tagLocks).length, 'tag')} locked with ${Object.keys(mp.writes.tagLocks).length === 1 ? 'its' : 'their'} folder’s password` : ''].filter(Boolean).join('; ') || 'the record kept', null);
+  }
+  for (const l of lines) {
+    const undo = () => { dropChange(d, l.undo); orgChanged(); };
+    if (l.kind === 'rename') item(`Rename #${l.from} → #${l.to}`, 'and every tag under it', undo);
+    else if (l.kind === 'add') item(`Put #${l.tag} on ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
+    else if (l.kind === 'drop') item(`Take #${l.tag} off ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
+    else if (l.kind === 'meta') item(`${DETAIL_NAMES[l.field]}: ${l.value === '' ? 'none' : `“${l.value}”`} on ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
+    else if (l.kind === 'names') item(`New names for ${countOf(l.paths.length, 'file')}`, l.examples.map(([a, b]) => `${a} → ${b}`).join('; ') + (l.paths.length > 3 ? ` and ${l.paths.length - 3} more` : '') + ' (the files on the disk keep their own)', undo, 'Every new name taken back (one at a time: the file’s side in Files)');
+    else if (l.kind === 'coll') item(`New collection “${l.name}”`, [l.tags.length ? 'gathers ' + l.tags.map((t) => '#' + t).join(' ') : '', l.paths.length ? `${countOf(l.paths.length, 'file')} put in it` : ''].filter(Boolean).join('; '), undo);
+    else if (l.kind === 'same') item('Versions of one document', few(l.paths), undo);
+    else if (l.kind === 'apart') item('Not the same document', l.paths.join(' and '), undo);
+    else if (l.kind === 'remove') item(`Take off the hub: ${l.paths[0]}`, 'kept aside seven days', undo);
+  }
+  scroll.append(el('h4', '', 'In the draft'), list);
+  // Before it applies.
+  const plan = planApply(d, orgPlanCtx()), notes = el('ul', 'groupPlan');
+  for (const x of plan.notOut) notes.append(el('li', '', `#${x.tag} comes to ${countOf(x.paths.length, 'file')} from a folder or the file itself: it cannot be taken off one file, and is left (take it off the folder instead).`));
+  if (plan.keepNotes.length) notes.append(el('li', '', `${countOf(plan.keepNotes.length, 'copy', 'copies')} with notes on ${plan.keepNotes.length === 1 ? 'it is' : 'them are'} not taken off.`));
+  if (plan.gone.length) notes.append(el('li', '', `${countOf(plan.gone.length, 'file')} no longer on the hub ${plan.gone.length === 1 ? 'is' : 'are'} left out: ${few(plan.gone)}.`));
+  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
+  if (settings) notes.append(el('li', '', 'First, a copy of the hub’s settings as they are now is kept, to put back if wanted.'));
+  notes.append(el('li', '', 'Nothing on the disk moves but the copies taken off, and no note is touched: every copy kept on a device stays kept.'));
+  scroll.append(el('h4', '', 'Before it applies'), notes);
+  const impact = el('div', 'sub');
+  scroll.append(impact);
+  moveImpact(orgOutcome(plan, due)).then((got) => { if (got && impact.isConnected) impact.replaceChildren(el('h5', '', 'Auto-download'), ...got.lines.map((t) => el('p', 'sub', t))); }).catch(() => {});
+  const go = el('button', 'main', d.applying ? 'Apply: go on' : 'Apply'), said = el('p', 'sub orgApplying');
+  go.disabled = !net.online || org.busy;
+  if (!net.online) said.textContent = 'The hub is out of reach: applying waits until it answers. The draft is kept here.';
+  if (d.applying) said.textContent = `Applying was begun and not finished (${d.applying.done.join(', ') || 'nothing'} done): “Apply” goes on from the next step.`;
+  go.onclick = async () => {
+    go.disabled = true;
+    org.busy = true;
+    try { await orgApply((t) => { said.textContent = t; }); org.busy = false; orgTab('changes'); orgSay('Applied.'); }
+    catch (e) { org.busy = false; said.textContent = 'Stopped: ' + (e?.message || e) + '. What was done is kept; “Apply” goes on from there.'; go.disabled = false; orgPaintCount(); }
+  };
+  const discard = orgBtn('Throw the draft away…', 'danger', () => showGate('Throw the draft away?', (card) => {
+    card.append(el('p', '', 'Every change in the draft goes, and nothing is written to the hub. Folders confirmed stay confirmed (they are the Move over page’s too); take them back one by one above.'));
+    const yes = el('button', 'danger', 'Throw it away'), no = el('button', '', 'Keep it');
+    yes.onclick = () => { const was = orgDraft(); orgD = afterApply(was, was.last?.said || [], was.last?.copy || '', was.last?.at || Date.now()); if (!was.last?.at) delete orgD.last; closeGate(); orgChanged(true); orgTab('changes'); };
+    no.onclick = closeGate;
+    card.append(yes, no);
+  }, true), 'Every change in the draft taken back');
+  discard.disabled = !!d.applying;
+  const acts = el('div', 'orgInline');
+  acts.append(go, discard);
+  scroll.append(acts, said);
+}
+// The tags and the collections as they would be once applied (for what auto-download would do).
+function orgOutcome(plan, due) {
+  let g = groups, c = collections;
+  if (due.length) {
+    const rep = orgReportOf(due);
+    if (moveRec().state !== 'applied') { const mp = movePlan(rep); g = mp.groups; c = mp.collections; }
+    else g = withTags(groups, moveWrites(rep, moveRec().folders || {}, { locks: locks() }), labelOf);
+  }
+  return { groups: tagsAfter(g, plan, { target: encPath, labelOf }), collections: [...c, ...collectionsOf(plan).filter((x) => !c.some((y) => y.id === x.id))] };
+}
+// Applying, in the steps of APPLY_STEPS, each kept as done in the draft as soon as it is.
+async function orgApply(say) {
+  if (!net.online) throw new Error('the hub is out of reach');
+  const root = config.root, d = orgDraft(), said = [];
+  d.applying ||= { done: [], copy: '', at: Date.now() };
+  orgChanged(true);
+  const done = (s) => d.applying.done.includes(s);
+  const mark = (s) => { if (!done(s)) d.applying.done.push(s); orgChanged(true); };
+  const check = (what) => { if (root !== config.root) throw new Error('another workspace was opened'); if (store.get('groupsDue:' + root) || store.get('collectionsDue:' + root)) throw new Error(`the ${what} could not be sent to the hub`); };
+  await moveSending?.catch(() => {});
+  let due = orgFolderDue(), plan = planApply(d, orgPlanCtx());
+  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
+  if (!done('copy')) {
+    if (settings) { say('Keeping a copy of the hub’s settings…'); const c = await api('/api/config/copy', 'POST'); d.applying.copy = c.copy; }
+    mark('copy');
+  }
+  if (!done('folders')) {
+    due = orgFolderDue();
+    if (due.length) {
+      say(`Making ${countOf(due.length, 'folder')} tags…`);
+      const rep = orgReportOf(due);
+      if (moveRec().state !== 'applied') {
+        if (d.applying.copy && !(moveRec().done || []).includes('copy')) await putMove({ copy: d.applying.copy, state: 'review', done: [...new Set([...(moveRec().done || []), 'copy'])] });
+        await applyMoveOver(rep, say);
+      } else {
+        const writes = moveWrites(rep, moveRec().folders || {}, { locks: locks() });
+        groups = withTags(groups, writes, labelOf);
+        saveGroups();
+        await sendGroups();
+        check('tags');
+        const at = Date.now(), fronts = (config.tagFronts || []).filter((x) => !writes.fronts.some((y) => tagFold(y.tag) === tagFold(x.tag)));
+        const from = (config.tagFrom || []).filter((x) => !writes.from.some((y) => tagFold(y.tag) === tagFold(x.tag)));
+        const patch = { tagFronts: [...fronts, ...writes.fronts.map((x) => ({ ...x, ts: at }))], tagFrom: [...from, ...writes.from] };
+        if (Object.keys(writes.tagLocks).length) patch.tagLocks = { ...tagLocks(), ...writes.tagLocks };
+        config = ours(await api('/api/config', 'PUT', patch));
+        store.set(configSlot(), config);
+        if (patch.tagLocks) applyLocks();
+      }
+      said.push(`${countOf(due.length, 'folder')} made ${due.length === 1 ? 'a tag' : 'tags'}: ${due.slice(0, 8).map((x) => '#' + x.r.tag).join(' ')}${due.length > 8 ? ' …' : ''}.`);
+    }
+    mark('folders');
+  }
+  if (!done('renames')) {
+    if (d.renames.length) {
+      say('Renaming the tags…');
+      for (const r of d.renames) { const g = groups.find((x) => tagFold(x.tag) === tagFold(r.from) || x.tag.toLowerCase() === r.from.toLowerCase()); renameTag(g?.tag || r.from, r.to); }
+      await sendGroups();
+      check('tags');
+      said.push(`${countOf(d.renames.length, 'tag')} renamed: ${d.renames.map((r) => `#${r.from} → #${r.to}`).join(', ')}.`);
+      // The draft's own changes now name the tags as they are.
+      const map = (t) => orgThrough(t, d.renames);
+      for (const src of [d.add, d.drop]) for (const p of Object.keys(src)) src[p] = [...new Set(src[p].map(map))];
+      for (const c of d.colls) c.tags = [...new Set(c.tags.map(map))];
+      d.renames = [];
+    }
+    mark('renames');
+  }
+  plan = planApply(d, orgPlanCtx());
+  if (!done('tags')) {
+    if (plan.put.length || plan.out.length || plan.colls.some((c) => c.paths.length)) {
+      say('Writing the tags…');
+      groups = tagsAfter(groups, plan, { target: encPath, labelOf });
+      saveGroups();
+      await sendGroups();
+      check('tags');
+      const on = plan.put.reduce((n, x) => n + x.paths.length, 0), off = plan.out.reduce((n, x) => n + x.paths.length, 0);
+      if (on) said.push(`${countOf(plan.put.length, 'tag')} put on files (${on} in all).`);
+      if (off) said.push(`${countOf(plan.out.length, 'tag')} taken off files (${off} in all).`);
+    }
+    mark('tags');
+  }
+  if (!done('collections')) {
+    const make = collectionsOf(plan).filter((c) => !collById(c.id));
+    if (make.length) {
+      say('Making the collections…');
+      collections = [...collections, ...make];
+      saveCollections();
+      await collSending;
+      check('collections');
+      said.push(`${countOf(make.length, 'collection')} made: ${make.map((c) => `“${c.name}”`).join(', ')}.`);
+    }
+    mark('collections');
+  }
+  if (!done('alike')) {
+    if (plan.alike.same.length || plan.alike.apart.length) {
+      say('Saying which are versions…');
+      const was = config.alike || {}, next = { same: [...(was.same || []), ...plan.alike.same], apart: [...(was.apart || []), ...plan.alike.apart] };
+      config = ours(await api('/api/config', 'PUT', { alike: next }));
+      store.set(configSlot(), config);
+      alikeIdx = null;
+      said.push(`${countOf(plan.alike.same.length + plan.alike.apart.length, 'set')} of versions said.`);
+    }
+    mark('alike');
+  }
+  if (!done('details')) {
+    if (plan.meta.length) {
+      say('Writing the details…');
+      await saveDetailsMany(plan.meta.flatMap((m) => m.paths.map((path) => ({ path, fields: m.fields }))));
+      said.push(`Details written for ${countOf(plan.meta.reduce((n, m) => n + m.paths.length, 0), 'file')}${store.get(metaDueKey())?.length ? ' (some still waiting to be sent: they go when the hub answers)' : ''}.`);
+    }
+    mark('details');
+  }
+  if (!done('names')) {
+    if (plan.names.length) {
+      say('Writing the new names…');
+      await saveDetailsMany(plan.names.map((x) => ({ path: x.path, fields: { [NAME_FIELD]: x.name } })));
+      said.push(`New names for ${countOf(plan.names.length, 'file')}, shown everywhere in the reader (the files on the disk keep theirs)${store.get(metaDueKey())?.length ? '; some still waiting to be sent: they go when the hub answers' : ''}.`);
+    }
+    mark('names');
+  }
+  if (!done('remove')) {
+    let n = 0;
+    for (const p of plan.remove) {
+      say(`Taking off copies… ${n + 1} of ${plan.remove.length}`);
+      try { await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); n++; } catch (e) { if (e?.status !== 404) throw e; }
+      d.remove = d.remove.filter((x) => x !== p);
+      orgChanged(true);
+    }
+    if (n) said.push(`${countOf(n, 'copy', 'copies')} taken off the hub (in “removed folders…” in the settings for seven days).`);
+    mark('remove');
+  }
+  orgD = afterApply(d, said.length ? said : ['Nothing needed writing: the hub had it all already.'], d.applying.copy);
+  orgRoot = root;
+  orgChanged(true);
+  forgetMembers();
+  autoRun();
+  say('Applied.');
 }
 // A list of the collections to choose one from, as a tree, each a button: `exclude` ids (and what is under them)
 // are not offered; `top`, if given, is one more choice, for the top of the tree. Then, for `make`, a name for a new one.
