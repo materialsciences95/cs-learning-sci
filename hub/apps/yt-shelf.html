@@ -574,11 +574,16 @@
         }
 
         /* ---------- Sidebar ---------- */
+        /* The panel itself never scrolls (22 November 2026, asked: "I shouldnt have to scroll to see the bottom of the nav
+           panel ever"): its sections' lines are fixed, and an open section's list scrolls inside it, sharing the room
+           with any other open one. Nothing scrolls inside that list: a category opened in it opens in its run. */
         #shelf-sidebar {
             position: sticky;
             top: var(--header-height);
             height: calc(100dvh - var(--header-height));
-            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
             overscroll-behavior: contain;
             padding: 20px 10px 30px 16px;
             font-size: 13px;
@@ -587,6 +592,7 @@
         }
 
         .sidebar-title {
+            flex: none;
             font: 400 30px/1 var(--f-script);
             color: var(--script);
             padding: 8px 6px 0;
@@ -594,9 +600,27 @@
         }
 
         #sidebar-nav {
+            flex: 1;
+            min-height: 0;
             display: flex;
             flex-direction: column;
             gap: 3px
+        }
+
+        #sidebar-nav>.nav-group,
+        #sidebar-nav>.nav-divider {
+            flex: none
+        }
+
+        #sidebar-nav>.nav-group.open {
+            flex: 0 1 auto;
+            min-height: calc(min(var(--lines, 1), 3) * 28px + 40px);
+            display: flex;
+            flex-direction: column
+        }
+
+        #sidebar-nav>.nav-group>.nav-row {
+            flex: none
         }
 
         .nav-row {
@@ -628,13 +652,19 @@
             align-items: baseline;
             gap: 8px;
             width: 100%;
+            min-width: 0;
             text-align: left;
             text-decoration: none;
             padding: 2px 4px
         }
 
+        /* One line each, cut with an ellipsis; the whole name on hover (its title, and the preview beside it). */
         .nav-label {
-            overflow-wrap: anywhere
+            flex: 1;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis
         }
 
         #sidebar-nav>.nav-group>.nav-row .nav-label {
@@ -642,6 +672,7 @@
         }
 
         .nav-count {
+            flex: none;
             margin-left: auto;
             font-size: 12px;
             opacity: .75
@@ -650,18 +681,36 @@
         .nav-subtree {
             display: flex;
             flex-direction: column;
-            gap: 2px;
+            gap: 0;
             margin: 2px 0 8px 10px;
             padding-left: 10px;
-            border-left: 1px solid var(--line);
-            max-height: 55dvh;
+            border-left: 1px solid var(--line)
+        }
+
+        /* The one place that scrolls: an open section's list, inside the panel. */
+        /* Several open share the room, but none is squeezed under three lines (or all of its own, if fewer). */
+        #sidebar-nav>.nav-group>.nav-subtree {
+            flex: 0 1 auto;
+            min-height: 0;
             overflow-y: auto;
+            overscroll-behavior: contain;
             scrollbar-width: thin
         }
 
-        .nav-subtree .nav-label {
-            font-family: var(--f-serif);
-            font-style: italic
+        .nav-subtree .nav-subtree {
+            margin: 0 0 4px 6px
+        }
+
+        /* Line items: each its own line, a rule between them. */
+        .nav-subtree>.nav-entry>.nav-link,
+        .nav-subtree>.nav-group>.nav-row,
+        .nav-subtree>.nav-link {
+            border-bottom: 1px solid var(--line)
+        }
+
+        .nav-subtree .nav-link {
+            align-items: center;
+            padding: 6px 6px
         }
 
         .nav-divider {
@@ -2315,12 +2364,12 @@
         document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); }); });
         function navLink(kind, id, label, count = null, scope = '') {
             const href = kind === 'section' ? '#' + id : kind === 'family' ? '#gallery' : kind === 'category' ? '#panel-' + id : '#recent-section';
-            return `<div class="nav-entry"><a class="nav-link" href="${esc(href)}" data-nav-kind="${kind}" data-nav-id="${esc(id)}" data-nav-scope="${esc(scope)}"><span class="nav-label">${esc(label)}</span>${count === null ? '' : `<span class="nav-count">${count}</span>`}</a></div>`;
+            return `<div class="nav-entry"><a class="nav-link" href="${esc(href)}" data-nav-kind="${kind}" data-nav-id="${esc(id)}" data-nav-scope="${esc(scope)}"><span class="nav-label" title="${esc(label)}">${esc(label)}</span>${count === null ? '' : `<span class="nav-count">${count}</span>`}</a></div>`;
         }
         const expandedNav = new Set();
         function navGroup(key, link, children, label) {
             const open = expandedNav.has(key), id = 'nav-group-' + encodeURIComponent(key);
-            return '<div class="nav-group"><div class="nav-row"><button class="nav-toggle" type="button" data-nav-toggle="' + esc(key) + '" aria-expanded="' + open + '" aria-controls="' + esc(id) + '" aria-label="' + esc((open ? 'Collapse ' : 'Expand ') + label) + '">' + (open ? '▾' : '▸') + '</button>' + link + '</div><div id="' + esc(id) + '" class="nav-subtree' + (open ? '' : ' hidden') + '">' + children + '</div></div>';
+            return '<div class="nav-group' + (open ? ' open' : '') + '"><div class="nav-row"><button class="nav-toggle" type="button" data-nav-toggle="' + esc(key) + '" aria-expanded="' + open + '" aria-controls="' + esc(id) + '" aria-label="' + esc((open ? 'Collapse ' : 'Expand ') + label) + '">' + (open ? '▾' : '▸') + '</button>' + link + '</div><div id="' + esc(id) + '" class="nav-subtree' + (open ? '' : ' hidden') + '">' + children + '</div></div>';
         }
         function navCategory(c, scope = '') {
             const items = visibleItemsFor(c.id);
@@ -2340,6 +2389,7 @@
                 section('channels', 'channels-section', 'Channels', state.channels.length, state.channels.filter(channelMatches).map(c => navLink('channel', c.id, c.title)).join('')) + '<div class="nav-divider"></div>' +
                 section('metadata', 'metadata-settings', 'YouTube names & API', null, navLink('section', 'metadata-settings', 'Manage names and API key')) +
                 section('help', 'help-section', 'How Shelf works', null, navLink('section', 'help-section', 'Read the help'));
+            $('#sidebar-nav').querySelectorAll(':scope>.nav-group>.nav-subtree').forEach(t => t.parentNode.style.setProperty('--lines', t.children.length));
         }
         function latestItems(items) { return [...items].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 5); }
         function previewItems(kind, id) {
@@ -2365,7 +2415,7 @@
         $('#sidebar-preview').addEventListener('pointerleave', () => { previewTimer = setTimeout(hideSidebarPreview, 220); });
         $('#sidebar-preview').addEventListener('focusin', () => clearTimeout(previewTimer));
         $('#sidebar-preview').addEventListener('focusout', e => { if (!e.relatedTarget?.closest?.('#sidebar-preview,#sidebar-nav')) hideSidebarPreview(); });
-        $('#shelf-sidebar').addEventListener('scroll', hideSidebarPreview);
+        $('#shelf-sidebar').addEventListener('scroll', hideSidebarPreview, true);
         window.addEventListener('resize', hideSidebarPreview);
         document.addEventListener('keydown', e => { if (e.key === 'Escape') hideSidebarPreview(); });
         function jumpElement(element) {

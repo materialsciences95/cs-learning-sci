@@ -1223,6 +1223,21 @@ const checks = [
     await until(p, () => /youtube\.com\/watch/.test(document.querySelector('.outAsk .outUrl')?.textContent || ''));
     check(t, unasked === 'no answer', `opened again it reads the hub's file; a message without the page's token is not answered (${unasked}); a link out shows the reader's dialog with its address`);
     await p.evaluate(() => document.querySelector('.outAsk button:not(.main)')?.click());
+    // Its sidebar (22 November 2026, asked): one line per item, cut with an ellipsis and whole on hover; the panel itself
+    // never scrolls, an open section's list does, and none is squeezed under three lines. A big shelf, drawn only.
+    const side = await again.evaluate(() => {
+      state.categories = Array.from({ length: 30 }, (_, i) => ({ id: 'c' + i, name: 'A long category name, number ' + i + ', about distributed systems and consensus' }));
+      state.families = Array.from({ length: 6 }, (_, i) => ({ id: 'f' + i, name: 'Family ' + i, categoryIds: ['c' + i, 'c' + (i + 1)] }));
+      state.items = Array.from({ length: 300 }, (_, i) => ({ id: 'i' + i, title: 'Lecture ' + i + ': a very long title for a video in a long series', url: 'https://www.youtube.com/watch?v=abcdefghij' + (i % 10), categories: ['c' + (i % 30)], createdAt: i }));
+      ['recent', 'categories', 'families', 'category::c0', 'family:f1'].forEach((k) => expandedNav.add(k));
+      document.body.classList.remove('sidebar-hidden'); renderSidebar();
+      const box = document.getElementById('shelf-sidebar'), last = box.querySelector('#sidebar-nav').lastElementChild;
+      const lab = box.querySelector('#nav-group-categories .nav-label'), ls = getComputedStyle(lab);
+      const scrolls = [...box.querySelectorAll('*')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).map((e) => e.id);
+      const lines = ['recent', 'categories', 'families'].map((k) => Math.round(document.getElementById('nav-group-' + k).clientHeight / lab.closest('.nav-link').offsetHeight));
+      return { outer: box.scrollHeight - box.clientHeight, lastIn: last.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom + 1, scrolls, cut: ls.whiteSpace === 'nowrap' && ls.textOverflow === 'ellipsis' && lab.scrollWidth > lab.clientWidth, whole: lab.title === lab.textContent, lines };
+    });
+    check(t, side.outer === 0 && side.lastIn && side.scrolls.join() === 'nav-group-recent,nav-group-categories,nav-group-families' && side.cut && side.whole && side.lines.every((n) => n >= 3), `the Shelf's sidebar: no scroll of its own and its last line in sight, only the open sections scroll, a long name cut to one line with the whole on hover, three lines at least each (${JSON.stringify(side)})`);
     // Under "Apps" in the file list.
     const listed = await p.evaluate(() => [...document.querySelectorAll('#tree [data-page="app:yt-shelf"]')].length);
     check(t, listed >= 1, `a line for it under "Apps" (${listed})`);
