@@ -78,6 +78,7 @@ declare -A CACHEKB=( [desktop]=16384 [small]=4096 )
 FAIL=0
 for PROFILE in desktop small; do
   OUT="$WORK/heap-$PROFILE.txt"; rm -f "$OUT"; rm -rf "$WORK/ws/.hub-cache" "$WORK/ws/up" "$WORK/ws/.hub-index"
+  printf '{"rev": 1000, "revs": {"tags": 1}}\n' > "$WORK/ws/hub.json"   # no locks left from the profile before
   HEAPCOUNT_OUT="$OUT" LD_PRELOAD="$PWD/build/heapcount.so" "${HUBD:-./hubd}" "$WORK/ws" --port $PORT --www ../hub --state "$WORK/state-$PROFILE" --profile $PROFILE > "$WORK/log-$PROFILE.txt" 2>&1 &
   SRV=$!
   READY=
@@ -117,6 +118,17 @@ for PROFILE in desktop small; do
   sleep 0.5; step "at rest"
   read -r rest _ < <(tail -1 "$OUT")
   if [ $((rest / 1024)) -gt ${RESTKB[$PROFILE]} ]; then echo "  $PROFILE: $((rest / 1024)) KB in use at rest, over its ceiling of ${RESTKB[$PROFILE]} KB"; FAIL=1; fi
+  # Every tag locked (ORGANIZATION.md, step 5): 100 tag locks over the 40,000 items, so the list is written again without
+  # them for this device (measured after "at rest": the locks are kept in memory from here on, and the page files' cache is measured from them), and the settings send those tags shut.
+  LOCKS="$(python3 -c 'import json; print(json.dumps({"tagLocks": {"course-%03d" % i: {"salt": "c2FsdHNhbHQ=", "hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="} for i in range(100)}}))')"
+  request -X PUT -H 'Content-Type: application/json' --data-binary "$LOCKS" $B/api/config; step "100 tags locked"
+  request $B/api/docs; step "the list, 40,000 items locked"
+  request $B/api/config; step "settings, their tags shut"
+  # What the server keeps of the locks between requests: their 40,000 paths as hashes (8 bytes each, and the folders
+  # that hold them), about 400 KB; more than 768 KB is a copy too many.
+  read -r locked _ < <(tail -1 "$OUT")
+  if [ $(((locked - rest) / 1024)) -gt 768 ]; then echo "  $PROFILE: the locks kept take $(((locked - rest) / 1024)) KB, past 768 KB"; FAIL=1; fi
+  rest=$locked
   # The engine's WebAssembly (2.6 MB), twice: kept in memory only within the profile's bound, and never copied for an answer.
   # At the version its manifest names (engine.hpp).
   ENGINE="$B/vendor/marginalia/$(curl -s "$B/vendor/marginalia/manifest.json" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n 1)"

@@ -377,7 +377,33 @@ run() { # run <port> <root> <log>: the request script
   req "folder front escape"   body -X PUT "${J[@]}" -d '{"folder":"../..","markdown":"# X"}' "$B/api/front"
   req "edit front bad"        body -X PUT "${J[@]}" -d '{"nope":1}' "$B/api/front"
   mkdir -p "$2/gone/deep" && printf '# Gone\n' > "$2/gone/FRONTPAGE.md" && printf 'x\n' > "$2/gone/deep/x.md"
-  req "set locks"             body -X PUT "${J[@]}" -d '{"locks":{"gone":{"salt":"c2FsdA==","hash":"aGFzaA=="},"a":{},"b":{"salt":"<bad>","hash":"x"},"../up":{"salt":"c2FsdA==","hash":"aGFzaA=="},"gone/deep":{}}}' "$B/api/config"
+  req "set locks"             body -X PUT "${J[@]}" -d '{"locks":{"gone":{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="},"a":{},"b":{"salt":"<bad>","hash":"x"},"../up":{"salt":"c2FsdA==","hash":"aGFzaA=="},"gone/deep":{}}}' "$B/api/config"
+  # The server keeps the lock (ORGANIZATION.md, step 5): what is under it is not there for a device that has not unlocked it.
+  docs_under() { echo "## $1"; curl -s -b "$JAR" "$B/api/docs" | "$PY" -c 'import sys,json; print([d["path"] for d in json.load(sys.stdin) if d["path"].lower().startswith(sys.argv[1].lower())])' "$2"; }
+  req "locked: its file"      body "$B/raw/gone/FRONTPAGE.md"
+  req "locked: other case"    body "$B/raw/GONE/FRONTPAGE.md"
+  req "locked: as a doc"      body "$B/api/doc?path=gone/deep/x.md"
+  req "locked: its blocks"    body "$B/api/blocks?path=gone/deep/x.md"
+  req "locked: its sha256"    body "$B/api/sha256?path=gone/deep/x.md"
+  req "locked: its files"     body "$B/api/files?path=gone"
+  docs_under "locked: not in the list" gone/
+  req "locked: a note on it"  body -X POST "${J[@]}" -d '{"doc":"gone/deep/x.md","text":"planted"}' "$B/api/notes"
+  req "locked: an upload into it" body -X POST --data-binary 'x' "$B/api/upload?path=gone/new.md"
+  req "locked: its front page written" body -X PUT "${J[@]}" -d '{"folder":"gone","markdown":"# X"}' "$B/api/front"
+  req "locked: not removed"   body -X DELETE "$B/api/folder?path=gone"
+  req "locked: not taken away" body -X PUT "${J[@]}" -d '{"locks":{"a":{}}}' "$B/api/config"
+  req "locked: another password not taken" body -X PUT "${J[@]}" -d '{"locks":{"gone":{"salt":"b3RoZXJzYWx0","hash":"nwJ7O9LzUa8MVlZmzSGbqEpX3dCEQlDf2YxpFAwjbp8="},"b":{"salt":"b3RoZXJzYWx0","hash":"nwJ7O9LzUa8MVlZmzSGbqEpX3dCEQlDf2YxpFAwjbp8="},"a":{}}}' "$B/api/config"
+  req "locked: the same password taken" body -X PUT "${J[@]}" -d '{"locks":{"gone":{},"b":{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="},"a":{}}}' "$B/api/config"
+  req "unlock, no such lock"  body -X POST "${J[@]}" -d '{"target":"nope","password":"open sesame"}' "$B/api/unlock"
+  req "unlock, no password"   body -X POST "${J[@]}" -d '{"target":"gone"}' "$B/api/unlock"
+  req "unlock, wrong password" body -X POST "${J[@]}" -d '{"target":"gone","password":"open says me"}' "$B/api/unlock"
+  req "unlock"                body -X POST "${J[@]}" -d '{"target":"gone/","password":"open sesame"}' "$B/api/unlock"
+  req "unlocked: its file"    body "$B/raw/gone/FRONTPAGE.md"
+  docs_under "unlocked: in the list" gone/
+  req "unlocked: b is still locked" status-only "$B/raw/b/page.html"
+  req "unlocked: lock b again off" body -X POST "${J[@]}" -d '{"target":"b","password":"open sesame"}' "$B/api/unlock"
+  req "unlocked: b taken away" body -X PUT "${J[@]}" -d '{"locks":{"gone":{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="},"a":{},"gone/deep":{}}}' "$B/api/config"
+  req "lock b's grant ended"  body -X POST "${J[@]}" -d '{"target":"b"}' "$B/api/lock"
   req "remove folder"         body -X DELETE "$B/api/folder?path=gone"
   req "locks after removal"   body "$B/api/config"
   req "removed folder docs"   body "$B/api/docs"
@@ -537,6 +563,76 @@ for l in open(sys.argv[1]):
   echo "## data is never kept";        curl -s -o /dev/null -D - -b "$JAR" "$B/api/config" | tr -d '\r' | grep -i '^cache-control\|^etag'
   req "hub address, odd characters" body -X PUT "${J[@]}" -d '{"hubs":[{"name":"x","url":"https://x;sandbox"},{"name":"y","url":"https://x,script-src"},{"name":"ok","url":"https://[fe80::1]:4321"}]}' "$B/api/hubs"
   req "hubs emptied"            body -X PUT "${J[@]}" -d '{"hubs":[]}' "$B/api/hubs"
+  # A lock on a tag (ORGANIZATION.md, step 5): what the tag holds (a folder item: all in it), the tags under it, and the
+  # markdown files whose front matter gives the tag, are not there for a device that has not unlocked it.
+  mkdir -p "$R/vault/inner" "$R/open"
+  printf '# In the vault\n\nA secretive word.\n' > "$R/vault/inner/v.md"
+  printf -- '---\ntags: [Private:Diary]\n---\n# Dear diary\n\nA secretive line.\n' > "$R/open/diary.md"
+  printf '# Open\n\nA secretive one, not locked.\n' > "$R/open/plain.md"
+  req "a note in the vault"   status-only -X POST "${J[@]}" -d '{"id":"vault-note-1","doc":"vault/inner/v.md","text":"in the vault"}' "$B/api/notes"
+  req "tags for the lock"     status-only -X POST "${J[@]}" -d '{"base":1e15,"set":[{"tag":"private","items":[{"label":"vault/","target":"vault/"}]},{"tag":"private:pics","items":[{"label":"page","target":"b/page.html"}]}]}' "$B/api/tags"
+  req "lock a tag"            body -X PUT "${J[@]}" -d '{"tagLocks":{"Private":{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="},"Mine":{"salt":"b3RoZXJzYWx0","hash":"nwJ7O9LzUa8MVlZmzSGbqEpX3dCEQlDf2YxpFAwjbp8="}}}' "$B/api/config"
+  req "lock every grant"      body -X POST "$B/api/lock"
+  req "tag locked: its folder item" body "$B/raw/vault/inner/v.md"
+  req "tag locked: a tag under it" body "$B/raw/b/page.html"
+  req "tag locked: by front matter" body "$B/api/doc?path=open/diary.md"
+  req "tag locked: the rest is open" status-only "$B/api/doc?path=open/plain.md"
+  docs_under "tag locked: the list" vault/
+  docs_under "tag locked: the list, front matter" open/
+  req "tag locked: search"    body "$B/api/search?q=secretive"
+  echo "## tag locked: its notes left out"; curl -s -b "$JAR" "$B/api/notes" | "$PY" -c 'import sys,json; print([n["id"] for n in json.load(sys.stdin) if n["doc"].startswith("vault/")])'
+  echo "## tag locked: the tags shut"; curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print([(t["tag"], len(t["items"]), t.get("locked", False)) for t in c["tags"] if t["tag"].startswith("private")], sorted(c.get("tagLocks", {})))'
+  req "tag locked: not dropped" status-only -X POST "${J[@]}" -d '{"base":1e15,"drop":["private"],"set":[{"tag":"private:pics","items":[]}]}' "$B/api/tags"
+  req "tag locked: nor sent whole" status-only -X PUT "${J[@]}" -d '{"tags":[]}' "$B/api/config"
+  req "tag locked: nor its lock taken away" status-only -X PUT "${J[@]}" -d '{"tagLocks":{}}' "$B/api/config"
+  echo "## tag locked: all as it was"; cat "$R/.hub.tags.json" | "$PY" -c 'import sys,json; print([(t["tag"], len(t["items"])) for t in json.load(sys.stdin) if t["tag"].startswith("private")])'; "$PY" -c 'import sys,json; print(sorted(json.load(open(sys.argv[1])).get("tagLocks", {})))' "$R/hub.json"
+  req "unlock the tag"        body -X POST "${J[@]}" -d '{"target":"#private","password":"open sesame"}' "$B/api/unlock"
+  req "tag unlocked: its folder item" status-only "$B/raw/vault/inner/v.md"
+  req "tag unlocked: by front matter" status-only "$B/api/doc?path=open/diary.md"
+  docs_under "tag unlocked: the list" vault/
+  req "tag unlocked: its lock taken away" status-only -X PUT "${J[@]}" -d '{"tagLocks":{}}' "$B/api/config"
+  echo "## tag unlocked: no tag locks now"; "$PY" -c 'import sys,json; print(sorted(json.load(open(sys.argv[1])).get("tagLocks", {})))' "$R/hub.json"
+  # A collection locked, as a folder is: what it holds by name, and its tags as locked tags.
+  cp "$R/hub.json" "$WORK/hub.colls"   # the collections there, put back after
+  req "a collection to lock"  status-only -X PUT "${J[@]}" -d '{"collections":[{"id":"lockc","name":"Locked one","v":2,"tags":["Private:Pics"],"items":[{"target":"open/plain.md"}]}]}' "$B/api/config"
+  req "lock the collection"   status-only -X PUT "${J[@]}" -d '{"collLocks":{"lockc":{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="}}}' "$B/api/config"
+  curl -s -o /dev/null -b "$JAR" -X POST "$B/api/lock"
+  req "collection locked: an item" body "$B/raw/open/plain.md"
+  req "collection locked: its tag's item" body "$B/raw/b/page.html"
+  echo "## collection locked: sent shut"; curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print([(x["id"], x.get("items"), x.get("tags"), x.get("locked")) for x in c["collections"] if x["id"] == "lockc"], [(t["tag"], len(t["items"]), t.get("locked")) for t in c["tags"] if t["tag"].startswith("private")])'
+  req "collection locked: not taken out" status-only -X PUT "${J[@]}" -d '{"collections":[]}' "$B/api/config"
+  echo "## collection locked: as stored"; "$PY" -c 'import sys,json; c=json.load(open(sys.argv[1])); print([(x["id"], x["items"], x["tags"]) for x in c["collections"] if x["id"] == "lockc"], sorted(c.get("collLocks", {})))' "$R/hub.json"
+  req "unlock the collection" body -X POST "${J[@]}" -d '{"target":"collection:lockc","password":"open sesame"}' "$B/api/unlock"
+  req "collection unlocked: an item" status-only "$B/raw/open/plain.md"
+  req "collection unlocked: taken out, with its lock" status-only -X PUT "${J[@]}" -d '{"collections":[],"collLocks":{}}' "$B/api/config"
+  echo "## collection unlocked: gone"; "$PY" -c 'import sys,json; c=json.load(open(sys.argv[1])); print([x["id"] for x in c["collections"]], sorted(c.get("collLocks", {})))' "$R/hub.json"
+  "$PY" -c 'import sys,json; c=json.load(open(sys.argv[1])); c["collections"]=json.load(open(sys.argv[2]))["collections"]; json.dump(c, open(sys.argv[1], "w"), indent=2)' "$R/hub.json" "$WORK/hub.colls"
+  req "lock the tag again"    status-only -X PUT "${J[@]}" -d '{"tagLocks":{"Private":{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="}}}' "$B/api/config"
+  curl -s -o /dev/null -b "$JAR" -X POST "$B/api/lock"
+  for i in 1 2 3 4 5; do curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#private","password":"wrong"}' "$B/api/unlock"; done
+  req "unlock, too many wrong" body -X POST "${J[@]}" -d '{"target":"#private","password":"open sesame"}' "$B/api/unlock"
+  "$PY" -c 'import sys,json; f=sys.argv[1]; c=json.load(open(f)); c.pop("tagLocks", None); json.dump(c, open(f, "w"), indent=2)' "$R/hub.json"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"drop":["private","private:pics"]}' "$B/api/tags"
+  curl -s -o /dev/null -b "$JAR" -X DELETE "$B/api/notes/vault-note-1"
+  rm -rf "$R/vault" "$R/open"
+  # The Move over page's record, a tag's front page and where a tag came from (ORGANIZATION.md, step 5), cleaned.
+  echo "## move over record, cleaned"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"odd","at":5,"by":"phone","copy":"../hub.json","done":["copy","tags",7],"folders":{"Rosen":{"tag":"rosen","inner":["week 1",3],"nested":true},"x\u0001":{"tag":"bad"},"Music":{"skip":true,"tag":7}}},"tagFronts":[{"tag":"rosen","path":"Rosen/FRONTPAGE.md","ts":3},{"tag":"Rosen","path":"Rosen/other.md"},{"tag":"up","path":"../x.md"}],"tagFrom":[{"tag":"rosen","folder":"Rosen"},{"tag":"bad","folder":".hidden"}]}' "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(json.dumps([c.get("moveOver"), c.get("tagFronts"), c.get("tagFrom")], sort_keys=True))'
+  # A named copy of the settings, and putting it back.
+  masked() { "$PY" -c 'import sys,re; print(re.sub(r"\.hub\.moveover\.\d{8}T\d{6}-[0-9a-f]{4}\.json", "<copy>", re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<at>", sys.stdin.read())))'; }
+  echo "## copy settings"; curl -s -b "$JAR" -X POST "$B/api/config/copy" | masked
+  COPY="$(curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[-1]["copy"])')"
+  echo "## the copy is hidden, not served"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" "$B/raw/$COPY"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"applied","folders":{}},"tagFrom":[]}' "$B/api/config"
+  REV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  req "restore a name that is not a copy" body -X POST "${J[@]}" -d "{\"copy\":\"hub.json\",\"base\":$REV}" "$B/api/config/restore"
+  req "restore a path"          body -X POST "${J[@]}" -d "{\"copy\":\"../.hub.moveover.20260101T000000-abcd.json\",\"base\":$REV}" "$B/api/config/restore"
+  req "restore without base"    body -X POST "${J[@]}" -d "{\"copy\":\"$COPY\"}" "$B/api/config/restore"
+  req "restore with a stale base" status-only -X POST "${J[@]}" -d "{\"copy\":\"$COPY\",\"base\":1}" "$B/api/config/restore"
+  echo "## restore settings"; curl -s -b "$JAR" -X POST "${J[@]}" -d "{\"copy\":\"$COPY\",\"base\":$REV}" "$B/api/config/restore" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(c["moveOver"]["state"], c.get("tagFrom"), c["rev"] > '"$REV"', c["revs"]["tags"] > '"$REV"')'
+  for i in 1 2 3; do curl -s -o /dev/null -b "$JAR" -X POST "$B/api/config/copy"; sleep 1; done
+  echo "## three copies kept at most"; curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; print(len(json.load(sys.stdin)))'; ls -A "$R" | grep -c '^\.hub\.moveover\..*\.tags\.json$'
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":null,"tagFronts":[],"tagFrom":[]}' "$B/api/config"
+  rm -f "$R"/.hub.moveover.*
   # A damaged notes file is left alone, and says so.
   cp "$R/notes/notes.json" "$WORK/notes.keep"; printf '[{"id":"broken' > "$R/notes/notes.json"
   req "note onto a damaged file" body -X POST "${J[@]}" -d '{"doc":"a/1-doc.md","text":"must not wipe"}' "$B/api/notes"

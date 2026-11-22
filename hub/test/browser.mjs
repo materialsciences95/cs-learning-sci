@@ -13,6 +13,7 @@ import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
@@ -4025,6 +4026,113 @@ const checks = [
       `the tag holds the folder, each inner folder its nested tag, the merged file is under the tag where it is (${of('course')} | ${of('course:week-1')} | ${of('course:week-2')})`);
     const index = readFileSync(join(ws, '.hub-index', 'by-path.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     check(t, index.some((x) => x.path === 'Course 2/week 1/a.md' && /^[0-9a-f]{64}$/.test(x.sha256) && x.from?.device), 'the hub keeps each file’s SHA-256 and the device it came from');
+  }],
+  ['a locked folder', async (t) => {
+    // ORGANIZATION.md, step 5 (22 November 2026): the hub keeps the lock too. A folder locked is left out of the list the
+    // hub sends and its files are not served until the password has been given to the hub, for this device; the reader
+    // still shows the folder, as a lock to open; "lock now" ends it on the hub as well; and no device can take a lock away
+    // without having unlocked it.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Vaulted/secret.md'), { method: 'POST', body: '# Secret\n\nThe vaulted words.\n' });
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    await api('/api/config', 'PUT', { locks: { Vaulted: { salt, hash } } });
+    const raw = async () => (await fetch(base + '/raw/Vaulted/secret.md')).status;
+    const listed = async () => (await api('/api/docs')).some((d) => d.path.startsWith('Vaulted/'));
+    check(t, (await raw()) === 404 && !(await listed()), 'locked: the hub serves none of it and lists none of it');
+    const p = await page(t);
+    await open(p, 'Vaulted/FRONTPAGE.md');
+    await until(p, () => document.querySelector('.pane.active .lockbox input[type=password]'));
+    check(t, true, 'the reader still shows the folder, as a lock to open (a stand-in, since the hub lists nothing of it)');
+    await p.fill('.pane.active .lockbox input[type=password]', 'wrong');
+    await p.click('.pane.active .lockbox button.main');
+    await until(p, () => /not the password/.test(document.querySelector('.pane.active .lockbox .say')?.textContent || ''));
+    await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await p.click('.pane.active .lockbox button.main');
+    await until(p, () => !document.querySelector('.pane.active .lockbox'), undefined, 10000);
+    const shown = await p.evaluate(() => document.querySelector('.pane.active').textContent + ' | ' + document.getElementById('tree').textContent);
+    check(t, /secret/i.test(shown), `and the reader, having fetched the list again, shows what is in it (${shown.slice(0, 120)}…)`);
+    check(t, (await raw()) === 200 && (await listed()), 'the password typed opens it on the hub too: its files are served and listed');
+    // This check and the reader are one device to the hub (this computer): locking again ends the reader's unlock too.
+    await api('/api/lock', 'POST', {});
+    check(t, (await raw()) === 404, 'locked again on the hub (POST /api/lock), its files are not served');
+    await api('/api/config', 'PUT', { locks: {} });
+    check(t, !!(await api('/api/config')).locks?.Vaulted, 'and a device that has not unlocked it cannot take the lock away');
+    await api('/api/unlock', 'POST', { target: 'Vaulted', password: 'open sesame' });
+    await api('/api/config', 'PUT', { locks: {} });
+    check(t, !(await api('/api/config')).locks?.Vaulted && (await raw()) === 200, 'once unlocked, it can');
+  }],
+  ['a locked tag and collection', async (t) => {
+    // Asked 21 November 2026: tags and collections are locked as folders are, with the one password, and the hub sends
+    // nothing under one until the password is typed. A tag's page and a collection's page show the lock; what they hold
+    // is hidden everywhere in the reader and not served.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Hushed/t.md'), { method: 'POST', body: '# Hushed\n\nQuiet words.\n' });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Kept apart/c.md'), { method: 'POST', body: '# Apart\n\nKept apart.\n' });
+    await api('/api/config', 'PUT', { tags: [{ tag: 'hush', ts: 1, items: [{ label: 'Hushed', target: 'Hushed/' }] }], collections: [{ id: 'apart', name: 'Apart', v: 2, tags: [], items: [{ target: 'Kept%20apart/c.md' }] }] });
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    await api('/api/config', 'PUT', { tagLocks: { hush: { salt, hash } }, collLocks: { apart: { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const status = async (path) => (await fetch(base + '/raw/' + path.split('/').map(encodeURIComponent).join('/'))).status;
+    check(t, (await status('Hushed/t.md')) === 404 && (await status('Kept apart/c.md')) === 404, 'the hub serves neither what the tag holds nor what the collection holds');
+    const p = await page(t);
+    await open(p, 'tag:hush/');
+    await until(p, () => /#hush is locked/.test(document.querySelector('.pane.active .lockbox h2')?.textContent || ''));
+    await open(p, 'collection:apart/');
+    await until(p, () => /“Apart” is locked/.test(document.querySelector('.pane.active .lockbox h2')?.textContent || ''));
+    check(t, true, 'the tag’s page and the collection’s page are each a lock to open');
+    await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await p.click('.pane.active .lockbox button.main');
+    await until(p, () => !document.querySelector('.pane.active .lockbox') && /Apart|c\.md|Kept apart/.test(document.querySelector('.pane.active').textContent), undefined, 10000);
+    check(t, (await status('Kept apart/c.md')) === 200 && (await status('Hushed/t.md')) === 404, 'the collection opened, on the hub too; the tag is still locked (each is opened by itself)');
+    await api('/api/unlock', 'POST', { target: '#hush', password: 'open sesame' });
+    await api('/api/config', 'PUT', { tagLocks: {}, collLocks: {} });
+    const c = await api('/api/config');
+    check(t, !c.tagLocks && !c.collLocks, `unlocked, both locks can be taken off (${JSON.stringify([c.tagLocks, c.collLocks])})`);
+  }],
+  ['move over', async (t) => {
+    // ORGANIZATION.md, step 5: the Move over page. A report that changes nothing, a review a folder at a time ("Accept
+    // all as suggested"), applying (a copy of the settings first, the tags, the collections made groups of tags, the
+    // front page on its tag's page), and "Put it back as it was".
+    for (const [f, text] of [['Moving/FRONTPAGE.md', '# Moving\n\nWhat moves over.\n'], ['Moving/ch1/a.md', '# A\n\nOne.\n'], ['Moving/ch2/b.md', '# B\n\nTwo.\n']]) await fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body: text });
+    const before = (await api('/api/config')).collections || [];
+    await api('/api/config', 'PUT', { collections: [...before, { id: 'oldshelf', name: 'Old shelf', ts: 1, items: [{ target: 'attack.md', ts: 1 }] }] });
+    const was = await api('/api/config');
+    const p = await page(t);
+    await open(p, 'moveover:/');
+    await until(p, () => document.querySelector('.pane.active article.moveOver h1')?.textContent === 'Move over' && document.querySelector('.pane.active details.inboxFolder summary[data-folder="Moving"]'));
+    const report = await p.evaluate(() => document.querySelector('.pane.active article.moveOver').textContent);
+    check(t, /would become/.test(report) && /“Old shelf”/.test(report) || /1 collection would become a group/.test(report), 'the page opens on a report of what would become of the folders and the collections');
+    check(t, JSON.stringify((await api('/api/config')).tags || []) === JSON.stringify(was.tags || []), '  and changes nothing by being opened');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active article.moveOver button')].find((b) => b.textContent === 'Accept all as suggested').click());
+    await until(p, () => /reviewed/.test(document.querySelector('.pane.active article.moveOver .editFront small')?.textContent || '') && !/ 0 of/.test(document.querySelector('.pane.active article.moveOver .editFront small').textContent));
+    let rec;
+    for (let i = 0; i < 40 && !(rec = (await api('/api/config')).moveOver)?.folders?.Moving; i++) await p.waitForTimeout(100);
+    check(t, rec?.folders?.Moving?.tag === 'Moving' && rec.folders.Moving.inner.join() === 'ch1,ch2', `the review is kept on the hub as it goes (${JSON.stringify(rec?.folders?.Moving)})`);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active article.moveOver button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Moved over/.test(document.querySelector('.pane.active article.moveOver > p')?.textContent || ''), undefined, 15000);
+    const c = await api('/api/config'), tag = (n) => (c.tags || []).find((g) => g.tag === n);
+    check(t, c.moveOver?.state === 'applied' && typeof c.moveOver.at === 'number' && ['copy', 'tags', 'collections', 'fronts', 'locks', 'applied'].every((s) => c.moveOver.done.includes(s)), `applied, each step kept as done (${JSON.stringify(c.moveOver?.done)})`);
+    check(t, tag('Moving')?.items.some((it) => it.target === 'Moving/') && tag('Moving:ch1')?.items.some((it) => it.target === 'Moving/ch1/') && tag('Moving:ch2'), 'the folder is a tag that holds it, its inner folders nested tags');
+    const shelf = (c.collections || []).find((x) => x.id === 'oldshelf');
+    check(t, shelf?.v === 2 && shelf.own && tag(shelf.own)?.items.some((it) => it.target === 'attack.md'), `the old collection is a group of tags, what it held under its own tag (${JSON.stringify(shelf)})`);
+    check(t, (c.tagFronts || []).some((x) => x.tag === 'Moving' && x.path === 'Moving/FRONTPAGE.md') && (c.tagFrom || []).some((x) => x.tag === 'Moving' && x.folder === 'Moving'), 'the folder’s front page is its tag’s, and where the tag came from is kept');
+    const copies = await api('/api/config/copies');
+    check(t, copies.some((x) => x.copy === c.moveOver.copy), `a copy of the settings was kept first (${c.moveOver.copy})`);
+    check(t, (await (await fetch(base + '/raw/' + encodeURIComponent(c.moveOver.copy))).status) === 404, '  and is not served');
+    await open(p, 'tag:Moving/');
+    await until(p, () => /What moves over/.test(document.querySelector('.pane.active .tagFront')?.textContent || ''));
+    check(t, true, 'the tag’s page shows the folder’s front page at its top');
+    await open(p, 'moveover:/');
+    await until(p, () => [...document.querySelectorAll('.pane.active article.moveOver button.danger')].some((b) => /Put it back/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active article.moveOver button.danger')].find((b) => /Put it back/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#gate button.danger')].some((b) => b.textContent === 'Put it back'));
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.danger')].find((b) => b.textContent === 'Put it back').click());
+    await until(p, () => document.getElementById('gate').hidden, undefined, 10000);
+    const back = await api('/api/config');
+    check(t, back.moveOver?.state !== 'applied' && !(back.tags || []).some((g) => g.tag === 'Moving') && !(back.collections || []).find((x) => x.id === 'oldshelf')?.v, `put back as it was: no tag made of the folder, the collection old-shaped again (${back.moveOver?.state}; ${(back.tags || []).map((g) => g.tag).join(',')}; ${JSON.stringify((back.collections || []).find((x) => x.id === 'oldshelf'))})`);
+    await p.waitForTimeout(1500);
+    const after = await api('/api/config');
+    check(t, !(after.tags || []).some((g) => g.tag === 'Moving'), '  and the reader does not send the tags it had back over it');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.id !== 'oldshelf'), moveOver: null });   // as it was before this check
   }],
   ['a phone: lines, sheets, selecting', async (t) => {
     // 12 November 2026 (REVIEW.md 125): on a phone a line is its name and its keep mark; since 14 November a long press

@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,room runs only those parts (the contents button is in `kept`).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -2054,6 +2054,74 @@ async function mergedOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Moving over (part "move"; ORGANIZATION.md, step 5): a workspace moved over from one device; with the hub's process
+// stopped, what that device kept still opens and the page is its record; a second device that was away with a tag
+// change of its own comes back: its change reaches the hub and the move is not undone.
+async function moveOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const now = Date.now();
+  await json('/api/config', 'PUT', { tags: [], moveOver: null, tagFronts: [], tagFrom: [], collections: [{ id: 'old1', name: 'Old shelf', ts: now - 4000, v: 1, items: [{ target: 'kept/song.html', ts: now - 4000 }] }], autoKeep: [{ target: 'collection:old1', on: true, ts: now - 3000 }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const away = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000); away.setDefaultTimeout(15000);
+  const p = await ctx.newPage(), q = await away.newPage();
+  for (const x of [p, q]) x.on('pageerror', (e) => errors.push(e.message));
+  const until = (pg, fn, arg, timeout = 15000) => pg.waitForFunction(fn, arg, { timeout });
+  const start = async (pg, doc) => { await pg.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(pg, () => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const kept = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); return (await idb.size('docs', store.get('hub:config')?.root + '|' + path)) || 0; }, path);
+  const hub = () => fetch(base + '/api/config').then((r) => r.json());
+  try {
+    for (const pg of [p, q]) { await start(pg); await pg.evaluate(() => navigator.serviceWorker.ready); if (!(await pg.evaluate(() => !!navigator.serviceWorker.controller))) await start(pg); }
+    for (let i = 0; i < 100 && !(await kept('kept/song.html')); i++) await p.waitForTimeout(200);
+    check(await kept('kept/song.html') > 0, 'before: the old collection auto-downloads its page to this device, read back');
+    await q.goto('about:blank');   // the second device goes away
+    // Moved over on the first.
+    await start(p, 'moveover:/');
+    await until(p, () => [...document.querySelectorAll('#panes .pane.active article.moveOver button')].some((b) => b.textContent === 'Accept all as suggested'));
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active article.moveOver button')].find((b) => b.textContent === 'Accept all as suggested').click());
+    await p.waitForTimeout(500);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active article.moveOver button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Moved over/.test(document.querySelector('#panes .pane.active article.moveOver p')?.textContent || ''), null, 30000);
+    let c = await hub();
+    const keptTag = c.tags.find((g) => g.tag === 'kept'), old1 = c.collections.find((x) => x.id === 'old1');
+    check(c.moveOver?.state === 'applied' && keptTag?.items.some((it) => it.target === 'kept/') && old1?.v === 2, `moved over: the folder "kept" is a tag holding it, the old collection a group of tags (${JSON.stringify(old1)})`);
+    for (let i = 0; i < 40 && !(await kept('kept/song.html')); i++) await p.waitForTimeout(250);
+    check(await kept('kept/song.html') > 0, '  what was kept on this device is still kept');
+    // The hub's process stopped: what was kept opens, and the page is the record.
+    await stopHub();
+    await start(p, 'kept/song.html');
+    await until(p, () => (document.querySelector('#panes .pane.active iframe, #panes .pane.active article')), null, 20000);
+    check(await p.evaluate(() => !/not been kept on this device/.test(document.querySelector('#panes .pane.active').textContent)), 'with the hub stopped, the page kept before the move opens');
+    await start(p, 'moveover:/');
+    await until(p, () => /^Moved over/.test(document.querySelector('#panes .pane.active article.moveOver p')?.textContent || ''), null, 20000);
+    check(true, '  and the Move over page is its record, from what this device holds');
+    await shot('move-over-record-server-off-phone.png');
+    // The device that was away comes back with a tag of its own made while it was out of reach (written into its store
+    // as the reader writes a change it could not send).
+    await start(q);
+    await q.evaluate(async () => {
+      const { store } = await import('/local.js');
+      const root = store.get('hub:config')?.root, at = Date.now();
+      const mine = [...(store.get('groups:' + root) || []), { tag: 'trip-b', ts: at, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: at }] }];
+      store.set('groups:' + root, mine);
+      store.set('groupsDue:' + root, true);
+    });
+    await startHub();
+    await start(q);
+    for (let i = 0; i < 80; i++) { c = await hub(); if (c.tags?.some((g) => g.tag === 'trip-b')) break; await q.waitForTimeout(250); }
+    check(c.tags?.some((g) => g.tag === 'trip-b' && g.items.some((it) => it.target === 'kept/paper.pdf')), `the device that was away comes back: its tag reaches the hub (${(c.tags || []).map((g) => g.tag).join(', ')})`);
+    check(c.moveOver?.state === 'applied' && c.tags.find((g) => g.tag === 'kept')?.items.some((it) => it.target === 'kept/') && c.collections.find((x) => x.id === 'old1')?.v === 2, '  and the move is not undone: the folder\'s tag and the group of tags are still there');
+    const due = await q.evaluate(async () => { const { store } = await import('/local.js'); return store.get('groupsDue:' + store.get('hub:config')?.root); });
+    check(due === false, '  nothing left to send from it');
+  } catch (e) { check(false, 'move over: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close(); await away.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
@@ -2093,6 +2161,8 @@ try {
   if (runs('auto')) await autoNested('[auto-download nested, as an iPhone] ', IPHONE);
   if (runs('merged')) await mergedOff('[merged] ', null);
   if (runs('merged')) await mergedOff('[merged, as an iPhone] ', IPHONE);
+  if (runs('move')) await moveOff('[move over] ', null);
+  if (runs('move')) await moveOff('[move over, as an iPhone] ', IPHONE);
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';

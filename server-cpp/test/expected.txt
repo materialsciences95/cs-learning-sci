@@ -1421,11 +1421,60 @@ About this folder.
 ## edit front bad
 400 {"error": "markdown required"}
 ## set locks
-200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "b": {}, "gone": {"hash": "aGFzaA==", "salt": "c2FsdA=="}, "gone/deep": {}}, "rev": 26, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "b": {}, "gone": {"hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles=", "salt": "c2FsdHNhbHQ="}, "gone/deep": {}}, "rev": 26, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+## locked: its file
+404 {"error": "no such file"}
+## locked: other case
+404 {"error": "no such file"}
+## locked: as a doc
+404 {"error": "no such doc"}
+## locked: its blocks
+404 {"error": "no such doc"}
+## locked: its sha256
+404 {"error": "no such file"}
+## locked: its files
+404 {"error": "no such file"}
+## locked: not in the list
+[]
+## locked: a note on it
+404 {"error": "no such doc"}
+## locked: an upload into it
+404 {"error": "no such file"}
+## locked: its front page written
+400 {"error": "no such folder"}
+## locked: not removed
+404 {"error": "no such folder"}
+## locked: not taken away
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "gone": {"hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles=", "salt": "c2FsdHNhbHQ="}}, "rev": 27, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+## locked: another password not taken
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "gone": {"hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles=", "salt": "c2FsdHNhbHQ="}}, "rev": 28, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+## locked: the same password taken
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "b": {"hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles=", "salt": "c2FsdHNhbHQ="}, "gone": {"hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles=", "salt": "c2FsdHNhbHQ="}}, "rev": 29, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+## unlock, no such lock
+404 {"error": "no such lock"}
+## unlock, no password
+400 {"error": "target and password required"}
+## unlock, wrong password
+403 {"error": "that is not the password"}
+## unlock
+200 {"unlocked": "gone"}
+## unlocked: its file
+200 # Gone
+
+## unlocked: in the list
+['gone/deep/x.md', 'gone/FRONTPAGE.md']
+## unlocked: b is still locked
+404 
+## unlocked: lock b again off
+200 {"unlocked": "b"}
+## unlocked: b taken away
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "gone": {"hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles=", "salt": "c2FsdHNhbHQ="}, "gone/deep": {}}, "rev": 30, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+## lock b's grant ended
+200 {"locked": true}
 ## remove folder
 200 {"removed": "gone", "undo": "<undo>"}
 ## locks after removal
-200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "b": {}}, "rev": 27, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}}, "rev": 31, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
 ## removed folder docs
 200 [{"changed": "<changed>", "front": false, "group": "a", "path": "a/1-doc.md", "side": false, "title": "First"}, {"changed": "<changed>", "front": false, "group": "a", "path": "a/2-doc.md", "side": false, "title": "2-doc"}, {"changed": "<changed>", "front": false, "group": "a", "path": "a/10-doc.md", "side": false, "title": "Tenth"}, {"changed": "<changed>", "front": false, "group": "a", "path": "a/blocks.md", "side": false, "title": "Same  Words"}, {"changed": "<changed>", "front": false, "group": "a", "path": "a/FRONTPAGE.md", "side": false, "title": "Folder A"}, {"changed": "<changed>", "front": false, "group": "b", "path": "b/app.html", "side": false, "title": "app.html"}, {"changed": "<changed>", "front": false, "group": "b", "path": "b/blocks.html", "side": false, "title": "T"}, {"bookTitle": "A Small Book", "changed": "<changed>", "front": false, "group": "b/book.epub", "path": "b/book.epub/OEBPS/text/ch1.xhtml", "side": false, "title": "The First & Best"}, {"bookTitle": "A Small Book", "changed": "<changed>", "front": false, "group": "b/book.epub", "path": "b/book.epub/OEBPS/text/ch2.xhtml", "side": false, "title": "ch2"}, {"changed": "<changed>", "front": false, "group": "b", "path": "b/clip.mp4", "side": false, "title": "clip.mp4"}, {"changed": "<changed>", "front": false, "group": "b", "path": "b/drawing.svg", "side": false, "title": "drawing.svg"}, {"changed": "<changed>", "front": false, "group": "b", "links": true, "path": "b/items.json", "side": false, "title": "items.json"}, {"changed": "<changed>", "front": false, "group": "b", "links": true, "path": "b/marks.html", "side": false, "title": "Bookmarks"}, {"changed": "<changed>", "front": false, "group": "b", "path": "b/notsong.html", "side": false, "title": "notsong.html"}, {"changed": "<changed>", "front": false, "group": "b", "path": "b/page.html", "side": false, "title": "A Page"}, {"changed": "<changed>", "front": false, "group": "b", "path": "b/pic.png", "side": false, "title": "pic.png"}, {"changed": "<changed>", "front": false, "group": "b", "links": true, "path": "b/saved.json", "side": false, "title": "saved.json"}, {"changed": "<changed>", "front": false, "group": "b", "path": "b/song.html", "side": false, "title": "song.html"}, {"changed": "<changed>", "front": false, "group": "", "path": "code.c", "side": false, "title": "code.c"}, {"changed": "<changed>", "front": false, "group": "fm", "path": "fm/clip.md", "side": false, "tags": ["linear-algebra", "ch-3:eigen", "Quoted-Tag"], "title": "Clip heading"}, {"changed": "<changed>", "front": false, "group": "fm", "path": "fm/crlf.md", "side": false, "tags": ["win"], "title": "Windows"}, {"changed": "<changed>", "front": false, "group": "fm", "path": "fm/listed.md", "side": false, "tags": ["one", "two-words", "three"], "title": "From the front matter"}, {"changed": "<changed>", "front": false, "group": "fm", "path": "fm/plain.md", "side": false, "tags": ["a", "b", "c"], "title": "plain"}, {"changed": "<changed>", "front": false, "group": "fm", "path": "fm/rule.md", "side": false, "title": "Ruled"}, {"changed": "<changed>", "front": true, "group": "", "path": "FRONTPAGE.md", "side": false, "title": "Edited"}, {"changed": "<changed>", "front": false, "group": "", "path": "references.md", "side": true, "title": "Refs"}]
 ## remove folder again
@@ -1455,7 +1504,7 @@ About this folder.
 ## put back again
 404 {"error": "nothing removed by that name"}
 ## locks put back
-200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "b": {}, "gone": {"hash": "aGFzaA==", "salt": "c2FsdA=="}, "gone/deep": {}}, "rev": 28, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "gone": {"hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles=", "salt": "c2FsdHNhbHQ="}, "gone/deep": {}}, "rev": 32, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
 ## its file is back
 200 x
 
@@ -1519,7 +1568,7 @@ About this folder.
 ## a length and chunks
 400 
 ## look saved
-200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "b": {}}, "look": {"font": "sans", "fs": 20, "roomy": true, "theme": "lime-dark", "themeSide": ""}, "rev": 30, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}}, "look": {"font": "sans", "fs": 20, "roomy": true, "theme": "lime-dark", "themeSide": ""}, "rev": 34, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
 ## upload replaces
 200 {"replaced": true, "root": "<root>", "saved": true, "sha256": "b0934599155ca12c4bb0a05daeb244bf163e8d49d467d7e1fd20e52b4d31578f"}
 ## replaced content
@@ -1594,7 +1643,7 @@ Access-Control-Expose-Headers: X-Hub-Workspace
 HTTP/1.1 200 OK
 Vary: Origin
 ## other hub, preflight
-Access-Control-Allow-Headers: Authorization, Content-Type, Range, X-Hub-Workspace
+Access-Control-Allow-Headers: Authorization, Content-Type, Range, X-Hub-Workspace, X-Hub-Reader
 Access-Control-Allow-Methods: GET, POST, PUT, DELETE
 Access-Control-Allow-Origin: https://other.example:4321
 Access-Control-Expose-Headers: X-Hub-Workspace
@@ -1669,6 +1718,98 @@ Cache-Control: no-store
 200 [{"name": "ok", "url": "https://[fe80::1]:4321"}]
 ## hubs emptied
 200 []
+## a note in the vault
+200 
+## tags for the lock
+200 
+## lock a tag
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}}, "look": {"font": "sans", "fs": 20, "roomy": true, "theme": "lime-dark", "themeSide": ""}, "rev": 36, "revs": {"collections": 15, "sheets": 25, "tags": 35}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLocks": {"Private": {"hash": "C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles=", "salt": "c2FsdHNhbHQ="}}, "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}, {"items": [], "locked": true, "rev": 35, "tag": "private"}, {"items": [], "locked": true, "rev": 35, "tag": "private:pics"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+## lock every grant
+200 {"locked": true}
+## tag locked: its folder item
+404 {"error": "no such file"}
+## tag locked: a tag under it
+404 {"error": "no such file"}
+## tag locked: by front matter
+404 {"error": "no such doc"}
+## tag locked: the rest is open
+200 
+## tag locked: the list
+[]
+## tag locked: the list, front matter
+['open/plain.md']
+## tag locked: search
+200 [{"line": 3, "path": "open/plain.md", "text": "A secretive one, not locked."}]
+## tag locked: its notes left out
+[]
+## tag locked: the tags shut
+[('private', 0, True), ('private:pics', 0, True)] ['Private']
+## tag locked: not dropped
+200 
+## tag locked: nor sent whole
+200 
+## tag locked: nor its lock taken away
+200 
+## tag locked: all as it was
+[('private', 1), ('private:pics', 1)]
+['Private']
+## unlock the tag
+200 {"unlocked": "#private"}
+## tag unlocked: its folder item
+200 
+## tag unlocked: by front matter
+200 
+## tag unlocked: the list
+['vault/inner/v.md']
+## tag unlocked: its lock taken away
+200 
+## tag unlocked: no tag locks now
+[]
+## a collection to lock
+200 
+## lock the collection
+200 
+## collection locked: an item
+404 {"error": "no such file"}
+## collection locked: its tag's item
+404 {"error": "no such file"}
+## collection locked: sent shut
+[('lockc', [], None, True)] [('private', 1, None), ('private:pics', 0, True)]
+## collection locked: not taken out
+200 
+## collection locked: as stored
+[('lockc', [{'target': 'open/plain.md'}], ['Private:Pics'])] ['lockc']
+## unlock the collection
+200 {"unlocked": "collection:lockc"}
+## collection unlocked: an item
+200 
+## collection unlocked: taken out, with its lock
+200 
+## collection unlocked: gone
+[] []
+## lock the tag again
+200 
+## unlock, too many wrong
+429 {"error": "too many wrong passwords: try again in ten minutes"}
+## move over record, cleaned
+[{"at": 5, "by": "phone", "done": ["copy", "tags"], "folders": {"Music": {"inner": [], "nested": false, "skip": true, "tag": ""}, "Rosen": {"inner": ["week 1"], "nested": true, "skip": false, "tag": "rosen"}}, "state": "report"}, [{"path": "Rosen/other.md", "tag": "Rosen"}], [{"folder": "Rosen", "tag": "rosen"}]]
+## copy settings
+{"copy":"<copy>","at":"<at>"}
+## the copy is hidden, not served
+404
+## restore a name that is not a copy
+404 {"error": "no such copy"}
+## restore a path
+404 {"error": "no such copy"}
+## restore without base
+400 {"error": "base required: the rev of the settings last seen"}
+## restore with a stale base
+409 
+## restore settings
+report [{'tag': 'rosen', 'folder': 'Rosen'}] True True
+## three copies kept at most
+3
+3
 ## note onto a damaged file
 500 {"error": "notes.json is damaged and was left as it is; repair or remove it"}
 ## notes from a damaged file
@@ -1738,7 +1879,7 @@ the open one
 ## notes at home
 200 
 ## config at home
-200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}, "b": {}}, "look": {"font": "sans", "fs": 20, "roomy": true, "theme": "lime-dark", "themeSide": ""}, "rev": 30, "revs": {"collections": 15, "sheets": 25, "tags": 10}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [{"items": [{"label": "L", "target": "a/2-doc.md"}], "rev": 4, "tag": "older"}], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1"}, {"id": "<id>", "items": [], "name": "Orphan"}, {"id": "<id>", "items": [], "name": "Self"}, {"id": "<id>", "items": [], "name": "Loop a"}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5"}, {"id": "<id>", "items": [], "name": "No items"}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}}, "look": {"font": "sans", "fs": 20, "roomy": true, "theme": "lime-dark", "themeSide": ""}, "rev": 50, "revs": {"collections": 49, "sheets": 49, "tags": 49}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
 ## sound: tone.aiff
 206
 accept-ranges: bytes
