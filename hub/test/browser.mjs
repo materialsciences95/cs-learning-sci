@@ -4436,15 +4436,19 @@ const checks = [
     for (let i = 1; i <= 14; i++) await fetch(base + '/api/upload?path=' + encodeURIComponent(`Details test/more/${String(i).padStart(2, '0')}.mp3`), { method: 'POST', body: id3({ TIT2: 'More ' + i, TPE1: 'Many', TALB: 'Many tracks', TRCK: String(i) }) });
     const p = await page(t);
     await open(p, 'kind:music/');
-    await until(p, () => [...document.querySelectorAll('.pane.active .musicBar button')].some((b) => /read the details of/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicBar button')].find((b) => /read the details of/.test(b.textContent)).click());
+    // Nothing pressed (asked 22 November 2026: "Both"): the page reads what is not read yet while it is open, and says so.
+    await until(p, () => document.querySelector('.pane.active .musicPage'));
+    const first = await p.evaluate(() => ({ bar: document.querySelector('.pane.active .musicBar')?.textContent || '', unread: [...document.querySelectorAll('.pane.active .musicPage summary b')].some((b) => b.textContent === 'Not read yet') }));
+    check(t, /reading|read the details of/.test(first.bar), `opened, the Music page begins reading the tracks not read yet by itself (${JSON.stringify(first)})`);
     let meta;
     for (let i = 0; i < 60 && !((meta = await api('/api/meta')).items || []).some((e) => e.path === 'Details test/a side.mp3' && e.read?.title === 'Closing'); i++) await p.waitForTimeout(100);
     const read = (path) => meta.items.filter((e) => e.path === path).pop()?.read;
     check(t, read('Details test/a side.mp3')?.track === 2 && read('Details test/b side.mp3')?.album === 'Test Album', `what each track says of itself is read on the device and kept on the hub (${JSON.stringify(read('Details test/b side.mp3'))})`);
     const allRead = () => new Set((meta.items || []).filter((e) => e.path.startsWith('Details test/') && e.read).map((e) => e.path)).size;
     for (let i = 0; i < 100 && allRead() < 16; i++) { await p.waitForTimeout(100); meta = await api('/api/meta'); }
-    check(t, allRead() === 16, `one press reads all sixteen, the page drawn again meanwhile (${allRead()} of 16)`);
+    check(t, allRead() === 16, `with nothing pressed, all sixteen are read, the page drawn again meanwhile (${allRead()} of 16)`);
+    await until(p, () => ![...document.querySelectorAll('.pane.active .musicPage summary b')].some((b) => b.textContent === 'Not read yet'), undefined, 10000);
+    check(t, true, '  and then nothing is left under "Not read yet"');
     await until(p, () => [...document.querySelectorAll('.pane.active .musicPage summary b')].some((b) => b.textContent === 'Albums'), undefined, 10000);
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Albums').click());
     await until(p, () => [...document.querySelectorAll('.pane.active .musicPage summary b')].some((b) => b.textContent === 'Test Album'));

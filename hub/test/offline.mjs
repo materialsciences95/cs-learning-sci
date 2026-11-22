@@ -1685,8 +1685,7 @@ async function musicOff(name, userAgent) {
     await p.goto(base + '/?doc=' + encodeURIComponent('kind:music/'));
     await until(() => document.querySelector('.pane.active .musicBar'), null, 20000);
     await p.evaluate(() => navigator.serviceWorker.ready);
-    await until(() => [...document.querySelectorAll('.pane.active .musicBar button')].some((b) => /read the details of/.test(b.textContent)), null, 20000);
-    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicBar button')].find((b) => /read the details of/.test(b.textContent)).click());
+    // Read by the page itself while it is open (asked 22 November 2026); nothing to press.
     await openAlbum();
     check((await albumOrder()).join() === 'Album test/z first.mp3,Album test/a second.mp3', 'with the hub in reach, the tracks read on the device and grouped as their album, in track order');
     const kept = await p.evaluate(async () => { const { store } = await import('/local.js'); for (let i = 0; i < 40; i++) { if (Object.keys(localStorage).every((k) => !k.startsWith('meta:'))) { const db = await new Promise((ok) => { const r = indexedDB.open('hub'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); if (db) { const keys = await new Promise((ok) => { const t = db.transaction('kv').objectStore('kv').getAllKeys(); t.onsuccess = () => ok(t.result); t.onerror = () => ok([]); }); db.close(); if (keys.some((k) => String(k).startsWith('plain|meta:'))) return 'larger'; } } await new Promise((ok) => setTimeout(ok, 250)); } return Object.keys(localStorage).some((k) => k.startsWith('meta:')) ? 'small' : 'none'; });

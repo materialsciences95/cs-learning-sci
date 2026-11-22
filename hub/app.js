@@ -11237,7 +11237,8 @@ async function saveDetails(paths, fields) {
 }
 // What a sound file says of itself, read once (and again when the file changes): from the copy on this device, else by
 // ranges from the hub (js/meta.js reads only the tag, never the sound or the whole of its artwork). Only for what is
-// opened, played, or asked for: never a whole library in the background on a phone. `quiet`: the pages are not drawn
+// opened, played, asked for, or while the Music page is open (readAllDetails, whileOpen): never a whole library in the
+// background otherwise. `quiet`: the pages are not drawn
 // again for it (a run of many: readAllDetails draws them every few).
 const metaReading = new Map();
 function fillDetails(path, { quiet = false } = {}) {
@@ -11257,17 +11258,23 @@ function fillDetails(path, { quiet = false } = {}) {
   return go;
 }
 const unread = (list) => list.filter((it) => isAudio(it.path) && !isPending(it.path) && !wasRead(metaOf(it.path)));
+const triedRead = new Set();   // read by the Music page by itself this visit: not tried again (pressed, they are)
 // "read the details of N tracks…": one run at a time while the reader is open, one track after another, whatever is
 // drawn meanwhile (the Music page is drawn again as details come in, every few tracks; its button says how far it is).
 let bulkRead = null;   // { root, done, total }
 const bulkSays = () => `reading… ${bulkRead.done} of ${bulkRead.total}`;
-async function readAllDetails(paths) {
+// `whileOpen`: started by the Music page itself (asked 22 November 2026: "Both"): it stops once no pane shows the Music
+// page, and the page starts it again for what is left when it is opened. Pressed, it goes on to the end.
+const musicPageOpen = () => views.some((_, i) => state.panes[i]?.active === kindPath('music'));
+async function readAllDetails(paths, { whileOpen = false } = {}) {
   if (bulkRead) return;
   const run = (bulkRead = { root: config.root, done: 0, total: paths.length });
   const say = () => { for (const b of document.querySelectorAll('button.readAll')) b.textContent = bulkSays(); };
   try {
     for (const p of paths) {
       if (config.root !== run.root) break;   // another workspace now
+      if (whileOpen && !musicPageOpen()) break;   // the Music page left: what is left waits for it
+      if (whileOpen) triedRead.add(p);
       if (net.online || onDevice(p)) await fillDetails(p, { quiet: true });
       run.done++;
       if (run.done % 10 === 0) detailsChanged(); else say();
@@ -11368,19 +11375,9 @@ function musicPart(article, pane, items) {
   const nameOf = (it) => detailsFor(it.path).title || kindNameOf(it);
   const latest = (it) => docOf(it.path)?.changed || 0;
   const box = el('div', 'library kindPage musicPage'), run = el('div', 'panels');
-  // Mine, or everything (the tag `mine`): a switch kept on this device.
-  const bar = el('div', 'musicBar'), sw = el('div', 'seg');
-  sw.setAttribute('role', 'group');
-  sw.setAttribute('aria-label', 'Whose music');
-  for (const [label, mine, title] of [['Everything', false, 'All the music in the hub'], ['Mine', true, 'Only music tagged #mine: your own']]) {
-    const b = el('button', '', label);
-    b.type = 'button';
-    b.title = title;
-    b.setAttribute('aria-pressed', !!state.musicMine === mine);
-    b.onclick = () => { if (!!state.musicMine === mine) return; state.musicMine = mine; save(); showDoc(pane, null, true); };
-    sw.append(b);
-  }
-  bar.append(sw);
+  // All the music together (asked 22 November 2026: the "Everything / Mine" switch taken out; the Studio's "My tracks" is
+  // where #mine shows apart).
+  const bar = el('div', 'musicBar');
   const toRead = unread(items);
   if (bulkRead || toRead.length) {   // offered with the hub out of reach too (what is kept here is read from here): drawn before the reader knows
     const rb = el('button', 'quiet readAll', bulkRead ? bulkSays() : `read the details of ${countOf(toRead.length, 'track')}…`);
@@ -11389,6 +11386,13 @@ function musicPart(article, pane, items) {
     rb.title = 'Read the artist, album and track number from inside each track, one at a time (tracks not kept here are read from the hub, a little of each)';
     rb.onclick = () => { rb.disabled = true; readAllDetails(toRead.map((it) => it.path)); rb.textContent = bulkRead ? bulkSays() : rb.textContent; };
     bar.append(rb);
+  }
+  // Read by themselves while this page is open (asked 22 November 2026), one track after another, the tag part of each
+  // only (by ranges); what is not on this device waits for the hub. A track that cannot be read is not tried again on
+  // this visit (`triedRead`), so a damaged file does not keep the run going.
+  const autoRead = toRead.filter((it) => !triedRead.has(it.path) && (net.online || onDevice(it.path)));
+  if (!bulkRead && autoRead.length) {
+    setTimeout(() => readAllDetails(autoRead.map((it) => it.path), { whileOpen: true }), 0);
   }
   box.append(bar, sizeSlider(' auto'), run);
   const panel = (key, sign, name, sub, list, extras = [], fill = null) => foldPanel({ key: 'music:' + key, opened: kindOpen, sign, name, sub, extras, cover: list[0] ? () => fileThumb(list[0].path) : null, fill: fill || ((d) => kindCards(d, list, pane)) });
@@ -11423,7 +11427,10 @@ function musicPart(article, pane, items) {
       },
     }));
   }
-  if (g.loose.length && g.albums.length) run.append(panel('loose', KIND_ICONS.audio, 'No album', countOf(g.loose.length, 'track') + ' whose details name no album (“Details…” in a menu gives them one)', g.loose));
+  // Not read yet is not "no album" (asked 22 November 2026: 250 tracks of albums were under "No album" until each was read).
+  const notRead = g.loose.filter((it) => !wasRead(metaOf(it.path))), noAlbum = g.loose.filter((it) => wasRead(metaOf(it.path)));
+  if (notRead.length) run.append(panel('unread', KIND_ICONS.audio, 'Not read yet', `${countOf(notRead.length, 'track')} whose details are not read yet: ${bulkRead ? bulkSays() : net.online ? 'read while this page is open' : 'the hub is out of reach; those kept here are read from here'}`, notRead));
+  if (noAlbum.length && (g.albums.length || notRead.length)) run.append(panel('loose', KIND_ICONS.audio, 'No album', countOf(noAlbum.length, 'track') + ' whose details name no album (“Details…” in a menu gives them one)', noAlbum));
   article.append(box);
   article.append(el('h5', 'musicTags', 'By tag'));
 }
@@ -11496,13 +11503,10 @@ function kindCards(into, list, pane) {
   draw();
 }
 function kindBody(article, pane, id) {
-  const k = kindById(id), mineOnly = id === 'music' && state.musicMine;
-  // The Music page "mine" (ORGANIZATION.md, step 6): only what is under the tag `mine`, or one under it.
-  const items = (kindItems().get(id) || []).filter((it) => !mineOnly || [...docTags(it.path)].some((t) => tagFold(t) === 'mine' || tagFold(t).startsWith('mine:')));
+  const k = kindById(id), items = kindItems().get(id) || [];
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
   if (!items.length) {
-    article.append(el('p', 'sub', `No ${k.one}s in the hub yet${mineOnly ? ' tagged #mine' : ''}${view.onlyKept ? ' that are kept on this device' : ''}.`));
-    if (mineOnly) { const b = el('button', '', 'Show everything'); b.type = 'button'; b.onclick = () => { state.musicMine = false; save(); showDoc(pane, null, true); }; article.append(b); }
+    article.append(el('p', 'sub', `No ${k.one}s in the hub yet${view.onlyKept ? ' that are kept on this device' : ''}.`));
     return;
   }
   const g = kindGroups(items), tagged = items.length - g.untagged.length;
