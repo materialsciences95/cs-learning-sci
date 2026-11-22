@@ -19,7 +19,7 @@ export const SHORTCUTS = [
   ['tags', ['mod+3', 'alt+3'], 'Tag what is open, or put it in a collection', 'tab'],
   ['music', ['mod+7', 'alt+7'], 'Music', 'tab'],
   ['themes', ['mod+8', 'alt+8'], 'Choose a theme (the arrows try each, Enter keeps it)', 'tab'],
-  ['settings', ['mod+,', 'alt+,'], 'Settings, in either mode (also: ⌘ and ⇧ pressed together and let go)'],
+  ['settings', ['mod+,', 'alt+,'], 'Settings, in either mode (also ⌘ and ⇧ tapped together on a Mac, Ctrl and Shift elsewhere, as set below)'],
   ['notes', ['ctrl+n', 'alt+n'], 'Open or close the notes on the right', 'ctrlN'],
   ['zoomIn', ['mod+='], 'Larger: a PDF\'s pages, or the text'],
   ['zoomOut', ['mod+-'], 'Smaller'],
@@ -45,13 +45,19 @@ export const FLYOUT_KEYS = [
   { keys: ['escape'], says: 'Put the flyout away' },
 ];
 
-// Why a key may never reach the page, said under it in the list.
+// Why a key may never reach the page, said under it in the list: on a Mac (`mac`) and elsewhere (`other`), each with
+// its own keys' names (`goneSays`).
 export const GONE = {
-  tab: '⌘1 to ⌘8 choose a browser\'s tabs: in a browser tab use ⌥ and the number; the installed hub has both',
-  ctrlN: 'Ctrl+N is a new window on Windows and Linux: there, Alt+N',
-  ctrlTab: 'Ctrl+Tab is the browser\'s in a browser tab (⌘Tab is the Mac\'s own, never a page\'s): Alt+] and Alt+[ always work',
-  space: '⌘Space is Spotlight\'s, never a page\'s: ⌘⇧Space, or ⌥Space',
+  tab: { mac: '⌘1 to ⌘8 choose a browser\'s tabs: in a browser tab use ⌥ and the number (not while typing in a box, where ⌥ types); the installed hub has both',
+    other: 'Ctrl+1 to Ctrl+8 choose a browser\'s tabs: in a browser tab use Alt and the number; the installed hub has both' },
+  ctrlN: { mac: '⌃ here is the Mac\'s Control key (⌘N is a new window); ⌥N too; neither while typing in a box (⌃N moves down a line, ⌥ types)',
+    other: 'Ctrl+N is a new window on Windows and Linux: there, Alt+N' },
+  ctrlTab: { mac: 'Ctrl+Tab is the browser\'s in a browser tab (⌘Tab is the Mac\'s own, never a page\'s): there, ⌥] and ⌥[ (not while typing in a box, where ⌥ types)',
+    other: 'Ctrl+Tab is the browser\'s in a browser tab: there, Alt+] and Alt+[' },
+  space: { mac: '⌘Space is Spotlight\'s, never a page\'s: ⌘⇧Space, or ⌥Space (not while typing in a box, where ⌥ types)',
+    other: 'Alt+Space may be the window\'s own menu on Windows: Ctrl+Shift+Space there' },
 };
+export const goneSays = (gone, mac) => GONE[gone]?.[mac ? 'mac' : 'other'] || '';
 
 const CODES = { ',': 'Comma', '.': 'Period', '=': 'Equal', '-': 'Minus', '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', '/': 'Slash', space: 'Space', tab: 'Tab', enter: 'Enter', escape: 'Escape', arrowright: 'ArrowRight', arrowleft: 'ArrowLeft' };
 function parse(key) {
@@ -70,14 +76,19 @@ export function pressed(e, key, mac) {
   if (meta !== wantMeta || ctrl !== wantCtrl || !!e.altKey !== k.alt) return false;
   if (k.code === 'Equal') return e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+' || e.key === '=';
   if (k.code === 'Minus') return (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') && !e.shiftKey;
-  if (k.code === 'Digit0') return (e.code === 'Digit0' || e.code === 'Numpad0') && !e.shiftKey;
+  if (k.code === 'Digit0') return (e.code === 'Digit0' || (e.code === 'Numpad0' && e.key === '0')) && !e.shiftKey;   // the pad's 0 with NumLock off is Insert (Ctrl+Insert copies)
   return e.code === k.code && !!e.shiftKey === k.shift;
 }
-// The shortcut a keydown is, or null. `typing`: the press was in a box of text, where only ⌘ (Ctrl) keys count (a
-// letter, ? or ⌥ and a key type there; Ctrl+N moves down a line in a Mac's text).
+// Whether a key counts while typing in a box of text: ⌘ (Ctrl) keys, Ctrl+Tab (it types nothing), and away from a
+// Mac the Alt keys, which type nothing there (AltGr, which does, comes as Ctrl+Alt and is no shortcut). A letter or ?
+// types; on a Mac ⌥ and a key types (⌥] is ‘), and Ctrl+N moves down a line.
+export function countsTyping(key, mac) {
+  return key.startsWith('mod+') || key.startsWith('ctrl+tab') || key.startsWith('ctrl+shift+tab') || (!mac && key.startsWith('alt+'));
+}
+// The shortcut a keydown is, or null. `typing`: the press was in a box of text (countsTyping).
 export function shortcutOf(e, mac, typing = false) {
   for (const s of SHORTCUTS) for (const key of s.keys) {
-    if (typing && !key.startsWith('mod+')) continue;
+    if (typing && !countsTyping(key, mac)) continue;
     if (pressed(e, key, mac)) return s.id;
   }
   return null;
@@ -103,7 +114,9 @@ export function keyLabel(key, mac) {
   return [...parts.map((p) => ({ mod: 'Ctrl', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift' }[p])), name].join('+');
 }
 // ⌘ and ⇧ pressed together and let go with nothing else pressed (asked: "cmd + shift to open settings"). A key held
-// longer than `most` ms, or any other key between, is not it: ⌘⇧4 (a picture of the screen) and the like stay theirs.
+// longer than `most` ms, or any other key the page is given between, is not it. A key the system takes is never given
+// to the page (the 3 of ⌘⇧3, a picture of the screen; Ctrl+Shift alone, Windows' change of layout), so those look like
+// the tap: the reader lets it be turned off, and has it off to begin with away from a Mac (app.js, tapOn).
 export function chordTap(mac, most = 700) {
   const held = new Set(), modName = mac ? 'Meta' : 'Control';
   let at = 0, both = false, spoiled = false;

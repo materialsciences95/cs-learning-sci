@@ -636,19 +636,27 @@ function ask(msg) {
 }
 const tell = (msg) => { if (inHub) parent.postMessage({ ...msg, t: hubToken }, '*'); };
 // The hub's keys (22 November 2026): a key of the reader's shortcuts pressed in here is the frame's, which the reader
-// cannot hear, so it is handed over (app.js "keyboard shortcuts", the message's `hubKey`). Only ⌘/Ctrl keys the reader
-// uses, and Ctrl+Tab: everything else is this page's (typing, ⌘B, ⌘⇧O, ⌘Z…).
+// cannot hear, so it is handed over (app.js "keyboard shortcuts", the message's `hubKey`): the ⌘ (Ctrl) keys the reader
+// uses, Ctrl+Tab, and its ⌥ (Alt) keys where ⌥ types nothing (away from a Mac; on a Mac outside a box of text).
+// Everything else is this page's (typing, ⌘B, ⌘⇧O, ⌘Z…), and so are ⌘+, ⌘− and ⌘0: the browser zooms this page.
+const hubMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+const hubTyping = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
 const hubKeyOf = (e) => {
-  const m = e.metaKey || e.ctrlKey;
-  if (e.ctrlKey && !e.altKey && e.code === 'Tab') return true;
+  if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'Tab') return true;
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {   // AltGr, which types, comes as Ctrl+Alt: not handed over
+    if (hubMac && hubTyping(e.target)) return false;
+    return e.shiftKey ? e.code === 'KeyW' : /^(BracketLeft|BracketRight|Digit[1-3]|Digit[78]|Comma|KeyN|Backslash|KeyW|Space)$/.test(e.code);
+  }
+  const m = hubMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
   if (!m || e.altKey) return false;
-  if (e.shiftKey) return e.code === 'Space' || e.code === 'Equal';
-  return /^(KeyO|Digit[0-3]|Digit[78]|Comma|Equal|Minus|NumpadAdd|NumpadSubtract|Numpad0)$/.test(e.code);
+  if (e.shiftKey) return e.code === 'Space';
+  return /^(KeyO|Digit[1-3]|Digit[78]|Comma)$/.test(e.code);
 };
 if (inHub) addEventListener('keydown', (e) => {
   if (!hubKeyOf(e)) return;
   e.preventDefault();
   e.stopImmediatePropagation();
+  flushNow();   // the key may draw another tab in this pane, which takes this page away: what was typed goes first
   parent.postMessage({ hubKey: { code: e.code, key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }, t: hubToken }, '*');
 }, true);
 const prefs = new Map();
@@ -752,7 +760,7 @@ function drawEmb(d, e) {
   const src = el('button', 'src', '— ' + ([e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note')) + ' ↗');
   src.type = 'button';
   src.title = inHub ? 'Open where it is from, beside this' : 'Where it is from';
-  src.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); ask({ w: 'source', emb: e }); };
+  src.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); flushNow(); ask({ w: 'source', emb: e }); };
   d.append(src);
 }
 // Pictures: each a file of the hub's (Apps/Writings/pictures/<piece>/…), its bytes handed over by the reader when it
@@ -1064,6 +1072,18 @@ function commit() {
 // ---- keeping: the reader (in the hub) or this browser (by itself) -------------------------------------------------
 let saveTimer = 0, sending = false, again = false;
 function later(ms = 350) { clearTimeout(saveTimer); saveTimer = setTimeout(send, ms); say('Writing…'); }
+// At once, before the reader may take this page away (a key handed over, a source opened in this pane, the focus
+// leaving the page; pagehide too, where the browser still delivers it): what was typed is sent now, not 350 ms on.
+// While a save is on its way, the pieces changed since go too, as one more save whose answer is not waited for, and
+// stay marked as changed, so they are sent again as usual if this page stays (the reader merges: a piece sent twice is
+// the same piece). One that arrives once the frame is gone is still taken, by its token (app.js, appTokens).
+function flushNow() {
+  commit();
+  if (!inHub || !changed.size) return;
+  if (!sending) return void send();
+  const pieces = Object.fromEntries([...changed].filter((id) => state.pieces[id]).map((id) => [id, state.pieces[id]]));
+  tell({ w: 'save', pieces });
+}
 async function send() {
   clearTimeout(saveTimer);
   if (!changed.size) return;
@@ -1377,9 +1397,9 @@ document.addEventListener('drop', (e) => {
 });
 body.addEventListener('dblclick', (e) => { const a = e.target.closest('a[href]'); if (a) { e.preventDefault(); openLink(a.getAttribute('href')); } });
 function openLink(href) {
-  if (/^ann:/.test(href)) return ask({ w: 'source', emb: { kind: 'note', id: href.slice(4) } });
+  if (/^ann:/.test(href)) { flushNow(); return ask({ w: 'source', emb: { kind: 'note', id: href.slice(4) } }); }
   if (/^https?:/i.test(href)) { if (inHub) tell({ openOutside: href }); else window.open(href, '_blank', 'noopener'); return; }
-  if (inHub) ask({ w: 'source', emb: { kind: 'clip', path: href.replace(/^(\.\.\/)+/, '').split('/').map(decodeURIComponent).join('/') } });
+  if (inHub) flushNow(), ask({ w: 'source', emb: { kind: 'clip', path: href.replace(/^(\.\.\/)+/, '').split('/').map(decodeURIComponent).join('/') } });
 }
 
 // ---- pasting: rich text and markdown, at once --------------------------------------------------------------------
@@ -1673,7 +1693,7 @@ function pieceMenu() {
   const pub = F(p, 'state') === 'published', words = Weave.words(p);
   const items = [];
   items.push({ label: pub ? 'Publish the changes' : 'Publish', small: pub ? 'to the hub again' : 'as a page of the hub', run: publish, title: 'A markdown file in Apps/Writings/, under the tag “writings” and the piece’s own: the hub’s lists, tag pages and grids show it, and it can be annotated' });
-  if (pub) items.push({ label: 'Open the published page', small: 'beside this', run: () => ask({ w: 'openPublished', id: p.id, slug: F(p, 'slug', '') }) });
+  if (pub) items.push({ label: 'Open the published page', small: 'beside this', run: () => { flushNow(); ask({ w: 'openPublished', id: p.id, slug: F(p, 'slug', '') }); } });
   if (pub) items.push({ label: 'Back to a draft', small: 'the published page stays as it was', run: () => { Weave.setField(p, 'state', 'draft', stamp()); changed.add(p.id); later(); toast('A draft again. Its published page on the hub stays as it was until you publish again.'); } });
   items.push({ label: 'Tags…', small: F(p, 'tags', []).length ? '#' + F(p, 'tags', []).join(' #') : 'none', run: askTags });
   items.push({ label: F(p, 'featured', false) ? 'Not featured' : 'Featured', small: '★ first in your pieces; published, also under #writings:featured', run: () => { Weave.setField(p, 'featured', !F(p, 'featured', false), stamp()); changed.add(p.id); later(); } });
@@ -1839,9 +1859,13 @@ async function start() {
   if (getPref('outline')) setOutline(true);
 }
 document.execCommand?.('defaultParagraphSeparator', false, 'div');
-addEventListener('pagehide', () => { commit(); send(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { commit(); send(); } });
-body.addEventListener('blur', () => { commit(); send(); });
+addEventListener('pagehide', () => (inHub ? flushNow() : (commit(), send())));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (inHub) flushNow(); else { commit(); send(); } } });
+body.addEventListener('blur', () => (inHub ? flushNow() : (commit(), send())));
+// The focus leaving this page (a press in the reader: another tab, "× close", a line of the list) comes before the
+// reader takes the page away, and a message sent then is delivered; one sent from pagehide, as the frame is taken
+// out, is not in Chromium (the frame runs apart): so what was typed goes here, whatever has the focus in the page.
+if (inHub) addEventListener('blur', () => flushNow());
 start();
 </script>
 </body>

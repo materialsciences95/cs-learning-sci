@@ -1958,19 +1958,27 @@
         let hubAsked = 0; const hubWaiting = new Map();
         function askHub(msg) { return new Promise(resolve => { const id = ++hubAsked; hubWaiting.set(id, resolve); parent.postMessage({ ...msg, id, t: hubToken }, '*'); }); }
         // The hub's keys (22 November 2026): a key of the reader's shortcuts pressed in here is the frame's, which the reader
-        // cannot hear, so it is handed over (app.js "keyboard shortcuts", the message's `hubKey`). Only ⌘/Ctrl keys the reader
-        // uses, and Ctrl+Tab: everything else is this page's (typing, ⌘B, ⌘⇧O, ⌘Z…).
+        // cannot hear, so it is handed over (app.js "keyboard shortcuts", the message's `hubKey`): the ⌘ (Ctrl) keys the reader
+        // uses, Ctrl+Tab, and its ⌥ (Alt) keys where ⌥ types nothing (away from a Mac; on a Mac outside a box of text).
+        // Everything else is this page's (typing, ⌘B, ⌘⇧O, ⌘Z…), and so are ⌘+, ⌘− and ⌘0: the browser zooms this page.
+        const hubMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+        const hubTyping = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
         const hubKeyOf = (e) => {
-          const m = e.metaKey || e.ctrlKey;
-          if (e.ctrlKey && !e.altKey && e.code === 'Tab') return true;
+          if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'Tab') return true;
+          if (e.altKey && !e.ctrlKey && !e.metaKey) {   // AltGr, which types, comes as Ctrl+Alt: not handed over
+            if (hubMac && hubTyping(e.target)) return false;
+            return e.shiftKey ? e.code === 'KeyW' : /^(BracketLeft|BracketRight|Digit[1-3]|Digit[78]|Comma|KeyN|Backslash|KeyW|Space)$/.test(e.code);
+          }
+          const m = hubMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
           if (!m || e.altKey) return false;
-          if (e.shiftKey) return e.code === 'Space' || e.code === 'Equal';
-          return /^(KeyO|Digit[0-3]|Digit[78]|Comma|Equal|Minus|NumpadAdd|NumpadSubtract|Numpad0)$/.test(e.code);
+          if (e.shiftKey) return e.code === 'Space';
+          return /^(KeyO|Digit[1-3]|Digit[78]|Comma)$/.test(e.code);
         };
         if (inHub) addEventListener('keydown', (e) => {
           if (!hubKeyOf(e)) return;
           e.preventDefault();
           e.stopImmediatePropagation();
+          hubFlush();   // the key may draw another tab in this pane, which takes this page away: a change goes first
           parent.postMessage({ hubKey: { code: e.code, key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }, t: hubToken }, '*');
         }, true);
         if (inHub) {
@@ -1982,6 +1990,16 @@
                 e.preventDefault(); e.stopImmediatePropagation(); parent.postMessage({ openOutside: u.href, t: hubToken }, '*');
             }, true);
         }
+        // At once, before the reader may take this page away (a key handed over, the focus leaving the page): a change
+        // not yet sent goes now, not 600 ms on; while a save is on its way, as one more whose answer is not waited for
+        // (the reader keeps it as due and sends it; one that arrives once the frame is gone is still taken by its token).
+        function hubFlush() {
+            if (!inHub || !dirty) return;
+            clearTimeout(timer);
+            if (!writing) return void hubSave();
+            parent.postMessage({ shelf: 'save', text: snapshot(), t: hubToken }, '*');
+        }
+        if (inHub) addEventListener('blur', () => hubFlush());
         async function hubSave() {
             if (writing) { clearTimeout(timer); timer = setTimeout(hubSave, 400); return; }
             writing = true; const rev = revision; status('Saving to the hub…');

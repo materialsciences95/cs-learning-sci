@@ -1580,7 +1580,7 @@ async function seekOff(name, userAgent) {
     const big = await p.evaluate(() => ({ shade: getComputedStyle(document.getElementById('seekShade')).display, focus: document.activeElement?.id }));
     check(big.focus === 'find', `its box has the keys (${big.focus}); behind it the page is ${big.shade === 'none' ? 'the search itself, the whole screen on a phone' : 'dimmed'}`);
     const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
-    check(shut.sects.join() === 'inbox,where,kinds,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over four closed panels, nothing listed (${shut.names.join(' | ')})`);
+    check(shut.sects.join() === 'inbox,where,kinds,apps,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over five closed panels, the apps among them, nothing listed (${shut.names.join(' | ')})`);
     // The front page's chosen pictures over the panels, small, in columns (21 November 2026, asked), from this device.
     const pics = await until(() => { const f = [...document.querySelectorAll('#seekNow > .seekPics .fp')]; return f.length && f.every((x) => x.querySelector('img').complete && x.querySelector('img').naturalWidth > 0) && f.map((x) => x.dataset.path); }).then((h) => h.jsonValue(), () => null);
     const first = await p.evaluate(() => document.querySelector('#seekNow').firstElementChild?.className);
@@ -1600,6 +1600,9 @@ async function seekOff(name, userAgent) {
     await press('colls');
     const colls = await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="colls"] .tag')].map((b) => b.firstChild.textContent));
     check(colls.join() === 'Projects,Made long ago,Reading list', `the collections too, one counting what was put in those under it (${colls})`);
+    await press('apps');
+    const apps = await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="apps"] .appCard .pickName')].map((b) => b.textContent));
+    check(['YouTube Shelf', 'Writings', 'Studio', 'Console'].every((a) => apps.includes(a)) && apps.at(-1) === 'Add…', `the apps as cards, the hub's own first, "Add…" last (${apps.join(', ')})`);
     await p.evaluate(() => { document.activeElement?.blur(); document.querySelector('#seek .seekBody').scrollTop = 0; });
     await p.mouse.move(0, 0);
     await p.waitForTimeout(400);
@@ -1617,6 +1620,13 @@ async function seekOff(name, userAgent) {
     await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow .seekPics .fp'));
     await p.tap('#seekNow .seekPics .fp');
     await until(() => new URLSearchParams(location.search).get('doc') === 'kept/photo.png' && document.getElementById('seek').hidden).then(() => check(true, 'a picture there opens it, the search closing'), () => check(false, 'a picture there opens it, the search closing'));
+    // An app there opens in a tab of its own, the search closing (22 November 2026, asked).
+    await p.keyboard.press('/');
+    await until(() => !document.getElementById('seek').hidden && document.querySelector('#seekNow details.seekSect[data-sect="apps"]'));
+    await p.evaluate(() => { const d = document.querySelector('#seekNow details.seekSect[data-sect="apps"]'); if (!d.open) d.querySelector('summary').click(); });
+    await until(() => document.querySelector('#seekNow [data-sect="apps"][open] .appCard'));
+    await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="apps"] .appCard')].find((b) => b.querySelector('.pickName').textContent === 'Console').click());
+    await until(() => new URLSearchParams(location.search).get('doc') === 'devbox:console' && document.getElementById('seek').hidden).then(() => check(true, 'an app there (the console) opens, the search closing'), async () => check(false, `an app there (the console) opens, the search closing (${await p.evaluate(() => location.search)})`));
   } catch (e) { check(false, 'search panels: ' + e.message.split('\n')[0]); }
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   await ctx.close();
@@ -2418,14 +2428,27 @@ async function keysOff(name) {
     await p.keyboard.press('Escape');
     await p.keyboard.press('Control+o');
     check(await p.evaluate(() => !document.getElementById('seek').hidden), '  Ctrl+O there opens the search');
+    await p.click('#seekNow details.seekSect[data-sect="apps"] > summary');
+    await until(() => document.querySelector('#seekNow [data-sect="apps"][open] .appCard'));
+    check(await p.evaluate(() => [...document.querySelectorAll('#seekNow [data-sect="apps"] .appCard .pickName')].some((b) => b.textContent === 'Writings')), '  its "Apps" panel has the apps as cards');
+    await shot('search-apps-desktop.png');
+    await p.click('#seekNow details.seekSect[data-sect="apps"] > summary');   // closed again, as it was
     await p.keyboard.press('Escape');
     await p.keyboard.press('Control+2');
     check(await p.evaluate(() => !document.body.classList.contains('seek')), 'Ctrl+2: the file list again');
     await p.keyboard.press('Control+Comma');
     check(await p.evaluate(() => !document.getElementById('settings').hidden), 'Ctrl+, opens the settings');
     await p.keyboard.press('Control+Comma');
-    await p.keyboard.down('Control'); await p.keyboard.down('Shift'); await p.keyboard.up('Shift'); await p.keyboard.up('Control');
-    check(await p.evaluate(() => !document.getElementById('settings').hidden), 'Ctrl and Shift tapped together open them too');
+    const tap = () => p.keyboard.down('Control').then(() => p.keyboard.down('Shift')).then(() => p.keyboard.up('Shift')).then(() => p.keyboard.up('Control'));
+    await tap();
+    check(await p.evaluate(() => document.getElementById('settings').hidden), 'away from a Mac, Ctrl and Shift tapped together do nothing to begin with (alone they switch Windows\' keyboard layout)');
+    await p.keyboard.press('Shift+Slash');
+    await until(() => document.querySelector('#gate:not([hidden]) .keysCard'));
+    await p.evaluate(() => { const i = [...document.querySelectorAll('#gate .keySwitch')].find((l) => /tapped together/.test(l.textContent)).querySelector('input'); i.click(); i.focus(); });
+    await p.keyboard.press('Shift+Slash');
+    check(await p.evaluate(() => document.getElementById('gate').hidden), '  "?" closes the list with one of its switches pressed and focused (a switch is not typing)');
+    await tap();
+    check(await p.evaluate(() => !document.getElementById('settings').hidden), '  turned on in the list of keys ("?"), the tap opens the settings');
     await p.keyboard.press('Control+Comma');
     const notesWas = await p.evaluate(() => document.getElementById('right').classList.contains('no-notes'));
     await p.keyboard.press('Alt+n');
@@ -2438,22 +2461,37 @@ async function keysOff(name) {
     await p.keyboard.press('Control+0');
     check(fs1 !== fs0 && (await fs()) === '18px', `Ctrl++ makes the text larger (${fs0} → ${fs1}), Ctrl+0 puts it back`);
 
-    // Themes: tried and put back.
+    // Themes: tried and put back. Started from one that is not the first, so the list is seen to open on it.
     const theme = () => p.evaluate(() => document.documentElement.dataset.theme);
+    const setTheme = (t) => p.evaluate((t) => { const s = document.getElementById('theme'); s.value = t ?? s.options[3].value; s.dispatchEvent(new Event('change')); }, t);
+    const tOrig = await theme();
+    await setTheme();
     const t0 = await theme();
     await p.keyboard.press('Control+8');
     await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
+    await settle(200);
+    const onIt = await p.evaluate(() => { const at = document.querySelector('#gate .pickLine[aria-selected="true"]'); return at === document.activeElement && at.querySelector('.pickName').textContent === document.getElementById('theme').selectedOptions[0].text; });
+    check(onIt && (await theme()) === t0, `Ctrl+8 opens on the theme in use (${t0}), nothing changed by opening it`);
     await p.keyboard.press('ArrowDown');
     const t1 = await theme();
+    await p.keyboard.press('Shift+Slash');
+    check(await p.evaluate(() => !!document.querySelector('#gate:not([hidden]) .keyPick')), '  "?" over it does not close it (a dialog\'s keys are its own)');
     await p.keyboard.press('Escape');
     check(t1 !== t0 && (await theme()) === t0 && await p.evaluate(() => document.getElementById('gate').hidden), `Ctrl+8: the arrows try a theme (${t1}), Escape puts back ${t0}`);
+    await p.keyboard.press('Control+8');
+    await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
+    await settle(200);
+    await p.keyboard.press('ArrowDown');
+    await p.focus('#gate .card > .x');
+    await p.keyboard.press('Enter');
+    check((await theme()) === t0 && await p.evaluate(() => document.getElementById('gate').hidden), '  Enter on its "close" closes it, putting back the theme there was');
     await p.keyboard.press('Control+8');
     await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
     await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown');
     const t2 = await theme();
     await p.keyboard.press('Enter');
     check((await theme()) === t2 && await p.evaluate((t) => localStorage.getItem('theme')?.includes(t), t2), `  and Enter keeps one (${t2})`);
-    await p.evaluate((t) => { const s = document.getElementById('theme'); s.value = t; s.dispatchEvent(new Event('change')); }, t0);
+    await setTheme(tOrig);
 
     // ⌘3: the tag box on what is open, a collection at its foot.
     await p.keyboard.press('Control+3');
@@ -2494,6 +2532,25 @@ async function keysOff(name) {
       check(await shut() !== s0, 'Ctrl+O pressed inside the app\'s frame works too (handed to the reader)');
       await p.keyboard.press('Control+o');
       await settle();
+      // ⌘+ in the app is the browser's: its page does not follow the reader's text size, which stays as it was.
+      const fsIn = await fs();
+      await p.keyboard.press('Control+Equal');
+      await settle();
+      check((await fs()) === fsIn, `Ctrl++ inside the app leaves the reader's text size as it was (${fsIn}): the browser zooms an app's page`);
+      // Typed, then at once a key that draws another tab in the app's pane (Music, beside it): the words are kept.
+      await app.click('#title');
+      await p.keyboard.type('Keyed piece');
+      await p.keyboard.press('Enter');
+      await p.keyboard.type('Typed just before the key.');
+      await p.keyboard.press('Control+7');
+      await until(() => document.querySelector('#panes .pane.active .tab.active')?.title === 'kind:music/');
+      await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .tab')].find((t) => t.title === 'app:writings').click());
+      await until(() => document.querySelector('#panes .pane.active iframe.hubApp'), null, 15000);
+      await settle(600);
+      const again = p.frames().find((f) => /\/apps\//.test(f.url()));
+      const kept = again && await again.waitForFunction(() => document.getElementById('body')?.textContent.includes('Typed just before the key.'), null, { timeout: 10000 }).then(() => true, () => false);
+      check(!!kept, '  words typed in Writings just before Ctrl+7 took it away are there when it is opened again');
+      if (again) await again.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
     } else check(false, 'the app is drawn in its frame');
     const f0 = await front();
     await p.keyboard.press('Alt+BracketRight');
@@ -2502,7 +2559,7 @@ async function keysOff(name) {
     await p.keyboard.press('Alt+BracketLeft');
     await settle();
     check(f1 !== f0 && (await front()) === f0, `Alt+] and Alt+[ step through the tabs (${f0} → ${f1} → back)`);
-    await p.keyboard.press('Alt+BracketRight');   // to the document, whose keys are the reader's (⌥ keys type in the app's text)
+    await p.keyboard.press('Alt+BracketRight');   // to the next tab (from inside the app: away from a Mac its Alt keys are handed over)
     await settle();
     const moving = await front(), focusIn = await p.evaluate(() => document.activeElement?.tagName + '.' + document.activeElement?.className);
     await p.keyboard.press('Alt+Backslash');
@@ -2510,6 +2567,20 @@ async function keysOff(name) {
     const bar = await p.evaluate(() => [...document.querySelectorAll('#rightDoc .pane .tabs .rightActs button')].map((b) => b.textContent));
     check(bar.join() === '← main,× close', `Alt+\\ moves the tab to the right pane, whose bar ends with "← main" and "× close" (${bar.join(', ')})`);
     await shot('right-pane-desktop.png');
+    // Stepped from inside an app's frame, the tabs go on across the panes: the focus leaves the frame for the other
+    // pane (else the next key, handed over from the frame, makes the app's pane the one in use again, and it sticks).
+    const wrTab = await p.evaluate(() => { const t = [...document.querySelectorAll('section.pane .tab')].find((x) => x.title === 'app:writings'); t?.click(); return !!t; });
+    if (wrTab) {
+      await until(() => document.querySelector('section.pane iframe.hubApp'), null, 15000);
+      await settle(600);
+      const fr = p.frames().find((f) => /\/apps\//.test(f.url()));
+      if (fr) await fr.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
+      const n = await p.evaluate(() => document.querySelectorAll('section.pane .tab').length);
+      const where = () => p.evaluate(() => [...document.querySelectorAll('section.pane')].findIndex((x) => x.classList.contains('active')) + ':' + (document.querySelector('section.pane.active .tab.active')?.title || '?'));
+      const seen = [];
+      for (let i = 0; i <= n; i++) { await p.keyboard.press('Alt+BracketRight'); await settle(); seen.push(await where()); }
+      check(n > 2 && seen.some((x) => x.startsWith('1:')) && seen.every((x, i) => i === 0 || x !== seen[i - 1]), `  Alt+] from inside Writings goes on across both panes, never sticking (${seen.join(' → ')})`);
+    } else check(false, '  Writings is among the tabs to step through');
     await p.evaluate(() => [...document.querySelectorAll('#rightDoc .pane .tabs .rightActs button')].find((b) => b.textContent === '× close').click());
     await until(() => document.querySelectorAll('section.pane').length === 1);
     check(true, '  "× close" closes it');
@@ -2519,6 +2590,17 @@ async function keysOff(name) {
     await until(() => document.querySelector('#panes .pane.active .pdfwrap'), null, 20000);
     await settle();
     check(await p.evaluate(() => document.body.classList.contains('bare')), 'a PDF opens with the bars put away');
+    await p.keyboard.press('Alt+Backslash');   // to the right, the front page left on the left
+    await until(() => document.querySelectorAll('section.pane').length === 2);
+    await settle();
+    const bareTwo = [await p.evaluate(() => document.body.classList.contains('bare'))];
+    const inPanes = () => p.evaluate(() => [...document.querySelectorAll('section.pane')].map((x) => x.querySelector('.tab.active')?.title || '?').join(' | '));
+    const twoAt = await inPanes();
+    for (const sel of ['#panes section.pane .body', '#rightDoc section.pane .body']) { await p.click(sel, { position: { x: 40, y: 40 } }).catch(() => {}); await settle(200); bareTwo.push(await p.evaluate(() => document.body.classList.contains('bare'))); }
+    check(bareTwo.every((b) => !b) && await p.evaluate(() => [...document.querySelectorAll('#rightDoc .rightActs button')].every((b) => b.offsetParent)), `  beside something that is not a PDF the bars stay, whichever pane is pressed, "← main" and "× close" in sight (${bareTwo}; ${twoAt} → ${await inPanes()})`);
+    await p.keyboard.press('Alt+Shift+KeyW');
+    await until(() => document.querySelectorAll('section.pane').length === 1);
+    check(true, '  Alt+Shift+W closes the right pane');
     await start('kept/reading.md');
     await settle();
     check(await p.evaluate(() => !document.body.classList.contains('bare')), '  and a markdown document with them, as before');
@@ -2526,7 +2608,8 @@ async function keysOff(name) {
     await until(() => document.querySelector('#gate:not([hidden]) .keysCard'));
     check(await p.evaluate(() => document.querySelectorAll('#gate .keyTable tr').length > 20 && /Ctrl\+O/.test(document.getElementById('gate').textContent)), '? lists every key as written here');
     await shot('keys-list-desktop.png');
-    await p.keyboard.press('Escape');
+    await p.keyboard.press('Shift+Slash');
+    check(await p.evaluate(() => document.getElementById('gate').hidden), '  and "?" again closes it');
   } catch (e) { check(false, 'keys: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();

@@ -20,7 +20,7 @@ import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_M
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels } from './js/meta.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
-import { SHORTCUTS, FLYOUT_KEYS, GONE, shortcutOf, flyoutKeyOf, keyLabel, chordTap } from './js/keys.js';
+import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap } from './js/keys.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf } from './js/sheets.js';
 
@@ -759,7 +759,10 @@ const sidewaysNow = () => matchMedia('(pointer: coarse) and (max-height: 500px) 
 // A PDF in front on a computer is read full screen to begin with (22 November 2026, asked: "pdfs full screen mode is
 // default"): the bars are away for it unless brought back for PDFs (state.barePdf, kept apart from the choice made
 // for everything else, state.bare), and come back as they were when something else is in front (chrome → paintBare).
-const pdfFront = () => !phone.matches && isPdf(activeDoc() || '');
+// With two panes, only when both show a PDF: the bars are every pane's, so a press into the other pane does not take
+// them away or bring them back under the pointer, and the right pane's "← main" and "× close" stay in sight beside
+// anything that is not a PDF.
+const pdfFront = () => !phone.matches && state.panes.length > 0 && state.panes.every((p) => isPdf(p.active || ''));
 const bareOn = () => (sidewaysNow() ? state.bareSide ?? true : pdfFront() ? state.barePdf ?? true : !!state.bare);
 function setBare(on) { if (sidewaysNow()) state.bareSide = on; else if (pdfFront()) state.barePdf = on; else state.bare = on; save(); paintBare(); }
 function paintBare() {
@@ -6323,6 +6326,26 @@ function drawNow() {
       det.append(bar);
     });
   }
+  // The apps (22 November 2026, asked: "Should be able to access Apps from the search mode modal also"): what the
+  // apps' cards (⌘⇧Space) show, as cards in a panel; a press opens one in a new tab of the main pane, with ⌘/Ctrl/Alt
+  // or ⇧ on the right; last, a card to add an app or a site (as the file list's "Apps" has).
+  const apps = appItems();
+  seekPanel('apps', KIND_ICONS.app, 'Apps', apps.slice(0, 4).map((a) => a.name).join(' · ') + (apps.length > 4 ? ' · …' : ''), (det) => {
+    const row = el('div', 'appCards seekIn');
+    const card = (name, small, icon, go) => {
+      const b = el('button', 'appCard'), sign = el('span', 'appSign');
+      b.type = 'button';
+      sign.innerHTML = icon;
+      b.append(sign, el('span', 'pickName', name));
+      if (small) b.append(el('small', '', small));
+      b.onclick = go;
+      row.append(b);
+      return b;
+    };
+    for (const it of apps) card(it.name, it.small, it.icon, (e) => { closeSeek(); openApp(it, e.shiftKey || e.metaKey || e.ctrlKey || e.altKey); }).title = it.url || (it.name + ': a new tab (⌘/Ctrl or ⇧: on the right)');
+    card('Add…', 'an app or a site', appSvg('<path d="M12 5v14M5 12h14"/>'), () => askApp(() => { renderTree(); drawNow(); })).classList.add('appAdd');
+    det.append(row);
+  });
   // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
   // to; those only Focus Aid's clips give folded apart inside, as in the list.
   const { general, clips } = tagSplit(tagsShown());
@@ -11628,6 +11651,8 @@ function showHubApp(pane, app) {
   frame.title = app.name;
   frame.dataset.app = app.id;
   frame.dataset.token = token;
+  appTokens.set(token, app.id);   // a last save sent as the frame goes still lands (the message listener, below)
+  if (appTokens.size > 32) appTokens.delete(appTokens.keys().next().value);
   frame.src = app.src + '?hub=1#t=' + token;
   const box = el('div', 'viewer hubAppBox');
   box.append(frame);
@@ -11636,17 +11661,39 @@ function showHubApp(pane, app) {
 // What the app asks, and the answer. `load`: the file as the hub has it (else this device's copy), with the preferences;
 // `save`: the file written to the hub, guarded by what it was when last read (a change made on another device meanwhile
 // is left in place, and this one written beside it); `pref`: one preference, kept here.
+// `appTokens`: the token of every app's frame made in this visit (the last 32). An app sends what was changed last as
+// the focus leaves it or before it hands a key over, and the reader may take its frame away before that message is
+// read: a save so sent is still taken, by its token alone, and answered to no one (Writings: wrSave merges, so a save
+// that came twice does no harm; YouTube Shelf: kept as due and sent, guarded as ever by appSend). Nothing else is taken
+// from a frame no longer in the page.
+const appTokens = new Map();
 window.addEventListener('message', async (e) => {
   const frame = [...document.querySelectorAll('iframe.hubApp')].find((f) => f.contentWindow === e.source), d = e.data;
-  if (!frame || !d || typeof d !== 'object' || d.t !== frame.dataset.token) return;
+  if (!d || typeof d !== 'object' || typeof d.t !== 'string') return;
+  if (!frame) {
+    const gone = HUB_APPS.find((a) => a.id === appTokens.get(d.t));
+    if (!gone || document.querySelector(`iframe.hubApp[data-token="${CSS.escape(d.t)}"]`)) return;
+    if (gone.weave && d.w === 'save' && d.pieces && typeof d.pieces === 'object') await wrSave(d.pieces);
+    else if (!gone.weave && d.shelf === 'save' && typeof d.text === 'string' && d.text.length <= APP_DATA_MOST) {
+      store.set(appDataKey(gone), { ...(store.get(appDataKey(gone)) || {}), text: d.text, due: true });
+      await appSend(gone);
+    }
+    return;
+  }
+  if (d.t !== frame.dataset.token) return;
   const app = HUB_APPS.find((a) => a.id === frame.dataset.app);
   if (!app) return;
   const answer = (x) => e.source.postMessage({ shelf: 'answer', id: d.id, ...x }, '*');
-  // A key of the reader's shortcuts pressed in the app (its frame keeps its keys): only what keys.js names does anything.
+  // The pane the frame is in is the one pressed (a press inside a frame never reaches the panes' own listener), so what
+  // it opens and the keys it hands over act there.
+  const own = views.findIndex((v) => v.body.contains(frame));
+  if (own >= 0 && (d.hubKey || d.w === 'source' || d.w === 'openPublished' || d.w === 'search')) setActive(own);
+  // A key of the reader's shortcuts pressed in the app (its frame keeps its keys): only what keys.js names does anything,
+  // and never the size (the browser zooms an app's page: zoomable) nor the find, the search or the list of keys.
   if (d.hubKey && typeof d.hubKey === 'object') {
     const k = d.hubKey, str = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '');
     const id = shortcutOf({ code: str(k.code, 32), key: str(k.key, 8), metaKey: !!k.metaKey, ctrlKey: !!k.ctrlKey, altKey: !!k.altKey, shiftKey: !!k.shiftKey }, MAC);
-    if (id && !['find', 'search', 'help'].includes(id) && !gateOpen()) runKey(id);
+    if (id && !['find', 'search', 'help'].includes(id) && !id.startsWith('zoom') && !gateOpen()) runKey(id);
     return;
   }
   if (typeof d.openOutside === 'string' && outsideUrl(d.openOutside)) return goOutside(d.openOutside);   // a link out of the app: asked about first
@@ -14640,9 +14687,9 @@ function chrome({ notes: withNotes = true } = {}) {
   // go when the reader moves to another document or pane, not when this is only drawn again: the books looked
   // through quietly after the start (learnBookFronts), a lock changed elsewhere, a tab of the other pane closed.
   const now = state.active + '\n' + activeDoc(), moved = now !== focused;
+  if (document.body.classList.contains('bare') !== bareOn()) paintBare();   // only PDFs in sight: read with the bars away (pdfFront)
   if (moved) {
     focused = now;
-    paintBare();   // a PDF in front is read with the bars away (pdfFront)
     if (pageFind && (pageFind.pane !== state.active || pageFind.key !== findKeyOf(activeDoc()))) endFind();   // the find bar is the page's, or the book's
     pendingQuote = '';
     pendingTime = null;
@@ -20371,7 +20418,9 @@ $('moved').onclick = () => { location.href = '/'; };
 // keys are its own (flyKey): Enter highlights, the arrows choose a colour, A, N, Tab or Ctrl+N write a note, V
 // records; on a computer small letters over its buttons say so (paintFlyKeys), unless turned off in the list.
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
-const typingIn = (e) => !!e.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+// Typing is in a box that takes words: a switch, a button or a slider that has the focus is not typing, so "?" still
+// closes the list of keys over its own switches.
+const typingIn = (e) => !!e.target?.closest?.('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=range]):not([type=color]):not([type=file]), textarea, select, [contenteditable]:not([contenteditable="false"])');
 // A key pressed inside a page shown in a frame (a book's page, an HTML page) arrives there: it is handed to the same
 // two listeners (the frame's own keys for its arrows come after, and are stopped when the flyout takes them).
 function keysIn(e) { flyKey(e); if (!e.defaultPrevented) shortcutKey(e); }
@@ -20456,22 +20505,28 @@ function paintFlyKeys() {
   const at = enterOn && sw.includes(enterOn) ? sw.indexOf(enterOn) : sw.findIndex((b) => b.classList.contains('mg-fl-cur'));
   if (sw.length > 1) mark(sw[(at + 1) % sw.length] === enterOn ? null : sw[(at + 1) % sw.length], '→');
   else mark(flyEl.querySelector('.mg-fl-one'), '→');
-  mark(flyHl ? flyEl.querySelector('.mg-fl-new') : flyEl.querySelector('.mg-fl-bar > .mg-fl-word:not(.mg-fl-record):not(.mg-fl-copy)'), 'A');
+  // A: "+ new annotation" over a highlight with notes on it, else "note" (the bar's first word: a bare highlight has it too).
+  mark(flyEl.querySelector('.mg-fl-new') || flyEl.querySelector('.mg-fl-bar > .mg-fl-word:not(.mg-fl-record):not(.mg-fl-copy)'), 'A');
   mark(flyEl.querySelector('.mg-fl-record'), 'V');
   flyEl.classList.add('keyed');
 }
 new MutationObserver(() => { if (!flyEl.hidden && fly.shown) paintFlyKeys(); else flyAt = null; }).observe(flyEl, { childList: true, attributes: true, attributeFilter: ['hidden'] });
 
 // Everything else.
+// The ⌘⇧ tap (Ctrl and Shift elsewhere). A page cannot see a key the system took, so ⌘⇧3, ⌘⇧4 and ⌘⇧5 (pictures of
+// the screen) reach it as a tap too, and on Windows Ctrl+Shift alone switches the keyboard's layout: so it can be turned
+// off in the list of keys ("?"), and is off to begin with on Windows and Linux, where Ctrl+, is the settings' key.
+const tapOn = () => store.get('settingsTap') ?? MAC;
 const tapped = chordTap(MAC);
-addEventListener('keyup', (e) => { if (tapped.up(e) && !gateOpen()) runKey('settings'); }, true);
+addEventListener('keyup', (e) => { if (tapped.up(e) && tapOn() && !gateOpen()) runKey('settings'); }, true);
 addEventListener('blur', () => tapped.reset());
 function shortcutKey(e) {
   tapped.down(e);
   if (e.defaultPrevented) return;
   const id = shortcutOf(e, MAC, typingIn(e));
   if (!id || ['find', 'search'].includes(id)) return;   // ⌘F and ⌘K, / are the find's and the search's own listeners
-  if (gateOpen() && id !== 'help') return;   // a dialog is up: its keys are its own
+  if (gateOpen() && !(id === 'help' && keysShown())) return;   // a dialog is up: its keys are its own ("?" closes only the list it opened)
+  if (id.startsWith('zoom') && !zoomable()) return;   // nothing here follows the size: the browser's own zoom
   e.preventDefault();
   e.stopImmediatePropagation();
   runKey(id, e);
@@ -20500,7 +20555,7 @@ function runKey(id) {
     case 'otherSide': if (a && !phone.matches) openDoc(a, { pane: state.active, side: true }); return;
     case 'closeTab': if (a) closeTab(state.active, a); return;
     case 'closeRight': return closeRightPane();
-    case 'help': return gateOpen() ? closeGate() : showKeys();
+    case 'help': if (keysShown()) return closeGate(); if (!gateOpen()) showKeys(); return;
   }
 }
 // ⌘O: the way around, open or closed: the file list (a drawer on a phone), or in Search mode the search.
@@ -20530,9 +20585,16 @@ function toggleSettings() {
   setSettingsOpen(true);
   $('settings').scrollIntoView({ block: 'nearest' });
 }
-// ⌘+ and ⌘−: what is open, larger or smaller, never the browser's zoom: a PDF's pages (as its own − and +), anything
-// else the text (as the settings' A− A+). ⌘0: back to the usual.
+// ⌘+ and ⌘−: what is open, larger or smaller: a PDF's pages (as its own − and +), the reader's own text (as the
+// settings' A− A+). ⌘0: back to the usual. Where nothing follows the text size (an app's page, a web page, a PDF the
+// browser draws) the key is left to the browser, whose zoom it is: never a size changed out of sight (`zoomable`).
+function zoomable() {
+  const v = views[state.active], a = activeDoc() || '';
+  if (!a || hubAppOf(a) || (isHtml(a) && !isBookPage(a))) return false;
+  return isPdf(a) ? v?.zoom?.path === a : true;
+}
 function zoomKey(dir) {
+  if (!zoomable()) return;
   const v = views[state.active], a = activeDoc() || '';
   if (isPdf(a) && v?.zoom?.path === a) return dir ? v.zoom.by(dir > 0 ? 1.25 : 1 / 1.25) : v.zoom.set?.(1);
   view.fs = dir ? Math.max(14, Math.min(28, view.fs + dir)) : 18;
@@ -20562,11 +20624,18 @@ function cycleTab(step) {
 }
 async function goToTab(pane, path) {
   const p = state.panes[pane];
-  if (p.active !== path) { remember(pane); leave(pane); p.active = path; }
+  // The keys go with the step: out of an app's frame left in the other pane (else the next key, handed over from the
+  // frame, would make its pane the one in use again and the step could never go further).
+  const unframe = () => { const f = document.activeElement; if (f?.matches?.('iframe.hubApp') && !views[pane]?.root.contains(f)) { const to = views[pane].body; if (!to.hasAttribute('tabindex')) to.tabIndex = -1; to.focus({ preventScroll: true }); } };
+  if (p.active === path) { setActive(pane); return unframe(); }   // already in front there (crossing to the other pane): that pane comes forward, nothing is drawn again
+  remember(pane);
+  leave(pane);
+  p.active = path;
   state.active = pane;
   renderTabs(pane);
   await showDoc(pane);
   chrome();
+  unframe();
 }
 // "× close right" (and ⌥⇧W): the right pane goes with its tabs (each is a press of back, or the latest, away).
 async function closeRightPane() {
@@ -20590,7 +20659,7 @@ function pickList(title, items, { cards = false, at = 0, look, take, gone, sub }
     if (sub) card.append(el('p', 'sub', sub));
     const list = el('div', cards ? 'appCards' : 'pickLines');
     list.setAttribute('role', 'listbox');
-    let i = Math.max(0, Math.min(at, items.length - 1));
+    let i = Math.max(0, Math.min(at, items.length - 1)), placed = false;   // until the line to start on has the focus, a focus elsewhere (showGate's, on the first button) moves nothing
     const btns = items.map((it, n) => {
       const b = el('button', cards ? 'appCard' : 'pickLine');
       b.type = 'button';
@@ -20600,7 +20669,7 @@ function pickList(title, items, { cards = false, at = 0, look, take, gone, sub }
       b.append(el('span', 'pickName', it.name));
       if (it.small) b.append(el('small', '', it.small));
       b.onclick = (e) => { closeGate(); take(it, e.shiftKey); };
-      b.onfocus = () => { i = n; mark(); };
+      b.onfocus = () => { if (!placed) return; i = n; mark(); };
       return b;
     });
     const mark = () => { btns.forEach((b, n) => b.setAttribute('aria-selected', n === i)); look?.(items[i]); };
@@ -20615,10 +20684,13 @@ function pickList(title, items, { cards = false, at = 0, look, take, gone, sub }
         const forward = e.key === on || e.key === 'ArrowDown' || e.key === 'ArrowRight';
         i = (i + (forward ? 1 : -1) + items.length) % items.length;
         btns[i].focus();
-      } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); closeGate(); take(items[i], e.shiftKey); }
-      else if (e.key === 'Escape') { e.preventDefault(); closeGate(); gone?.(); }
+      } else if (e.key === 'Enter') {
+        const n = btns.indexOf(e.target);
+        if (n < 0) return;   // Enter on "close" is the button's own: it closes, putting back what was there
+        e.preventDefault(); e.stopPropagation(); closeGate(); take(items[n], e.shiftKey);
+      } else if (e.key === 'Escape') { e.preventDefault(); closeGate(); gone?.(); }
     });
-    queueMicrotask(() => { btns[i]?.focus(); btns[i]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+    queueMicrotask(() => { placed = true; btns[i]?.focus(); mark(); btns[i]?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
   }, true);
   const x = gate.querySelector('.card > .x');
   if (x && gone) x.addEventListener('click', gone);
@@ -20634,29 +20706,36 @@ function showThemes() {
     gone: () => setTheme(was, false),
   });
 }
-// ⌘⇧Space (⌥Space): the apps as cards, left to right: the hub's own (opened in a new tab of the main pane, or with ⇧
-// on the right), the Studio, the console and Music, then the apps added on this device (outside the hub: asked first,
-// goOutside).
-function showApps() {
-  const items = [
-    ...HUB_APPS.map((a) => ({ name: a.name, page: a.page, small: 'app' })),
-    { name: 'Music', page: kindPath('music'), small: 'kind' },
-    { name: 'Studio', page: STUDIO_PATH, small: 'music studio' },
-    { name: 'Console', page: CONSOLE, small: 'devbox' },
-    ...ownApps().map((a) => ({ name: a.name, url: a.url, small: (() => { try { return new URL(a.url).host; } catch { return ''; } })() })),
+// The apps, one list for the apps' cards (⌘⇧Space) and the search's "Apps" panel (drawNow): the hub's own, Music, the
+// Studio, the console, then the suite's and those added on this device (appList, as the file list's "Apps": outside
+// the hub, so asked first, goOutside). Each with the sign of what it is.
+const appSvg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+function appItems() {
+  const sign = { 'yt-shelf': KIND_ICONS.video, writings: KIND_ICONS.notes };
+  const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
+  return [
+    ...HUB_APPS.map((a) => ({ name: a.name, page: a.page, small: 'app', icon: appSvg(sign[a.id] || KIND_ICONS.app) })),
+    { name: 'Music', page: kindPath('music'), small: 'kind', icon: appSvg(KIND_ICONS.audio) },
+    { name: 'Studio', page: STUDIO_PATH, small: 'music studio', icon: appSvg(KIND_ICONS.mic) },
+    { name: 'Console', page: CONSOLE, small: 'devbox', icon: appSvg(KIND_ICONS.code) },
+    ...appList().map((a) => ({ name: a.name, url: a.url, small: a.suite ? 'of the suite' : host(a.url), icon: appSvg(KIND_ICONS.web) })),
   ].filter((it) => it.url || docOf(it.page));
-  pickList('Apps', items, {
-    cards: true,
-    take: (it, right) => {
-      if (it.url) return goOutside(it.url);
-      if (right && !phone.matches) return openDoc(it.page, { side: true, keep: true });
-      openDoc(it.page, { pane: phone.matches ? state.active : 0, keep: true });
-    },
-  });
+}
+// One opened: in a new tab of the main pane (on a phone, the pane in use), or on the right when asked (⇧Enter, a
+// ⌘/Ctrl/Alt press: from the main pane, so "the other side" is the right one whichever pane was last pressed).
+function openApp(it, right) {
+  if (it.url) return goOutside(it.url);
+  if (right && !phone.matches) return openDoc(it.page, { pane: 0, side: true, keep: true });
+  openDoc(it.page, { pane: phone.matches ? state.active : 0, keep: true });
+}
+// ⌘⇧Space (⌥Space): the apps as cards, left to right; ←→ choose, Enter a new tab of the main pane, ⇧Enter on the right.
+function showApps() {
+  pickList('Apps', appItems(), { cards: true, take: openApp });
 }
 // "?": every key, as written on this computer, with what it does and, where the browser or the system keeps it, the
 // key that reaches the page; and the two switches of the flyout's keys.
 $('keysBtn').onclick = () => showKeys();
+const keysShown = () => gateOpen() && !!gate.querySelector('.keysCard');   // "?" again closes this list, and no other dialog
 function showKeys() {
   showGate('Keyboard shortcuts', (card) => {
     card.classList.add('keysCard');
@@ -20666,7 +20745,7 @@ function showKeys() {
         const tr = el('tr'), k = el('td', 'keyKeys'), w = el('td');
         r.keys.forEach((key, n) => { if (n) k.append(' '); k.append(el('kbd', '', keyLabel(key, MAC))); });
         w.append(r.says);
-        if (r.gone && GONE[r.gone]) w.append(el('small', '', GONE[r.gone]));
+        if (r.gone) w.append(el('small', '', goneSays(r.gone, MAC)));
         tr.append(k, w);
         t.append(tr);
       }
@@ -20678,7 +20757,10 @@ function showKeys() {
     letters.onchange = () => store.set('flyKeys', letters.checked);
     const [vRow, v] = switchRow('V records at once (else it asks first)', store.get('vRecords') === true);
     v.onchange = () => store.set('vRecords', v.checked);
-    card.append(lettersRow, vRow);
+    const [tapRow, tap] = switchRow(MAC ? '⌘ and ⇧ tapped together open the settings (⌘⇧3, a picture of the screen, comes as one too)'
+      : 'Ctrl and Shift tapped together open the settings (off to begin with: alone they switch the keyboard\'s layout on Windows)', tapOn());
+    tap.onchange = () => store.set('settingsTap', tap.checked);
+    card.append(lettersRow, vRow, tapRow);
     card.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeGate(); } });
     queueMicrotask(() => { card.querySelector(':scope > .x')?.focus({ preventScroll: true }); card.scrollTop = 0; });   // the list from its top, not the switches at its foot
   }, true);
