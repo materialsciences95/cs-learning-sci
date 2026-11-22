@@ -119,7 +119,7 @@ class Reader {
 
   bool open(const std::string &path) {
     close();
-    file_ = std::fopen(path.c_str(), "rb");
+    file_ = sys::open_read(path);   // others may rename or delete it meanwhile (Windows: FILE_SHARE_DELETE)
     return file_ != nullptr;
   }
   bool seek(uint64_t at) { return file_ && sys::seek(file_, at); }

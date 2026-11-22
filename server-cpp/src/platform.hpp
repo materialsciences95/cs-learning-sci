@@ -26,6 +26,7 @@
 #  include <direct.h>
 #  include <dirent.h>
 #  include <io.h>
+#  include <fcntl.h>
 #  include <sys/stat.h>
 #  include <sys/types.h>
 #else
@@ -51,6 +52,7 @@
 #include <cerrno>
 #include <climits>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -327,6 +329,24 @@ inline unsigned long long free_bytes(const std::string &path) {
   if (::statvfs(path.c_str(), &v) == 0) return static_cast<unsigned long long>(v.f_bavail) * static_cast<unsigned long long>(v.f_frsize);
 #endif
   return ~0ULL;
+}
+// A file opened to be read, as fopen(path, "rb") would, but leaving others free to rename or delete it while it is open.
+// On Windows fopen shares reading and writing only, so while the hub read a file (the index's pass hashing it, a file
+// being sent) a program of the user's that renamed or deleted it failed; FILE_SHARE_DELETE lets that go on, and the
+// pass sees the change by the file's size and time (REVIEW.md 174). Elsewhere a file open is never in the way of that.
+inline FILE *open_read(const std::string &path) {
+#ifdef _WIN32
+  HANDLE h = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return nullptr;
+  const int fd = ::_open_osfhandle(reinterpret_cast<intptr_t>(h), _O_RDONLY | _O_BINARY);
+  if (fd < 0) { CloseHandle(h); return nullptr; }
+  FILE *f = ::_fdopen(fd, "rb");
+  if (!f) ::_close(fd);   // closes the handle too
+  return f;
+#else
+  return std::fopen(path.c_str(), "rb");
+#endif
 }
 inline bool seek(FILE *f, unsigned long long offset) {
 #ifdef _WIN32
