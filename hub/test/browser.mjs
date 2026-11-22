@@ -1185,6 +1185,9 @@ const checks = [
     await p.unroute('**/api/notes');
     await p.reload();
     await until(p, () => document.getElementById('saved').textContent === 'saved', null, 15000);
+    // "saved" can be shown a moment before the hub has written it (the start writes more to the larger store when the
+    // small one is full: the sync dialog's list as last seen, 22 November 2026): waited for, up to three seconds.
+    for (let i = 0; i < 30 && !notesOnDisk().some((n) => n.text === text); i++) await p.waitForTimeout(100);
     check(t, notesOnDisk().some((n) => n.text === text), 'a note made with the small store full survives a reload and is sent');
   }],
 
@@ -4256,6 +4259,75 @@ const checks = [
     check(t, !(after.tags || []).some((g) => g.tag === 'Moving'), '  and the reader does not send the tags it had back over it');
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.id !== 'oldshelf'), moveOver: null });   // as it was before this check
+  }],
+  ['the sync dialog', async (t) => {
+    // ORGANIZATION.md, Section 10, 6½ (22 November 2026): collections sent one at a time; what only one side changed
+    // goes through by itself; a clash (the name changed here and on the hub) is asked about, the two side by side, and
+    // "Keep both" makes a copy of this device's; a file added that the hub had already elsewhere asks: one item, or both.
+    const before = (await api('/api/config')).collections || [];
+    await api('/api/config', 'PUT', { collections: [...before.filter((c) => !/^sy/.test(c.id)), { id: 'sy1', name: 'Shelf', ts: 1, items: [{ target: 'linked-list.md', ts: 1 }] }, { id: 'sy2', name: 'Beside', ts: 1, items: [{ target: 'trips/notes.md', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'collection:sy1/');
+    await until(p, () => [...document.querySelectorAll('.pane.active button')].some((b) => b.textContent === 'rename…'));
+    // The reader's send held until the hub has changed, so it goes with a base the hub has moved past.
+    let release;
+    const held = new Promise((r) => { release = r; });
+    await p.route('**/api/collections', async (r) => { await held; await r.continue(); });
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active button')].find((b) => b.textContent === 'rename…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'Shelf here');
+    await p.click('#gate button.main');
+    await p.waitForTimeout(300);
+    const now = await api('/api/config');
+    await api('/api/config', 'PUT', { base: now.rev, collections: now.collections.map((c) => (c.id === 'sy1' ? { ...c, name: 'Shelf there', items: [...c.items, { target: 'styled.html', ts: 5 }] } : c.id === 'sy2' ? { ...c, items: [...c.items, { target: 'attack.md', ts: 5 }] } : c)) });
+    release();
+    await until(p, () => /^Sync: one to look at/.test(document.querySelector('#gate:not([hidden]) h2, #gate:not([hidden]) h3')?.textContent || document.querySelector('#gate:not([hidden])')?.textContent || ''), undefined, 10000);
+    const shown = await p.evaluate(() => [...document.querySelectorAll('#gate .syncSide')].map((s) => s.textContent));
+    check(t, shown.length === 2 && /On the hub/.test(shown[0]) && /Shelf there/.test(shown[0]) && /On this device/.test(shown[1]) && /Shelf here/.test(shown[1]), `the name changed two ways: the dialog shows the hub's and this device's side by side (${shown.join(' | ')})`);
+    let c = await api('/api/config'), sy1 = c.collections.find((x) => x.id === 'sy1');
+    for (let i = 0; i < 40 && !(sy1?.items.length === 2); i++) { await p.waitForTimeout(100); c = await api('/api/config'); sy1 = c.collections.find((x) => x.id === 'sy1'); }
+    check(t, sy1?.name === 'Shelf there' && sy1.items.map((x) => x.target).sort().join() === 'linked-list.md,styled.html' && c.collections.find((x) => x.id === 'sy2')?.items.length === 2, `meanwhile the hub's name, what both put in kept; the other collection, changed on the hub alone, as it is there (${JSON.stringify(sy1)})`);
+    await p.evaluate(() => [...document.querySelectorAll('#gate .syncActs button')].find((b) => b.textContent === 'Keep both').click());
+    await until(p, () => document.getElementById('gate').hidden);
+    let both;
+    for (let i = 0; i < 50 && !(both = (await api('/api/config')).collections.find((x) => x.name === 'Shelf here (this device)')); i++) await p.waitForTimeout(100);
+    check(t, both && both.id !== 'sy1' && (await api('/api/config')).collections.find((x) => x.id === 'sy1')?.name === 'Shelf there', `"Keep both": the hub's kept, this device's a collection of its own beside it (${JSON.stringify(both)})`);
+    await p.unroute('**/api/collections');
+    // Taken out here while the hub changed another one: it stays out (F1).
+    await open(p, 'collection:sy2/');
+    await until(p, () => [...document.querySelectorAll('.pane.active button')].some((b) => b.textContent === 'delete collection'));
+    let release2;
+    const held2 = new Promise((r) => { release2 = r; });
+    await p.route('**/api/collections', async (r) => { await held2; await r.continue(); });
+    await p.evaluate(() => { const b = [...document.querySelectorAll('.pane.active button')].find((x) => x.textContent === 'delete collection'); b.click(); b.click(); });
+    await p.waitForTimeout(300);
+    const now2 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: now2.rev, collections: now2.collections.map((x) => (x.id === 'sy1' ? { ...x, name: 'Shelf there, again' } : x)) });
+    release2();
+    let after;
+    for (let i = 0; i < 50; i++) { after = (await api('/api/config')).collections; if (!after.some((x) => x.id === 'sy2')) break; await p.waitForTimeout(100); }
+    check(t, !after.some((x) => x.id === 'sy2') && after.find((x) => x.id === 'sy1')?.name === 'Shelf there, again', `a collection taken out here stays out while the hub changed another (${after.map((x) => x.id + ':' + x.name).join(', ')})`);
+    await p.waitForTimeout(800);
+    check(t, await p.evaluate(() => document.getElementById('gate').hidden), '  and nothing is asked');
+    await p.unroute('**/api/collections');
+    // A file added that the hub had already at another path: asked, one item or both kept.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('elsewhere/twin.md'), { method: 'POST', body: '# Twins\n\nThe same bytes.\n' });
+    await open(p, 'FRONTPAGE.md');
+    await p.setInputFiles('#fileInput', [{ name: 'twin copy.md', mimeType: 'text/markdown', buffer: Buffer.from('# Twins\n\nThe same bytes.\n') }]);
+    await until(p, () => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 1);
+    await p.click('#gate button.main');
+    await until(p, () => document.querySelector('#gate:not([hidden]) .syncPairs'), undefined, 15000);
+    const ask = await p.evaluate(() => [document.querySelector('#gate .syncPairs').textContent, [...document.querySelectorAll('#gate .syncActs button')].map((b) => b.textContent)]);
+    check(t, /inbox\/twin copy\.md → elsewhere\/twin\.md/.test(ask[0]) && ask[1].join() === 'One item,Keep both,Later', `a file the hub had already elsewhere says where, and asks: one item or both (${ask[0]} | ${ask[1]})`);
+    const twice = async () => (await api('/api/files?path=inbox')).some?.((f) => f.path === 'inbox/twin copy.md');
+    check(t, !(await twice()), '  meanwhile it was not written again');
+    await p.evaluate(() => [...document.querySelectorAll('#gate .syncActs button')].find((b) => b.textContent === 'Keep both').click());
+    let kept = false;
+    for (let i = 0; i < 50 && !(kept = await twice()); i++) await p.waitForTimeout(100);
+    check(t, kept && (await (await fetch(base + '/raw/inbox/twin%20copy.md')).text()) === '# Twins\n\nThe same bytes.\n', '"Keep both": the same bytes written again where it was added');
+    check(t, (await p.evaluate(() => document.getElementById('gate').hidden)) && !(await p.evaluate(() => document.querySelector('.homeSync'))), '  and nothing is left to ask: no "Sync" line on the front page');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, collections: left.collections.filter((x) => !/^sy/.test(x.id) && !/Shelf here/.test(x.name)) });   // as it was before this check
   }],
   ['details, the Music page, the Studio', async (t) => {
     // ORGANIZATION.md, step 6: what a track says of itself read on the device and kept on the hub; an edit written once

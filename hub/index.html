@@ -2123,6 +2123,13 @@
   .detailsGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 12px; margin: 8px 0; }
   .detailsGrid > label { display: grid; gap: 4px; font: 13px var(--head); color: var(--muted); }
   .detailsGrid input { min-width: 0; }
+  /* The sync dialog (the two sides of a collection changed both here and on the hub) */
+  .syncSides { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 8px 0; }
+  .syncSide { border: 1px solid var(--rule); border-radius: var(--r-box); padding: 8px 12px; min-width: 0; overflow-wrap: anywhere; }
+  .syncSide h4 { margin: 0 0 4px; font: 13px var(--head); color: var(--muted); }
+  .syncSide p { margin: 4px 0; }
+  .syncActs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+  .syncPairs { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
   .musicBar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
   .musicPage + h5.musicTags { margin: 16px 0 8px; }
   .studyMoments { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin: 8px 0; }

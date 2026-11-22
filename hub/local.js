@@ -100,7 +100,7 @@ async function putKv(k, json) {
 // (Protected, everything private is in the larger store already.)
 // The tags, the collections and the sheets (21 November 2026; ORGANIZATION.md, step 2) as well: a list of thousands
 // of items is written to both stores at once, not left to a refusal of the small one to spill it.
-const MIRRORED = /^(notes|outbox|pending|refused|docs|groups|collections|sheets):/;
+const MIRRORED = /^(notes|outbox|pending|refused|docs|groups|collections|collsSeen|sheets|syncAsk):/;
 function setMirrored(k, v) {
   const json = JSON.stringify(v), n = nextNumber();
   mirrors.set(k, json);
