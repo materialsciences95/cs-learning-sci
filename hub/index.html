@@ -1909,9 +1909,10 @@
   }
   #queueFly .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 4px 4px; }
   #queueFly .what { font-weight: 600; }
-  #queueFly .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
-  #queueFly .seg button { min-width: 44px; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; }
-  #queueFly .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  :is(#queueFly, .musicBar) .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
+  :is(#queueFly, .musicBar) .seg button { min-width: 44px; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; }
+  .musicBar .seg button { font: 14px var(--head); }
+  :is(#queueFly, .musicBar) .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
   :is(#queueFly, #trackFly) .item { min-height: 34px; padding: 4px 8px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--ink); font: inherit; text-align: left; }
   :is(#queueFly, #trackFly) .item:hover:not(:disabled), :is(#queueFly, #trackFly) .item:focus-visible { background: var(--shade); }
   :is(#queueFly, #trackFly) .item.danger:not(:disabled) { color: var(--bad); }
@@ -2118,6 +2119,14 @@
   .moveOver .moveReview > button { justify-self: start; }
   .moveOver .moveTicks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
   .moveOver .editFront small { font: 13px var(--head); color: var(--muted); }
+  /* A thing's details, the Music page and the Studio (ORGANIZATION.md, step 6). */
+  .detailsGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 12px; margin: 8px 0; }
+  .detailsGrid > label { display: grid; gap: 4px; font: 13px var(--head); color: var(--muted); }
+  .detailsGrid input { min-width: 0; }
+  .musicBar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+  .musicPage + h5.musicTags { margin: 16px 0 8px; }
+  .studyMoments { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin: 8px 0; }
+  .studyMoments > b { font: 14px var(--head); margin-right: 4px; }
   .sheetAsk .groupImpact { margin: 6px 0 0; }
   .sheetAsk .reviewList { list-style: none; margin: 6px 0 0; padding: 0; }
   .sheetAsk .reviewList li { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--rule); font: 14px var(--head); }

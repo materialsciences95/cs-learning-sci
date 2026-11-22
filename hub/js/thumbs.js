@@ -7,11 +7,7 @@
 // header) or in one box of an MP4 (.m4a) whose place the boxes before it say: `read(start, end)` is asked for those
 // pieces alone, a range request to the server or a slice of the copy here, never the whole file.
 
-const MAX_TAG = 16 << 20;    // the most of an ID3 tag, an MP4's "moov" box or an Ogg comment that is read for a picture
-const ascii = (b, at, n) => String.fromCharCode(...b.subarray(at, at + n));
-const u32 = (b, at) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
-const u32le = (b, at) => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
-const safe = (b, at) => ((b[at] & 0x7f) << 21) | ((b[at + 1] & 0x7f) << 14) | ((b[at + 2] & 0x7f) << 7) | (b[at + 3] & 0x7f);   // ID3's "synchsafe" numbers
+import { MAX_TAG, ascii, u32, u32le, safe, textEnd, mp4Find, oggPayload, text, id3Frames } from './meta.js';   // the walking shared with the details (step 6)
 
 // What a picture's bytes say it is, whatever its tag claims ("image/jpg", "JPG", or nothing).
 export function pictureType(b) {
@@ -24,41 +20,12 @@ export function pictureType(b) {
 }
 const picture = (bytes) => { const type = pictureType(bytes); return type && bytes.length > 16 ? { type, bytes } : null; };
 
-// ID3 "unsynchronisation": FF 00 written for FF, so no stray byte looks like the start of an MPEG frame.
-function unsync(b) {
-  const out = new Uint8Array(b.length);
-  let n = 0;
-  for (let i = 0; i < b.length; i++) { out[n++] = b[i]; if (b[i] === 0xff && b[i + 1] === 0) i++; }
-  return out.subarray(0, n);
-}
-// Where a frame's text field ends: one zero byte, or two on an even step in UTF-16 (encodings 1 and 2).
-function textEnd(d, at, enc) {
-  if (enc === 1 || enc === 2) { for (let i = at; i + 1 < d.length; i += 2) if (d[i] === 0 && d[i + 1] === 0) return i + 2; return d.length; }
-  const i = d.indexOf(0, at);
-  return i < 0 ? d.length : i + 1;
-}
 // The picture in a whole ID3v2 tag (`tag`: from "ID3" to the end of the tag): the front cover (picture type 3) if it
 // has one, else the first picture. Null if none.
 export function id3Picture(tag) {
-  if (ascii(tag, 0, 3) !== 'ID3') return null;
-  const major = tag[3], flags = tag[5], size = Math.min(safe(tag, 6), tag.length - 10);
-  let body = tag.subarray(10, 10 + size);
-  if (flags & 0x80 && major < 4) body = unsync(body);
-  let at = 0;
-  if (flags & 0x40) at = major === 4 ? safe(body, 0) : u32(body, 0) + 4;   // the extended header
-  const idLen = major === 2 ? 3 : 4, headLen = major === 2 ? 6 : 10;
   let first = null;
-  while (at + headLen <= body.length) {
-    const id = ascii(body, at, idLen);
-    if (!/^[A-Z0-9]+$/.test(id)) break;   // padding, or the end
-    const n = major === 2 ? (body[at + 3] << 16) | (body[at + 4] << 8) | body[at + 5] : major === 4 ? safe(body, at + 4) : u32(body, at + 4);
-    const fmt = major === 2 ? 0 : body[at + 9];
-    let d = body.subarray(at + headLen, at + headLen + n);
-    at += headLen + n;
-    if (id !== 'APIC' && id !== 'PIC') continue;
-    if (major === 4 && fmt & 0x01) d = d.subarray(4);   // a data length given before the frame's data
-    if (major === 4 && fmt & 0x02) d = unsync(d);
-    if (fmt & 0x0c) continue;   // compressed or encrypted: not read
+  for (const { id, data: d, sealed } of id3Frames(tag)) {   // the frames walked as the details are (meta.js)
+    if ((id !== 'APIC' && id !== 'PIC') || sealed || d.length < 2) continue;   // compressed or encrypted: not read
     const enc = d[0];
     let i = id === 'PIC' ? 4 : d.indexOf(0, 1) + 1;   // after the format ("JPG") or the MIME type
     if (i <= 0) continue;
@@ -74,25 +41,6 @@ export function id3Picture(tag) {
 
 // MP4 (.m4a, .mp4): the boxes at the top level are walked by their headers alone, to "moov"; in it, the iTunes list
 // of tags (moov > udta > meta > ilst) holds the artwork as "covr" > "data".
-const CONTAINERS = new Set(['moov', 'udta', 'meta', 'ilst', 'covr']);
-function mp4Find(b, start, end, path) {
-  for (let at = start; at + 8 <= end;) {
-    let size = u32(b, at), head = 8;
-    const type = ascii(b, at + 4, 4);
-    if (size === 1) { size = u32(b, at + 8) * 2 ** 32 + u32(b, at + 12); head = 16; }
-    else if (size === 0) size = end - at;
-    if (size < head || at + size > end) return null;
-    if (type === path[0]) {
-      if (path.length === 1) return b.subarray(at + head, at + size);
-      // "meta" is a full box (four bytes of version and flags before its boxes) in an MP4; QuickTime's is not.
-      const inner = type === 'meta' && u32(b, at + head) === 0 ? at + head + 4 : at + head;
-      const got = mp4Find(b, inner, at + size, path.slice(1));
-      if (got) return got;
-    }
-    at += size;
-  }
-  return null;
-}
 export function mp4Picture(moov) {
   for (const path of [['moov', 'udta', 'meta', 'ilst', 'covr', 'data'], ['moov', 'meta', 'ilst', 'covr', 'data']]) {
     const data = mp4Find(moov, 0, moov.length, path);
@@ -110,25 +58,6 @@ export function flacPicture(b) {
   const n = u32(b, at);
   return picture(b.subarray(at + 4, at + 4 + n));
 }
-// An Ogg file's packets run across its pages: the pages' payloads, one after another, of the first stream.
-function oggPayload(b) {
-  const parts = [];
-  let at = 0, serial = null, len = 0;
-  while (at + 27 <= b.length && ascii(b, at, 4) === 'OggS') {
-    const segs = b[at + 26], s = u32le(b, at + 14);
-    if (at + 27 + segs > b.length) break;
-    let n = 0;
-    for (let i = 0; i < segs; i++) n += b[at + 27 + i];
-    const start = at + 27 + segs;
-    if (serial === null) serial = s;
-    if (s === serial) { const p = b.subarray(start, Math.min(b.length, start + n)); parts.push(p); len += p.length; }
-    at = start + n;
-  }
-  const out = new Uint8Array(len);
-  let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
-  return out;
-}
 const fromBase64 = (s) => { try { const t = atob(s); const b = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i); return b; } catch { return null; } };
 // The artwork in the first `b` bytes of an Ogg file: a picture, null if it has none, or { more: n } when its comment
 // goes on past what was read (read n bytes and ask again).
@@ -144,9 +73,6 @@ export function oggPicture(b, whole) {
   }
   return null;
 }
-// ascii() for a long run, without spreading it as arguments all at once.
-function text(b, at, n) { let s = ''; for (let i = at; i < at + n; i += 8192) s += String.fromCharCode(...b.subarray(i, Math.min(at + n, i + 8192))); return s; }
-
 // The artwork inside a sound file: { type, bytes } or null. `read(start, end)` gives the bytes from start up to end
 // (fewer at the end of the file); `size` is the file's length, or null where it is not known yet.
 export async function audioArt(read, size) {

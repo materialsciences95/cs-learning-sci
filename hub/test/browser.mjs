@@ -2627,6 +2627,31 @@ const checks = [
     rmSync(dir, { recursive: true, force: true });
   }],
 
+  ['the quick memo button', async (t) => {
+    // ORGANIZATION.md, step 6: one press records at once (the same recorder and its rules as the "+" menu's); the
+    // Studio's records into #idea.
+    const p = await page(t, { ...COMPUTER, permissions: ['microphone'] });
+    await open(p, 'studio:/');
+    await until(p, () => document.querySelector('#quickMemoBtn'));
+    check(t, true, 'a microphone in the file list’s top row');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicBar button')].find((b) => b.textContent === 'Record an idea').click());
+    await until(p, () => /Recording/.test(document.querySelector('#gate .memo p.sub')?.textContent || ''));
+    check(t, await p.evaluate(() => /#idea/.test(document.querySelector('#gate .memo').textContent)), 'the Studio’s button records at once, saying it goes under #idea');
+    await p.waitForTimeout(1500);
+    await p.click('#gate .memo .memoBtns button:has-text("Stop")');
+    await until(p, () => document.querySelector('#gate .memo audio')?.src);
+    await p.fill('#gate .memo input', 'quick idea');
+    await p.click('#gate .memo button:has-text("Save")');
+    await until(p, () => /^Saved/.test(document.querySelector('#gate .memo p.sub')?.textContent || ''), null, 15000);
+    let tagged;
+    for (let i = 0; i < 40 && !(tagged = ((await api('/api/config')).tags || []).find((g) => g.tag === 'idea')?.items.some((it) => /quick%20idea|quick idea/.test(it.target))); i++) await p.waitForTimeout(150);
+    check(t, tagged, 'saved, read back, and put under #idea');
+    const dir = join(ws, 'Voice memos');
+    rmSync(dir, { recursive: true, force: true });
+    const c = await api('/api/config');
+    await api('/api/tags', 'POST', { base: c.revs?.tags ?? c.rev, drop: ['idea'] });
+  }],
+
   ['a memo in a note', async (t) => {
     // The engine's recorder (marginalia-engine/record) on the reader's own buttons (13 November 2026, asked: "in the
     // small flyout when you select text … and in the text inputs"): the flyout's microphone over words selected, and the
@@ -4044,11 +4069,12 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'add to it').click());
     const a2 = await waitTag('alpha', (g) => g.items.length === 3);
     check(t, a2.items.some((it) => it.target === 'cs-learning.epub'), `a book’s line has a “+” while picking, and the book goes under the tag (${a2.items.map((it) => it.target).join(', ')})`);
-    // One "+" in the list, with the ways to add in its menu, page capture last.
+    // One "+" in the list, with the ways to add in its menu, page capture last; beside it only the quick memo's
+    // microphone (ORGANIZATION.md, step 6, decided: "a quick voice memo button" in the nav's top row).
     const tools = await p.evaluate(() => [...document.querySelectorAll('#treeTools button')].filter((b) => b.offsetWidth).map((b) => b.id));
     await p.click('#newBtn');
     const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
-    check(t, tools.join() === 'newBtn' && menu.join('|') === 'Add files…|Scan pages…|Record a voice memo…|Upload a folder…|Make a tag…|Capture a page…', `one “+” over the list, its menu the six ways to add (${tools}: ${menu.join(', ')})`);
+    check(t, tools.join() === 'quickMemoBtn,newBtn' && menu.join('|') === 'Add files…|Scan pages…|Record a voice memo…|Upload a folder…|Make a tag…|Capture a page…', `one “+” over the list, its menu the six ways to add (${tools}: ${menu.join(', ')})`);
     // "Capture a page…" opens page capture (another app, SUITE.html's port 8765) in a tab of its own, sending it nothing,
     // once its whole address is shown and "Open" pressed (21 November 2026: every link out asks first; REVIEW.md 152).
     const [opened, shut, said] = await p.evaluate(() => {
@@ -4230,6 +4256,62 @@ const checks = [
     check(t, !(after.tags || []).some((g) => g.tag === 'Moving'), '  and the reader does not send the tags it had back over it');
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.id !== 'oldshelf'), moveOver: null });   // as it was before this check
+  }],
+  ['details, the Music page, the Studio', async (t) => {
+    // ORGANIZATION.md, step 6: what a track says of itself read on the device and kept on the hub; an edit written once
+    // for what is picked, field by field; the Music page's albums in track order, played from a queue made in that
+    // order; the Studio's four panels. Two tracks with ID3v2.4 tags, their names in the wrong order.
+    const safe = (n) => [(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f];
+    const id3 = (f) => {
+      const body = Object.entries(f).flatMap(([k, v]) => { const b = [3, ...new TextEncoder().encode(v)]; return [...new TextEncoder().encode(k), ...safe(b.length), 0, 0, ...b]; });
+      return new Uint8Array([...new TextEncoder().encode('ID3'), 4, 0, 0, ...safe(body.length), ...body, 0xff, 0xfb, 0x90, 0, ...new Array(2000).fill(0)]);
+    };
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Details test/b side.mp3'), { method: 'POST', body: id3({ TIT2: 'Opening', TPE1: 'Test Band', TALB: 'Test Album', TRCK: '1' }) });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Details test/a side.mp3'), { method: 'POST', body: id3({ TIT2: 'Closing', TPE1: 'Test Band', TALB: 'Test Album', TRCK: '2' }) });
+    // Fourteen more: the page is drawn again every ten as they come in, and the run goes on through all of them.
+    for (let i = 1; i <= 14; i++) await fetch(base + '/api/upload?path=' + encodeURIComponent(`Details test/more/${String(i).padStart(2, '0')}.mp3`), { method: 'POST', body: id3({ TIT2: 'More ' + i, TPE1: 'Many', TALB: 'Many tracks', TRCK: String(i) }) });
+    const p = await page(t);
+    await open(p, 'kind:music/');
+    await until(p, () => [...document.querySelectorAll('.pane.active .musicBar button')].some((b) => /read the details of/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicBar button')].find((b) => /read the details of/.test(b.textContent)).click());
+    let meta;
+    for (let i = 0; i < 60 && !((meta = await api('/api/meta')).items || []).some((e) => e.path === 'Details test/a side.mp3' && e.read?.title === 'Closing'); i++) await p.waitForTimeout(100);
+    const read = (path) => meta.items.filter((e) => e.path === path).pop()?.read;
+    check(t, read('Details test/a side.mp3')?.track === 2 && read('Details test/b side.mp3')?.album === 'Test Album', `what each track says of itself is read on the device and kept on the hub (${JSON.stringify(read('Details test/b side.mp3'))})`);
+    const allRead = () => new Set((meta.items || []).filter((e) => e.path.startsWith('Details test/') && e.read).map((e) => e.path)).size;
+    for (let i = 0; i < 100 && allRead() < 16; i++) { await p.waitForTimeout(100); meta = await api('/api/meta'); }
+    check(t, allRead() === 16, `one press reads all sixteen, the page drawn again meanwhile (${allRead()} of 16)`);
+    await until(p, () => [...document.querySelectorAll('.pane.active .musicPage summary b')].some((b) => b.textContent === 'Albums'), undefined, 10000);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Albums').click());
+    await until(p, () => [...document.querySelectorAll('.pane.active .musicPage summary b')].some((b) => b.textContent === 'Test Album'));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Test Album').click());
+    await until(p, () => [...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Test Album').parentNode.querySelectorAll('[data-path]').length === 2);
+    const order = await p.evaluate(() => [...[...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Test Album').parentNode.querySelectorAll('[data-path]')].map((x) => x.dataset.path));
+    check(t, order.join() === 'Details test/b side.mp3,Details test/a side.mp3', `the album in track order, not by name (${order.join()})`);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Test Album').querySelector('button').click());
+    await p.waitForTimeout(500);
+    const q = await p.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('queue:')); return k ? JSON.parse(localStorage.getItem(k)).list : []; });
+    check(t, q.join() === order.join(), `"play" queues the album in that order, worked out before it plays (${q.join()})`);
+    // Details of the two at once: only the field changed is written, to both.
+    // (Played from silence on a computer, the player opens in the other pane: the Music page is no longer the active one.)
+    await until(p, () => [...document.querySelectorAll('.musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Test Album')?.parentNode.querySelector('[data-path]'));
+    await p.evaluate(() => [...[...document.querySelectorAll('.musicPage summary')].find((s) => s.querySelector('b')?.textContent === 'Test Album').parentNode.querySelectorAll('[data-path]')][0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 400, clientY: 400 })));
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Details…'));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Details…').click());
+    await until(p, () => document.querySelector('#gate .detailsGrid'));
+    const shown = await p.evaluate(() => [...document.querySelectorAll('#gate .detailsGrid label')].map((l) => l.firstChild.textContent + '=' + l.querySelector('input').value).join());
+    check(t, /Title=Opening/.test(shown) && /Album=Test Album/.test(shown), `the dialog shows what the file says (${shown})`);
+    await p.evaluate(() => { const box = [...document.querySelectorAll('#gate .detailsGrid label')].find((l) => l.firstChild.textContent === 'Genre').querySelector('input'); box.value = 'Test genre'; box.dispatchEvent(new Event('input')); [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Save').click(); });
+    for (let i = 0; i < 40 && !((meta = await api('/api/meta')).items || []).some((e) => e.path === 'Details test/b side.mp3' && e.mine?.genre === 'Test genre'); i++) await p.waitForTimeout(100);
+    const mine = meta.items.filter((e) => e.path === 'Details test/b side.mp3').pop();
+    check(t, mine?.mine?.genre === 'Test genre' && !('title' in (mine?.mine || {})) && /^\d{16}-\d{4}-/.test(mine?.at?.genre || ''), `an edit is kept on the hub field by field, with its stamp, the rest left as the file says (${JSON.stringify(mine?.mine)})`);
+    // The Studio: its four panels, and its button that records into #idea.
+    await open(p, 'studio:/');
+    await until(p, () => document.querySelector('.pane.active .studioPage'));
+    const panels = await p.evaluate(() => [...document.querySelectorAll('.pane.active .studioPage summary b')].map((b) => b.textContent).join());
+    check(t, panels === 'Songs,Ideas,My tracks,Studying', `the Studio has its four panels (${panels})`);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .musicBar button')].some((b) => b.textContent === 'Record an idea')), '  and a button that records an idea');
+    await api('/api/folder?path=' + encodeURIComponent('Details test'), 'DELETE');
   }],
   ['a phone: lines, sheets, selecting', async (t) => {
     // 12 November 2026 (REVIEW.md 125): on a phone a line is its name and its keep mark; since 14 November a long press

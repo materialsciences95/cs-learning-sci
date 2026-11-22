@@ -120,6 +120,9 @@ async function loadMirrors() {
   }
 }
 
+// A thing's details (ORGANIZATION.md, step 6: 20,000 tracks are about 3 MB, most of the small store's room) are kept in
+// the larger store alone, as a refused value spills there: never in the small store at all.
+const LARGE = /^meta:/;
 export const store = {
   get(k) {
     if (PLAIN.has(k)) return lsGet(k);
@@ -128,7 +131,7 @@ export const store = {
   },
   set(k, v) {
     if (PLAIN.has(k)) return lsSet(k, v);
-    if (mode === 'plain') return MIRRORED.test(k) ? setMirrored(k, v) : lsSet(k, v);
+    if (mode === 'plain') { if (LARGE.test(k)) { let json; try { json = JSON.stringify(v); } catch (e) { return markUnsaved(k, e); } return spill(k, json); } return MIRRORED.test(k) ? setMirrored(k, v) : lsSet(k, v); }
     const json = JSON.stringify(v);
     cache.set(k, json);
     if (mode === 'open') later(() => putKv(k, json)); // while locked, nothing private is written at all
@@ -289,7 +292,7 @@ export const local = {
     vault.remove();
     mode = 'plain';
     cache.clear();
-    for (const [k, json] of values) { let v; try { v = JSON.parse(json); } catch { continue; } if (MIRRORED.test(k)) setMirrored(k, v); else lsSet(k, v); }
+    for (const [k, json] of values) { let v; try { v = JSON.parse(json); } catch { continue; } if (LARGE.test(k)) spill(k, json); else if (MIRRORED.test(k)) setMirrored(k, v); else lsSet(k, v); }   // the details back to the larger store alone
     await tail;
     for (const name of ['docs', 'files']) for (const rec of records[name]) await db.put(name, rec);
   },

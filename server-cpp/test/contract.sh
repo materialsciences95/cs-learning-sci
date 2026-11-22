@@ -633,6 +633,58 @@ for l in open(sys.argv[1]):
   echo "## three copies kept at most"; curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; print(len(json.load(sys.stdin)))'; ls -A "$R" | grep -c '^\.hub\.moveover\..*\.tags\.json$'
   curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":null,"tagFronts":[],"tagFrom":[]}' "$B/api/config"
   rm -f "$R"/.hub.moveover.*
+  # A thing's details (ORGANIZATION.md, step 6): what a file says of itself, and the user's edits field by field, the
+  # later stamp winning; the file itself never written. Shown without the file's size and time, which differ per run.
+  metas() { "$PY" -c 'import sys,json; d=json.load(sys.stdin); print(d["rev"], json.dumps([{k: e.get(k) for k in ("path","rev","read","mine","at")} for e in d["items"]], sort_keys=True))'; }
+  SUM0="$(cksum < "$R/a/1-doc.md")"
+  echo "## meta: none yet"; curl -s -b "$JAR" "$B/api/meta" | metas
+  echo "## meta: read and an edit"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","read":{"title":"From the file","artist":"Someone","track":3,"year":1999,"genre":"x\u0001y","odd":"no"},"fields":{"title":"Mine","year":2001,"bpm":120},"at":"0001760000000002-0000-dev1"}]}' "$B/api/meta" | metas
+  echo "## meta: an older stamp loses, field by field"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":"Older","album":"Newer field"},"at":"0001760000000001-0000-dev2"}]}' "$B/api/meta" | metas
+  echo "## meta: an empty value outvotes an older one"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":"","track":""},"at":"0001760000000003-0000-dev2"}]}' "$B/api/meta" | metas
+  echo "## meta: the same again changes nothing"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"title":""},"at":"0001760000000003-0000-dev2"}]}' "$B/api/meta" | metas
+  echo "## meta: bad values and a bad stamp kept out"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"year":12,"disc":1.5,"artist":7},"at":"0001760000000009-0000-dev2"},{"path":"a/1-doc.md","fields":{"album":"no stamp"},"at":"yesterday"}]}' "$B/api/meta" | metas
+  echo "## meta: no file, outside, hidden: left out"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/none.md","read":{"title":"x"}},{"path":"../x","read":{"title":"x"}},{"path":"a","read":{"title":"x"}},{"path":"hub.json","read":{"title":"x"}},{"path":"notes/notes.json","read":{"title":"x"}},{"path":".hub-meta.jsonl","read":{"title":"x"}}]}' "$B/api/meta" | metas
+  echo "## meta: an edit alone reads nothing (no read, no size)"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/2-doc.md","fields":{"album":"Edited first"},"at":"0001760000000004-0000-dev1"}]}' "$B/api/meta" | "$PY" -c 'import sys,json; e=json.load(sys.stdin)["items"][0]; print("read" in e, "size" in e, "changed" in e, e["mine"])'
+  echo "## meta: a file that says nothing, read"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/2-doc.md","read":{}}]}' "$B/api/meta" | metas
+  # The size and time kept are the version read: an edit alone leaves them; the same read of a changed file is written.
+  yearof() { "$PY" -c 'import sys,json,datetime; e=json.load(sys.stdin)["items"][0]; print(datetime.datetime.fromtimestamp(e["changed"]/1000, datetime.timezone.utc).year, e["rev"])'; }
+  printf 'tune' > "$R/a/tune.mp3"; touch -t 202006150000 "$R/a/tune.mp3"
+  echo "## meta: read, its time kept"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/tune.mp3","read":{"title":"Tune"}}]}' "$B/api/meta" | yearof
+  touch -t 202106150000 "$R/a/tune.mp3"
+  echo "## meta: then changed and edited: the time read kept"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/tune.mp3","fields":{"genre":"Folk"},"at":"0001760000000005-0000-dev1"}]}' "$B/api/meta" | yearof
+  echo "## meta: read again, the same: written, its new time"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/tune.mp3","read":{"title":"Tune"}}]}' "$B/api/meta" | yearof
+  # What is locked to this device is left out and counted ("held"); once unlocked, it is there from 0.
+  heldof() { "$PY" -c 'import sys,json; d=json.load(sys.stdin); print(d.get("held"), sorted({e["path"] for e in d["items"]}))'; }
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"b/pic.png","read":{"title":"Behind a lock"}}]}' "$B/api/meta"
+  LOCKED="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; l=json.load(sys.stdin).get("locks") or {}; l["b"]={"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="}; print(json.dumps({"locks":l}))')"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d "$LOCKED" "$B/api/config"
+  echo "## meta: locked, held back"; curl -s -b "$JAR" "$B/api/meta" | heldof
+  echo "## meta: locked, an edit left out"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"b/pic.png","fields":{"title":"planted"},"at":"0001760000000006-0000-dev1"}]}' "$B/api/meta" | heldof
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"b","password":"open sesame"}' "$B/api/unlock"
+  echo "## meta: unlocked, there from 0"; curl -s -b "$JAR" "$B/api/meta" | heldof
+  UNLOCKED="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; l=json.load(sys.stdin).get("locks") or {}; l.pop("b",None); print(json.dumps({"locks":l}))')"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d "$UNLOCKED" "$B/api/config"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"b"}' "$B/api/lock"
+  # A line left torn (an append cut short) spoils only itself: the next is written on a line of its own.
+  printf '{"path":"a/1-doc.md","rev":' >> "$R/.hub-meta.jsonl"
+  echo "## meta: after a torn line"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"disc":2},"at":"0001760000000010-0000-dev2"}]}' "$B/api/meta" >/dev/null; curl -s -b "$JAR" "$B/api/meta" | "$PY" -c 'import sys,json; d=json.load(sys.stdin); print(len(d["items"]), [e["mine"].get("disc") for e in d["items"] if e["path"]=="a/1-doc.md"][-1])'
+  # Written again, each path's last line only, once it has grown past twice what it was (and past 1 MB); nothing left over.
+  "$PY" -c 'import sys,json
+p=sys.argv[1]; lines=[l for l in open(p) if l.strip().endswith("}")]
+last=[l for l in lines if json.loads(l)["path"]=="a/2-doc.md"][-1]
+open(p,"a").write(last*8000)' "$R/.hub-meta.jsonl"
+  echo "## meta: written again once it has doubled"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/1-doc.md","fields":{"genre":"Compacted"},"at":"0001760000000011-0000-dev2"}]}' "$B/api/meta" >/dev/null
+  wc -l < "$R/.hub-meta.jsonl" | tr -d ' '; ls -A "$R" | grep -c '\.hub-meta\.jsonl\..*\.tmp$'
+  curl -s -b "$JAR" "$B/api/meta" | metas
+  rm -f "$R/a/tune.mp3"
+  echo "## meta: since"; curl -s -b "$JAR" "$B/api/meta?since=1" | metas
+  echo "## meta: since now"; curl -s -b "$JAR" "$B/api/meta?since=99" | metas
+  req "meta: a bad since"       body "$B/api/meta?since=-1"
+  req "meta: no items"          body -X PUT "${J[@]}" -d '{}' "$B/api/meta"
+  req "meta: too many at once"  body -X PUT "${J[@]}" -d "{\"items\":[$("$PY" -c 'print(",".join(["{\"path\":\"a/1-doc.md\"}"]*501))')]}" "$B/api/meta"
+  echo "## meta: the file is not written"; [ "$(cksum < "$R/a/1-doc.md")" = "$SUM0" ] && echo same
+  echo "## meta: not served"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" "$B/raw/.hub-meta.jsonl"
+  rm -f "$R/.hub-meta.jsonl"
   # A damaged notes file is left alone, and says so.
   cp "$R/notes/notes.json" "$WORK/notes.keep"; printf '[{"id":"broken' > "$R/notes/notes.json"
   req "note onto a damaged file" body -X POST "${J[@]}" -d '{"doc":"a/1-doc.md","text":"must not wipe"}' "$B/api/notes"
