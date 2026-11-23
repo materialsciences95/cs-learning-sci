@@ -2285,3 +2285,8 @@ Parse EPUB and PDF into a stable structure of pages / sections / paragraphs with
 - [ ] Live prompt refresh, answers mapped back to application forms, source roundup navigation, application deep links. Snapshot prompt embeds are the first step; the user preferred them to a forms panel.
 - [x] Follow-up regression check: Ctrl+W from inside Writings flushes the just-typed draft before removing the frame (four desktop shortcut assertions now). Existing `Writings, an app of the hub` scenario also passed, all ten assertions covering notes, source navigation, picture galleries and publication.
 - [x] Shortcut help names Ctrl+W/Cmd+W's browser-window reservation separately from number-key tab selection; Alt+W remains the fallback.
+
+## Organization / migration parallel thread (22 November 2026)
+
+- [x] Uploaded ORGANIZATION.md and MIGRATION-READINESS.md match repository copies exactly. Remote `claude/new-system` remains `6f3c358`; PRs 83/85/86 are merged. Step 8b is upload merge already built with step 4; reader-wide one-copy handling/works remain, rather than treating step 8 as wholly absent.
+- [~] G1 claimed on `feature/notebook-writings-ux-thread`: make thumbnail checks independent, give tags content-derived thumbnails like collections, then measure the browser/offline suites. Full gate remains subject to twice-full-suite and joint-CI requirements; no live migration started.

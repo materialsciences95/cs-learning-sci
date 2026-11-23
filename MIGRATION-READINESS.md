@@ -7,12 +7,11 @@ The user's own steps for the day of the migration are at the end ("Runbook").
 
 ## Where things are (22 November 2026)
 
-- **Branch**: pull request 85, `claude/intelligent-lamport-1e1mmo` into `claude/new-system` (a draft). Its description
-  holds the asks and the task list; keep it in step with this file.
+- **Branch evidence, checked 22 November 2026**: PR 85 is merged (`63302aa`), as are PR 86 (`2234b3e`) and step 8 first part, PR 83 (`7cca4b5`). The active feature branch builds on `claude/new-system` at `6f3c358`; do not branch from the old draft PR head or infer current CI status from these merges.
 - **`claude/new-system`** holds `ORGANIZATION.md` steps 1 to 7 (Kinds, nested tags, collections as groups of tags,
   uploads flattened, locks and Move over, details, the sync dialog, sheets folded in). It is 26 commits ahead of `main`;
   `main` has 5 it lacks (themes, affirmations; PR 71 was reverted there so the organization work stays on
-  `claude/new-system`). Step 8 (content identity) is not built.
+  `claude/new-system`). Step 8 is partly built: index/pass, upload merge, exact sets and origin are in; one-copy reader behavior and works are not complete. The ahead/behind counts here are historical.
 - **Organize**: `openOrganize`, `orgFiles`, `orgApply` (and the `org*` functions between them) in `hub/app.js`;
   `hub/js/organize.js` (`APPLY_STEPS`: copy, folders, renames, tags, collections, alike, details, names, remove);
   `hub/js/rename.js` (names by pattern); `hub/js/find.js` (its find box, and the reader's search). `REVIEW.md` 164 to
@@ -47,7 +46,9 @@ The user's own steps for the day of the migration are at the end ("Runbook").
 G1 to G7 come before a full migration; G8 and G9 are the user's devices and the merge. In order where they depend on
 each other: G1 first (every later gate leans on the suite), G2 before G3.
 
-### [ ] G1. A suite that can be trusted
+### [~] G1. A suite that can be trusted
+
+Claimed: `feature/notebook-writings-ux-thread`, 22 November 2026 (organization/migration parallel agent). Compare the uploaded documents with the checkout before changing gates: both attachments are identical to these files. Current remote `claude/new-system` is `6f3c358`; PRs 83, 85 and 86 are merged there. Step 8a and upload merge (8b, built with step 4) exist; reader-wide same-byte folding/one retained copy and works remain. The original baseline below is historical, not a fresh test result. Targeted Writings now passes on this feature branch (parent checkpoint). G1 stays open until both complete suites pass twice and the required joint CI is green.
 
 - **Why**: every later gate is proved by the browser suite and `test:offline`; while they are red for known reasons, a
   new failure hides among them.
