@@ -381,3 +381,7 @@ The C++ server measures the folder once and then keeps count as it writes (uploa
 - files are sent and received a piece at a time, never held whole in memory
 - an error in one connection ends that connection only
 - listens on `127.0.0.1` unless started with `--host 0.0.0.0`
+
+### Writings navigation links (reader, 22 November 2026)
+
+`/?doc=app%3Awritings&writing=<piece-id>&workspace=<root>` opens a piece in the named workspace. This is reader navigation, not a server data API or a grant of access. The current workspace must match; missing/taken-out pieces are reported, with no fallback to another draft. Existing pairing, locks and local copies continue to apply. Links contain no draft contents. The reader's authenticated Writings frame can request `pieceLink` with `piece`, receiving `url`; `load` includes `requestedPiece` and `wrongWorkspace` for initial navigation. `selectedPiece` keeps navigation current when another piece is chosen.

@@ -109,3 +109,7 @@ The user asked to start implementation and push frequently. First deliverable: l
 - [ ] Next slice: return-to-application navigation and source context; then desktop/Notebook identity mapping. Automatic piece creation, editor replacement and migration are deferred.
 
 Do not open a separate PR: CLAUDE.md reserves a joint PR for the outstanding project threads.
+
+### First implementation checkpoint
+
+Hub piece links implemented and checked on desktop and phone Chromium (eight navigation assertions; 16 model checks). Notebook linking is being built on the matching feature branch in job-app-app. The user additionally requested application documents and forms available while in Writings: add a companion view beside the editor, with a phone sheet preserving the draft/caret. This requires a separate authenticated application-context/navigation contract; a plain outbound link alone does not satisfy it. Do not weaken the hub's framing policy to embed an arbitrary URL.

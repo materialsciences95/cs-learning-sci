@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
+import Weave from '../js/weave.js';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
@@ -258,6 +259,34 @@ const savedLine = (p) => p.evaluate(() => document.getElementById('saved').textC
 
 // ---- the checks ---------------------------------------------------------------------------
 const checks = [
+  ['Writings piece links', async (t) => {
+    const data = join(ws, 'Apps', 'Writings', 'writings.json');
+    const model = Weave.clean(null), st = '0001800000000000-0000-links';
+    Weave.newPiece(model, 'Linked fellowship', st, 'linked-piece');
+    Weave.newPiece(model, 'Another draft', st, 'other-piece');
+    mkdirSync(dirname(data), { recursive: true }); writeFileSync(data, JSON.stringify(model));
+    const root = (await api('/api/config')).root;
+    const link = (id, workspace = root) => base + '/?' + new URLSearchParams({ doc: 'app:writings', writing: id, workspace });
+    for (const opts of [COMPUTER, PHONE]) {
+      const p = await page(t, opts);
+      const frame = async () => { const f = p.frameLocator('iframe.hubApp[data-app="writings"]'); await f.locator('#status').filter({ hasText: /./ }).waitFor(); return f; };
+      await p.goto(link('linked-piece'));
+      let f = await frame();
+      await f.locator('#title').filter({ hasText: 'Linked fellowship' }).waitFor();
+      check(t, await f.locator('#title').textContent() === 'Linked fellowship', 'the linked piece opens rather than the most recent piece');
+      await f.locator('#pieceBtn').click();
+      await f.getByRole('button', { name: 'Link to this piece', exact: false }).click();
+      const copied = await f.getByLabel('Piece link').inputValue();
+      check(t, copied === link('linked-piece'), 'the selectable piece link carries its workspace and stable id');
+      await p.goto(link('missing-piece')); f = await frame();
+      await f.locator('#status').filter({ hasText: 'not available' }).waitFor();
+      check(t, !(await f.locator('#title').textContent()).includes('Another draft'), 'a missing piece does not fall back to an unrelated draft');
+      await p.goto(link('linked-piece', 'another-workspace')); f = await frame();
+      await f.locator('#status').filter({ hasText: 'another workspace' }).waitFor();
+      check(t, !(await f.locator('#title').textContent()).includes('Linked fellowship'), 'a link from another workspace does not select a local piece');
+    }
+    rmSync(dirname(data), { recursive: true, force: true });
+  }],
   ['storage', async (t) => {
     const p = await page(t);
     let free = 2 ** 30, requests = 0;

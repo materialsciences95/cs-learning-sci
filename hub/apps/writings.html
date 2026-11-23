@@ -1644,6 +1644,7 @@ function openPiece(id) {
   send();
   piece = id ? state.pieces[id] || null : null;
   setPref('piece', piece?.id || '');
+  if (inHub) tell({ w: 'selectedPiece', piece: piece?.id || '' });
   draw();
   closeSheet();
   if (!phone.matches) putCaret(blocks()[0], 0, true);
@@ -1697,6 +1698,19 @@ function pieceMenu() {
   if (pub) items.push({ label: 'Back to a draft', small: 'the published page stays as it was', run: () => { Weave.setField(p, 'state', 'draft', stamp()); changed.add(p.id); later(); toast('A draft again. Its published page on the hub stays as it was until you publish again.'); } });
   items.push({ label: 'Tags…', small: F(p, 'tags', []).length ? '#' + F(p, 'tags', []).join(' #') : 'none', run: askTags });
   items.push({ label: F(p, 'featured', false) ? 'Not featured' : 'Featured', small: '★ first in your pieces; published, also under #writings:featured', run: () => { Weave.setField(p, 'featured', !F(p, 'featured', false), stamp()); changed.add(p.id); later(); } });
+  if (inHub) items.push({ label: 'Link to this piece', small: 'keep it with an application', run: async () => {
+    flushNow();
+    const a = await ask({ w: 'pieceLink', piece: p.id });
+    if (!a.url) return toast('This piece’s link is not available.');
+    openSheet('piece-link', 'Link to this piece', (body, foot) => {
+      const hint = el('p', '', 'Open this link on a device paired with this hub. Keep it with an application to return to this piece.');
+      const input = el('input'); input.readOnly = true; input.value = a.url; input.setAttribute('aria-label', 'Piece link'); input.style.width = '100%'; input.onclick = () => input.select();
+      body.append(hint, input);
+      const copy = el('button', '', 'Copy link'); copy.type = 'button';
+      copy.onclick = async () => { try { await navigator.clipboard.writeText(a.url); toast('Piece link copied.'); } catch { input.focus(); input.select(); toast('Link selected. Copy it with your device’s copy command.'); } };
+      foot.append(copy);
+    });
+  } });
   items.push({ label: 'Copy as markdown', run: async () => { try { await navigator.clipboard.writeText(Weave.toMarkdown(p, { front: false })); toast('Copied as markdown.'); } catch { toast('The browser did not allow copying here.'); } } });
   items.push({ label: 'Save as a markdown file', run: () => { const a = el('a'); a.href = URL.createObjectURL(new Blob([Weave.toMarkdown(p)], { type: 'text/markdown' })); a.download = Weave.slugFor(state, p) + '.md'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } });
   items.push({ label: 'New piece', run: newPiece });
@@ -1837,9 +1851,12 @@ function applyLook(look) {
   if (look.dark != null) document.documentElement.style.colorScheme = look.dark ? 'dark' : 'light';
 }
 async function start() {
+  let requestedPiece = '', wrongWorkspace = false;
   if (inHub) {
     const a = await ask({ w: 'load' });
     applyLook(a.look);
+    requestedPiece = typeof a.requestedPiece === 'string' ? a.requestedPiece : '';
+    wrongWorkspace = a.wrongWorkspace === true;
     if (typeof a.device === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(a.device)) device = a.device;
     for (const [k, v] of Object.entries(a.prefs || {})) prefs.set(k, v);
     state = Weave.parse(a.state || 'null');
@@ -1853,6 +1870,10 @@ async function start() {
   seeStamp(Weave.latest(state));
   const want = getPref('piece'), live = Object.values(state.pieces).filter((p) => F(p, 'state') !== 'gone').sort((x, y) => pieceTime(y) - pieceTime(x));
   piece = (want && state.pieces[want] && F(state.pieces[want], 'state') !== 'gone') ? state.pieces[want] : live[0] || null;
+  if (requestedPiece) {
+    piece = !wrongWorkspace && state.pieces[requestedPiece] && F(state.pieces[requestedPiece], 'state') !== 'gone' ? state.pieces[requestedPiece] : null;
+    if (!piece) say(wrongWorkspace ? 'This link belongs to another workspace. Open that workspace, then open the link again.' : 'This piece is not available here. It may not have synced to this device yet, or it was taken out.', true);
+  }
   ready = true;
   if (getPref('controls')) { $('#controls').hidden = false; $('#textBtn').setAttribute('aria-pressed', 'true'); }
   draw();

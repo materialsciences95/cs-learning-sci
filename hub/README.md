@@ -236,3 +236,5 @@ All front pages are editable in the reader with "edit front page". They are the 
 ```
 
 A reply written in the reader is a note of its own with `"replyTo": "<id of the note it answers>"`. Notes changed from the reader carry `"stamps": { "text", "type", "place" }`, when each part was last changed (`server-cpp/API.md`, "Stamps"); a note written by hand needs neither.
+
+Writings: **This piece → Link to this piece** exposes a selectable link for keeping with a Notebook application. Another device must reach the same hub and workspace and have access; the link itself grants none. `node test/browser.mjs 'Writings piece links'` checks selection, link generation, missing pieces and workspace mismatches on phone and desktop. These links do not migrate drafts or join the two sync systems.

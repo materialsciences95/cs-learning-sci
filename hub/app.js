@@ -12227,6 +12227,7 @@ const appDataDue = () => HUB_APPS.filter((a) => store.get(appDataKey(a))?.due);
 // What the app may ask: `load`, `save` (pieces), `pick` (the Bring in dialog, wrPick), `search` (the hub's search, with
 // what it opens going beside the writing: openDoc), `source` (where something brought in is from, opened beside),
 // `openPublished`. It gets nothing else of the reader's: the notes it is shown are those picked in the reader's dialog.
+const wrInitialQuery = new URLSearchParams(location.search);
 const WRITINGS = HUB_APPS.find((a) => a.id === 'writings');
 const WR_PUB = 'Apps/Writings/';
 const wrPrefix = () => 'app writings ' + encodeURIComponent(config.root) + ' ';
@@ -12377,6 +12378,12 @@ function wrLook() {
   return { vars, font: cs.getPropertyValue('--body').trim() || undefined };
 }
 async function wrMessage(d, answer, frame) {
+  if (d.w === 'selectedPiece') {
+    if (typeof d.piece === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(d.piece)) {
+      wrInitialQuery.set('writing', d.piece); wrInitialQuery.set('workspace', config.root);
+    } else { wrInitialQuery.delete('writing'); wrInitialQuery.delete('workspace'); }
+    chrome(); return;
+  }
   if (d.w === 'outline') { frame.wrOutline = wrOutlineOf(d); return; }   // its headings, for the contents button (pageOutline)
   if (d.w === 'pic') return answer({ blob: await wrPicBlob(d.path) });
   if (d.w === 'addPics') return answer(await wrAddPics(d));
@@ -12389,7 +12396,20 @@ async function wrMessage(d, answer, frame) {
     if (ok(d.path)) openGallery(items, 'p:' + d.path); else sayHere('That picture is not to be had here.');
     return answer({ ok: true });
   }
-  if (d.w === 'load') return answer({ ...(await wrLoad()), prefs: store.get(appPrefsKey(WRITINGS)) || {} });
+  if (d.w === 'pieceLink') {
+    if (typeof d.piece !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(d.piece)) return answer({});
+    const url = new URL(location.href);
+    url.search = new URLSearchParams({ doc: 'app:writings', writing: d.piece, workspace: config.root }).toString();
+    url.hash = '';
+    return answer({ url: url.href });
+  }
+  if (d.w === 'load') {
+    const query = wrInitialQuery, requested = query.get('writing');
+    const linked = query.get('doc') === 'app:writings' && requested;
+    return answer({ ...(await wrLoad()), prefs: store.get(appPrefsKey(WRITINGS)) || {},
+      requestedPiece: linked ? requested : undefined,
+      wrongWorkspace: !!linked && query.get('workspace') !== config.root });
+  }
   if (d.w === 'save' && d.pieces && typeof d.pieces === 'object') return answer(await wrSave(d.pieces));
   if (d.w === 'pick') return answer({ items: await wrPick() });
   if (d.w === 'search') { wrSearch(); return answer({ ok: true }); }
@@ -15233,7 +15253,14 @@ function chrome({ notes: withNotes = true } = {}) {
   $('mTools').hidden = !isPdf(activeDoc());
   $('mFind').hidden = !findable(activeDoc());
   $('mTools').setAttribute('aria-pressed', !!state.pdfTools);
-  if (activeDoc()) history.replaceState(null, '', '?doc=' + encodeURIComponent(activeDoc()));
+  if (activeDoc()) {
+    const query = new URLSearchParams({ doc: activeDoc() });
+    if (activeDoc() === 'app:writings' && wrInitialQuery.get('writing')) {
+      query.set('writing', wrInitialQuery.get('writing'));
+      query.set('workspace', wrInitialQuery.get('workspace') || '');
+    }
+    history.replaceState(null, '', '?' + query);
+  }
   noteWhere();
   save();
 }
@@ -22870,7 +22897,7 @@ function showKeys() {
   renderTree();
   await buildPanes();
 
-  const want = new URLSearchParams(location.search).get('doc');
+  const want = wrInitialQuery.get('doc');
   const hash = decodeURIComponent(location.hash.slice(1));
   const asked = !!want && !!docOf(want) && want !== activeDoc();   // opened at another document by its address, not a reload of where it was
   if (asked) await openDoc(want, { hash, starting: true });
@@ -22878,7 +22905,7 @@ function showKeys() {
   focusTree();   // the list starts short, at where you are
   // In Search mode the reader opens on the search (21 November 2026, asked: "Search mode … opens to search modal"),
   // unless it was opened at another document by its address. Not while the device is locked or a dialog is up.
-  if (seekOn() && !asked && gate.hidden) openSeek();
+  if (seekOn() && !asked && want !== 'app:writings' && gate.hidden) openSeek();
   renderNet();
   flush(); // anything left waiting from last time
   resumeHeard().catch(() => {});   // what was playing when the reader was last closed, ready again, paused

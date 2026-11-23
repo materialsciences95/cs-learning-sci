@@ -2271,3 +2271,9 @@ Parse EPUB and PDF into a stable structure of pages / sections / paragraphs with
 - [ ] Concept map as a home view
 - [ ] Interactive visualisations (function arrow diagrams, pigeonhole, truth tables), proof stepper
 - [ ] Maths ↔ code side by side per concept
+
+## Notebook and Writings bridge (22 November 2026)
+
+- [x] Stable piece links: This piece → Link to this piece. URL identifies hub, workspace and piece; opening a missing/taken-out piece or another workspace reports the problem rather than substituting a draft. Existing authentication still applies. `node test/browser.mjs 'Writings piece links'`: eight assertions, phone and desktop; Writings model suite: 16 passed.
+- [ ] Application companion view while writing (user requested): browse listing requirements, forms and application documents beside Writings; on phone use a sheet that leaves the draft/caret intact. Must use the actual linked application, retain local unsaved edits, and respect cross-origin framing/authentication; do not send application text through URL parameters.
+- [ ] Return-to-application links and source context, then shared desktop/Notebook application identity. See `docs/threads/notebook-writings-ux.md`. No data migration or editor replacement yet. WebKit and Windows not tested.
