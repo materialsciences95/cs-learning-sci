@@ -2657,7 +2657,7 @@ const checks = [
   ['typefaces', async (t) => {
     const p = await page(t);
     const fonts = [];
-    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url()); });
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url()); });   // TAATAP's word is on every page, in its own face: not a typeface chosen
     await open(p, 'c-lessons-project/README.md');
     const before = fonts.length;
     await p.evaluate(() => document.getElementById('settingsBtn').click());
@@ -2939,7 +2939,7 @@ const checks = [
     // the reader's own themes' titles as before; a UI typeface fetched only once chosen, and used (REVIEW.md 80).
     const p = await page(t);
     const fonts = [];
-    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url().split('/').pop()); });
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url().split('/').pop()); });   // not TAATAP's own face, fetched with every page
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane.active .md h1'));
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
