@@ -245,3 +245,5 @@ The desktop shortcut check also closes Writings while a draft has just been type
 Application prompt embeds copied from Notebook can include their original Hub roundup. Choose **Open source roundup** on the prompt to open it in a reader tab. The source resolves in the current workspace and follows the Hub's usual access rules.
 
 When a copied prompt includes a Notebook link, **Open application in Notebook** shows the destination before opening it. Notebook opens the application by ID when that device has a synced copy.
+
+Pasting the same application's prompts again (23 November 2026) brings the ones already in the piece up to date where they are and adds only the new ones; the answers under them are left alone. An older copy of the reader cannot cut a prompt down for the other devices (`npm run test:writings`, 19 checks). The browser check of Ctrl+W waits for the front page to be drawn.

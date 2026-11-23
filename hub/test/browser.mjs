@@ -279,6 +279,7 @@ const checks = [
       window.dispatchEvent(event); return event.defaultPrevented;
     });
     await until(p, (doc) => document.querySelector('.pane.active .tab.active')?.title !== doc, doc);
+    await until(p, () => !!document.querySelector('.pane.active .library.home'));   // the front page is drawn a moment after its tab (the pane is "loading" until then)
     check(t, prevented && await p.evaluate(() => !!document.querySelector('.pane.active .library.home')), 'Ctrl+W is consumed and the last tab returns Home');
     await open(p, 'app:writings');
     const f = p.frameLocator('iframe.hubApp[data-app="writings"]');
@@ -307,7 +308,7 @@ const checks = [
         body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
       }, payload);
       const prompt = f.locator('.application-prompt').last();
-      await prompt.filter({ hasText: 'Describe your research.' }).waitFor();
+      await prompt.filter({ hasText: 'Describe your research' }).waitFor();
       check(t, await prompt.locator('.t').evaluate(e => getComputedStyle(e).fontStyle) === 'italic' && await prompt.locator('input, textarea').count() === 0, 'an italic embed rather than a form field');
       await prompt.locator('xpath=following-sibling::*[1]').click();
       await p.keyboard.type('My research answer.');
@@ -315,8 +316,17 @@ const checks = [
       for (let i = 0; i < 100 && !(existsSync(savedPath) && readFileSync(savedPath, 'utf8').includes('My research answer.')); i++) await p.waitForTimeout(100);
       check(t, existsSync(savedPath) && readFileSync(savedPath, 'utf8').includes('My research answer.'), 'the answer is written to the hub before reloading');
       await p.reload();
-      await f.locator('.application-prompt').last().filter({ hasText: 'Describe your research.' }).waitFor();
+      await f.locator('.application-prompt').last().filter({ hasText: 'Describe your research' }).waitFor();
       check(t, await f.locator('#body').textContent().then(text => text.includes('My research answer.')), 'prompt and answer survive save and reload');
+      // Pasted again with the requirement reworded: the prompt there is brought up to date, not put in a second time.
+      const before = await f.locator('.application-prompt').count(), reworded = `Describe your research for a ${opts === PHONE ? 'phone' : 'computer'}.`;
+      await f.locator('#body').evaluate((body, text) => {
+        const data = new DataTransfer(); data.setData('text/plain', text);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, payload.replace('Describe your research.', reworded));
+      await f.locator('.application-prompt').filter({ hasText: reworded }).waitFor();
+      for (let i = 0; i < 100 && !readFileSync(savedPath, 'utf8').includes(reworded); i++) await p.waitForTimeout(100);
+      check(t, await f.locator('.application-prompt').count() === before && readFileSync(savedPath, 'utf8').includes(reworded) && await f.locator('#body').textContent().then(text => text.includes('My research answer.')), `pasted again, the prompt is brought up to date where it is, the answer kept (${before} before, ${await f.locator('.application-prompt').count()} after)`);
       await f.getByRole('button', { name: /Open application in Notebook/ }).last().click();
       await p.locator('.outAsk .outUrl').waitFor();
       check(t, await p.locator('.outAsk .outUrl').textContent() === applicationUrl, 'the original application opens through the reader’s external-link confirmation');

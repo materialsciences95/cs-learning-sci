@@ -391,3 +391,5 @@ Application prompt embeds (reader-only): Writings `e` blocks may have `emb.kind 
 The optional `roundupPath` in `NOTEBOOK-PROMPTS/1` and the application embed refers to a relative document path. The reader resolves it under the active workspace and applies the same lock checks as for other embedded sources.
 
 An application prompt can also carry `applicationUrl`. Writings accepts HTTPS and local HTTP URLs with the matching `application` ID. It strips extra query parameters and the fragment, rejects credentials, and uses the existing external navigation confirmation.
+
+Pasted again, a prompt with the same `applicationId` and `field` as one in the piece replaces that one's `emb` under a new stamp; it is not added twice. On the same stamp an `emb` of kind `application` is kept over any other value (an older reader's cut-down copy of it).

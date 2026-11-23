@@ -129,3 +129,17 @@ A Notebook application started from a synced Hub roundup now carries its source 
 Prompts can link back to Notebook. A paired Notebook uses its companion address, so another device with the same synced application can follow the link. Writings asks before leaving the Hub. Tests cover selecting the application by ID and opening the confirmation on phone and desktop Chromium.
 
 The targeted `writings,keys` offline suite passed. It covered saving with the Hub stopped, merging edits after reconnecting, and retaining drafts when keyboard navigation leaves Writings.
+
+### Reviewed and continued by Claude — 23 November 2026
+
+The user asked for this work to be continued in the project's threads. It was reviewed against a real `hubd` built here and continues on `claude/project-thread-xmakco` (this branch plus the commits below). Please do not keep pushing to `feature/notebook-writings-ux-thread` in parallel: start from `claude/project-thread-xmakco`, or the two will diverge.
+
+The project's rule stands, whatever the note above says about an intended PR: several threads are working at once (migration readiness, organization step 8b, keyboard shortcuts), so no separate PR; one joint PR into `claude/new-system` when all are done.
+
+Found and fixed (details: `REVIEW.md` 175, 176; `TODO.md`, "Reviewed and carried on"):
+
+- An older cached reader (a phone opens one reload late) reads an application prompt as a plain note, keeps its stamp, and the merge's tie-break preferred that cut-down copy, so it would have replaced the full prompt on every device. "Update devices before editing" was not a safe mitigation. The merge now keeps the full prompt.
+- The Ctrl+W browser check raced the front page being drawn and failed on first run.
+- Pasting the same prompts twice duplicated them. A second paste now updates the existing prompt (same application and field) in place and adds only new ones.
+
+Still open, in order: reconcile `closeTab` with the keyboard shortcuts thread (agreed: `mod+w`, `ctrl+w`, `alt+w`); confirm whether Ctrl+W/Cmd+W reaches an installed window at all; the Notebook side in job-app-app was not readable from this session and is unreviewed; the four "Questions for the next discussion" above still need the user's answers before the companion view, identity mapping or any draft migration.

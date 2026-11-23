@@ -251,6 +251,10 @@ const Weave = (() => {
     if (!y) return x;
     if (!x) return y;
     if (y[1] !== x[1]) return y[1] > x[1] ? y : x;
+    // A reader from before application prompts (23 November 2026) reads one as a plain note and keeps the stamp: its
+    // copy is the same thing with less in it, so the whole one stays, whichever comes first, and both sides agree.
+    const whole = (v) => isObj(v) && v.kind === 'application';
+    if (whole(x[0]) !== whole(y[0])) return whole(y[0]) ? y : x;
     return JSON.stringify(y[0]) > JSON.stringify(x[0]) ? y : x;
   };
   const val = (r, d) => (Array.isArray(r) ? r[0] : d);
@@ -297,6 +301,24 @@ const Weave = (() => {
       if (payload.prompts.some((e) => !e || typeof e.label !== 'string' || typeof e.text !== 'string' || e.text.length > MOST.emb || e.label.length > 1000)) return [];
       return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, applicationUrl: payload.applicationUrl, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
     } catch { return []; }
+  }
+  // Prompts pasted again (23 November 2026): one this piece has already (the same application and field, not taken
+  // out) is brought up to date where it is, the answer under it untouched; `fresh` are those it has not, `changed` the
+  // blocks written again. So an application's prompts copied twice are in the piece once.
+  function refreshPrompts(piece, embs, st) {
+    const out = { fresh: [], changed: [], same: 0 }, have = new Map();
+    for (const b of Object.values(piece?.b || {})) {
+      const e = val(b.emb, null);
+      if (!val(b.gone, false) && val(b.kind, 'p') === 'e' && e?.kind === 'application') have.set(e.applicationId + '\n' + e.field, b);
+    }
+    for (const emb of embs || []) {
+      if (emb?.kind !== 'application') continue;
+      const key = emb.applicationId + '\n' + emb.field, b = have.get(key);
+      if (!b) { if (!out.fresh.some((e) => e.applicationId + '\n' + e.field === key)) out.fresh.push(emb); continue; }
+      if (JSON.stringify(val(b.emb, null)) === JSON.stringify(emb)) { out.same++; continue; }
+      b.emb = reg(emb, st); out.changed.push(b.id);
+    }
+    return out;
   }
   // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
   // at the root), with what it shows in words and its size in pixels when known, so its room is kept before it loads.
@@ -645,7 +667,7 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, applicationPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
@@ -781,9 +803,9 @@ function drawEmb(d, e) {
   d.contentEditable = 'false';
   d._emb = e || null;
   d.replaceChildren();
+  d.classList.toggle('application-prompt', e?.kind === 'application');
   if (!e) return;
   if (e.kind === 'application') {
-    d.classList.add('application-prompt');
     const prompt = el('div', 't'); prompt.style.fontStyle = 'italic'; prompt.textContent = e.text || e.where;
     d.append(prompt, el('div', 'src', [e.docTitle, e.where].filter(Boolean).join(' · ') + ' · application prompt'));
     if (inHub && e.roundupPath) {
@@ -1501,7 +1523,17 @@ body.addEventListener('paste', (e) => {
   beforeShape();
   const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
   const prompts = Weave.applicationPrompts(text);
-  if (prompts.length) { bringIn(prompts); return; }
+  if (prompts.length) {
+    // Prompts this piece has already are brought up to date where they are, never put in twice (Weave.refreshPrompts).
+    commit();
+    const r = piece ? Weave.refreshPrompts(piece, prompts, stamp()) : { fresh: prompts, changed: [], same: 0 };
+    for (const id of r.changed) { const d = blocks().find((x) => x.dataset.id === id); if (d) drawEmb(d, piece.b[id].emb[0]); }
+    if (r.changed.length) { changed.add(piece.id); later(); }
+    if (r.fresh.length) bringIn(r.fresh);
+    const said = [r.fresh.length && `${r.fresh.length} brought in`, r.changed.length && `${r.changed.length} brought up to date`, r.same && `${r.same} already here`].filter(Boolean).join(', ');
+    if (r.changed.length || r.same) toast(said.charAt(0).toUpperCase() + said.slice(1) + '.');
+    return;
+  }
   // A picture copied (a screenshot, a picture from a page): into the piece as a picture, not its address as words.
   const pics = picFiles(e.clipboardData);
   if (pics.length && !text.trim()) { addPictures(pics); return; }

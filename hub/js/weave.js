@@ -55,6 +55,10 @@ const Weave = (() => {
     if (!y) return x;
     if (!x) return y;
     if (y[1] !== x[1]) return y[1] > x[1] ? y : x;
+    // A reader from before application prompts (23 November 2026) reads one as a plain note and keeps the stamp: its
+    // copy is the same thing with less in it, so the whole one stays, whichever comes first, and both sides agree.
+    const whole = (v) => isObj(v) && v.kind === 'application';
+    if (whole(x[0]) !== whole(y[0])) return whole(y[0]) ? y : x;
     return JSON.stringify(y[0]) > JSON.stringify(x[0]) ? y : x;
   };
   const val = (r, d) => (Array.isArray(r) ? r[0] : d);
@@ -101,6 +105,24 @@ const Weave = (() => {
       if (payload.prompts.some((e) => !e || typeof e.label !== 'string' || typeof e.text !== 'string' || e.text.length > MOST.emb || e.label.length > 1000)) return [];
       return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, applicationUrl: payload.applicationUrl, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
     } catch { return []; }
+  }
+  // Prompts pasted again (23 November 2026): one this piece has already (the same application and field, not taken
+  // out) is brought up to date where it is, the answer under it untouched; `fresh` are those it has not, `changed` the
+  // blocks written again. So an application's prompts copied twice are in the piece once.
+  function refreshPrompts(piece, embs, st) {
+    const out = { fresh: [], changed: [], same: 0 }, have = new Map();
+    for (const b of Object.values(piece?.b || {})) {
+      const e = val(b.emb, null);
+      if (!val(b.gone, false) && val(b.kind, 'p') === 'e' && e?.kind === 'application') have.set(e.applicationId + '\n' + e.field, b);
+    }
+    for (const emb of embs || []) {
+      if (emb?.kind !== 'application') continue;
+      const key = emb.applicationId + '\n' + emb.field, b = have.get(key);
+      if (!b) { if (!out.fresh.some((e) => e.applicationId + '\n' + e.field === key)) out.fresh.push(emb); continue; }
+      if (JSON.stringify(val(b.emb, null)) === JSON.stringify(emb)) { out.same++; continue; }
+      b.emb = reg(emb, st); out.changed.push(b.id);
+    }
+    return out;
   }
   // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
   // at the root), with what it shows in words and its size in pixels when known, so its room is kept before it loads.
@@ -449,12 +471,12 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, applicationPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
 export default Weave;
-export const { KINDS, MOST, applicationPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
+export const { KINDS, MOST, applicationPrompts, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
 
 // `node hub/js/weave.js --into <page>`: the part between the marks, written into the page between the same marks.
 if (typeof process !== 'undefined' && process.argv?.[1]?.endsWith('weave.js') && process.argv[2] === '--into') {
