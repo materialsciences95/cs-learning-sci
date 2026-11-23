@@ -67,6 +67,7 @@ const Weave = (() => {
     if (out.kind === 'application') {
       if (typeof e.applicationId !== 'string' || !e.applicationId.trim() || e.applicationId.length > 200 || typeof e.field !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(e.field)) return null;
       out.applicationId = e.applicationId; out.field = e.field;
+      if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !e.roundupPath.includes(':')) out.roundupPath = e.roundupPath;
     }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
     if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
@@ -84,7 +85,7 @@ const Weave = (() => {
       const payload = JSON.parse(text.slice('NOTEBOOK-PROMPTS/1\n'.length));
       if (!Array.isArray(payload.prompts) || payload.prompts.length > 20) return [];
       if (payload.prompts.some((e) => !e || typeof e.label !== 'string' || typeof e.text !== 'string' || e.text.length > MOST.emb || e.label.length > 1000)) return [];
-      return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, docTitle: payload.title, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
+      return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
     } catch { return []; }
   }
   // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts

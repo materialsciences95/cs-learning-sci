@@ -12415,7 +12415,11 @@ async function wrMessage(d, answer, frame) {
   if (d.w === 'search') { wrSearch(); return answer({ ok: true }); }
   if (d.w === 'source' && d.emb && typeof d.emb === 'object') {
     const e = d.emb, side = false;   // a tab of its own beside the writing's, in the same pane (openDoc: `beside`); not the right pane unless asked (22 November 2026)
-    if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
+    if (e.kind === 'application') {
+      if (typeof e.roundupPath === 'string' && docOf(e.roundupPath) && !gateOf(e.roundupPath)) openDoc(e.roundupPath, { side });
+      else sayHere('That roundup is unavailable in this workspace.');
+    }
+    else if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
     else if (typeof e.path === 'string' && docOf(e.path) && !gateOf(e.path)) openDoc(e.path, { side });
     return answer({ ok: true });
   }
