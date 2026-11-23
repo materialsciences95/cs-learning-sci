@@ -365,6 +365,13 @@ const checks = [
       await p.goto(link('missing-piece')); f = await frame();
       await f.locator('#status').filter({ hasText: 'not available' }).waitFor();
       check(t, !(await f.locator('#title').textContent()).includes('Another draft'), 'a missing piece does not fall back to an unrelated draft');
+      // A piece the link asks for that comes with a later merge (another device had not sent it yet) is opened then.
+      const late = Weave.merge(model, Weave.clean(null)); Weave.newPiece(late, 'Arrived later', '0001800000000001-0000-links', 'late-piece');
+      await p.goto(link('late-piece', space)); f = await frame();
+      await f.locator('#status').filter({ hasText: 'not available' }).waitFor();
+      await p.evaluate((state) => document.querySelector('iframe.hubApp[data-app="writings"]').contentWindow.postMessage({ w: 'synced', state }, '*'), JSON.stringify(late));
+      await f.locator('#title').filter({ hasText: 'Arrived later' }).waitFor({ timeout: 5000 }).catch(() => {});
+      check(t, await f.locator('#title').textContent() === 'Arrived later' && !/not available/.test(await f.locator('#status').textContent()), 'a linked piece that arrives with a later merge is opened, and the notice goes');
       await p.goto(link('linked-piece', 'another-workspace')); f = await frame();
       await f.locator('#status').filter({ hasText: 'another workspace' }).waitFor();
       check(t, !(await f.locator('#title').textContent()).includes('Linked fellowship'), 'a link from another workspace does not select a local piece');

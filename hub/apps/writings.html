@@ -1187,6 +1187,7 @@ async function send() {
 }
 // The reader's word after it reached the hub, or found the hub's copy changed: what came from elsewhere is merged in,
 // and the page drawn again only where it differs.
+let awaited = '';   // the piece a link asked for that this device has not got yet (start)
 function synced(d) {
   if (d.state) {
     commit();
@@ -1194,6 +1195,9 @@ function synced(d) {
     seeStamp(Weave.latest(incoming));
     state = Weave.merge(state, incoming);
     if (piece) { piece = state.pieces[piece.id]; redrawIfChanged(); }
+    // The piece a link asked for, not here when the app started, has come with this merge: opened now, unless
+    // something was written on the blank page in between (then it is a piece of its own, and `piece` is set).
+    else if (awaited && state.pieces[awaited] && F(state.pieces[awaited], 'state') !== 'gone') { const id = awaited; awaited = ''; openPiece(id); say(''); }
     if (!$('#sheet').hidden && sheetKind === 'pieces') showPieces();
   }
   if (d.say) say(d.say, !!d.bad);
@@ -1735,6 +1739,7 @@ function openPiece(id) {
   commit();
   send();
   piece = id ? state.pieces[id] || null : null;
+  awaited = '';
   setPref('piece', piece?.id || '');
   if (inHub) tell({ w: 'selectedPiece', piece: piece?.id || '' });
   draw();
@@ -1965,6 +1970,7 @@ async function start() {
   piece = (want && state.pieces[want] && F(state.pieces[want], 'state') !== 'gone') ? state.pieces[want] : live[0] || null;
   if (requestedPiece) {
     piece = !wrongWorkspace && state.pieces[requestedPiece] && F(state.pieces[requestedPiece], 'state') !== 'gone' ? state.pieces[requestedPiece] : null;
+    if (!piece && !wrongWorkspace) awaited = requestedPiece;
     if (!piece) say(wrongWorkspace ? 'This link belongs to another workspace. Open that workspace, then open the link again.' : 'This piece is not available here. It may not have synced to this device yet, or it was taken out.', true);
   }
   ready = true;
