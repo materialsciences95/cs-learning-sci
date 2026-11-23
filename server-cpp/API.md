@@ -381,3 +381,15 @@ The C++ server measures the folder once and then keeps count as it writes (uploa
 - files are sent and received a piece at a time, never held whole in memory
 - an error in one connection ends that connection only
 - listens on `127.0.0.1` unless started with `--host 0.0.0.0`
+
+### Writings navigation links (reader, 22 November 2026)
+
+`/?doc=app%3Awritings&writing=<piece-id>&workspace=<root>` opens a piece in the named workspace. This is reader navigation, not a server data API or a grant of access. The current workspace must match; missing/taken-out pieces are reported, with no fallback to another draft. Existing pairing, locks and local copies continue to apply. Links contain no draft contents. The reader's authenticated Writings frame can request `pieceLink` with `piece`, receiving `url`; `load` includes `requestedPiece` and `wrongWorkspace` for initial navigation. `selectedPiece` keeps navigation current when another piece is chosen.
+
+Application prompt embeds (reader-only): Writings `e` blocks may have `emb.kind = "application"`, `applicationId` (nonempty string, at most 200), `field` (identifier, at most 80), plus the existing `docTitle`, `where` and `text`. These are snapshots in the existing embed register, not a new server endpoint. Clipboard import requires `NOTEBOOK-PROMPTS/1\n` then JSON `{applicationId,title,prompts:[{field,label,text}]}`; at most 20 prompts and 4,000 characters per text. The handoff performs no fetch, submit or field write-back. Older reader builds do not understand this kind; update devices before editing such pieces.
+
+The optional `roundupPath` in `NOTEBOOK-PROMPTS/1` and the application embed refers to a relative document path. The reader resolves it under the active workspace and applies the same lock checks as for other embedded sources.
+
+An application prompt can also carry `applicationUrl`. Writings accepts HTTPS and local HTTP URLs with the matching `application` ID. It strips extra query parameters and the fragment, rejects credentials, and uses the existing external navigation confirmation.
+
+Pasted again, a prompt with the same `applicationId` and `field` as one in the piece replaces that one's `emb` under a new stamp; it is not added twice. On the same stamp an `emb` of kind `application` is kept over any other value (an older reader's cut-down copy of it).

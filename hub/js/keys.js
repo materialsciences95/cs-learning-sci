@@ -17,6 +17,7 @@ export const SHORTCUTS = [
   ['searchMode', ['mod+1', 'alt+1'], 'Switch to Search mode (the search is the way around)', 'tab'],
   ['listMode', ['mod+2', 'alt+2'], 'Switch to the file list', 'tab'],
   ['tags', ['mod+3', 'alt+3'], 'Tag what is open, or put it in a collection', 'tab'],
+  ['fullscreen', ['mod+4', 'alt+4'], 'Toggle full screen', 'tab'],
   ['music', ['mod+7', 'alt+7'], 'Music', 'tab'],
   ['themes', ['mod+8', 'alt+8'], 'Choose a theme (the arrows try each, Enter keeps it)', 'tab'],
   ['settings', ['mod+,', 'alt+,'], 'Settings, in either mode (also ⌘ and ⇧ tapped together on a Mac, Ctrl and Shift elsewhere, as set below)'],
@@ -28,7 +29,7 @@ export const SHORTCUTS = [
   ['prevTab', ['ctrl+shift+tab', 'alt+['], 'Tab before', 'ctrlTab'],
   ['apps', ['mod+shift+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
   ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
-  ['closeTab', ['ctrl+w', 'alt+w'], 'Close the tab in front', 'ctrlW'],
+  ['closeTab', ['mod+w', 'ctrl+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'close'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
   ['find', ['mod+f'], 'Find in what is open'],
   ['search', ['mod+k', '/'], 'Search'],
@@ -48,14 +49,14 @@ export const FLYOUT_KEYS = [
 // Why a key may never reach the page, said under it in the list: on a Mac (`mac`) and elsewhere (`other`), each with
 // its own keys' names (`goneSays`).
 export const GONE = {
+  close: { mac: '⌘W is the browser\'s in a browser tab (it closes the tab or the window), never a page\'s; ⌃W (the Mac\'s Control key) always reaches the hub, and ⌥W too (not while typing in a box, where ⌥ types)',
+    other: 'Ctrl+W is usually the browser\'s (it closes its tab or the window) and may never reach the hub: Alt+W' },
   tab: { mac: '⌘1 to ⌘8 choose a browser\'s tabs: in a browser tab use ⌥ and the number (not while typing in a box, where ⌥ types); the installed hub has both',
     other: 'Ctrl+1 to Ctrl+8 choose a browser\'s tabs: in a browser tab use Alt and the number; the installed hub has both' },
   ctrlN: { mac: '⌃ here is the Mac\'s Control key (⌘N is a new window); ⌥N too; neither while typing in a box (⌃N moves down a line, ⌥ types)',
     other: 'Ctrl+N is a new window on Windows and Linux: there, Alt+N' },
   ctrlTab: { mac: 'Ctrl+Tab is the browser\'s in a browser tab (⌘Tab is the Mac\'s own, never a page\'s): there, ⌥] and ⌥[ (not while typing in a box, where ⌥ types)',
     other: 'Ctrl+Tab is the browser\'s in a browser tab: there, Alt+] and Alt+[' },
-  ctrlW: { mac: '⌃ here is the Mac\'s Control key: ⌘W is the browser\'s or the window\'s own, and closes it, never a page\'s; ⌥W too (not while typing in a box, where ⌥ types)',
-    other: 'Ctrl+W is the browser\'s (it closes the browser\'s tab or the window) and never reaches a page: Alt+W' },
   space: { mac: '⌘Space is Spotlight\'s, never a page\'s: so ⌘⇧Space',
     other: 'Ctrl+Shift+Space, the same key as on a Mac, where Cmd+Space is Spotlight\'s' },
 };

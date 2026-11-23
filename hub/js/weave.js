@@ -55,15 +55,38 @@ const Weave = (() => {
     if (!y) return x;
     if (!x) return y;
     if (y[1] !== x[1]) return y[1] > x[1] ? y : x;
+    // A reader from before application prompts (23 November 2026) reads one as a plain note and keeps the stamp: its
+    // copy is the same thing with less in it, so the whole one stays, whichever comes first, and both sides agree.
+    const whole = (v) => isObj(v) && v.kind === 'application';
+    if (whole(x[0]) !== whole(y[0])) return whole(y[0]) ? y : x;
     return JSON.stringify(y[0]) > JSON.stringify(x[0]) ? y : x;
   };
   const val = (r, d) => (Array.isArray(r) ? r[0] : d);
 
   // What may be in a register, cleaned: anything else is left out, as if it had never been written.
   const cleanTags = (v) => (Array.isArray(v) ? [...new Set(v.filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, MOST.tag)).filter(Boolean))].slice(0, MOST.tags) : []);
+  function applicationLink(value, id) {
+    if (typeof value !== 'string' || value.length > 2000) return '';
+    try {
+      const url = new URL(value);
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      if (url.username || url.password || (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) return '';
+      if (url.searchParams.get('application') !== id) return '';
+      url.search = new URLSearchParams({ application: id }).toString();
+      url.hash = '';
+      return url.href;
+    } catch { return ''; }
+  }
   function cleanEmb(e) {
     if (!isObj(e)) return null;
-    const out = { kind: e.kind === 'clip' ? 'clip' : 'note' };
+    const out = { kind: e.kind === 'application' ? 'application' : e.kind === 'clip' ? 'clip' : 'note' };
+    if (out.kind === 'application') {
+      if (typeof e.applicationId !== 'string' || !e.applicationId.trim() || e.applicationId.length > 200 || typeof e.field !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(e.field)) return null;
+      out.applicationId = e.applicationId; out.field = e.field;
+      const link = applicationLink(e.applicationUrl, e.applicationId);
+      if (link) out.applicationUrl = link;
+      if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !e.roundupPath.includes(':')) out.roundupPath = e.roundupPath;
+    }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
     if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
     if (out.colour && !/^#[0-9a-fA-F]{3,8}$|^[a-z]{3,20}$/.test(out.colour)) delete out.colour;
@@ -71,6 +94,34 @@ const Weave = (() => {
     const replies = (Array.isArray(e.replies) ? e.replies : []).filter((r) => isObj(r) && typeof r.text === 'string' && r.text.trim()).slice(0, 50)
       .map((r) => ({ text: r.text.slice(0, MOST.emb), ...(typeof r.ts === 'string' ? { ts: r.ts.slice(0, 40) } : {}) }));
     if (replies.length) out.replies = replies;
+    return out;
+  }
+  // An explicit clipboard handoff, never a request to another app. Only supported prompt fields survive.
+  function applicationPrompts(text) {
+    if (typeof text !== 'string' || text.length > 100000 || !text.startsWith('NOTEBOOK-PROMPTS/1\n')) return [];
+    try {
+      const payload = JSON.parse(text.slice('NOTEBOOK-PROMPTS/1\n'.length));
+      if (!Array.isArray(payload.prompts) || payload.prompts.length > 20) return [];
+      if (payload.prompts.some((e) => !e || typeof e.label !== 'string' || typeof e.text !== 'string' || e.text.length > MOST.emb || e.label.length > 1000)) return [];
+      return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, applicationUrl: payload.applicationUrl, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
+    } catch { return []; }
+  }
+  // Prompts pasted again (23 November 2026): one this piece has already (the same application and field, not taken
+  // out) is brought up to date where it is, the answer under it untouched; `fresh` are those it has not, `changed` the
+  // blocks written again. So an application's prompts copied twice are in the piece once.
+  function refreshPrompts(piece, embs, st) {
+    const out = { fresh: [], changed: [], same: 0 }, have = new Map();
+    for (const b of Object.values(piece?.b || {})) {
+      const e = val(b.emb, null);
+      if (!val(b.gone, false) && val(b.kind, 'p') === 'e' && e?.kind === 'application') have.set(e.applicationId + '\n' + e.field, b);
+    }
+    for (const emb of embs || []) {
+      if (emb?.kind !== 'application') continue;
+      const key = emb.applicationId + '\n' + emb.field, b = have.get(key);
+      if (!b) { if (!out.fresh.some((e) => e.applicationId + '\n' + e.field === key)) out.fresh.push(emb); continue; }
+      if (JSON.stringify(val(b.emb, null)) === JSON.stringify(emb)) { out.same++; continue; }
+      b.emb = reg(emb, st); out.changed.push(b.id);
+    }
     return out;
   }
   // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
@@ -310,7 +361,7 @@ const Weave = (() => {
     if (!e) return '';
     const parts = [];
     if (e.quote) parts.push('“' + e.quote.trim() + '”');
-    if (e.text) parts.push(e.text.trim());
+    if (e.text) parts.push(e.kind === 'application' ? '*' + e.text.trim().replace(/\*/g, '\\*') + '*' : e.text.trim());
     for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
     const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');
     const link = e.kind === 'note' && e.id ? `ann:${e.id}` : e.path ? fromWritings(e.path) : e.doc ? fromWritings(e.doc) : '';
@@ -420,12 +471,12 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
 export default Weave;
-export const { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
+export const { KINDS, MOST, applicationPrompts, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
 
 // `node hub/js/weave.js --into <page>`: the part between the marks, written into the page between the same marks.
 if (typeof process !== 'undefined' && process.argv?.[1]?.endsWith('weave.js') && process.argv[2] === '--into') {

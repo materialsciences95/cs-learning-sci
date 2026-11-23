@@ -206,4 +206,52 @@ ok("the app's copy is this module's", () => {
   assert.equal(part(app), part(me), 'run: node hub/js/weave.js --into hub/apps/writings.html');
 });
 
+ok('application prompt embeds keep their field identity, survive merge and export in italics', () => {
+  const applicationUrl = 'https://notebook.example/?application=grant-1';
+  const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Fellowship', applicationUrl, prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+  const [emb] = W.applicationPrompts(payload);
+  assert.equal(emb.kind, 'application'); assert.equal(emb.applicationId, 'grant-1'); assert.equal(emb.field, 'details');
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st());
+  W.add(piece, { kind: 'e', emb }, st());
+  const merged = W.merge(state, state);
+  assert.equal(W.tree(merged.pieces[piece.id])[0].emb.applicationId, 'grant-1');
+  assert.equal(W.tree(merged.pieces[piece.id])[0].emb.applicationUrl, applicationUrl);
+  assert.equal(W.applicationPrompts(payload.replace(applicationUrl, applicationUrl + '&extra=discarded'))[0].applicationUrl, applicationUrl);
+  for (const invalid of ['javascript:alert(1)', 'https://name@notebook.example/?application=grant-1', 'https://notebook.example/?application=other']) {
+    assert.equal(W.applicationPrompts(payload.replace(applicationUrl, invalid))[0].applicationUrl, undefined);
+  }
+  assert.ok(md(piece).includes('*Describe your research.*'));
+  assert.deepEqual(W.applicationPrompts('ordinary prose'), []);
+  assert.deepEqual(W.applicationPrompts('NOTEBOOK-PROMPTS/1\n{}'), []);
+  assert.deepEqual(W.applicationPrompts(payload.replace('grant-1', '')), []);
+  assert.deepEqual(W.applicationPrompts(payload.replace('Describe your research.', 'x'.repeat(4001))), []);
+});
+
+ok('a reader from before application prompts cannot cut one down for the others', () => {
+  const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Fellowship', prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st());
+  const b = W.add(piece, { kind: 'e', emb: W.applicationPrompts(payload)[0] }, st());
+  // What the older reader made of it: a plain note under the same stamp, sent back to the hub.
+  const old = structuredClone(state), reg = old.pieces[piece.id].b[b.id || b].emb;
+  reg[0] = { kind: 'note', docTitle: reg[0].docTitle, where: reg[0].where, text: reg[0].text };
+  for (const m of [W.merge(state, old), W.merge(old, state)]) {
+    const e = W.tree(m.pieces[piece.id])[0].emb;
+    assert.equal(e.kind, 'application'); assert.equal(e.applicationId, 'grant-1'); assert.equal(e.field, 'details');
+  }
+});
+
+ok('prompts pasted again are brought up to date where they are, not put in twice', () => {
+  const pay = (text, more = []) => 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Fellowship', prompts: [{ field: 'details', label: 'Requirements', text }, ...more] });
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st());
+  const b = W.add(piece, { kind: 'e', emb: W.applicationPrompts(pay('Describe your research.'))[0] }, st());
+  const id = b.id || b;
+  let r = W.refreshPrompts(piece, W.applicationPrompts(pay('Describe your research.')), st());
+  assert.deepEqual([r.fresh.length, r.changed.length, r.same], [0, 0, 1]);
+  r = W.refreshPrompts(piece, W.applicationPrompts(pay('Describe your research in 500 words.', [{ field: 'budget', label: 'Budget', text: 'Attach a budget.' }, { field: 'budget', label: 'Budget', text: 'Attach a budget.' }])), st());
+  assert.deepEqual(r.changed, [id]); assert.equal(r.fresh.length, 1); assert.equal(r.fresh[0].field, 'budget');
+  assert.equal(W.tree(piece)[0].emb.text, 'Describe your research in 500 words.');
+  W.remove(piece, id, st());
+  assert.equal(W.refreshPrompts(piece, W.applicationPrompts(pay('x')), st()).fresh.length, 1, 'one taken out comes in anew');
+});
+
 console.log(`writings: ${n} checks passed`);

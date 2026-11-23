@@ -24,8 +24,8 @@ check(shortcutOf(ev('Space', { ...meta, shiftKey: true }, ' '), true) === 'apps'
 check(shortcutOf(ev('Space', meta, ' '), true) === null, '⌘Space alone is not taken (Spotlight\'s)');
 { const ctrl = { ctrlKey: true };
   check(shortcutOf(ev('KeyW', ctrl, 'w'), true) === 'closeTab' && shortcutOf(ev('KeyW', ctrl, 'w'), true, true) === 'closeTab', 'the Mac\'s Control+W closes the tab, also while typing (it types nothing)');
-  check(shortcutOf(ev('KeyW', meta, 'w'), true) === null, '⌘W is left to the browser (it closes its tab or the window)');
-  check(goneSays('ctrlW', false).includes('Alt+W') && keyLabel('ctrl+w', true) === '⌃W' && keyLabel('ctrl+w', false) === 'Ctrl+W', 'Ctrl+W written for each, Alt+W said where the browser keeps it'); }
+  check(shortcutOf(ev('KeyW', meta, 'w'), true) === 'closeTab', '⌘W closes the tab too, where the browser gives it to the page (an installed window)');
+  check(goneSays('close', false).includes('Alt+W') && keyLabel('ctrl+w', true) === '⌃W' && keyLabel('ctrl+w', false) === 'Ctrl+W', 'Ctrl+W written for each, Alt+W said where the browser keeps it'); }
 check(shortcutOf(ev('Backslash', alt, '«'), true) === 'otherSide' && shortcutOf(ev('KeyW', alt, '∑'), true) === 'closeTab' && shortcutOf(ev('KeyW', { ...alt, shiftKey: true }, '„'), true) === 'closeRight', '⌥\\ other side, ⌥W close, ⌥⇧W close the right');
 check(shortcutOf(ev('Slash', { shiftKey: true }, '?'), true) === 'help', '? the list');
 check(shortcutOf(ev('KeyO', { ...meta, shiftKey: true }), true) === null && shortcutOf(ev('KeyO', { ...meta, altKey: true }), true) === null, 'a modifier not named is not the shortcut');
@@ -80,5 +80,6 @@ down('Meta', 0, { metaKey: true }); check(up('Meta', 100, {}) === false, '⌘ al
 down('Shift', 0, { shiftKey: true }); check(up('Shift', 100, {}) === false, '⇧ alone is not it');
 const w = chordTap(false); w.down({ key: 'Control', timeStamp: 0, ctrlKey: true }); w.down({ key: 'Shift', timeStamp: 30, ctrlKey: true, shiftKey: true }); w.up({ key: 'Control', timeStamp: 120, shiftKey: true }); check(w.up({ key: 'Shift', timeStamp: 160 }) === true, 'Ctrl and Shift elsewhere, let go in any order');
 
+check(shortcutOf(ev('Digit4', ctrl), false) === 'fullscreen' && shortcutOf(ev('KeyW', ctrl), false, true) === 'closeTab', 'Ctrl+4 full screen and Ctrl+W close the active tab, including while typing');
 console.log(bad ? `${bad} of ${n} failed` : `all ${n} passed`);
 process.exitCode = bad ? 1 : 0;

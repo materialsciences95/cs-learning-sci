@@ -251,15 +251,38 @@ const Weave = (() => {
     if (!y) return x;
     if (!x) return y;
     if (y[1] !== x[1]) return y[1] > x[1] ? y : x;
+    // A reader from before application prompts (23 November 2026) reads one as a plain note and keeps the stamp: its
+    // copy is the same thing with less in it, so the whole one stays, whichever comes first, and both sides agree.
+    const whole = (v) => isObj(v) && v.kind === 'application';
+    if (whole(x[0]) !== whole(y[0])) return whole(y[0]) ? y : x;
     return JSON.stringify(y[0]) > JSON.stringify(x[0]) ? y : x;
   };
   const val = (r, d) => (Array.isArray(r) ? r[0] : d);
 
   // What may be in a register, cleaned: anything else is left out, as if it had never been written.
   const cleanTags = (v) => (Array.isArray(v) ? [...new Set(v.filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, MOST.tag)).filter(Boolean))].slice(0, MOST.tags) : []);
+  function applicationLink(value, id) {
+    if (typeof value !== 'string' || value.length > 2000) return '';
+    try {
+      const url = new URL(value);
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      if (url.username || url.password || (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) return '';
+      if (url.searchParams.get('application') !== id) return '';
+      url.search = new URLSearchParams({ application: id }).toString();
+      url.hash = '';
+      return url.href;
+    } catch { return ''; }
+  }
   function cleanEmb(e) {
     if (!isObj(e)) return null;
-    const out = { kind: e.kind === 'clip' ? 'clip' : 'note' };
+    const out = { kind: e.kind === 'application' ? 'application' : e.kind === 'clip' ? 'clip' : 'note' };
+    if (out.kind === 'application') {
+      if (typeof e.applicationId !== 'string' || !e.applicationId.trim() || e.applicationId.length > 200 || typeof e.field !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(e.field)) return null;
+      out.applicationId = e.applicationId; out.field = e.field;
+      const link = applicationLink(e.applicationUrl, e.applicationId);
+      if (link) out.applicationUrl = link;
+      if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !e.roundupPath.includes(':')) out.roundupPath = e.roundupPath;
+    }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
     if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
     if (out.colour && !/^#[0-9a-fA-F]{3,8}$|^[a-z]{3,20}$/.test(out.colour)) delete out.colour;
@@ -267,6 +290,34 @@ const Weave = (() => {
     const replies = (Array.isArray(e.replies) ? e.replies : []).filter((r) => isObj(r) && typeof r.text === 'string' && r.text.trim()).slice(0, 50)
       .map((r) => ({ text: r.text.slice(0, MOST.emb), ...(typeof r.ts === 'string' ? { ts: r.ts.slice(0, 40) } : {}) }));
     if (replies.length) out.replies = replies;
+    return out;
+  }
+  // An explicit clipboard handoff, never a request to another app. Only supported prompt fields survive.
+  function applicationPrompts(text) {
+    if (typeof text !== 'string' || text.length > 100000 || !text.startsWith('NOTEBOOK-PROMPTS/1\n')) return [];
+    try {
+      const payload = JSON.parse(text.slice('NOTEBOOK-PROMPTS/1\n'.length));
+      if (!Array.isArray(payload.prompts) || payload.prompts.length > 20) return [];
+      if (payload.prompts.some((e) => !e || typeof e.label !== 'string' || typeof e.text !== 'string' || e.text.length > MOST.emb || e.label.length > 1000)) return [];
+      return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, applicationUrl: payload.applicationUrl, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
+    } catch { return []; }
+  }
+  // Prompts pasted again (23 November 2026): one this piece has already (the same application and field, not taken
+  // out) is brought up to date where it is, the answer under it untouched; `fresh` are those it has not, `changed` the
+  // blocks written again. So an application's prompts copied twice are in the piece once.
+  function refreshPrompts(piece, embs, st) {
+    const out = { fresh: [], changed: [], same: 0 }, have = new Map();
+    for (const b of Object.values(piece?.b || {})) {
+      const e = val(b.emb, null);
+      if (!val(b.gone, false) && val(b.kind, 'p') === 'e' && e?.kind === 'application') have.set(e.applicationId + '\n' + e.field, b);
+    }
+    for (const emb of embs || []) {
+      if (emb?.kind !== 'application') continue;
+      const key = emb.applicationId + '\n' + emb.field, b = have.get(key);
+      if (!b) { if (!out.fresh.some((e) => e.applicationId + '\n' + e.field === key)) out.fresh.push(emb); continue; }
+      if (JSON.stringify(val(b.emb, null)) === JSON.stringify(emb)) { out.same++; continue; }
+      b.emb = reg(emb, st); out.changed.push(b.id);
+    }
     return out;
   }
   // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
@@ -506,7 +557,7 @@ const Weave = (() => {
     if (!e) return '';
     const parts = [];
     if (e.quote) parts.push('“' + e.quote.trim() + '”');
-    if (e.text) parts.push(e.text.trim());
+    if (e.text) parts.push(e.kind === 'application' ? '*' + e.text.trim().replace(/\*/g, '\\*') + '*' : e.text.trim());
     for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
     const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');
     const link = e.kind === 'note' && e.id ? `ann:${e.id}` : e.path ? fromWritings(e.path) : e.doc ? fromWritings(e.doc) : '';
@@ -616,7 +667,7 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
@@ -645,12 +696,12 @@ const hubKeyOf = (e) => {
   if (e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Tab' || (hubMac && !e.shiftKey && e.code === 'KeyW'))) return true;
   if (e.altKey && !e.ctrlKey && !e.metaKey) {   // AltGr, which types, comes as Ctrl+Alt: not handed over
     if (hubMac && hubTyping(e.target)) return false;
-    return e.shiftKey ? e.code === 'KeyW' : /^(BracketLeft|BracketRight|Digit[1-3]|Digit[78]|Comma|KeyN|Backslash|KeyW)$/.test(e.code);
+    return e.shiftKey ? e.code === 'KeyW' : /^(BracketLeft|BracketRight|Digit[1-4]|Digit[78]|Comma|KeyN|Backslash|KeyW)$/.test(e.code);
   }
   const m = hubMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
   if (!m || e.altKey) return false;
   if (e.shiftKey) return e.code === 'Space';
-  return /^(KeyO|Digit[1-3]|Digit[78]|Comma)$/.test(e.code);
+  return /^(KeyO|KeyW|Digit[1-4]|Digit[78]|Comma)$/.test(e.code);
 };
 if (inHub) addEventListener('keydown', (e) => {
   if (!hubKeyOf(e)) return;
@@ -752,7 +803,25 @@ function drawEmb(d, e) {
   d.contentEditable = 'false';
   d._emb = e || null;
   d.replaceChildren();
+  d.classList.toggle('application-prompt', e?.kind === 'application');
   if (!e) return;
+  if (e.kind === 'application') {
+    const prompt = el('div', 't'); prompt.style.fontStyle = 'italic'; prompt.textContent = e.text || e.where;
+    d.append(prompt, el('div', 'src', [e.docTitle, e.where].filter(Boolean).join(' · ') + ' · application prompt'));
+    if (inHub && e.roundupPath) {
+      const source = el('button', 'src', 'Open source roundup ↗');
+      source.type = 'button';
+      source.onclick = () => { flushNow(); ask({ w: 'source', emb: e }); };
+      d.append(source);
+    }
+    if (inHub && e.applicationUrl) {
+      const source = el('button', 'src', 'Open application in Notebook ↗');
+      source.type = 'button';
+      source.onclick = () => { flushNow(); tell({ openOutside: e.applicationUrl }); };
+      d.append(source);
+    }
+    return;
+  }
   if (e.colour) d.style.setProperty('--c', e.colour);
   if (e.quote) d.append(el('div', 'q', '“' + e.quote.trim() + '”'));
   if (e.text) { const t = el('div', 't'); t.innerHTML = inl(e.text.trim()); d.append(t); }
@@ -1453,6 +1522,18 @@ body.addEventListener('paste', (e) => {
   e.preventDefault();
   beforeShape();
   const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
+  const prompts = Weave.applicationPrompts(text);
+  if (prompts.length) {
+    // Prompts this piece has already are brought up to date where they are, never put in twice (Weave.refreshPrompts).
+    commit();
+    const r = piece ? Weave.refreshPrompts(piece, prompts, stamp()) : { fresh: prompts, changed: [], same: 0 };
+    for (const id of r.changed) { const d = blocks().find((x) => x.dataset.id === id); if (d) drawEmb(d, piece.b[id].emb[0]); }
+    if (r.changed.length) { changed.add(piece.id); later(); }
+    if (r.fresh.length) bringIn(r.fresh);
+    const said = [r.fresh.length && `${r.fresh.length} brought in`, r.changed.length && `${r.changed.length} brought up to date`, r.same && `${r.same} already here`].filter(Boolean).join(', ');
+    if (r.changed.length || r.same) toast(said.charAt(0).toUpperCase() + said.slice(1) + '.');
+    return;
+  }
   // A picture copied (a screenshot, a picture from a page): into the piece as a picture, not its address as words.
   const pics = picFiles(e.clipboardData);
   if (pics.length && !text.trim()) { addPictures(pics); return; }
@@ -1644,6 +1725,7 @@ function openPiece(id) {
   send();
   piece = id ? state.pieces[id] || null : null;
   setPref('piece', piece?.id || '');
+  if (inHub) tell({ w: 'selectedPiece', piece: piece?.id || '' });
   draw();
   closeSheet();
   if (!phone.matches) putCaret(blocks()[0], 0, true);
@@ -1697,6 +1779,19 @@ function pieceMenu() {
   if (pub) items.push({ label: 'Back to a draft', small: 'the published page stays as it was', run: () => { Weave.setField(p, 'state', 'draft', stamp()); changed.add(p.id); later(); toast('A draft again. Its published page on the hub stays as it was until you publish again.'); } });
   items.push({ label: 'Tags…', small: F(p, 'tags', []).length ? '#' + F(p, 'tags', []).join(' #') : 'none', run: askTags });
   items.push({ label: F(p, 'featured', false) ? 'Not featured' : 'Featured', small: '★ first in your pieces; published, also under #writings:featured', run: () => { Weave.setField(p, 'featured', !F(p, 'featured', false), stamp()); changed.add(p.id); later(); } });
+  if (inHub) items.push({ label: 'Link to this piece', small: 'keep it with an application', run: async () => {
+    flushNow();
+    const a = await ask({ w: 'pieceLink', piece: p.id });
+    if (!a.url) return toast('This piece’s link is not available.');
+    openSheet('piece-link', 'Link to this piece', (body, foot) => {
+      const hint = el('p', '', 'Open this link on a device paired with this hub. Keep it with an application to return to this piece.');
+      const input = el('input'); input.readOnly = true; input.value = a.url; input.setAttribute('aria-label', 'Piece link'); input.style.width = '100%'; input.onclick = () => input.select();
+      body.append(hint, input);
+      const copy = el('button', '', 'Copy link'); copy.type = 'button';
+      copy.onclick = async () => { try { await navigator.clipboard.writeText(a.url); toast('Piece link copied.'); } catch { input.focus(); input.select(); toast('Link selected. Copy it with your device’s copy command.'); } };
+      foot.append(copy);
+    });
+  } });
   items.push({ label: 'Copy as markdown', run: async () => { try { await navigator.clipboard.writeText(Weave.toMarkdown(p, { front: false })); toast('Copied as markdown.'); } catch { toast('The browser did not allow copying here.'); } } });
   items.push({ label: 'Save as a markdown file', run: () => { const a = el('a'); a.href = URL.createObjectURL(new Blob([Weave.toMarkdown(p)], { type: 'text/markdown' })); a.download = Weave.slugFor(state, p) + '.md'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); } });
   items.push({ label: 'New piece', run: newPiece });
@@ -1813,8 +1908,9 @@ function bringIn(items) {
   const made = items.map((emb) => { const id = Weave.newId('b'); return { id, emb, el: mkBlock({ id, kind: 'e', depth, emb }) }; });
   if (!piece) { piece = Weave.newPiece(state, titleEl.textContent.trim(), stamp()); setPref('piece', piece.id); }
   for (const m of made) piece.b[m.id] = { id: m.id, emb: [m.emb, stamp()], kind: ['e', stamp()], gone: [true, '0000000000000000-0000-x'] };
-  if (d && !solid(d) && !d.textContent && !under) { d.replaceWith(...made.map((m) => m.el)); }
-  else if (at) at.after(...made.map((m) => m.el)); else body.append(...made.map((m) => m.el));
+  const inserted = made.flatMap((m) => m.emb.kind === 'application' ? [m.el, mkBlock({ id: Weave.newId('b'), kind: 'p', depth, text: '' })] : [m.el]);
+  if (d && !solid(d) && !d.textContent && !under) { d.replaceWith(...inserted); }
+  else if (at) at.after(...inserted); else body.append(...inserted);
   const after = made[made.length - 1].el;
   if (!after.nextElementSibling || solid(after.nextElementSibling)) after.after(mkBlock({ id: Weave.newId('b'), kind: under && d.dataset.k === 'li' ? 'li' : 'p', depth: under && d.dataset.k === 'li' ? depth : Number(d?.dataset.d || 0) + (under ? 1 : 0), text: '' }));
   commit(); remember(true);
@@ -1837,9 +1933,12 @@ function applyLook(look) {
   if (look.dark != null) document.documentElement.style.colorScheme = look.dark ? 'dark' : 'light';
 }
 async function start() {
+  let requestedPiece = '', wrongWorkspace = false;
   if (inHub) {
     const a = await ask({ w: 'load' });
     applyLook(a.look);
+    requestedPiece = typeof a.requestedPiece === 'string' ? a.requestedPiece : '';
+    wrongWorkspace = a.wrongWorkspace === true;
     if (typeof a.device === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(a.device)) device = a.device;
     for (const [k, v] of Object.entries(a.prefs || {})) prefs.set(k, v);
     state = Weave.parse(a.state || 'null');
@@ -1853,6 +1952,10 @@ async function start() {
   seeStamp(Weave.latest(state));
   const want = getPref('piece'), live = Object.values(state.pieces).filter((p) => F(p, 'state') !== 'gone').sort((x, y) => pieceTime(y) - pieceTime(x));
   piece = (want && state.pieces[want] && F(state.pieces[want], 'state') !== 'gone') ? state.pieces[want] : live[0] || null;
+  if (requestedPiece) {
+    piece = !wrongWorkspace && state.pieces[requestedPiece] && F(state.pieces[requestedPiece], 'state') !== 'gone' ? state.pieces[requestedPiece] : null;
+    if (!piece) say(wrongWorkspace ? 'This link belongs to another workspace. Open that workspace, then open the link again.' : 'This piece is not available here. It may not have synced to this device yet, or it was taken out.', true);
+  }
   ready = true;
   if (getPref('controls')) { $('#controls').hidden = false; $('#textBtn').setAttribute('aria-pressed', 'true'); }
   draw();
