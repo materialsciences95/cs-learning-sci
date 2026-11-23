@@ -453,6 +453,26 @@ export function tagsAfter(groups, plan, { target = (p) => p, labelOf = (t) => t,
 // The collections the plan makes, as the hub keeps a group of tags (server-cpp/API.md, "A collection as a group of tags").
 export const collectionsOf = (plan, now = Date.now()) => plan.colls.map((c) => ({ id: c.id, name: c.name, ts: now, v: 2, own: c.own, tags: c.tags, items: [] }));
 
+// What the hub holds at most (hub.cpp: TAGS_MOST, TAG_ITEMS_EACH, TAG_ITEMS_ALL, COLLS_MOST; server-cpp/API.md): past the
+// first, third and fourth it refuses the write (413) part way through an Apply, and past the second it keeps a tag's first
+// 2000 items and lets the rest go without a word. So a plan is measured before anything is written
+// (MIGRATION-READINESS.md, G7). Keep these the same as the server's.
+export const HUB_TAGS_MOST = 2000, HUB_TAG_ITEMS_EACH = 2000, HUB_TAG_ITEMS_ALL = 40000, HUB_COLLS_MOST = 500;
+// Why the tags and collections as they would be once applied (`orgOutcome` in app.js) cannot be: lines to show, none
+// when they are within the limits. A tag's name is not said when `shut(tag)` (locked on this device).
+export function overLimits({ groups = [], collections = [] } = {}, { shut = () => false } = {}) {
+  const why = [], n = (x) => x.toLocaleString('en-US');
+  let all = 0;
+  const big = [];
+  for (const g of groups) { const k = (g.items || []).length; all += k; if (k > HUB_TAG_ITEMS_EACH) big.push({ tag: g.tag, k }); }
+  if (groups.length > HUB_TAGS_MOST) why.push(`There would be ${n(groups.length)} tags: the hub keeps at most ${n(HUB_TAGS_MOST)}.`);
+  for (const b of big.slice(0, 5)) why.push(`${shut(b.tag) ? 'A locked tag' : '#' + b.tag} would hold ${n(b.k)} things: a tag holds at most ${n(HUB_TAG_ITEMS_EACH)}, and the hub would let the rest go. Put them under two or more tags (nested ones, perhaps), or tag their folder, which counts as one.`);
+  if (big.length > 5) why.push(`…and ${n(big.length - 5)} more tags past ${n(HUB_TAG_ITEMS_EACH)} things.`);
+  if (all > HUB_TAG_ITEMS_ALL) why.push(`The tags would hold ${n(all)} things in all: the hub keeps at most ${n(HUB_TAG_ITEMS_ALL)}. Tag folders where a whole folder is meant: a folder counts as one.`);
+  if (collections.length > HUB_COLLS_MOST) why.push(`There would be ${n(collections.length)} collections: the hub keeps at most ${n(HUB_COLLS_MOST)}.`);
+  return why;
+}
+
 // The steps of applying, in order; each can be applied twice without harm, and what is done is kept in the draft
 // (`applying.done`), so a run stopped part way goes on from the first not done.
 export const APPLY_STEPS = ['copy', 'folders', 'renames', 'tags', 'collections', 'alike', 'details', 'names', 'remove'];

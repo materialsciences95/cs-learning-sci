@@ -1,6 +1,6 @@
 # Hub — to do
 
-## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 181)
+## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 182)
 
 Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the hub as it was before a migration is kept: "Both". The state of every gate, with its evidence, is in `MIGRATION-READINESS.md`; this is what was built for them. Branch `claude/project-thread-kj3jgg`, from `claude/new-system` after pull request 85 was merged; no pull request yet ("Several threads at once").
 
@@ -19,7 +19,8 @@ Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the 
 - [x] **G6, a device away through Organize's Apply**: `test:offline` part `organize`, three more lines in each of its two runs.
 - [ ] G6, left: a page kept since before 21 November still writes whole lists with no base (refusing it was tried and taken back: scripts are such senders too; to decide).
 - [x] **G1, two whole runs in a row**: the browser suite 109 of 109 and `test:offline` all passed, twice over, after the checks were hardened (`REVIEW.md` 181). No CI this month (said 23 November: Actions is out of minutes): the suites run here stand in, once more on the joint pull request.
-- [ ] G7 (the real size: the user's counts are needed), G8 and G9 (the user's).
+- [x] **G7, the real size** (23 November 2026; `REVIEW.md` 182): the user's counts (2,434 files, 62 top folders 8 deep, 199 in the largest, 14 tags of 146, 12 collections, 3 locks, 112 notes, 20 details). `npm run test:size` makes a scratch hub of them and migrates it at a phone's size with the processor slowed four times: reader 1.6 s, Organize open 0.3 to 0.6 s, a filter 0.25 s, a sort 0.1 s, Apply of 62 folders 3.1 to 5.2 s; after it 212 tags of 2000, 428 things of 40,000, the settings' answer 70 KB of 1 MB; `make memory` passes on both profiles. A plan past a limit is refused before Apply and says why (the hub cut a tag at 2000 items without a word); "pick every line" says 2000 is the most at once. Not measured: the bytes (scratch files are small), the iPhone, Windows.
+- [ ] G8 and G9 (the user's).
 - [ ] `make memory` with a large details' file put back; Windows (`npm run test:own:win`); the iPhone (the download from the installed app above all).
 - [ ] A file at the very top that the reader does not list is still not in Organize's table.
 - [ ] Putting a downloaded backup back from the reader (now by hand: `npm run backup:files`, the hub stopped).

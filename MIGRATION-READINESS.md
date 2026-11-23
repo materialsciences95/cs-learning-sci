@@ -150,7 +150,7 @@ claimed: `claude/project-thread-kj3jgg`, 23 November 2026. **Done**: (1) the bro
   - two devices with drafts of their own (a draft is the device's), both applied.
 - **Done when**: the checks pass.
 
-### [ ] G7. The real size
+### [x] G7. The real size
 
 - **Do**: get the user's counts (files, top folders, tags, collections, notes; ask them, or give them a read-only
   command to run). Make a scratch workspace that size; time Organize opening, filtering and applying in Chromium at a
@@ -158,6 +158,23 @@ claimed: `claude/project-thread-kj3jgg`, 23 November 2026. **Done**: (1) the bro
   settings within their limits (`API.md`); `make memory` with that many tags on both profiles. A plan that would pass a
   limit is refused before Apply and says why (a check).
 - **Done when**: the numbers are in `TODO.md`, within the limits.
+- **Done (23 November 2026)**: the user's counts, from `hub-counts.mjs` (numbers only): 2,434 files, 9.45 GB, 62 top
+  folders, folders 8 deep, 199 files in the largest folder, 14 tags of 146 items, 12 collections, no sheets, 3 locks,
+  112 notes, 20 lines of details. `cd hub && npm run test:size` (`hub/test/size.mjs`) makes a scratch hub with those
+  counts and migrates it through Organize in Chromium at a phone's size, the processor slowed four times, each step
+  against a bar; it passed three times running, and once on the small profile. Measured (slowed four times): the
+  reader started 1.6 s; Organize open 0.3 to 0.6 s with all 2,434 lines in its table (21 drawn); a filter 0.25 s; a
+  sort 0.1 s; the Folders tab 0.3 s; a folder confirmed 0.3 s each; Changes 0.3 s; Apply of 62 folders 3.1 to 5.2 s;
+  the reader started again on a Kind's page 1.2 to 2.5 s. After it: 212 tags of 2000, 428 things of 40,000, the
+  largest tag 11 of 2000, 12 collections of 500, `hub.json` 18 KB, the tags' file 56 KB, an answer with the settings
+  70 KB of the megabyte. `make memory` (2000 tags of 40,000 items, ten times past this) passes on both profiles.
+  **Found**: the hub keeps a tag's first 2000 items and lets the rest go without a word, and "pick every line" stops
+  at 2000 without saying so: with 2,434 files, one tag put on everything would have lost 434. Now a plan past a limit
+  is refused before Apply and says why (`overLimits` in `organize.js`; `REVIEW.md` 182), and the bar says 2000 is the
+  most at once.
+- **Not measured**: the bytes (every scratch file is a few hundred bytes: the count is what Organize's table, the tags
+  and the settings grow with; "check by content" hashes on the hub and takes as long as 9.45 GB take to read there);
+  the iPhone itself (G8); Windows.
 
 ### [ ] G8. The user's devices (the user does these; prepare the steps and record what they say)
 

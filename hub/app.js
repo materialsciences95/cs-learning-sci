@@ -18,7 +18,7 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
@@ -17070,7 +17070,8 @@ function orgFiles(host) {
     selBar.hidden = !s.size;
     if (!s.size) return;
     const paths = [...s];
-    selBar.append(el('b', '', `${s.size} picked`),
+    // Picking stops at SELECTED_MOST: said, where every line shown was asked for and not all could be (G7: 2434 files).
+    selBar.append(el('b', '', `${s.size} picked${s.size >= SELECTED_MOST && n < shown.length ? ' (the most at once: tag these, then pick the rest)' : ''}`),
       orgBtn('Tag…', '', () => orgAskTag(paths), 'Put the picked files under a tag (a colon nests: course:week-1)'),
       orgBtn('Untag…', '', () => orgAskUntag(paths), 'Take a tag off the picked files'),
       orgBtn('Details…', '', () => orgAskDetails(paths), 'Write the details of the picked files (title, artist, album…); the files themselves are never changed'),
@@ -17649,11 +17650,15 @@ function orgChangesTab(host) {
   if (settings) notes.append(el('li', '', 'First, a copy of the hub’s settings as they are now is kept, to put back if wanted.'));
   notes.append(el('li', '', 'Nothing on the disk moves but the copies taken off, and no note is touched: every copy kept on a device stays kept.'));
   scroll.append(el('h4', '', 'Before it applies'), notes);
+  // A plan the hub would refuse part way, or cut without a word, is not begun (MIGRATION-READINESS.md, G7). One
+  // already begun goes on: what is left of it was measured when it began, and stopping it half done helps nothing.
+  const over = d.applying ? [] : orgOver(plan, due);
+  if (over.length) { const box = el('div', 'orgOver'); box.setAttribute('role', 'alert'); box.append(el('h5', '', 'Too much for the hub: nothing is applied'), ...over.map((t) => el('p', 'sub', t))); scroll.append(box); }
   const impact = el('div', 'sub');
   scroll.append(impact);
   moveImpact(orgOutcome(plan, due)).then((got) => { if (got && impact.isConnected) impact.replaceChildren(el('h5', '', 'Auto-download'), ...got.lines.map((t) => el('p', 'sub', t))); }).catch(() => {});
   const go = el('button', 'main', d.applying ? 'Apply: go on' : 'Apply'), said = el('p', 'sub orgApplying');
-  go.disabled = !net.online || org.busy;
+  go.disabled = !net.online || org.busy || over.length > 0;
   if (!net.online) said.textContent = 'The hub is out of reach: applying waits until it answers. The draft is kept here.';
   // Why it stopped stays said when the tab is drawn again (it was written over at once by the line below it).
   if (d.applying) said.textContent = `${org.stopped ? `Stopped: ${org.stopped}. ` : ''}Applying was begun and not finished (${d.applying.done.join(', ') || 'nothing'} done): “Apply” goes on from the next step.`;
@@ -17737,6 +17742,8 @@ async function orgBackup(copy) {
   orgSay(`Handed to the browser to save as ${name}: look for it where downloads go.`);
   return true;
 }
+// Why the plan cannot be applied: the hub's limits it would pass (none: it can).
+const orgOver = (plan, due) => overLimits(orgOutcome(plan, due), { shut: tagShut });
 // The tags and the collections as they would be once applied (for what auto-download would do).
 function orgOutcome(plan, due) {
   let g = groups, c = collections;
@@ -17771,6 +17778,8 @@ async function orgApplySteps(say) {
   if (store.get('collectionsDue:' + root)) { say('Sending the collections…'); await sendCollections(); await collSending; }
   check('tags or collections written before');
   let due = orgFolderDue(), plan = planApply(d, orgPlanCtx());
+  // Not begun past the hub's limits, however Apply was reached (the button is off too).
+  if (!d.applying.done.length) { const over = orgOver(plan, due); if (over.length) { delete d.applying; orgChanged(true); throw new Error(over[0]); } }
   const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
   if (!done('copy')) {
     // The hub as it was before the migration, kept until let go by hand (MIGRATION-READINESS.md, G4): the first copy
