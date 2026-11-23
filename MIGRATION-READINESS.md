@@ -176,13 +176,15 @@ claimed: `claude/project-thread-kj3jgg`, 23 November 2026. **Done**: (1) the bro
   and the settings grow with; "check by content" hashes on the hub and takes as long as 9.45 GB take to read there);
   the iPhone itself (G8); Windows.
 
-### [ ] G8. The user's devices (the user does these; prepare the steps and record what they say)
+### [~] G8. The user's devices (the user does these; prepare the steps and record what they say)
 
 - **iPhone, the installed app**: Organize (the table scrolling, the side sheet swiped down, Apply), and with it what
   PR 85 changed on a phone (full screen and its toggle; the search panel centred with no dashed outline; the Kind marks
   on results).
 - **Windows**: `npm run test:own:win`; the contract's "files: when each was added" must say True.
 - **Done when**: the user has said so; `TODO.md` and `REVIEW.md` say "seen on the iPhone" and "run on Windows".
+
+- **So far (23 November 2026)**: the user said the iPhone "looks fine" (not said which of the things above were tried). Windows: the build failed on the user's machine at `enum { OUT, TAG, BODY }` (`OUT` is a macro of the Windows headers); fixed on `claude/project-thread-kj3jgg`, to be run again there (`WINDOWS.md`).
 
 ### [ ] G9. What the hub runs
 

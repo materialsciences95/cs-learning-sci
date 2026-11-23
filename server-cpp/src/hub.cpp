@@ -3301,7 +3301,7 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   FILE *f = std::fopen(abs.c_str(), "rb");
   if (!f) return hashes;
   static const char OPEN[] = "<script", CLOSE[] = "</script";
-  enum { OUT, TAG, BODY } at = OUT;
+  enum { OUTSIDE, IN_TAG, IN_BODY } at = OUTSIDE;
   size_t matched = 0;            // how much of OPEN (outside) or CLOSE (in a script) the last bytes were
   bool after_cr = false, open_seen = false;
   std::vector<unsigned char> buf(32u << 10), held;   // held: bytes of a script not yet hashed
@@ -3318,16 +3318,16 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   while ((n = std::fread(buf.data(), 1, buf.size(), f)) > 0) {
     for (size_t i = 0; i < n; i++) {
       const unsigned char c = buf[i], lc = static_cast<unsigned char>(std::tolower(c));
-      if (at == OUT) {
+      if (at == OUTSIDE) {
         if (open_seen) {   // "<script" then a space, "/" or ">": a script's tag; anything else ("<scripts") is not
           open_seen = false;
-          if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
-          if (std::isspace(c) || c == '/') { at = TAG; continue; }
+          if (c == '>') { at = IN_BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
+          if (std::isspace(c) || c == '/') { at = IN_TAG; continue; }
         }
         if (lc == static_cast<unsigned char>(OPEN[matched])) { if (++matched == sizeof OPEN - 1) { matched = 0; open_seen = true; } }
         else matched = lc == '<' ? 1 : 0;
-      } else if (at == TAG) {
-        if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
+      } else if (at == IN_TAG) {
+        if (c == '>') { at = IN_BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
       } else {
         if (lc == static_cast<unsigned char>(CLOSE[matched])) {
           partial += static_cast<char>(c);
@@ -3336,7 +3336,7 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
             held.clear();
             partial.clear();
             finish();
-            at = OUT;
+            at = OUTSIDE;
             matched = 0;
           }
           continue;
