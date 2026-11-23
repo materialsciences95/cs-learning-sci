@@ -19,7 +19,7 @@ export const SHORTCUTS = [
   ['tags', ['mod+3', 'alt+3'], 'Tag what is open, or put it in a collection', 'tab'],
   ['fullscreen', ['mod+4', 'alt+4'], 'Toggle full screen', 'tab'],
   ['music', ['mod+7', 'alt+7'], 'Music', 'tab'],
-  ['themes', ['mod+8', 'alt+8'], 'Choose a theme (the arrows try each, Enter keeps it)', 'tab'],
+  ['themes', ['mod+8', 'alt+8'], 'The look: themes (the arrows try each, Enter keeps it), the panes\' themes, high contrast, the typefaces and the text size', 'tab'],
   ['settings', ['mod+,', 'alt+,'], 'Settings, in either mode (also ⌘ and ⇧ tapped together on a Mac, Ctrl and Shift elsewhere, as set below)'],
   ['notes', ['ctrl+n', 'alt+n'], 'Open or close the notes on the right', 'ctrlN'],
   ['zoomIn', ['mod+='], 'Larger: a PDF\'s pages, or the text'],
@@ -35,6 +35,34 @@ export const SHORTCUTS = [
   ['search', ['mod+k', '/'], 'Search'],
   ['help', ['?'], 'These shortcuts'],
 ].map(([id, keys, says, gone]) => ({ id, keys, says, gone: gone || '' }));
+
+// On a phone, with no keys (23 November 2026, asked: "the quick items that have shortcuts on their own quick button, in
+// addition to the menus we already have"): how each is done there, listed by "?" on a touch screen. "the quick row" is
+// the line of buttons over the note box while nothing is being written (app.js, quickRow). Every shortcut has one
+// (test:keys), and a new one says its phone way here in the same commit.
+export const TOUCH = {
+  nav: '☰ at the top left, or a swipe in from the left edge',
+  searchMode: 'Settings, "search to get around"',
+  listMode: 'Settings, "search to get around" off',
+  tags: '# on the note box: a highlight\'s tags, or with none what is open, and "Add to a collection…" under it',
+  fullscreen: 'The corners at the page\'s top left (documents open full screen)',
+  music: '♪ in the quick row',
+  themes: '◐ in the quick row: themes, panes, high contrast, typefaces, text size',
+  settings: '⚙ in the quick row, or ☰ then the gear',
+  notes: 'Notes at the top, the speech bubble in the quick row, or a swipe in from the right edge',
+  zoomIn: 'A+ in ◐ (the quick row); a PDF is pinched',
+  zoomOut: 'A− in ◐ (the quick row); a PDF is pinched',
+  zoomReset: 'The size between A− and A+ in ◐',
+  nextTab: '› in the quick row, or a swipe left on the page\'s title',
+  prevTab: '‹ in the quick row, or a swipe right on the page\'s title',
+  apps: '▦ in the quick row',
+  otherSide: 'Not on a phone: one pane',
+  closeTab: '× in the quick row, with Undo for a moment after',
+  closeRight: 'Not on a phone: one pane',
+  find: 'The magnifier in the quick row (or at the top)',
+  search: 'The magnifier at the top left in Search mode, or ☰',
+  help: 'Settings, "keyboard shortcuts…"',
+};
 
 // Over the flyout (words selected, or a highlight pressed): what each key does there. Listed, and shown as small letters
 // over its buttons on a computer (`hint`).

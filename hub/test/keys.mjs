@@ -1,7 +1,7 @@
 // The keyboard shortcuts (hub/js/keys.js) in Node: which press is which shortcut on a Mac and elsewhere, what counts
 // while typing, the flyout's keys, how each is written, and ⌘ and ⇧ tapped together.
 //   node test/keys.mjs
-import { SHORTCUTS, FLYOUT_KEYS, GONE, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, pressed, countsTyping } from '../js/keys.js';
+import { SHORTCUTS, FLYOUT_KEYS, GONE, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, pressed, countsTyping, TOUCH } from '../js/keys.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const ev = (code, mods = {}, key = '') => ({ code, key: key || (code.startsWith('Key') ? code.slice(3).toLowerCase() : code.startsWith('Digit') ? code.slice(5) : code), metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
@@ -81,5 +81,7 @@ down('Shift', 0, { shiftKey: true }); check(up('Shift', 100, {}) === false, '⇧
 const w = chordTap(false); w.down({ key: 'Control', timeStamp: 0, ctrlKey: true }); w.down({ key: 'Shift', timeStamp: 30, ctrlKey: true, shiftKey: true }); w.up({ key: 'Control', timeStamp: 120, shiftKey: true }); check(w.up({ key: 'Shift', timeStamp: 160 }) === true, 'Ctrl and Shift elsewhere, let go in any order');
 
 check(shortcutOf(ev('Digit4', ctrl), false) === 'fullscreen' && shortcutOf(ev('KeyW', ctrl), false, true) === 'closeTab', 'Ctrl+4 full screen and Ctrl+W close the active tab, including while typing');
+const missing = SHORTCUTS.filter((k) => !TOUCH[k.id]).map((k) => k.id), stray = Object.keys(TOUCH).filter((id) => !SHORTCUTS.some((k) => k.id === id));
+check(!missing.length && !stray.length, `every shortcut says its way on a phone, and only shortcuts do (${missing.concat(stray).join(', ') || 'all there'})`);
 console.log(bad ? `${bad} of ${n} failed` : `all ${n} passed`);
 process.exitCode = bad ? 1 : 0;
