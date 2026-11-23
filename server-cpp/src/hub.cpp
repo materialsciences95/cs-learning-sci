@@ -4919,6 +4919,14 @@ static http::Response answer(http::Request &req) {
         const bool sent = !strcmp(list, "tags") ? sends_tags : cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(body.p, list));
         if (sent && list_rev(file.p, list) > base->valuedouble) return config_response(device, 409);
       }
+    } else if (reader_of(req) == 0 && str_of(cJSON_GetObjectItemCaseSensitive(file.p, "moveOver"), "state") == "applied") {
+      // After a migration (the Move over page's, or Organize's Apply): a body with no "base" from a sender that does
+      // not say which reader it is (X-Hub-Reader) is a reader from before the guard, a page some device kept. Its
+      // whole lists would go over the migration's tags and collections, so they are refused, as a stale base is
+      // (MIGRATION-READINESS.md, G6; REVIEW.md 180). The rest of what it sends is not written either: it sends again
+      // once it has the reader that knows the new shapes.
+      for (const char *list : {"tags", "groups", "collections", "sheets"})
+        if (cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(body.p, list))) return config_response(device, 409);
     }
     string title = squeeze(str_of(body.p, "title")), md;
     if (!title.empty() && read_file(ROOT + "/" + FRONT, md)) {

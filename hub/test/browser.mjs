@@ -4874,6 +4874,116 @@ const checks = [
     check(t, once(/put on files/) && once(/1 collection made: “Halt list”/) && once(/^2 copies taken off/), `the record says the tags, the collection and both copies, each once (${record.join(' | ')})`);
     for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
   }],
+  ['organize: another device changes things while Apply runs', async (t) => {
+    // MIGRATION-READINESS.md, G6: between Apply's steps another device adds to a tag the draft also adds to, makes a
+    // tag of its own, and adds to a collection. The hub refuses this device's stale lists (409); the reader brings the
+    // two together and sends again: Apply finishes, nothing of either device is lost, and nothing is asked (no clash).
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Both/a.md', '# Both A\n\nOne.\n'], ['Both/b.md', '# Both B\n\nTwo.\n']]) await put(f, text);
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => !/^(shared|theirs)$/.test(g.tag)), { tag: 'shared', ts: 1, items: [{ label: 'a', target: 'Both/a.md', ts: 1 }] }],
+      collections: [...(c0.collections || []).filter((x) => x.id !== 'bothcoll'), { id: 'bothcoll', name: 'Both had', ts: 1, items: [{ target: 'attack.md', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await tab('Files');
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'Both/');
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 2 && rows.every((r) => r.dataset.path.startsWith('Both/')); }, undefined, 10000);
+    for (const f of ['Both/a.md', 'Both/b.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'shared');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'Both made');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+    // The other device, just before this one's tags arrive, and again just before its collections do.
+    let tagsSent = 0, collsSent = 0;
+    const otherTags = async (route) => {
+      if (!tagsSent++) { const c = await api('/api/config'); await api('/api/config', 'PUT', { base: c.rev, tags: [...(c.tags || []).map((g) => (g.tag === 'shared' ? { ...g, items: [...g.items, { label: 'attack', target: 'attack.md', ts: Date.now() }] } : g)), { tag: 'theirs', ts: Date.now(), items: [{ label: 'b', target: 'Both/b.md', ts: Date.now() }] }] }); }
+      route.continue().catch(() => {});
+    };
+    const otherColls = async (route) => {
+      if (!collsSent++) { const c = await api('/api/config'); await api('/api/config', 'PUT', { base: c.rev, collections: (c.collections || []).map((x) => (x.id === 'bothcoll' ? { ...x, items: [...x.items, { target: 'shelf/top.md', ts: Date.now() }] } : x)) }); }
+      route.continue().catch(() => {});
+    };
+    await p.route('**/api/tags', otherTags);
+    await p.route('**/api/collections', otherColls);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 30000);
+    const ended = await p.evaluate(() => (document.querySelector('#organize .orgBody h4')?.textContent || '') + ' ' + (document.querySelector('#organize .orgApplying')?.textContent || ''));
+    await p.unroute('**/api/tags', otherTags);
+    await p.unroute('**/api/collections', otherColls);
+    check(t, tagsSent >= 2 && collsSent >= 1 && /^Applied/.test(ended), `the hub refused this device's tags once (the other device's had arrived), the two were brought together and sent again, and Apply finished (${tagsSent} sends of tags, ${collsSent} of collections; “${ended.trim().slice(0, 120)}”)`);
+    const c = await api('/api/config'), items = (n) => ((c.tags || []).find((g) => g.tag === n)?.items || []).map((i) => i.target).sort().join();
+    check(t, items('shared') === 'Both/a.md,Both/b.md,attack.md' && items('theirs') === 'Both/b.md', `the tag has what both devices put under it, and the other device's own tag is there (#shared: ${items('shared')}; #theirs: ${items('theirs')})`);
+    const had = (c.collections || []).find((x) => x.id === 'bothcoll'), made = (c.collections || []).filter((x) => x.name === 'Both made');
+    check(t, made.length === 1 && had?.items.map((i) => i.target).sort().join() === 'attack.md,shelf/top.md', `the collection made here is on the hub once, and the other device's addition to another is kept (${made.length}; ${JSON.stringify(had?.items.map((i) => i.target))})`);
+    const asks = await p.evaluate(() => Object.keys(localStorage).filter((k) => /syncAsk/.test(k)).map((k) => localStorage.getItem(k)).filter((v) => v && v !== '[]' && v !== 'null'));
+    check(t, !asks.length, `nothing is asked of the user: no clash (${asks.join(' ').slice(0, 200)})`);
+    for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^(shared|theirs)$/.test(g.tag)), collections: (left.collections || []).filter((x) => x.id !== 'bothcoll' && x.name !== 'Both made') });
+  }],
+  ['organize: two devices, each with a draft', async (t) => {
+    // MIGRATION-READINESS.md, G6: a draft is the device's. Two devices each open Organize and draft (both put one tag
+    // on a file of their own, each also a tag of its own); the first applies, then the second, whose lists are older
+    // than the hub's by then: both drafts are on the hub whole, and neither device saw the other's draft before.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Two/a.md', '# Two A\n\nOne.\n'], ['Two/b.md', '# Two B\n\nTwo.\n']]) await put(f, text);
+    const drafted = async (file, tags) => {
+      const p = await page(t);
+      await open(p, 'attack.md');
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Files')).click());
+      await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+      await p.fill('#organize .orgBar input[type="search"]', file);
+      await until(p, (f) => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 1 && rows[0].dataset.path === f; }, file, 10000);
+      await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow input[type="checkbox"]').click());
+      await until(p, () => /1 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+      for (const tag of tags) {
+        await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+        await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+        await p.fill('#gate input', tag);
+        await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+        await until(p, () => document.getElementById('gate').hidden);
+      }
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Changes')).click());
+      await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+      return p;
+    };
+    const apply = async (p) => {
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+      await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 30000);
+      return p.evaluate(() => (document.querySelector('#organize .orgBody h4')?.textContent || '') + ' ' + (document.querySelector('#organize .orgApplying')?.textContent || ''));
+    };
+    const one = await drafted('Two/a.md', ['two-both', 'two-first']), other = await drafted('Two/b.md', ['two-both', 'two-second']);
+    const before = ((await api('/api/config')).tags || []).filter((g) => /^two-/.test(g.tag)).length;
+    const otherSees = await other.evaluate(() => document.querySelector('#organize .orgBody').textContent);
+    check(t, before === 0 && !/two-first/.test(otherSees) && /two-second/.test(otherSees), 'two devices have a draft each: nothing of either is on the hub, and neither shows the other’s');
+    const a = await apply(one);
+    const b = await apply(other);
+    const c = await api('/api/config'), items = (n) => ((c.tags || []).find((g) => g.tag === n)?.items || []).map((i) => i.target).sort().join();
+    check(t, /^Applied/.test(a) && /^Applied/.test(b), `both applied, the second over lists the first had changed (“${a.trim().slice(0, 60)}”; “${b.trim().slice(0, 60)}”)`);
+    check(t, items('two-both') === 'Two/a.md,Two/b.md' && items('two-first') === 'Two/a.md' && items('two-second') === 'Two/b.md', `both drafts are on the hub whole (#two-both: ${items('two-both')}; #two-first: ${items('two-first')}; #two-second: ${items('two-second')})`);
+    for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^two-/.test(g.tag)) });
+  }],
   ['names by pattern', async (t) => {
     // Organize's names by pattern (22 November 2026, asked): the names of downloaded books matched by a pattern with
     // named parts, new names made from them, put in the draft for the files that match; applied, the name is the

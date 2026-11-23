@@ -51,6 +51,8 @@ each other: G1 first (every later gate leans on the suite), G2 before G3.
 
 claimed: `claude/project-thread-kj3jgg`, 22 November 2026. **Fixed, the two runs in a row and CI left** (evidence below the gate).
 
+**23 November 2026, not yet two in a row.** Whole runs in this container, one after another, nothing else running unless said: 103 of 103 and 106 of 106 passed (two different commits); then, with other checks running beside it, 103 of 106 ("a memo in a note", "a file does not take its folder's picture", "organize: kept from before, and put back") and `test:offline` 1 failed ("[move over] nothing left to send from it"); then on the latest code, alone, 107 of 109 twice, **a different two each time** ("organize: kept from before, and put back" and "organize: Apply stopped at the collections and among the removals"; then "full storage" and "tag thumbnails"), each of which passes run by itself and in its group. So what is left is checks that depend on timing, not a known failure: the next step is to find what each waits on too briefly (run each 20 times with the CPU slowed), not to run the suite again. `make memory` passed; the contract passes (512 requests). The joint pull request also brings three checks from `feature/notebook-writings-ux-thread` (Codex's Writings work; it touches no file's behaviour here, and merges with one conflict, in `REVIEW.md`, both adding at the same place).
+
 - **Why**: every later gate is proved by the browser suite and `test:offline`; while they are red for known reasons, a
   new failure hides among them.
 - **Today**: the browser suite passes 94 of 101. Failing on `claude/new-system` before PR 85 too: "typefaces" and
@@ -133,7 +135,9 @@ claimed: `claude/project-thread-kj3jgg`, 22 November 2026. Five findings, each f
   over a newer query.
 - **Done when**: the findings are in `REVIEW.md`, each fixed with a check.
 
-### [ ] G6. Other devices, during and after
+### [~] G6. Other devices, during and after
+
+claimed: `claude/project-thread-kj3jgg`, 23 November 2026. **Done**: (1) the browser check "organize: another device changes things while Apply runs" (the 409 brought together, both devices' changes on the hub, nothing asked); (4) "organize: two devices, each with a draft", which found `REVIEW.md` 180: a device that first met the hub while it had no tags had no base, and sent its whole list over what another device had added since (fixed: never the whole list without a base to a hub that keeps revs); (3) the hub refuses whole lists with no base from a sender that does not say which reader it is, once a migration is applied (`"moveOver".state`), by the contract's "after a migration: …". **Left**: (2) a device away through Organize's Apply (`test:offline` part `move` does it for the Move over page only); (3) holds only when the migration made a folder a tag (that is what sets `"moveOver"` applied): an Apply of tags and collections alone does not mark the hub migrated; and a reader that sends a base but is older than this one is guarded by its base alone.
 
 - **Do**, each as a check:
   - a second device changes a tag or a collection while Apply runs (between its steps): the 409 is brought together,

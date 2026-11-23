@@ -737,6 +737,9 @@ for l in open(sys.argv[1]):
   COPY="$(curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[-1]["copy"])')"
   echo "## the copy is hidden, not served"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" "$B/raw/$COPY"
   curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"applied","folders":{}},"tagFrom":[]}' "$B/api/config"
+  req "after a migration: whole tags with no base, from a reader that does not say which it is" status-only -X PUT "${J[@]}" -d '{"tags":[]}' "$B/api/config"
+  req "after a migration: whole collections with no base, the same" status-only -X PUT "${J[@]}" -d '{"collections":[],"title":"Not written either"}' "$B/api/config"
+  echo "## after a migration: nothing of the refused bodies was written"; curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(c.get("title") != "Not written either", len(c.get("collections") or []) > 0)'
   REV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
   req "restore a name that is not a copy" body -X POST "${J[@]}" -d "{\"copy\":\"hub.json\",\"base\":$REV}" "$B/api/config/restore"
   req "restore a path"          body -X POST "${J[@]}" -d "{\"copy\":\"../.hub.moveover.20260101T000000-abcd.json\",\"base\":$REV}" "$B/api/config/restore"

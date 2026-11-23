@@ -15450,6 +15450,16 @@ async function sendGroups() {
       const base = baseOf('tags'), log = myTagLog();
       let c;
       try {
+        if (typeof base !== 'number' && typeof config.rev === 'number') {
+          // No base yet on a hub that keeps revs (this device first met the hub while it had no tags at all): never the
+          // whole list over the hub's, which another device may have added to since (REVIEW.md 180). The hub's tags as
+          // they are now and these are brought together, which takes the base, and then sent.
+          const now = await api('/api/config');
+          if (root !== config.root) return;
+          config = ours(now); store.set(configSlot(), config); bringTagsTogether(config);
+          if (typeof baseOf('tags') !== 'number') return;
+          continue;
+        }
         if (typeof base !== 'number') c = await api('/api/config', 'PUT', { tags: groups, tagLog: log });   // a hub from before revs: the whole list, as before
         else {
           const { drop, pieces } = changesOf(groups, store.get('tagsSeen:' + root) || {});
