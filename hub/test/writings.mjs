@@ -254,4 +254,34 @@ ok('prompts pasted again are brought up to date where they are, not put in twice
   assert.equal(W.refreshPrompts(piece, W.applicationPrompts(pay('x')), st()).fresh.length, 1, 'one taken out comes in anew');
 });
 
+ok('prompts from the Notebook as it writes them: a Windows clipboard, a link kept, a name with a colon, one not readable', () => {
+  // As frontend/src/pwa/ApplicationPrompts.tsx of the job app builds it (read 23 November 2026): the label in the text too.
+  const url = 'https://learner-servr.local:8787/?application=6f1c2d3e-0000-4000-8000-000000000001';
+  const body = (over = {}) => JSON.stringify({ applicationId: '6f1c2d3e-0000-4000-8000-000000000001', title: 'Fellowship', applicationUrl: url, roundupPath: 'Funding/Talk: part 1.md', prompts: [{ field: 'details', label: 'Application requirements', text: 'Application requirements: Describe your research.' }, { field: 'deadline', label: 'Deadline', text: 'Deadline: 2026-12-01' }], ...over });
+  const lf = W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + body());
+  assert.equal(lf.length, 2); assert.equal(lf[0].applicationUrl, url);
+  assert.equal(lf[0].roundupPath, 'Funding/Talk: part 1.md', 'a colon in a file\u2019s name is not a drive letter');
+  assert.equal(W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + body({ roundupPath: 'C:/Users/x/r.md' }))[0].roundupPath, undefined);
+  assert.equal(W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + body({ roundupPath: '../r.md' }))[0].roundupPath, undefined);
+  assert.equal(W.applicationPrompts('NOTEBOOK-PROMPTS/1\r\n' + body()).length, 2, 'CR LF after the first line');
+  assert.equal(W.applicationPrompts('  \nNOTEBOOK-PROMPTS/1\n' + body() + '\n').length, 2, 'space around it');
+  // Copied again where there is no way back (the Notebook opened from a file): what the piece has is kept.
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st());
+  for (const emb of lf) W.add(piece, { kind: 'e', emb }, st());
+  const bare = W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + body({ applicationUrl: undefined, roundupPath: undefined }));
+  assert.equal(bare[0].applicationUrl, undefined);
+  let r = W.refreshPrompts(piece, bare, st());
+  assert.deepEqual([r.fresh.length, r.changed.length, r.same], [0, 0, 2], 'nothing to change, and nothing taken away');
+  assert.equal(W.tree(piece)[0].emb.applicationUrl, url); assert.equal(W.tree(piece)[0].emb.roundupPath, 'Funding/Talk: part 1.md');
+  bare[0].text = 'Application requirements: Describe your research in 500 words.';
+  r = W.refreshPrompts(piece, bare, st());
+  assert.equal(r.changed.length, 1);
+  const now = W.tree(piece).map((b) => b.emb).find((e) => e.field === 'details');
+  assert.equal(now.text, bare[0].text); assert.equal(now.applicationUrl, url); assert.equal(now.roundupPath, 'Funding/Talk: part 1.md');
+  // Meant as prompts and not readable: known as such, so it is said and not pasted as JSON.
+  const long = 'NOTEBOOK-PROMPTS/1\n' + body({ prompts: [{ field: 'details', label: 'L', text: 'x'.repeat(4001) }] });
+  assert.deepEqual(W.applicationPrompts(long), []); assert.equal(W.promptsMeant(long), true);
+  assert.equal(W.promptsMeant('NOTEBOOK-PROMPTS/2\r\n{}'), true); assert.equal(W.promptsMeant('Notes on NOTEBOOK-PROMPTS/1'), false); assert.equal(W.promptsMeant('ordinary prose'), false);
+});
+
 console.log(`writings: ${n} checks passed`);

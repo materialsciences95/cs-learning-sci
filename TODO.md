@@ -2302,3 +2302,25 @@ The work above was written by another agent (Codex) on `feature/notebook-writing
 - [ ] The Notebook's side was not read here (`klyle-11/job-app-app` is not among this project's repositories): what it writes as `NOTEBOOK-PROMPTS/1`, and its links, were checked only as this side reads them.
 - [ ] The application companion view beside the draft, the same application known to the desktop app and the Notebook, and anything that moves drafts: as listed above, each waiting on a decision in `docs/threads/notebook-writings-ux.md` ("Questions for the next discussion").
 - [ ] Not seen on the iPhone or in any WebKit, on a Mac or on Windows.
+
+### The job app's side, read (23 November 2026, asked: "Check out jobappapp prs and recent updated branches for continuation of its integration here w writings")
+
+`klyle-11/job-app-app`, pull request 11 (`claude/redesign-map-docs` at `4f29012`: the Notebook thread's 15 commits and a redesign map), read against this hub by five reviewers, each finding checked again by a second reader. The whole of it, with the lines on both sides: `docs/threads/notebook-writings-jobapp-review.md` (56 findings, two that did not stand). Nothing in the job app was changed from here.
+
+Fixed here, on the hub's side of the two (`REVIEW.md` 176; `npm run test:writings`: 20; the browser suite's "Writings piece links": six assertions at each size):
+
+- [x] Prompts pasted again from a device that knows no way back (the Notebook opened from a file, a roundup not on that device) took the link to the application and the roundup off the prompts already there: `refreshPrompts` keeps what the piece has.
+- [x] A clipboard that hands the first line back with CR LF (Windows), or with a space in front, made the prompts paste as their JSON: read now.
+- [x] Prompts meant as such and not readable (a field over 4,000 characters, more than 20, a newer format) were pasted as JSON with nothing said: said in a toast now, and nothing pasted (`Weave.promptsMeant`).
+- [x] A piece's link named the workspace by its folder's whole path (the computer's user in it), which then went into the job app's records and its copies; moving the folder broke every link. It names the hub's id for the workspace now (`wrSpace`, `wrSpaceIs` in `app.js`); a link with the folder is still read.
+- [x] A link made at `http://localhost:4321` opens on that computer alone, and the Notebook carries it to the phone as it is: the sheet says so now. Not solved: see below.
+- [x] A roundup whose file has a colon in its name lost its "Open source roundup" silently: only a drive letter is refused now.
+
+Left, the hub's:
+
+- [ ] A link that opens on every device: the reader does not know the hub's name on the network when it is opened at localhost (nothing tells it; `/api/config` has no such field). Either the hub says its name, or the Notebook keeps only the piece and the workspace and each device puts its own address in front (review L1).
+- [ ] A piece asked for by a link that comes in a later merge of the same visit is not opened (a reload opens it): `synced()` in `writings.html` (review L5, as corrected).
+- [ ] The label is in each prompt twice (the Notebook writes "Label: text" and the label beside it): to settle with the job app before the format is relied on; it is still `/1` (review P6).
+- [ ] The job app keeps its sync history and its attachments as files of the workspace (`Apps/JobAppApp/sync/*.bin`, `Apps/JobAppApp/attachments/*.bin`), through the upload route, with no word of it in `server-cpp/API.md`. Not built by this hub and not agreed: any paired device can read them and put one in; they follow whichever workspace is open (it names none: `X-Hub-Workspace`); a full copy of the state at each sync that changed, never brought together, stopping for good at 1,000 files or 64 MB; hashed by the pass, counted in the quota, in Organize's table, where an attachment with a document's bytes is the copy offered to take off; a locked `Apps/` reads to it as an empty history. To decide with the user before pull request 11 is merged: a place in the state folder behind a route of its own, as the affirmations have, is what this hub would offer (review H1 to H4, H6 to H9, U11).
+- [ ] `hub-feed.mjs` of the job app still reads tags as on 25 October: no nested tags, no collections that are groups of tags, a locked tag reads as empty. The roundups by tag will miss files once the user's hub is moved over. The hub could give it one route that says what is under a tag (review H5, H6, U1).
+- [ ] The four questions in `docs/threads/notebook-writings-ux.md`, and one id for an application: pull requests 10 and 11 of the job app give the same desktop job two different ids, and prompts and links here are kept by that id (review I1, I2).

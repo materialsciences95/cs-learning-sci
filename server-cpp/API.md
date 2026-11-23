@@ -393,3 +393,7 @@ The optional `roundupPath` in `NOTEBOOK-PROMPTS/1` and the application embed ref
 An application prompt can also carry `applicationUrl`. Writings accepts HTTPS and local HTTP URLs with the matching `application` ID. It strips extra query parameters and the fragment, rejects credentials, and uses the existing external navigation confirmation.
 
 Pasted again, a prompt with the same `applicationId` and `field` as one in the piece replaces that one's `emb` under a new stamp; it is not added twice. On the same stamp an `emb` of kind `application` is kept over any other value (an older reader's cut-down copy of it).
+
+Since 23 November 2026 the link's `workspace` is the workspace's id (`"workspace"` in `GET /api/config`), with another hub's address and a space in front when the reader made it while reading that hub; the folder (`root`), as links were made on 22 November, is still read. The first line of `NOTEBOOK-PROMPTS/1` may end CR LF and have space before it. A prompt pasted again without `applicationUrl` or `roundupPath` keeps the ones it had. `roundupPath` may hold a colon, not a drive letter at its start.
+
+Not part of this contract: the job app's companion writes `Apps/JobAppApp/sync/<sha256>.bin` and `Apps/JobAppApp/attachments/<sha256>.bin` into the open workspace with `POST /api/upload` and reads them with `GET /api/files` and `/raw/`, from this computer with no `Origin` (its pull request 11, read 23 November 2026). The hub does nothing for or against it; `TODO.md`, "The job app's side, read", says what is to be decided.

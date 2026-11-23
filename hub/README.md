@@ -247,3 +247,5 @@ Application prompt embeds copied from Notebook can include their original Hub ro
 When a copied prompt includes a Notebook link, **Open application in Notebook** shows the destination before opening it. Notebook opens the application by ID when that device has a synced copy.
 
 Pasting the same application's prompts again (23 November 2026) brings the ones already in the piece up to date where they are and adds only the new ones; the answers under them are left alone. An older copy of the reader cannot cut a prompt down for the other devices (`npm run test:writings`, 19 checks). The browser check of Ctrl+W waits for the front page to be drawn.
+
+A piece's link names the workspace by the hub's id for it, not its folder (23 November 2026; the older kind is still read), and one made at `localhost` says in its sheet that it opens on this computer alone. `npm run test:writings` is 20 checks: the last builds the prompts as the job app's code does (its label in the text, a UUID, the companion's address) and reads them with CR LF, pastes them again without their link, and tells prompts that cannot be read from ordinary text.

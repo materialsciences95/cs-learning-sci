@@ -345,7 +345,7 @@ const checks = [
     Weave.newPiece(model, 'Linked fellowship', st, 'linked-piece');
     Weave.newPiece(model, 'Another draft', st, 'other-piece');
     mkdirSync(dirname(data), { recursive: true }); writeFileSync(data, JSON.stringify(model));
-    const root = (await api('/api/config')).root;
+    const { root, workspace: space } = await api('/api/config');
     const link = (id, workspace = root) => base + '/?' + new URLSearchParams({ doc: 'app:writings', writing: id, workspace });
     for (const opts of [COMPUTER, PHONE]) {
       const p = await page(t, opts);
@@ -357,7 +357,11 @@ const checks = [
       await f.locator('#pieceBtn').click();
       await f.getByRole('button', { name: 'Link to this piece', exact: false }).click();
       const copied = await f.getByLabel('Piece link').inputValue();
-      check(t, copied === link('linked-piece'), 'the selectable piece link carries its workspace and stable id');
+      check(t, copied === link('linked-piece', space) && !copied.includes(encodeURIComponent(root)), `the selectable piece link carries the workspace's id, not its folder, and the piece's stable id (opened by a link of the older kind, with the folder: still read)`);
+      check(t, /this computer/.test(await f.locator('#sheet, .sheet, body').first().textContent()), 'made at this computer\u2019s own address, the sheet says the link opens nowhere else');
+      await p.goto(link('linked-piece', space)); f = await frame();
+      await f.locator('#title').filter({ hasText: 'Linked fellowship' }).waitFor();
+      check(t, await f.locator('#title').textContent() === 'Linked fellowship' && !/another workspace/.test(await f.locator('#status').textContent()), 'the link with the id opens the piece');
       await p.goto(link('missing-piece')); f = await frame();
       await f.locator('#status').filter({ hasText: 'not available' }).waitFor();
       check(t, !(await f.locator('#title').textContent()).includes('Another draft'), 'a missing piece does not fall back to an unrelated draft');

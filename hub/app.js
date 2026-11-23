@@ -12228,6 +12228,12 @@ const appDataDue = () => HUB_APPS.filter((a) => store.get(appDataKey(a))?.due);
 // what it opens going beside the writing: openDoc), `source` (where something brought in is from, opened beside),
 // `openPublished`. It gets nothing else of the reader's: the notes it is shown are those picked in the reader's dialog.
 const wrInitialQuery = new URLSearchParams(location.search);
+// The workspace a piece's link names: the hub's id for it (`config.workspace`), not its folder (23 November 2026: the
+// folder's whole path, with the name of the computer's user in it, went into the link and from there into the job app's
+// records, and moving the folder broke every link). A link made before, with the folder, is still read. Read from
+// another hub, the id is said with that hub's address, as `root` is.
+const wrSpace = () => (config.workspace ? (hub.url ? hub.url + ' ' : '') + config.workspace : config.root);
+const wrSpaceIs = (x) => !!x && (x === wrSpace() || x === config.root);
 const WRITINGS = HUB_APPS.find((a) => a.id === 'writings');
 const WR_PUB = 'Apps/Writings/';
 const wrPrefix = () => 'app writings ' + encodeURIComponent(config.root) + ' ';
@@ -12380,7 +12386,7 @@ function wrLook() {
 async function wrMessage(d, answer, frame) {
   if (d.w === 'selectedPiece') {
     if (typeof d.piece === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(d.piece)) {
-      wrInitialQuery.set('writing', d.piece); wrInitialQuery.set('workspace', config.root);
+      wrInitialQuery.set('writing', d.piece); wrInitialQuery.set('workspace', wrSpace());
     } else { wrInitialQuery.delete('writing'); wrInitialQuery.delete('workspace'); }
     chrome(); return;
   }
@@ -12399,16 +12405,16 @@ async function wrMessage(d, answer, frame) {
   if (d.w === 'pieceLink') {
     if (typeof d.piece !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(d.piece)) return answer({});
     const url = new URL(location.href);
-    url.search = new URLSearchParams({ doc: 'app:writings', writing: d.piece, workspace: config.root }).toString();
+    url.search = new URLSearchParams({ doc: 'app:writings', writing: d.piece, workspace: wrSpace() }).toString();
     url.hash = '';
-    return answer({ url: url.href });
+    return answer({ url: url.href, local: ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) });   // this computer's own address: no use on another device, said in the sheet
   }
   if (d.w === 'load') {
     const query = wrInitialQuery, requested = query.get('writing');
     const linked = query.get('doc') === 'app:writings' && requested;
     return answer({ ...(await wrLoad()), prefs: store.get(appPrefsKey(WRITINGS)) || {},
       requestedPiece: linked ? requested : undefined,
-      wrongWorkspace: !!linked && query.get('workspace') !== config.root });
+      wrongWorkspace: !!linked && !wrSpaceIs(query.get('workspace')) });
   }
   if (d.w === 'save' && d.pieces && typeof d.pieces === 'object') return answer(await wrSave(d.pieces));
   if (d.w === 'pick') return answer({ items: await wrPick() });

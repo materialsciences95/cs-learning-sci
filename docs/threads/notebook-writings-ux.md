@@ -143,3 +143,12 @@ Found and fixed (details: `REVIEW.md` 175, 176; `TODO.md`, "Reviewed and carried
 - Pasting the same prompts twice duplicated them. A second paste now updates the existing prompt (same application and field) in place and adds only new ones.
 
 Still open, in order: reconcile `closeTab` with the keyboard shortcuts thread (agreed: `mod+w`, `ctrl+w`, `alt+w`); confirm whether Ctrl+W/Cmd+W reaches an installed window at all; the Notebook side in job-app-app was not readable from this session and is unreviewed; the four "Questions for the next discussion" above still need the user's answers before the companion view, identity mapping or any draft migration.
+
+### The job app's side read against the hub — 23 November 2026
+
+job-app-app PR #11 (`claude/redesign-map-docs` at `4f29012`, which contains this thread's job-app branch at `1285179`) was reviewed against the hub: `docs/threads/notebook-writings-jobapp-review.md`. Job-app agents: read sections 3 and 4 there before PR #11 or PR #10 merges. In short:
+
+- The clipboard handoff and both kinds of link work for the normal case. Six hub-side defects were fixed on `claude/project-thread-xmakco` (see TODO.md, "The job app's side, read"). **The piece link's `workspace` is now the hub's workspace id, not the folder path**; old links still open. `writingLinks.ts` accepts it unchanged.
+- For job-app-app to fix: Copy is disabled whenever "Application requirements" passes 3,974 characters, which is the default when an application is started from a whole roundup (P1); the label is sent twice (P6); one invalid writing link rejects a whole workspace on restore and merge (L10); "Open application in Notebook" lands on the companion's origin, not the desktop tab's data (L2); re-copying the inventory turns a newer desktop title into a "change" back to the old one (I3); an untitled job's placeholder is offered for write-back into SQLite (I10); a deleted application comes back empty (I9).
+- To decide with the user before merging: the companion storing sync history and attachments as hub workspace files (section 3), and one application id scheme between PR #10 and PR #11 (I1, I2).
+- The redesign map's unknowns about the hub are answered in section 5, with file and line.

@@ -85,7 +85,7 @@ const Weave = (() => {
       out.applicationId = e.applicationId; out.field = e.field;
       const link = applicationLink(e.applicationUrl, e.applicationId);
       if (link) out.applicationUrl = link;
-      if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !e.roundupPath.includes(':')) out.roundupPath = e.roundupPath;
+      if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !/^[A-Za-z]:/.test(e.roundupPath)) out.roundupPath = e.roundupPath;
     }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
     if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
@@ -98,7 +98,9 @@ const Weave = (() => {
   }
   // An explicit clipboard handoff, never a request to another app. Only supported prompt fields survive.
   function applicationPrompts(text) {
-    if (typeof text !== 'string' || text.length > 100000 || !text.startsWith('NOTEBOOK-PROMPTS/1\n')) return [];
+    if (typeof text !== 'string' || text.length > 100000) return [];
+    text = text.replace(/\r\n?/g, '\n').trimStart();   // a clipboard may hand the line's end back as CR LF (Windows), or put a space in front
+    if (!text.startsWith('NOTEBOOK-PROMPTS/1\n')) return [];
     try {
       const payload = JSON.parse(text.slice('NOTEBOOK-PROMPTS/1\n'.length));
       if (!Array.isArray(payload.prompts) || payload.prompts.length > 20) return [];
@@ -106,6 +108,9 @@ const Weave = (() => {
       return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, applicationUrl: payload.applicationUrl, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
     } catch { return []; }
   }
+  // Whether a text is meant as an application's prompts at all, readable or not: one that is and gives none is said so,
+  // never pasted as its JSON.
+  const promptsMeant = (text) => typeof text === 'string' && /^\s*NOTEBOOK-PROMPTS\/\d+\r?\n/.test(text.slice(0, 200));
   // Prompts pasted again (23 November 2026): one this piece has already (the same application and field, not taken
   // out) is brought up to date where it is, the answer under it untouched; `fresh` are those it has not, `changed` the
   // blocks written again. So an application's prompts copied twice are in the piece once.
@@ -119,8 +124,12 @@ const Weave = (() => {
       if (emb?.kind !== 'application') continue;
       const key = emb.applicationId + '\n' + emb.field, b = have.get(key);
       if (!b) { if (!out.fresh.some((e) => e.applicationId + '\n' + e.field === key)) out.fresh.push(emb); continue; }
-      if (JSON.stringify(val(b.emb, null)) === JSON.stringify(emb)) { out.same++; continue; }
-      b.emb = reg(emb, st); out.changed.push(b.id);
+      // Copied again on a device that knows no way back (the Notebook opened from a file, or with its roundup not on
+      // that device), a prompt comes without its link or its roundup: those the piece has are kept, never taken away.
+      const was = val(b.emb, null), next = { ...emb };
+      for (const k of ['applicationUrl', 'roundupPath']) if (!next[k] && was[k]) next[k] = was[k];
+      if (JSON.stringify(was) === JSON.stringify(cleanEmb(next))) { out.same++; continue; }
+      b.emb = reg(cleanEmb(next), st); out.changed.push(b.id);
     }
     return out;
   }
@@ -471,12 +480,12 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, applicationPrompts, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
 export default Weave;
-export const { KINDS, MOST, applicationPrompts, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
+export const { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
 
 // `node hub/js/weave.js --into <page>`: the part between the marks, written into the page between the same marks.
 if (typeof process !== 'undefined' && process.argv?.[1]?.endsWith('weave.js') && process.argv[2] === '--into') {
