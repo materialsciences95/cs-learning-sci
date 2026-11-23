@@ -444,22 +444,22 @@
      shown only when the panes mode uses them (applyPaneThemes), not greyed out. */
   #sideTools { margin: 0 10px 4px 0; }
   #sideTools > .label:first-child { border-top: 0; padding-top: 0; }
-  #sideTools .setGroup { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 8px; padding-bottom: 10px; }
-  #sideTools .setGroup :is(.setSwitches > button, select) { margin: 0 !important; min-width: 0; font-size: 13px; }
-  #sideTools .setGroup > select { grid-column: 1 / -1; width: 100%; min-height: 28px; padding: 4px 6px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); }
-  #sideTools .setGroup > select[hidden] { display: none; }
+  :is(#sideTools, .lookMenu) .setGroup { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 8px; padding-bottom: 10px; }
+  :is(#sideTools, .lookMenu) .setGroup :is(.setSwitches > button, select) { margin: 0 !important; min-width: 0; font-size: 13px; }
+  :is(#sideTools, .lookMenu) .setGroup > select { grid-column: 1 / -1; width: 100%; min-height: 28px; padding: 4px 6px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); }
+  :is(#sideTools, .lookMenu) .setGroup > select[hidden] { display: none; }
   /* The switches of a group stand together (asked 14 November 2026: "closer together... in a container borderless together"):
      one shaded box with no border, each switch as wide as its words, side by side where they fit, no gap between their lines. */
-  #sideTools .setSwitches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; padding: 4px 8px; border-radius: var(--r-ctl, 0); background: var(--shade); }
-  #sideTools .setSwitches > button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 4px 2px 2px; border-color: transparent; background: none; color: inherit; text-align: left; line-height: 1.2; }
-  #sideTools .setSwitches > button:hover { color: var(--accent); }
-  #sideTools .setSwitches > #fullToggle { display: none; }   /* a phone's (below) */
-  #sideTools .setSwitches > button[aria-pressed]::before { content: ''; flex: none; display: grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: var(--r-xs); box-sizing: border-box; font: 700 12px/1 system-ui, sans-serif; }
-  #sideTools .setSwitches > button[aria-pressed="true"]::before { content: '✓'; border-color: var(--ink); background: var(--ink); color: var(--paper); }
+  :is(#sideTools, .lookMenu) .setSwitches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; padding: 4px 8px; border-radius: var(--r-ctl, 0); background: var(--shade); }
+  :is(#sideTools, .lookMenu) .setSwitches > button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 4px 2px 2px; border-color: transparent; background: none; color: inherit; text-align: left; line-height: 1.2; }
+  :is(#sideTools, .lookMenu) .setSwitches > button:hover { color: var(--accent); }
+  :is(#sideTools, .lookMenu) .setSwitches > #fullToggle { display: none; }   /* a phone's (below) */
+  :is(#sideTools, .lookMenu) .setSwitches > button[aria-pressed]::before { content: ''; flex: none; display: grid; place-items: center; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: var(--r-xs); box-sizing: border-box; font: 700 12px/1 system-ui, sans-serif; }
+  :is(#sideTools, .lookMenu) .setSwitches > button[aria-pressed="true"]::before { content: '✓'; border-color: var(--ink); background: var(--ink); color: var(--paper); }
   /* the text size: A−, the size now, A+, as one control on a line of its own */
-  #sideTools .setSize { grid-column: 1 / -1; display: flex; align-items: stretch; }
-  #sideTools .setSize button { flex: none; min-width: 44px; min-height: 28px; margin: 0 !important; font-size: 13px; }
-  #sideTools .setSize span { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  :is(#sideTools, .lookMenu) .setSize { grid-column: 1 / -1; display: flex; align-items: stretch; }
+  :is(#sideTools, .lookMenu) .setSize button { flex: none; min-width: 44px; min-height: 28px; margin: 0 !important; font-size: 13px; }
+  :is(#sideTools, .lookMenu) .setSize span { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
   #side { display: flex; flex-direction: column; min-height: 0; padding: 14px 0 0 14px; font: 14px/1.4 var(--head); border-right: 1px solid var(--rule); }
   #sideHead { display: flex; align-items: center; gap: 2px; margin: 0 8px 8px 0; }
   /* the drawers' own × (see drawer): the file list's is on a computer too, where it tucks the sidebar away; the notes'
@@ -2486,13 +2486,13 @@
     #mini .track { height: 38px; }
     .track .mvs .mv { width: 26px; padding: 6px 1px; }
     #bare { width: 34px; height: 34px; padding: 8px; margin-left: -6px; }
-    #sideTools .setGroup { gap: 6px; }
+    :is(#sideTools, .lookMenu) .setGroup { gap: 6px; }
     /* The settings on a phone (REVIEW.md 70): every control 44 px tall. The panes mode is offered here too since
        14 November 2026: the file list and the notes are drawers at the left and the right, so "sides and middle" means
        on a phone what it means on a computer (REVIEW.md 130). */
-    #sideTools .setGroup :is(.setSwitches > button, select), #sideTools .setSize button { min-height: 44px; font-size: 14px; }
-    #sideTools .setSwitches { padding: 0 8px; }   /* the lines are 44 px to press already: no more room round them */
-    #sideTools .setSize span { font-size: 14px; }
+    :is(#sideTools, .lookMenu) .setGroup :is(.setSwitches > button, select), :is(#sideTools, .lookMenu) .setSize button { min-height: 44px; font-size: 14px; }
+    :is(#sideTools, .lookMenu) .setSwitches { padding: 0 8px; }   /* the lines are 44 px to press already: no more room round them */
+    :is(#sideTools, .lookMenu) .setSize span { font-size: 14px; }
     #net, #privacy, #hubsBox, #net button, #privacy button, #hubsBox button, #netBrief { font-size: 14px; }
     #gate { padding: 5vh 12px; }
     #gate button:not(.x):not(.link) { padding: 8px 14px; }
@@ -2623,8 +2623,8 @@
     background: linear-gradient(var(--field), var(--field)) padding-box, linear-gradient(to bottom, var(--groove), var(--lip)) border-box;
   }
   :root[data-edges="soft"] :is(#theme, #themeSide, #themeRight, #workspace, #hubSel) { border-color: transparent; border-radius: var(--r-ctl); background: var(--tint); }
-  :root[data-edges="soft"] #sideTools :is(button, select) { border-color: transparent; border-radius: var(--r-ctl); }
-  :root[data-edges="soft"] #sideTools .setGroup > select { background: var(--tint); }   /* every menu of the settings alike, not some filled and some the browser's */
+  :root[data-edges="soft"] :is(#sideTools, .lookMenu) :is(button, select) { border-color: transparent; border-radius: var(--r-ctl); }
+  :root[data-edges="soft"] :is(#sideTools, .lookMenu) .setGroup > select { background: var(--tint); }   /* every menu of the settings alike, not some filled and some the browser's */
   /* Seams. Each is drawn inside the part it closes: the groove at the very edge, the lip beside it, flat by 13px,
      and the stitches 7px in. */
   :root[data-edges="soft"] #side {
@@ -2797,6 +2797,20 @@
   #seekNow .appCard .appSign svg { width: 26px; height: 26px; }
   #seekNow .appCard.appAdd .appSign { background: none; border: 1px dashed var(--rule); color: var(--muted); }
   .keyFoot { margin: 0; }
+  /* ⌘8, the look (23 November 2026, asked: "all the settings… in columns by sections"): every theme as a line with its
+     colours, in one column per kind of theme, then the panes, the switches over any theme and the text, the settings'
+     own controls lent to it while it is open (showLook). Columns as many as fit, one on a phone. */
+  #gate .card.lookMenu { width: min(1080px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); overflow-y: auto; }
+  .lookCols { columns: 220px; column-gap: 24px; margin: 8px 0; }
+  .lookSec { break-inside: avoid; padding-bottom: 16px; }
+  .lookSec h3 { margin: 0 0 6px; font: 600 var(--fs-s) var(--head); color: var(--muted); }
+  .lookList { display: flex; flex-direction: column; gap: 2px; }
+  .lookList .pickLine { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; padding: 4px 8px; border-radius: var(--r-ctl); background: none; color: inherit; font-size: var(--fs-m); }
+  .lookList .pickLine[aria-checked="true"] { font-weight: 600; }
+  .lookList .pickLine[aria-checked="true"]::after { content: '✓'; margin-left: auto; color: var(--accent); }
+  .lookSw { flex: none; display: grid; place-items: center; width: 32px; height: 20px; border: 1px solid; border-radius: var(--r-xs); font: 600 var(--fs-xs)/1 var(--head); }
+  #gate .lookMenu .setGroup { grid-template-columns: 1fr; padding-bottom: 0; }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { #gate .card.lookMenu { width: 100%; max-height: calc(92dvh - var(--kb, 0px)); } .lookList { display: grid; grid-template-columns: 1fr 1fr; } }   /* a phone's sheet, as every dialog there; its themes two to a line, so the text and the rest are near */
   #gate .card.keysCard { width: min(100%, 640px); max-height: 86vh; overflow-y: auto; }
   .keyTable { width: 100%; border-collapse: collapse; margin: 4px 0 12px; font-size: var(--fs-xs); }
   .keyTable td { padding: 4px 8px 4px 0; border-top: 1px solid var(--rule); vertical-align: top; }

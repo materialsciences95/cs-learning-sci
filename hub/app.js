@@ -1921,7 +1921,11 @@ function showProblem(err) {
 // panels that manage devices and the passphrase.
 const gate = $('gate');
 const gateOpen = () => !gate.hidden;
+// What a dialog lent from elsewhere goes back before the gate shows something else or closes (showLook's controls).
+let gateLeave = null;
+function leaveGate() { const f = gateLeave; gateLeave = null; f?.(); }
 function showGate(title, build, canClose) {
+  leaveGate();
   const card = el('div', 'card');
   card.append(el('h2', '', title));
   build(card);
@@ -1930,7 +1934,7 @@ function showGate(title, build, canClose) {
   gate.hidden = false;
   card.querySelector('input, button')?.focus();
 }
-function closeGate() { gate.hidden = true; gate.replaceChildren(); }
+function closeGate() { leaveGate(); gate.hidden = true; gate.replaceChildren(); }
 // Leaving the hub (21 November 2026, asked; REVIEW.md 152): before any link to somewhere outside the hub's own address
 // is followed, a small dialog shows the whole address, and only "Open" opens it (in a tab of its own, with nothing of
 // the hub's address sent along). Every way out goes through here: links in the reader's own page are caught by one
@@ -22605,7 +22609,7 @@ function runKey(id) {
     case 'zoomIn': return zoomKey(1);
     case 'zoomOut': return zoomKey(-1);
     case 'zoomReset': return zoomKey(0);
-    case 'themes': return showThemes();
+    case 'themes': return showLook();
     case 'music': return openDoc(kindPath('music'), { pane: 0 });
     case 'tags': return !tagAsk.hidden && tagAsk.querySelector('.tagColl') ? tagAsk.querySelector('.tagColl').click() : tagThis();   // pressed again: the collections
     case 'nextTab': return cycleTab(1);
@@ -22754,16 +22758,82 @@ function pickList(title, items, { cards = false, at = 0, look, take, gone, sub }
   const x = gate.querySelector('.card > .x');
   if (x && gone) x.addEventListener('click', gone);
 }
-// ⌘8: the themes, each tried as the arrows go to it (not kept), the one Enter takes kept; Escape puts back the one there was.
-function showThemes() {
-  const sel = $('theme'), was = sel.value;
-  const items = [...sel.options].map((o) => ({ value: o.value, name: o.text, small: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '' }));
-  pickList('Theme', items, {
-    at: items.findIndex((t) => t.value === was),
-    look: (t) => setTheme(t.value, false),
-    take: (t) => setTheme(t.value),
-    gone: () => setTheme(was, false),
-  });
+// ⌘8: the look (23 November 2026, asked: "should have all the settings, per-panel themes, high contrast… font settings
+// and font size… in columns by sections"). Every theme as a line with its own colours, a column for each kind of theme
+// (the theme menu's groups), then the panes' themes, the switches over any theme (high contrast, soft edges, pages in
+// theme) and the text (typefaces, size, roomy, reading focus). Those last are the settings' own controls, lent while
+// the dialog is open and put back where they were when it goes (gateLeave), so there is one of each and no second
+// path to what they do. A theme moved onto with the arrows is tried; Enter or a press keeps it, the dialog staying
+// open; Escape or "close" puts back the theme last kept.
+function themeColours(v) {
+  if (v === 'plain') {   // the defaults, :root's own: a probe would take the theme in use
+    for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch { continue; }
+      for (const r of rules) if (r.selectorText === ':root' && r.style.getPropertyValue('--paper')) return ['--paper', '--ink', '--accent'].map((k) => r.style.getPropertyValue(k).trim()); }
+  }
+  const probe = el('span');
+  probe.dataset.theme = v;
+  probe.hidden = true;
+  document.body.append(probe);
+  const cs = getComputedStyle(probe), got = ['--paper', '--ink', '--accent'].map((k) => cs.getPropertyValue(k).trim());
+  probe.remove();
+  return got;
+}
+function showLook() {
+  const sel = $('theme');
+  let kept = sel.value;
+  const groups = [];
+  for (const o of sel.options) {
+    const g = o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : 'Themes';
+    if (groups.at(-1)?.name !== g) groups.push({ name: g, items: [] });
+    groups.at(-1).items.push({ value: o.value, name: o.text });
+  }
+  const lent = [];
+  const lend = (node, into) => { const mark = document.createComment('lent'); node.before(mark); lent.push([node, mark]); into.append(node); };
+  showGate('Look', (card) => {
+    card.classList.add('lookMenu');
+    const cols = el('div', 'lookCols'), btns = [];
+    const section = (name) => { const s = el('section', 'lookSec'); s.append(el('h3', '', name)); cols.append(s); return s; };
+    const mark = () => btns.forEach((b) => b.setAttribute('aria-checked', b.dataset.value === kept));
+    for (const g of groups) {
+      const list = el('div', 'lookList');
+      list.setAttribute('role', 'radiogroup');
+      list.setAttribute('aria-label', g.name);
+      for (const it of g.items) {
+        const b = el('button', 'pickLine');
+        b.type = 'button';
+        b.setAttribute('role', 'radio');
+        b.dataset.value = it.value;
+        const [paper, ink, accent] = themeColours(it.value), sw = el('span', 'lookSw', 'Aa');
+        Object.assign(sw.style, { background: paper, color: ink, borderColor: accent || ink });
+        b.append(sw, el('span', 'pickName', it.name));
+        b.onfocus = () => setTheme(it.value, false);
+        b.onclick = () => { kept = it.value; setTheme(kept); mark(); };
+        btns.push(b);
+        list.append(b);
+      }
+      section(g.name).append(list);
+    }
+    const panes = el('div', 'setGroup');
+    for (const id of ['themeMode', 'themeSide', 'themeMiddle', 'themeRight', 'themeFrame']) lend($(id), panes);
+    section('Panes and frame').append(panes);
+    const over = el('div', 'setGroup');
+    lend($('contrastToggle').parentElement, over);
+    section('Over any theme').append(over);
+    lend($('fontToggle').parentElement, section('Text'));
+    cols.addEventListener('focusout', (e) => { if (e.target.closest?.('.lookList') && !e.relatedTarget?.closest?.('.lookList')) setTheme(kept, false); });   // a theme tried, left for another control: the one kept again
+    card.append(cols, el('p', 'sub keyFoot', phone.matches ? 'A theme pressed is kept · swipe down to close' : '↑ ↓ to try each theme · Enter or a press keeps it · Esc puts back the one kept'));
+    card.addEventListener('keydown', (e) => {
+      const n = btns.indexOf(e.target);
+      if (n >= 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault();
+        btns[(n + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length].focus();
+      } else if (n >= 0 && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); btns[n].click(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeGate(); }
+    });
+    mark();
+    queueMicrotask(() => { const b = btns.find((x) => x.dataset.value === kept) || btns[0]; b?.focus(); b?.scrollIntoView({ block: 'nearest' }); });
+  }, true);
+  gateLeave = () => { for (const [node, mark] of lent) mark.replaceWith(node); setTheme(kept, false); };
 }
 // The apps, one list for the apps' cards (⌘⇧Space) and the search's "Apps" panel (drawNow): the hub's own, Music, the
 // Studio, the console, then the suite's and those added on this device (appList, as the file list's "Apps": outside
