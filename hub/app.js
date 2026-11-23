@@ -11487,6 +11487,9 @@ function syncMeta() {
       if (Number(r?.rev) < m.rev) { m.items.clear(); m.rev = since = 0; r = await api('/api/meta?since=0'); }   // the hub's began again (put back as it was, another hub): fetched whole
       if (!Array.isArray(r?.items)) return;
       const had = m.items.size, list = r.items.filter((e) => e && typeof e.path === 'string');
+      // A name given, changed or taken back on the hub (another device, "put back" with the names): the lists say it,
+      // as metaAnswer has them do. Without it Organize's table kept the old name until something else drew it again.
+      const named = list.some((e) => (e.at && NAME_FIELD in e.at) || NAME_FIELD in (m.items.get(e.path)?.at || {}));
       for (const e of list) m.items.set(e.path, e);
       seeStamps(list, 'at');
       m.rev = Number(r.rev) || m.rev;
@@ -11495,6 +11498,7 @@ function syncMeta() {
       saveMeta();
       await sendDetails();
       if (list.length || had !== m.items.size) detailsChanged();
+      if (named) namesChanged();
     } catch { /* out of reach: another time */ } finally { metaSyncing = null; }
   })());
 }
@@ -16636,7 +16640,7 @@ async function askMoveBack(pane, want = '') {
       go.disabled = true;
       try {
         const c = await api('/api/config/restore', 'POST', withDetails.checked ? { copy: copy.copy, base: config.rev, details: true } : { copy: copy.copy, base: config.rev });
-        if (withDetails.checked) syncMeta();   // the hub wrote them again as new lines: fetched as any change is
+        if (withDetails.checked) Promise.resolve(metaSyncing).then(syncMeta);   // the hub wrote them again as new lines: fetched as any change is, after a fetch begun before them
         config = ours(c);
         store.set(configSlot(), config);
         adoptTags(config);
@@ -17693,7 +17697,7 @@ function orgKeptBox() {
       li.append(orgBtn('let go…', 'quiet', () => showGate('Let this copy go?', (card) => {
         card.append(el('p', '', `The hub as it was ${new Date(c.at).toLocaleString()} can then no longer be put back from here. Nothing else changes.`));
         const yes = el('button', 'danger', 'Let it go'), no = el('button', '', 'Keep it');
-        yes.onclick = async () => { yes.disabled = true; try { await api('/api/config/copy?copy=' + encodeURIComponent(c.copy), 'DELETE'); } catch (e) { if (e?.status !== 404) { orgSay('Not let go: ' + (e?.message || e)); } } closeGate(); draw(); };
+        yes.onclick = async () => { yes.disabled = true; try { await api('/api/config/copy?copy=' + encodeURIComponent(c.copy), 'DELETE'); } catch (e) { if (e?.status !== 404) { orgSay('Not let go: ' + (e?.message || e)); } } closeGate(); if (box.isConnected) draw(); else orgRepaint(); };   // the dialog drawn again meanwhile: its box asked the hub before this
         no.onclick = closeGate;
         card.append(yes, no);
       }, true), 'No longer kept on the hub'));

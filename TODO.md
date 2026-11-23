@@ -1,6 +1,6 @@
 # Hub — to do
 
-## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 180)
+## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 181)
 
 Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the hub as it was before a migration is kept: "Both". The state of every gate, with its evidence, is in `MIGRATION-READINESS.md`; this is what was built for them. Branch `claude/project-thread-kj3jgg`, from `claude/new-system` after pull request 85 was merged; no pull request yet ("Several threads at once").
 
@@ -14,8 +14,8 @@ Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the 
 - [ ] A stop inside the folders step driven from Organize (it is the Move over page's own, with its steps kept; read only).
 - [x] **G2, first part**: the browser check "after organize" (a migration through the dialog, then every Kind's count, the tags', collections' and search's pages, the notes, the locks, Organize after a reload); it found that a locked folder made a tag left Apply unfinished (`REVIEW.md` 179: a new lock is open for the device that gave the password lately; `openWithFolders`).
 - [ ] G2, the rest: the `test:offline` part (kept copies on a phone, auto-download, the hub stopped), and the surfaces listed as left in `MIGRATION-READINESS.md`.
-- [x] **G6, three of four** (`REVIEW.md` 180): another device changing tags and a collection while Apply runs; two devices each applying a draft (found: a device with no base sent its whole list over the other's; fixed in `sendGroups`); a reader from before the guard refused by the hub after a migration.
-- [ ] G6, left: a device away through Organize's Apply in `test:offline`; marking the hub migrated when Apply makes no folder a tag.
+- [x] **G6, three of four** (`REVIEW.md` 180): another device changing tags and a collection while Apply runs; two devices each applying a draft (found: a device with no base sent its whole list over the other's; fixed in `sendGroups`); six checks that depended on timing hardened, with two races in the reader behind one (`REVIEW.md` 181).
+- [ ] G6, left: a device away through Organize's Apply in `test:offline`; a page kept since before 21 November still writes whole lists with no base (refusing it was tried and taken back: scripts are such senders too; to decide).
 - [ ] G1: the suite passed whole twice (103, 106) but not twice in a row on the latest code: 107 of 109 twice, a different two each time, each passing alone. Find what each waits on too briefly (`MIGRATION-READINESS.md`, G1).
 - [ ] G7 (the real size: the user's counts are needed), G8 and G9 (the user's).
 - [ ] `make memory` with a large details' file put back; Windows (`npm run test:own:win`); the iPhone (the download from the installed app above all).

@@ -1252,6 +1252,9 @@ const checks = [
     await selectWords(p, 2);
     await write(p, text);
     await until(p, () => /to send/.test(document.getElementById('saved').textContent));
+    // "to send" is painted in the turn the note is made; the outbox reaches the larger store a little later (local.js,
+    // spill), behind the writes before it. Reloaded before that, the note is gone and the line still comes to "saved".
+    await until(p, (text) => new Promise((done) => { const o = indexedDB.open('hub'); o.onerror = () => done(false); o.onsuccess = () => { const g = o.result.transaction('kv').objectStore('kv').getAll(); g.onerror = () => done(false); g.onsuccess = () => { o.result.close(); done(g.result.some((r) => String(r.key).startsWith('plain|outbox:') && String(r.json).includes(text))); }; }; }), text);
     await p.unroute('**/api/notes');
     await p.reload();
     await until(p, () => document.getElementById('saved').textContent === 'saved', null, 15000);
@@ -2654,12 +2657,23 @@ const checks = [
     const p = await page(t);
     await open(p, 'styled.html');
     await pressTag(p, 'fav');
-    const kinds = () => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((r) => { const b = r.querySelector('.tthumb'); const i = b?.querySelector('img, video'); return [r.dataset.target, !b ? 'none' : i ? (i.tagName === 'IMG' ? (i.naturalWidth > 0 ? 'picture' : 'loading') : 'video') : b.querySelector('svg') ? 'sign' : b.textContent]; }), '#tree .sect.group .kids .file');
-    await until(p, () => [...document.querySelectorAll('#tree .sect.group .kids .file .tthumb img')].filter((i) => i.naturalWidth > 0).length >= 4, null, 15000).catch(() => {});
-    const got = await kinds();
-    const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'picture' };
-    const drawn = await p.evaluate(() => !!document.querySelector('#tree .sect.group .kids .file[data-target="attack.md"] .tthumb img.page'));
-    check(t, got.length === 4 && got.every(([k, v]) => want[k] === v) && drawn, `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document drawn small (${JSON.stringify(got)}, drawn: ${drawn})`);
+    // What the lines show is read in the same turn as it is waited for: the file list is drawn again by itself a few
+    // seconds after the page starts (and each line then shows its sign until its picture is put back), so pictures
+    // waited for in one call and read in the next were now and then read just after such a redraw (23 November 2026).
+    const lines = ([sel, must]) => {
+      const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'picture' };
+      const got = [...document.querySelectorAll(sel)].map((r) => { const b = r.querySelector('.tthumb'); const i = b?.querySelector('img, video'); return [r.dataset.target, !b ? 'none' : i ? (i.tagName === 'IMG' ? (i.naturalWidth > 0 ? 'picture' : 'loading') : 'video') : b.querySelector('svg') ? 'sign' : b.textContent]; });
+      const drawn = !!document.querySelector(sel + '[data-target="attack.md"] .tthumb img.page');
+      const ok = got.length === 4 && got.every(([k, v]) => want[k] === v) && drawn;
+      return (ok || !must) && { got, drawn, ok };
+    };
+    const rows = '#tree .sect.group .kids .file';
+    // A line's picture is made only once the line is near the screen: after other checks the list is long, and the
+    // tag's lines may be under its foot (all four stayed signs, twice, in whole runs).
+    await until(p, (sel) => document.querySelector(sel), rows);
+    await p.evaluate((sel) => document.querySelector(sel).scrollIntoView({ block: 'center' }), rows);
+    const { got, drawn, ok } = await until(p, lines, [rows, true], 15000).then((h) => h.jsonValue(), () => p.evaluate(lines, [rows, false]));
+    check(t, ok, `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document drawn small (${JSON.stringify(got)}, drawn: ${drawn}${ok ? '' : '; the first line at ' + await p.evaluate((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? Math.round(r.top) + ' of ' + innerHeight : 'none'; }, rows)})`);
     await open(p, 'tag:fav/');
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item .tthumb').length === 4);
     const big = await p.evaluate(() => Math.round(document.querySelector('.pane.active .tagList .item .tthumb').getBoundingClientRect().width));
@@ -2776,6 +2790,10 @@ const checks = [
     });
     check(t, plays.ready >= 1 && plays.err === null, `in the note it is a player that loads the memo (${JSON.stringify(plays)})`);
     // The note box's own microphone, on a note being written: the same, without the flyout.
+    // The note box still has the focus from the note just saved, and the words selected next are below the screen: with
+    // the box focused the reader scrolls them into sight a frame after the box grows (passageInSight), and a scroll puts
+    // the flyout away, before or after the press below as the frames fall. A press in the page takes the focus first.
+    await p.evaluate(() => document.activeElement?.blur());
     await selectWords(p, 9);
     await p.evaluate(() => document.querySelector('#panes .pane.active article').dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));   // the mouse let go: the flyout comes
     await p.click('#flyout .mg-fl-word:has-text("note")');
@@ -3917,7 +3935,11 @@ const checks = [
     await pressTag(p, 'borrowed');
     await until(p, () => document.querySelector('#tree .sect.group .kids .file[data-target="inbox/album/one.wav"] .tthumb img')?.naturalWidth > 0, null, 15000).catch(() => {});
     await p.waitForTimeout(1500);
-    const lines = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, r.querySelector('.tthumb img') ? 'picture' : 'sign'])));
+    // The file list is drawn again by itself some seconds after the reader starts (its books looked into: learnBookFronts),
+    // every line with its sign first and its picture after. So the lines are read in the turn the track's picture is
+    // there: they fill one at a time, in order (coverSeen), and the paper's and the voice's have had theirs by then.
+    const under = (wait) => { const o = Object.fromEntries([...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, r.querySelector('.tthumb img') ? 'picture' : 'sign'])); return wait && o['inbox/album/one.wav'] !== 'picture' ? null : o; };
+    const lines = await until(p, under, true, 15000).then((h) => h.jsonValue(), () => p.evaluate(under, false));
     check(t, lines['inbox/mixbox/paper.pdf'] === 'sign' && lines['inbox/mixbox/voice.wav'] === 'sign' && lines['inbox/album/one.wav'] === 'picture', `under a tag the same (${JSON.stringify(lines)})`);
     await api('/api/config', 'PUT', { tags: [] });
   }],
@@ -4626,7 +4648,10 @@ const checks = [
       await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
       await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
     };
-    const keptLines = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgKept li')].map((l) => l.textContent));
+    // "Kept from before" is drawn again, empty until the hub answers, whenever the dialog is (the copies checked by
+    // content coming in, a name sent, the sizes): what is read of it or pressed in it is found and taken in one turn.
+    const keptLines = async () => (await until(p, () => { const l = [...document.querySelectorAll('#organize .orgKept li')].map((x) => x.textContent); return l.length ? l : null; })).jsonValue();
+    const keptBtn = (name) => until(p, (n) => { const b = [...document.querySelectorAll('#organize .orgKept li button')].find((x) => x.textContent === n); if (b) b.click(); return !!b; }, name);
     await openOrg();
     await find('Keep/, .md', 2);
     await until(p, () => /B$/.test(document.querySelector('#organize .orgSpace > .orgRow .orgSize')?.textContent || '') && !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 15000);   // the sizes read: the copies are found by them
@@ -4648,8 +4673,8 @@ const checks = [
     await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')), undefined, 15000);
     await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click());
     await tab('Changes');
-    await until(p, () => document.querySelector('#organize .orgKept p'));
-    check(t, (await keptLines()).length === 0 && await p.evaluate(() => /Nothing yet/.test(document.querySelector('#organize .orgKept').textContent)), 'before the first Apply: nothing kept from before, and the dialog says the next Apply keeps it');
+    const none = await until(p, () => { const k = document.querySelector('#organize .orgKept'); return !!k && !k.querySelector('li') && /Nothing yet/.test(k.textContent); }).then(() => true, () => false);
+    check(t, none, 'before the first Apply: nothing kept from before, and the dialog says the next Apply keeps it');
     const was = await api('/api/config');   // as the hub is before the first Apply (nothing is written before it)
     await apply();
     let copies = await api('/api/config/copies');
@@ -4659,10 +4684,10 @@ const checks = [
     check(t, tagsOf(after) !== tagsOf(was) && (await mineOf('Keep/two.md')).name === 'Two, renamed in the migration.md', 'applied: the tag and the new name are on the hub');
     const removed = (await api('/api/removed')).filter((r) => ['Keep/copy a.txt', 'Other/copy b.txt'].includes(r.from));
     check(t, removed.length === 1, `one of the two copies was taken off, kept aside (${removed.map((r) => r.from)})`);
-    await until(p, () => document.querySelector('#organize .orgKept li'));
-    check(t, (await keptLines()).length === 1 && /settings, tags, names and details; kept on the hub until let go/.test((await keptLines())[0]), `Changes lists it under "Kept from before" (${await keptLines()})`);
+    const listed = await keptLines();
+    check(t, listed.length === 1 && /settings, tags, names and details; kept on the hub until let go/.test(listed[0]), `Changes lists it under "Kept from before" (${listed})`);
     // Downloaded: one file, which reads back as the hub's own files as they were before.
-    const [dl] = await Promise.all([p.waitForEvent('download'), p.evaluate(() => [...document.querySelectorAll('#organize .orgKept li button')].find((b) => b.textContent === 'download…').click())]);
+    const [dl] = await Promise.all([p.waitForEvent('download'), keptBtn('download…')]);
     let back = null;
     try { back = readBackup(readFileSync(await dl.path(), 'utf8')); } catch (e) { back = { error: String(e.message) }; }
     check(t, /^hub-backup-\d{8}T\d{6}\.json$/.test(dl.suggestedFilename()) && back.files && /"keeptag"/.test(back.files['.hub.tags.json'] || '') && !/kept:later/.test(back.files['.hub.tags.json'] || '') && /Two, named before\.md/.test(back.files['.hub-meta.jsonl'] || '') && !/renamed in the migration/.test(back.files['.hub-meta.jsonl'] || ''), `downloaded as one file (${dl.suggestedFilename()}) that reads back: the tags and the names as they were before (${back.error || Object.keys(back.files)})`);
@@ -4680,8 +4705,7 @@ const checks = [
     await api('/api/lock', 'POST', {});
     const putBack = async (details) => {
       await tab('Changes');
-      await until(p, () => document.querySelector('#organize .orgKept li'));
-      await p.evaluate(() => [...document.querySelectorAll('#organize .orgKept li button')].find((b) => b.textContent === 'put back…').click());
+      await keptBtn('put back…');
       await until(p, () => [...document.querySelectorAll('#gate:not([hidden]) button.danger')].some((b) => b.textContent === 'Put it back'));
       if (details) await p.evaluate(() => document.getElementById('backDetails').click());
       await p.evaluate(() => [...document.querySelectorAll('#gate button.danger')].find((b) => b.textContent === 'Put it back').click());
@@ -4719,8 +4743,7 @@ const checks = [
     check(t, got.restored === removed[0]?.from && existsSync(join(ws, got.restored)), `the copy taken off is put back from “removed folders…” (${JSON.stringify(got)})`);
     // Let go by hand, and only then gone.
     await tab('Changes');
-    await until(p, () => document.querySelector('#organize .orgKept li'));
-    await p.evaluate(() => [...document.querySelectorAll('#organize .orgKept li button')].find((b) => b.textContent === 'let go…').click());
+    await keptBtn('let go…');
     await until(p, () => [...document.querySelectorAll('#gate:not([hidden]) button.danger')].some((b) => b.textContent === 'Let it go'));
     await p.evaluate(() => [...document.querySelectorAll('#gate button.danger')].find((b) => b.textContent === 'Let it go').click());
     await until(p, () => !document.querySelector('#organize .orgKept li') && /Nothing yet/.test(document.querySelector('#organize .orgKept').textContent));
@@ -4836,9 +4859,11 @@ const checks = [
     await tab('Duplicates');
     await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
-    await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes('c1.txt')), undefined, 15000);
-    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt')).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click());
-    await until(p, () => /taken off when applied/.test([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt'))?.textContent || ''));
+    // All three in the set before its button is pressed: the hub checks them one at a time and the set is drawn as each
+    // comes, so with two checked it is a set of two, and "Take off the 1 other copy" would mark one copy, not two.
+    await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && ['c1.txt', 'c2.txt', 'c3.txt'].every((f) => x.textContent.includes(f))), undefined, 15000);
+    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt')).querySelectorAll('button')].find((b) => /Take off the 2 other copies/.test(b.textContent)).click());
+    await until(p, () => ([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt'))?.textContent.match(/taken off when applied/g) || []).length === 2);
     await tab('Changes');
     const press = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
     const stoppedNow = async () => {
@@ -5298,7 +5323,8 @@ const checks = [
     await api('/api/config', 'PUT', { tags: [{ tag: 'alpha', ts: 1, items: [{ label: 'Attack', target: 'attack.md' }] }] });
     const m = await page(t, PHONE), tagOf = async (n) => (await api('/api/config')).tags.find((g) => g.tag === n);
     const waitTag = async (n, ok) => { let g; for (let i = 0; i < 50; i++) { g = await tagOf(n); if (g && ok(g)) break; await m.waitForTimeout(100); } return g; };
-    const hold = (sel) => m.evaluate((q) => { const e = [...document.querySelectorAll(q)].find((x) => x.offsetWidth), r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 8, pointerType: 'touch', pointerId: 1 }; e.dispatchEvent(new PointerEvent('pointerdown', at)); return new Promise((ok) => setTimeout(() => { e.dispatchEvent(new PointerEvent('pointerup', at)); e.dispatchEvent(new MouseEvent('click', at)); ok(); }, 650)); }, sel);
+    // The line is waited for first: pressed before it was drawn, there was nothing to hold (a whole run, 23 November 2026).
+    const hold = async (sel) => (await until(m, (q) => [...document.querySelectorAll(q)].some((x) => x.offsetWidth), sel)) && m.evaluate((q) => { const e = [...document.querySelectorAll(q)].find((x) => x.offsetWidth), r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 8, pointerType: 'touch', pointerId: 1 }; e.dispatchEvent(new PointerEvent('pointerdown', at)); return new Promise((ok) => setTimeout(() => { e.dispatchEvent(new PointerEvent('pointerup', at)); e.dispatchEvent(new MouseEvent('click', at)); ok(); }, 650)); }, sel);
     const press = (sel) => m.evaluate((q) => [...document.querySelectorAll(q)].find((x) => x.offsetWidth).click(), sel);
     const swipe = (sel, by) => m.evaluate(([q, dy]) => { const e = document.querySelector(q), r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 6; const ev = (type, yy) => e.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [new Touch({ identifier: 1, target: e, clientX: x, clientY: yy })], changedTouches: [new Touch({ identifier: 1, target: e, clientX: x, clientY: yy })] })); ev('touchstart', y); ev('touchmove', y + dy / 2); ev('touchmove', y + dy); ev('touchend', y + dy); }, [sel, by]);
     await open(m, 'styled.html');

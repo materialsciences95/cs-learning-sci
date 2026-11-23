@@ -1883,12 +1883,6 @@ Cache-Control: no-store
 {"copy":"<moveover copy>","at":"<at>","kept":false,"details":true}
 ## the copy is hidden, not served
 404
-## after a migration: whole tags with no base, from a reader that does not say which it is
-409 
-## after a migration: whole collections with no base, the same
-409 
-## after a migration: nothing of the refused bodies was written
-True True
 ## restore a name that is not a copy
 404 {"error": "no such copy"}
 ## restore a path
