@@ -4,6 +4,7 @@ import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
 import { alikeSets, replacePlan } from './js/alike.js';
+import { keptBy, keptSays, holdsKept, withoutKept, PROGRAMS as KEPT_PROGRAMS } from './js/keptby.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
 import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
@@ -4979,7 +4980,7 @@ function showLock(pane, folder) {
   });
   const rm = el('button', 'link', 'Remove this folder from the workspace…');
   rm.onclick = () => removeFolder(folder);
-  if (lockKind(folder) === 'folder' && !servedFolder(folder)) box.append(rm);
+  if (lockKind(folder) === 'folder' && !servedFolder(folder) && !holdsKept(folder)) box.append(rm);
   v.bar.style.width = '0%';
   v.body.replaceChildren(box);
 }
@@ -5007,7 +5008,9 @@ function folderActs(folder) {
   const up = el('button', '', 'update…');
   up.title = 'Bring in what is new or changed in this folder on this device since it was uploaded. Only those files are sent.';
   up.onclick = () => updateFolder(folder);
-  return [up, putInColl(folder), ...lockButtons(folder), rm];
+  // A folder another program keeps files in (js/keptby.js: "Apps" holds the job app's) is not removed from here: those
+  // files are in no list of the reader's, so the dialog could not even count them.
+  return [up, putInColl(folder), ...lockButtons(folder), ...(holdsKept(folder) ? [] : [rm])];
 }
 // "lock now" once more, under the title of a page of a locked folder that is open: the one among the buttons at the
 // foot of the page is a long way down a full folder. The folder that is locked may be one further out than the page's own.
@@ -5053,6 +5056,14 @@ function lockButtons(folder) {
 }
 // Take a folder out of the workspace, after asking.
 function removeFolder(folder) {
+  const theirs = holdsKept(folder);
+  if (theirs) {   // not offered (folderActs, showLock); asked for all the same, it is said why, and the server refuses it too
+    return showGate(`“${folder.split('/').pop()}” is not removed from here`, (card) => {
+      const ok = el('button', 'main', 'Close');
+      ok.onclick = closeGate;
+      card.append(el('p', '', `${theirs.name[0].toUpperCase() + theirs.name.slice(1)} keeps its own files in “${theirs.folder}”, which ${keptBy(folder) ? 'this folder is, or is part of' : 'is inside this folder'}. They are not documents of yours and are in no list here, so the hub does not take the folder out. Your own files in it can be removed one at a time.`), ok);
+    });
+  }
   const inside = allDocs.filter((d) => d.path.startsWith(folder + '/')).length;
   showGate(`Remove “${folder.split('/').pop()}”?`, (card) => {
     const say = el('p', 'say'), go = el('button', 'main', 'Remove the folder'), no = el('button', 'link', 'Cancel');
@@ -5205,7 +5216,7 @@ async function showIndex(again = false, setsToo = true) {
     const state = await api('/api/index');
     if (setsToo || !indexAt.sets || (wasBusy && !state.busy)) {
       const same = await api('/api/same');
-      indexAt.sets = Array.isArray(same?.sets) ? same.sets.filter((x) => Array.isArray(x) && x.every((p) => typeof p === 'string')) : [];
+      indexAt.sets = withoutKept(Array.isArray(same?.sets) ? same.sets.filter((x) => Array.isArray(x) && x.every((p) => typeof p === 'string')) : []);   // never a file another program keeps
       indexAt.more = !!same?.more;
     }
     indexAt.state = state;
@@ -5218,6 +5229,9 @@ async function showIndex(again = false, setsToo = true) {
 async function loadDocs(asked = null) {   // `asked`: the list, already on its way (the start asks for it with the settings)
   try { serverDocs = (asked && await asked) || await api('/api/docs'); store.set('docs:' + config.root, serverDocs); }
   catch { serverDocs = store.get('docs:' + config.root) || serverDocs; }
+  // A file another program keeps in the workspace (js/keptby.js: the job app's folder) is no document of the user's: the
+  // hub does not list one, and a list kept from before the rule, or an older hub's, is cut here, the one place.
+  if (Array.isArray(serverDocs) && serverDocs.some((d) => keptBy(d?.path))) serverDocs = serverDocs.filter((d) => !keptBy(d?.path));
   // Files added on this device and not yet sent appear in the list too.
   const waiting = pendingFiles.filter((f) => !serverDocs.some((d) => d.path === f.path))
     .map((f) => ({ path: f.path, group: f.path.split('/').slice(0, -1).join('/'), title: f.path.split('/').pop(), side: false, front: false }));
@@ -13945,7 +13959,7 @@ function copiesHere() {
   if (hubCopies.root === config.root) return hubCopies.sets;
   const had = store.get('copies:' + config.root);
   hubCopies.root = config.root;
-  hubCopies.sets = Array.isArray(had) ? had.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : [];
+  hubCopies.sets = withoutKept(Array.isArray(had) ? had.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : []);
   hubCopies.said = JSON.stringify(hubCopies.sets);
   hubCopies.at = 0;
   return hubCopies.sets;
@@ -13961,7 +13975,8 @@ function loadSame(now = false) {   // `now`: the hub said its pass found more (o
     let got;
     try { got = await api('/api/same'); } catch { return; }   // an older hub has none: the names' sets alone
     if (config.root !== root) return;   // another workspace now
-    const sets = Array.isArray(got?.sets) ? got.sets.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : [];
+    // The hub leaves out what another program keeps (its Apps/JobAppApp/); an older hub's sets are cut here (js/keptby.js).
+    const sets = withoutKept(Array.isArray(got?.sets) ? got.sets.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : []);
     const said = JSON.stringify(sets);
     if (said === hubCopies.said) return;
     hubCopies.sets = sets; hubCopies.said = said;
@@ -14091,6 +14106,7 @@ const shownName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path)
 // What this device keeps of a path: the file, or a book's pages and what they need.
 const keptUnder = (p) => [...kept].filter((k) => k === p || k.startsWith(p + '/'));
 function replaceCannot(p) {
+  if (keptBy(p)) return `it is ${keptSays(p)}, not a document of yours`;   // replacePlan refuses it too (js/alike.js)
   if (servedFolder(p)) return 'it is in a folder of your computer served where it is, which the hub never writes into';
   if (gateOf(p)) return 'it is in a locked folder';
   if (isPending(p)) return 'it is waiting to be sent from this device';
@@ -17052,7 +17068,9 @@ const orgSizes = { at: null, got: new Map(), asked: new Set(), done: 0, total: 0
 function orgFetchSizes() {
   if (orgSizes.at !== docs) { orgSizes.at = docs; orgSizes.got = new Map(); orgSizes.asked = new Set(); orgSizes.done = 0; }
   if (!net.online || hub.url) return;
-  const served = new Set(config.served || []), tops = [...new Set(orgItems().map((it) => topOf(it.path)).filter((t) => t && !served.has(t)))];
+  // The top folder of what another program keeps (js/keptby.js) is asked for too, so its files are lines of the table
+  // even when nothing else of the user's is beside them (a hub with none answers 404, which is nothing).
+  const served = new Set(config.served || []), tops = [...new Set([...orgItems().map((it) => topOf(it.path)), ...KEPT_PROGRAMS.map((k) => topOf(k.folder))].filter((t) => t && !served.has(t)))];
   const todo = tops.filter((t) => !orgSizes.asked.has(t));
   orgSizes.total = tops.length;
   let running = 0, i = 0, at = docs;
@@ -17271,7 +17289,8 @@ function orgFiles(host) {
   let patC = null, patT = null, patMatch = new Map();
   // Each file's parts by the pattern, with where it is ({folder}, {path}: its folders by the names the reader gives them).
   const placeOfRow = (r) => namePlace(r.path, givenName);
-  const patOf = (r) => { if (!patMatch.has(r.path)) { const parts = patC?.tokens ? nameParts(patC, r.path.split('/').pop()) : null; patMatch.set(r.path, parts && Object.assign(parts, placeOfRow(r))); } return patMatch.get(r.path); };
+  const patOf = (r) => { if (r.keptBy) return null;   // another program's file is given no name
+    if (!patMatch.has(r.path)) { const parts = patC?.tokens ? nameParts(patC, r.path.split('/').pop()) : null; patMatch.set(r.path, parts && Object.assign(parts, placeOfRow(r))); } return patMatch.get(r.path); };
   const newNameOf = (parts) => (parts && patT && !patT.error ? formatName(pat.to, parts, nameTail(parts, pat.tail)) : '');
   const patSay = el('p', 'sub orgPatSay'), patParts = el('p', 'sub orgPatParts');
   const readPattern = () => { patC = compileName(pat.match); patT = templateNames(pat.to); patMatch = new Map(); };
@@ -17338,11 +17357,11 @@ function orgFiles(host) {
   const ROW = () => (phone.matches ? 56 : 34);
   let shown = [], drawn = new Map(), last = -1;
   const sel = () => new Set(v.sel);
-  const setSel = (s) => { v.sel = [...s].slice(0, SELECTED_MOST); orgView(); };
+  const setSel = (s) => { v.sel = [...s].filter((p) => !keptBy(p)).slice(0, SELECTED_MOST); orgView(); };   // a file another program keeps is never picked
   const paintSel = () => {
-    const s = sel(), n = shown.filter((r) => s.has(r.path)).length;
-    allBox.checked = n > 0 && n === shown.length;
-    allBox.indeterminate = n > 0 && n < shown.length;
+    const s = sel(), n = shown.filter((r) => s.has(r.path)).length, pickable = shown.filter((r) => !r.keptBy).length;
+    allBox.checked = n > 0 && n === pickable;
+    allBox.indeterminate = n > 0 && n < pickable;
     selBar.replaceChildren();
     selBar.hidden = !s.size;
     if (!s.size) return;
@@ -17357,13 +17376,14 @@ function orgFiles(host) {
   allBox.onchange = () => { const s = sel(); if (allBox.checked) for (const r of shown) s.add(r.path); else for (const r of shown) s.delete(r.path); setSel(s); };
   const cell = (cls, text, title) => { const c = el('span', cls, text); if (title) c.title = title; return c; };
   const line = (r, i) => {
-    const row = el('div', 'orgRow' + (r.pending ? ' pending' : '') + (r.remove ? ' removing' : ''));
+    const row = el('div', 'orgRow' + (r.pending ? ' pending' : '') + (r.remove ? ' removing' : '') + (r.keptBy ? ' theirs' : ''));
     row.dataset.path = r.path;
     row.style.top = i * ROW() + 'px';
     const ck = el('input');
     ck.type = 'checkbox';
     ck.checked = sel().has(r.path);
     ck.setAttribute('aria-label', 'Pick ' + r.name);
+    if (r.keptBy) { ck.disabled = true; ck.checked = false; ck.title = `This file is ${r.keptBy}: nothing is changed on it here`; ck.setAttribute('aria-label', `${r.name}, ${r.keptBy}: not picked`); }
     ck.onclick = (e) => {
       e.stopPropagation();
       const s = sel();
@@ -17376,6 +17396,7 @@ function orgFiles(host) {
     c0.append(ck);
     const live = r.tags.filter((t) => !t.off);
     const tags = el('span', 'orgTags');
+    if (r.keptBy) tags.append(el('small', 'sub', r.keptBy));   // where its tags would be: whose it is
     for (const t of live.slice(0, 4)) tags.append(el('span', 'orgTag ' + t.how, '#' + t.tag));
     for (const t of r.adds.slice(0, 4)) tags.append(el('span', 'orgTag add', '+#' + t));
     for (const t of r.tags.filter((t) => t.off).slice(0, 2)) tags.append(el('span', 'orgTag off', '#' + t.tag));
@@ -17388,12 +17409,12 @@ function orgFiles(host) {
     let lastCell = tags;
     if (pat.on) {   // the new name the pattern would give, in the place of the tags
       const parts = patOf(r), to = newNameOf(parts);
-      lastCell = cell('orgNewName' + (to ? '' : ' none'), parts ? (to ? '→ ' + to : patT?.error ? 'matches' : '→') : 'no match', to || '');
+      lastCell = cell('orgNewName' + (to ? '' : ' none'), r.keptBy ? r.keptBy : parts ? (to ? '→ ' + to : patT?.error ? 'matches' : '→') : 'no match', to || '');
     }
     row.append(c0, name, cell('orgDir', r.folder ? r.folder + '/' : 'at the top', r.folder), cell('orgKind', kindText(r.kind)), cell('orgType', r.type), cell('orgSize', sizeText(r.size)), when(r.changed), when(r.added), when(r.opened), lastCell);
     // On a phone, one line under the name: the time ordered by first, when the order is by one.
     const byTime = ({ changed: 'changed', added: 'added', opened: 'opened' })[v.sort.col], first = byTime ? (r[byTime] ? `${byTime} ${whenText(r[byTime])}` : `not ${byTime === 'opened' ? 'opened here' : byTime === 'added' ? 'known when added' : 'dated'}`) : '';
-    row.append(cell('orgLine2', [first, kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' ')].filter(Boolean).join(' · ')));
+    row.append(cell('orgLine2', [first, kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' '), r.keptBy].filter(Boolean).join(' · ')));
     row.onclick = () => orgOpenSide(r.path);
     return row;
   };
@@ -17452,6 +17473,14 @@ function orgOpenSide(path, again = false) {
   const dates = el('p', 'sub orgDates');
   for (const [k, label] of [['changed', 'Changed'], ['added', 'Added'], ['opened', 'Opened here']]) if (r[k]) dates.append(el('span', '', `${label} ${new Date(r[k] * 1000).toLocaleString()}`));
   if (dates.childNodes.length) side.append(dates);
+  // A file another program keeps in the workspace (js/keptby.js; server-cpp/API.md, "A folder another program keeps"):
+  // said, and nothing offered on it. Taking it off, naming it or tagging it here would break that program's own record.
+  if (r.keptBy) {
+    side.append(el('h5', '', r.keptBy[0].toUpperCase() + r.keptBy.slice(1)),
+      el('p', 'sub', `This file is ${r.keptBy}, in its own folder of the workspace, so that it reaches your other computers through the hub. It is not one of your documents: it has no tags, name or details here, it is never counted as a copy of one of your files, and Organize never takes it off. ${keptBy(path)?.id === 'job-app' ? 'The job app takes its own files off when it brings its history together.' : ''}`.trim()));
+    side.scrollTop = keepAt;
+    return;
+  }
   // Tags.
   side.append(el('h5', '', 'Tags'));
   const chips = el('div', 'orgChips');
@@ -18067,6 +18096,7 @@ async function orgApply(say) {
     let n = 0;
     for (const p of plan.remove) {
       say(`Taking off copies… ${n + 1} of ${plan.remove.length}`);
+      if (keptBy(p)) continue;   // never a file another program keeps (the plan holds none: js/organize.js)
       try { await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); n++; } catch (e) { if (e?.status !== 404) throw e; }
       d.remove = d.remove.filter((x) => x !== p);
       orgChanged(true);

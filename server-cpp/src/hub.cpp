@@ -115,6 +115,35 @@ static string basename_of(const string &p) { size_t i = p.rfind('/'); return i =
 static string dirname_of(const string &p) { size_t i = p.rfind('/'); return i == string::npos ? "" : p.substr(0, i); }
 static string ext_of(const string &name) { size_t i = name.rfind('.'); return i == string::npos || i == 0 ? "" : name.substr(i); }
 static string lower(string s) { for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; }
+// A folder another program keeps in the workspace (server-cpp/API.md, "A folder another program keeps: Apps/JobAppApp/";
+// 23 November 2026, decided: the job app stays its own program, and what it shares is kept in the hub). Its files are
+// served, listed by GET /api/files, hashed and counted like any other, but they are not the user's documents: never in
+// the list of documents or the search, never a member of a set of the same bytes, and never what an upload is merged
+// into. The same rule as hub/js/keptby.js (PROGRAMS): change both together. Case is passed over, as a disk may.
+static const char *const KEPT_FOLDERS[] = {"apps/jobappapp"};
+static bool kept_by_another(const string &rel) {   // asked of every entry a listing walks: nothing is copied
+  for (const char *f : KEPT_FOLDERS) {
+    const size_t n = std::strlen(f);
+    if (rel.size() < n || (rel.size() > n && rel[n] != '/')) continue;
+    size_t i = 0;
+    while (i < n && std::tolower(static_cast<unsigned char>(rel[i])) == f[i]) i++;
+    if (i == n) return true;
+  }
+  return false;
+}
+// A folder that is such a folder, or holds one ("Apps" holds "Apps/JobAppApp"): not removed as a folder of the user's
+// (DELETE /api/folder), or the other program's files would go with it, uncounted by the reader's dialog.
+static bool holds_kept(const string &rel) {
+  if (kept_by_another(rel)) return true;
+  for (const char *f : KEPT_FOLDERS) {
+    const size_t n = rel.size();
+    if (std::strlen(f) <= n || f[n] != '/') continue;
+    size_t i = 0;
+    while (i < n && std::tolower(static_cast<unsigned char>(rel[i])) == f[i]) i++;
+    if (i == n) return true;
+  }
+  return false;
+}
 static string trim(const string &s) {
   size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
   return a == string::npos ? "" : s.substr(a, b - a + 1);
@@ -953,7 +982,7 @@ static void walk(const string &dir, const string &rel, Listing &ls);
 // Whether an entry is in the list (a folder: whether it is walked). A link put
 // in the workspace by hand that leads out of it is not.
 static bool listed(bool is_dir, const string &name, const string &r, const string &abs, const Listing &ls) {
-  if (name[0] == '.' || matches(r, ls.ignore) || link_out(abs)) return false;
+  if (name[0] == '.' || matches(r, ls.ignore) || link_out(abs) || kept_by_another(r)) return false;   // another program's folder: not documents
   if (is_dir) return name != "node_modules" && name != "notes" && abs != WWW;
   return readable(name) || is_media(name) || lower(ext_of(name)) == ".epub" || is_link_file(name);
 }
@@ -2974,7 +3003,7 @@ static string same_in(const string &base, const string &hex, unsigned long long 
   string line, found;
   IndexLine l;
   while (std::getline(in, line)) {
-    if (line.compare(0, 64, hex) != 0 || !index_line(line, l) || l.size != size || l.rel == besides) continue;
+    if (line.compare(0, 64, hex) != 0 || !index_line(line, l) || l.size != size || l.rel == besides || kept_by_another(l.rel)) continue;   // never another program's file
     if (index_holds(base, l, false)) found = l.rel;   // the last line that holds: the one indexed latest (never in a served folder)
   }
   return found;
@@ -3970,7 +3999,7 @@ static void search_tree(const string &dir, const string &rel, const Strings &ign
   each_entry(dir, [&](const string &name, bool is_dir, uint64_t size, int64_t) {
     if (out.full()) return;
     string r = rel.empty() ? name : rel + "/" + name, abs = dir + "/" + name;
-    if (name[0] == '.' || matches(r, ignore) || link_out(abs)) return;
+    if (name[0] == '.' || matches(r, ignore) || link_out(abs) || kept_by_another(r)) return;   // as `listed`
     if (is_dir) {
       if (name == "node_modules" || name == "notes" || abs == WWW) return;
       search_tree(abs, r, ignore, terms, any, out);
@@ -5883,6 +5912,8 @@ static http::Response answer(http::Request &req) {
     string key = join(parts);
     // Not the page's own folder, nor a folder that holds it.
     if (in_page_folder(ROOT + "/" + key) || starts_with(WWW + "/", ROOT + "/" + key + "/")) return http::error(400, "no such folder");
+    // Nor a folder another program keeps, nor one that holds it ("Apps"): its files are not the user's to take with it.
+    if (holds_kept(key)) return http::error(409, "another program keeps files in this folder");
     std::lock_guard<std::mutex> g(store_lock);
     std::lock_guard<std::mutex> rl(removed_lock);
     let_go_old(ROOT);
@@ -6188,7 +6219,7 @@ static http::Response answer(http::Request &req) {
     return json_response(out.p);
   }
   // The sets of paths in the workspace with the same bytes (step 8): { "sets": [[path, …]], "more"? }. A path whose file
-  // is no longer as it was indexed, or locked to the device, is left out of its set, and a set left with one path is not
+  // is no longer as it was indexed, or locked to the device, or kept by another program (kept_by_another), is left out of its set, and a set left with one path is not
   // given. At most 5000 sets, 512 KB, and 20,000 paths looked at.
   if (p == "/api/same" && m == "GET") {
     std::lock_guard<std::mutex> g(same_lock);   // same.txt is not written again while it is read (on Windows it could not be)
@@ -6212,7 +6243,7 @@ static http::Response answer(http::Request &req) {
         else if (++looked > 20000) { more = true; break; }
         else {
           l.rel = part;
-          if (!part.empty() && index_holds(ROOT, l) && !hidden_from(device, part)) { cJSON_AddItemToArray(set, cJSON_CreateString(part.c_str())); count++; len += part.size() + 3; }
+          if (!part.empty() && !kept_by_another(part) && index_holds(ROOT, l) && !hidden_from(device, part)) { cJSON_AddItemToArray(set, cJSON_CreateString(part.c_str())); count++; len += part.size() + 3; }
         }
         if (tab == string::npos) break;
         at = tab + 1;
@@ -6329,6 +6360,7 @@ static http::Response answer(http::Request &req) {
       struct stat st;
       if (!inside(abs) || ::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || parts.back()[0] == '.' || hidden_from(device, rel)) continue;
       if (lower(parts[0]) == "notes" || (parts.size() == 1 && lower(parts[0]) == "hub.json")) continue;   // the hub's own
+      if (kept_by_another(rel)) continue;   // another program's file: no details, no name in the hub
       asked.push_back({rel, it});
       if (!entries.count(rel)) entries.emplace(rel, nullptr);
     }
@@ -6748,7 +6780,9 @@ static http::Response answer(http::Request &req) {
     // that file, which the reader then puts under the upload's tags. Never for a replacement (an edited scan, an app's
     // own file), which means that path and no other.
     // Only into the open workspace, whose locks are known here: another's file could be under one of its own.
-    if (req.query.count("merge") && !replace && base == ROOT) {
+    // Nor into a file another program keeps (same_in passes them over), nor for an upload into its folder: that program
+    // reads its file back at the path it sent.
+    if (req.query.count("merge") && !replace && base == ROOT && !kept_by_another(join(parts))) {
       const string there = same_in(base, hex, req.content_length, join(parts));
       if (!there.empty() && !hidden_from(device, there)) {   // a locked file is not named to a device that has not unlocked it
         ::unlink(tmp.c_str());
