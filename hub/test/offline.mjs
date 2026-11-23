@@ -2666,6 +2666,13 @@ async function writingsOff(name, userAgent) {
 // `mg.more`) and "pages 1–2"; after a reload, still both pages'; and on the hub, as one note, once it is back.
 async function spreadOff(name, userAgent, phone) {
   label = name;
+  // It needs the engine's selection across pages (0.10.3: `acrossUnits`, `rangeParts`). With an older engine installed
+  // a selection stops at the page's edge, as it did before: said, not failed, until the hub is moved to 0.10.3.
+  const engineSel = join(hubDir, 'node_modules', 'marginalia-engine', 'dist', 'selection.js');
+  if (!existsSync(engineSel) || !readFileSync(engineSel, 'utf8').includes('rangeParts')) {
+    results.push(`skip  ${label}the installed document engine has no selection across pages (it needs 0.10.3: npm run engine:update once it is released)`);
+    return;
+  }
   rmSync(join(work, 'state'), { recursive: true, force: true });
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
   await startHub();
