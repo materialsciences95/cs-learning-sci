@@ -29,7 +29,7 @@ export const SHORTCUTS = [
   ['prevTab', ['ctrl+shift+tab', 'alt+['], 'Tab before', 'ctrlTab'],
   ['apps', ['mod+shift+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
   ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
-  ['closeTab', ['mod+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'tab'],
+  ['closeTab', ['mod+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'close'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
   ['find', ['mod+f'], 'Find in what is open'],
   ['search', ['mod+k', '/'], 'Search'],
@@ -49,6 +49,8 @@ export const FLYOUT_KEYS = [
 // Why a key may never reach the page, said under it in the list: on a Mac (`mac`) and elsewhere (`other`), each with
 // its own keys' names (`goneSays`).
 export const GONE = {
+  close: { mac: 'Cmd+W can be reserved to close a browser tab or window; use Option+W if it is not delivered to the hub (not while typing, where Option types)',
+    other: 'Ctrl+W can be reserved to close a browser tab or window; use Alt+W if it is not delivered to the hub' },
   tab: { mac: '⌘1 to ⌘8 choose a browser\'s tabs: in a browser tab use ⌥ and the number (not while typing in a box, where ⌥ types); the installed hub has both',
     other: 'Ctrl+1 to Ctrl+8 choose a browser\'s tabs: in a browser tab use Alt and the number; the installed hub has both' },
   ctrlN: { mac: '⌃ here is the Mac\'s Control key (⌘N is a new window); ⌥N too; neither while typing in a box (⌃N moves down a line, ⌥ types)',
