@@ -280,6 +280,16 @@ const checks = [
     });
     await until(p, (doc) => document.querySelector('.pane.active .tab.active')?.title !== doc, doc);
     check(t, prevented && await p.evaluate(() => !!document.querySelector('.pane.active .library.home')), 'Ctrl+W is consumed and the last tab returns Home');
+    await open(p, 'app:writings');
+    const f = p.frameLocator('iframe.hubApp[data-app="writings"]');
+    await f.locator('#status').filter({ hasText: /./ }).waitFor();
+    await f.locator('#title').fill('Close shortcut draft');
+    await f.locator('#title').dispatchEvent('keydown', { code: 'KeyW', key: 'w', ctrlKey: true, bubbles: true, cancelable: true });
+    await until(p, () => !document.querySelector('iframe.hubApp[data-app="writings"]'));
+    const file = join(ws, 'Apps', 'Writings', 'writings.json');
+    for (let i = 0; i < 100 && !(existsSync(file) && readFileSync(file, 'utf8').includes('Close shortcut draft')); i++) await p.waitForTimeout(100);
+    check(t, existsSync(file) && readFileSync(file, 'utf8').includes('Close shortcut draft'), 'Ctrl+W inside Writings flushes the draft before closing its tab');
+
   }],
   ['Writings application prompts', async (t) => {
     rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
