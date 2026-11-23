@@ -103,9 +103,9 @@ JobAppApp main: typecheck, production web build, 22 Chromium browser tests, sync
 
 The user asked to start implementation and push frequently. First deliverable: link an existing Writings piece from an application's Drafts view. This is an additive navigation bridge; existing Notebook drafts remain editable, and Writings remains the only owner of linked text.
 
-- [ ] Hub: copy a stable piece URL scoped to the current workspace; opening it selects that piece rather than the last-used piece. A missing/taken-out piece is reported explicitly, never silently replaced by another draft.
-- [ ] Notebook: retain labeled piece links per application through validated backup and CRDT sync; add/open/remove links from Drafts without changing existing draft text.
-- [ ] Validate real hub navigation and Notebook persistence, invalid URL rejection and unchanged existing drafts on phone and desktop.
+- [x] Hub: copy a stable piece URL scoped to the current workspace; opening it selects that piece rather than the last-used piece. A missing/taken-out piece is reported explicitly, never silently replaced by another draft.
+- [x] Notebook: retain labeled piece links per application through validated backup and CRDT sync; add/open/remove links from Drafts without changing existing draft text.
+- [x] Validate real hub navigation and Notebook persistence, invalid URL rejection and unchanged existing drafts on phone and desktop.
 - [ ] Next slice: return-to-application navigation and source context; then desktop/Notebook identity mapping. Automatic piece creation, editor replacement and migration are deferred.
 
 Do not open a separate PR: CLAUDE.md reserves a joint PR for the outstanding project threads.
@@ -113,3 +113,13 @@ Do not open a separate PR: CLAUDE.md reserves a joint PR for the outstanding pro
 ### First implementation checkpoint
 
 Hub piece links implemented and checked on desktop and phone Chromium (eight navigation assertions; 16 model checks). Notebook linking is being built on the matching feature branch in job-app-app. The user additionally requested application documents and forms available while in Writings: add a companion view beside the editor, with a phone sheet preserving the draft/caret. This requires a separate authenticated application-context/navigation contract; a plain outbound link alone does not satisfy it. Do not weaken the hub's framing policy to embed an arbitrary URL.
+
+### Embedded prompts and parallel work — 22 November 2026
+
+The user refined the application companion idea: **embed application fields as italic prompts within the piece, like notes/clips, with answers in the writing**, rather than input boxes or a separate forms panel. The first explicit handoff is now built: choose populated application fields in Notebook, copy the structured prompt embed, paste in Writings. Each prompt retains its application id and field name; its display is italic plain text and there is a paragraph beneath for an answer. Snapshot only: no automatic field refresh, form submission, or answer write-back. Requirements beyond 4,000 characters are refused without truncation.
+
+Notebook export checks pass on phone/desktop Chromium. Hub model: 17 checks; targeted browser checks: seven prompt persistence/rendering assertions, eight piece-navigation assertions, three desktop shortcut assertions. Clipboard handoff does not need cross-app framing permissions. The browser persistence checks wait for the actual saved file, not a transient save-status label.
+
+Ctrl+4 (Cmd+4 on Mac; Alt+4 fallback) toggles the browser Fullscreen API. Ctrl+W/Cmd+W closes the active hub tab, with Alt+W fallback; the existing last-tab behavior returns Home. Writings and YouTube Shelf hand these keys to the reader. Browser-reserved keys can still be intercepted outside the installed PWA. Native Windows/macOS and Safari remain untested.
+
+A second agent is now working in job-app-app on the main desktop UI as a retained tab shell, Notebook styling, and shared data/sync beyond Notebook. Its checkpoints live on job-app-app's matching feature branch and in its unification plan. Hub and job application data ownership still needs explicit mapping; do not claim whole-app sync or live application-field embeds from this first clipboard slice.

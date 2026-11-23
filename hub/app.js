@@ -22587,6 +22587,10 @@ addEventListener('keydown', shortcutKey, true);
 function runKey(id) {
   const a = activeDoc() || '';
   switch (id) {
+    case 'fullscreen':
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      else document.documentElement.requestFullscreen?.().catch(() => sayHere('The browser did not allow full screen.'));
+      return;
     case 'nav': return toggleNav();
     case 'searchMode': return setNav('search');
     case 'listMode': return setNav('list');

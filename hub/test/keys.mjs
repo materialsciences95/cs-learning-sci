@@ -76,5 +76,6 @@ down('Meta', 0, { metaKey: true }); check(up('Meta', 100, {}) === false, '⌘ al
 down('Shift', 0, { shiftKey: true }); check(up('Shift', 100, {}) === false, '⇧ alone is not it');
 const w = chordTap(false); w.down({ key: 'Control', timeStamp: 0, ctrlKey: true }); w.down({ key: 'Shift', timeStamp: 30, ctrlKey: true, shiftKey: true }); w.up({ key: 'Control', timeStamp: 120, shiftKey: true }); check(w.up({ key: 'Shift', timeStamp: 160 }) === true, 'Ctrl and Shift elsewhere, let go in any order');
 
+check(shortcutOf(ev('Digit4', ctrl), false) === 'fullscreen' && shortcutOf(ev('KeyW', ctrl), false, true) === 'closeTab', 'Ctrl+4 full screen and Ctrl+W close the active tab, including while typing');
 console.log(bad ? `${bad} of ${n} failed` : `all ${n} passed`);
 process.exitCode = bad ? 1 : 0;

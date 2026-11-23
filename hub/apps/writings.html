@@ -259,7 +259,11 @@ const Weave = (() => {
   const cleanTags = (v) => (Array.isArray(v) ? [...new Set(v.filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, MOST.tag)).filter(Boolean))].slice(0, MOST.tags) : []);
   function cleanEmb(e) {
     if (!isObj(e)) return null;
-    const out = { kind: e.kind === 'clip' ? 'clip' : 'note' };
+    const out = { kind: e.kind === 'application' ? 'application' : e.kind === 'clip' ? 'clip' : 'note' };
+    if (out.kind === 'application') {
+      if (typeof e.applicationId !== 'string' || !e.applicationId.trim() || e.applicationId.length > 200 || typeof e.field !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(e.field)) return null;
+      out.applicationId = e.applicationId; out.field = e.field;
+    }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
     if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
     if (out.colour && !/^#[0-9a-fA-F]{3,8}$|^[a-z]{3,20}$/.test(out.colour)) delete out.colour;
@@ -268,6 +272,16 @@ const Weave = (() => {
       .map((r) => ({ text: r.text.slice(0, MOST.emb), ...(typeof r.ts === 'string' ? { ts: r.ts.slice(0, 40) } : {}) }));
     if (replies.length) out.replies = replies;
     return out;
+  }
+  // An explicit clipboard handoff, never a request to another app. Only supported prompt fields survive.
+  function applicationPrompts(text) {
+    if (typeof text !== 'string' || text.length > 100000 || !text.startsWith('NOTEBOOK-PROMPTS/1\n')) return [];
+    try {
+      const payload = JSON.parse(text.slice('NOTEBOOK-PROMPTS/1\n'.length));
+      if (!Array.isArray(payload.prompts) || payload.prompts.length > 20) return [];
+      if (payload.prompts.some((e) => !e || typeof e.label !== 'string' || typeof e.text !== 'string' || e.text.length > MOST.emb || e.label.length > 1000)) return [];
+      return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, docTitle: payload.title, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
+    } catch { return []; }
   }
   // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
   // at the root), with what it shows in words and its size in pixels when known, so its room is kept before it loads.
@@ -506,7 +520,7 @@ const Weave = (() => {
     if (!e) return '';
     const parts = [];
     if (e.quote) parts.push('“' + e.quote.trim() + '”');
-    if (e.text) parts.push(e.text.trim());
+    if (e.text) parts.push(e.kind === 'application' ? '*' + e.text.trim().replace(/\*/g, '\\*') + '*' : e.text.trim());
     for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
     const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');
     const link = e.kind === 'note' && e.id ? `ann:${e.id}` : e.path ? fromWritings(e.path) : e.doc ? fromWritings(e.doc) : '';
@@ -616,7 +630,7 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
@@ -645,12 +659,12 @@ const hubKeyOf = (e) => {
   if (e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'Tab') return true;
   if (e.altKey && !e.ctrlKey && !e.metaKey) {   // AltGr, which types, comes as Ctrl+Alt: not handed over
     if (hubMac && hubTyping(e.target)) return false;
-    return e.shiftKey ? e.code === 'KeyW' : /^(BracketLeft|BracketRight|Digit[1-3]|Digit[78]|Comma|KeyN|Backslash|KeyW)$/.test(e.code);
+    return e.shiftKey ? e.code === 'KeyW' : /^(BracketLeft|BracketRight|Digit[1-4]|Digit[78]|Comma|KeyN|Backslash|KeyW)$/.test(e.code);
   }
   const m = hubMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
   if (!m || e.altKey) return false;
   if (e.shiftKey) return e.code === 'Space';
-  return /^(KeyO|Digit[1-3]|Digit[78]|Comma)$/.test(e.code);
+  return /^(KeyO|KeyW|Digit[1-4]|Digit[78]|Comma)$/.test(e.code);
 };
 if (inHub) addEventListener('keydown', (e) => {
   if (!hubKeyOf(e)) return;
@@ -753,6 +767,12 @@ function drawEmb(d, e) {
   d._emb = e || null;
   d.replaceChildren();
   if (!e) return;
+  if (e.kind === 'application') {
+    d.classList.add('application-prompt');
+    const prompt = el('div', 't'); prompt.style.fontStyle = 'italic'; prompt.textContent = e.text || e.where;
+    d.append(prompt, el('div', 'src', [e.docTitle, e.where].filter(Boolean).join(' · ') + ' · application prompt'));
+    return;
+  }
   if (e.colour) d.style.setProperty('--c', e.colour);
   if (e.quote) d.append(el('div', 'q', '“' + e.quote.trim() + '”'));
   if (e.text) { const t = el('div', 't'); t.innerHTML = inl(e.text.trim()); d.append(t); }
@@ -1453,6 +1473,8 @@ body.addEventListener('paste', (e) => {
   e.preventDefault();
   beforeShape();
   const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
+  const prompts = Weave.applicationPrompts(text);
+  if (prompts.length) { bringIn(prompts); return; }
   // A picture copied (a screenshot, a picture from a page): into the piece as a picture, not its address as words.
   const pics = picFiles(e.clipboardData);
   if (pics.length && !text.trim()) { addPictures(pics); return; }
@@ -1827,8 +1849,9 @@ function bringIn(items) {
   const made = items.map((emb) => { const id = Weave.newId('b'); return { id, emb, el: mkBlock({ id, kind: 'e', depth, emb }) }; });
   if (!piece) { piece = Weave.newPiece(state, titleEl.textContent.trim(), stamp()); setPref('piece', piece.id); }
   for (const m of made) piece.b[m.id] = { id: m.id, emb: [m.emb, stamp()], kind: ['e', stamp()], gone: [true, '0000000000000000-0000-x'] };
-  if (d && !solid(d) && !d.textContent && !under) { d.replaceWith(...made.map((m) => m.el)); }
-  else if (at) at.after(...made.map((m) => m.el)); else body.append(...made.map((m) => m.el));
+  const inserted = made.flatMap((m) => m.emb.kind === 'application' ? [m.el, mkBlock({ id: Weave.newId('b'), kind: 'p', depth, text: '' })] : [m.el]);
+  if (d && !solid(d) && !d.textContent && !under) { d.replaceWith(...inserted); }
+  else if (at) at.after(...inserted); else body.append(...inserted);
   const after = made[made.length - 1].el;
   if (!after.nextElementSibling || solid(after.nextElementSibling)) after.after(mkBlock({ id: Weave.newId('b'), kind: under && d.dataset.k === 'li' ? 'li' : 'p', depth: under && d.dataset.k === 'li' ? depth : Number(d?.dataset.d || 0) + (under ? 1 : 0), text: '' }));
   commit(); remember(true);

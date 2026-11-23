@@ -259,6 +259,55 @@ const savedLine = (p) => p.evaluate(() => document.getElementById('saved').textC
 
 // ---- the checks ---------------------------------------------------------------------------
 const checks = [
+  ['desktop full screen and close shortcuts', async (t) => {
+    const p = await page(t), doc = 'c-lessons-project/README.md';
+    await open(p, doc);
+    await p.evaluate(async (doc) => {
+      const { store } = await import('/local.js');
+      store.set('layout:' + store.get('hub:config').root, { panes: [{ tabs: [doc], active: doc }], active: 0 });
+    }, doc);
+    await p.reload();
+    await until(p, () => document.querySelectorAll('.pane.active .tab').length === 1);
+    await p.keyboard.press('Control+4');
+    await until(p, () => !!document.fullscreenElement);
+    check(t, await p.evaluate(() => !!document.fullscreenElement), 'Ctrl+4 enters full screen');
+    await p.keyboard.press('Control+4');
+    await until(p, () => !document.fullscreenElement);
+    check(t, await p.evaluate(() => !document.fullscreenElement), 'Ctrl+4 leaves full screen');
+    const prevented = await p.evaluate(() => {
+      const event = new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', ctrlKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(event); return event.defaultPrevented;
+    });
+    await until(p, (doc) => document.querySelector('.pane.active .tab.active')?.title !== doc, doc);
+    check(t, prevented && await p.evaluate(() => !!document.querySelector('.pane.active .library.home')), 'Ctrl+W is consumed and the last tab returns Home');
+  }],
+  ['Writings application prompts', async (t) => {
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+    const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Research fellowship', prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+    for (const opts of [COMPUTER, PHONE]) {
+      const p = await page(t, opts); await open(p, 'app:writings');
+      const f = p.frameLocator('iframe.hubApp[data-app="writings"]');
+      await f.locator('#status').filter({ hasText: /./ }).waitFor();
+      await f.locator('#body').evaluate((body, text) => {
+        const data = new DataTransfer(); data.setData('text/plain', text);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, payload);
+      const prompt = f.locator('.application-prompt').last();
+      await prompt.filter({ hasText: 'Describe your research.' }).waitFor();
+      check(t, await prompt.locator('.t').evaluate(e => getComputedStyle(e).fontStyle) === 'italic' && await prompt.locator('input, textarea').count() === 0, 'an italic embed rather than a form field');
+      await prompt.locator('xpath=following-sibling::*[1]').click();
+      await p.keyboard.type('My research answer.');
+      const savedPath = join(ws, 'Apps', 'Writings', 'writings.json');
+      for (let i = 0; i < 100 && !(existsSync(savedPath) && readFileSync(savedPath, 'utf8').includes('My research answer.')); i++) await p.waitForTimeout(100);
+      check(t, existsSync(savedPath) && readFileSync(savedPath, 'utf8').includes('My research answer.'), 'the answer is written to the hub before reloading');
+      await p.reload();
+      await f.locator('.application-prompt').last().filter({ hasText: 'Describe your research.' }).waitFor();
+      check(t, await f.locator('#body').textContent().then(text => text.includes('My research answer.')), 'prompt and answer survive save and reload');
+    }
+    const saved = JSON.parse(readFileSync(join(ws, 'Apps', 'Writings', 'writings.json'), 'utf8'));
+    check(t, JSON.stringify(saved).includes('grant-1') && JSON.stringify(saved).includes('details'), 'the application and field references are kept');
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+  }],
   ['Writings piece links', async (t) => {
     const data = join(ws, 'Apps', 'Writings', 'writings.json');
     const model = Weave.clean(null), st = '0001800000000000-0000-links';
