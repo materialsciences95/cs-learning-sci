@@ -108,7 +108,7 @@ The user asked to start implementation and push frequently. First deliverable: l
 - [x] Validate real hub navigation and Notebook persistence, invalid URL rejection and unchanged existing drafts on phone and desktop.
 - [ ] Next slice: return-to-application navigation and source context; then desktop/Notebook identity mapping. Automatic piece creation, editor replacement and migration are deferred.
 
-Do not open a separate PR: CLAUDE.md reserves a joint PR for the outstanding project threads.
+This branch is intended for a Writings PR into `claude/new-system`. The organization and migration work is on `feature/organization-migration-readiness`. JobAppApp changes are intended for a PR into its `main` branch.
 
 ### First implementation checkpoint
 
@@ -127,3 +127,5 @@ A second agent is now working in job-app-app on the main desktop UI as a retaine
 A Notebook application started from a synced Hub roundup now carries its source path when you copy prompt embeds. **Open source roundup** opens that document in another reader tab. Phone and desktop Chromium checks cover the prompt, saved answer, reload, and navigation. The source link uses the path stored at import, so a rename or an unavailable workspace can make the link unavailable.
 
 Prompts can link back to Notebook. A paired Notebook uses its companion address, so another device with the same synced application can follow the link. Writings asks before leaving the Hub. Tests cover selecting the application by ID and opening the confirmation on phone and desktop Chromium.
+
+The targeted `writings,keys` offline suite passed. It covered saving with the Hub stopped, merging edits after reconnecting, and retaining drafts when keyboard navigation leaves Writings.
