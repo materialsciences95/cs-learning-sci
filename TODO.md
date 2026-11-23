@@ -16,7 +16,7 @@ Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the 
 - [ ] G2, the rest: the `test:offline` part (kept copies on a phone, auto-download, the hub stopped), and the surfaces listed as left in `MIGRATION-READINESS.md`.
 - [x] **G6, three of four** (`REVIEW.md` 180): another device changing tags and a collection while Apply runs; two devices each applying a draft (found: a device with no base sent its whole list over the other's; fixed in `sendGroups`); six checks that depended on timing hardened, with two races in the reader behind one (`REVIEW.md` 181).
 - [ ] G6, left: a device away through Organize's Apply in `test:offline`; a page kept since before 21 November still writes whole lists with no base (refusing it was tried and taken back: scripts are such senders too; to decide).
-- [ ] G1: the suite passed whole twice (103, 106) but not twice in a row on the latest code: 107 of 109 twice, a different two each time, each passing alone. Find what each waits on too briefly (`MIGRATION-READINESS.md`, G1).
+- [x] **G1, two whole runs in a row**: the browser suite 109 of 109 and `test:offline` all passed, twice over, after the checks were hardened (`REVIEW.md` 181). CI on the joint pull request is left.
 - [ ] G7 (the real size: the user's counts are needed), G8 and G9 (the user's).
 - [ ] `make memory` with a large details' file put back; Windows (`npm run test:own:win`); the iPhone (the download from the installed app above all).
 - [ ] A file at the very top that the reader does not list is still not in Organize's table.
