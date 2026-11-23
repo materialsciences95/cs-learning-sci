@@ -2294,6 +2294,29 @@ async function organizeOff(name, userAgent) {
     check(c2.tags?.some((g) => g.tag === 'sorted-offline' && g.items.some((it) => decodeURIComponent(it.target) === path)), '  and what Organize applied is not undone by it');
     const due = await q.evaluate(async () => { const { store } = await import('/local.js'); return store.get('groupsDue:' + store.get('hub:config')?.root); });
     check(due === false, '  nothing left to send from it');
+    // After the migration, on the phone (MIGRATION-READINESS.md, G2): the tag Organize wrote is set to auto-download;
+    // the phone fetches what is under it by itself, read back from its own store; then, the hub's process stopped, the
+    // file opens from that copy and Organize still says what was applied.
+    const kept = (f) => p.evaluate(async (f) => { const { store, idb } = await import('/local.js'); return (await idb.size('docs', store.get('hub:config')?.root + '|' + f)) || 0; }, f);
+    const had = await kept(path);
+    await json('/api/config', 'PUT', { base: c2.rev, autoKeep: [{ target: '#sorted-offline', on: true, ts: Date.now() }] });
+    await start();
+    for (let i = 0; i < 150 && !(await kept(path)); i++) await p.waitForTimeout(200);
+    check(await kept(path) > 0, `after the migration, a tag it wrote set to auto-download: the phone keeps what is under it, read back (${path}; ${had ? 'kept before too' : 'not kept before'})`);
+    await stopHub();
+    await p.goto(base + '/?doc=' + encodeURIComponent(path));
+    await until(p, () => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await until(p, () => document.querySelector('#panes .pane.active iframe, #panes .pane.active article, #panes .pane.active canvas, #panes .pane.active audio, #panes .pane.active img'), null, 20000);
+    check(await p.evaluate(() => !/not been kept on this device/.test(document.querySelector('#panes .pane.active').textContent)), '  with the hub stopped, it opens from that copy');
+    await start();
+    if (await p.evaluate(() => !document.getElementById('settings').hidden && ![...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)))) await p.evaluate(() => document.getElementById('settingsBtn').click());
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click());
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab'));
+    await tab('Changes');
+    await until(p, () => /Applied/.test(document.querySelector('#organize .orgBody')?.textContent || ''));
+    check(true, '  and Organize, the hub still stopped, says what was applied');
   } catch (e) { check(false, 'organize: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
   await away.close();
   await ctx.close();
