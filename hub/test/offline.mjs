@@ -2232,6 +2232,10 @@ async function organizeOff(name, userAgent) {
   ctx.setDefaultTimeout(15000);
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
+  const away = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block', ...(userAgent ? { userAgent } : {}) });
+  away.setDefaultTimeout(15000);
+  const q = await away.newPage();
+  q.on('pageerror', (e) => errors.push(e.message));
   const until = (pg, fn, arg, timeout = 15000) => pg.waitForFunction(fn, arg, { timeout });
   const start = async () => { await p.goto(base + '/'); await until(p, () => document.querySelector('#tree .file, #tree summary'), null, 20000); };
   const openOrg = async () => {
@@ -2245,6 +2249,9 @@ async function organizeOff(name, userAgent) {
     await start();
     await p.evaluate(() => navigator.serviceWorker.ready);
     if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // A second device opens the hub now, and is then away through all that follows (MIGRATION-READINESS.md, G6).
+    await q.goto(base + '/');
+    await until(q, () => document.querySelector('#tree .file, #tree summary'), null, 20000);
     await stopHub();
     await start();
     await openOrg();
@@ -2270,7 +2277,25 @@ async function organizeOff(name, userAgent) {
     await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), null, 20000);
     const c = await fetch(base + '/api/config').then((r) => r.json());
     check(c.tags?.some((g) => g.tag === 'sorted-offline' && g.items.some((it) => decodeURIComponent(it.target) === path)), `  the hub back: Apply is offered again and writes it (${(c.tags || []).map((g) => g.tag).join(', ')})`);
+    // The device that was away through the Apply comes back with a tag of its own, made while it was out of reach
+    // (written into its store as the reader writes a change it could not send): it arrives, and what Organize applied
+    // is not undone by the older lists that device held.
+    await q.evaluate(async () => {
+      const { store } = await import('/local.js');
+      const root = store.get('hub:config')?.root, at = Date.now();
+      store.set('groups:' + root, [...(store.get('groups:' + root) || []), { tag: 'away-through-it', ts: at, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: at }] }]);
+      store.set('groupsDue:' + root, true);
+    });
+    await q.goto(base + '/');
+    await until(q, () => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    let c2;
+    for (let i = 0; i < 80; i++) { c2 = await fetch(base + '/api/config').then((r) => r.json()); if (c2.tags?.some((g) => g.tag === 'away-through-it')) break; await q.waitForTimeout(250); }
+    check(c2.tags?.some((g) => g.tag === 'away-through-it' && g.items.some((it) => it.target === 'kept/paper.pdf')), `a device away through the Apply comes back: its own tag reaches the hub (${(c2.tags || []).map((g) => g.tag).join(', ')})`);
+    check(c2.tags?.some((g) => g.tag === 'sorted-offline' && g.items.some((it) => decodeURIComponent(it.target) === path)), '  and what Organize applied is not undone by it');
+    const due = await q.evaluate(async () => { const { store } = await import('/local.js'); return store.get('groupsDue:' + store.get('hub:config')?.root); });
+    check(due === false, '  nothing left to send from it');
   } catch (e) { check(false, 'organize: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await away.close();
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }

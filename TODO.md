@@ -15,8 +15,9 @@ Asked: "Start a thread on the MIGRATION-READINESS.md checklist"; and of how the 
 - [x] **G2, first part**: the browser check "after organize" (a migration through the dialog, then every Kind's count, the tags', collections' and search's pages, the notes, the locks, Organize after a reload); it found that a locked folder made a tag left Apply unfinished (`REVIEW.md` 179: a new lock is open for the device that gave the password lately; `openWithFolders`).
 - [ ] G2, the rest: the `test:offline` part (kept copies on a phone, auto-download, the hub stopped), and the surfaces listed as left in `MIGRATION-READINESS.md`.
 - [x] **G6, three of four** (`REVIEW.md` 180): another device changing tags and a collection while Apply runs; two devices each applying a draft (found: a device with no base sent its whole list over the other's; fixed in `sendGroups`); six checks that depended on timing hardened, with two races in the reader behind one (`REVIEW.md` 181).
-- [ ] G6, left: a device away through Organize's Apply in `test:offline`; a page kept since before 21 November still writes whole lists with no base (refusing it was tried and taken back: scripts are such senders too; to decide).
-- [x] **G1, two whole runs in a row**: the browser suite 109 of 109 and `test:offline` all passed, twice over, after the checks were hardened (`REVIEW.md` 181). CI on the joint pull request is left.
+- [x] **G6, a device away through Organize's Apply**: `test:offline` part `organize`, three more lines in each of its two runs.
+- [ ] G6, left: a page kept since before 21 November still writes whole lists with no base (refusing it was tried and taken back: scripts are such senders too; to decide).
+- [x] **G1, two whole runs in a row**: the browser suite 109 of 109 and `test:offline` all passed, twice over, after the checks were hardened (`REVIEW.md` 181). No CI this month (said 23 November: Actions is out of minutes): the suites run here stand in, once more on the joint pull request.
 - [ ] G7 (the real size: the user's counts are needed), G8 and G9 (the user's).
 - [ ] `make memory` with a large details' file put back; Windows (`npm run test:own:win`); the iPhone (the download from the installed app above all).
 - [ ] A file at the very top that the reader does not list is still not in Organize's table.
