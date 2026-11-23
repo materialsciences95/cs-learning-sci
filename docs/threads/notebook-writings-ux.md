@@ -98,3 +98,14 @@ General essays remain ordinary Writings pieces; an application can link several 
 ## Evidence from this setup
 
 JobAppApp main: typecheck, production web build, 22 Chromium browser tests, sync/feed/affirmation checks, CRDT and certificate checks passed. Hub new-system: compiled, 503 contract requests, 129 anchor checks, 73 engine-file checks, links tests and 16 Writings model checks passed. Served-folder tests passed after adding this machine's local address to the test command's proxy exclusions. Scratch hub startup and document listing verified. Full hub browser/offline migration gates, Safari, Windows, packaged Electron and the proposed combined journey were not validated here.
+
+## Implementation plan — 22 November 2026
+
+The user asked to start implementation and push frequently. First deliverable: link an existing Writings piece from an application's Drafts view. This is an additive navigation bridge; existing Notebook drafts remain editable, and Writings remains the only owner of linked text.
+
+- [ ] Hub: copy a stable piece URL scoped to the current workspace; opening it selects that piece rather than the last-used piece. A missing/taken-out piece is reported explicitly, never silently replaced by another draft.
+- [ ] Notebook: retain labeled piece links per application through validated backup and CRDT sync; add/open/remove links from Drafts without changing existing draft text.
+- [ ] Validate real hub navigation and Notebook persistence, invalid URL rejection and unchanged existing drafts on phone and desktop.
+- [ ] Next slice: return-to-application navigation and source context; then desktop/Notebook identity mapping. Automatic piece creation, editor replacement and migration are deferred.
+
+Do not open a separate PR: CLAUDE.md reserves a joint PR for the outstanding project threads.
