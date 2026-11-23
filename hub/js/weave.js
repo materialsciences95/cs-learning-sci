@@ -61,12 +61,26 @@ const Weave = (() => {
 
   // What may be in a register, cleaned: anything else is left out, as if it had never been written.
   const cleanTags = (v) => (Array.isArray(v) ? [...new Set(v.filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, MOST.tag)).filter(Boolean))].slice(0, MOST.tags) : []);
+  function applicationLink(value, id) {
+    if (typeof value !== 'string' || value.length > 2000) return '';
+    try {
+      const url = new URL(value);
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      if (url.username || url.password || (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) return '';
+      if (url.searchParams.get('application') !== id) return '';
+      url.search = new URLSearchParams({ application: id }).toString();
+      url.hash = '';
+      return url.href;
+    } catch { return ''; }
+  }
   function cleanEmb(e) {
     if (!isObj(e)) return null;
     const out = { kind: e.kind === 'application' ? 'application' : e.kind === 'clip' ? 'clip' : 'note' };
     if (out.kind === 'application') {
       if (typeof e.applicationId !== 'string' || !e.applicationId.trim() || e.applicationId.length > 200 || typeof e.field !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(e.field)) return null;
       out.applicationId = e.applicationId; out.field = e.field;
+      const link = applicationLink(e.applicationUrl, e.applicationId);
+      if (link) out.applicationUrl = link;
       if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !e.roundupPath.includes(':')) out.roundupPath = e.roundupPath;
     }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
@@ -85,7 +99,7 @@ const Weave = (() => {
       const payload = JSON.parse(text.slice('NOTEBOOK-PROMPTS/1\n'.length));
       if (!Array.isArray(payload.prompts) || payload.prompts.length > 20) return [];
       if (payload.prompts.some((e) => !e || typeof e.label !== 'string' || typeof e.text !== 'string' || e.text.length > MOST.emb || e.label.length > 1000)) return [];
-      return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
+      return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, applicationUrl: payload.applicationUrl, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
     } catch { return []; }
   }
   // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts

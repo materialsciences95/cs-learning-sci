@@ -207,13 +207,19 @@ ok("the app's copy is this module's", () => {
 });
 
 ok('application prompt embeds keep their field identity, survive merge and export in italics', () => {
-  const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Fellowship', prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+  const applicationUrl = 'https://notebook.example/?application=grant-1';
+  const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Fellowship', applicationUrl, prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
   const [emb] = W.applicationPrompts(payload);
   assert.equal(emb.kind, 'application'); assert.equal(emb.applicationId, 'grant-1'); assert.equal(emb.field, 'details');
   const state = fresh(), piece = W.newPiece(state, 'Statement', st());
   W.add(piece, { kind: 'e', emb }, st());
   const merged = W.merge(state, state);
   assert.equal(W.tree(merged.pieces[piece.id])[0].emb.applicationId, 'grant-1');
+  assert.equal(W.tree(merged.pieces[piece.id])[0].emb.applicationUrl, applicationUrl);
+  assert.equal(W.applicationPrompts(payload.replace(applicationUrl, applicationUrl + '&extra=discarded'))[0].applicationUrl, applicationUrl);
+  for (const invalid of ['javascript:alert(1)', 'https://name@notebook.example/?application=grant-1', 'https://notebook.example/?application=other']) {
+    assert.equal(W.applicationPrompts(payload.replace(applicationUrl, invalid))[0].applicationUrl, undefined);
+  }
   assert.ok(md(piece).includes('*Describe your research.*'));
   assert.deepEqual(W.applicationPrompts('ordinary prose'), []);
   assert.deepEqual(W.applicationPrompts('NOTEBOOK-PROMPTS/1\n{}'), []);

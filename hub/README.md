@@ -243,3 +243,5 @@ Paste application prompt embeds copied from Notebook's Drafts tab into Writings:
 The desktop shortcut check also closes Writings while a draft has just been typed and confirms the saved hub file contains it. The existing `Writings, an app of the hub` browser scenario (notes/replies, source navigation, refresh, pictures, gallery and publication) also passed after these changes (ten assertions).
 
 Application prompt embeds copied from Notebook can include their original Hub roundup. Choose **Open source roundup** on the prompt to open it in a reader tab. The source resolves in the current workspace and follows the Hub's usual access rules.
+
+When a copied prompt includes a Notebook link, **Open application in Notebook** shows the destination before opening it. Notebook opens the application by ID when that device has a synced copy.

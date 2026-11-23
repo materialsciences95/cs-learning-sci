@@ -296,7 +296,8 @@ const checks = [
     const roundupPath = 'Funding/Research fellowship roundup.md';
     mkdirSync(join(ws, 'Funding'), { recursive: true });
     writeFileSync(join(ws, roundupPath), '# Research fellowship roundup\n\nA grant to pursue.\n');
-    const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Research fellowship', roundupPath, prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+    const applicationUrl = 'https://notebook.example/?application=grant-1';
+    const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Research fellowship', roundupPath, applicationUrl, prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
     for (const opts of [COMPUTER, PHONE]) {
       const p = await page(t, opts); await open(p, 'app:writings');
       const f = p.frameLocator('iframe.hubApp[data-app="writings"]');
@@ -316,6 +317,10 @@ const checks = [
       await p.reload();
       await f.locator('.application-prompt').last().filter({ hasText: 'Describe your research.' }).waitFor();
       check(t, await f.locator('#body').textContent().then(text => text.includes('My research answer.')), 'prompt and answer survive save and reload');
+      await f.getByRole('button', { name: /Open application in Notebook/ }).last().click();
+      await p.locator('.outAsk .outUrl').waitFor();
+      check(t, await p.locator('.outAsk .outUrl').textContent() === applicationUrl, 'the original application opens through the reader’s external-link confirmation');
+      await p.locator('.outAsk').getByRole('button', { name: 'Cancel' }).click();
       await f.getByRole('button', { name: /Open source roundup/ }).last().click();
       await p.waitForFunction(path => document.querySelector('.tab.active')?.title === path, roundupPath);
       check(t, await p.locator('.tab[title="app:writings"]').count() === 1, 'the original roundup opens while the writing stays in its tab');

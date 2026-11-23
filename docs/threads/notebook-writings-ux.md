@@ -125,3 +125,5 @@ Ctrl+4 (Cmd+4 on Mac; Alt+4 fallback) toggles the browser Fullscreen API. Ctrl+W
 A second agent is now working in job-app-app on the main desktop UI as a retained tab shell, Notebook styling, and shared data/sync beyond Notebook. Its checkpoints live on job-app-app's matching feature branch and in its unification plan. Hub and job application data ownership still needs explicit mapping; do not claim whole-app sync or live application-field embeds from this first clipboard slice.
 
 A Notebook application started from a synced Hub roundup now carries its source path when you copy prompt embeds. **Open source roundup** opens that document in another reader tab. Phone and desktop Chromium checks cover the prompt, saved answer, reload, and navigation. The source link uses the path stored at import, so a rename or an unavailable workspace can make the link unavailable.
+
+Prompts can link back to Notebook. A paired Notebook uses its companion address, so another device with the same synced application can follow the link. Writings asks before leaving the Hub. Tests cover selecting the application by ID and opening the confirmation on phone and desktop Chromium.
