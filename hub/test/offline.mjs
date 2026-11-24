@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,held,writings,keys,quick,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,keys,quick,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -2460,6 +2460,101 @@ async function moveOff(name, userAgent) {
   await ctx.close(); await away.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The collection maker in Organize (part "collmaker", 24 November 2026, asked: "Need a collection maker in Organize";
+// TODO.md, "Organize: the collection maker"). With the hub's process stopped: a new collection made by ticking a tag,
+// one on the hub given another tag, and the file picked in Files put in it, all in the draft, kept through a reload;
+// with the hub back, Apply writes them: the new group, the tag added to the old one with its own tag set, the file under
+// that tag.
+async function collMakerOff(name, userAgent, viewport = { width: 390, height: 844 }) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const now = Date.now();
+  await json('/api/config', 'PUT', { moveOver: null, tags: [{ tag: 'papers', ts: now, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: now }] }, { tag: 'sounds', ts: now, items: [{ label: 'quiet', target: 'kept/quiet.wav', ts: now }] }, { tag: 'pictures:mine', ts: now, items: [{ label: 'photo', target: 'kept/photo.png', ts: now }] }],
+    collections: [{ id: 'reading1', name: 'Reading', v: 2, tags: ['papers'], ts: now, items: [] }] });
+  const phone = viewport.width < 700;
+  const ctx = await browser.newContext({ viewport, ...(phone ? { isMobile: true, hasTouch: true } : {}), serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const openOrg = async () => {
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click());
+    await until(() => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(() => document.querySelector('#organize .orgTab'));
+  };
+  const tab = (n) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), n);
+  const press = (sel, text) => p.evaluate(([sel, text]) => [...document.querySelectorAll(sel)].find((b) => b.textContent.startsWith(text)).click(), [sel, text]);
+  const tick = (tag) => p.evaluate((tag) => { const l = [...document.querySelectorAll('#gate label.orgPickTag')].find((x) => x.querySelector('span').textContent.replace(/^#/, '') === tag); l.querySelector('input').click(); }, tag);
+  const suffix = phone ? 'phone' : 'desktop';
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await stopHub();
+    await start();
+    await openOrg();
+    await tab('Collections');
+    await until(() => /Reading/.test(document.querySelector('#organize .orgBody')?.textContent || ''));
+    check(await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].map((b) => b.textContent).indexOf('Collections') < [...document.querySelectorAll('#organize .orgTab')].map((b) => b.textContent).indexOf('Tags')), 'with the hub stopped, Organize has Collections, before Tags, listing the one on the hub');
+    // A new one, by ticking a tag.
+    await press('#organize .orgBody button', 'New collection');
+    await until(() => document.querySelector('#gate label.orgPickTag'));
+    await p.fill('#gate input:not([type="search"])', 'Listening');
+    await tick('sounds');
+    await until(() => /1 thing in it/.test(document.querySelector('#gate').textContent));
+    await shot(`collection-maker-new-server-off-${suffix}.png`);
+    check(true, '  the maker: a name, every tag to tick, and what it would hold counted on this device');
+    await press('#gate button.main', 'Make it');
+    await until(() => /New, in the draft/.test(document.querySelector('#organize .orgBody').textContent));
+    // The one on the hub: a tag found by name and ticked.
+    await p.evaluate(() => { const b = [...document.querySelectorAll('#organize .orgColl')].find((x) => /^Reading/.test(x.textContent)); [...b.querySelectorAll('button')].find((x) => x.textContent === 'Tags…').click(); });
+    await until(() => document.querySelector('#gate label.orgPickTag'));
+    await p.fill('#gate .orgPicker input[type="search"]', 'mine');
+    await until(() => document.querySelectorAll('#gate label.orgPickTag').length === 1);
+    await tick('pictures:mine');
+    await press('#gate button.main', 'Keep');
+    await until(() => document.querySelector('#organize .orgColl .tag.adding')?.textContent === '+#pictures:mine');
+    check(true, '  a tag found by name and added to the one on the hub, marked as added in the draft');
+    // A file picked in Files put in it.
+    await tab('Files');
+    await until(() => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 0);
+    const picked = await p.evaluate(() => { const r = [...document.querySelectorAll('#organize .orgSpace > .orgRow')].find((x) => !x.classList.contains('theirs')); r.querySelector('input[type="checkbox"]').click(); return r.dataset.path; });
+    await until(() => document.querySelector('#organize .orgSel b')?.textContent.startsWith('1 picked') || [...document.querySelectorAll('#organize button')].some((b) => b.textContent === 'Collection…'));
+    await press('#organize button', 'Collection…');
+    await until(() => [...document.querySelectorAll('#gate button.orgPickLine')].some((b) => b.textContent.startsWith('“Reading”')));
+    await shot(`collection-maker-put-in-server-off-${suffix}.png`);
+    await press('#gate button.orgPickLine', '“Reading”');
+    await tab('Collections');
+    await until(() => /1 file put in it in the draft/.test(document.querySelector('#organize .orgBody').textContent));
+    await shot(`collection-maker-tab-server-off-${suffix}.png`);
+    check(true, '  the file picked in Files put in the one on the hub, from the picked files\' "Collection…"');
+    await p.evaluate(() => document.querySelector('#organize .orgClose').click());
+    await start();
+    await openOrg();
+    await until(() => /Changes \(3\)/.test([...document.querySelectorAll('#organize .orgTab')].pop().textContent));
+    check(true, '  kept through a reload, the hub still stopped: three changes (a collection, a tag added, the file)');
+    await tab('Changes');
+    await until(() => /Change collection “Reading”/.test(document.querySelector('#organize .orgBody').textContent));
+    await startHub();
+    await until(() => { const b = [...document.querySelectorAll('#organize .orgBody button.main')].find((x) => /^Apply/.test(x.textContent)); return b && !b.disabled; }, null, 30000);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(() => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), null, 20000);
+    let c;
+    for (let i = 0; i < 60; i++) { c = await fetch(base + '/api/config').then((r) => r.json()); if (c.collections?.some((x) => x.name === 'Listening')) break; await p.waitForTimeout(250); }
+    const made = c.collections?.find((x) => x.name === 'Listening'), reading = c.collections?.find((x) => x.id === 'reading1');
+    check(made?.v === 2 && made.tags.includes('sounds'), `the hub back: Apply makes the new one, gathering the tag ticked (${JSON.stringify(made?.tags)})`);
+    check(reading?.tags.includes('papers') && reading.tags.includes('pictures:mine') && reading.own && reading.tags.includes(reading.own), `  and changes the one there: the tag added, its own tag set (${JSON.stringify(reading)})`);
+    check(c.tags?.some((g) => g.tag === reading?.own && g.items.some((it) => decodeURIComponent(it.target) === picked)), `  the file picked is under its own tag (${picked})`);
+  } catch (e) { check(false, 'collection maker: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // Organize (part "organize", 22 November 2026; TODO.md, "Organize: the migration dialog"): opened with the hub's process
 // stopped, its table is drawn from what this device holds; a tag put on a file then is kept in the draft through a
 // reload with the hub still stopped, and Apply waits, saying why; with the hub back, Apply is offered again and writes it.
@@ -3481,6 +3576,9 @@ try {
   if (runs('move')) await moveOff('[move over, as an iPhone] ', IPHONE);
   if (runs('organize')) await organizeOff('[organize] ', null);
   if (runs('organize')) await organizeOff('[organize, as an iPhone] ', IPHONE);
+  if (runs('collmaker')) await collMakerOff('[collection maker] ', null);
+  if (runs('collmaker')) await collMakerOff('[collection maker, as an iPhone] ', IPHONE);
+  if (runs('collmaker')) await collMakerOff('[collection maker, a computer] ', null, { width: 1280, height: 800 });
   if (runs('music')) await musicOff('[music] ', null);
   if (runs('music')) await musicOff('[music, as an iPhone] ', IPHONE);
   if (runs('copies')) await copiesOff('[the same bytes] ', null);

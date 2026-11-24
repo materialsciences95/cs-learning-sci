@@ -19,7 +19,7 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
@@ -17963,6 +17963,7 @@ const orgPlanCtx = () => {
     tags: (p) => orgTagsOf(ix, p), details: (p) => detailsFor(p), exists: (p) => !!docOf(p) || orgSizes.got.has(p) || docs.some((x) => x.path.startsWith(p + '/')),
     notes: (p) => (/\.epub$/i.test(p) ? notes.filter((n) => inBook(p, n.doc)).length : counts.get(p) || 0), alike: config.alike || {},
     nameOf: (p) => hubNameOf(p) || p.split('/').pop(),
+    coll: (id) => { const c = collById(id); return c ? { name: c.name, own: c.own, tags: c.tags || [], v: c.v, locked: !!(c.locked || gateOf(collPath(id))) } : null; },
   };
 };
 // The folders at the top and what each would become, from the Move over page's review. `due`: confirmed, not left as
@@ -17986,7 +17987,7 @@ const orgReportOf = (due) => { const report = moveNow(); return { ...report, fol
 
 // ---- the dialog ------------------------------------------------------------------------------------------------------
 let org = null;   // while it is open: { root, card, tabs, body, say, count, side, … }
-const ORG_TABS = [['files', 'Files'], ['folders', 'Folders → tags'], ['tags', 'Tags'], ['same', 'Duplicates & similar'], ['changes', 'Changes']];
+const ORG_TABS = [['files', 'Files'], ['folders', 'Folders → tags'], ['colls', 'Collections'], ['tags', 'Tags'], ['same', 'Duplicates & similar'], ['changes', 'Changes']];
 function openOrganize() {
   if (org) return;
   const d = orgDraft(), root = el('div'), card = el('div', 'orgCard'), head = el('div', 'orgTop');
@@ -18064,7 +18065,7 @@ function orgTab(id) {
   for (const [t, b] of org.tabBtns) { b.setAttribute('aria-selected', String(t === d.view.tab)); b.classList.toggle('on', t === d.view.tab); }
   if (d.view.tab !== 'files') orgCloseSide(true);
   org.body.replaceChildren();
-  ({ files: orgFiles, folders: orgFoldersTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[d.view.tab](org.body);
+  ({ files: orgFiles, folders: orgFoldersTab, colls: orgCollsTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[d.view.tab](org.body);
   const s = org.body.querySelector('.orgScroll');
   if (s) s.scrollTop = d.view.scroll[d.view.tab] || 0;
   orgKeep();
@@ -18082,7 +18083,7 @@ function orgRepaintNow() {
   if (org.busy) return;
   const s = org.body.querySelector('.orgScroll'), at = s?.scrollTop || 0;
   org.body.replaceChildren();
-  ({ folders: orgFoldersTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[tab](org.body);
+  ({ folders: orgFoldersTab, colls: orgCollsTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[tab](org.body);
   const s2 = org.body.querySelector('.orgScroll');
   if (s2) s2.scrollTop = at;
   back();
@@ -18262,7 +18263,7 @@ function orgFiles(host) {
       orgBtn('Tag…', '', () => orgAskTag(paths), 'Put the picked files under a tag (a colon nests: course:week-1)'),
       orgBtn('Untag…', '', () => orgAskUntag(paths), 'Take a tag off the picked files'),
       orgBtn('Details…', '', () => orgAskDetails(paths), 'Write the details of the picked files (title, artist, album…); the files themselves are never changed'),
-      orgBtn('Collection…', '', () => orgAskCollection(paths), 'Make a collection of the picked files'),
+      orgBtn('Collection…', '', () => orgAskCollection(paths), 'Put the picked files in a collection: one on the hub, one new in the draft, or a new one'),
       orgBtn('Clear', 'quiet', () => setSel(new Set())));
   };
   allBox.onchange = () => { if (allBox.checked) pickAct({ how: 'all' }); else { const s = sel(); for (const r of shown) s.delete(r.path); setSel(s); } };
@@ -18582,35 +18583,229 @@ function orgAskDetails(paths) {
     card.append(grid, said, ok, no);
   }, true);
 }
-// Collection…: a new one (a group of tags, step 3: what is put in goes under a tag of its name, and it may gather other
-// tags too), or one already in the draft.
+// Collection…: where the picked files, or the ticked tags, go: a collection on the hub (a group of tags), one new in the
+// draft, or a new one (the collection maker, orgMakeCollection). Files go under the collection's own tag; tags join the
+// tags it gathers. All in the draft until Apply.
 function orgAskCollection(paths, tags = []) {
+  const d = orgDraft(), what = paths.length ? countOf(paths.length, 'file') : tags.map((t) => '#' + t).join(' ');
+  const hub = orgCollsOnHub().filter((x) => x.can), fresh = d.colls;
+  if (!hub.length && !fresh.length) return orgMakeCollection({ paths, tags });
+  showGate(paths.length ? `Put ${what} in a collection` : 'Put the tags in a collection', (card) => {
+    card.classList.add('orgAskColl');
+    const make = el('button', 'main', 'A new collection…');
+    make.onclick = () => { closeGate(); orgMakeCollection({ paths, tags }); };
+    const find = el('input'), list = el('div', 'orgPickList');
+    find.type = 'search';
+    find.placeholder = 'Find a collection…';
+    find.setAttribute('aria-label', 'Find a collection');
+    const into = (name, go) => { go(); closeGate(); orgChanged(); orgSay(`${paths.length ? what : tags.map((t) => '#' + t).join(' ')} put in “${name}” in the draft.`); };
+    const paint = () => {
+      const q = find.value.trim().toLowerCase(), hit = (n) => !q || n.toLowerCase().includes(q);
+      list.replaceChildren();
+      for (const c of fresh.filter((x) => hit(x.name))) list.append(orgBtn(`“${c.name}”, new in the draft`, 'orgPickLine', () => into(c.name, () => { addToNew(d, c.id, paths); c.tags = cleanTags([...c.tags, ...tags]); })));
+      for (const x of hub.filter((y) => hit(y.c.name))) list.append(orgBtn(`“${x.c.name}” · ${x.says}`, 'orgPickLine', () => into(x.c.name, () => editCollection(d, x.c.id, { add: tags, paths }))));
+      if (!list.childElementCount) list.append(el('p', 'sub', 'None by that name.'));
+    };
+    find.oninput = paint;
+    paint();
+    card.append(el('p', 'sub', paths.length ? 'They go under its own tag, so it holds them wherever they are kept.' : 'It gathers them as well as its own: everything carrying one of them is in it.'), make);
+    if (hub.length + fresh.length > 8) card.append(find);
+    const no = el('button', '', 'Cancel');
+    no.onclick = closeGate;
+    card.append(list, no);
+    queueMicrotask(() => (hub.length + fresh.length > 8 ? find : make).focus());
+  }, true);
+}
+// The collections on the hub as Organize shows them: each with whether it can be changed here (a group of tags, not
+// locked on this device), why not, and a line about it.
+function orgCollsOnHub() {
+  return collections.filter((c) => c.name).map((c) => {
+    const locked = !!(c.locked || gateOf(collPath(c.id)));
+    const why = locked ? 'locked: unlock it to change it' : !isGroup(c) ? 'of the old shape: make it a group of tags from its menu (or the Move over page) to change it here' : '';
+    const m = locked ? null : membersIn(c.id), n = m ? (m.size ?? m.length ?? 0) : 0;
+    return { c, can: !why, why, says: locked ? 'locked' : [isGroup(c) ? countOf((c.tags || []).length, 'tag') : countOf(c.items.length, 'item'), countOf(n, 'thing')].join(' · ') };
+  }).sort((a, b) => a.c.name.localeCompare(b.c.name, undefined, { numeric: true, sensitivity: 'base' }));
+}
+// Every tag as a line with a tick, nested by its colons, with a box to find one by name: for the collection maker and
+// for a collection's tags. `picked` is a Set of names, changed in place; `onchange` after each tick.
+const ORG_PICK_LINES = 600;
+function orgTagPicker(picked, onchange = () => {}) {
+  const d = orgDraft(), wrap = el('div', 'orgPicker'), find = el('input'), list = el('div', 'orgPickList'), says = el('p', 'sub orgPickSays');
+  find.type = 'search';
+  find.placeholder = 'Find a tag…';
+  find.setAttribute('aria-label', 'Find a tag');
+  const counts = new Map(), names = new Set();
+  for (const t of tagsShown()) { const n = orgThrough(t.tag, d.renames); names.add(n); counts.set(n.toLowerCase(), tagCount(t)); }
+  for (const p of Object.keys(d.add)) for (const t of d.add[p]) names.add(orgThrough(t, d.renames));
+  for (const t of picked) names.add(t);
+  const has = (t) => [...picked].some((x) => lowEq(x, t));
+  const sayPicked = () => { says.textContent = picked.size ? `Gathers ${[...picked].map((t) => '#' + t).join(' ')}` : 'No tag ticked yet.'; };
+  const line = (path, label, depth) => {
+    const lab = el('label', 'orgPickTag'), tick = el('input'), n = counts.get(path.toLowerCase());
+    tick.type = 'checkbox';
+    tick.checked = has(path);
+    tick.onchange = () => { for (const x of [...picked]) if (lowEq(x, path)) picked.delete(x); if (tick.checked) picked.add(path); sayPicked(); onchange(); };
+    lab.style.paddingLeft = 8 + depth * 16 + 'px';
+    lab.append(tick, el('span', '', label), el('small', 'sub', n ? countOf(n, 'thing') : 'the tags under it'));
+    return lab;
+  };
+  const paint = () => {
+    const q = tagFold(find.value.trim().replace(/^#+/, '')), lines = [];
+    const walk = (nodes, depth) => { for (const nd of nodes) { if (lines.length >= ORG_PICK_LINES) return; if (!q || tagFold(nd.path).includes(q)) lines.push(line(nd.path, q ? '#' + nd.path : (depth ? '' : '#') + nd.name, q ? 0 : depth)); walk(nd.kids, depth + 1); } };
+    walk(tagTree([...names]), 0);
+    list.replaceChildren(...lines);
+    if (lines.length >= ORG_PICK_LINES) list.append(el('p', 'sub', `The first ${ORG_PICK_LINES} shown: find a tag by its name for the rest.`));
+    if (!lines.length) list.append(el('p', 'sub', names.size ? 'No tag by that name.' : 'No tag yet: tag files first (Files, or Folders → tags).'));
+  };
+  find.oninput = paint;
+  find.dataset.key = 'orgPickFind';
+  paint();
+  sayPicked();
+  wrap.append(find, list, says);
+  return wrap;
+}
+// About how many things a set of tags gathers on this device (the hub's own, worked out from the lists held here).
+function orgGathers(tags, paths = []) {
+  const all = new Set(paths);
+  for (const t of tags) for (const p of expandTarget('#' + t)) all.add(p);
+  return all.size;
+}
+// The collection maker: a name, the tags it gathers (ticked from every tag), and the files picked in Files if any. A
+// group of tags (ORGANIZATION.md, step 3), made in the draft.
+function orgMakeCollection({ paths = [], tags = [] } = {}) {
   const d = orgDraft();
-  showGate(paths.length ? `A collection of ${countOf(paths.length, 'file')}` : 'A collection of tags', (card) => {
-    if (d.colls.length && paths.length) {
-      card.append(el('p', 'sub', 'Put them in one already in the draft:'));
-      for (const c of d.colls) card.append(orgBtn(`“${c.name}” (${countOf(c.paths.length, 'file')})`, '', () => { addToNew(d, c.id, paths); closeGate(); orgChanged(); orgSay(`Put in “${c.name}” in the draft.`); }));
+  if (d.colls.length >= COLLS_MOST) return orgSay(`The draft holds ${COLLS_MOST} new collections at most: apply, then go on.`);
+  showGate('A new collection', (card) => {
+    card.classList.add('orgAskColl');
+    const picked = new Set(cleanTags(tags)), [nw, name] = field('Its name'), count = el('p', 'sub');
+    let withFiles = paths.length > 0;
+    const paint = () => { count.textContent = `${countOf(orgGathers([...picked], withFiles ? paths : []), 'thing')} in it, as the tags are now${d.renames.length ? ' (before the renames in the draft)' : ''}.`; };
+    const picker = orgTagPicker(picked, paint);
+    card.append(nw, el('h5', '', 'The tags it gathers: everything carrying one of them, or a tag under one, is in it'), picker);
+    if (paths.length) {
+      const row = el('label', 'checkRow'), box = el('input');
+      box.type = 'checkbox';
+      box.checked = true;
+      box.onchange = () => { withFiles = box.checked; paint(); };
+      row.append(box, ` put the ${countOf(paths.length, 'picked file')} in it too (under a tag of its own name)`);
+      card.append(row);
     }
-    const [nw, name] = field(d.colls.length && paths.length ? 'Or a new one: its name' : 'Its name'), [tw, more] = field('It gathers these tags too (optional, a space between)');
-    more.value = tags.join(' ');
-    more.setAttribute('list', orgTagList());
-    const said = el('p', 'sub', 'A group of tags: it shows everything carrying any of its tags. What is put in it goes under a tag of its own name.');
-    const ok = el('button', 'main', 'Make it in the draft'), no = el('button', '', 'Cancel');
+    const said = el('p', 'sub'), ok = el('button', 'main', 'Make it in the draft'), no = el('button', '', 'Cancel');
     ok.onclick = () => {
-      if (!name.value.trim()) return name.focus();
-      const taken = collections.find((c) => c.name.toLowerCase() === name.value.trim().toLowerCase()) || d.colls.find((c) => c.name.toLowerCase() === name.value.trim().toLowerCase());
+      const n = name.value.trim();
+      if (!n) { said.textContent = 'Give it a name.'; return name.focus(); }
+      if (!picked.size && !withFiles) { said.textContent = 'Tick a tag for it to gather (or put the picked files in it).'; return; }
+      const taken = collections.find((c) => lowEq(c.name, n)) || d.colls.find((c) => lowEq(c.name, n));
       if (taken && !ok.dataset.sure) { said.textContent = `There is a collection called “${taken.name}” already: press again to make a second one of that name.`; ok.dataset.sure = '1'; return; }
-      const c = newCollection(d, { name: name.value, tags: more.value.split(/[\s,]+/).map(tagName).filter(Boolean), paths }, newCollectionId);
+      const c = newCollection(d, { name: n, tags: [...picked], paths: withFiles ? paths : [] }, newCollectionId);
       closeGate();
       if (!c) return orgSay(`The draft holds ${COLLS_MOST} new collections at most: apply, then go on.`);
       orgChanged();
-      orgSay(`“${c.name}” made in the draft.`);
+      orgSay(`“${c.name}” made in the draft${c.tags.length ? `, gathering ${c.tags.map((t) => '#' + t).join(' ')}` : ''}.`);
     };
     no.onclick = closeGate;
     onEnter(name, () => ok.click());
-    card.append(nw, tw, said, ok, no);
+    card.append(count, said, ok, no);
+    paint();
     queueMicrotask(() => name.focus());
   }, true);
+}
+// A collection's tags, ticked from every tag: one on the hub (what changes is kept as tags added and dropped) or one new
+// in the draft (its tags replaced).
+function orgCollTags(id) {
+  const d = orgDraft(), mine = d.colls.find((x) => x.id === id), c = mine || collById(id);
+  if (!c) return;
+  const e = d.edits?.[id], now = mine ? mine.tags : cleanTags([...(c.tags || []).map((t) => orgThrough(t, d.renames)).filter((t) => !(e?.drop || []).some((x) => lowEq(x, t))), ...(e?.add || [])]);
+  showGate(`“${c.name}”: the tags it gathers`, (card) => {
+    card.classList.add('orgAskColl');
+    const picked = new Set(now), count = el('p', 'sub'), warn = el('p', 'sub orgWarn');
+    const own = mine ? '' : c.own ? orgThrough(c.own, d.renames) : '';
+    const paint = () => {
+      count.textContent = `${countOf(orgGathers([...picked], mine ? mine.paths : []), 'thing')} in it with these, as the tags are now.`;
+      warn.textContent = own && ![...picked].some((t) => lowEq(t, own)) ? `#${own} is its own tag, what was put in it by hand: without it, it no longer holds those.` : '';
+    };
+    card.append(orgTagPicker(picked, paint), count, warn);
+    const ok = el('button', 'main', 'Keep in the draft'), no = el('button', '', 'Cancel');
+    ok.onclick = () => {
+      if (mine) mine.tags = cleanTags([...picked]);
+      else {
+        const was = (c.tags || []).map((t) => orgThrough(t, d.renames)), paths = e?.paths || [];
+        if (d.edits) delete d.edits[id];
+        editCollection(d, id, { add: [...picked].filter((t) => !was.some((x) => lowEq(x, t))), drop: was.filter((t) => ![...picked].some((x) => lowEq(x, t))), paths });
+      }
+      closeGate();
+      orgChanged();
+      orgSay(`The tags of “${c.name}” changed in the draft.`);
+    };
+    no.onclick = closeGate;
+    card.append(ok, no);
+    paint();
+  }, true);
+}
+
+// ---- Collections: the collection maker (24 November 2026, asked: "Need a collection maker in Organize") ----------------
+// Every collection, new in the draft and on the hub, before the tags (as they grow many, collections are the way about):
+// make one from tags, change the tags one gathers, put the files picked in Files in one. All in the draft until Apply.
+function orgCollsTab(host) {
+  const d = orgDraft(), sel = (d.view.sel || []).filter((p) => !keptBy(p)), edits = d.edits || {};
+  host.append(el('p', 'sub orgLead', 'A collection is a group of tags: everything carrying any of its tags (or a tag under one) is in it, wherever it is kept. Make one by ticking tags, change the tags one gathers, or put the files picked in Files in one (they go under a tag of its own). Nothing reaches the hub until Apply.'));
+  const bar = el('div', 'orgBar'), find = el('input');
+  bar.append(orgBtn('New collection…', 'main', () => orgMakeCollection({ paths: sel }), sel.length ? `A new collection; the ${sel.length} picked in Files can go in it too` : 'A new collection, from the tags it gathers'));
+  if (sel.length) bar.append(el('small', 'sub', `${countOf(sel.length, 'file')} picked in Files`));
+  const hub = orgCollsOnHub();
+  if (hub.length + d.colls.length > 8) {
+    find.type = 'search';
+    find.placeholder = 'Find a collection…';
+    find.setAttribute('aria-label', 'Find a collection');
+    find.dataset.key = 'orgCollFind';
+    find.value = org.collQ || '';
+    find.oninput = () => { org.collQ = find.value; orgRepaint(); };
+    bar.append(find);
+  }
+  host.append(bar);
+  const q = (org.collQ || '').trim().toLowerCase(), hit = (n) => !q || n.toLowerCase().includes(q);
+  const scroll = el('div', 'orgScroll');
+  const chips = (list, cls = '') => { const row = el('div', 'tags'); for (const t of list) row.append(el('span', 'tag' + cls, '#' + t)); return row; };
+  const box = (name, says, acts) => { const b = el('div', 'orgColl'), head = el('div', 'orgCollHead'); head.append(el('b', '', name), el('small', 'sub', says)); b.append(head); if (acts.length) { const a = el('div', 'orgInline'); a.append(...acts); b.append(a); } return b; };
+  const putHere = (go) => sel.length ? [orgBtn(`Put the ${sel.length} picked in it`, '', go, 'The files picked in Files go under its own tag')] : [];
+  const fresh = d.colls.filter((c) => hit(c.name));
+  if (fresh.length) {
+    scroll.append(el('h4', '', 'New, in the draft'));
+    for (const c of fresh) {
+      const b = box(c.name, [countOf(c.tags.length, 'tag'), c.paths.length ? `${countOf(c.paths.length, 'file')} put in it` : ''].filter(Boolean).join(' · '), [
+        orgBtn('Tags…', '', () => orgCollTags(c.id), 'Tick the tags it gathers'),
+        ...putHere(() => { const n = addToNew(d, c.id, sel); orgChanged(); orgSay(`${countOf(n, 'file')} put in “${c.name}” in the draft.`); }),
+        orgBtn('Take back', 'quiet', () => { dropChange(d, { kind: 'coll', id: c.id }); orgChanged(); orgSay(`“${c.name}” taken out of the draft.`); }),
+      ]);
+      b.classList.add('pending');
+      if (c.tags.length) b.append(chips(c.tags.map((t) => orgThrough(t, d.renames))));
+      scroll.append(b);
+    }
+  }
+  const shown = hub.filter((x) => hit(x.c.name));
+  scroll.append(el('h4', '', `On the hub (${hub.length})`));
+  if (!hub.length) scroll.append(el('p', 'sub', 'No collection yet.'));
+  else if (!shown.length) scroll.append(el('p', 'sub', 'None by that name.'));
+  for (const { c, can, why, says } of shown) {
+    const e = edits[c.id];
+    const b = box(c.name, says, !can ? [] : [
+      orgBtn('Tags…', '', () => orgCollTags(c.id), 'Tick the tags it gathers'),
+      ...putHere(() => { const n = editCollection(d, c.id, { paths: sel }); orgChanged(); orgSay(`${countOf(n, 'file')} put in “${c.name}” in the draft.`); }),
+      ...(e ? [orgBtn('Take back', 'quiet', () => { dropChange(d, { kind: 'edit', id: c.id }); orgChanged(); orgSay(`The changes to “${c.name}” taken out of the draft.`); })] : []),
+    ]);
+    if (why) b.append(el('p', 'sub', why));
+    else {
+      const stays = (c.tags || []).map((t) => orgThrough(t, d.renames)), drop = e?.drop || [];
+      const row = chips(stays.filter((t) => !drop.some((x) => lowEq(x, t))));
+      for (const t of e?.add || []) row.append(el('span', 'tag adding', '+#' + orgThrough(t, d.renames)));
+      for (const t of drop) row.append(el('span', 'tag dropping', '#' + orgThrough(t, d.renames)));
+      if (row.childElementCount) b.append(row);
+      if (e?.paths.length) b.append(el('small', 'sub', `${countOf(e.paths.length, 'file')} put in it in the draft`));
+      if (e) b.classList.add('pending');
+    }
+    scroll.append(b);
+  }
+  host.append(scroll);
 }
 
 // ---- Folders → tags ----------------------------------------------------------------------------------------------------
@@ -18693,7 +18888,7 @@ function orgTagsTab(host) {
   const was = new Map(shownTags.map((t) => [orgThrough(t.tag, d.renames).toLowerCase(), t]));
   host.append(el('p', 'sub orgLead', 'Every tag, nested by its colons. Rename one to put it under another (“week-1” renamed “course:week-1”); everything under it follows. A rename is in the draft until applied. Press a name to see what carries it.'));
   const picked = new Set(), bar = el('div', 'orgBar');
-  const fromTags = orgBtn('Collection of the ticked tags…', '', () => orgAskCollection([], [...picked]), 'A collection that gathers the tags ticked below');
+  const fromTags = orgBtn('Collection of the ticked tags…', '', () => orgAskCollection([], [...picked]), 'Put the tags ticked below in a collection: a new one, or one there already');
   fromTags.disabled = true;
   bar.append(fromTags);
   host.append(bar);
@@ -18882,6 +19077,7 @@ function orgChangesTab(host) {
     else if (l.kind === 'drop') item(`Take #${l.tag} off ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
     else if (l.kind === 'meta') item(`${DETAIL_NAMES[l.field]}: ${l.value === '' ? 'none' : `“${l.value}”`} on ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
     else if (l.kind === 'names') item(`New names for ${countOf(l.paths.length, 'file')}`, l.examples.map(([a, b]) => `${a} → ${b}`).join('; ') + (l.paths.length > 3 ? ` and ${l.paths.length - 3} more` : '') + ' (the files on the disk keep their own)', undo, 'Every new name taken back (one at a time: the file’s side in Files)');
+    else if (l.kind === 'edit') item(`Change collection “${collById(l.id)?.name || 'gone from the hub'}”`, [l.add.length ? 'gathers ' + l.add.map((t) => '#' + t).join(' ') + ' too' : '', l.drop.length ? 'no longer ' + l.drop.map((t) => '#' + t).join(' ') : '', l.paths.length ? `${countOf(l.paths.length, 'file')} put in it` : ''].filter(Boolean).join('; '), undo);
     else if (l.kind === 'coll') item(`New collection “${l.name}”`, [l.tags.length ? 'gathers ' + l.tags.map((t) => '#' + t).join(' ') : '', l.paths.length ? `${countOf(l.paths.length, 'file')} put in it` : ''].filter(Boolean).join('; '), undo);
     else if (l.kind === 'same') item('Versions of one document', few(l.paths), undo);
     else if (l.kind === 'apart') item('Not the same document', l.paths.join(' and '), undo);
@@ -18892,8 +19088,9 @@ function orgChangesTab(host) {
   const plan = planApply(d, orgPlanCtx()), notes = el('ul', 'groupPlan');
   for (const x of plan.notOut) notes.append(el('li', '', `#${x.tag} comes to ${countOf(x.paths.length, 'file')} from a folder or the file itself: it cannot be taken off one file, and is left (take it off the folder instead).`));
   if (plan.keepNotes.length) notes.append(el('li', '', `${countOf(plan.keepNotes.length, 'copy', 'copies')} with notes on ${plan.keepNotes.length === 1 ? 'it is' : 'them are'} not taken off.`));
+  for (const x of plan.editsLeft) notes.append(el('li', '', `The changes to ${x.name ? `“${x.name}”` : 'a collection no longer on the hub'} are left: ${x.why === 'gone' ? 'it is not on the hub any more' : x.why === 'locked' ? 'it is locked on this device (unlock it, and they apply)' : 'it is of the old shape (make it a group of tags first)'}.`));
   if (plan.gone.length) notes.append(el('li', '', `${countOf(plan.gone.length, 'file')} no longer on the hub ${plan.gone.length === 1 ? 'is' : 'are'} left out: ${few(plan.gone)}.`));
-  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
+  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.edits.length || plan.alike.same.length || plan.alike.apart.length;
   if (settings) notes.append(el('li', '', 'First, a copy of the hub’s settings as they are now is kept, to put back if wanted.'));
   notes.append(el('li', '', 'Nothing on the disk moves but the copies taken off, and no note is touched: every copy kept on a device stays kept.'));
   scroll.append(el('h4', '', 'Before it applies'), notes);
@@ -19027,7 +19224,7 @@ async function orgApplySteps(say) {
   let due = orgFolderDue(), plan = planApply(d, orgPlanCtx());
   // Not begun past the hub's limits, however Apply was reached (the button is off too).
   if (!d.applying.done.length) { const over = orgOver(plan, due); if (over.length) { delete d.applying; orgChanged(true); throw new Error(over[0]); } }
-  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
+  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.edits.length || plan.alike.same.length || plan.alike.apart.length;
   if (!done('copy')) {
     // The hub as it was before the migration, kept until let go by hand (MIGRATION-READINESS.md, G4): the first copy
     // an Apply makes while none is kept, with the names and details beside it. Later ones are among the three that
@@ -19082,6 +19279,7 @@ async function orgApplySteps(say) {
         const map = (t) => orgThrough(t, [r]);
         for (const src of [d.add, d.drop]) for (const p of Object.keys(src)) src[p] = [...new Set(src[p].map(map))];
         for (const c of d.colls) c.tags = [...new Set(c.tags.map(map))];
+        for (const e of Object.values(d.edits || {})) { e.add = [...new Set(e.add.map(map))]; e.drop = [...new Set(e.drop.map(map))]; }
         d.renames.shift();
         made.push(`#${r.from} → #${r.to}`);
         orgChanged(true);
@@ -19095,7 +19293,7 @@ async function orgApplySteps(say) {
   }
   plan = planApply(d, orgPlanCtx());
   if (!done('tags')) {
-    if (plan.put.length || plan.out.length || plan.colls.some((c) => c.paths.length)) {
+    if (plan.put.length || plan.out.length || plan.colls.some((c) => c.paths.length) || plan.edits.some((e) => e.paths.length)) {
       say('Writing the tags…');
       groups = tagsAfter(groups, plan, { target: encPath, labelOf });
       saveGroups();
@@ -19117,6 +19315,17 @@ async function orgApplySteps(say) {
       collections = [...collections, ...make];
       saveCollections();
       said.push(`${countOf(make.length, 'collection')} made: ${make.map((c) => `“${c.name}”`).join(', ')}.`);
+      orgChanged(true);
+      await collSending;
+      check('collections');
+    }
+    // Collections on the hub changed (the collection maker): only those still a group, not locked here (the plan says
+    // so). Applied twice, the same: a tag gathered once, the own tag set once.
+    if (plan.edits.length) {
+      say('Changing the collections…');
+      collections = collectionsEdited(collections, plan);
+      saveCollections();
+      said.push(`${countOf(plan.edits.length, 'collection')} changed: ${plan.edits.map((e) => `“${e.name}”`).join(', ')}.`);
       orgChanged(true);
       await collSending;
       check('collections');

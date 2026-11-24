@@ -1151,6 +1151,23 @@
   #organize .orgTagLine .qlink { display: inline; margin: 0; }
   #organize .orgTagLine small { flex: 1 1 auto; font-size: 13px; }
   #organize .orgSet { padding: 8px 0; border-bottom: 1px solid var(--rule); }
+  #organize .orgColl { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); }
+  #organize .orgColl.pending { padding-left: 8px; box-shadow: inset 3px 0 0 var(--wait); }
+  #organize .orgCollHead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  #organize .orgCollHead small { font-size: 13px; }
+  #organize .orgColl .tags { margin: 6px 0 0; }
+  #organize .orgColl .orgInline { margin: 6px 0 0; }
+  #organize .orgColl > p, #organize .orgColl > small { display: block; margin: 4px 0 0; font-size: 13px; }
+  #organize .tag.adding { border-style: dashed; }
+  #organize .tag.dropping { color: var(--muted); text-decoration: line-through; }
+  #gate .orgPicker input[type="search"] { margin: 0 0 6px; }
+  #gate .orgPickList { max-height: 40vh; overflow: auto; margin: 0 0 6px; padding: 4px 0; border: 1px solid var(--rule); border-radius: var(--r-ctl); }
+  #gate .orgPickList > p { margin: 4px 8px; }
+  #gate label.orgPickTag { display: flex; gap: 8px; align-items: center; margin: 0; padding: 4px 8px; color: var(--ink); font-size: 14px; }
+  #gate label.orgPickTag input { display: inline; width: auto; margin: 0; }
+  #gate label.orgPickTag small { margin-left: auto; font-size: 13px; }
+  #gate .orgPickList button.orgPickLine { display: block; width: 100%; margin: 0; border: 0; border-radius: 0; text-align: left; }
+  #gate .orgPickSays { margin: 0 0 8px; }
   #organize .orgSet > button { margin: 4px 8px 0 0; }
   #organize .orgSet > small { display: block; }
   #organize .orgChanges { list-style: none; margin: 0; padding: 0; }
