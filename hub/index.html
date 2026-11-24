@@ -51,7 +51,7 @@
        themes for reading comfort (29 October 2026) set their own (EVALUATION.md, its bars) */
     /* the smallest text anywhere: 12 px, 13 on a phone (below); what was 9 to 11.5 px before 29 October 2026 (REVIEW.md 93) */
     --fs-xs: 12px;
-    --ok: #3f8f4f; --warn: #e2a400; --warn-edge: var(--warn); --wait: #b9770e; --bad: #c0392b; --field-edge: var(--rule);
+    --ok: #3f8f4f; --warn: #e2a400; --warn-edge: var(--warn); --off: #3d7fd9; --wait: #b9770e; --bad: #c0392b; --field-edge: var(--rule);
     --accent2: var(--accent);              /* a second accent for small marks (progress, what is playing); most themes have just the one */
     /* a page's title (its h1): the reader's own themes as they always were; the panel themes, in Ballet in their hover ink */
     --title-face: var(--head); --title-ink: var(--ink); --title-weight: 700; --title-scale: 1;
@@ -394,7 +394,16 @@
   a { color: var(--accent); }
   button, textarea { font: inherit; color: inherit; }
   #theme, #themeSide, #themeRight { font: 13px var(--head); color: inherit; background: var(--paper); border: 1px solid var(--rule); padding: 1px 4px; margin: 0 4px 8px 0; }
-  button { background: none; border: 1px solid var(--rule); padding: 1px 8px; cursor: pointer; font: 13px var(--head); }
+  button { background: none; border: 1px solid var(--rule); border-radius: var(--r-xs); padding: 1px 8px; cursor: pointer; font: 13px var(--head); }
+  /* Corners of the reader's own look, soft edges off (24 November 2026, asked: "a slight radius, not so boxy"): a
+     button or a line of a list --r-xs (the button above too), a field, a tile, a box, a block of code or a thing that
+     floats --r-ctl, a dialog --r-box. Written with :where(), so whatever has a corner of its own (a round mark, a
+     card, a sheet at a phone's foot) keeps it, and soft edges, further down, sets them rounder. Lines that run edge
+     to edge (the bars, the tabs' line, the lines between rows) stay straight. */
+  :where(.file, #tree summary, .hit, .tag, #toc a) { border-radius: var(--r-xs); }
+  :where(select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) { border-radius: var(--r-ctl); }
+  :where(.kindTile, .tile, #found, #net, #privacy, #hubsBox, .lockbox, .linkcard, .md pre, .recent, #dial, .syncSide, .problem) { border-radius: var(--r-ctl); }
+  :where(.ask > div, #gate .card) { border-radius: var(--r-box); }
   /* Three kinds of button, and what the accent means (14 November 2026; REVIEW.md 132).
        secondary: the rule above, an outline in the line's colour and the ink's text. What most buttons are.
        primary:   .main, filled with the ink: the one act a dialog or a bar is for (Save, Send, Add). A switch that is on
@@ -525,7 +534,7 @@
      is pressed again. They used to share it, the settings cut off at 60% with the search drawn straight under the cut, which
      read as one thing lying over another (REVIEW.md 131). The player's line (#mini) and the notices stay. */
   #side > #settings:not([hidden]) { flex: 1 1 auto; min-height: 0; max-height: none; margin-bottom: 0; }
-  #side:has(> #settings:not([hidden])) > :is(#findWrap, #found, #pickBar, #tree, #tocLabel, #toc) { display: none; }
+  #side:has(> #settings:not([hidden])) > :is(#findWrap, #found, #pickBar, #tree, #tocGrip, #tocLabel, #toc) { display: none; }
   #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: var(--bad); font-size: 13px; }
   #netBrief[hidden], #settings:not([hidden]) ~ #netBrief { display: none; }
   /* Make a tag, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
@@ -716,6 +725,18 @@
   #toc a.l3 { padding-left: 32px; font-size: 12px; }
   #toc a.active { color: var(--accent); border-left-color: var(--accent2); box-shadow: inset 1px 0 0 var(--accent2); }
   #toc a.here { color: var(--accent); }
+  /* The outline closes and opens from its name, and its height is dragged at the grip over it (24 November 2026, asked:
+     "collapsible and draggable to be smaller, collapsed by default on phone, persist drag size"). Both are kept on the
+     device with the layout (state.tocShut, state.tocH; applyToc in app.js). Shut, only its name stays, at the foot of
+     the list, and the grip goes (nothing to size). Dragged, it is as tall as it was left, the files taking the rest. */
+  #tocLabel { position: relative; padding-right: 32px; cursor: pointer; user-select: none; }
+  #tocLabel:hover { color: var(--ink); }
+  #tocLabel::after { content: ''; position: absolute; right: 12px; top: 50%; width: 6px; height: 6px; margin-top: -2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-50%) rotate(45deg); }
+  #side.tocShut #tocLabel::after { transform: translateY(-25%) rotate(-135deg); }
+  #side.tocShut > #toc, #side.tocShut > #tocGrip { display: none; }
+  #tocGrip { flex: none; height: 8px; margin: 0 0 -8px -14px; position: relative; z-index: 1; cursor: row-resize; touch-action: none; }
+  #tocGrip:hover, #side.tocDrag > #tocGrip { background: var(--rule); }
+  #side.tocSized > #toc { flex: 0 0 auto; height: var(--toc-h); max-height: 75%; }
 
   /* workspace: one or two panes, each with tabs along the top */
   #work { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -842,8 +863,12 @@
   /* the ring: the yellow on a light paper is about 2 to 1, under the 3 to 1 a mark that says something needs; its edge gives that on every theme */
   #net .dot, #mobileBar .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); margin-right: 6px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
   /* out of reach of the server: yellow, not red, as working from this device is nothing wrong */
-  body.offline #net .dot, body.offline #mobileBar .dot { background: var(--warn); }
-  body.offline #net { border-color: var(--warn-edge); }
+  /* Offline is blue, not yellow (24 November 2026, asked: "the offline marker… should be blue instead, and green when
+     online"): --off, one blue for every theme; the two greyscale themes keep theirs, told by shape. */
+  body.offline #net .dot, body.offline #mobileBar .dot { background: var(--off); }
+  body.offline #net { border-color: var(--off); }
+  [data-theme^="greyscale"] { --off: var(--warn); }
+  [data-theme^="greyscale"] body.offline #net, body.offline [data-theme^="greyscale"] #net { border-color: var(--warn-edge); }
   #net .sub { color: var(--muted); }
   /* whether every note and highlight has reached the server, on the connection's line (see paintSaved) */
   #net #saved { margin-left: 4px; color: var(--muted); white-space: nowrap; }
@@ -1727,14 +1752,14 @@
   #statusFly .sfK { flex: none; width: 104px; color: var(--muted); }
   #statusFly .sfV { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   #statusFly .sfRow.ok .sfV::before, #statusFly .sfRow.warn .sfV::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
-  #statusFly .sfRow.warn .sfV::before { background: var(--warn); }
+  #statusFly .sfRow.warn .sfV::before { background: var(--off); }
   #statusFly .sfPin { margin: 8px 0 8px; color: var(--muted); line-height: 1.4; }
   #statusFly .sfPin.warn { color: var(--ink); }
   #statusFly .sfAgain { padding: 4px 12px; min-height: 32px; font: 13px var(--head); color: var(--accent); }
   @media (max-width: 760px), (pointer: coarse) { #statusFly { font-size: 14px; } #statusFly .sfAgain { min-height: 40px; } }
   .md .keepTop .pinB { flex: none; display: inline-flex; align-items: center; gap: 6px; }
   .pinB .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
-  body.offline .pinB .dot { background: var(--warn); }
+  body.offline .pinB .dot { background: var(--off); }
   #itemMenu button { text-align: left; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
   @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
   #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -2146,9 +2171,14 @@
   .pl-row .pl-speed { min-width: 48px; height: 34px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
   .pl-row .pl-speed.on { color: var(--accent2); }
   @media (pointer: coarse) { #speedFly { flex-wrap: wrap; max-width: calc(100vw - 16px); } #speedFly input { width: 180px; min-height: 32px; } #speedFly button { min-height: 38px; } }
-  #tagBtn { flex: none; padding: 4px 8px; color: var(--muted); font: 600 12px var(--head); }
+  /* "#" on the note box and the buttons like it there (24 November 2026, asked): no outline and no padding of its
+     own, and a fill only while pointed at or pressed, in both looks (the rule for all of them is after #tagBtn's) */
+  #tagBtn { flex: none; padding: 0; color: var(--muted); font: 600 12px var(--head); }
+  #tagBtn:hover { color: var(--accent); }
   #tagBtn:disabled { opacity: .45; }
   #tagBtn[hidden] { display: none; }
+  #composer :is(#tagBtn, #bare, #photoBtn, #noteMemoBtn, #musicBtn) { border-color: transparent; border-radius: var(--r-ctl); background: none; }
+  #composer :is(#tagBtn, #bare, #photoBtn, #noteMemoBtn, #musicBtn):is(:hover, :active, :focus-visible) { background: var(--shade); }
   /* the box "#…" opens (askTag): a tag's name typed, the tags there are offered under it */
   #tagAsk { position: fixed; z-index: 40; width: min(320px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); font: 14px var(--head); }
   #tagAsk[hidden] { display: none; }
@@ -2456,7 +2486,11 @@
        outline is the contents button over the page (the dial), not half the drawer. The list's own buttons sized for a
        finger. */
     body:not(.m-add) :is(.file, #tree summary) .plus { display: none; }
-    #side :is(#tocLabel, #toc) { display: none; }
+    /* the outline at the drawer's foot, shut until opened (24 November 2026, asked; the dial still has it too); its grip
+       a finger's height */
+    #tocGrip { height: 16px; margin-bottom: -16px; }
+    #tocGrip::after { content: ''; position: absolute; left: 50%; top: 6px; width: 32px; height: 4px; margin-left: -16px; border-radius: var(--r-xs); background: var(--rule); }
+    #tocLabel { min-height: 40px; display: flex; align-items: center; padding-top: 4px; padding-bottom: 4px; }
     #treeTools .ic, #treeTools #groupBtn { width: 40px; height: 40px; padding: 8px; }
     .tag { padding: 4px 10px; border-radius: var(--r-panel); font-size: 13px; }
     .tags { gap: 6px; }
@@ -2651,23 +2685,25 @@
   :root[data-edges="soft"] :is(#sideTools, .lookMenu) :is(button, select) { border-color: transparent; border-radius: var(--r-ctl); }
   :root[data-edges="soft"] :is(#sideTools, .lookMenu) .setGroup > select { background: var(--tint); }   /* every menu of the settings alike, not some filled and some the browser's */
   /* Seams. Each is drawn inside the part it closes: the groove at the very edge, the lip beside it, flat by 13px,
-     and the stitches 7px in. */
+     and the stitches 6px in. Since 24 November 2026 (asked: the stitching "looks slapped on") a seam has room of its
+     own: the list keeps 12px clear along it (its lines, the search and the outline's panel used to run under the
+     thread or cut it off), a line of stitches starts and ends 12px short of the corners instead of running off the
+     edge, and there is none where things sit on the seam (the tab bar: the tabs broke it up). */
   :root[data-edges="soft"] #side {
-    border-right-color: transparent;
+    border-right-color: transparent; padding-right: 12px;
     background-image: var(--stitch-down), linear-gradient(to left, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px);
-    background-size: 1.5px 100%, 100% 100%; background-position: right 7px top 0, 0 0; background-repeat: no-repeat;
+    background-size: 1.5px calc(100% - 24px), 100% 100%; background-position: right 6px top 12px, 0 0; background-repeat: no-repeat;
   }
+  /* the outline's panel ends at the seam's room, its corners there round: a piece sewn on, not one the thread runs under */
+  :root[data-edges="soft"] #tocLabel { border-top-color: transparent; border-top-right-radius: var(--r-ctl); }
+  :root[data-edges="soft"] #side.tocShut > #tocLabel, :root[data-edges="soft"] #toc { border-bottom-right-radius: var(--r-ctl); }
   :root[data-edges="soft"] #right {
     border-left-color: transparent;
     background-image: var(--stitch-down), linear-gradient(to right, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px);
-    background-size: 1.5px 100%, 100% 100%; background-position: left 7px top 0, 0 0; background-repeat: no-repeat;
+    background-size: 1.5px calc(100% - 24px), 100% 100%; background-position: left 6px top 12px, 0 0; background-repeat: no-repeat;
   }
   :root[data-edges="soft"] #sideEdge { border-right-color: transparent; background-image: linear-gradient(to left, var(--groove), var(--lip) 3px, transparent 10px); }
-  :root[data-edges="soft"] .tabs {
-    border-bottom-color: transparent;
-    background-image: var(--stitch-across), linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px);
-    background-size: 100% 1.5px, 100% 100%; background-position: left 0 bottom 6px, 0 0; background-repeat: no-repeat;
-  }
+  :root[data-edges="soft"] .tabs { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px); }
   :root[data-edges="soft"] .tab { border-right-color: transparent; border-radius: var(--r-ctl) var(--r-ctl) 0 0; }
   :root[data-edges="soft"] .tabs > button:is(.back, .recentB, .upB, .newTab) { border-color: transparent; background: none; border-radius: var(--r-ctl); }
   :root[data-edges="soft"] .viewbar { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 12px); }
@@ -2726,15 +2762,15 @@
   :root[data-edges="soft"] #tree .nextPin { border-top-color: transparent; border-radius: var(--r-ctl); }
   :root[data-edges="soft"] #pickBar :is(.selActs button, button.main) { border-radius: var(--r-ctl); }
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-    /* the top bar's seam has no stitches: the tab bar's, just under it, are the ones into the page */
+    /* the top bar's seam has no stitches: buttons sit on it */
     :root[data-edges="soft"] #mobileBar { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px); }
     :root[data-edges="soft"] #mobileBar button { border-radius: var(--r-ctl); }
     /* the note box along the foot of the screen: the seam along its top */
     :root[data-edges="soft"] #composer {
-      border: 0; border-radius: var(--r-panel) var(--r-panel) 0 0;
+      border: 0; border-radius: var(--r-panel) var(--r-panel) 0 0; padding-top: 14px;   /* room for the seam over what is in it */
       background: color-mix(in srgb, var(--paper) 90%, transparent);
       background-image: var(--stitch-across), linear-gradient(to bottom, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px);
-      background-size: 100% 1.5px, 100% 100%; background-position: left 0 top 6px, 0 0; background-repeat: no-repeat;
+      background-size: calc(100% - 40px) 1.5px, 100% 100%; background-position: left 20px top 6px, 0 0; background-repeat: no-repeat;   /* the stitches between the round corners */
     }
     :root[data-edges="soft"] .md table.wide tr { border-color: var(--faint); border-radius: var(--r-box); overflow: hidden; }
     /* Sheets that rise from the foot of the screen (dialogs, the box that adds by name, the bar of what is selected):
@@ -2887,7 +2923,8 @@
     <div id="findWrap"><input id="find" type="search" placeholder="Find a file, or words in files and notes (a, b: more terms)" aria-label="Find a file, or words in files and notes; terms between a comma and a space, each a keyword or the words as typed" autocomplete="off" spellcheck="false"><button id="findClear" class="ic" type="button" hidden aria-label="Clear what is being looked for" title="Clear (Escape)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div id="found" hidden role="status"></div>
     <div id="tree"></div>
-    <div class="label" id="tocLabel">Outline</div>
+    <div id="tocGrip" role="separator" aria-orientation="horizontal" aria-label="Drag to size the outline" title="Drag to size the outline; double-click for its own height"></div>
+    <div class="label" id="tocLabel" role="button" tabindex="0" aria-controls="toc" aria-expanded="true" title="Close or open the outline">Outline</div>
     <div id="toc"></div>
     <div id="mini" hidden></div>
   </nav>

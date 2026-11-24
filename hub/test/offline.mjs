@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,held,writings,keys,quick,spread,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,held,writings,keys,quick,spread,outline,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -3277,6 +3277,50 @@ async function quickOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The outline under the file list (24 November 2026, asked): shut by default on a phone and opened by its name, dragged
+// shorter at its grip, and both kept over a reload, all with the server's process stopped; on a computer open by default.
+async function outlineOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const st = (p) => p.evaluate(() => { const s = document.getElementById('side'), t = document.getElementById('toc'), l = document.getElementById('tocLabel'); return { shut: s.classList.contains('tocShut'), h: Math.round(t.getBoundingClientRect().height), label: Math.round(l.getBoundingClientRect().height), said: l.getAttribute('aria-expanded') }; });
+  const grip = (p) => p.evaluate(() => { const r = document.getElementById('tocGrip').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  for (const phone of [true, false]) {
+    const ctx = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 } }), serviceWorkers: 'allow', ...(userAgent && phone ? { userAgent } : {}) });
+    const p = await ctx.newPage(), on = phone ? 'a phone' : 'a computer';
+    p.on('pageerror', (e) => errors.push(e.message));
+    const start = async () => { await p.goto(base + '/'); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'), null, { timeout: 20000 }); await p.waitForTimeout(500); if (phone) { await p.click('#mFiles'); await p.waitForTimeout(400); } };
+    try {
+      if (server.exitCode !== null || server.signalCode !== null) await startHub();
+      await start();
+      await p.evaluate(() => navigator.serviceWorker.ready);
+      await start();
+      await stopHub();
+      await start();
+      const first = await st(p);
+      check(first.label > 0 && first.shut === phone && first.said === String(!phone) && (phone ? first.h === 0 : first.h > 20), `the outline with the server off, on ${on}: ${phone ? 'its name there, shut until asked for' : 'open'} (${JSON.stringify(first)})`);
+      if (phone) await p.tap('#tocLabel');
+      const open = await st(p);
+      check(!open.shut && open.h > 20, `  opened by its name (${open.h} px)`);
+      const g = await grip(p);
+      if (phone) {
+        const cdp = await ctx.newCDPSession(p), touch = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: g.x, y }] });
+        await touch('touchStart', g.y); for (let i = 1; i <= 6; i++) await touch('touchMove', g.y + i * 10); await touch('touchEnd');
+      } else { await p.mouse.move(g.x, g.y); await p.mouse.down(); await p.mouse.move(g.x, g.y + 60, { steps: 5 }); await p.mouse.up(); }
+      await p.waitForTimeout(200);
+      const small = await st(p);
+      check(small.h < open.h && small.h >= 48, `  dragged shorter at its grip (${open.h} to ${small.h} px)`);
+      await start();
+      const again = await st(p);
+      check(!again.shut && again.h === small.h, `  open and as tall as it was left, after a reload (${JSON.stringify(again)})`);
+      await p.click('#tocLabel'); await start();
+      const shut = await st(p);
+      check(shut.shut && shut.h === 0 && shut.label > 0, `  shut by its name, and still shut after a reload (${JSON.stringify(shut)})`);
+    } catch (e) { check(false, `outline, ${on}: ` + e.message.split('\n')[0]); }
+    await ctx.close();
+  }
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
   if (runs('scanned')) await scanned('[scanned] ', null);
@@ -3336,6 +3380,8 @@ try {
   if (runs('kept')) await run('', null);
   if (runs('kept')) await run('[as an iPhone] ', IPHONE);
   label = '';
+  if (runs('outline')) await outlineOff('[outline] ', null);
+  if (runs('outline')) await outlineOff('[outline, as an iPhone] ', IPHONE);
   if (runs('room')) await outOfRoom();
 } catch (e) {
   results.push('FAIL  ' + e.message.split('\n')[0]);

@@ -978,6 +978,26 @@ dragGrip($('hGrip'), (ev) => {
   state.notesH = Math.round(Math.max(15, Math.min(85, f * 100)));
 });
 $('notesToggle').onclick = () => { setNotesOpen(!state.notesOpen); save(); };
+// The outline under the file list (24 November 2026, asked): its name closes and opens it, and the grip over it drags
+// it shorter or taller. Both are kept on this device with the layout: `state.tocShut` (unset: shut on a phone, open on a
+// computer) and `state.tocH` (px; unset or 0: as tall as it needs, up to under half). index.html, "#tocGrip".
+function applyToc() {
+  const side = $('side'), shut = state.tocShut ?? phone.matches;
+  side.classList.toggle('tocShut', shut);
+  $('tocLabel').setAttribute('aria-expanded', String(!shut));
+  side.classList.toggle('tocSized', !!state.tocH);
+  if (state.tocH) side.style.setProperty('--toc-h', state.tocH + 'px');
+}
+function toggleToc() { state.tocShut = !$('side').classList.contains('tocShut'); applyToc(); save(); }
+$('tocLabel').onclick = toggleToc;   // Enter and Space too: it is a [role="button"] (the keys' handler over the page)
+dragGrip($('tocGrip'), (ev) => {
+  const side = $('side').getBoundingClientRect(), toc = tocEl.getBoundingClientRect(), label = $('tocLabel').getBoundingClientRect();
+  state.tocH = Math.round(Math.max(48, Math.min(side.height * 0.75, toc.bottom - ev.clientY - label.height)));
+  $('side').classList.add('tocDrag');
+  applyToc();
+});
+$('tocGrip').addEventListener('pointerup', () => $('side').classList.remove('tocDrag'));
+$('tocGrip').ondblclick = () => { state.tocH = 0; applyToc(); save(); };
 
 // ---- title (FRONTPAGE.md heading, or hub.json) -----------------------------
 function setTabTitle() {
@@ -23979,6 +23999,7 @@ function showKeys() {
   }
   setNotesOpen(state.notesOpen);
   setSideOpen(state.sideOpen);
+  applyToc();
   applySeek();
   renderTree();
   await buildPanes();

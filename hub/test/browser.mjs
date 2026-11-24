@@ -1411,7 +1411,7 @@ const checks = [
     await m.tap('#bareFull');
     await until(m, () => !document.body.classList.contains('bare'));
     s = await look();
-    check(t, s.topBar && s.toggle && s.shown.join() === 'bareFull' && s.pressed === 'false' && s.clear, `  pressed, the top bar is back and the toggle stays there, alone (${JSON.stringify(s)})`);
+    check(t, s.topBar && s.toggle && s.shown.join() === 'bareFull,bareQuick' && s.pressed === 'false' && s.clear, `  pressed, the top bar is back and the toggle stays there, with only ⚡ (the quick row's, 23 November 2026) beside it (${JSON.stringify(s)})`);
     await m.tap('#bareFull');
     await until(m, () => document.body.classList.contains('bare'));
     check(t, !(await look()).topBar, '  pressed again, full screen again');
