@@ -205,6 +205,9 @@ async function run(name, phone) {
       'it is listed under the Studio\'s Ideas at once, and the box is ready for the next');
     await shot(phone ? 'studio-clips-phone.png' : 'studio-clips-desktop.png');
     if (!phone) {
+      // The Studio, an app with two doors (24 November 2026, asked): under Apps and under the Kinds, the same page.
+      const doors = await p.evaluate(() => ({ apps: [...document.querySelectorAll('#tree details')].some((d) => d.querySelector(':scope > summary')?.dataset.name === 'Apps' && d.querySelector('.file[data-page="studio:/"]')), kinds: !!document.querySelector('#tree .kindsBox .file[data-page="studio:/"]') }));
+      check(doors.apps && doors.kinds, `the Studio is under Apps and under the Kinds, one page (${JSON.stringify(doors)})`);
       // The quick buttons on a computer (24 November 2026, asked), each with its key small over it; off from the settings.
       await start('README.md');
       await until(() => document.querySelector('#composer.idle #quickRow button[data-key="themes"]')?.offsetParent, null, 10000).catch(() => {});

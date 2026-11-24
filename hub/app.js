@@ -5703,7 +5703,10 @@ const gauntletEntry = () => {
   return own.sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length)[0] || '';
 };
 // The app a path belongs to: an app's own page, or a page of the Gauntlet's.
-const appOf = (path) => hubAppOf(path) || (gauntletPage(path) ? GAUNTLET : null);
+// The Studio is an app too (24 November 2026, asked: "Studio should be an app and where it is, both places, same app,
+// two doors"): the same page, studio:/, under Apps and under the Kinds, opening on the right as apps do.
+const STUDIO_APP = { id: 'studio', name: 'Studio', page: STUDIO_PATH };
+const appOf = (path) => hubAppOf(path) || (path === STUDIO_PATH ? STUDIO_APP : null) || (gauntletPage(path) ? GAUNTLET : null);
 const hubAppOf = (path) => HUB_APPS.find((a) => a.page === path);
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
@@ -14470,6 +14473,7 @@ function drawKinds(section) {
   part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
     sum.prepend(kSign('app'));
     for (const a of HUB_APPS) kids.append(line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); }));   // the hub's own, first
+    kids.append(line(STUDIO_PATH, 'Studio', null, null, (e) => { away(); openDoc(STUDIO_PATH, { side: e.metaKey || e.ctrlKey || e.altKey }); }));   // also under the Kinds: two doors, one page
     kids.append(consoleLine());   // the console (Devbox): an app here, its old heading "Code" gone (24 November 2026, asked)
     for (const a of appList()) { const row = line('', a.name, null, null, () => goOutside(a.url)); row.title = a.url; kids.append(row); }
     const add = line('', 'Add an app or a site…', null, null, () => askApp(renderTree));
