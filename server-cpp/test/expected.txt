@@ -1350,6 +1350,13 @@ the reply's copy answers the note's copy: yes
 moved, ids kept: ['carryrep01', 'carrysrc01', 'made-on-phone-1'] 0
 ## move notes back
 200 {"moved": 5}
+## move versions, refused
+409 {"error": "not the same bytes"}
+## move versions, bad places
+400 {"error": "places must be a list"}
+## move versions
+200 {"moved": 1}
+moved onto the version: True a/v-new.md new words fuzzy old words a/v-old.md True
 ## rename title
 200 {"front": "FRONTPAGE.md", "highlights": [{"color": "#fbeeb0", "id": "<id>", "name": "Important"}, {"color": "#cfe8c6", "id": "<id>", "name": "Definition"}, {"color": "#cfe0f5", "id": "<id>", "name": "Question"}, {"color": "#f6d0d6", "id": "<id>", "name": "Unclear"}], "ignore": ["CLAUDE.md"], "rev": 1, "revs": {"tags": 1}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tags": [{"items": [{"label": "Old", "target": "a/1-doc.md"}], "rev": 1, "tag": "old", "ts": "<ts>"}], "title": "Renamed Title", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
 ## front after rename
