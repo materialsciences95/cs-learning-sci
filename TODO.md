@@ -17,6 +17,14 @@
 - [x] The tab bar's three beside the search drawn alike (asked the same day: "this button to open latest opened should change to a | type mark, same kind of look as the < button … and make the up arrow match"): back ‹, the latest opened |, up ↑, each a character of back's size and ink (`renderTabs`; `.tabs > button:is(.recentB, .upB)` in `index.html`); the ↑ only in the tab bar, `upButton` elsewhere keeps its icon.
 - [ ] Not seen on the iPhone, in Safari or on Windows.
 
+## The cloth under high contrast, across panes, and over frames (24 November 2026, asked; `REVIEW.md` 201)
+
+- [x] High contrast keeps the cloth, text measured under it (`hcVeil`); glow's sheen dropped there.
+- [x] One cloth across panes in different themes (`drapeRegion`).
+- [x] "ripple over pages" switch (`#ownInner`).
+- [ ] A different colour per pane (one hex today).
+- [ ] Not seen on the iPhone, in Safari or on Windows.
+
 ## The accent's hue and the ripples on Your colour (24 November 2026, asked; `REVIEW.md` 191)
 
 - [x] #1d163e's links a clear yellow, not olive: a yellow on dark paper starts lighter (`YELLOW_HUE` in `tint.js`).

@@ -3917,6 +3917,25 @@ async function ownOff(name, userAgent) {
       await p.waitForTimeout(300);
       const r4 = await rg();
       check(r4.auto === 'true' && r4.now === r0.now && r4.ripple === '1', `  "auto": the hue worked out again (${r4.now})`);
+      // High contrast (asked: "the ripple itself wouldnt have to be high contrast… high contrast is really so that the text
+      // is more readable"): the cloth stays; the text colours are measured as seen under its shadow and its light.
+      await p.evaluate(() => document.getElementById('contrastToggle').click());
+      await p.waitForTimeout(500);
+      const hc = await p.evaluate(() => {
+        const d = document.getElementById('drape'), cs = getComputedStyle(document.documentElement);
+        const rgb = (c) => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+        const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+        const mix = (a, g, k) => a.map((v, i) => v * (1 - k) + g[i] * k), ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+        const probe = document.createElement('span'); document.body.append(probe);
+        const col = (v) => { probe.style.color = ''; probe.style.color = `var(--${v})`; return rgb(getComputedStyle(probe).color); };
+        const ink = col('ink'), paper = col('paper'), accent = col('accent');
+        probe.remove();
+        const worst = (x, bar) => Math.min(...[[0, 0, 0], [255, 255, 255]].map((g) => ratio(mix(x, g, 0.08), mix(paper, g, 0.08))), ratio(x, paper));
+        return { shown: !!d && !d.hidden, frames: d && +d.dataset.frame, contrast: document.documentElement.dataset.contrast, ink: worst(ink), accent: worst(accent) };
+      });
+      check(hc.shown && hc.contrast === 'high' && hc.ink >= 12 && hc.accent >= 5.5, `  high contrast: the cloth stays, the text still readable under its folds (ink ${hc.ink.toFixed(1)}:1, links ${hc.accent.toFixed(1)}:1) ${JSON.stringify(hc)}`);
+      await p.evaluate(() => document.getElementById('contrastToggle').click());
+      await p.waitForTimeout(300);
       // A new ripple each time it is turned on, one kept (asked: "render a different ripple each time its turned on, and
       // maybe user can save a specific instance"): the canvas names its cloth's seed.
       const seed = () => p.evaluate(() => ({ seed: document.getElementById('drape')?.dataset.seed, kept: document.getElementById('ownKeepCloth').getAttribute('aria-pressed') }));
@@ -3977,9 +3996,33 @@ async function ownOff(name, userAgent) {
     await p.waitForTimeout(600);
     const r2 = await look(p);
     check(r.drift === 'none' && r.cloth && r2.frame === r.frame && r.paper === 'rgb(255, 214, 165)', `  with reduced motion: the paper the colour itself and still, the cloth there and still (${JSON.stringify({ drift: r.drift, cloth: r.cloth, frames: [r.frame, r2.frame], paper: r.paper })})`);
+    const panes = await p.evaluate(async () => {
+      const set = (id, v) => { const s = document.getElementById(id); s.value = v; s.dispatchEvent(new Event('change')); };
+      set('theme', 'plain'); set('themeMode', 'each'); set('themeSide', 'custom'); set('themeMiddle', 'plain'); set('themeRight', 'plain');
+      await new Promise((ok) => setTimeout(ok, 300));
+      const c = document.getElementById('drape');
+      const one = c && !c.hidden && c.style.clipPath.startsWith('path(');
+      set('themeMiddle', 'custom');
+      await new Promise((ok) => setTimeout(ok, 300));
+      set('themeMode', 'one'); set('theme', 'custom');
+      return { one, seed: c?.dataset.seed, seed2: document.getElementById('drape')?.dataset.seed, frame: c?.dataset.frame };
+    });
+    check(panes.one && panes.seed === panes.seed2, `  panes in different themes: one cloth, cut away over the others, the same seed on (${JSON.stringify(panes)})`);
+    const inner = await p.evaluate(async () => {
+      const f = document.createElement('iframe'); f.id = 'probeFrame'; f.style.cssText = 'position:fixed;left:300px;top:200px;width:200px;height:150px'; document.body.append(f);
+      const get = async () => { await new Promise((ok) => setTimeout(ok, 300)); return document.getElementById('drape').style.clipPath; };
+      const on = await get();
+      document.getElementById('ownInner').click();
+      const off = await get();
+      document.getElementById('ownInner').click();
+      const back = await get();
+      f.remove();
+      return { on: on.includes('h 200 v 150'), off: off.includes('evenodd') && off.includes('h 200 v 150'), back: back.includes('h 200 v 150') };
+    });
+    check(!inner.on && inner.off && !inner.back, `  ripple over pages: a frame is under the cloth by default, a hole in it when off (${JSON.stringify(inner)})`);
     await p.evaluate(() => document.getElementById('contrastToggle').click());
     const hc = await look(p);
-    check(!hc.cloth, `  with high contrast: no cloth (${JSON.stringify({ cloth: hc.cloth })})`);
+    check(hc.cloth, `  with high contrast: the cloth stays (${JSON.stringify({ cloth: hc.cloth })})`);
   } catch (e) { check(false, 'your colour, reduced motion: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
