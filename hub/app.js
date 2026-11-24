@@ -6668,7 +6668,6 @@ function renderTree() {
   // A loose starter file is in the starter line, or, once that is a collection, in the collection and nowhere else (the list stays as short).
   const base = { dirs: {}, files: collById(STARTER_ID) ? [] : root.files.filter((f) => starter.has(f.path)) }, loose = root.files.filter((f) => !starter.has(f.path));
   const section = (cls, heading) => { const s = el('div', 'sect' + cls); if (heading) s.append(el('div', 'sect-h', heading)); treeEl.append(s); return s; };
-  drawGroups(section);
   // The inbox is a line of its own, with nothing to open out: its page shows all of it, the latest first.
   const inboxed = !finding && !!docOf(INBOX + '/') && !starter.has(INBOX);
   if (inboxed) {
@@ -6723,9 +6722,12 @@ function renderTree() {
     });
     section(' cat pins').append(det);
   }
+  // The collections under the inbox and what is pinned, open, before the Kinds; the tags after them (24 November 2026,
+  // asked: "Collections should show more prominent and first on pages before tags"; the tags were first until then).
+  drawCollections(section, draw, root, counts);
   drawKinds(section);   // under what is pinned: the Kinds, the collections last added to, the apps (21 November 2026)
   if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
-  drawCollections(section, draw, root, counts);
+  drawGroups(section);
   drawSheets(section);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
   if (!uploadsShown() && !finding) {
@@ -6836,7 +6838,7 @@ function focusTree() {
   renderTree();
   // A section opened above that does not lead there after all (the inbox and a pinned folder have lines of their own): closed again.
   const marks = focusMarks(treeFocus);
-  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox, .kindsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned" and "Kinds" stay as they were left (state.pinsShut, state.kindsShut)
+  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox, .kindsBox, .collsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned", "Kinds" and "Collections" stay as they were left (state.pinsShut, state.kindsShut, state.collsShut)
   (marks[0]?.matches('details') ? marks[0].querySelector(':scope > summary') : marks[0])?.scrollIntoView({ block: 'nearest' });
 }
 // What stands for the place in the list: the folder's own line, or else the line of what is open in it (a file, a
@@ -7424,6 +7426,16 @@ function drawNow() {
     card('Add…', 'an app or a site', appSvg('<path d="M12 5v14M5 12h14"/>'), () => askApp(() => { renderTree(); drawNow(); })).classList.add('appAdd');
     det.append(row);
   });
+  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it);
+  // before the tags, which are many and overlap where a collection is a grouping made on purpose (24 November 2026, asked).
+  const roots = collsByLatest(collectionTree(collections).roots);
+  if (roots.length) {
+    seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
+      const bar = el('div', 'tags seekIn');
+      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
+      det.append(bar);
+    });
+  }
   // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
   // to; those only Focus Aid's clips give folded apart inside, as in the list.
   const { general, clips } = tagSplit(tagsShown());
@@ -7434,15 +7446,6 @@ function drawNow() {
       const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
       if (tags.length) drawGroups(into, drawNow, tags);
       if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
-    });
-  }
-  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it).
-  const roots = collsByLatest(collectionTree(collections).roots);
-  if (roots.length) {
-    seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
-      const bar = el('div', 'tags seekIn');
-      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
-      det.append(bar);
     });
   }
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
@@ -8331,7 +8334,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // two across, in the page's flow (25 October 2026; REVIEW.md 79; they were a column at the right, which pushed the
   // folders' cards down below them). Outside the article, so they are not themselves highlighted.
   // Its pictures first (up to five, chosen from those on the hub; drawFrontPics), then the boxes.
-  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
+  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest collbox'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
   scroller.append(article);
   v.body.replaceChildren(scroller);
   Object.assign(v, { scroller, article, surface: article });
@@ -12224,9 +12227,25 @@ function collDocs(id, seen = new Set()) {
 }
 function collCoverUrl(id) {
   if (gateOf(collPath(id))) return Promise.resolve('');
-  if (!collCovers.has(id)) collCovers.set(id, (async () => {
+  if (!collCovers.has(id)) collCovers.set(id, coverOfDocs(collDocs(id)));
+  return collCovers.get(id);
+}
+// A tag's picture (24 November 2026, asked: "Want thumbnails on tags"): as a collection's, one of the documents under
+// it (and under the tags under it), in random order, chosen once a visit, again when the tags or the list change; out
+// of reach, only from what is kept here. A locked tag, or one shut on this device, keeps its sign. Kept beside the
+// collections' (collCovers), under a key no collection id has, so it is let go of wherever theirs are.
+function tagCoverUrl(tag) {
+  if (!tag || gateOf(tagPath(tag)) || tagShut(tag)) return Promise.resolve('');
+  const key = '#tag ' + tag.toLowerCase();
+  if (!collCovers.has(key)) collCovers.set(key, coverOfDocs(expandTarget('#' + tag)));
+  return collCovers.get(key);
+}
+const forgetTagCovers = () => { for (const k of [...collCovers.keys()]) if (String(k).startsWith('#tag ')) collCovers.delete(k); };
+// The first of `paths` (tried in random order, COLL_TRIES at most) that has a picture: its address, or ''.
+function coverOfDocs(paths) {
+  return (async () => {
     const seen = new Set(), list = [];
-    for (const p of collDocs(id)) {
+    for (const p of paths) {
       const k = isBookPage(p) ? coverKeyOf(p) : p;
       if (!k || seen.has(k) || gateOf(p) || thumbOff(k) || isVideo(k)) continue;
       seen.add(k);
@@ -12240,8 +12259,7 @@ function collCoverUrl(id) {
       return u;
     }
     return '';
-  })().catch(() => ''));
-  return collCovers.get(id);
+  })().catch(() => '');
 }
 function chooseFolderPicture(root) {
   showGate(`The picture for “${lineName(root)}”`, (c) => {
@@ -12448,6 +12466,44 @@ function detailsFor(path) {
   for (const [f, v] of Object.entries(detailsOf(metaOf(path)))) { const c = cleanField(f, v); if (c !== '') out[f] = c; }
   return out;
 }
+// ---- what a book says of itself, and what a table shows of any thing (24 November 2026, asked: "table should show all of
+// the metadata, title, year etc, especially for books") ----
+// A book's details: what its package file says (the hub reads it when it lists the book: `bookInfo` on its first page,
+// author, year, publisher, language, about), under what was written in the hub for the .epub ("Details…": title,
+// Author (the detail `artist`), year, genre win, field by field). Kept with the list, so known with the hub away.
+function bookInfoOf(book) {
+  const pages = docs.filter((d) => inBook(book, d.path)), from = pages.find((d) => d.bookInfo && typeof d.bookInfo === 'object')?.bookInfo || {};
+  const own = detailsFor(book), text = (v) => (typeof v === 'string' ? v : '');
+  return {
+    title: own.title || hubNameOf(book).replace(/\.epub$/i, '') || pages.find((d) => d.bookTitle)?.bookTitle || givenName(book).replace(/\.epub$/i, ''),
+    author: own.artist || text(from.author), year: String(own.year || text(from.year) || ''), publisher: text(from.publisher), language: text(from.language),
+    genre: own.genre || '', about: text(from.about),
+  };
+}
+// How far through a book this device is: the page last read in it, of its pages in reading order; null if never opened.
+function bookProgress(b) {
+  const pages = b.pages || docs.filter((d) => inBook(b.book || b.path, d.path)), last = state.last?.[b.book || b.path];
+  const at = last ? pages.findIndex((d) => d.path === last) : -1;
+  return at < 0 || !pages.length ? null : Math.max(1, Math.round((100 * (at + 1)) / pages.length));
+}
+// The details a table shows for an entry (collectionTable): a book's (bookInfoOf), a file's ("Details…", or what it
+// says of itself: a track's tags). `by` is the author or artist.
+function infoOf(e) {
+  if (e.kind === 'book' && e.d) { const b = bookInfoOf(e.d.book || e.path); return { by: b.author, year: b.year, publisher: b.publisher, language: b.language, genre: b.genre, progress: bookProgress(e.d) }; }
+  if ((e.kind === 'file' || e.kind === 'ref') && e.path && !gateOf(e.path)) { const m = detailsFor(e.path); return { by: m.artist || m.albumArtist || '', album: m.album || '', year: m.year ? String(m.year) : '', genre: m.genre || '' }; }
+  return {};
+}
+// The columns of details a table has: only those some line of it fills. `by` is called by what it names.
+const INFO_COLS = [['by', ''], ['album', 'Album'], ['year', 'Year'], ['publisher', 'Publisher'], ['language', 'Language'], ['genre', 'Genre'], ['progress', 'Read']];
+function infoCols(entries) {
+  const has = new Map(INFO_COLS.map(([k]) => [k, false])), sound = { yes: 0, no: 0 };
+  for (const e of entries) {
+    const i = e.info || (e.info = infoOf(e));
+    for (const [k] of INFO_COLS) if (i[k] != null && i[k] !== '') has.set(k, true);
+    if (i.by) { if (e.path && (isAudio(e.path) || isVideo(e.path))) sound.yes++; else sound.no++; }
+  }
+  return INFO_COLS.filter(([k]) => has.get(k)).map(([k, label]) => [k, k === 'by' ? (!sound.yes ? 'Author' : !sound.no ? 'Artist' : 'By') : label]);
+}
 // The edits not yet on the hub, over what came from it (a later stamp from elsewhere still wins).
 function overDue() { const m = metaAll(); for (const d of store.get(metaDueKey()) || []) if (d?.path) m.items.set(d.path, applyEdit(m.items.get(d.path) || { path: d.path }, d.fields, d.at)); }
 // Entries from the hub: kept, this device's clock moved past their stamps (so an edit made here next is later than any
@@ -12587,7 +12643,7 @@ function detailsChanged() {
     bulkEnded = false;
     for (let i = 0; i < views.length; i++) {
       const p = state.panes[i]?.active;
-      if (p === kindPath('music') || p === STUDIO_PATH) showDoc(i, null, true);
+      if (p === kindPath('music') || p === kindPath('book') || p === STUDIO_PATH || isTagPath(p) || isCollPath(p)) showDoc(i, null, true);   // a table's details (infoOf) too
       // The Move over page holds fields being typed in: while every track is read only its count moves, in place; it is
       // drawn again once, when the reading ends.
       else if (p === MOVEOVER) { if (ended) showDoc(i, null, true); else if (bulkRead) for (const b of views[i].body.querySelectorAll('.moveOnce .readAll')) b.textContent = bulkSays(); }
@@ -12641,7 +12697,7 @@ function originLine(path) {
   return box;
 }
 async function askDetails(paths) {
-  paths = [...new Set(paths)].filter((p) => docOf(p) && !docOf(p).gallery && !gateOf(p) && !isPending(p) && !isBookPage(p) && !hubOwn(p));
+  paths = [...new Set(paths)].filter((p) => (docOf(p) ? !docOf(p).gallery : bookSet.has(p)) && !gateOf(p) && !isPending(p) && !isBookPage(p) && !hubOwn(p));   // a book is its .epub (bookInfoOf: yours over what its package says)
   const media = paths.filter((p) => isAudio(p) || isVideo(p)), left = media.length && media.length < paths.length ? paths.length - media.length : 0;
   if (media.length) paths = media;
   if (!paths.length) { net.said = 'Nothing picked has details to write: pick files that are on the hub (a folder brings what is in it).'; renderNet(); return; }
@@ -12649,6 +12705,7 @@ async function askDetails(paths) {
   if (paths.length === 1) await Promise.race([fillDetails(paths[0]), new Promise((ok) => setTimeout(ok, 3000))]);   // what the file says, if it can be read now
   const sound = media.length > 0, fields = sound ? FIELDS : ['title', 'artist', 'year', 'genre'];
   const now = sharedDetails(paths.map((p) => metaOf(p) || {})), many = paths.length > 1;
+  if (!many && bookSet.has(paths[0])) { const b = bookInfoOf(paths[0]); for (const [f, v] of [['title', b.title], ['artist', b.author], ['year', b.year]]) if (v && (now[f] == null || now[f] === '')) now[f] = v; }   // what the book says, to start from
   showGate(many ? `Details of ${paths.length} files` : `Details: ${showName(paths[0])}`, (card) => {
     card.append(el('p', 'sub', 'What is written here wins over what the file says, field by field, on every device; the file itself is never changed. Only the fields changed are saved' + (many ? ', for every file picked; “several” means they differ, and left empty each keeps its own.' : '.')));
     if (left) card.append(el('p', 'sub', `Only the sound and video picked: ${countOf(left, 'other file')} left as ${left === 1 ? 'it is' : 'they are'}.`));
@@ -12857,6 +12914,91 @@ function kindCards(into, list, pane) {
   if (list.length > CARDS_AT_ONCE) into.append(more);
   draw();
 }
+// The Books page's own part (24 November 2026, asked: "Need the Books kind views to be tailored to books, and extrapolate
+// to what that could mean beyond the table"): what is being read, from where it was (this device's, `state.last`), in
+// either view; with cards, recently added and the authors as panels that open where they are, over the tags (as the
+// Music page). Worked out from the list and this device alone, so it is the same with the hub away.
+const BOOKS_RECENT = 24;
+function bookPart(article, pane, items, cards) {
+  const books = items.filter((it) => it.book);
+  const reading = books.map((b) => ({ b, at: bookProgress(b), when: openedOf(b.book) })).filter((x) => x.at != null && x.at < 100).sort((x, y) => y.when - x.when);
+  if (reading.length) {
+    const box = el('div', 'reading');
+    box.append(el('h5', '', 'Reading'));
+    const row = el('div', 'readingRow');
+    for (const { b, at } of reading.slice(0, 6)) {
+      const info = bookInfoOf(b.book), card = el('button', 'readingCard'), bar = el('span', 'readBar'), fill = el('span');
+      card.type = 'button';
+      card.dataset.path = bookTarget(b);
+      card.title = `Go on with “${info.title}” from where it was`;
+      fill.style.width = at + '%';
+      bar.append(fill);
+      const words = el('span', 'words');
+      words.append(el('b', '', info.title), el('small', '', [info.author, `${at}% read`].filter(Boolean).join(' · ')));
+      const pic = targetThumb(encPath(b.book));
+      card.append(pic, words, bar);
+      card.onclick = (e) => openDoc(bookTarget(b), { pane, side: aside(e) });
+      row.append(card);
+    }
+    box.append(row);
+    article.append(box);
+  }
+  if (!cards) return;
+  const box = el('div', 'library kindPage booksPage'), run = el('div', 'panels');
+  box.append(sizeSlider(' auto'), run);
+  const panel = (key, name, sub, list, fill = null) => foldPanel({ key: 'books:' + key, opened: kindOpen, sign: KIND_ICONS.docs, name, sub, cover: list[0] ? () => bookCover(list[0].book).then((c) => (!c ? '' : net.online ? mediaSrc(c) : keptUrl(c))).catch(() => '') : null, fill: fill || ((d) => kindCards(d, list, pane)) });
+  const latest = (b) => Math.max(0, ...b.pages.map((d) => d.changed || 0));
+  const recent = [...books].sort((a, b) => latest(b) - latest(a)).slice(0, BOOKS_RECENT);
+  if (recent.length > 1) run.append(panel('added', 'Recently added', countOf(recent.length, 'book') + ', the latest first', recent));
+  const byAuthor = new Map();
+  for (const b of books) { const a = bookInfoOf(b.book).author || ''; if (a) (byAuthor.get(a) || byAuthor.set(a, []).get(a)).push(b); }
+  const authors = [...byAuthor.entries()].sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  if (authors.length) {
+    run.append(foldPanel({
+      key: 'books:authors', opened: kindOpen, sign: KIND_ICONS.docs, name: 'Authors', sub: countOf(authors.length, 'author'),
+      fill: (d) => { const inner = el('div', 'panels kindIn'); inner.append(...authors.map(([a, list]) => panel('author:' + a.toLowerCase(), a, countOf(list.length, 'book'), [...list].sort((x, y) => (Number(bookInfoOf(x.book).year) || 0) - (Number(bookInfoOf(y.book).year) || 0))))); d.append(inner); },
+    }));
+  }
+  const none = books.filter((b) => !bookInfoOf(b.book).author);
+  if (none.length && authors.length) run.append(panel('noauthor', 'No author given', countOf(none.length, 'book') + ' whose file names none (“Details…” in its menu gives it one)', none));
+  if (run.children.length) { article.append(box); article.append(el('h5', 'musicTags', 'By tag')); }
+}
+// Things of a Kind (asItems: files, and books as one line each) as a table of their own, under a heading, sorted by its
+// headings (kept under `key` on this device), so many at a time.
+const ITEM_SORTS = ['name', 'by', 'album', 'year', 'publisher', 'language', 'genre', 'progress', 'kind', 'added'];
+function itemsTable(items, pane, key, heading) {
+  const list = items.map((it) => (it.book ? { kind: 'book', target: encPath(it.path), path: it.path, d: it, name: bookInfoOf(it.path).title, type: 'EPUB', rank: 3 } : { kind: 'file', target: encPath(it.path), path: it.path, d: it, name: sortName(it), type: sortKind(it) || '—', rank: 3 }));
+  const part = el('div', 'itemsTable');
+  let room = CARDS_AT_ONCE * 2;
+  const draw = () => {
+    collectionFacts(list, new Map());
+    const sorted = sortCollection(list, sortFor(key)), shown = sorted.slice(0, room), more = el('button', 'qlink kindMore');
+    more.type = 'button';
+    more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, sorted.length - shown.length)} more (${sorted.length - shown.length} left)`;
+    more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
+    part.replaceChildren(el('h5', '', heading), collectionTable(shown, pane, key, draw, ITEM_SORTS), ...(shown.length < sorted.length ? [more] : []));
+  };
+  draw();
+  return part;
+}
+// The collections that hold any of `paths` (files, or books by their own path), the one holding most of them first (the
+// one last added to first among equals), each with the paths of these it holds: shown first on a Kind's page and a
+// tag's (24 November 2026, asked: "Collections should show more prominent and first on pages before tags -
+// Collections will actually make for neat groupings, tags get to be so much"). From membersIn, kept until the
+// collections or the list change (forgetMembers); a locked collection holds nothing here.
+function collsHolding(paths) {
+  const want = new Set(paths), out = [];
+  if (!want.size) return out;
+  const unit = (m) => (want.has(m) ? m : /^(.*?\.epub)\//i.exec(m)?.[1] || null);   // a page of a book: the book
+  for (const c of collsByLatest(collections)) {
+    const held = new Set();
+    for (const m of membersIn(c.id)) { const u = unit(m); if (u && want.has(u)) held.add(u); }
+    if (held.size) out.push({ c, held });
+  }
+  return out.sort((a, b) => b.held.size - a.held.size);
+}
+// A collection as a line of a table (collectionTable), with how many of `held` it holds.
+const collRow = (c, sub) => ({ kind: 'collection', target: null, coll: c, name: c.name, type: 'Collection', rank: 0, sub, changed: c.ts > 1e11 ? c.ts / 1000 : 0 });
 function kindBody(article, pane, id) {
   const k = kindById(id), items = kindItems().get(id) || [];
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
@@ -12867,8 +13009,62 @@ function kindBody(article, pane, id) {
   const g = kindGroups(items), tagged = items.length - g.untagged.length;
   article.append(el('p', 'sub kindSays', `${countOf(items.length, k.one)}. ${!g.tags.length ? 'None carries a tag yet: “Tag…” in any item’s menu puts it under one.' : `${tagged} under ${countOf(g.tags.length, 'tag')}, the tag last added to first${g.untagged.length ? `; ${g.untagged.length} with no tag, last` : ''}.`}`));
   if (id === 'music') musicPart(article, pane, items);
+  // Its tags as a table or as panels (24 November 2026, asked: "table views on all tags, tables and cards - often getting
+  // the horizontal bar expandables, but that should just be on card mode"): kept for this Kind on this device
+  // (`state.tables`, 'kind:<id>'), a table unless cards were chosen. The table is a line for each tag, its picture
+  // (tagCoverUrl), how many of this Kind it holds, each to its page; then the untagged ones as lines of their own.
+  const tkey = 'kind:' + id, cards = state.tables?.[tkey] === false, viewAs = el('div', 'viewAs');
+  viewAs.setAttribute('role', 'group');
+  viewAs.setAttribute('aria-label', 'Show as');
+  for (const [on, label] of [[false, 'table'], [true, 'cards']]) {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(cards === on));
+    b.onclick = () => { const tb = { ...(state.tables || {}) }; if (on) tb[tkey] = false; else delete tb[tkey]; state.tables = tb; save(); showDoc(pane, null, true); };
+    viewAs.append(b);
+  }
+  const kbar = el('div', 'listBar kindBar');
+  kbar.append(viewAs);
+  if (id === 'book') bookPart(article, pane, items, cards);
+  // The collections that hold any of them, first, before the tags (collsHolding): lines of a table of their own, or
+  // panels of this Kind's things in each.
+  const held = collsHolding(items.map((it) => it.path));
+  if (!cards) {
+    kbar.append(el('small', 'count', [held.length ? countOf(held.length, 'collection') : '', countOf(g.tags.length, 'tag'), g.untagged.length ? `${g.untagged.length} untagged` : ''].filter(Boolean).join(' · ')));
+    const box = el('div', 'listing kindTable');
+    box.append(kbar);
+    if (held.length) box.append(el('h5', 'kindHead', 'Collections'), collectionTable(held.map(({ c, held: h }) => collRow(c, `${countOf(h.size, k.one)} of these`)), pane, tkey + ':colls', () => showDoc(pane, null, true), []));
+    const shownTags = tagsShown();
+    const rows = g.tags.map((t) => { const real = shownTags.find((x) => lowEq(x.tag, t.name)); return { kind: 'tag', tag: real ? real.tag : t.name, name: '#' + t.name, type: 'Tag', rank: 0, sub: countOf(t.items.length, k.one) }; });
+    const tagTable = rows.length ? collectionTable(rows, pane, tkey + ':tags', () => showDoc(pane, null, true), []) : null;
+    // The Books page (24 November 2026, asked: "the Books kind views to be tailored to books"): every book in one table
+    // first, its author, year, publisher, language and how far it is read, sortable by each; its tags after, "By tag".
+    if (id === 'book') { box.append(itemsTable(items, pane, tkey + ':all', 'Every book')); if (tagTable) box.append(el('h5', '', 'By tag'), tagTable); }
+    else {
+      if (tagTable) box.append(...(held.length ? [el('h5', 'kindHead', 'Tags')] : []), tagTable);
+      if (g.untagged.length) box.append(itemsTable(g.untagged, pane, tkey + ':untagged', 'Untagged'));
+    }
+    article.append(box);
+    return;
+  }
   const box = el('div', 'library kindPage'), run = el('div', 'panels');
-  box.append(...(id === 'music' ? [] : [sizeSlider(' auto')]), run);   // the Music page has its slider over its own part
+  box.append(kbar, ...(id === 'music' || id === 'book' ? [] : [sizeSlider(' auto')]), run);   // the Music and Books pages have their slider over their own part
+  if (id === 'book') article.querySelector(':scope > .kindSays')?.after(kbar);   // the Books page's own part is long: its switch over it, where it is seen
+  if (held.length) {
+    const colls = el('div', 'panels kindColls');
+    colls.append(...held.map(({ c, held: h }) => {
+      const mine = items.filter((it) => h.has(it.path));
+      return foldPanel({
+        key: `kind:${id}:coll:${c.id}`, opened: kindOpen, sign: KIND_ICONS.coll, cover: () => collCoverUrl(c.id), name: c.name, sub: `${countOf(mine.length, k.one)} of these`, data: { path: collPath(c.id) },
+        go: (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the collection’s own page: everything in it, of every Kind',
+        fill: (det) => kindCards(det, mine, pane),
+      });
+    }));
+    // After Music's and Books' own parts, before their "By tag"; elsewhere under the bar, with "Tags" after.
+    const byTag = article.querySelector(':scope > h5.musicTags');
+    if (byTag) { const lib = el('div', 'library kindPage kindCollsBox'); lib.append(el('h5', 'kindHead', 'Collections'), colls); byTag.before(lib); }
+    else run.before(el('h5', 'kindHead', 'Collections'), colls, ...(g.tags.length || g.untagged.length ? [el('h5', 'kindHead', 'Tags')] : []));
+  }
   // Nested tags as a tree of panels (ORGANIZATION.md, step 2): a parent's panel holds a panel for each tag under it,
   // then the cards of what carries the parent itself; a parent nobody made ("a" where only "a:b" is) is a line with
   // no page and nothing of its own. The top lines in the order of the tag last added to under each.
@@ -12877,7 +13073,7 @@ function kindBody(article, pane, id) {
   const tagPanel = (node) => {
     const own = node.made ? byName.get(node.path.toLowerCase()) : null, n = allIn(node).size;
     return foldPanel({
-      key: `kind:${id}:#${node.path.toLowerCase()}`, opened: kindOpen, sign: HASH_SIGN, name: '#' + (node.path.includes(':') ? node.name : node.path),
+      key: `kind:${id}:#${node.path.toLowerCase()}`, opened: kindOpen, sign: HASH_SIGN, cover: () => tagCoverUrl(node.path), name: '#' + (node.path.includes(':') ? node.name : node.path),
       sub: countOf(n, k.one) + (node.kids.length ? ` · ${countOf(node.kids.length, 'tag')} under it` : ''), data: own ? { tag: own.name } : {},
       ...(own ? { go: (e) => openDoc(tagPath(own.name), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the tag’s own page: everything under it, of every Kind' } : {}),
       fill: (det) => {
@@ -13576,8 +13772,8 @@ async function wrSendTo(n) {
     card.append(list);
   }, true);
 }
-// The lines the file list has for these (renderTree, under the inbox): the Kinds, each to its page; the collections
-// last added to; the apps. Three sections that open and close, the first open until it is closed.
+// The lines the file list has for these (renderTree, under the inbox and the collections): the Kinds, each to its page;
+// the apps. Two sections that open and close, the first open until it is closed.
 function drawKinds(section) {
   if (finding) return;
   const by = kindItems(), sect = section(' cat kinds');
@@ -13618,14 +13814,7 @@ function drawKinds(section) {
       kids.append(line(STUDIO_PATH, 'Studio', null, kSign('mic'), (e) => { away(); openDoc(STUDIO_PATH, { side: e.metaKey || e.ctrlKey || e.altKey }); }));
     });
   }
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) {
-    part(':lately', 'Lately', 'The collections last made, changed or added to', false, (kids, sum) => {
-      sum.prepend(kSign('coll'));
-      sum.append(el('small', '', ' · ' + lately.length));
-      for (const c of lately) kids.append(line(collPath(c.id), c.name, collCount(c), null, (e) => { away(); openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
-    });
-  }
+  // The collections last added to were a part here ("Lately") until 24 November 2026: "Collections" is above, open.
   part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
     sum.prepend(kSign('app'));
     for (const a of HUB_APPS) kids.append(line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); }));   // the hub's own, first
@@ -13635,11 +13824,11 @@ function drawKinds(section) {
     kids.append(add);
   });
 }
-const COLLS_LATELY = 5;   // collections under "Lately"
+const COLLS_LATELY = 6;   // collections on the short home, first ("Collections")
 // The main front page under its own top (21 November 2026, asked: "maybe a short home - I still like the front page
 // general concept - really just the top, I hardly ever scroll down and use the rest of the page - inbox is still
 // useful also"). What the front page says of itself is cut after its first lines, with "more" for the rest; then the
-// inbox, the Kinds, the collections last added to, what is pinned, the apps. Each a line or a panel that opens where
+// inbox, the collections last added to, the Kinds, what is pinned, the apps. Each a line or a panel that opens where
 // it is; nothing here leaves out a thing, since every thing has a Kind.
 const HOME_LINES = 3;   // blocks of the front page's own text shown before "more"
 function shortHome(article, pane) {
@@ -13694,6 +13883,14 @@ function shortHome(article, pane) {
     det.classList.add('homeInbox');
     box.append(panels([det]));
   }
+  // The collections, the one last added to first, before the Kinds (24 November 2026, asked: "Collections should show
+  // more prominent and first on pages before tags"; they were under the Kinds, as "Lately").
+  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
+  if (lately.length) {
+    const h = el('h5', 'homeColls', 'Collections');
+    if (collections.length > lately.length) h.append(el('small', '', ` · the ${lately.length} last added to, of ${collections.length}`));
+    box.append(h, sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
+  }
   // The Kinds: a tile each, to its page.
   const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
   if (kinds.length) {
@@ -13722,8 +13919,6 @@ function shortHome(article, pane) {
     tiles.append(st);
     box.append(h, tiles);
   }
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) box.append(el('h5', '', 'Lately'), sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
   article.append(box);
   addLibrary(article, pane, 'pins');   // what is pinned: a panel of its own, as it was
   const apps = el('div', 'library home homeApps'), row = el('div', 'tags');
@@ -14254,12 +14449,14 @@ function inboxCard(d, pane, within = '') {
       coverSeen.observe(t);
     }
   }
-  const name = d.book ? d.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop();
+  const info = d.book ? bookInfoOf(d.book) : null;   // a book: its own title, and its author and year under it
+  const name = d.book ? info.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop();
   const b = el('b', '', name);
-  const sub = within ? folderOf(d.book || p).slice(within.length + 1) : '';   // deeper in the folder: where, under the name
+  const sub = within ? folderOf(d.book || p).slice(within.length + 1) : info ? [info.author, info.year].filter(Boolean).join(' · ') : '';   // deeper in the folder: where, under the name
   if (sub) { b.textContent = ''; b.classList.add('two'); b.append(el('span', 'nm', name), el('small', '', sub)); }
   t.append(b);
-  if (booky) t.append(el('em', '', d.book ? 'EPUB' : 'PDF'));
+  const read = d.book ? bookProgress(d) : null;
+  if (booky) t.append(el('em', '', d.book ? 'EPUB' + (read != null ? ` · ${read}%` : '') : 'PDF'));
   if (!d.book && !isPending(p)) t.append(keepBtn(p, d.same?.map((m) => m.path)));
   if (d.same) t.title += '\nalso at: ' + d.same.filter((m) => m.path !== d.path).map((m) => m.path).join(', ');   // the same bytes at other paths (step 8b)
   const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
@@ -14400,7 +14597,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -14498,7 +14695,7 @@ function itemActions(it) {
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
-    if (it.kind === 'file' && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
+    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
     if (it.kind === 'file' && fileUpdatable(it.path) && net.online) put('Update from this device…', () => updateFile(it.path));   // a newer version of it, beside it (updateFile)
     put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
@@ -14676,7 +14873,7 @@ function showItemMenu(it, x, y) {
   }
   { const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, as = it.el?.dataset.item; if (inColl && as && collById(inColl)) setVia(as, inColl); }   // "Open" in this menu goes through the collection too (addCrumbs)
   { const out = collectionOut(it); if (out) acts.push(out); }
-  if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
+  if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target, !!it.el.closest('.tagItems')); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
 }
 // "Remove from collection “name”" (15 November 2026, asked: "remove a folder or anything from a collection with right
@@ -16572,7 +16769,7 @@ let groups = [];
 const pick = { on: false, items: [], into: null, tag: null, sel: false };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked; `sel`: selecting, on a phone or a touch screen (lines are tapped, the bar is a sheet at the foot)
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
-const saveGroups = () => { tagIdx = null; forgetMembers(); noteTagChanges(); store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
+const saveGroups = () => { tagIdx = null; forgetMembers(); forgetTagCovers(); noteTagChanges(); store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
 // The tags (called groups in this code and in this device's store; "tags" in the reader and on the hub since 24 October
 // 2026, "groups" in hub.json before: the server reads either and writes the new name) are the workspace's, kept on the
 // hub so every device has the same ones; this device keeps a copy, for when the hub is out of reach. A change made then
@@ -17216,7 +17413,7 @@ function groupEntries(c) {
     list.push(d);
   }
   for (const it of asItems(list)) {
-    if (it.book) out.push({ kind: 'book', target: encPath(it.path), path: it.path, d: it, name: it.title, type: 'EPUB', rank: 3 });
+    if (it.book) out.push({ kind: 'book', target: encPath(it.path), path: it.path, d: it, name: bookInfoOf(it.path).title, type: 'EPUB', rank: 3 });
     else out.push({ kind: 'file', target: encPath(it.path), path: it.path, d: it, name: sortName(it), type: sortKind(it) || '—', rank: 3 });
   }
   const gone = [];
@@ -19602,18 +19799,24 @@ function collectionEntries(id) {
     if (kind === 'collection') { coll(collById(collIdOf(target)), target); continue; }
     if (kind === 'tag') { tags.push(target); continue; }   // a panel of its own under the items (collectionTagPanel)
     if (!asideShown.on && (kind === 'folder' || kind === 'file') && (putAway(path) || putAway(path + '/'))) { away++; continue; }
-    const d = docOf(path);
-    if (kind === 'folder' || (!d && !bookSet.has(path) && tally.has(path))) { out.push({ kind: 'folder', target, path, name: lineName(path), type: 'Folder', rank: 1, sub: gateOf(frontOf(path)) ? 'locked' : saysCount(path) }); continue; }
-    if (!d && bookSet.has(path)) {
-      const b = asItems(docs.filter((x) => inBook(path, x.path) && inView(x)))[0];
-      if (b) out.push({ kind: 'book', target, path, d: b, name: b.title, type: 'EPUB', rank: 3 });
-      continue;
-    }
-    if (!d || d.gallery || !inView(d)) continue;
-    if (kind === 'file') out.push({ kind, target, path, d, name: sortName(d), type: sortKind(d) || '—', rank: 3 });
-    else out.push({ kind: 'ref', target, path, d, name: targetLabel(target), type: kind === 'note' ? 'Note' : 'Heading', rank: 3 });
+    const e = entryOf(target);
+    if (e) out.push(e);
   }
   return { entries: out, gone, away, tags };
+}
+// One thing named by a target (a folder, a book, a file, a heading or a note in a document) as an entry of a page's
+// grid or list: collectionCard, collectionTable. A collection, a tag and what is gone are the caller's; null for what
+// is not shown (a gallery, out of view).
+function entryOf(target) {
+  const kind = targetKind(target), path = targetPath(target), d = docOf(path);
+  if (kind === 'folder' || (!d && !bookSet.has(path) && tally.has(path))) return { kind: 'folder', target, path, name: lineName(path), type: 'Folder', rank: 1, sub: gateOf(frontOf(path)) ? 'locked' : saysCount(path) };
+  if (!d && bookSet.has(path)) {
+    const b = asItems(docs.filter((x) => inBook(path, x.path) && inView(x)))[0];
+    return b ? { kind: 'book', target, path, d: b, name: bookInfoOf(path).title, type: 'EPUB', rank: 3 } : null;
+  }
+  if (!d || d.gallery || !inView(d)) return null;
+  if (kind === 'file') return { kind, target, path, d, name: sortName(d), type: sortKind(d) || '—', rank: 3 };
+  return { kind: 'ref', target, path, d, name: targetLabel(target), type: kind === 'note' ? 'Note' : 'Heading', rank: 3 };
 }
 // When each was last changed (a folder: the latest of what is in it) and, where `sizes` has them (the server's, or a
 // kept copy's), how large (a folder: all in it, from the server's list of it alone; a file measured by itself, `one`,
@@ -19671,7 +19874,10 @@ function sortCollection(entries, { by, desc }) {
   const opened = (e) => (e.kind === 'book' ? Math.min(...e.d.pages.map((p) => recent.get(p.path) ?? Infinity)) : e.d ? recent.get(e.path) ?? Infinity : Infinity);
   const counts = new Map();   // as sortItems: a document's notes, a book's those of all its pages
   if (by === 'notes') for (const n of notes) { counts.set(n.doc, (counts.get(n.doc) || 0) + 1); const at = n.doc?.search(/\.epub\//i); if (at >= 0) { const b = n.doc.slice(0, at + 5); counts.set(b, (counts.get(b) || 0) + 1); } }
-  const value = { name: (e) => e.name, kind: (e) => e.rank + ' ' + e.type, added: (e) => e.changed || 0, size: (e) => e.size ?? -1, opened, notes: (e) => (e.d ? counts.get(e.path) || 0 : 0) }[by] || ((e) => e.name);
+  const info = (e, k) => (e.info || (e.info = infoOf(e)))[k];
+  const value = { name: (e) => e.name, kind: (e) => e.rank + ' ' + e.type, added: (e) => e.changed || 0, size: (e) => e.size ?? -1, opened, notes: (e) => (e.d ? counts.get(e.path) || 0 : 0),
+    by: (e) => info(e, 'by') || '\uffff', album: (e) => info(e, 'album') || '\uffff', publisher: (e) => info(e, 'publisher') || '\uffff', language: (e) => info(e, 'language') || '\uffff', genre: (e) => info(e, 'genre') || '\uffff',
+    year: (e) => Number(info(e, 'year')) || 0, progress: (e) => info(e, 'progress') ?? -1 }[by] || ((e) => e.name);   // what has no author, album… last
   const names = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
   return [...entries].sort((a, b) => {
     const x = value(a), y = value(b);
@@ -19683,6 +19889,7 @@ function sortCollection(entries, { by, desc }) {
 function openEntry(e, pane, ev) {
   const side = aside(ev);
   if (e.kind === 'collection') return openDoc(collPath(e.coll.id), { pane, side });
+  if (e.kind === 'tag') return openDoc(tagPath(e.tag), { pane, side });
   if (e.kind === 'ref') return openRef(e.target, side);
   if (e.kind === 'folder') { const u = unitOf(e.path), to = u ? u.page : pageOf(e.path); return to ? openDoc(to, { pane, side }) : openFolder(e.path, side); }
   const to = e.kind === 'book' ? bookTarget(e.d) : e.path;
@@ -19746,6 +19953,7 @@ function collectionCard(e, pane) {
     }
   }
   if (e.target) card.dataset.item = e.target;
+  if (e.inTag) Object.assign(card.dataset, { target: e.target, tag: e.inTag, label: e.label || '' });
   return card;
 }
 // A tag in a collection (14 November 2026, asked: "a file display of files in a tag on the collection page, in a
@@ -19759,7 +19967,7 @@ function collectionTagPanel(pane, id, target) {
   const files = () => sortItems(asItems([...new Set(expandTarget(target))].map(docOf).filter((d) => d && !d.gallery && !d.front && !gateOf(d.path) && inView(d))), { by: 'name', desc: false });
   const n = files().length;
   const det = foldPanel({
-    key: id + ':' + target, opened: collOpen, sign: HASH_SIGN, data: { chip: tag, item: target },
+    key: id + ':' + target, opened: collOpen, sign: HASH_SIGN, cover: () => tagCoverUrl(tag), data: { chip: tag, item: target },
     name: target, sub: n ? `${n} file${n === 1 ? '' : 's'} carry it` : 'nothing carries it yet',
     go: (e) => openDoc(tagPath(tag), { pane, side: aside(e) }),
     goTitle: 'Open the tag’s own page',
@@ -19772,37 +19980,67 @@ function collectionTagPanel(pane, id, target) {
   det.classList.add('tagPanel');
   return det;
 }
+// A tag as a panel that opens where it is (the cards of a tag's page, the tags under it; 24 November 2026, asked): its
+// picture (tagCoverUrl), its name, how much is under it; opened, the files under it (and under the tags under it) as
+// small cards, INBOX_MAX at most; "open" goes to its page. `opened` keeps which are open while the reader is open.
+const tagOpen = new Set();
+function tagFoldPanel(pane, t, opened = tagOpen, where = '') {
+  const tag = t.tag, files = () => sortItems(asItems([...new Set(expandTarget('#' + tag))].map(docOf).filter((d) => d && !d.gallery && !d.front && !gateOf(d.path) && inView(d))), { by: 'name', desc: false });
+  const kids = tagNest(tag).down.length, n = tagCount(t);
+  const det = foldPanel({
+    key: where + '#' + tag.toLowerCase(), opened, sign: HASH_SIGN, cover: () => tagCoverUrl(tag), data: { chip: tag },
+    name: '#' + (tag.includes(':') ? tag.slice(tag.lastIndexOf(':') + 1) : tag), sub: countOf(n, 'thing') + (kids ? ` · ${countOf(kids, 'tag')} under it` : ''),
+    go: (e) => openDoc(tagPath(tag), { pane, side: aside(e) }),
+    goTitle: 'Open the tag’s own page',
+    fill: (d) => {
+      const list = files(), grid = innerGrid();
+      for (const x of list.slice(0, INBOX_MAX)) grid.append(inboxCard(x, pane));
+      panelRest(d, grid, list.length);
+    },
+  });
+  det.classList.add('tagPanel');
+  det.title = '#' + tag;
+  return det;
+}
 const dayOf = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 // The same as a list: a line for each, with its picture small (targetThumb), its name, its kind, its size and when it
 // last changed, and at its end what keeps a file on this device. The headings set the order, as the bar's chooser
 // does. On a phone the three are one line under the name, so they are still said where there is no room for columns.
-function collectionTable(entries, pane, key, redraw) {
+// `sorts`: the headings that set the order (all of them when not given; a tag's page keeps its own order, sortTagItems).
+// An entry may be a tag (`kind: 'tag'`, `tag`: a line to its page, its menu the tag's), and one on a tag's page carries
+// `inTag`, so that its menu ends with the way out from under it (showItemMenu).
+function collectionTable(entries, pane, key, redraw, sorts = null) {
   const rule = sortFor(key), table = el('table', 'files collList'), head = el('thead'), body = el('tbody'), hr = el('tr');
-  for (const [by, label, cls] of [['', 'Picture', 'pic'], ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['added', 'Changed', 'when'], ['', 'Keep on this device', 'dl']]) {
+  const cols = infoCols(entries);   // the details some line has: author or artist, album, year, publisher, language, genre, how far read
+  for (const [by, label, cls] of [['', 'Picture', 'pic'], ['name', 'Name', 'name'], ...cols.map(([k, l]) => [k, l, 'info ' + k]), ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['added', 'Changed', 'when'], ['', 'Keep on this device', 'dl']]) {
     const th = el('th');
     th.className = cls;
-    if (by) {
+    if (by && (!sorts || sorts.includes(by))) {
       const b = el('button', '', label);
       b.type = 'button';
       if (rule.by === by) { th.setAttribute('aria-sort', rule.desc ? 'descending' : 'ascending'); b.append(rule.desc ? ' ▾' : ' ▴'); }
-      b.onclick = () => { setSort(key, by, rule.by === by ? !rule.desc : by === 'size' || by === 'added'); redraw(); };
+      b.onclick = () => { setSort(key, by, rule.by === by ? !rule.desc : by === 'size' || by === 'added' || by === 'year' || by === 'progress'); redraw(); };
       th.append(b);
-    } else th.append(el('span', 'vh', label));
+    } else th.append(el('span', by ? '' : 'vh', label));   // a heading that does not sort is still said; the picture's and the keep's only to a screen reader
     hr.append(th);
   }
   head.append(hr);
   for (const e of entries) {
     const tr = el('tr'), pic = el('td', 'pic'), name = el('td', 'name'), dl = el('td', 'dl');
     if (e.kind === 'collection') tr.dataset.path = collPath(e.coll.id);
+    else if (e.kind === 'tag') { tr.dataset.chip = e.tag; tr.dataset.path = tagPath(e.tag); }
     else if (e.kind === 'folder') tr.dataset.folder = e.path;
     else tr.dataset.path = e.kind === 'book' ? bookTarget(e.d) : e.path;
     if (e.target) tr.dataset.item = e.target;
+    if (e.inTag) Object.assign(tr.dataset, { target: e.target, tag: e.inTag, label: e.label || '' });
+    if (e.fromFile) tr.classList.add('from-file');
     tr.tabIndex = 0;
-    pic.append(targetThumb(e.target || 'collection:' + e.coll.id));
+    pic.append(targetThumb(e.kind === 'tag' ? '#' + e.tag : e.target || 'collection:' + e.coll.id));
     const size = e.size != null ? fileSize(e.size) : '', when = e.changed ? dayOf(e.changed) : '';
     name.append(rowName(e.name));
     if (e.sub) name.append(el('small', 'sub', e.sub));
-    name.append(el('small', 'meta', [e.type, size, when].filter(Boolean).join(' · ')));
+    const info = e.info || (e.info = infoOf(e));
+    name.append(el('small', 'meta', [info.by, info.year, info.progress != null ? info.progress + '% read' : '', e.type, e.kind === 'tag' || e.kind === 'collection' ? e.sub : '', size, when].filter(Boolean).join(' · ')));   // a tag's count kept on a phone, where `sub` is not shown; on a phone the details are said here, the columns being away
     if (e.path) name.title = e.path;
     const whenCell = el('td', 'when', when || '—');
     if (e.changed) whenCell.title = new Date(e.changed * 1000).toLocaleString();
@@ -19810,13 +20048,30 @@ function collectionTable(entries, pane, key, redraw) {
     else if (e.kind === 'file' && isPending(e.path)) dl.append(el('small', '', 'not sent yet'));
     else if (e.kind === 'file' && canKeep(e.path) && !gateOf(e.path)) dl.append(keepBtn(e.path));
     else if (e.kind === 'folder' && !gateOf(frontOf(e.path)) && keepableIn(e.path).length) dl.append(cardKeep(e.path));
-    tr.append(pic, name, el('td', 'kind', e.type), el('td', 'size', size || '—'), whenCell, dl);
+    if (e.inTag && e.target) {   // on a tag's page: out from under it, asked twice (as its lines were: REVIEW.md 77); on a phone, its menu's
+      const out = el('button', 'qlink untag', 'remove…');
+      out.type = 'button';
+      out.title = `Take this out from under #${e.inTag} (nothing is removed from the hub)`;
+      out.onclick = (ev) => {
+        ev.stopPropagation();
+        if (out.dataset.sure !== '1') { out.dataset.sure = '1'; out.textContent = `remove from #${e.inTag}?`; out.classList.add('sure'); return; }
+        untag(e.inTag, e.target, true);
+      };
+      tr.addEventListener('pointerleave', () => { if (out.dataset.sure === '1') { out.dataset.sure = ''; out.textContent = 'remove…'; out.classList.remove('sure'); } });
+      dl.append(out);
+    }
+    const infoCells = cols.map(([k]) => { const v = info[k], td = el('td', 'info ' + k, v == null || v === '' ? '—' : k === 'progress' ? v + '%' : String(v)); if (v) td.title = String(v); return td; });
+    tr.append(pic, name, ...infoCells, el('td', 'kind', e.type), el('td', 'size', size || '—'), whenCell, dl);
     tr.onclick = tapShowsWhole(tr, (ev) => openEntry(e, pane, ev));
     tr.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === tr) openEntry(e, pane, ev); };
     body.append(tr);
   }
   table.append(head, body);
-  return table;
+  // In a box the width of its place, so that the columns it can do without go by the room the pane has (a container
+  // query, index.html), not the window's: a Kind's page beside the notes is narrow on a wide screen.
+  const wrap = el('div', 'collWrap');
+  wrap.append(table);
+  return wrap;
 }
 function collectionBody(article, pane, id) {
   const c = collById(id);
@@ -19878,7 +20133,10 @@ function collectionBody(article, pane, id) {
     more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, shown.length - part.length)} more (${shown.length - part.length} left)`;
     more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
     const rest = part.length < shown.length ? [more] : [];
-    if (listed) { listing.replaceChildren(bar, collectionTable(part, pane, key, draw), ...rest); return; }
+    // Its tags (an old collection's): in the list, lines of the table, first; in the grid, panels under the items
+    // (24 November 2026, asked: the panels that open out only with cards).
+    if (listed) { listing.replaceChildren(bar, collectionTable([...tagLines(), ...part], pane, key, draw), ...rest); tagRun.remove(); return; }
+    if (tags.length && !tagRun.isConnected) listing.after(tagRun);
     // The folders and collections in it are tiles lying down, in a run of their own over the files' cards (tileOf);
     // each run in the order chosen.
     const tiles = el('div', 'folderTiles'), grid = el('div', 'thumbs');
@@ -19890,8 +20148,10 @@ function collectionBody(article, pane, id) {
   const came = (ev) => { const as = ev.target.closest?.('[data-item]')?.dataset.item; if (as) setVia(as, id); };
   listing.addEventListener('click', came, true);
   listing.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') came(ev); }, true);
-  if (entries.length) { draw(); article.append(listing); }
-  if (tags.length) { const run = el('div', 'panels collTags'); run.append(...tags.map((t) => collectionTagPanel(pane, id, t))); article.append(run); }
+  const tagRun = el('div', 'panels collTags');
+  tagRun.append(...tags.map((t) => collectionTagPanel(pane, id, t)));
+  const tagLines = () => tags.map((target) => { const tg = tagsShown().find((x) => lowEq(x.tag, target.slice(1))), tag = tg ? tg.tag : target.slice(1); return { kind: 'tag', tag, target, name: '#' + tag, type: 'Tag', rank: 0, sub: ((n) => countOf(n, 'file') + (n === 1 ? ' carries it' : ' carry it'))(new Set(expandTarget(target)).size) }; });
+  if (entries.length || tags.length) { article.append(listing); draw(); }
   if (!entries.length && !tags.length) article.append(el('p', 'sub', group ? 'Nothing gathered yet. “+ Add…” above puts things in (under its own tag); “tags and rules…” below chooses the tags it gathers.' : 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
   if (gone.length) {
     const box = el('div', 'listing');
@@ -19959,7 +20219,12 @@ function drawCollections(section, draw, root, counts) {
   add.setAttribute('aria-label', add.title);
   add.onclick = (e) => { e.preventDefault(); e.stopPropagation(); askNewCollection(null); };
   sum.append(add);
-  holdOpen(det, ':colls');
+  // First in the list and open until it is closed, then closed until it is opened (`state.collsShut`), as "Kinds" is:
+  // the collections are the groupings made on purpose, the tags many and overlapping (24 November 2026, asked:
+  // "Collections should show more prominent and first on pages before tags"). Opened too when what is open is in one.
+  det.classList.add('collsBox');
+  det.open = !state.collsShut || state.opened.includes(':colls');
+  det.addEventListener('toggle', () => { pinNext(); state.collsShut = !det.open; if (!det.open) for (const inner of det.querySelectorAll('details[open]')) inner.open = false; stickFolders(); save(); });
   det.append(sum, kids);
   const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
   const goneRow = (c, it) => {
@@ -21317,8 +21582,8 @@ pickName.addEventListener('keydown', (e) => { if (e.key === 'Enter') savePick();
 function targetThumb(target) {
   const box = el('span', 'tthumb'), kind = targetKind(target), path = targetPath(target);
   const sign = (k) => { box.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[k]}</svg>`; };
-  const later = (find) => { box.fill = async () => { const got = await find(); if (!got || !box.isConnected) return; if (typeof got === 'string') { const i = el('img'); i.alt = ''; i.onerror = () => i.remove(); i.src = got; box.replaceChildren(i); } else box.replaceChildren(got); }; coverSeen.observe(box); };
-  if (kind === 'tag') { box.textContent = '#'; box.classList.add('hash'); return box; }
+  const later = (find) => { box.fill = async () => { const got = await find(); if (!got || !box.isConnected) return; if (typeof got === 'string') { const i = el('img', pageCovers.has(got) ? 'page' : ''); i.alt = ''; i.onerror = () => i.remove(); i.src = got; box.replaceChildren(i); } else box.replaceChildren(got); }; coverSeen.observe(box); };
+  if (kind === 'tag') { box.textContent = '#'; box.classList.add('hash'); later(async () => { const u = await tagCoverUrl(target.slice(1)); if (u) box.classList.remove('hash'); return u; }); return box; }
   if (kind === 'collection') { sign('coll'); later(() => collCoverUrl(collIdOf(target))); return box; }
   if (kind === 'note') { sign('notes'); return box; }
   const book = !docOf(path) && bookSet.has(path);
@@ -21414,6 +21679,7 @@ function tagFrontBox(article, tag) {
     box.append(safeHtml(md), open);
   }).catch(() => {});
 }
+const TAG_COLLS = 12;   // collections shown on a tag's page, over what is under it
 function tagBody(article, pane, tag) {
   const t = tagsShown().find((x) => x.tag === tag), g = t ? t.group || t : null;   // a tag only files give has no group (fileTagged)
   if (!g) { article.append(el('p', 'say', 'This tag is gone.')); return; }
@@ -21429,58 +21695,95 @@ function tagBody(article, pane, tag) {
   // A nested tag (ORGANIZATION.md, step 2): the tags it is under, and those under it, each to its page. What is under
   // those is this tag's as well wherever a tag stands for what it holds (a collection, auto-download, the find box).
   const nest = tagNest(g.tag);
-  if (nest.up.length || nest.down.length) {
+  if (nest.up.length) {
     const box = el('div', 'tags tagNest');
     const mark = (t, words) => { const b = el('button', 'tag', words); b.type = 'button'; b.dataset.chip = t.tag; b.title = `#${t.tag}'s page`; b.onclick = () => openDoc(tagPath(t.tag)); b.append(el('small', '', ' ' + tagCount(t))); return b; };
-    if (nest.up.length) box.append(el('small', 'from-files', 'under '), ...nest.up.map((t) => mark(t, '#' + t.tag)));
-    if (nest.down.length) box.append(el('small', 'from-files', nest.up.length ? ' · with ' : 'with '), ...nest.down.map((t) => mark(t, '#' + t.tag.slice(g.tag.length + 1))));
+    box.append(el('small', 'from-files', 'under '), ...nest.up.map((t) => mark(t, '#' + t.tag)));
     article.append(box);
   }
-  // Their order, and the button that turns it round: kept for this tag on this device.
-  if (shown.length > 1) { const bar = el('div', 'listBar'); bar.append(sortSelect(sortKey, () => showDoc(pane, null, true), ['added', 'name', 'kind', 'opened'])); article.append(bar); }
-  const list = el('div', 'listing tagList');
+  // The collections that hold what is under it, before what is under it (collsHolding; 24 November 2026, asked:
+  // "Collections should show more prominent and first on pages before tags"): cards with their pictures, the one
+  // holding most of it first, each to its page.
+  const inColls = collsHolding(expandTarget('#' + g.tag));
+  if (inColls.length) {
+    const sect = el('div', 'library tagColls');
+    sect.append(el('h5', '', 'In collections'));
+    sect.lastChild.append(el('small', '', ` · ${countOf(inColls.length, 'collection')} holding what is under it`));
+    sect.append(collectionCards(pane, inColls.slice(0, TAG_COLLS).map((x) => x.c)));
+    if (inColls.length > TAG_COLLS) sect.append(el('p', 'sub', `and ${inColls.length - TAG_COLLS} more, in the file list's Collections.`));
+    article.append(sect);
+  }
+  // What is under it, as a table or as cards (24 November 2026, asked: "Need table views on all tags, tables and cards
+  // - often getting the horizontal bar expandables, but that should just be on card mode"). One bar, as a collection's
+  // page has: table or cards (kept for this tag on this device, `state.tables`; a table unless cards were chosen, as
+  // its lines were before), the order, and in cards the size. In the table the tags under it are lines of their own,
+  // each to its page; in cards they are panels that open where they are (foldPanel), over the folders lying down and
+  // the files' cards. A thing's menu ends with "Take out of #tag" (showItemMenu); one tagged so in its own file has none.
+  const down = nest.down.filter((t) => !tagParent(t.tag) || lowEq(tagParent(t.tag), g.tag));   // the tags right under it: theirs are under them
+  const gone = [], entries = [];
   for (const item of shown) {
-    const row = el('div', 'item'), kind = targetKind(item.target), path = fileTarget(item.target);
-    row.tabIndex = 0;
-    row.setAttribute('role', 'button');
-    Object.assign(row.dataset, { target: item.target, label: item.label || '', tag: g.tag });
-    const name = rowName(shownLabel(item));
-    const parent = targetPath(item.target).split('/').slice(0, -1).join(' / ');
-    const where = kind === 'folder' ? (parent ? 'folder in ' + parent : 'folder') : kind === 'file' ? parent || 'top level' : kind === 'heading' ? 'a heading' : kind === 'note' ? 'a note' : kind;
-    row.append(targetThumb(item.target), name, el('small', 'where', where));
-    if (!targetThere(item.target)) row.classList.add('gone');
-    if (path && !isPending(path)) row.append(dlLink(path));
-    if (path) { const st = keepMark(path, () => showDoc(pane, null, true)); if (st) row.append(st); }
-    row.append(rightBtn(() => openRef(item.target, true)));
-    const out = el('button', 'qlink untag', 'remove…');
-    out.type = 'button';
-    out.title = `Take this out from under #${g.tag} (nothing is removed from the hub)`;
-    out.onclick = (e) => {
-      e.stopPropagation();
-      if (out.dataset.sure !== '1') { out.dataset.sure = '1'; out.textContent = `remove from #${g.tag}?`; out.classList.add('sure'); return; }
-      untag(g.tag, item.target, true);
-    };
-    row.addEventListener('pointerleave', () => { if (out.dataset.sure === '1') { out.dataset.sure = ''; out.textContent = 'remove…'; out.classList.remove('sure'); } });
-    row.append(out);
-    row.onclick = tapShowsWhole(row, (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey));
-    list.append(row);
+    const kind = targetKind(item.target);
+    let e = null;
+    if (kind === 'collection') { const c = collById(collIdOf(item.target)); if (c) e = { kind: 'collection', target: item.target, coll: c, name: c.name, type: 'Collection', rank: 0, sub: countOf(collCount(c), 'item'), changed: c.ts > 1e11 ? c.ts / 1000 : 0 }; }
+    else if (kind === 'tag') { const tg = tagsShown().find((x) => lowEq(x.tag, item.target.slice(1))); if (tg) e = { kind: 'tag', tag: tg.tag, target: item.target, name: '#' + tg.tag, type: 'Tag', rank: 0, sub: countOf(tagCount(tg), 'thing') }; }
+    else if (targetThere(item.target)) e = entryOf(item.target);
+    if (!e && !targetThere(item.target)) { gone.push(item); continue; }
+    if (!e) continue;
+    if (item.label) e.name = shownLabel(item);
+    entries.push(Object.assign(e, { inTag: g.tag, label: item.label || '' }));
   }
   for (const p of t.files) {
-    // A file tagged so in its own front matter: as a line above, but with nothing to take out.
-    const row = el('div', 'item from-file'), target = encPath(p);
-    row.tabIndex = 0;
-    row.setAttribute('role', 'button');
-    Object.assign(row.dataset, { target, label: '' });
-    const parent = p.split('/').slice(0, -1).join(' / ');
-    row.append(targetThumb(target), rowName(titleOf(docOf(p))), el('small', 'where', (parent || 'top level') + ' · tagged in the file'));
-    if (!isPending(p)) row.append(dlLink(p));
-    const st = keepMark(p, () => showDoc(pane, null, true));
-    if (st) row.append(st);
-    row.append(rightBtn(() => openRef(p, true)));
-    row.onclick = tapShowsWhole(row, (e) => openRef(p, e.metaKey || e.ctrlKey || e.altKey));
-    list.append(row);
+    const e = entryOf(encPath(p));
+    if (e) entries.push(Object.assign(e, { fromFile: true, sub: [e.sub, 'tagged in the file'].filter(Boolean).join(' · ') }));
   }
-  if (shown.length || t.files.length) article.append(list);
+  const tagRows = down.map((x) => ({ kind: 'tag', tag: x.tag, name: '#' + x.tag.slice(g.tag.length + 1), type: 'Tag', rank: 0, sub: countOf(tagCount(x), 'thing') }));
+  const listing = el('div', 'listing tagItems');
+  listing.dataset.tag = g.tag;
+  let sizes = new Map(), asked = false, room = CARDS_AT_ONCE * 2;   // a tag may hold thousands (no limit on tags): so many at a time
+  const draw = () => {
+    const rule = sortFor(sortKey), cards = state.tables?.[sortKey] === false;
+    if (!cards && !asked && entries.length) { asked = true; sizesOfCollection(sortKey, entries).then((m) => { sizes = m; if (listing.isConnected && m.size) draw(); }); }
+    collectionFacts(entries, sizes);
+    const bar = el('div', 'listBar'), viewAs = el('div', 'viewAs');
+    viewAs.setAttribute('role', 'group');
+    viewAs.setAttribute('aria-label', 'Show as');
+    for (const [on, label] of [[false, 'table'], [true, 'cards']]) {
+      const b = el('button', '', label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(cards === on));
+      b.onclick = () => { const tb = { ...(state.tables || {}) }; if (on) tb[sortKey] = false; else delete tb[sortKey]; state.tables = tb; save(); draw(); };
+      viewAs.append(b);
+    }
+    bar.append(viewAs);
+    if (cards) bar.append(sizeSlider());
+    if (shown.length > 1) bar.append(sortSelect(sortKey, () => showDoc(pane, null, true), ['added', 'name', 'kind', 'opened']));
+    bar.append(el('small', 'count', countOf(entries.length, 'thing') + (tagRows.length ? ` · ${countOf(tagRows.length, 'tag')} under it` : '')));
+    new ResizeObserver(() => listing.style.setProperty('--barH', bar.offsetHeight + 'px')).observe(bar);
+    const part = entries.slice(0, room), more = el('button', 'qlink kindMore');
+    more.type = 'button';
+    more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, entries.length - part.length)} more (${entries.length - part.length} left)`;
+    more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
+    const rest = part.length < entries.length ? [more] : [];
+    if (!cards) { listing.replaceChildren(bar, collectionTable([...tagRows, ...part], pane, sortKey, draw, ['name']), ...rest); return; }
+    const panels = el('div', 'panels tagKids'), tiles = el('div', 'folderTiles'), grid = el('div', 'thumbs');
+    panels.append(...down.map((x) => tagFoldPanel(pane, x, tagOpen, 'tag:' + g.tag)));
+    grid.style.setProperty('--card', cardSize() + 'px');
+    for (const e of part) (e.kind === 'collection' || e.kind === 'folder' || e.kind === 'tag' ? tiles : grid).append(e.kind === 'tag' ? tagFoldPanel(pane, tagsShown().find((x) => x.tag === e.tag), tagOpen, 'tag:' + g.tag) : collectionCard(e, pane));
+    listing.replaceChildren(bar, ...[panels, tiles, grid].filter((x) => x.children.length), ...rest);
+  };
+  if (entries.length || tagRows.length) { draw(); article.append(listing); }
+  if (gone.length) {
+    const box = el('div', 'listing');
+    box.append(el('h5', '', 'Not on the hub now'));
+    for (const it of gone) {
+      const row = el('div', 'item gone'), out = el('button', 'qlink', 'take out');
+      out.type = 'button';
+      out.onclick = (e) => { e.stopPropagation(); untag(g.tag, it.target, true); };
+      row.append(el('span', '', shownLabel(it) || targetLabel(it.target)), el('small', '', 'removed from the hub'), out);
+      box.append(row);
+    }
+    article.append(box);
+  }
   const foot = el('div', 'group-foot');
   const carry = taggedNotes(new Set([g.tag.toLowerCase()])).length;
   if (carry) {
@@ -23786,7 +24089,7 @@ function chooseFrontPics() {
     paint();
   }, true);
 }
-const LATEST_OPEN = { where: true, recent: true, tags: false };
+const LATEST_OPEN = { where: true, recent: true, colls: true, tags: false };
 function latestBox(box, id, label, count, rows) {
   const open = { ...LATEST_OPEN, ...(state.latestOpen || {}) }[id];
   const fold = el('details'), head = el('summary');
@@ -23805,7 +24108,7 @@ function renderLatest() {
     box.hidden = !parts.length;
     latestBox(box, 'where', 'Where you were', 0, parts.map((p) => whereRow(p)));
   }
-  for (const box of document.querySelectorAll('.latest:not(.favs, .where)')) {
+  for (const box of document.querySelectorAll('.latest:not(.favs, .where, .collbox)')) {
     const recent = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)).sort((x, y) => (y.ts > x.ts ? 1 : y.ts < x.ts ? -1 : 0)).slice(0, 15);
     box.hidden = !recent.length;   // an empty box says nothing worth its room
     latestBox(box, 'recent', 'Recent annotations', recent.length, recent.map((n) => {
@@ -23819,6 +24122,24 @@ function renderLatest() {
       row.append(el('div', 'meta', new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (n.replyTo ? ' · reply' : '') + (timed(n) ? ' · ' + atLabel(n.media) : '') + ' · ' + titleOf(docOf(n.doc))));
       row.onclick = async () => { await openDoc(n.doc); showNote(n.id); };
       return row;
+    }));
+  }
+  // Before the tags, the collections, open (24 November 2026, asked: "Collections should show more prominent and first
+  // on pages before tags"): each a line with its picture and how much is in it, to its page, the one last added to first.
+  for (const box of document.querySelectorAll('.latest.collbox')) {
+    const list = collsByLatest(collections);
+    box.hidden = !list.length;
+    if (!list.length) continue;
+    latestBox(box, 'colls', 'Collections', list.length, list.map((c) => {
+      const r = el('div', 'tick tagged'), n = collCount(c);
+      r.tabIndex = 0;
+      r.setAttribute('role', 'button');
+      r.dataset.path = collPath(c.id);
+      r.append(targetThumb('collection:' + c.id), el('div', 'said', c.name), el('small', 'n', String(n)));
+      r.title = `${c.name} · ${countOf(n, 'item')}`;
+      r.onclick = (e) => openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey });
+      r.onkeydown = (e) => { if (e.key === 'Enter' && e.target === r) r.onclick(e); };
+      return r;
     }));
   }
   // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first, then from the tag last added to

@@ -1,7 +1,8 @@
 // An EPUB: a zip of XHTML pages with a few small XML files saying what is what.
 //
 //   META-INF/container.xml   names the package file
-//   the package file (.opf)  the book's title; the "manifest", every file in
+//   the package file (.opf)  the book's title (and its author, year, publisher and
+//                            language); the "manifest", every file in
 //                            the book with an id; the "spine", the ids of the
 //                            pages in reading order
 //   toc.ncx (EPUB 2) or a navigation page (EPUB 3)
@@ -29,8 +30,21 @@ struct Chapter {
 };
 struct Book {
   std::string title;
+  // What the package file says of the book besides its title (24 November 2026, asked: a table of books with their
+  // author, year…): its creators (the first three, joined), the year of its first date, its publisher, its language,
+  // its description (markup taken out).
+  // Each cut to INFO_MOST bytes; empty where the book does not say.
+  std::string author, year, publisher, language, about;   // `about`: its description, cut to ABOUT_MOST
   std::vector<Chapter> chapters;
 };
+constexpr size_t INFO_MOST = 200, ABOUT_MOST = 600;
+// `s` cut to at most `n` bytes, not inside a UTF-8 character.
+inline std::string cut(std::string s, size_t n) {
+  if (s.size() <= n) return s;
+  while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) n--;
+  s.resize(n);
+  return s;
+}
 
 // One tag of an XML text: its name without any "prefix:", and what stands between the name and ">".
 struct Tag {
@@ -143,9 +157,28 @@ inline bool open(const std::string &file, const std::vector<zip::Entry> &entries
   std::map<std::string, Item> manifest;
   std::vector<std::string> spine;
   std::string ncx_id;
+  int creators = 0;
   for (size_t at = 0; next_tag(xml, at, t); at = t.end) {
     if (t.closing) continue;
+    const bool words = t.attrs.empty() || t.attrs.back() != '/';   // a tag with words in it, not one closed on itself
     if (t.name == "title" && book.title.empty()) book.title = text_until(xml, t.end, "title");
+    else if (t.name == "creator" && words && creators < 3) {
+      const std::string who = text_until(xml, t.end, "creator");
+      if (!who.empty()) { book.author = cut(book.author + (book.author.empty() ? "" : ", ") + who, INFO_MOST); creators++; }
+    }
+    else if (t.name == "date" && words && book.year.empty()) {   // "1999", "1999-04-02", "1999-04-02T10:00:00Z": its year
+      const std::string d = text_until(xml, t.end, "date");
+      if (d.size() >= 4 && std::isdigit(static_cast<unsigned char>(d[0])) && std::isdigit(static_cast<unsigned char>(d[1])) && std::isdigit(static_cast<unsigned char>(d[2])) && std::isdigit(static_cast<unsigned char>(d[3]))) book.year = d.substr(0, 4);
+    }
+    else if (t.name == "publisher" && words && book.publisher.empty()) book.publisher = cut(text_until(xml, t.end, "publisher"), INFO_MOST);
+    else if (t.name == "description" && words && book.about.empty()) {   // often escaped HTML: its tags taken out, as words
+      std::string d = text_until(xml, t.end, "description"), out;
+      bool in = false;
+      for (char c : d) { if (c == '<') in = true; else if (c == '>') { in = false; if (!out.empty() && out.back() != ' ') out += ' '; } else if (!in) out += c; }
+      while (!out.empty() && out.back() == ' ') out.pop_back();
+      book.about = cut(out, ABOUT_MOST);
+    }
+    else if (t.name == "language" && words && book.language.empty()) book.language = cut(text_until(xml, t.end, "language"), 40);
     else if (t.name == "item") manifest[attr(t.attrs, "id")] = {resolve(opf, attr(t.attrs, "href")), attr(t.attrs, "media-type"), attr(t.attrs, "properties")};
     else if (t.name == "spine") ncx_id = attr(t.attrs, "toc");
     else if (t.name == "itemref") spine.push_back(attr(t.attrs, "idref"));

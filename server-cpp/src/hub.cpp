@@ -989,7 +989,7 @@ static bool listed(bool is_dir, const string &name, const string &r, const strin
 // One document of the list. `changed`, in seconds, is left out when negative (a book's pages carry the book file's).
 // `tags`, if any, are those its front matter gives (see read_front).
 static void put_doc(Listing &ls, const string &path, const string &group, string title, bool side, bool front, bool links, int64_t changed, const string &book_title,
-                    const Strings *tags = nullptr) {
+                    const Strings *tags = nullptr, const epub::Book *about = nullptr) {
   // A file saved under a shorter name, or a page of such a book, says the path it was given ("asked"), and goes by the
   // name it was given where it would have gone by its file's name.
   string asked;
@@ -1010,6 +1010,18 @@ static void put_doc(Listing &ls, const string &path, const string &group, string
   o.put(",\"title\":");
   o.str(title);
   if (!book_title.empty()) { o.put(",\"bookTitle\":"); o.str(book_title); } // whose page it is, for wherever the page is named away from its book
+  if (about && (!about->author.empty() || !about->year.empty() || !about->publisher.empty() || !about->language.empty() || !about->about.empty())) {
+    // What the book says of itself, on its first page only (the rest would say it again): `bookInfo` { author, year,
+    // publisher, language, about }, each there only when the book says it.
+    o.put(",\"bookInfo\":{");
+    bool first = true;
+    for (const auto &[k, v] : {std::pair<const char *, const string *>{"author", &about->author}, {"year", &about->year}, {"publisher", &about->publisher}, {"language", &about->language}, {"about", &about->about}}) {
+      if (v->empty()) continue;
+      o.put(first ? "\"" : ",\""); o.put(k); o.put("\":"); o.str(*v);
+      first = false;
+    }
+    o.put("}");
+  }
   o.put(side ? ",\"side\":true" : ",\"side\":false");
   o.put(front ? ",\"front\":true" : ",\"front\":false");
   if (changed >= 0) { char num[32]; std::snprintf(num, sizeof num, ",\"changed\":%lld", static_cast<long long>(changed)); o.put(num); }
@@ -1031,11 +1043,13 @@ static void list_book(const string &abs, const string &rel, Listing &ls, int64_t
     if (!zip::list(abs, entries, most_in_memory()) || !epub::open(abs, entries, book, most_in_memory())) return;
   }
   const bool side = matches(rel, ls.side);   // a book's pages are on the side when the book is
+  bool said = false;   // the book's details go with its first page listed
   for (const epub::Chapter &c : book.chapters) {
     Strings parts;
     const string path = rel + "/" + c.path;
     if (!is_html(c.path) || !clean_parts(path, parts, true) || join(parts) != path) continue;   // not a page, or not a path the reader could ask for
-    put_doc(ls, path, rel, c.title, side, false, false, time, book.title);
+    put_doc(ls, path, rel, c.title, side, false, false, time, book.title, nullptr, said ? nullptr : &book);
+    said = true;
   }
 }
 static void list_entry(const string &dir, const string &rel, const string &name, bool is_dir, int64_t time, uint64_t size, Listing &ls) {
