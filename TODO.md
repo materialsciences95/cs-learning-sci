@@ -63,6 +63,8 @@ Asked: "formats much better for highlighted pdf but want to go further, is it ma
 - [x] Clips typed in the Studio's Ideas: markdown like a note (the engine's keys, pictures, links), `Clips/<words>.md` with Focus Aid's front matter (`title`, `tags`) and `id`, `source`, `created`, `updated`; the Kind Clips; a clip wherever Focus Aid's are (sheets' clip rows and replies). `test:apps`.
 - [ ] A clip edited in place from the hub, and two clips of one `id` shown as one (ORGANIZATION.md, Section 12, step 3).
 - [x] Escape closes any overlay (any dialog with a close, Organize), asking first where words were typed; the quick buttons on a computer with their keys in signs over them, "quick buttons on a computer" in the settings (`REVIEW.md` 209). `test:offline` part `quick` brought up to date with REVIEW.md 202.
+- [x] The side list: tags, collections, sheets, Kinds (open), apps with the console; the folders in one line "Folders", no heading by kind; lines set in, one line each. A note's link and delete in a tiny flyout over ⋯ (`REVIEW.md` 210).
+- [ ] Code as an app of its own (asked: "even code should probably just be an app"): the console is among the apps now; the Kind "Code" (source files) is still a Kind.
 
 ## Chordbook and The Gauntlet, apps of the hub; apps open on the right (24 November 2026, asked; `REVIEW.md` 207)
 

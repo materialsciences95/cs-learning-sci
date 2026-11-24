@@ -980,15 +980,15 @@ const checks = [
     const line = await p.evaluate(() => {
       const n = [...document.querySelectorAll('#notes .note.onWords')].find((x) => x.querySelector('.notePic')), m = n.querySelector(':scope > .meta'), shown = (e) => !!e.getClientRects().length;
       const acts = [...m.querySelectorAll('.acts button')], more = m.querySelector('.more'), del = more.querySelector('.del'), before = { more: shown(more), del: shown(del) };
-      const ys = acts.map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; });
+      const ys = acts.map((e) => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; }), h0 = n.offsetHeight;
       m.querySelector('.moreBtn').click();
-      const out = { names: acts.map((x) => x.textContent).join(' '), oneLine: Math.max(...ys) - Math.min(...ys) < 6, ys, before, after: { more: shown(more), del: shown(del), names: [...more.querySelectorAll('button')].map((x) => x.textContent).join(' ') }, left: Math.round(m.querySelector('.when').getBoundingClientRect().left - n.querySelector('.text').getBoundingClientRect().left),
+      const out = { pushed: n.offsetHeight - h0, over: getComputedStyle(more).position, names: acts.map((x) => x.textContent).join(' '), oneLine: Math.max(...ys) - Math.min(...ys) < 6, ys, before, after: { more: shown(more), del: shown(del), names: [...more.querySelectorAll('button')].map((x) => x.textContent).join(' ') }, left: Math.round(m.querySelector('.when').getBoundingClientRect().left - n.querySelector('.text').getBoundingClientRect().left),
         quiet: getComputedStyle(acts[0]).color === getComputedStyle(m).color, danger: getComputedStyle(del).color !== getComputedStyle(acts[0]).color, open: m.querySelector('.moreBtn').getAttribute('aria-expanded') };
       m.querySelector('.moreBtn').click();
       return { ...out, shut: !shown(more) };
     });
-    check(t, line.names === 'reply edit copy ⋯' && line.oneLine && !line.before.more && !line.before.del && line.after.more && line.after.del && line.after.names === 'link delete' && line.left === 0 && line.quiet && line.danger && line.open === 'true' && line.shut,
-      `under a note: when and where, then reply, edit, copy and more together on one line, quiet; link and delete only behind "more", delete in its own colour (${JSON.stringify(line)})`);
+    check(t, line.names === 'reply edit copy ⋯' && line.oneLine && !line.before.more && !line.before.del && line.after.more && line.after.del && line.after.names === 'link delete' && line.left === 0 && line.quiet && line.danger && line.open === 'true' && line.shut && line.pushed === 0 && line.over === 'absolute',
+      `under a note: when and where, then reply, edit, copy and more together on one line, quiet; link and delete only behind "more", in a tiny flyout over the note that pushes nothing down, delete in its own colour (${JSON.stringify(line)})`);
     // Open, the settings have the sidebar to themselves; shut, the search, the list and the outline are back.
     const side = async () => p.evaluate(() => Object.fromEntries(['settings', 'findWrap', 'tree', 'toc'].map((id) => [id, !!document.getElementById(id).getClientRects().length])));
     await p.evaluate(() => document.getElementById('settingsBtn').click());
@@ -3547,11 +3547,11 @@ const checks = [
     // Unfiled for what is in no collection; the kinds live on as the tiles; shown again, all is as it was.
     const p = await page(t);
     await p.goto(base + '/');
-    await until(p, () => document.querySelector('#tree summary[data-coll="starter"]') && document.querySelector('#tree summary[data-name="Notes"]'));
+    await until(p, () => document.querySelector('#tree summary[data-coll="starter"]') && document.querySelector('#tree summary[data-name="Folders"]'));   // one line for the folders (24 November 2026), no heading for each kind
     await p.click('#settingsBtn');
     await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent === 'hide the uploads'));
     await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent === 'hide the uploads').click());
-    await until(p, () => !document.querySelector('#tree summary[data-name="Notes"]') && document.querySelector('#tree summary[data-name="Unfiled"]'));
+    await until(p, () => !document.querySelector('#tree summary[data-name="Folders"]') && document.querySelector('#tree summary[data-name="Unfiled"]'));
     check(t, await p.evaluate(() => ![...document.querySelectorAll('#tree .sect.cat > details > summary')].some((s) => ['Notes', 'Code', 'Mixed', 'Audio', 'Video', 'Image/video galleries', 'Books and documents'].includes(s.dataset.name)) && !!document.querySelector('#tree summary[data-coll="starter"]')), 'hidden: no kind in the list, the collections still there');
     await p.evaluate(() => { document.querySelector('#tree summary[data-name="Unfiled"]').parentNode.open = true; });
     await until(p, () => document.querySelector('#tree summary[data-folder="shelf"]'));
@@ -3580,8 +3580,8 @@ const checks = [
     for (let i = 0; i < 40 && (cfg = await api('/api/config')).collections?.length !== 1; i++) await p.waitForTimeout(100);
     check(t, cfg.collections.length === 1, 'undone in one press');
     await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent === 'show the uploads').click());
-    await until(p, () => document.querySelector('#tree summary[data-name="Notes"]') && !document.querySelector('#tree summary[data-name="Unfiled"]'));
-    check(t, true, 'shown again: the kinds are back and Unfiled gone');
+    await until(p, () => document.querySelector('#tree summary[data-name="Folders"]') && !document.querySelector('#tree summary[data-name="Unfiled"]'));
+    check(t, true, 'shown again: the folders are back and Unfiled gone');
     // With search to get around, the search's empty page lists the collections.
     await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent === 'search to get around').click());
     await until(p, () => document.body.classList.contains('seek') && !document.getElementById('seek').hidden);   // chosen, the search opens at once, empty
@@ -4645,7 +4645,13 @@ const checks = [
     const first = await p.evaluate(() => { const a = document.querySelector('.pane.active article'), heads = [...a.querySelectorAll('.kindTable > h5')].map((h) => h.textContent); return { heads, colls: [...a.querySelectorAll('.kindTable > h5.kindHead:first-of-type + .collWrap tbody tr')].map((r) => r.dataset.path) }; });
     check(t, first.heads[0] === 'Collections' && first.heads[1] === 'Tags' && first.colls.includes('collection:cv/'), `  the collections that hold pictures first, over the tags (${JSON.stringify(first)})`);
     const nav = await p.evaluate(() => { const order = [...document.querySelectorAll('#tree .sect')].map((s) => s.classList.contains('colls') ? 'colls' : s.classList.contains('kinds') ? 'kinds' : s.classList.contains('group') ? 'tags' : '').filter(Boolean); return { order, open: document.querySelector('#tree details.collsBox')?.open }; });
-    check(t, nav.open && nav.order.indexOf('colls') < nav.order.indexOf('kinds') && nav.order.indexOf('kinds') < nav.order.indexOf('tags'), `  the file list: the collections open, then the Kinds, then the tags (${JSON.stringify(nav)})`);
+    // The file list since 24 November 2026 (asked: "move tags up to be above Collections on the side nav"; "Kinds can be
+    // under Sheets and default be expanded"): the tags, the collections open, the sheets, the Kinds open.
+    const nav2 = await p.evaluate(() => ({ order: [...document.querySelectorAll('#tree .sect')].map((s) => s.classList.contains('colls') ? 'colls' : s.classList.contains('kinds') ? 'kinds' : s.classList.contains('sheets') ? 'sheets' : s.classList.contains('group') ? 'tags' : '').filter(Boolean).filter((x, i, a) => a.indexOf(x) === i),
+      kindsOpen: document.querySelector('#tree details.kindsBox')?.open, heads: [...document.querySelectorAll('#tree .sect.cat > details > summary')].map((x) => x.dataset.name),
+      indent: (() => { const d = document.querySelector('#tree details.kindsBox'); const a = d?.querySelector(':scope > summary')?.getBoundingClientRect(), b = d?.querySelector(':scope > .kids > .file')?.getBoundingClientRect(); return a && b ? Math.round(b.left - a.left) : null; })() }));
+    check(t, nav.open && nav2.order.join() === 'tags,colls,sheets,kinds' && nav2.kindsOpen && nav2.indent >= 12 && !nav2.heads.some((h) => ['Notes', 'Code', 'Mixed', 'Audio', 'Video', 'Image/video galleries', 'Books and documents'].includes(h)),
+      `  the file list: the tags, the collections open, the sheets, the Kinds open, each section's lines set in under it, no heading for each kind of folder (${JSON.stringify({ ...nav2, collsOpen: nav.open })})`);
     await cardsOn(p);
     await until(p, () => document.querySelector('.pane.active .kindPage > .panels > details.inboxFolder'));
     check(t, true, '  with cards, its tags are panels again');
@@ -6380,10 +6386,10 @@ const checks = [
     await until(p, () => {
       const shown = (s) => [...document.querySelectorAll(s)].find((x) => x.offsetParent);
       if (shown('#tree summary[data-path="devbox:console"]')) return true;
-      const code = shown('#tree summary[data-name="Code"]');
+      const code = shown('#tree summary[data-name="Apps"]');   // among the apps since 24 November 2026 (the heading "Code" gone)
       if (code && !code.parentElement.open) code.click();
       return false;
-    }).then(() => check(t, true, 'the list has the console, in the Code section'), () => check(t, false, 'the list has the console, in the Code section'));
+    }).then(() => check(t, true, 'the list has the console, among the Apps'), () => check(t, false, 'the list has the console, among the Apps'));
     // Pressed until it opens: a press on a line the list then draws again (the reader is still starting) is lost.
     await until(p, () => {
       if (document.querySelector('.devboxHost .db-area')) return true;
@@ -6391,7 +6397,7 @@ const checks = [
       const shown = (q) => [...document.querySelectorAll(q)].find((x) => x.offsetParent), line = shown('#tree summary[data-path="devbox:console"]');
       // The list drawn again with the Code section closed takes the line away (seen 13 November 2026: after 15 s the
       // page had no console line at all, `line: []` in what the failure says): the section is opened again, as above.
-      if (!line) { const code = shown('#tree summary[data-name="Code"]'); if (code && !code.parentElement.open) code.click(); return false; }
+      if (!line) { const code = shown('#tree summary[data-name="Apps"]'); if (code && !code.parentElement.open) code.click(); return false; }
       if (now - (window.__consolePressed || 0) > 1500) { window.__consolePressed = now; line.click(); }
       return false;
     }, null, 15000).catch(async (e) => {

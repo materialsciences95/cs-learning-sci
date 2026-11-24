@@ -6979,13 +6979,15 @@ function renderTree() {
     });
     section(' cat pins').append(det);
   }
-  // The collections under the inbox and what is pinned, open, before the Kinds; the tags after them (24 November 2026,
-  // asked: "Collections should show more prominent and first on pages before tags"; the tags were first until then).
-  drawCollections(section, draw, root, counts);
-  drawKinds(section);   // under what is pinned: the Kinds, the collections last added to, the apps (21 November 2026)
-  if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
+  // Under the inbox and what is pinned: the tags, the collections (open), the sheets, then the Kinds (open) and the apps,
+  // the console among them (24 November 2026, asked: "move tags up to be above Collections on the side nav"; "everything
+  // below Sheets is basically a kind … even code should probably just be an app. So maybe Kinds can be under Sheets and
+  // default be expanded"; the collections had been first, the Kinds before the tags, the old headings of folders by
+  // their kind last). Something new in the list goes in one of these, not as a heading of its own.
   drawGroups(section);
+  drawCollections(section, draw, root, counts);
   drawSheets(section);
+  drawKinds(section);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
   if (!uploadsShown() && !finding) {
     const u = unfiled(), n = u.folders.length + u.files.length;
@@ -7026,20 +7028,22 @@ function renderTree() {
   for (const d of docs) { const top = d.path.split('/')[0]; if (d.changed > (newest[top] || 0)) newest[top] = d.changed; }
   if (!uploadsShown()) { treeEl.append(nextPin); for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; pinNext(); return; }   // the collections, Unfiled, the pinned and the tags are the whole list
   const added = Object.entries(root.dirs).filter(([name]) => !(starterLine && starter.has(name)) && !pins.includes(name) && !(inboxed && name === INBOX)).sort(([a], [b]) => (b === 'inbox') - (a === 'inbox') || (newest[b] || 0) - (newest[a] || 0));
-  for (const [cat, label] of CATS) {
-    const mine = added.filter(([name]) => catOf(name) === cat);
-    if (!mine.length && (cat !== 'code' || finding)) continue;   // Code is there with no codebase in it: the console is in it
-    const det = el('details'), sum = el('summary', '', label), kids = el('div', 'kids');
-    sum.dataset.name = label;
-    sum.prepend(kindIcon(cat));
-    if (mine.length) sum.append(el('small', '', ' \u00b7 ' + mine.length));
-    holdOpen(det, ':cat:' + cat);
+  // The folders themselves: one line, closed until pressed, last (24 November 2026, asked: "I dont think I need most of
+  // the Headings on the left nav anymore - everything below Sheets is basically a kind … and image/video galleries and
+  // books and documents"): no heading for each kind of folder any more, the folders inside one after another, the
+  // inbox first, then the one most recently added to. The files at the top are under it, as they were. Nothing is left out.
+  if (added.length) {
+    const det = el('details'), sum = el('summary', '', 'Folders'), kids = el('div', 'kids');
+    sum.dataset.name = 'Folders';
+    sum.prepend(kindIcon('mixed'));
+    sum.append(el('small', '', ' \u00b7 ' + added.length));
+    sum.title = 'The folders of the workspace, where things are kept';
+    holdOpen(det, ':folders');
     det.append(sum, kids);
     fillOnOpen(det, () => {
-      if (cat === 'code' && !finding) kids.append(consoleLine());
-      for (const [name, sub] of mine) { const s = el('div', 'sect up'); kids.append(s); draw({ dirs: { [name]: sub }, files: [] }, s, ''); }
+      for (const [name, sub] of added) { const s2 = el('div', 'sect up'); kids.append(s2); draw({ dirs: { [name]: sub }, files: [] }, s2, ''); }
     });
-    section(' cat').append(det);
+    section(' cat folders').append(det);
   }
   if (loose.length) draw({ dirs: {}, files: loose }, section('', starter.size && starterLine ? 'Other files' : ''), '');
   treeEl.append(nextPin);
@@ -14466,6 +14470,7 @@ function drawKinds(section) {
   part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
     sum.prepend(kSign('app'));
     for (const a of HUB_APPS) kids.append(line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); }));   // the hub's own, first
+    kids.append(consoleLine());   // the console (Devbox): an app here, its old heading "Code" gone (24 November 2026, asked)
     for (const a of appList()) { const row = line('', a.name, null, null, () => goOutside(a.url)); row.title = a.url; kids.append(row); }
     const add = line('', 'Add an app or a site…', null, null, () => askApp(renderTree));
     add.classList.add('appAdd');
@@ -21845,12 +21850,11 @@ const collectionHolding = (top) => collections.find((c) => c.items.some((it) => 
 // collection the folder is in (and those that one is in), else Unfiled.
 function sectionKeysFor(top) {
   if (!top) return [];
-  if (top === CONSOLE) return uploadsShown() ? [':cat:code'] : [];
-  if (hubAppOf(top)) return [':apps'];   // first in Code, or a line of its own
+  if (top === CONSOLE || hubAppOf(top)) return [':apps'];   // the console is among the apps (24 November 2026)
   if (!uploadsShown()) { const c = collectionHolding(top); return c ? [':colls', ...collectionChain(collections, c.id).map((x) => ':coll:' + x.id)] : [':unfiled']; }
   const starter = (config.starter || []).map((x) => x.replace(/\/$/, '')).includes(top);
   if (starter && !collById(STARTER_ID)) return [':starter'];
-  return [':cat:' + catOf(top)];
+  return [':folders'];   // one line for every folder (24 November 2026: no heading for each kind of folder)
 }
 // A group's name is a tag on what is in it, and on what that holds: a document's tags are its highlights' and notes'
 // tags too, whenever they were made, before the document was put in the group or after. So are a folder's (everything
@@ -24945,7 +24949,12 @@ function renderNotes(rehighlight = true) {
       moreBtn.setAttribute('aria-label', 'More: link, delete');
       moreBtn.setAttribute('aria-expanded', 'false');
       more.hidden = true;
-      moreBtn.onclick = () => { more.hidden = !more.hidden; moreBtn.setAttribute('aria-expanded', String(!more.hidden)); if (more.hidden) del.textContent = 'delete'; };
+      // A tiny flyout over ⋯ (24 November 2026, asked): laid over the note, put away by a press anywhere else or Escape.
+      const shutMore = () => { more.hidden = true; moreBtn.setAttribute('aria-expanded', 'false'); del.textContent = 'delete'; removeEventListener('pointerdown', outside, true); removeEventListener('keydown', esc, true); };
+      const outside = (e) => { if (!more.contains(e.target) && e.target !== moreBtn) shutMore(); };
+      const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shutMore(); } };
+      moreBtn.onclick = () => { if (!more.hidden) return shutMore(); more.hidden = false; moreBtn.setAttribute('aria-expanded', 'true'); addEventListener('pointerdown', outside, true); addEventListener('keydown', esc, true); };
+      link.addEventListener('click', shutMore);
       acts.append(answer, edit, copy, moreBtn);
       more.append(link, del);
       metaRow.append(when, acts, more);
@@ -25841,7 +25850,7 @@ function showKeys() {
   wrRefreshSoon();   // a note brought into a piece of Writings and changed while this device was away
 
   const saved = store.get('layout:' + config.root);
-  if (saved?.panes?.length) state = { ...state, ...saved, opened: (saved.opened || []).filter((k) => k.startsWith(':cat:') || k === ':colls' || k === ':unfiled'), groupsOpen: [] };   // every folder, subfolder and group starts closed, whatever was open last time
+  if (saved?.panes?.length) state = { ...state, ...saved, opened: (saved.opened || []).filter((k) => k.startsWith(':cat:') || k === ':folders' || k === ':colls' || k === ':unfiled'), groupsOpen: [] };   // every folder, subfolder and group starts closed, whatever was open last time
   learnAside();
   for (const p of state.panes) {
     p.tabs = p.tabs.filter(docOf);

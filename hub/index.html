@@ -673,7 +673,14 @@
   #tree .sect.cat { border-top: 0; margin-top: 8px; padding-top: 0; }
   #tree .sect.cat > details > summary { padding: 4px 0; font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #tree .sect.cat > details > summary small { font-weight: 400; }
-  #tree .sect.cat > details > .kids { padding-left: 0; }
+  /* What is under a section's line is set in under it (24 November 2026, asked: "Indent all items under their collapsible
+     sections in the left nav … and of course continue to truncate them"), every line one line, cut with an ellipsis. */
+  #tree .sect.cat > details > .kids { padding-left: 16px; }
+  #tree .sect.group > .nav-tags > .tag-section { padding-left: 16px; }
+  #tree .sect.group > .nav-tags > summary { padding: 4px 0; font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #tree :is(.file, summary) { min-width: 0; }
+  #tree .file .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #tree .kids summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #tree .sect.cat .sect.up { margin-top: 6px; }
   /* the pin at the end of a folder's line, and the pinned folders over the kinds */
   #tree summary .pin { float: right; width: 18px; height: 18px; padding: 2px; margin-left: 4px; border: 0; background: none; color: var(--muted); opacity: 0; }
@@ -2109,7 +2116,10 @@
   .note .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; color: var(--muted); font-size: 12px; margin-top: 6px; }
   .note .meta .when { flex: 1 1 auto; min-width: 0; }
   .note .meta :is(.acts, .more) { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 8px; margin-left: auto; }
-  .note .meta .more { flex-basis: 100%; }
+  /* "link" and "delete" in a tiny flyout over ⋯ (24 November 2026, asked: "these link and delete buttons should be on a
+     tiny flyout, not adding to the card/pushing down its items"): laid over the note, never a line of its own in it. */
+  .note .meta { position: relative; }
+  .note .meta .more { position: absolute; right: 0; bottom: calc(100% + 2px); z-index: 5; flex-wrap: nowrap; gap: 8px; padding: 4px 8px; border: 1px solid var(--rule); border-radius: var(--r-box); background: var(--paper); box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 18%, transparent); white-space: nowrap; }
   .note .meta .more[hidden] { display: none; }
   /* Quiet until wanted: the notes are what the panel is for, so its buttons are the muted grey of the date, the accent on
      hover, focus and while open; delete alone in the colour of what is not undone. */
