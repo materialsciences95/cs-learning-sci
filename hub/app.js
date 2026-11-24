@@ -5540,7 +5540,11 @@ const moveDue = () => !movedOver() && allDocs.some((d) => { const at = d.path.in
 const HUB_APPS = [{ id: 'yt-shelf', name: 'YouTube Shelf', page: 'app:yt-shelf', src: '/apps/yt-shelf.html', data: 'Apps/YouTube Shelf/youtube-shelf.json' },
   // Writings (22 November 2026): its pieces merged block by block, not guarded (`wr…`, after showHubApp); what is opened
   // while writing goes beside it (`beside`: openDoc).
-  { id: 'writings', name: 'Writings', page: 'app:writings', src: '/apps/writings.html', data: 'Apps/Writings/writings.json', weave: true, beside: true }];
+  { id: 'writings', name: 'Writings', page: 'app:writings', src: '/apps/writings.html', data: 'Apps/Writings/writings.json', weave: true, beside: true },
+  // Chordbook (24 November 2026, asked: "Chordbook should be an app, since its already so integrated"): the user's own
+  // app (klyle-11/chordbook) built for the hub by hub/apps/chordbook/build.mjs, its library one file kept as YouTube
+  // Shelf's is (its own backup's shape), a song exported from it saved as a Song under `songs` (`shelf: 'song'`).
+  { id: 'chordbook', name: 'Chordbook', page: 'app:chordbook', src: '/apps/chordbook.html', data: 'Apps/Chordbook/chordbook.json', songs: 'Apps/Chordbook/Songs' }];
 const hubAppOf = (path) => HUB_APPS.find((a) => a.page === path);
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
@@ -7038,7 +7042,9 @@ function nameAlike(list) {
   for (const d of list) {
     if (!isHtml(d.path) || isBookPage(d.path) || !d.title) continue;
     const own = d.ownTitle ?? d.title;
-    if (seen.get(own) > 1) { d.ownTitle = own; d.title = fileTitle(d.path); }
+    // A Chordbook song is named by its file even when it is the only one (24 November 2026: the first song saved from
+    // the Chordbook app was "Chordbook" in the Studio's Songs).
+    if (seen.get(own) > 1 || own === 'Chordbook') { d.ownTitle = own; d.title = fileTitle(d.path); }
   }
 }
 const pageTitle = (d) => { const named = FRONT_NAMES[frontRole(d.path)]; return named && (!d.title || d.title === d.path.split('/').pop().replace(/\.x?html?$/i, '')) ? named : d.title; };
@@ -13339,6 +13345,15 @@ window.addEventListener('message', async (e) => {
   }
   if (app.weave) return typeof d.w === 'string' ? wrMessage(d, answer, frame) : undefined;   // Writings: merged, not guarded (wrMessage)
   if (d.shelf === 'load') return answer({ ...(await appLoad(app)), prefs: store.get(appPrefsKey(app)) || {} });
+  // A song exported from Chordbook: a new file of the workspace under the app's `songs`, never over another (addFiles
+  // names it " 2" when taken), kept on this device and read back first, sent as any added file (so it waits for the hub
+  // when it is out of reach). Only an HTML page of at most 8 MB, the most the hub looks through for its player.
+  if (d.shelf === 'song' && app.songs) {
+    const name = typeof d.name === 'string' ? d.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim().slice(0, 200) : '';
+    if (!/\.html$/i.test(name) || typeof d.text !== 'string' || d.text.length > 8 * 1024 * 1024) return answer({ ok: false, say: 'Not saved: only a song page of at most 8 MB.' });
+    const [path] = await addFiles([new File([d.text], name, { type: 'text/html' })], [], app.songs);
+    return answer(path ? { ok: true, path, say: net.online ? 'Saved on the hub' : 'Kept on this device, sent when the hub answers' } : { ok: false, say: net.said || 'Not saved on this device.' });
+  }
   if (d.shelf === 'save' && typeof d.text === 'string') {
     if (d.text.length > APP_DATA_MOST) return answer({ ok: false, say: 'Too large to keep on the hub (over 20 MB).' });
     store.set(appDataKey(app), { ...(store.get(appDataKey(app)) || {}), text: d.text, due: true });
@@ -25266,7 +25281,7 @@ function showLook() {
 // the hub, so asked first, goOutside). Each with the sign of what it is.
 const appSvg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 function appItems() {
-  const sign = { 'yt-shelf': KIND_ICONS.video, writings: KIND_ICONS.notes };
+  const sign = { 'yt-shelf': KIND_ICONS.video, writings: KIND_ICONS.notes, chordbook: KIND_ICONS.audio };
   const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
   return [
     ...HUB_APPS.map((a) => ({ name: a.name, page: a.page, small: 'app', icon: appSvg(sign[a.id] || KIND_ICONS.app) })),
