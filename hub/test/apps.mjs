@@ -118,11 +118,15 @@ async function run(name, phone) {
     await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html'), null, 15000).catch(() => {});
     check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html')), `The Gauntlet opens the site's own front page (${await right()})`);
     check(!(await p.evaluate(() => [...document.querySelectorAll('.pageLook .toApp')].some((b) => b.offsetParent))), 'with no way back to the app on the front page itself');
+    await p.waitForTimeout(600);
+    await shot(phone ? 'gauntlet-front-phone.png' : 'gauntlet-front-desktop.png');
     const gframe = () => p.frameLocator(phone ? '#panes iframe' : '#rightDoc iframe');
     await gframe().locator('a#go').click();
     await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/module-1.html'), null, 15000).catch(() => {});
     check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/module-1.html')), `its link opens the next page as a document, in place (${await right()})`);
     if (!phone) check((await right()).split(' ').length === 1, 'not as a tab of its own');
+    await p.waitForTimeout(600);
+    await shot(phone ? 'gauntlet-page-phone.png' : 'gauntlet-page-desktop.png');
     await until(() => [...document.querySelectorAll('.pageLook .toApp')].some((b) => b.offsetParent), null, 15000).catch(() => {});
     const way = await p.evaluate(() => [...document.querySelectorAll('.pageLook .toApp')].find((b) => b.offsetParent)?.textContent || '');
     check(/The Gauntlet/.test(way), `the page's bar begins with the way back to the app (${way})`);
@@ -135,6 +139,8 @@ async function run(name, phone) {
       await homeApp('YouTube Shelf');
       await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'app:yt-shelf', null, 10000).catch(() => {});
       check(/lessons\/index.html/.test(await right()) && /app:yt-shelf\*/.test(await right()), `a second app opened on the right is a tab beside the first (${await right()})`);
+      await p.waitForTimeout(600);
+      await shot('two-apps-right-desktop.png');
       await p.evaluate(() => [...document.querySelectorAll('#rightDoc .tab')].find((t) => t.title === 'lessons/index.html')?.click());
       await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'lessons/index.html', null, 10000).catch(() => {});
       // Moved to the main pane, it opens there next time.
