@@ -18,7 +18,7 @@ import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOf
 import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth } from './js/sync.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
-import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
+import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
@@ -5845,6 +5845,32 @@ async function saveLock(key, entry) {
   store.set(configSlot(), config);
   forgetMembers();
 }
+// The locks that go together (24 November 2026, asked: a locked folder made a tag keeps its lock): a tag made from a
+// locked folder (hub.json's "tagFrom") and that folder hold the same files under the same password, and the hub keeps
+// both, so opening, locking now or removing one does the same to the other; otherwise a tag opened would show nothing
+// while its folder's lock still held its files. → the other keys, each with the same password.
+function lockKin(key) {
+  const mine = lockOf(key)?.hash, out = new Set();
+  if (!mine) return [];
+  for (const x of config.tagFrom || []) {
+    if (!x || typeof x.tag !== 'string' || typeof x.folder !== 'string') continue;
+    if (lockKind(key) === 'tag' && tagFold(x.tag) === tagFold(key.slice(1)) && locks()[x.folder]?.hash === mine) out.add(x.folder);
+    if (lockKind(key) === 'folder' && x.folder === key && lockOf('#' + x.tag)?.hash === mine) out.add('#' + x.tag.toLowerCase());
+  }
+  return [...out];
+}
+// "Lock now": this lock and those that go with it shut again on this device and on the hub.
+function lockAgain(key) {
+  for (const k of [key, ...lockKin(key)]) { unlocked.delete(lockKey(k)); serverLock(k); }
+  locksChanged();
+}
+// "Remove lock": this lock and those that go with it taken off (the kin first worked out, while the lock is there).
+async function removeLockAndKin(key) {
+  const kin = lockKin(key);
+  await saveLock(key, null);
+  for (const k of kin) await saveLock(k, null);
+  for (const k of [key, ...kin]) if (lockOf(k)?.hash) unlocked.delete(lockKey(k));
+}
 async function lockHash(password, salt) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: Uint8Array.from(atob(salt), (c) => c.charCodeAt(0)), iterations: 100000 }, key, 256);
@@ -5935,6 +5961,8 @@ function lockForm(box, folder, done) {
     if (refused) { go.disabled = false; say.textContent = refused; p1.select(); return; }
     // The password has been typed for this folder: this one is open. The others stay locked, the same password or not, until each is opened itself.
     unlocked.add(lockKey(folder));
+    // The locks that go with it (a tag made from this folder, the folder a tag was made from) open with it: the one password.
+    if (!fresh) for (const k of lockKin(folder)) if (!unlocked.has(lockKey(k)) && !(await serverUnlock(k, p1.value))) unlocked.add(lockKey(k));
     await afterServerUnlock();
     done();
   };
@@ -5996,7 +6024,7 @@ function addLockTop(article, folder) {
   if (!f || !h1) return;
   const box = el('div', 'lockTop'), b = el('button', '', f === folder ? 'lock now' : `lock \u201c${f.split('/').pop()}\u201d now`);
   b.title = 'Hide this folder again until its password is typed';
-  b.onclick = () => { unlocked.delete(f); serverLock(f); locksChanged(); };
+  b.onclick = () => lockAgain(f);
   box.append(b);
   h1.after(box);
 }
@@ -6007,9 +6035,9 @@ function lockActs(key) {
   if (!l?.hash) return [['Lock…', ask('Lock')]];
   if (!unlocked.has(lockKey(key))) return [['Unlock…', ask('Unlock')]];
   return [
-    ['Lock now', () => { unlocked.delete(lockKey(key)); serverLock(key); locksChanged(); }],
+    ['Lock now', () => lockAgain(key)],
     // The hub keeps a lock this device has not unlocked lately: then it is still there, and asked for again.
-    ['Remove lock', async () => { try { await saveLock(key, null); } catch (e) { net.said = e.offline ? 'The hub is not reachable: a lock is removed only while it is.' : e.message; renderNet(); return; } if (lockOf(key)?.hash) unlocked.delete(lockKey(key)); locksChanged(); }],
+    ['Remove lock', async () => { try { await removeLockAndKin(key); } catch (e) { net.said = e.offline ? 'The hub is not reachable: a lock is removed only while it is.' : e.message; renderNet(); return; } locksChanged(); }],
   ];
 }
 // Lock controls on a folder's front page (the folder is open, or not locked).
@@ -6023,9 +6051,9 @@ function lockButtons(folder) {
   } else {
     const now = el('button', '', 'lock now'), off = el('button', '', 'remove lock');
     now.title = 'Hide this folder again until its password is typed';
-    now.onclick = () => { unlocked.delete(folder); serverLock(folder); locksChanged(); };
+    now.onclick = () => lockAgain(folder);
     // The hub keeps a lock this device has not unlocked lately (half an hour): then it is still there, and asked for again.
-    off.onclick = async () => { const { [folder]: gone, ...rest } = locks(); await saveLocks(rest); if (locks()[folder]) unlocked.delete(folder); locksChanged(); };
+    off.onclick = async () => { try { await removeLockAndKin(folder); } catch (e) { net.said = e.offline ? 'The hub is not reachable: a lock is removed only while it is.' : e.message; renderNet(); return; } locksChanged(); };
     out.push(now, off);
   }
   return out;
@@ -18849,7 +18877,10 @@ function orgFolderRows() {
     const w = moveWrites({ folders: [f] }, { [f.name]: r }, { locks: locks() });
     // A tag there and shut on this device is not missing what it cannot show: the hub sends it without its items.
     const missing = w.tags.some((t) => { const g = groups.find((x) => tagFold(x.tag) === tagFold(t.tag)); return !g || (!tagShut(g.tag) && t.targets.some((tt) => !g.items.some((it) => it.target === tt))); });
-    return { f, r, confirmed: !!review[f.name], held, due: !!review[f.name] && !r.skip && !!r.tag && missing };
+    // A folder held by its tag already whose lock the tag does not carry (made a tag before locks were carried, or
+    // locked since) is due for the lock alone: the writes are the same, and applied twice add nothing more.
+    const lockDue = locksDue(w, tagLocks());
+    return { f, r, confirmed: !!review[f.name], held, lockDue, due: !!review[f.name] && !r.skip && !!r.tag && (missing || lockDue) };
   }) };
 }
 const orgFolderDue = () => orgFolderRows().rows.filter((x) => x.due);
@@ -19721,7 +19752,22 @@ function orgFoldersTab(host) {
   bar.firstChild.disabled = !left;
   host.append(bar);
   for (const pair of report.sameTag) host.append(el('p', 'sub orgWarn', `${pair.map((n) => `“${n}”`).join(' and ')} would be one tag (#${asTag(pair[0])}): give one another name, or let them share it.`));
-  if (!rows.length) host.append(el('p', 'sub', 'No folder at the top to make a tag.'));
+  // Locked folders not open on this device: the hub sends none of their files, so they are in no line below and were
+  // never made tags (24 November 2026, asked). Each is named with "unlock…": opened, it is listed as any folder, and
+  // its tag takes its lock (the same password) when applied. Nothing they hold is named.
+  const away = lockedAway(report, locks(), (k) => unlocked.has(k));
+  if (away.length) {
+    const box = el('div', 'orgLocked');
+    box.append(el('p', 'sub orgWarn', `${countOf(away.length, 'locked folder')} ${away.length === 1 ? 'is' : 'are'} not shown here until unlocked on this device: ${away.length === 1 ? 'it is' : 'they are'} made ${away.length === 1 ? 'a tag' : 'tags'} only then, and the tag is locked with the same password.`));
+    for (const a of away) {
+      const line = el('div', 'orgFolderHead');
+      line.append(el('b', '', a.name + '/'), el('small', 'sub', a.deep ? `locked · inside ${a.top}/: stays locked as a folder under its tag` : a.inside ? `locked · inside ${a.top}/: tick it under ${a.top}/ to make it a tag with its lock` : 'locked'));
+      line.append(orgBtn('unlock…', '', () => showGate(`Unlock “${lockLabel(a.name)}”`, (card) => lockForm(card, a.name, async () => { closeGate(); await locksChanged(); orgChanged(); }), true), 'Type the password: the folder is then listed here, to be made a tag that keeps its lock'));
+      box.append(line);
+    }
+    host.append(box);
+  }
+  if (!rows.length && !away.length) host.append(el('p', 'sub', 'No folder at the top to make a tag.'));
   const sizeIn = (name) => { let n = 0, any = false; for (const [p, f] of orgSizes.got) if (p.startsWith(name + '/')) { n += f.size || 0; any = true; } return any ? n : null; };
   // Done: a folder its tag holds now, with nothing of it waiting (24 November 2026, asked: "at least some indicator of
   // it being done … but still visible in other relevant views"): folded into one closed line at the foot, so the tab
@@ -19732,7 +19778,7 @@ function orgFoldersTab(host) {
   for (const x of rows) {
     const { f, r } = x, row = el('div', 'orgFolder' + (x.due ? ' pending' : '')), headLine = el('div', 'orgFolderHead');
     headLine.append(el('b', '', f.name + '/'), el('small', 'sub', [countOf(f.count, 'file'), sizeText(sizeIn(f.name)), f.locked ? 'locked' : '', f.served ? 'served where it is' : '', f.front ? 'has a front page' : ''].filter((t) => t && t !== '—').join(' · ')));
-    const status = x.held.length && !x.due ? `held by ${x.held.map((t) => '#' + t).join(' ')}` : r.skip ? 'left as it is' : x.confirmed ? 'confirmed: applied with the rest' : 'suggested';
+    const status = x.held.length && !x.due ? `held by ${x.held.map((t) => '#' + t).join(' ')}` : r.skip ? 'left as it is' : x.lockDue && x.held.length && x.confirmed ? 'its lock goes on its tag when applied' : x.confirmed ? 'confirmed: applied with the rest' : 'suggested';
     headLine.append(el('span', 'orgStatus ' + (x.due ? 'due' : x.confirmed ? 'ok' : ''), status));
     const tagIn = el('input');
     tagIn.value = r.tag;
@@ -19761,6 +19807,9 @@ function orgFoldersTab(host) {
     row.append(headLine, ctl);
     const had = !r.skip && r.tag && groups.find((g) => tagFold(g.tag) === tagFold(r.tag));
     if (had && !x.held.includes(had.tag)) row.append(el('p', 'sub orgWarn', `#${had.tag} is a tag already, with ${countOf(had.items.length, 'item')}: this folder joins it.`));
+    // A locked inner folder not ticked: it stays locked as a folder under the tag, with no tag of its own to carry its lock.
+    { const loose = f.inner.filter((i) => locks()[f.name + '/' + i.name]?.hash && (r.skip || !r.inner.includes(i.name))).map((i) => i.name);
+      if (loose.length && !r.skip) row.append(el('p', 'sub orgWarn', `Locked inside, not ticked: ${loose.map((n) => `“${n}”`).join(', ')}. ${loose.length === 1 ? 'It stays' : 'They stay'} locked as ${loose.length === 1 ? 'a folder' : 'folders'}; tick ${loose.length === 1 ? 'it' : 'them'} to make ${loose.length === 1 ? 'a tag' : 'tags'} that keep${loose.length === 1 ? 's' : ''} the lock.`)); }
     if (r.inner.length && f.inner.length) {
       const det = el('details', 'orgInner'), sum = el('summary', '', `${r.inner.length} of ${countOf(f.inner.length, 'inner folder')} as tags`);
       det.append(sum);
@@ -19968,7 +20017,7 @@ function orgChangesTab(host) {
     if (undo) li.append(orgBtn('take back', 'quiet', undo, title));
     list.append(li);
   };
-  for (const x of due) item(`Folder ${x.f.name}/ becomes #${x.r.tag}${x.r.inner.length ? `, ${countOf(x.r.inner.length, 'inner folder')} ${x.r.nested ? 'nested under it' : 'as tags of their own'}` : ''}`, countOf(x.f.count, 'file'), () => { const folders = { ...(moveRec().folders || {}) }; delete folders[x.f.name]; saveReview(folders); orgChanged(); }, 'Not confirmed after all (it stays suggested)');
+  for (const x of due) item(`Folder ${x.f.name}/ becomes #${x.r.tag}${x.r.inner.length ? `, ${countOf(x.r.inner.length, 'inner folder')} ${x.r.nested ? 'nested under it' : 'as tags of their own'}` : ''}${x.lockDue ? ', locked with its folder’s password' : ''}`, countOf(x.f.count, 'file'), () => { const folders = { ...(moveRec().folders || {}) }; delete folders[x.f.name]; saveReview(folders); orgChanged(); }, 'Not confirmed after all (it stays suggested)');
   if (due.length && moveRec().state !== 'applied') {
     const mp = movePlan(orgReportOf(due));
     item('Moving over, as the Move over page does', [mp.translated.length ? `${countOf(mp.translated.length, 'collection')} made ${mp.translated.length === 1 ? 'a group' : 'groups'} of tags (${mp.translated.map((t) => `“${t.name}”`).join(', ')})` : '', mp.writes.fronts.length ? `${countOf(mp.writes.fronts.length, 'front page')} shown on ${mp.writes.fronts.length === 1 ? 'its' : 'their'} tag’s page` : '', Object.keys(mp.writes.tagLocks).length ? `${countOf(Object.keys(mp.writes.tagLocks).length, 'tag')} locked with ${Object.keys(mp.writes.tagLocks).length === 1 ? 'its' : 'their'} folder’s password` : ''].filter(Boolean).join('; ') || 'the record kept', null);
