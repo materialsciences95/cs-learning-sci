@@ -834,11 +834,8 @@
   /* back, at the start of the tab bar */
   .tabs > button.back { margin-left: 0; left: 0; right: auto; z-index: 1; padding: 0 12px; border-right: 1px solid var(--rule); color: var(--ink); font-size: 20px; line-height: 1; }
   .tabs > button.back:disabled { color: var(--rule); cursor: default; }
-  /* Beside back: the list of the latest opened. */
-  .tabs > button.recentB { position: static; margin-left: 0; padding: 0 8px; border-right: 1px solid var(--rule); font-size: var(--fs-xs); }
-  /* And up, to the folder of what is open (see upButton). */
-  .tabs > button.upB { position: static; margin-left: 0; padding: 0 8px; border-right: 1px solid var(--rule); color: var(--ink); }
-  .tabs > button.upB svg { display: block; width: 15px; height: 15px; }
+  /* Beside back, drawn as back is (24 November 2026, asked): the latest opened, a | mark, and up, an arrow (see upButton). */
+  .tabs > button:is(.recentB, .upB) { position: static; margin-left: 0; padding: 0 12px; border-right: 1px solid var(--rule); color: var(--ink); font-size: 20px; line-height: 1; }
   .tabs > button.upB:disabled { color: var(--rule); cursor: default; }
   /* on a phone only: the list of files, to open one more from (the rules are with the phone's) */
   .tabs > button.newTab, #pickNote, .tab .tabWhere { display: none; }

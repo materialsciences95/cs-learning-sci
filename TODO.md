@@ -14,6 +14,7 @@
 - [x] (i) The contents button on a tag's page lists its table's lines again (`landmarks` takes `table.files` rows), and `test:offline`'s "names" and "kept" parts read a tag's page as the table it is now: the six checks that failed on the joined branch pass (`HUB_TEST_ONLY=names,kept`).
 - [ ] A PDF quote now keeps every hyphen at a line's end, a broken word too ("begin-ning"), rather than dropping a real one: decide whether to tell them apart (a dictionary, or the PDF's own soft hyphens) before moving to the engine's `shapedQuote` (0.11.1).
 - [ ] Left, small: Writings' "Make pieces" opened by itself outside the hub would say "not kept" for 0 pieces; `bookPages` is let go of when `docs` is replaced or changes length, not on a change of a document in place (none is made today); the quick row is not moved while a phone's drawer is open.
+- [x] The tab bar's three beside the search drawn alike (asked the same day: "this button to open latest opened should change to a | type mark, same kind of look as the < button … and make the up arrow match"): back ‹, the latest opened |, up ↑, each a character of back's size and ink (`renderTabs`; `.tabs > button:is(.recentB, .upB)` in `index.html`); the ↑ only in the tab bar, `upButton` elsewhere keeps its icon.
 - [ ] Not seen on the iPhone, in Safari or on Windows.
 
 ## The accent's hue and the ripples on Your colour (24 November 2026, asked; `REVIEW.md` 191)

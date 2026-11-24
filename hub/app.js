@@ -7914,11 +7914,12 @@ function renderTabs(pane) {
   back.onpointerup = back.onpointerleave = back.onpointercancel = () => clearTimeout(held);
   back.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(pane, back); };
   back.onclick = () => { if (listed) listed = false; else goBack(pane); };
-  const more = el('button', 'recentB keep', '▾');
+  const more = el('button', 'recentB keep', '|');   // a mark drawn as back is (24 November 2026, asked: "change to a | type mark, same kind of look as the < button")
   more.title = 'The latest opened (also: hold back down)';
   more.setAttribute('aria-label', 'The latest opened');
   more.onclick = () => (recentEl.hidden ? showRecent(pane, more) : hideRecent());
   const up = upButton(pane, p.active, 'upB keep');
+  up.textContent = '↑';   // a character as back's ‹ is, the same size and ink (asked the same day: "all 3 of them the same style")
   const find = el('button', 'seekB keep');
   find.innerHTML = SEEK_ICON;
   find.title = 'Search: files, words in them, notes, #tags (/ or Cmd/Ctrl+K)';
