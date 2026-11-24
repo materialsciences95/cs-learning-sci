@@ -28,12 +28,16 @@
             --header-height: 64px
         }
 
-        /* Sunset: Focus Aid's hot pink-to-orange stage, set on a near-black page (22 November 2026, asked: the
-           gradient kept, the beige around it gone). Cards and chips stay light on the stage. */
+        /* Sunset: Focus Aid's hot pink-to-orange stage, set on a dark page (22 November 2026, asked: the gradient
+           kept, the beige around it gone). Not a pure black (24 November 2026, asked): slate, blue-black, charcoal and
+           a chalky grey drifting slowly as the stage does (--page-drift, drawn by body::before; the header and a
+           phone's sidebar are --page-glass over it). Cards and chips stay light on the stage. */
         :root,
         [data-theme="sunset"] {
             color-scheme: dark;
-            --page: #121214;
+            --page: #1d222b;
+            --page-drift: linear-gradient(135deg, #1a2130, #2a2e34, #3b3f45, #222a36, #161b24, #303338, #1a2130);
+            --page-glass: rgba(26, 31, 41, .86);
             --page-fg: #f3ece4;
             --page-muted: #b9ada0;
             --page-line: rgba(255, 255, 255, .16);
@@ -51,15 +55,15 @@
             --ink: #fffcf5;
             --on-ink: #2d2419;
             --ink2: #ff8c00;
-            --on-ink2: #121214;
-            --chip: #121214;
+            --on-ink2: #161b24;
+            --chip: #161b24;
             --on-chip: #fffcf5;
             --paper: #fffcf5;
             --on-paper: #2d2419;
             --primary: #ff1493;
             --on-primary: #ffffff;
             --primary-press: hsl(328 100% 42%);
-            --outline: #121214;
+            --outline: #161b24;
             --echo: rgba(0, 0, 0, .35);
             --script: #ff4fa8;
             --danger: #ff6b6b
@@ -408,6 +412,18 @@
             font-size: 14px
         }
 
+        /* A page that drifts (Sunset): a layer fixed behind everything, moved as the stage is. */
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            background: var(--page-drift, none);
+            background-size: 400% 400%;
+            animation: stage-drift 90s ease-in-out infinite
+        }
+
         .stage {
             --fg: var(--stage-fg);
             --muted: var(--stage-muted);
@@ -615,7 +631,9 @@
             position: sticky;
             top: 0;
             z-index: 90;
-            background: var(--page);
+            background: var(--page-glass, var(--page));
+            -webkit-backdrop-filter: blur(12px);
+            backdrop-filter: blur(12px);
             display: flex;
             align-items: center;
             flex-wrap: wrap;
@@ -1851,7 +1869,9 @@
                 left: 0;
                 top: var(--header-height);
                 width: min(280px, 84vw);
-                background: var(--page);
+                background: var(--page-glass, var(--page));
+                -webkit-backdrop-filter: blur(12px);
+                backdrop-filter: blur(12px);
                 box-shadow: 2px 0 0 var(--outline), 8px 0 0 var(--echo)
             }
 
@@ -1899,7 +1919,8 @@
                 scroll-behavior: auto
             }
 
-            .stage {
+            .stage,
+            body::before {
                 animation: none;
                 background-position: 0% 50%
             }
