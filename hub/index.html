@@ -1584,6 +1584,7 @@
   /* A collection's page as a list (collectionTable): every item's picture, name, kind, size and date. On a phone the
      three are one line under the name (.meta), where there is no room for their columns. */
   table.collList .pic .tthumb { display: flex; width: 40px; height: 40px; }
+  table.collList tr[data-book] .pic .tthumb, table.collList tr[data-book] .pic .tthumb img { height: 56px; }
   table.collList td.name small.meta { display: none; }
   table.collList td.dl:has(.untag, .editB) { white-space: nowrap; }
   table.collList .info { color: var(--muted); max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a thing's details (infoCols): one line each, whole on hover */

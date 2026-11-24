@@ -7233,7 +7233,7 @@ function bookRow(book, pages, counts) {
   if (state.panes.some((p) => p.tabs.some((t) => inBook(book, t)))) row.classList.add('open');
   if (inBook(book, activeDoc())) row.classList.add('active');
   const sign = kindIcon('docs');
-  coverInto(sign, () => coverUrl(book));
+  coverInto(sign, () => bookThumb(book));
   row.append(sign, el('span', 'name', givenName(book).replace(/\.epub$/i, '')));
   const n = counts.get(book) || 0;
   if (n) row.append(el('small', '', n));
@@ -11704,6 +11704,24 @@ function coverUrl(key) {
   })().catch(() => '').then((u) => { if (!u) coverUrls.delete(key); return u; }));   // none this time: asked again the next
   return coverUrls.get(key);
 }
+// A book's thumbnail (24 November 2026, asked: "Tables should have thumbnails not just icons for all items", and then
+// "I just mean an actual thumbnail of the real file"): its cover where it has one (coverUrl), else its first page that
+// has something on it, drawn small as an HTML page's own thumbnail is (pageThumb: its words, and its first picture).
+// The contents page (nav, toc) is passed over. Not on its tab or at its page's corner: those are its cover alone.
+const bookFirsts = new Map();   // book → Promise<address>
+function bookPageThumb(book) {
+  if (!book || thumbOff(book) || gateOf(book)) return Promise.resolve('');
+  if (!bookFirsts.has(book)) bookFirsts.set(book, (async () => {
+    for (const d of docs.filter((x) => inBook(book, x.path) && isHtml(x.path) && !/(^|\/)(nav|toc)\.x?html?$/i.test(x.path)).slice(0, 4)) {
+      if (!net.online && !onDevice(d.path)) continue;
+      const t = await pageThumb(d.path).catch(() => null);
+      if (t?.url) { pageCovers.add(t.url); return t.url; }
+    }
+    return '';
+  })().catch(() => '').then((u) => { if (!u) bookFirsts.delete(book); return u; }));   // none this time: asked again the next
+  return bookFirsts.get(book);
+}
+const bookThumb = async (book) => (await coverUrl(book)) || bookPageThumb(book);
 // On a phone the cover is not in the page but beside the contents button, which floats at the top right there: one
 // thumbnail for whatever is being read, identifying it without changing the reading position.
 const coverBtn = el('div'), coverBtnImg = el('img');
@@ -11834,7 +11852,7 @@ function folderCoverUrl(root, books = true) {
     // A book's or a PDF's cover: the first of the first three that has one (a PDF that will not open, or one out of
     // reach and not kept here, gives way to the next, where it used to leave the folder with its sign).
     const keys = [...new Set(inside.filter((d) => isBookPage(d.path) || isPdf(d.path)).map((d) => coverKeyOf(d.path)))].slice(0, 3);
-    for (const k of keys) if ((pic = await coverUrl(k))) return pic;
+    for (const k of keys) if ((pic = await (/\.epub$/i.test(k) ? bookThumb(k) : coverUrl(k)))) return pic;   // a book with no cover: its first page
     // Nothing in it with a picture of its own (a folder of notes, of code, of web pages): the first of its documents
     // drawn small, as its own thumbnail is (fileThumb), so it has a picture rather than the sign of its kind (asked,
     // 12 November 2026: "certain folders still just show icons"). Out of reach, only from what is kept here.
@@ -12449,7 +12467,8 @@ const isPicked = (root, p) => docs.some((d) => d.path === p || (isBookPage(d.pat
 // The chosen file's picture, as an address: '' if it has none here (a video's frame is not an address: folderThumb draws it).
 async function pickedUrl(p) {
   if (isImage(p)) return smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p));
-  if (coverKeyOf(p) || /\.epub$/i.test(p)) return coverUrl(p);
+  if (/\.epub$/i.test(p)) return bookThumb(p);
+  if (coverKeyOf(p)) return coverUrl(p);
   if (isVideo(p)) return '';
   return fileThumb(p);
 }
@@ -14876,7 +14895,7 @@ function inboxCard(d, pane, within = '') {
         let pic = null;
         if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
         else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
-        if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }
+        if (!pic) { const u = d.book ? await bookPageThumb(d.book) : await fileThumb(p); if (u) pic = thumbImg(d.book || p, u); }   // a book with no cover: its first page
         if (pic && t.isConnected) sign.replaceWith(pic);
       };
       coverSeen.observe(t);
@@ -15020,7 +15039,7 @@ function thumbCell(d) {
   img.loading = 'lazy';
   img.onerror = () => img.remove();
   if (isImage(p)) { pictureSrc(p).then((u) => { if (u) img.src = u; }); td.append(img); return td; }
-  td.fill = async () => { const u = (await coverUrl(d.book || p)) || (await fileThumb(d.book || p)); if (u && td.isConnected) { img.src = u; td.append(img); } };
+  td.fill = async () => { const u = d.book ? await bookThumb(d.book) : (await coverUrl(p)) || (await fileThumb(p)); if (u && td.isConnected) { if (pageCovers.has(u)) img.className = 'page'; img.src = u; td.append(img); } };
   coverSeen.observe(td);
   return td;
 }
@@ -22264,7 +22283,7 @@ function targetThumb(target) {
   const book = !docOf(path) && bookSet.has(path);
   if (kind === 'folder' || book) {
     sign(book ? 'docs' : 'mixed');
-    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? async () => (await coverUrl(path)) || fileThumb(path) : () => folderThumb(path));
+    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? () => bookThumb(path) : () => folderThumb(path));
     return box;
   }
   const d = docOf(path);

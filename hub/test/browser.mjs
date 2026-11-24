@@ -4683,6 +4683,22 @@ const checks = [
     check(t, /%/.test(row.read || '') && row.reading.some((x) => /% read/.test(x)), '  a book begun on this device: how far, in its column and under “Reading”');
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .itemsTable thead th.year button')][0].click());
     check(t, await p.evaluate(() => document.querySelector('.pane.active .itemsTable thead th.year').getAttribute('aria-sort') === 'descending'), '  sorted by year, latest first');
+    // 24 November 2026, asked: "Tables should have thumbnails not just icons for all items". Every line of the Books
+    // page's tables has a picture of the file itself: a book's cover, or its first page drawn small where it has none
+    // (bookThumb, bookPageThumb).
+    // Pictures are drawn as their lines come in sight (coverSeen): the lines on the screen are the ones asked.
+    await p.evaluate(() => { window.__inSight = () => [...document.querySelectorAll('.pane.active table.collList tbody tr .tthumb')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; }); });
+    const pics = async () => p.evaluate(() => window.__inSight().map((b) => (b.querySelector('img') ? 'img' : b.querySelector('video') ? 'video' : 'sign')));
+    await until(p, () => window.__inSight().every((b) => b.querySelector('img, video')), null, 15000).catch(() => {});
+    const got = await pics();
+    check(t, got.length >= 2 && got.every((x) => x !== 'sign'), `every line of the Books page's tables has a picture, none a sign (${got.join(' ')})`);
+    await open(p, 'kind:document/');
+    await p.evaluate(() => { window.__inSight = () => [...document.querySelectorAll('.pane.active table.collList tbody tr .tthumb')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; }); });
+    await until(p, () => window.__inSight().length && window.__inSight().every((b) => b.querySelector('img, video')), null, 15000).catch(() => {});
+    const docsGot = await pics();
+    check(t, docsGot.length >= 1 && docsGot.every((x) => x !== 'sign'), `  and the Documents page's lines in sight (${docsGot.join(' ')})`);
+    await open(p, 'kind:book/');
+    await until(p, () => document.querySelector('.pane.active .itemsTable tbody tr'), null, 15000);
     await cardsOn(p);
     await until(p, () => document.querySelector('.pane.active .booksPage details.inboxFolder'), null, 15000);
     const cards = await p.evaluate(() => [...document.querySelectorAll('.pane.active .booksPage > .panels > details.inboxFolder > summary')].map((s) => s.textContent));

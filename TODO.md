@@ -11,6 +11,17 @@
 
 ## Details edited from a table or a menu, in Organize (24 November 2026, asked; `REVIEW.md` 203)
 
+## A real thumbnail for books with no cover (24 November 2026, asked; `REVIEW.md` 205)
+
+Asked: "Tables should have thumbnails not just icons for all items", then "I just mean an actual thumbnail of the real file".
+
+- [x] A book with no cover picture shows its first page drawn small (`bookPageThumb`, `bookThumb` in `app.js`), in tables, the file list, its card, the file list's table, and as a collection's, tag's or folder's picture. Its tab and page corner keep the cover alone.
+- [x] A book's line in a table cover-shaped (40 × 56).
+- [x] Browser "books": every line in sight of the Books and Documents tables has a picture.
+- [ ] Seen on the iPhone.
+- [ ] Still a sign, having no picture in it: a track with no artwork, a video the browser cannot play, a file of saved links (its first card's picture could stand for it), a note.
+
+
 - [x] "Edit in Organize…" in a file's and a book's menu (and a phone's long press), and a ✎ on each file's or book's line of every table on a computer: Organize opened at that line with its side, its name, tags and details there (`editInOrganize`, `org.showLine`, `editable`).
 - [x] A book's line in a table is the book in its menu (`data-book`), not the page it opens on.
 - [x] Browser suite "edit in organize"; `test:offline` parts `kinds`, `collection`, `tags`, `nested`.
