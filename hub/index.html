@@ -1585,7 +1585,7 @@
      three are one line under the name (.meta), where there is no room for their columns. */
   table.collList .pic .tthumb { display: flex; width: 40px; height: 40px; }
   table.collList td.name small.meta { display: none; }
-  table.collList td.dl:has(.untag) { white-space: nowrap; }
+  table.collList td.dl:has(.untag, .editB) { white-space: nowrap; }
   table.collList .info { color: var(--muted); max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a thing's details (infoCols): one line each, whole on hover */
   table.collList:has(.info) td.name { min-width: 12em; }   /* the name keeps room beside them; the less needed go first as its place narrows */
   .collWrap { container-type: inline-size; }
@@ -1593,10 +1593,12 @@
   @container (max-width: 720px) { table.collList :is(th, td):is(.info.album, .info.genre, .kind) { display: none; } }
   table.collList .info.year, table.collList .info.progress { font-variant-numeric: tabular-nums; }
   table.collList .untag { margin-left: 8px; color: var(--muted); white-space: nowrap; }
+  table.collList .editB { margin-right: 4px; padding: 2px 4px; color: var(--muted); vertical-align: middle; }   /* ✎: its line in Organize (editInOrganize) */
+  table.collList .editB:hover, table.collList .editB:focus-visible { color: var(--accent); }
   table.collList .untag.sure { color: var(--bad); font-weight: 600; }
   table.collList tr.gone .nm { color: var(--muted); text-decoration: line-through; }
   @container (max-width: 560px) { table.collList :is(th, td):is(.size, .info, .kind, .when) { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }   /* a phone, or a narrow pane: the details one line under the name */
-  @media (max-width: 560px) { table.collList .untag { display: none; } }
+  @media (max-width: 560px) { table.collList :is(.untag, .editB) { display: none; } }
   .listBar small.count { color: var(--muted); font: 12px var(--head); }
   /* A collection's folders and collections: tiles lying down, over the files' cards (tileOf in app.js) */
   .folderTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 0 0 12px; }

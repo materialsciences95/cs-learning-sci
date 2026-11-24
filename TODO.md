@@ -9,6 +9,14 @@
 - [x] `test:offline` part `back` (the hub's process stopped: the ‹ from a piece of Writings on a phone, as an iPhone too; Ctrl+← and Alt+← on a computer; Ctrl+← in the note box left to it).
 - [ ] Seen on the iPhone (the keyboard above all: Chromium cannot show iOS's way of moving the page), on a Mac (the tab bar, ⌃← which macOS keeps for Mission Control unless turned off), on Windows.
 
+## Details edited from a table or a menu, in Organize (24 November 2026, asked; `REVIEW.md` 203)
+
+- [x] "Edit in Organize…" in a file's and a book's menu (and a phone's long press), and a ✎ on each file's or book's line of every table on a computer: Organize opened at that line with its side, its name, tags and details there (`editInOrganize`, `org.showLine`, `editable`).
+- [x] A book's line in a table is the book in its menu (`data-book`), not the page it opens on.
+- [x] Browser suite "edit in organize"; `test:offline` parts `kinds`, `collection`, `tags`, `nested`.
+- [ ] Seen on the iPhone.
+- [ ] A book's publisher and language as details that can be written, if asked.
+
 ## Tags offered as one types, in every field (24 November 2026, asked; `REVIEW.md` 200)
 
 - [x] One suggester, `hub/js/tagsuggest.js` (`rankOf`, `suggestTags`, `suggestAt`, `spansAt`, `putWord`, `attachTagSuggest`), on every field where a tag is given (`suggestOn` in `app.js`): uploads, a folder upload's tags, the collection editor, a group of tags' name, Move over, Organize (a file's tag, Tag…, Folders → tags, the tag picker).
