@@ -1,3 +1,10 @@
+## Organize: done folders folded, duplicates made the same or made one (24 November 2026, asked; `REVIEW.md` 185)
+
+Asked: folders done shown as done but still found elsewhere; duplicates given the same metadata by one clear button, or replaced by one without losing notes.
+
+- [x] Folders → tags: those held by their tag fold into one closed "Done" line at the foot.
+- [x] Duplicates: "Make them the same" on every set (tags and details), "Keep only <name>" on exact copies (the rest taken off, notes moved: `POST /api/notes/move`, checked by SHA-256).
+- [ ] Not done: rewriting a note's picture link (`![](path)`) that points at a copy taken off; a browser check of Apply moving real notes; `test:offline`; Windows; the iPhone.
 ## The outline closes and is dragged; the "#" button, corners and the seams (24 November 2026, asked; `REVIEW.md` 184)
 
 Asked: "Outline panel on left nav should be collapsible and draggable to be smaller, collapsed by default on phone, persist drag size", then: "On note input on bottom, # button should have no outline, still css background-color but low padding. On the default (non soft edges) mode, more of the borders need to have a slight radius, not so boxy. Also in soft edges mode it feels like the stitching part is underdeveloped, it looks kinda slapped on there".

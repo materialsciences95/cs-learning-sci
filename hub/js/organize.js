@@ -49,6 +49,7 @@ const ours = (paths) => (Array.isArray(paths) ? paths : [...paths]).filter((p) =
 function shed(d) {
   for (const part of [d.add, d.drop, d.meta, d.names, d.hashes]) for (const p of own(part)) if (theirs(p)) delete part[p];
   d.remove = ours(d.remove);
+  for (const p of own(d.carry || {})) if (theirs(p) || theirs(d.carry[p])) delete d.carry[p];
   for (const c of d.colls) c.paths = ours(c.paths);
   d.alike.same = d.alike.same.map(ours).filter((l) => l.length >= 2);
   d.alike.apart = d.alike.apart.filter((l) => !l.some(theirs));
@@ -57,7 +58,7 @@ function shed(d) {
 }
 
 export function emptyDraft(now = Date.now()) {
-  return { v: 1, at: now, add: dict(), drop: dict(), meta: dict(), names: dict(), renames: [], colls: [], alike: { same: [], apart: [] }, remove: [], hashes: dict(), view: {} };
+  return { v: 1, at: now, add: dict(), drop: dict(), meta: dict(), names: dict(), renames: [], colls: [], alike: { same: [], apart: [] }, remove: [], carry: dict(), hashes: dict(), view: {} };
 }
 
 // A draft as it was kept (on this device, maybe by an older reader, maybe damaged): only what a draft may hold, each
@@ -102,6 +103,8 @@ export function validDraft(raw, now = Date.now()) {
   out.alike.same = (Array.isArray(a.same) ? a.same : []).map((l) => [...new Set((Array.isArray(l) ? l : []).filter((p) => plain(p)))]).filter((l) => l.length >= 2).slice(0, ALIKE_MOST);
   out.alike.apart = (Array.isArray(a.apart) ? a.apart : []).filter((l) => Array.isArray(l) && l.length === 2 && plain(l[0]) && plain(l[1]) && l[0] !== l[1]).map((l) => [l[0], l[1]]).slice(0, ALIKE_MOST);
   out.remove = [...new Set((Array.isArray(d.remove) ? d.remove : []).filter((p) => plain(p)))].slice(0, REMOVE_MOST);
+  // An exact copy taken off with its notes put on the copy kept (keepOne): only for a copy being taken off.
+  for (const p of own(obj(d.carry))) { const to = d.carry[p]; if (out.remove.includes(p) && plain(to) && to !== p) out.carry[p] = to; }
   for (const p of own(obj(d.hashes)).slice(-HASHES_MOST)) {
     const h = obj(d.hashes[p]);
     if (plain(p) && /^[0-9a-f]{64}$/.test(h.sha256 || '') && Number.isFinite(h.size)) out.hashes[p] = { sha256: h.sha256, size: h.size, changed: Number.isFinite(h.changed) ? h.changed : 0 };
@@ -125,7 +128,7 @@ export function validDraft(raw, now = Date.now()) {
   for (const k of own(out.view.scroll)) if (!TABS.includes(k) || !Number.isFinite(out.view.scroll[k])) delete out.view.scroll[k];
   if (d.applying && typeof d.applying === 'object') out.applying = { done: (Array.isArray(d.applying.done) ? d.applying.done : []).filter((s) => APPLY_STEPS.includes(s)), copy: typeof d.applying.copy === 'string' ? d.applying.copy : '', at: Number.isFinite(d.applying.at) ? d.applying.at : now,
     // What a run stopped part way had done and said so far (the tags renamed, the lines for the record): text only.
-    said: (Array.isArray(d.applying.said) ? d.applying.said : []).filter((s) => typeof s === 'string').slice(0, 40).map((s) => s.slice(0, 2000)), removed: Number.isInteger(d.applying.removed) && d.applying.removed > 0 ? d.applying.removed : 0, renamed: (Array.isArray(d.applying.renamed) ? d.applying.renamed : []).filter((s) => typeof s === 'string').slice(0, RENAMES_MOST).map((s) => s.slice(0, 400)) };
+    said: (Array.isArray(d.applying.said) ? d.applying.said : []).filter((s) => typeof s === 'string').slice(0, 40).map((s) => s.slice(0, 2000)), removed: Number.isInteger(d.applying.removed) && d.applying.removed > 0 ? d.applying.removed : 0, moved: Number.isInteger(d.applying.moved) && d.applying.moved > 0 ? d.applying.moved : 0, renamed: (Array.isArray(d.applying.renamed) ? d.applying.renamed : []).filter((s) => typeof s === 'string').slice(0, RENAMES_MOST).map((s) => s.slice(0, 400)) };
   if (d.last && typeof d.last === 'object') out.last = { at: Number.isFinite(d.last.at) ? d.last.at : 0, copy: typeof d.last.copy === 'string' ? d.last.copy : '', said: (Array.isArray(d.last.said) ? d.last.said : []).filter((s) => typeof s === 'string').slice(0, 40) };
   return shed(out);   // a draft kept before the rule, or by hand: nothing of another program's files stays in it
 }
@@ -262,8 +265,44 @@ export function markRemove(d, paths, on = true) {
     if (!plain(p)) continue;
     if (on && theirs(p)) continue;   // never a file another program keeps
     if (on) { if (!d.remove.includes(p) && d.remove.length < REMOVE_MOST) d.remove.push(p); }
-    else d.remove = d.remove.filter((x) => x !== p);
+    else { d.remove = d.remove.filter((x) => x !== p); delete d.carry[p]; }
   }
+}
+// Exact copies made one (24 November 2026, asked: "replace them all with one … so its not a bunch of clutter and/or
+// notes dont get lost on different versions"): every copy but `keeper` taken off when applied, the notes on each put
+// on `keeper` first (POST /api/notes/move, which checks the two are the same bytes; ids, anchors and replies as they
+// were). Give the set the same tags and details first (matchSet) so nothing said of a copy is lost with it.
+export function keepOne(d, keeper, others) {
+  if (!plain(keeper) || theirs(keeper)) return;
+  for (const p of others) {
+    if (p === keeper || !plain(p) || theirs(p)) continue;
+    markRemove(d, [p]);
+    if (d.remove.includes(p)) d.carry[p] = keeper;
+  }
+}
+// The same tags and details on every copy of a set (24 November 2026, asked: "duplicates all get applied the same
+// metadata … a clear button so they're all the same"): `rows` the set's lines (rowOf), `keeper` the one whose details
+// win where two copies say different things; a field only one copy has is given to all. Tags: every tag any copy
+// carries (its own, its folder's, put on in the draft) put on the others. Into the draft; returns how many changes.
+export function matchSet(d, rows, keeper = '') {
+  rows = rows.filter((r) => r && !r.keptBy && plain(r.path));
+  if (rows.length < 2) return 0;
+  const first = rows.find((r) => r.path === keeper) || rows[0], order = [first, ...rows.filter((r) => r !== first)];
+  const live = (r) => [...r.tags.filter((t) => !t.off).map((t) => t.tag), ...r.adds];
+  const all = [];
+  for (const r of order) for (const t of live(r)) if (!all.some((x) => sameTag(x, t))) all.push(t);
+  let n = 0;
+  for (const r of rows) {
+    const missing = all.filter((t) => !live(r).some((x) => sameTag(x, t)));
+    if (missing.length) { addTags(d, [r.path], missing); n += missing.length; }
+  }
+  for (const f of FIELDS) {
+    const src = order.find((r) => String(r.details[f] ?? '') !== '');
+    if (!src) continue;
+    const v = src.details[f];
+    for (const r of rows) if (String(r.details[f] ?? '') !== String(v)) { setFields(d, [r.path], { [f]: v }); n++; }
+  }
+  return n;
 }
 // What "check by content" found, kept until the file changes.
 export function keepHash(d, path, { sha256, size, changed = 0 }) {
@@ -444,10 +483,20 @@ export function planApply(d, ctx = {}) {
   // Names: those that differ from the name the hub shows now (`ctx.nameOf`), one write each.
   const names = [];
   for (const p of own(d.names)) { if (!exists(p)) { gone.add(p); continue; } if ((ctx.nameOf?.(p) || '') !== d.names[p]) names.push({ path: p, name: d.names[p] }); }
-  const keepNotes = [], remove = [];
-  for (const p of d.remove) { if (theirs(p)) continue; if (!exists(p)) gone.add(p); else if ((ctx.notes?.(p) || 0) > 0) keepNotes.push(p); else remove.push(p); }
+  // A copy with notes is taken off only when they go on the copy kept (keepOne), the two the same bytes by what was
+  // checked here and the one kept still on the hub; the hub checks again as it moves them.
+  const keepNotes = [], remove = [], carry = [], hashOf = (p) => d.hashes[p]?.sha256 || '';
+  for (const p of d.remove) {
+    if (theirs(p)) continue;
+    if (!exists(p)) { gone.add(p); continue; }
+    const to = d.carry[p];
+    if ((ctx.notes?.(p) || 0) > 0) {
+      if (to && exists(to) && !d.remove.includes(to) && hashOf(p) && hashOf(p) === hashOf(to)) { carry.push({ from: p, to }); remove.push(p); }
+      else keepNotes.push(p);
+    } else remove.push(p);
+  }
   const plan = {
-    renames, put: [...put.values()], out: [...out.values()], notOut: [...notOut.values()], colls, meta: [...byFields.values()], names, alike, remove, keepNotes, gone: [...gone].sort(natural),
+    renames, put: [...put.values()], out: [...out.values()], notOut: [...notOut.values()], colls, meta: [...byFields.values()], names, alike, remove, carry, keepNotes, gone: [...gone].sort(natural),
   };
   plan.count = plan.renames.length + plan.put.reduce((n, x) => n + x.paths.length, 0) + plan.out.reduce((n, x) => n + x.paths.length, 0) + plan.colls.length
     + plan.meta.reduce((n, x) => n + x.paths.length, 0) + plan.names.length + plan.alike.same.length + plan.alike.apart.length + plan.remove.length;
@@ -539,7 +588,7 @@ export function changeLines(d) {
   for (const c of d.colls) lines.push({ kind: 'coll', id: c.id, name: c.name, tags: c.tags.map((t) => through(t, d.renames)), paths: c.paths, undo: { kind: 'coll', id: c.id } });
   for (const [i, l] of d.alike.same.entries()) lines.push({ kind: 'same', paths: l, undo: { kind: 'same', i } });
   for (const [i, l] of d.alike.apart.entries()) lines.push({ kind: 'apart', paths: l, undo: { kind: 'apart', i } });
-  for (const p of d.remove) lines.push({ kind: 'remove', paths: [p], undo: { kind: 'remove', path: p } });
+  for (const p of d.remove) lines.push({ kind: 'remove', paths: [p], to: d.carry[p] || '', undo: { kind: 'remove', path: p } });
   return lines;
 }
 // One line of changeLines taken out of the draft.
@@ -554,12 +603,14 @@ export function dropChange(d, u) {
   else if (u.kind === 'names') { for (const p of own(d.names)) delete d.names[p]; }
   else if (u.kind === 'same') d.alike.same.splice(u.i, 1);
   else if (u.kind === 'apart') d.alike.apart.splice(u.i, 1);
-  else if (u.kind === 'remove') d.remove = d.remove.filter((p) => p !== u.path);
+  else if (u.kind === 'remove') { d.remove = d.remove.filter((p) => p !== u.path); delete d.carry[u.path]; }
 }
 // Everything the draft says of one file taken out (its row's "undo all").
 export function forgetPath(d, path) {
   delete d.add[path]; delete d.drop[path]; delete d.meta[path]; delete d.names[path];
   d.remove = d.remove.filter((p) => p !== path);
+  delete d.carry[path];
+  for (const p of own(d.carry)) if (d.carry[p] === path) delete d.carry[p];
   for (const c of d.colls) c.paths = c.paths.filter((p) => p !== path);
 }
 // The draft as it is kept: plain objects, so JSON keeps every key (a dict made with no prototype stringifies the same).

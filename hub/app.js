@@ -19,7 +19,7 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
@@ -18368,6 +18368,12 @@ function orgFoldersTab(host) {
   for (const pair of report.sameTag) host.append(el('p', 'sub orgWarn', `${pair.map((n) => `“${n}”`).join(' and ')} would be one tag (#${asTag(pair[0])}): give one another name, or let them share it.`));
   if (!rows.length) host.append(el('p', 'sub', 'No folder at the top to make a tag.'));
   const sizeIn = (name) => { let n = 0, any = false; for (const [p, f] of orgSizes.got) if (p.startsWith(name + '/')) { n += f.size || 0; any = true; } return any ? n : null; };
+  // Done: a folder its tag holds now, with nothing of it waiting (24 November 2026, asked: "at least some indicator of
+  // it being done … but still visible in other relevant views"): folded into one closed line at the foot, so the tab
+  // shows what is left to decide. Nothing is hidden anywhere else: the folder is on the disk, in Files' "Folder"
+  // filter, in the search and behind "Folders, as before…" as ever.
+  const doneRows = rows.filter((x) => x.held.length && !x.due), doneBox = el('details', 'orgDone');
+  doneBox.append(el('summary', '', `Done: ${countOf(doneRows.length, 'folder')} held by ${doneRows.length === 1 ? 'its tag' : 'their tags'}`));
   for (const x of rows) {
     const { f, r } = x, row = el('div', 'orgFolder' + (x.due ? ' pending' : '')), headLine = el('div', 'orgFolderHead');
     headLine.append(el('b', '', f.name + '/'), el('small', 'sub', [countOf(f.count, 'file'), sizeText(sizeIn(f.name)), f.locked ? 'locked' : '', f.served ? 'served where it is' : '', f.front ? 'has a front page' : ''].filter((t) => t && t !== '—').join(' · ')));
@@ -18412,8 +18418,10 @@ function orgFoldersTab(host) {
       }
       row.append(det);
     }
-    scroll.append(row);
+    (doneRows.includes(x) ? doneBox : scroll).append(row);
   }
+  if (doneRows.length) scroll.append(doneBox);
+  if (rows.length && doneRows.length === rows.length) scroll.prepend(el('p', 'sub', 'Every folder at the top is held by its tag: nothing is left to decide here.'));
   host.append(scroll);
 }
 
@@ -18511,16 +18519,17 @@ function orgSameTab(host) {
       const li = el('li'), n = ctx.notes(p), removing = d.remove.includes(p);
       li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }, 'Look at this one'), el('small', 'sub', [p === keeper ? 'kept' : '', n ? countOf(n, 'note') : '', keptHere(p) ? 'on this device' : '', removing ? 'taken off when applied' : ''].filter(Boolean).join(' · ')));
       if (p !== keeper || removing) {
-        const b = orgBtn(removing ? 'keep it' : 'take it off', 'quiet', () => { markRemove(d, [p], !removing); orgChanged(); }, removing ? 'Keep this copy after all' : 'Take this copy off the hub when applied (kept aside seven days)');
-        b.disabled = !removing && n > 0;
-        if (b.disabled) b.title = 'It has notes on it: it is not taken off (its notes would be left with nothing to show them on)';
+        // A copy with notes is taken off only with its notes moved onto the one kept (keepOne; the hub checks the two
+        // are the same bytes as it moves them), never left with nothing to show them on.
+        const b = orgBtn(removing ? 'keep it' : n ? 'take it off, its notes onto the kept one' : 'take it off', 'quiet', () => { if (removing) markRemove(d, [p], false); else keepOne(d, keeper, [p]); orgChanged(); },
+          removing ? 'Keep this copy after all' : n ? `Its ${countOf(n, 'note')} put on ${keeper} (the same bytes: each where it was), then this copy taken off the hub when applied (kept aside seven days)` : 'Take this copy off the hub when applied (kept aside seven days)');
+        if (removing && d.carry[p]) li.append(el('small', 'sub', `its notes onto ${d.carry[p]}`));
         li.append(b);
       }
       ul.append(li);
     }
-    const extra = s.paths.filter((p) => p !== keeper && !ctx.notes(p) && !d.remove.includes(p));
     box.append(ul);
-    if (extra.length) box.append(orgBtn(`Take off the ${countOf(extra.length, 'other copy', 'other copies')}`, '', () => { markRemove(d, extra); orgChanged(); }, 'Every copy but the one kept, taken off the hub when applied (each kept aside seven days); copies with notes stay'));
+    orgSetActs(box, d, s.paths, byPath, keeper, true);
     scroll.append(box);
   }
   if (sets.length > ORG_SETS_AT_ONCE) scroll.append(el('p', 'sub', `And ${countOf(sets.length - ORG_SETS_AT_ONCE, 'set')} more: take these first, then come back.`));
@@ -18537,9 +18546,24 @@ function orgSameTab(host) {
     box.append(ul, el('small', 'sub', same ? 'Versions of one document, in the draft.' : apart ? 'Not the same, in the draft.' : ''),
       orgBtn('versions of one document', same ? 'main' : '', () => { sayAlike(d, paths, true); orgChanged(); }, 'Said to be one document: shown as one, its versions behind it'),
       orgBtn('not the same', apart ? 'main' : '', () => { sayAlike(d, paths, false); orgChanged(); }, 'Said to be different documents: never shown as versions of each other'));
+    orgSetActs(box, d, paths, byPath, keeperOf(paths, (p) => ({ notes: ctx.notes(p), kept: keptHere(p) })), false);
     scroll.append(box);
   }
   if (alike.length > ORG_SETS_AT_ONCE) scroll.append(el('p', 'sub', `And ${countOf(alike.length - ORG_SETS_AT_ONCE, 'set')} more.`));
+}
+// A set's two buttons (24 November 2026, asked: "duplicates all get applied the same metadata … a clear button so
+// they're all the same, or literally replace them all with one"): the same tags and details on every one (matchSet; the
+// kept one's details win where two differ), and, for exact copies only, keep one: the same first, then every other
+// taken off when applied, its notes moved onto the one kept (keepOne). Versions alike by name are not the same bytes:
+// their notes cannot be moved as they are, so they are made the same and said to be one document, never taken off here.
+function orgSetActs(box, d, paths, byPath, keeper, exact) {
+  const rows = paths.map((p) => byPath.get(p)).filter(Boolean), others = paths.filter((p) => p !== keeper && !d.remove.includes(p));
+  const acts = el('div', 'orgInline');
+  acts.append(orgBtn('Make them the same', '', () => { const n = matchSet(d, rows, keeper); orgChanged(); orgSay(n ? `${countOf(n, 'change')} in the draft: every one carries the same tags and details.` : 'They carry the same tags and details already.'); },
+    `Every tag any of them carries put on all; details from ${keeper} first, a field only one has given to all. In the draft until Apply`));
+  if (exact && others.length) acts.append(orgBtn(`Keep only ${keeper.split('/').pop()}`, '', () => { matchSet(d, rows, keeper); keepOne(d, keeper, others); orgChanged(); orgSay(`${countOf(others.length, 'copy', 'copies')} to be taken off when applied, their notes moved onto ${keeper}; the one kept carries every tag and detail they had.`); },
+    `The same tags and details on ${keeper}, every note on the others moved onto it (the same bytes: each where it was), then the others taken off the hub when applied (kept aside seven days)`));
+  box.append(acts);
 }
 const keptHere = (p) => kept.has(p) || (/\.epub$/i.test(p) && docs.some((d) => inBook(p, d.path) && kept.has(d.path)));   // a book: any page of it opens here
 // Checked by content: the hub's SHA-256 of each file, one at a time (it reads the whole file; a Raspberry Pi is slow at
@@ -18603,7 +18627,7 @@ function orgChangesTab(host) {
     else if (l.kind === 'coll') item(`New collection “${l.name}”`, [l.tags.length ? 'gathers ' + l.tags.map((t) => '#' + t).join(' ') : '', l.paths.length ? `${countOf(l.paths.length, 'file')} put in it` : ''].filter(Boolean).join('; '), undo);
     else if (l.kind === 'same') item('Versions of one document', few(l.paths), undo);
     else if (l.kind === 'apart') item('Not the same document', l.paths.join(' and '), undo);
-    else if (l.kind === 'remove') item(`Take off the hub: ${l.paths[0]}`, 'kept aside seven days', undo);
+    else if (l.kind === 'remove') item(`Take off the hub: ${l.paths[0]}`, l.to ? `its notes moved onto ${l.to} first; kept aside seven days` : 'kept aside seven days', undo);
   }
   scroll.append(el('h4', '', 'In the draft'), list);
   // Before it applies.
@@ -18874,15 +18898,29 @@ async function orgApplySteps(say) {
   if (!done('remove')) {
     // Counted with the steps done: a run stopped among them and gone on with says all that were taken off.
     let i = 0;
+    const carryTo = new Map(plan.carry.map((c) => [c.from, c.to]));
+    // Notes moved onto the copy kept go from the hub's notes: none of them may be waiting on this device first.
+    if (carryTo.size) {
+      await flush();
+      const ids = new Set(notes.filter((n) => [...carryTo.keys()].some((p) => n.doc === p || inBook(p, n.doc))).map((n) => n.id));
+      if (outbox.some((op) => (op.kind === 'add' && [...carryTo.keys()].some((p) => op.note?.doc === p || inBook(p, op.note?.doc))) || (op.kind !== 'add' && op.kind !== 'file' && ids.has(op.id)))) throw new Error('notes on a copy to be taken off are still waiting to be sent');
+    }
     for (const p of plan.remove) {
       say(`Taking off copies… ${++i} of ${plan.remove.length}`);
       if (keptBy(p)) continue;   // never a file another program keeps (the plan holds none: js/organize.js)
+      // Its notes onto the one kept first; the hub checks the two are the same bytes, and nothing is taken off if not.
+      if (carryTo.has(p)) {
+        try { const r = await api('/api/notes/move', 'POST', { from: p, to: carryTo.get(p) }); d.applying.moved = (d.applying.moved || 0) + (r?.moved || 0); }
+        catch (e) { if (e?.status === 409) throw new Error(`${p} is not the same bytes as ${carryTo.get(p)} any more: nothing was taken off`); throw e; }
+        orgChanged(true);
+      }
       try { await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); d.applying.removed = (d.applying.removed || 0) + 1; } catch (e) { if (e?.status !== 404) throw e; }
       d.remove = d.remove.filter((x) => x !== p);
       orgChanged(true);
     }
     const n = d.applying.removed || 0;
     if (n) said.push(`${countOf(n, 'copy', 'copies')} taken off the hub (in “removed folders…” in the settings for seven days).`);
+    if (d.applying.moved) { said.push(`${countOf(d.applying.moved, 'note')} moved onto the copy kept, each where it was.`); await loadNotes(); }
     mark('remove');
   }
   orgD = afterApply(d, said.length ? said : ['Nothing needed writing: the hub had it all already.'], d.applying.copy);
