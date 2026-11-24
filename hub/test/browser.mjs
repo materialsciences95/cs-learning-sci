@@ -2766,7 +2766,9 @@ const checks = [
   ['typefaces', async (t) => {
     const p = await page(t);
     const fonts = [];
-    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url()); });
+    // TAATAP's word (#taatap, Pinyon Script) is on every page from the start, so its typeface is fetched at once: not a
+    // reading typeface, and left out here (REVIEW.md 163).
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url()); });
     await open(p, 'c-lessons-project/README.md');
     const before = fonts.length;
     await p.evaluate(() => document.getElementById('settingsBtn').click());
@@ -2888,10 +2890,11 @@ const checks = [
     const during = await p.evaluate(() => ({ live: micsLive(), pressed: document.getElementById('noteMemoBtn').getAttribute('aria-pressed'), shown: document.getElementById('noteMemoBtn').getBoundingClientRect().width > 0, focus: document.activeElement?.id, ctx: document.getElementById('context').textContent }));
     check(t, during.live === 1 && during.pressed === 'true' && during.shown && during.focus === 'input' && during.ctx.includes(words), `pressed, it records at once, with the note box on those words and its microphone showing the time (${JSON.stringify(during)})`);
     await p.click('#noteMemoBtn');
-    await until(p, () => /\]\(Voice%20memos\/Voice%20memo%20[^)]+\.(m4a|ogg|weba)\)/.test(document.getElementById('input').value), null, 15000);
-    const after = await p.evaluate(() => ({ live: micsLive(), state: document.getElementById('noteMemoBtn').dataset.mgRecord, time: document.getElementById('noteMemoTime').textContent, under: !!document.querySelector('#notePics audio.noteSound') }));
-    check(t, after.live === 0 && after.state === 'idle' && after.time === '' && after.under, `pressed again: the microphone is let go, and the memo is written into the note and shown under the box as a player (${JSON.stringify(after)})`);
-    await p.press('#input', 'Control+Enter');
+    // A memo alone in the box is saved as it stops (23 November 2026, asked for a phone's fewer presses; REVIEW.md 177):
+    // the box is emptied by the save, the note holding the memo.
+    await until(p, () => document.getElementById('noteMemoBtn').dataset.mgRecord === 'idle' && document.getElementById('input').value === '' && [...document.querySelectorAll('#notes .note')].some((n) => n.querySelector('audio.noteSound')), null, 15000);
+    const after = await p.evaluate(() => ({ live: micsLive(), state: document.getElementById('noteMemoBtn').dataset.mgRecord, time: document.getElementById('noteMemoTime').textContent, box: document.getElementById('input').value }));
+    check(t, after.live === 0 && after.state === 'idle' && after.time === '' && after.box === '', `pressed again: the microphone is let go, and the memo, alone in the box, is saved as a note by itself (${JSON.stringify(after)})`);
     let made = [];
     for (let i = 0; i < 60 && !made.length; i++) { made = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith('Voice memo ')) : []; if (!made.length) await p.waitForTimeout(250); }
     check(t, made.length === 1 && statSync(join(dir, made[0])).size > 1000, `the memo is on the hub, in "Voice memos" (${made.join()})`);
@@ -3048,7 +3051,7 @@ const checks = [
     // the reader's own themes' titles as before; a UI typeface fetched only once chosen, and used (REVIEW.md 80).
     const p = await page(t);
     const fonts = [];
-    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url().split('/').pop()); });
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url().split('/').pop()); });   // TAATAP's own (REVIEW.md 163), on every page: not a title's
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane.active .md h1'));
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);

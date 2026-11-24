@@ -488,6 +488,7 @@
   #taatap.away:not([aria-expanded="true"]) { opacity: 0; pointer-events: none; }
   #taatap.playing { opacity: 0; }
   #taatap.onApp:not([aria-expanded="true"]) { display: none; }   /* over an app's own buttons: put away (chrome) */
+  body.lightbox #taatap { display: none; }   /* over the lightbox's own bar (a phone's search button sat under it): put away while it is open */
   #affirmFly { position: fixed; z-index: 39; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 16px)); max-height: min(70vh, 520px); padding: 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 14px var(--head); }
   #affirmFly[hidden] { display: none; }
   #affirmFly .aHead { display: flex; align-items: center; gap: 8px; }
