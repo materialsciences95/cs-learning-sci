@@ -878,6 +878,7 @@ function setSideOpen(open) {
   document.body.classList.toggle('side-closed', !open);
   document.body.classList.remove('side-peek');
   if (!open) document.activeElement?.blur();
+  if (!open && navLent === 'list') { navLent = ''; applySeek(); }   // the list lent in Search mode (lendList) goes with it
   $('sideToggle').title = open ? 'Tuck the sidebar away; it returns when you hover the left edge' : 'Keep the sidebar open';
   $('sideToggle').setAttribute('aria-label', open ? 'Hide sidebar' : 'Keep sidebar open');
 }
@@ -1001,7 +1002,7 @@ bareEdge.onclick = () => setBare(false);
 $('work').append(bareEdge);
 // While they are away, two small muted things lie over the page's top left corner: a gear, which brings the bars back
 // and opens the sidebar at its settings; and, for a PDF, the page being read ("page 7 of 120"), which the tab said.
-const bareBar = el('div'), bareGear = el('button', 'ic'), bareTools = el('button', 'ic'), bareWhere = el('small'), bareLess = el('button', '', '−'), bareMore = el('button', '', '+');
+const bareBar = el('div'), bareGear = el('button', 'ic'), bareNav = el('button', 'ic'), bareWhere = el('small'), bareLess = el('button', '', '−'), bareMore = el('button', '', '+');
 bareBar.id = 'bareBar';
 bareGear.id = 'bareGear';
 bareWhere.id = 'bareWhere';
@@ -1009,14 +1010,23 @@ bareGear.type = 'button';
 bareGear.title = 'Settings and the sidebar: brings the tabs and the top bar back';
 bareGear.setAttribute('aria-label', bareGear.title);
 bareGear.append($('settingsBtn').querySelector('svg').cloneNode(true));
-// On a phone, a PDF's own bar (its name, smaller and larger, night, reader, keep) comes out with the sliders button in
-// the top bar; with that bar away, the same button is here (see togglePdfTools).
-bareTools.id = 'bareTools';
-bareTools.type = 'button';
-bareTools.title = $('mTools').title;
-bareTools.setAttribute('aria-label', bareTools.title);
-bareTools.append($('mTools').querySelector('svg').cloneNode(true));
-bareTools.onclick = () => togglePdfTools();
+// The list (the left nav), out over the page with the bars still away (24 November 2026, asked: "instead of the slider
+// button, need a hamburger menu to bring up the left nav"): the sidebar, or a phone's drawer. In Search mode there is no
+// list, so it is lent for the while it is out (`navLent`; given back by lendList(false) when it goes). A PDF's own bar
+// (the sliders) is in the top bar, with the bars out.
+bareNav.id = 'bareNav';
+bareNav.type = 'button';
+bareNav.title = 'Files and outline: the list at the left';
+bareNav.setAttribute('aria-label', bareNav.title);
+bareNav.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+bareNav.onclick = () => {
+  if (navLent === 'list') return lendList(false);
+  if (seekOn()) return lendList(true);
+  if (phone.matches) return drawer('side');
+  setSideOpen(!state.sideOpen);
+  save();
+  if (state.sideOpen) focusTree();
+};
 // A PDF's smaller and larger, too: on a phone its own bar, which has them, is put away.
 for (const [b, id, title, times] of [[bareLess, 'bareLess', 'Smaller pages', 1 / 1.25], [bareMore, 'bareMore', 'Larger pages', 1.25]]) {
   b.id = id;
@@ -1071,7 +1081,7 @@ const paintBareTheme = () => { const dark = themeIsDark(); bareTheme.title = dar
 bareTheme.onclick = () => { toggleTheme(); paintBareTheme(); };
 paintBareTheme();
 themePainted = paintBareTheme;
-bareBar.append(bareFull, bareQuick, bareTheme, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
+bareBar.append(bareFull, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   putBare(false);
@@ -1092,9 +1102,7 @@ function paintBareWhere() {
   bareWhere.textContent = phone.matches ? at.replace(/^page (\d+) of (\d+)$/, '$1 / $2') : at;   // a phone's row is short: TAATAP has its top right corner
   bareWhere.title = at ? at + ': go to a page' : 'Go to a page';
   bareLess.hidden = bareMore.hidden = !(v?.zoom?.path === open && isPdf(open || '')) || said;
-  bareTools.hidden = !isPdf(open || '');
   bareFind.hidden = !(isPdf(open || '') ? v?.pdfFind?.path === open : findable(open));
-  bareTools.setAttribute('aria-pressed', !!state.pdfTools);
 }
 addEventListener('resize', paintBareWhere);
 function applyLayout() {
@@ -1981,6 +1989,7 @@ function drawer(name) {
   const side = name === 'side' && !document.body.classList.contains('m-side');
   if (!side) adding = false;
   document.body.classList.toggle('m-side', side);
+  if (!side && navLent === 'list') { navLent = ''; applySeek(); }   // the list lent in Search mode (lendList) goes with its drawer
   if (side) focusTree();   // the list opens short, at where you are (see focusTree)
   document.body.classList.toggle('m-right', name === 'right' && !document.body.classList.contains('m-right'));
   document.body.classList.toggle('m-add', adding);
@@ -7140,7 +7149,24 @@ function fileRow(d, label, counts) {
 // settings, the notes, the music; the outline is the contents button over the page, and the sidebar's notices (a newer
 // reader, another workspace opened) are laid over the top of the page.
 const SEEK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>';
-function seekOn() { return view.nav === 'search'; }   // a declaration: the list and the drawers ask it from the start
+function seekOn() { return navLent ? navLent === 'search' : view.nav === 'search'; }
+// The other way of getting around, lent for a moment from the small buttons over a page whose bars are away (bareNav,
+// bareSeek): 'search' while the search is open from the list, 'list' while the list is out in Search mode; '' given back.
+// The setting itself (view.nav) is never changed by it.
+var navLent = '';
+function lendList(on) {
+  if (on) { closeSeek(); navLent = 'list'; applySeek(); if (phone.matches) { if (!document.body.classList.contains('m-side')) drawer('side'); } else { setSideOpen(true); focusTree(); } return; }
+  if (navLent !== 'list') return;
+  navLent = '';
+  if (!phone.matches) setSideOpen(false);
+  applySeek();
+}
+function lendSeek() {
+  if (navLent === 'list') { navLent = ''; if (!phone.matches) setSideOpen(false); }
+  if (!seekOn()) navLent = 'search';
+  applySeek();
+  openSeek();
+}   // a declaration: the list and the drawers ask it from the start
 const seekEl = el('div'), seekHead = el('div', 'seekHead'), seekBody = el('div', 'seekBody'), seekNow = el('div'), seekFoot = el('div', 'seekFoot'), seekNotices = el('div');
 seekEl.id = 'seek';
 if (frameTheme()) { seekEl.dataset.theme = frameTheme(); queueMicrotask(applyGrey); }   // the frame's theme (applyFrameTheme)
@@ -7200,7 +7226,6 @@ function applySeek() {
   const files = $('mFiles');
   files.innerHTML = on ? SEEK_ICON : '☰';
   files.setAttribute('aria-label', on ? 'Search' : 'Files and outline');
-  bareSeek.hidden = !on;
   findBox.placeholder = on ? 'Find a file, words in files and notes, or #tag' : FIND_SAYS;
   if (on) {
     if (document.body.classList.contains('m-side')) drawer(null);   // a phone's list drawer, if it was out: there is no list now
@@ -7258,6 +7283,7 @@ function closeSeek() {
   adding = false;   // the tab bar's + asked for a tab of its own; closed without a choice, that is dropped
   if (seekEl.contains(document.activeElement)) document.activeElement.blur();
   if (seekOn() && !$('pickBar').hidden && !pick.sel) seekNotices.append($('pickBar'));   // see openSeek
+  if (navLent === 'search') { navLent = ''; applySeek(); }   // lent from the bar over a page (lendSeek): the list again
 }
 // What the search shows before anything is typed (19 November 2026, asked: "it immediately hits you with a bunch of
 // listings … not that differentiable"): three panels that open where they are (foldPanel), closed until pressed, each
@@ -7424,11 +7450,10 @@ document.addEventListener('dragenter', (e) => { if (seekOn() && seekEl.hidden &&
 const bareSeek = el('button', 'ic');
 bareSeek.id = 'bareSeek';
 bareSeek.type = 'button';
-bareSeek.title = 'Search (/ or Cmd/Ctrl+K)';
+bareSeek.title = 'Search: the search to get around, in either mode (/ or Cmd/Ctrl+K)';
 bareSeek.setAttribute('aria-label', 'Search');
 bareSeek.innerHTML = SEEK_ICON;
-bareSeek.hidden = true;
-bareSeek.onclick = () => openSeek();
+bareSeek.onclick = () => lendSeek();   // in Search mode or not (24 November 2026, asked: "regardless of what mode you're in")
 bareFull.after(bareSeek);   // after full screen's toggle, which is first while a document is in front on a phone
 // Switched on from the sidebar's settings, the sidebar goes: the search opens on the settings, to show where they went.
 // Switched off from the search, the sidebar comes back on them.
@@ -15363,7 +15388,9 @@ function paintPhoneBar() {
   b.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, b); };
   b.onclick = () => { if (listed) listed = false; else goBack(state.active); };
   $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
-  bareFind.innerHTML = '<span>find</span>' + SEEK_ICON;   // the word on a computer; on a phone the magnifier, as in its top bar (the row over the page is short there)
+  // the word on a computer; on a phone a page with a magnifier on it (the row over the page is short there), not the
+  // search's bare magnifier, which is beside it (bareSeek) since 24 November 2026
+  bareFind.innerHTML = '<span>find</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5M13 3l5 5v2M13 3v5h5"/><circle cx="16" cy="16" r="3.2"/><path d="M18.4 18.4L21 21"/></svg>';
   $('mHead').onclick = (e) => {
     if (Date.now() - ($('mHead').swiped || 0) < 400) return;   // the end of a swipe on it (the tabs), not a tap
     if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another

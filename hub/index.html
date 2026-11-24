@@ -2134,8 +2134,6 @@
   .pageBox:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .pageBox::-webkit-inner-spin-button, .pageBox::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   body.lightbox #bareBar { display: none; }
-  #bareTools { display: none; }   /* a PDF's own bar is put away only on a phone (below) */
-  #bareTools[aria-pressed="true"] { background: color-mix(in srgb, var(--ink) 14%, var(--paper)); }
   #context { flex: 1; min-width: 0; font: 13px var(--head); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Saves the note, over the box's top right corner. Where there is a keyboard, Enter does it; a phone's keyboard
      cannot be counted on to send Enter as a key, so there (and on any touch screen) this is shown. */
@@ -2506,7 +2504,6 @@
     #mTools svg { display: block; width: 18px; height: 18px; }
     #mTools[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
     .viewer.pdfv:not(.tools) > .viewbar, .viewer.pdfv .pdfwhere { display: none; }
-    #bareBar #bareTools:not([hidden]) { display: block; }
     #work { grid-row: 2; padding-left: 0 !important; }
     #tocBtn { display: block; right: 6px; }
     /* Full screen on a phone (22 November 2026; readingKey in app.js): with a document or a book in front its toggle is

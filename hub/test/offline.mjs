@@ -3336,6 +3336,25 @@ async function quickOff(name, userAgent) {
     const fullOut = await p.evaluate(() => getComputedStyle(document.getElementById('quickRow')).display);
     if (shots) await p.screenshot({ path: join(shots, 'quick-full.png') });
     await p.tap('#bareQuick');
+    // The hamburger brings out the list over the page, and the search button opens the search, in either mode; neither
+    // changes the mode, nor puts the bars back.
+    const nav = async () => {
+      const mode = await p.evaluate(() => ({ nav: document.body.classList.contains('seek') ? 'search' : 'list', seek: document.body.classList.contains('seek') }));
+      await p.tap('#bareNav'); await settle(400);
+      const list = await p.evaluate(() => ({ side: document.body.classList.contains('m-side'), seek: document.body.classList.contains('seek'), bare: document.body.classList.contains('bare'), tree: !!document.querySelector('#tree')?.offsetHeight }));
+      await p.touchscreen.tap(375, 420); await settle(400);   // the page beside the drawer: it goes, as any drawer
+      const listGone = await p.evaluate(() => ({ side: document.body.classList.contains('m-side'), seek: document.body.classList.contains('seek') }));
+      await p.tap('#bareSeek'); await settle(400);
+      const search = await p.evaluate(() => ({ open: !document.getElementById('seek').hidden, bare: document.body.classList.contains('bare') }));
+      await p.keyboard.press('Escape'); await settle(300);
+      const after = await p.evaluate(() => ({ nav: document.body.classList.contains('seek') ? 'search' : 'list', seek: document.body.classList.contains('seek'), shut: document.getElementById('seek').hidden }));
+      check(list.side && !list.seek && list.bare && list.tree && !listGone.side && listGone.seek === mode.seek && search.open && search.bare && after.nav === mode.nav && after.seek === mode.seek && after.shut,
+        `  over a full-screen page in ${mode.nav} mode: ☰ brings out the list and takes it back, the search button opens the search, and the mode is as it was (${JSON.stringify({ list, listGone, search, after })})`);
+    };
+    await nav();
+    await p.evaluate(() => document.getElementById('navToggle').click()); await settle(300); await p.keyboard.press('Escape'); await p.evaluate(() => document.getElementById('backdrop')?.click()); await settle(300);
+    await nav();
+    await p.evaluate(() => document.getElementById('navToggle').click()); await settle(300); await p.keyboard.press('Escape'); await p.evaluate(() => document.getElementById('backdrop')?.click()); await settle(300);
     await p.tap('#bareFull');
     await settle(500);
     check(full.bare && full.quick !== 'none' && full.row === 'none' && fullOut !== 'none', `  in full screen too: ⚡ beside its toggle, the row out once pressed (${JSON.stringify(full)}, ${fullOut})`);
