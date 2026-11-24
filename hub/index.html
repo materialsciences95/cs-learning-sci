@@ -1597,6 +1597,7 @@
   .kindTile b { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kindTile small { flex: none; font: 400 var(--fs-xs, 12px) var(--head); color: var(--muted); }
   .library h5 small { letter-spacing: 0; text-transform: none; }
+  table.collList th { vertical-align: bottom; }
   .library.home details.homeInbox > summary::after { content: none; }   /* it goes to its page: nothing opens out */
   .library .panels.kindIn { margin: 0 8px 8px; }
   .library .kindMore { margin: 0 8px 8px; }
@@ -1915,6 +1916,7 @@
   .tick.tagged .acts button { border: 0; padding: 0 4px; background: none; font-size: 13px; color: var(--muted); }
   .tick.tagged .acts .st.kept { color: var(--ok); }
   .tick.tagged .acts .sideB { color: var(--accent); }
+  .latest.collbox .tick .n { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }   /* how much is in each collection */
   /* where you were, at the top of the main front page's column */
   .latest[hidden] { display: none; }
   .whereRow { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
@@ -2416,7 +2418,11 @@
   .syncActs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
   .syncPairs { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
   .musicBar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
-  .musicPage + h5.musicTags, .booksPage + h5.musicTags { margin: 16px 0 8px; }
+  .musicPage + h5.musicTags, .booksPage + h5.musicTags, .kindPage + h5.musicTags { margin: 16px 0 8px; }
+  .kindPage + h5.musicTags { font: 400 var(--fs-xs) var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }   /* under the collections: headed as they are */
+  /* The collections first on a Kind's page and a tag's (collsHolding; 24 November 2026, asked): a heading of their own, then the tags'. */
+  h5.kindHead { margin: 16px 0 8px; }
+  .tagColls { margin: 16px 0 24px; }
   /* The Books page's "Reading": a card for each book being read, its cover, title, author and how far (bookPart) */
   .reading > h5 { margin: 8px 0; }
   .readingRow { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 0 0 16px; }

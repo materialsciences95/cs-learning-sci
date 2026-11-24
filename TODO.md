@@ -1,3 +1,14 @@
+## Collections first, before tags (24 November 2026, asked; `REVIEW.md` 192)
+
+- [x] The file list: "Collections" open until closed, before the Kinds; the tags after the Kinds; "Lately" under the Kinds gone (the same list).
+- [x] The short home: "Collections" before the Kinds; a "Collections" box, open, before "Tags" over the title.
+- [x] The search's panels: "Collections" before "Tags".
+- [x] A Kind's page: the collections holding its things first, as a table or panels, then the tags (`collsHolding`).
+- [x] A tag's page: "In collections", cards of those holding what is under it, over its table.
+- [x] Browser suite "tag views", "front page", "search to get around"; `test:offline` parts `kinds`, `collection`, `tags`, `nested`, `groups`.
+- [ ] Seen on the iPhone; measured with 500 collections on a phone.
+- [ ] A page of every collection, if asked (the file list's "Collections" is the whole list now).
+
 ## Every detail in the tables; a Books page made for books (24 November 2026, asked; `REVIEW.md` 191)
 
 - [x] The server lists a book's author, year, publisher, language and description from its package file, on its first page as `bookInfo` (`epub.hpp`, `put_doc`; `server-cpp/API.md`).

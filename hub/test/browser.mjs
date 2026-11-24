@@ -549,9 +549,10 @@ const checks = [
     }
     await openSearch(p);
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
-    // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the tags and the collections.
+    // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the collections and the tags.
     const shut = await p.evaluate(() => [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')).concat(document.querySelector('#seekNow .hit, #seekNow .whereRow') ? ['listed'] : []));
     check(t, shut.filter((x) => x !== 'inbox')[0] === 'where' && !shut.slice(1).includes('inbox') && !shut.some((x) => x.endsWith(':open') || x === 'listed'), `"/" opens it on closed panels, nothing listed until one is pressed (${shut.join(', ')})`);
+    check(t, !shut.includes('tags') || !shut.includes('colls') || shut.indexOf('colls') < shut.indexOf('tags'), `  the collections before the tags (24 November 2026, asked) (${shut.join(', ')})`);
     await p.click('#seekNow details.seekSect[data-sect="where"] > summary');
     await until(p, () => document.querySelector('#seekNow .seekSect[data-sect="where"][open] .sub'));
     const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .seekSect[data-sect="where"] .sub')].map((e) => e.textContent));
@@ -1254,12 +1255,15 @@ const checks = [
     try {
       const p = await page(t);
       await home(p);
-      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where) .tick'));
-      const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('tagbox') ? 'tags' : b.classList.contains('where') ? 'where' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
+      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick'));
+      const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('tagbox') ? 'tags' : b.classList.contains('where') ? 'where' : b.classList.contains('collbox') ? 'colls' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
       const first = await boxes();
-      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where) .tick .said')?.textContent);
+      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick .said')?.textContent);
       check(t, /^Tags\d/.test(first.tags?.[0]) && first.tags[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
         `the front page's boxes each fold under their name and count: the tags (in #fav's place) folded, the others open (${JSON.stringify(first)})`);
+      // The collections before the tags, open (24 November 2026, asked: "Collections should show more prominent and first on pages before tags").
+      const collBox = await p.evaluate(() => { const boxes = [...document.querySelectorAll('.latestRow > .latest')]; return { before: boxes.findIndex((b) => b.classList.contains('collbox')) < boxes.findIndex((b) => b.classList.contains('tagbox')), lines: [...document.querySelectorAll('.latest.collbox .tick[data-path^="collection:"]')].length, pics: document.querySelectorAll('.latest.collbox .tick .tthumb').length }; });
+      check(t, first.colls?.[1] === true && collBox.before && collBox.lines > 0 && collBox.pics === collBox.lines, `  the collections' box before the tags', open, a line with its picture for each (${JSON.stringify(collBox)})`);
       check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
       await p.click('.latest.tagbox summary');
       await until(p, () => document.querySelector('.latest.tagbox .chips button'));
@@ -1267,7 +1271,7 @@ const checks = [
       await p.click('.latest.tagbox .chips button[data-tag="fav"]');
       await until(p, () => document.querySelector('.latest.tagbox .tick[data-target="discrete-math/lessons/4-relations.md"] .tthumb'));
       check(t, true, '  a mark pressed lists what is under it, with its picture');
-      await p.click('.latest:not(.tagbox):not(.where) summary');
+      await p.click('.latest:not(.tagbox):not(.where):not(.collbox) summary');
       await p.waitForTimeout(200);
       await p.reload();
       await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden);
@@ -4273,7 +4277,7 @@ const checks = [
     const fileLines = await menu('.pane.active [data-path="trips/notes.md"]', PIN);
     await until(p, () => document.querySelector('#tree details.pinsBox[open] .file[data-path="trips/notes.md"]'));
     check(t, fileLines[0] === 'Open' && fileLines.includes(PIN), `a file's menu pins it: it is in “Pinned” in the file list, open (${fileLines.slice(0, 5).join(' · ')})`);
-    await p.click('#tree summary[data-colls]');
+    await p.evaluate(() => { const d = document.querySelector('#tree details.collsBox'); if (d && !d.open) d.querySelector('summary').click(); });   // open by itself since 24 November 2026 (collsBox)
     await menu('#tree summary[data-coll="pinc"]', PIN);
     await until(p, () => document.querySelector('#tree details.pinsBox .file[data-path="collection:pinc/"]'));
     await open(p, 'shelf/');
@@ -4613,9 +4617,21 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .kindTable tbody tr[data-chip]'), null, 15000);
     const kind = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { tags: [...a.querySelectorAll('.kindTable table:first-of-type tbody tr[data-chip]')].map((r) => r.dataset.chip), panels: a.querySelectorAll('details.inboxFolder').length }; });
     check(t, kind.tags.includes('tv') && !kind.panels, `a Kind's page is a table of its tags, no panels (${JSON.stringify(kind)})`);
+    // Collections first (24 November 2026, asked: "Collections should show more prominent and first on pages before tags"):
+    // a Kind's page has the collections that hold its things over its tags, a tag's page those that hold what is under
+    // it, and the file list has them open, above the Kinds and the tags.
+    await until(p, () => document.querySelector('.pane.active .kindTable > h5.kindHead + .collWrap tbody tr[data-path="collection:cv/"]'), null, 15000).catch(() => null);
+    const first = await p.evaluate(() => { const a = document.querySelector('.pane.active article'), heads = [...a.querySelectorAll('.kindTable > h5')].map((h) => h.textContent); return { heads, colls: [...a.querySelectorAll('.kindTable > h5.kindHead:first-of-type + .collWrap tbody tr')].map((r) => r.dataset.path) }; });
+    check(t, first.heads[0] === 'Collections' && first.heads[1] === 'Tags' && first.colls.includes('collection:cv/'), `  the collections that hold pictures first, over the tags (${JSON.stringify(first)})`);
+    const nav = await p.evaluate(() => { const order = [...document.querySelectorAll('#tree .sect')].map((s) => s.classList.contains('colls') ? 'colls' : s.classList.contains('kinds') ? 'kinds' : s.classList.contains('group') ? 'tags' : '').filter(Boolean); return { order, open: document.querySelector('#tree details.collsBox')?.open }; });
+    check(t, nav.open && nav.order.indexOf('colls') < nav.order.indexOf('kinds') && nav.order.indexOf('kinds') < nav.order.indexOf('tags'), `  the file list: the collections open, then the Kinds, then the tags (${JSON.stringify(nav)})`);
     await cardsOn(p);
     await until(p, () => document.querySelector('.pane.active .kindPage > .panels > details.inboxFolder'));
     check(t, true, '  with cards, its tags are panels again');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindColls > details.inboxFolder > summary')].some((x) => x.dataset.path === 'collection:cv/')), '  and the collections are panels over them');
+    await open(p, 'tag:tv/');
+    await until(p, () => document.querySelector('.pane.active .tagColls .thumb[data-path="collection:cv/"]'), null, 15000);
+    check(t, await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return a.querySelector('.tagColls').compareDocumentPosition(a.querySelector('.tagItems')) & Node.DOCUMENT_POSITION_FOLLOWING; }), '  a tag’s page: the collections holding what is under it, as cards, over it');
     // A collection's tag: a panel in the grid, a line of the list.
     await open(p, 'collection:cv/');
     await until(p, () => document.querySelector('.pane.active .collTags details.tagPanel'), null, 15000);

@@ -6565,7 +6565,6 @@ function renderTree() {
   // A loose starter file is in the starter line, or, once that is a collection, in the collection and nowhere else (the list stays as short).
   const base = { dirs: {}, files: collById(STARTER_ID) ? [] : root.files.filter((f) => starter.has(f.path)) }, loose = root.files.filter((f) => !starter.has(f.path));
   const section = (cls, heading) => { const s = el('div', 'sect' + cls); if (heading) s.append(el('div', 'sect-h', heading)); treeEl.append(s); return s; };
-  drawGroups(section);
   // The inbox is a line of its own, with nothing to open out: its page shows all of it, the latest first.
   const inboxed = !finding && !!docOf(INBOX + '/') && !starter.has(INBOX);
   if (inboxed) {
@@ -6620,9 +6619,12 @@ function renderTree() {
     });
     section(' cat pins').append(det);
   }
+  // The collections under the inbox and what is pinned, open, before the Kinds; the tags after them (24 November 2026,
+  // asked: "Collections should show more prominent and first on pages before tags"; the tags were first until then).
+  drawCollections(section, draw, root, counts);
   drawKinds(section);   // under what is pinned: the Kinds, the collections last added to, the apps (21 November 2026)
   if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
-  drawCollections(section, draw, root, counts);
+  drawGroups(section);
   drawSheets(section);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
   if (!uploadsShown() && !finding) {
@@ -6733,7 +6735,7 @@ function focusTree() {
   renderTree();
   // A section opened above that does not lead there after all (the inbox and a pinned folder have lines of their own): closed again.
   const marks = focusMarks(treeFocus);
-  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox, .kindsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned" and "Kinds" stay as they were left (state.pinsShut, state.kindsShut)
+  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox, .kindsBox, .collsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned", "Kinds" and "Collections" stay as they were left (state.pinsShut, state.kindsShut, state.collsShut)
   (marks[0]?.matches('details') ? marks[0].querySelector(':scope > summary') : marks[0])?.scrollIntoView({ block: 'nearest' });
 }
 // What stands for the place in the list: the folder's own line, or else the line of what is open in it (a file, a
@@ -7321,6 +7323,16 @@ function drawNow() {
     card('Add…', 'an app or a site', appSvg('<path d="M12 5v14M5 12h14"/>'), () => askApp(() => { renderTree(); drawNow(); })).classList.add('appAdd');
     det.append(row);
   });
+  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it);
+  // before the tags, which are many and overlap where a collection is a grouping made on purpose (24 November 2026, asked).
+  const roots = collsByLatest(collectionTree(collections).roots);
+  if (roots.length) {
+    seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
+      const bar = el('div', 'tags seekIn');
+      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
+      det.append(bar);
+    });
+  }
   // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
   // to; those only Focus Aid's clips give folded apart inside, as in the list.
   const { general, clips } = tagSplit(tagsShown());
@@ -7331,15 +7343,6 @@ function drawNow() {
       const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
       if (tags.length) drawGroups(into, drawNow, tags);
       if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
-    });
-  }
-  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it).
-  const roots = collsByLatest(collectionTree(collections).roots);
-  if (roots.length) {
-    seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
-      const bar = el('div', 'tags seekIn');
-      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
-      det.append(bar);
     });
   }
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
@@ -8228,7 +8231,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // two across, in the page's flow (25 October 2026; REVIEW.md 79; they were a column at the right, which pushed the
   // folders' cards down below them). Outside the article, so they are not themselves highlighted.
   // Its pictures first (up to five, chosen from those on the hub; drawFrontPics), then the boxes.
-  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
+  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest collbox'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
   scroller.append(article);
   v.body.replaceChildren(scroller);
   Object.assign(v, { scroller, article, surface: article });
@@ -12875,6 +12878,24 @@ function itemsTable(items, pane, key, heading) {
   draw();
   return part;
 }
+// The collections that hold any of `paths` (files, or books by their own path), the one holding most of them first (the
+// one last added to first among equals), each with the paths of these it holds: shown first on a Kind's page and a
+// tag's (24 November 2026, asked: "Collections should show more prominent and first on pages before tags -
+// Collections will actually make for neat groupings, tags get to be so much"). From membersIn, kept until the
+// collections or the list change (forgetMembers); a locked collection holds nothing here.
+function collsHolding(paths) {
+  const want = new Set(paths), out = [];
+  if (!want.size) return out;
+  const unit = (m) => (want.has(m) ? m : /^(.*?\.epub)\//i.exec(m)?.[1] || null);   // a page of a book: the book
+  for (const c of collsByLatest(collections)) {
+    const held = new Set();
+    for (const m of membersIn(c.id)) { const u = unit(m); if (u && want.has(u)) held.add(u); }
+    if (held.size) out.push({ c, held });
+  }
+  return out.sort((a, b) => b.held.size - a.held.size);
+}
+// A collection as a line of a table (collectionTable), with how many of `held` it holds.
+const collRow = (c, sub) => ({ kind: 'collection', target: null, coll: c, name: c.name, type: 'Collection', rank: 0, sub, changed: c.ts > 1e11 ? c.ts / 1000 : 0 });
 function kindBody(article, pane, id) {
   const k = kindById(id), items = kindItems().get(id) || [];
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
@@ -12902,10 +12923,14 @@ function kindBody(article, pane, id) {
   const kbar = el('div', 'listBar kindBar');
   kbar.append(viewAs);
   if (id === 'book') bookPart(article, pane, items, cards);
+  // The collections that hold any of them, first, before the tags (collsHolding): lines of a table of their own, or
+  // panels of this Kind's things in each.
+  const held = collsHolding(items.map((it) => it.path));
   if (!cards) {
-    kbar.append(el('small', 'count', countOf(g.tags.length, 'tag') + (g.untagged.length ? ` · ${g.untagged.length} untagged` : '')));
+    kbar.append(el('small', 'count', [held.length ? countOf(held.length, 'collection') : '', countOf(g.tags.length, 'tag'), g.untagged.length ? `${g.untagged.length} untagged` : ''].filter(Boolean).join(' · ')));
     const box = el('div', 'listing kindTable');
     box.append(kbar);
+    if (held.length) box.append(el('h5', 'kindHead', 'Collections'), collectionTable(held.map(({ c, held: h }) => collRow(c, `${countOf(h.size, k.one)} of these`)), pane, tkey + ':colls', () => showDoc(pane, null, true), []));
     const shownTags = tagsShown();
     const rows = g.tags.map((t) => { const real = shownTags.find((x) => lowEq(x.tag, t.name)); return { kind: 'tag', tag: real ? real.tag : t.name, name: '#' + t.name, type: 'Tag', rank: 0, sub: countOf(t.items.length, k.one) }; });
     const tagTable = rows.length ? collectionTable(rows, pane, tkey + ':tags', () => showDoc(pane, null, true), []) : null;
@@ -12913,14 +12938,30 @@ function kindBody(article, pane, id) {
     // first, its author, year, publisher, language and how far it is read, sortable by each; its tags after, "By tag".
     if (id === 'book') { box.append(itemsTable(items, pane, tkey + ':all', 'Every book')); if (tagTable) box.append(el('h5', '', 'By tag'), tagTable); }
     else {
-      if (tagTable) box.append(tagTable);
+      if (tagTable) box.append(...(held.length ? [el('h5', 'kindHead', 'Tags')] : []), tagTable);
       if (g.untagged.length) box.append(itemsTable(g.untagged, pane, tkey + ':untagged', 'Untagged'));
     }
     article.append(box);
     return;
   }
   const box = el('div', 'library kindPage'), run = el('div', 'panels');
-  box.append(kbar, ...(id === 'music' ? [] : [sizeSlider(' auto')]), run);   // the Music page has its slider over its own part
+  box.append(kbar, ...(id === 'music' || id === 'book' ? [] : [sizeSlider(' auto')]), run);   // the Music and Books pages have their slider over their own part
+  if (id === 'book') article.querySelector(':scope > .kindSays')?.after(kbar);   // the Books page's own part is long: its switch over it, where it is seen
+  if (held.length) {
+    const colls = el('div', 'panels kindColls');
+    colls.append(...held.map(({ c, held: h }) => {
+      const mine = items.filter((it) => h.has(it.path));
+      return foldPanel({
+        key: `kind:${id}:coll:${c.id}`, opened: kindOpen, sign: KIND_ICONS.coll, cover: () => collCoverUrl(c.id), name: c.name, sub: `${countOf(mine.length, k.one)} of these`, data: { path: collPath(c.id) },
+        go: (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the collection’s own page: everything in it, of every Kind',
+        fill: (det) => kindCards(det, mine, pane),
+      });
+    }));
+    // After Music's and Books' own parts, before their "By tag"; elsewhere under the bar, with "Tags" after.
+    const byTag = article.querySelector(':scope > h5.musicTags');
+    if (byTag) { const lib = el('div', 'library kindPage kindCollsBox'); lib.append(el('h5', 'kindHead', 'Collections'), colls); byTag.before(lib); }
+    else run.before(el('h5', 'kindHead', 'Collections'), colls, ...(g.tags.length || g.untagged.length ? [el('h5', 'kindHead', 'Tags')] : []));
+  }
   // Nested tags as a tree of panels (ORGANIZATION.md, step 2): a parent's panel holds a panel for each tag under it,
   // then the cards of what carries the parent itself; a parent nobody made ("a" where only "a:b" is) is a line with
   // no page and nothing of its own. The top lines in the order of the tag last added to under each.
@@ -13628,8 +13669,8 @@ async function wrSendTo(n) {
     card.append(list);
   }, true);
 }
-// The lines the file list has for these (renderTree, under the inbox): the Kinds, each to its page; the collections
-// last added to; the apps. Three sections that open and close, the first open until it is closed.
+// The lines the file list has for these (renderTree, under the inbox and the collections): the Kinds, each to its page;
+// the apps. Two sections that open and close, the first open until it is closed.
 function drawKinds(section) {
   if (finding) return;
   const by = kindItems(), sect = section(' cat kinds');
@@ -13670,14 +13711,7 @@ function drawKinds(section) {
       kids.append(line(STUDIO_PATH, 'Studio', null, kSign('mic'), (e) => { away(); openDoc(STUDIO_PATH, { side: e.metaKey || e.ctrlKey || e.altKey }); }));
     });
   }
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) {
-    part(':lately', 'Lately', 'The collections last made, changed or added to', false, (kids, sum) => {
-      sum.prepend(kSign('coll'));
-      sum.append(el('small', '', ' · ' + lately.length));
-      for (const c of lately) kids.append(line(collPath(c.id), c.name, collCount(c), null, (e) => { away(); openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
-    });
-  }
+  // The collections last added to were a part here ("Lately") until 24 November 2026: "Collections" is above, open.
   part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
     sum.prepend(kSign('app'));
     for (const a of HUB_APPS) kids.append(line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); }));   // the hub's own, first
@@ -13687,11 +13721,11 @@ function drawKinds(section) {
     kids.append(add);
   });
 }
-const COLLS_LATELY = 5;   // collections under "Lately"
+const COLLS_LATELY = 6;   // collections on the short home, first ("Collections")
 // The main front page under its own top (21 November 2026, asked: "maybe a short home - I still like the front page
 // general concept - really just the top, I hardly ever scroll down and use the rest of the page - inbox is still
 // useful also"). What the front page says of itself is cut after its first lines, with "more" for the rest; then the
-// inbox, the Kinds, the collections last added to, what is pinned, the apps. Each a line or a panel that opens where
+// inbox, the collections last added to, the Kinds, what is pinned, the apps. Each a line or a panel that opens where
 // it is; nothing here leaves out a thing, since every thing has a Kind.
 const HOME_LINES = 3;   // blocks of the front page's own text shown before "more"
 function shortHome(article, pane) {
@@ -13746,6 +13780,14 @@ function shortHome(article, pane) {
     det.classList.add('homeInbox');
     box.append(panels([det]));
   }
+  // The collections, the one last added to first, before the Kinds (24 November 2026, asked: "Collections should show
+  // more prominent and first on pages before tags"; they were under the Kinds, as "Lately").
+  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
+  if (lately.length) {
+    const h = el('h5', 'homeColls', 'Collections');
+    if (collections.length > lately.length) h.append(el('small', '', ` · the ${lately.length} last added to, of ${collections.length}`));
+    box.append(h, sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
+  }
   // The Kinds: a tile each, to its page.
   const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
   if (kinds.length) {
@@ -13774,8 +13816,6 @@ function shortHome(article, pane) {
     tiles.append(st);
     box.append(h, tiles);
   }
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) box.append(el('h5', '', 'Lately'), sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
   article.append(box);
   addLibrary(article, pane, 'pins');   // what is pinned: a panel of its own, as it was
   const apps = el('div', 'library home homeApps'), row = el('div', 'tags');
@@ -14454,7 +14494,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -19669,7 +19709,7 @@ function collectionTable(entries, pane, key, redraw, sorts = null) {
       if (rule.by === by) { th.setAttribute('aria-sort', rule.desc ? 'descending' : 'ascending'); b.append(rule.desc ? ' ▾' : ' ▴'); }
       b.onclick = () => { setSort(key, by, rule.by === by ? !rule.desc : by === 'size' || by === 'added' || by === 'year' || by === 'progress'); redraw(); };
       th.append(b);
-    } else th.append(el('span', 'vh', label));
+    } else th.append(el('span', by ? '' : 'vh', label));   // a heading that does not sort is still said; the picture's and the keep's only to a screen reader
     hr.append(th);
   }
   head.append(hr);
@@ -19688,7 +19728,7 @@ function collectionTable(entries, pane, key, redraw, sorts = null) {
     name.append(rowName(e.name));
     if (e.sub) name.append(el('small', 'sub', e.sub));
     const info = e.info || (e.info = infoOf(e));
-    name.append(el('small', 'meta', [info.by, info.year, info.progress != null ? info.progress + '% read' : '', e.type, e.kind === 'tag' ? e.sub : '', size, when].filter(Boolean).join(' · ')));   // a tag's count kept on a phone, where `sub` is not shown; on a phone the details are said here, the columns being away
+    name.append(el('small', 'meta', [info.by, info.year, info.progress != null ? info.progress + '% read' : '', e.type, e.kind === 'tag' || e.kind === 'collection' ? e.sub : '', size, when].filter(Boolean).join(' · ')));   // a tag's count kept on a phone, where `sub` is not shown; on a phone the details are said here, the columns being away
     if (e.path) name.title = e.path;
     const whenCell = el('td', 'when', when || '—');
     if (e.changed) whenCell.title = new Date(e.changed * 1000).toLocaleString();
@@ -19867,7 +19907,12 @@ function drawCollections(section, draw, root, counts) {
   add.setAttribute('aria-label', add.title);
   add.onclick = (e) => { e.preventDefault(); e.stopPropagation(); askNewCollection(null); };
   sum.append(add);
-  holdOpen(det, ':colls');
+  // First in the list and open until it is closed, then closed until it is opened (`state.collsShut`), as "Kinds" is:
+  // the collections are the groupings made on purpose, the tags many and overlapping (24 November 2026, asked:
+  // "Collections should show more prominent and first on pages before tags"). Opened too when what is open is in one.
+  det.classList.add('collsBox');
+  det.open = !state.collsShut || state.opened.includes(':colls');
+  det.addEventListener('toggle', () => { pinNext(); state.collsShut = !det.open; if (!det.open) for (const inner of det.querySelectorAll('details[open]')) inner.open = false; stickFolders(); save(); });
   det.append(sum, kids);
   const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
   const goneRow = (c, it) => {
@@ -21322,6 +21367,7 @@ function tagFrontBox(article, tag) {
     box.append(safeHtml(md), open);
   }).catch(() => {});
 }
+const TAG_COLLS = 12;   // collections shown on a tag's page, over what is under it
 function tagBody(article, pane, tag) {
   const t = tagsShown().find((x) => x.tag === tag), g = t ? t.group || t : null;   // a tag only files give has no group (fileTagged)
   if (!g) { article.append(el('p', 'say', 'This tag is gone.')); return; }
@@ -21342,6 +21388,18 @@ function tagBody(article, pane, tag) {
     const mark = (t, words) => { const b = el('button', 'tag', words); b.type = 'button'; b.dataset.chip = t.tag; b.title = `#${t.tag}'s page`; b.onclick = () => openDoc(tagPath(t.tag)); b.append(el('small', '', ' ' + tagCount(t))); return b; };
     box.append(el('small', 'from-files', 'under '), ...nest.up.map((t) => mark(t, '#' + t.tag)));
     article.append(box);
+  }
+  // The collections that hold what is under it, before what is under it (collsHolding; 24 November 2026, asked:
+  // "Collections should show more prominent and first on pages before tags"): cards with their pictures, the one
+  // holding most of it first, each to its page.
+  const inColls = collsHolding(expandTarget('#' + g.tag));
+  if (inColls.length) {
+    const sect = el('div', 'library tagColls');
+    sect.append(el('h5', '', 'In collections'));
+    sect.lastChild.append(el('small', '', ` · ${countOf(inColls.length, 'collection')} holding what is under it`));
+    sect.append(collectionCards(pane, inColls.slice(0, TAG_COLLS).map((x) => x.c)));
+    if (inColls.length > TAG_COLLS) sect.append(el('p', 'sub', `and ${inColls.length - TAG_COLLS} more, in the file list's Collections.`));
+    article.append(sect);
   }
   // What is under it, as a table or as cards (24 November 2026, asked: "Need table views on all tags, tables and cards
   // - often getting the horizontal bar expandables, but that should just be on card mode"). One bar, as a collection's
@@ -23719,7 +23777,7 @@ function chooseFrontPics() {
     paint();
   }, true);
 }
-const LATEST_OPEN = { where: true, recent: true, tags: false };
+const LATEST_OPEN = { where: true, recent: true, colls: true, tags: false };
 function latestBox(box, id, label, count, rows) {
   const open = { ...LATEST_OPEN, ...(state.latestOpen || {}) }[id];
   const fold = el('details'), head = el('summary');
@@ -23738,7 +23796,7 @@ function renderLatest() {
     box.hidden = !parts.length;
     latestBox(box, 'where', 'Where you were', 0, parts.map((p) => whereRow(p)));
   }
-  for (const box of document.querySelectorAll('.latest:not(.favs, .where)')) {
+  for (const box of document.querySelectorAll('.latest:not(.favs, .where, .collbox)')) {
     const recent = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)).sort((x, y) => (y.ts > x.ts ? 1 : y.ts < x.ts ? -1 : 0)).slice(0, 15);
     box.hidden = !recent.length;   // an empty box says nothing worth its room
     latestBox(box, 'recent', 'Recent annotations', recent.length, recent.map((n) => {
@@ -23752,6 +23810,24 @@ function renderLatest() {
       row.append(el('div', 'meta', new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (n.replyTo ? ' · reply' : '') + (timed(n) ? ' · ' + atLabel(n.media) : '') + ' · ' + titleOf(docOf(n.doc))));
       row.onclick = async () => { await openDoc(n.doc); showNote(n.id); };
       return row;
+    }));
+  }
+  // Before the tags, the collections, open (24 November 2026, asked: "Collections should show more prominent and first
+  // on pages before tags"): each a line with its picture and how much is in it, to its page, the one last added to first.
+  for (const box of document.querySelectorAll('.latest.collbox')) {
+    const list = collsByLatest(collections);
+    box.hidden = !list.length;
+    if (!list.length) continue;
+    latestBox(box, 'colls', 'Collections', list.length, list.map((c) => {
+      const r = el('div', 'tick tagged'), n = collCount(c);
+      r.tabIndex = 0;
+      r.setAttribute('role', 'button');
+      r.dataset.path = collPath(c.id);
+      r.append(targetThumb('collection:' + c.id), el('div', 'said', c.name), el('small', 'n', String(n)));
+      r.title = `${c.name} · ${countOf(n, 'item')}`;
+      r.onclick = (e) => openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey });
+      r.onkeydown = (e) => { if (e.key === 'Enter' && e.target === r) r.onclick(e); };
+      return r;
     }));
   }
   // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first, then from the tag last added to
