@@ -3081,13 +3081,14 @@ async function wrJoinOff(name, userAgent, phone) {
       await p.evaluate(() => [...document.querySelectorAll('.mg-pk-tab')].find((t) => t.textContent === 'Writings').click());
       await until(() => [...document.querySelectorAll('.mg-pk-row')].some((r) => r.textContent.includes('Linked piece')), null, 5000);
       const tabs = await p.evaluate(() => [...document.querySelectorAll('.mg-pk-tab')].filter((t) => t.offsetParent).map((t) => t.textContent));
+      const says = await p.evaluate(() => document.querySelector('.mg-picker:not([hidden]) .mg-pk-find')?.placeholder || '');
       await p.evaluate(() => [...document.querySelectorAll('.mg-pk-row')].find((r) => r.textContent.includes('Linked piece')).click());
       const line = await until(() => /in Writings: “Linked piece”/.test(document.querySelector('#notes .wrIn')?.textContent || ''), null, 8000).then(() => true, () => false);
       await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'app:writings')?.click());
       f = await frameOf(p);
       await f.evaluate(() => { const x = Object.values(state.pieces).find((y) => Weave.title(y) === 'Linked piece'); if (piece?.id !== x.id) openPiece(x.id); });
       const inIt = await f.waitForFunction(() => [...document.querySelectorAll('#body .b.emb')].some((b) => /After the list/.test(b.textContent)), null, { timeout: 8000 }).then(() => true, () => false);
-      check(tabs.includes('Writings'), `a note's link has a Writings tab (${JSON.stringify(tabs)})`);
+      check(tabs.includes('Writings') && /piece of Writings/.test(says), `a note's link has a Writings tab, its find box in its own words (${JSON.stringify(tabs)}, “${says}”)`);
       check(line && inIt, `a piece picked there has the note embedded (${inIt}) and the panel says it is in it (${line})`);
       await f.evaluate(() => { [...document.querySelectorAll('#body .b.emb')].find((b) => /After the list/.test(b.textContent)).remove(); commit(); send(); });
       await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'lists/form.pdf')?.click());
@@ -3128,7 +3129,9 @@ async function qbarOff(name, userAgent) {
       find: document.getElementById('mFind').textContent, inRow: ['mFiles', 'mFind', 'mNotes', 'mMore'].every((id) => document.getElementById(id).parentElement === row),
       prev: { off: btn('prevTab').disabled, n: btn('prevTab').querySelector('.n').textContent }, next: { off: btn('nextTab').disabled, n: btn('nextTab').querySelector('.n').textContent },
       swipe: [vis(document.querySelector('#mHead .swipeL')), vis(document.querySelector('#mHead .swipeR'))],
-      quickBtn: vis(document.getElementById('bareQuick')),
+      quickBtn: vis(document.getElementById('bareQuick')), arrowsShown: vis(btn('prevTab')) || vis(btn('nextTab')),
+      order: [...row.children].map((b) => b.id || b.dataset.key).filter((k) => ['mFiles', 'mFind', 'music', 'themes', 'apps', 'mNotes', 'mMore', 'closeTab', 'settings'].includes(k)),
+      want: ['mFiles', 'mFind', 'music', 'themes', 'apps', 'mNotes', 'mMore', 'closeTab', 'settings'],
     };
   });
   try {
@@ -3153,8 +3156,8 @@ async function qbarOff(name, userAgent) {
     await settle(600);
     const one = await look();
     if (shots) await p.screenshot({ path: join(shots, 'qbar-one.png') });
-    check(one.top.join() === 'mBack,mHead' && one.barH <= 44 && one.row && one.first === 'mFiles' && one.last === 'mMore' && one.find === 'find' && one.inRow && !one.quickBtn,
-      `the top bar holds back and the page's name, lower; the row is out on a document, the list's button first, "find" in letters, ⋯ last (${JSON.stringify(one)})`);
+    check(one.top.join() === 'mBack,mHead' && one.barH <= 44 && one.row && one.first === 'mFiles' && one.order.join() === one.want.join() && one.find === 'find' && one.inRow && !one.quickBtn,
+      `the top bar holds back and the page's name, lower; the row is out on a document, in the order asked: the list's button, "find" in letters, music, look, apps, notes, ⋯, ×, the gear (${JSON.stringify(one)})`);
     // A note being written: the row makes way, so its top bar buttons go back up meanwhile, and down again after.
     await p.tap('#input');
     await settle(400);
@@ -3171,14 +3174,21 @@ async function qbarOff(name, userAgent) {
     await p.evaluate(() => document.querySelector('#panes .pane.active .tab[title="kept/reading.md"]')?.click());
     await settle(800);
     const first = await look();
-    check(first.prev.off && !first.prev.n && !first.next.off && first.next.n === '1' && !first.swipe[0] && first.swipe[1],
-      `on the first of two tabs, ‹ is greyed and › says 1, and only a faint › is beside the name (${JSON.stringify({ prev: first.prev, next: first.next, swipe: first.swipe })})`);
-    await p.tap('#quickRow [data-key="nextTab"]');
+    const tabLines = () => p.evaluate(() => [...document.querySelectorAll('#itemMenu:not([hidden]) button')].slice(0, 2).map((b) => ({ t: b.childNodes[0].textContent, off: b.disabled })));
+    await p.tap('#mMore');
+    await until(() => !document.getElementById('itemMenu').hidden, null, 5000);
+    const m1 = await tabLines();
+    check(first.swipe.join() === 'false,true' && !first.arrowsShown && m1.length === 2 && m1[0].off && m1[0].t === '‹ Tab before' && !m1[1].off && m1[1].t === 'Next tab › · 1',
+      `on the first of two tabs, ‹ › are not in the row but ⋯'s first lines: "Tab before" greyed, "Next tab" says 1; a faint › beside the name (${JSON.stringify({ m1, swipe: first.swipe, arrows: first.arrowsShown })})`);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Next tab')).click());
+    await until(() => !document.getElementById('itemMenu').hidden, null, 5000).catch(() => {});
     await settle(800);
-    const second = await look();
-    check(second.row && !second.prev.off && second.prev.n === '1' && second.next.off && second.swipe[0] && !second.swipe[1],
-      `› goes on and the row stays out for going back at once; now ‹ says 1 and › is greyed (${JSON.stringify({ row: second.row, prev: second.prev, next: second.next, swipe: second.swipe })})`);
-    await p.tap('#quickRow [data-key="prevTab"]');
+    const second = await look(), m2 = await tabLines(), at2 = await p.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '');
+    check(second.row && at2 !== 'kept/reading.md' && m2.length === 2 && !m2[0].off && m2[0].t === '‹ Tab before · 1' && m2[1].off && second.swipe.join() === 'true,false',
+      `"Next tab" goes on and ⋯'s menu is open again for going back at once: now "Tab before" says 1 and "Next tab" is greyed (${JSON.stringify({ at2, m2, row: second.row, swipe: second.swipe })})`);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('‹ Tab before'))?.click());
+    await settle(500);
+    await p.keyboard.press('Escape');
     await settle(800);
     // Find in the page: under the top bar, faint until something is typed.
     await p.tap('#mFind');
