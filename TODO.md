@@ -1,3 +1,12 @@
+## Gauntlet volumes about building the hub and a reader like Acrobat (24 November 2026, asked)
+
+Asked: "Quick set of gauntlet overviews for building this type of hub UI … UI and the upload flow, database … UI and UX components and building, working with the complexity building a large application, performance, memory, the c++ and the react, in pieces for learning, reverse engineering it type thing"; and "do another if I was to build the annotation engine with a UI as basically what looks like a PDF reader … like a plain adobe acrobat but with better features".
+
+- [x] Two volumes of the Gauntlet workbook in `sample/gauntlet/` (markdown, its classic shape): VIII "Building the Hub" (M83–M91) and IX "A Reader Like Acrobat, on Marginalia" (M92–M98), each module pointing at real files and functions; `sample/gauntlet/README.md` says how to add them to the workbook and build.
+- [x] Built with the workbook's own builder (`klyle-11/gauntlet-html-reader` at 2a167d4, cloned read-only); its tests pass with them. A scratch hub lists the built pages as `"site": "gauntlet"` and draws them Classic with the bar, at a computer's and an iPhone's size.
+- [ ] Not in the workbook's repository (not reachable for writing from these sessions): copy the two files and the `volumes.json` lines there and build. Not in `data/`: upload the built site, or copy it into the Gauntlet's folder.
+- [ ] Seen while checking, not changed: on a phone in full screen, the small buttons over the page's top left (`#bareBar`) lie over a Gauntlet page's bar ("‹ The Gauntlet", Classic, dark).
+
 ## Back: Ctrl+←, a ‹ over a full-screen page, the phone's full-screen row; the tab bar's scroll bar; the iPhone's keyboard; kept ripples (24 November 2026, asked; `REVIEW.md` 202)
 
 - [x] Ctrl+← (and Alt+←; ⌃← and ⌥← on a Mac) goes back to the page the tab was on: the shortcut `back` in `js/keys.js`, run by `runKey` (the old Alt+← listener of its own is gone). Never while typing in a box, where it moves by a word (`countsTyping`: an arrow never counts), nor over the gallery, whose arrows are its pictures. Writings and YouTube Shelf hand it over (`hubKeyOf`) outside a box of text. `test:keys`.
