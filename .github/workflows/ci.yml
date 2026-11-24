@@ -81,6 +81,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/kinds.mjs
       - name: Keyboard shortcuts (hub/js/keys.js), which press is which on a Mac and elsewhere
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/keys.mjs
+      - name: Your colour (hub/js/tint.js), a theme from one colour, every token at its bar on every colour the paper moves through
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tint.mjs
       - name: Tags (hub/js/tags.js), nested names and the records that carry a rename or a removal across
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tags.mjs
       - name: The rule language (hub/js/rules.js), what a collection takes in and leaves out

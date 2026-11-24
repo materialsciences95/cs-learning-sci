@@ -1,3 +1,32 @@
+## Pop and glow on Your colour (24 November 2026, asked; `REVIEW.md` 189)
+
+- [x] Pop: a switch; the paper's near-opposite at the most colour a screen shows, 3:1 on everything the paper passes through, on titles, what is pressed and the marks, as the Panel themes' hover ink (`popOf`).
+- [x] Glow: a switch; the cloth's lights in a slowly moving sheen and a soft bloom drifting over the page, every token measured under it (`glowOf`, `bloomAt`).
+- [x] Both in the settings and ⌘8's Look, kept on the device, sent with the look as `ownFx`; `test:tint`, `test:offline` part `own`.
+- [x] Soft edges' stitches in the accent, or the pop when it is on (as Pale Sky's gold).
+- [x] Reviewed (three lenses, each finding checked): the contrast measured as seen with the canvas over the text; the switches' own `fresh` flag; their weight in ⌘8's Look.
+- [x] The browser suite's "your colour's switches from the hub": a device that set neither takes both; one set by hand is kept over the hub's look after a reload, the other as it was taken (pressing one keeps both).
+- [ ] Seen on the iPhone, and the glow's cost there.
+
+## A single file updated from the device (24 November 2026, asked; `REVIEW.md` 188)
+
+- [x] "Update from this device…" in a file's menu (`updateFile` in `app.js`): the file chosen sent beside the old as its newer version (`merge=1`, `saveAlike`), never over it; the same bytes send nothing.
+- [x] The browser suite's "a file updated".
+- [ ] Seen on the iPhone, and with the browser's file picker (the check takes the plain chooser).
+
+## The front page's pictures on every device (24 November 2026, asked; `REVIEW.md` 187)
+
+- [x] The pictures chosen for the main front page kept on each device by themselves, as the front page is (`pinned`, `isFrontPic`, `pinFront` in `app.js`), never offered for removal while chosen; `test:offline` part `pinned`.
+- [ ] Seen on the iPhone.
+
+## Pale Yellow and Your colour (24 November 2026, asked; `REVIEW.md` 186)
+
+- [x] Pale Yellow (`yellow`), modelled on the other themes, an orange accent; in the menu under "More" and in ⌘8.
+- [x] Your colour (`custom`): a theme worked out on the device from one hex (`hub/js/tint.js`), its paper moving around the colour as Sun Sound's moves through its own, faint drapery over it whose folds move slowly (`drapeSlope`, `drawDrape`; `#drape`, `drapeFrame` in `app.js`; asked the same day for folds, not a weave); every token at the bars on every colour it passes through; reduced motion respected.
+- [x] The colour well, the hex, ☆ favourite and the favourites in the settings (under the theme, while it is used) and in ⌘8's Look; the colour sent with the look, the favourites kept on the device.
+- [x] `npm run test:tint` (CI), `test:offline` part `own`, the browser suite's theme lists; screenshots with the server stopped.
+- [ ] Seen on the iPhone: the drift, the cloth, and what they cost the battery.
+- [ ] The favourites shared between devices (a field of their own in `hub.json`, `server-cpp/API.md`), if wanted.
 ## Organize: picking lines as a file manager does (24 November 2026, asked; `REVIEW.md` 186)
 
 - [x] Click, Shift-click, ⌘/Ctrl-click, the arrow keys with and without Shift, ⌘A, Space, Enter, Escape (`pickLines` in `js/organize.js`, `pickAct` in `orgFiles`).

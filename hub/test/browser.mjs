@@ -2646,7 +2646,7 @@ const checks = [
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane .md h1'));
     const themes = await p.evaluate(() => [...document.querySelectorAll('#theme optgroup[label="For reading comfort"] option, #theme optgroup[label="More"] option')].map((o) => o.value));
-    check(t, themes.join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black', `the themes for reading comfort and the more of 21 November 2026 are in the menu, High contrast now a switch over any of them (${themes})`);
+    check(t, themes.join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black,yellow', `the themes for reading comfort and the more of 21 November 2026 are in the menu, High contrast now a switch over any of them (${themes})`);
     const ratios = await p.evaluate((list) => {
       const probe = document.createElement('span'); document.body.append(probe);
       const rgb = (css) => { probe.style.color = ''; probe.style.color = css; return getComputedStyle(probe).color.match(/[\d.]+/g).map(Number).slice(0, 3); };
@@ -2720,10 +2720,10 @@ const checks = [
       return r;
     }, scope);
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
-    const bars = (th, r) => [['ink', th === 'sun-sound' ? 7 : 18], ['muted', 7], ['accent', 7], ['comment', 7], ['bad', 7], ['edge', 4.5], ['pressed', 7]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`);
+    const bars = (th, r) => [['ink', th === 'sun-sound' || th === 'custom' ? 7 : 18], ['muted', 7], ['accent', 7], ['comment', 7], ['bad', 7], ['edge', 4.5], ['pressed', 7]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`);
     const short = [];
     for (const th of await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value))) { await theme(th); short.push(...bars(th, await measure())); }
-    check(t, !short.length, `on, every theme meets the bars: text 18 (Sun Sound, whose moving paper is kept, 7), secondary text, links, code comments, wrong and a pressed button's text 7, field edges 4.5${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
+    check(t, !short.length, `on, every theme meets the bars: text 18 (Sun Sound and Your colour, whose moving paper is kept, 7), secondary text, links, code comments, wrong and a pressed button's text 7, field edges 4.5${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
     await theme('plain');
     const aids = await p.evaluate(() => { const a = document.querySelector('.pane .md a'); return { on: document.documentElement.dataset.contrast, link: a ? getComputedStyle(a).textDecorationLine : 'underline' }; });
     check(t, aids.on === 'high' && aids.link === 'underline', `and links are underlined (${JSON.stringify(aids)})`);
@@ -3190,7 +3190,7 @@ const checks = [
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
     const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
-    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black', `the panel themes come after the reader's own, which are as they were, then the reading-comfort ones and the more of 21 November 2026 last (${values})`);
+    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black,yellow,custom', `the panel themes come after the reader's own, which are as they were, then the reading-comfort ones and the more of 21 November 2026 last (${values})`);
     const plainBefore = await look();
     const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, cut: t.overflow + ' ' + t.textOverflow + ' ' + t.position + ' ' + t.pointerEvents, behind: f.content, behindInk: f.color }; });
     const sideBefore = await side();
@@ -6015,6 +6015,60 @@ const checks = [
     await frame.locator('#orderSel').waitFor();
     for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
     check(t, (await frame.locator('#orderSel').inputValue()) === 'name' && JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'back from last first to a name order: loaded again, by name');
+  }],
+  ['your colour\'s switches from the hub', async (t) => {
+    // Pop and glow (24 November 2026, REVIEW.md 189): a device that has set neither takes them from the hub's look; one
+    // that set a switch by hand keeps its own, whatever the hub's look says after.
+    const cfg = await api('/api/config');
+    await api('/api/config', 'PUT', { look: { ...(cfg.look || {}), theme: 'custom', own: 'ffd6a5', ownFx: 'pop-glow' } });
+    const p = await page(t);
+    await open(p, 'FRONTPAGE.md');
+    await until(p, () => document.getElementById('ownPop').getAttribute('aria-pressed') === 'true');
+    const took = await p.evaluate(() => [document.getElementById('ownPop').getAttribute('aria-pressed'), document.getElementById('ownGlow').getAttribute('aria-pressed')]);
+    check(t, took.join() === 'true,true', `a device that has set neither takes both from the hub (${took.join()})`);
+    await p.evaluate(() => document.getElementById('ownGlow').click());   // set by hand: off
+    await p.waitForTimeout(1500);   // the look is sent after a pause
+    await api('/api/config', 'PUT', { look: { ...(await api('/api/config')).look, ownFx: 'pop-glow' } });   // another device's, after
+    await open(p, 'FRONTPAGE.md');
+    await p.waitForTimeout(800);
+    const kept = await p.evaluate(() => [document.getElementById('ownPop').getAttribute('aria-pressed'), document.getElementById('ownGlow').getAttribute('aria-pressed')]);
+    check(t, kept.join() === 'true,false', `a switch set by hand is kept over the hub's look after a reload, and the other as it was taken (${kept.join()})`);
+    await api('/api/config', 'PUT', { look: cfg.look || {} });
+  }],
+  ['a file updated', async (t) => {
+    // "Update from this device…" in a single file's menu (24 November 2026, asked: "like we could folders"): the file
+    // chosen is sent beside the one on the hub as its newer version, never over it; the same bytes again send nothing.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('updates/plan.md'), { method: 'POST', body: '# Plan\n\nThe first.\n' });
+    const p = await page(t);
+    await p.addInitScript(() => { delete window.showOpenFilePicker; });   // the chooser every browser has (Safari's)
+    await open(p, 'updates/plan.md');
+    await until(p, () => document.querySelector('.pane .tab.active'));
+    const menuLine = async (label) => {
+      const tab = p.locator('.pane .tab.active').first(), box = await tab.boundingBox();
+      await p.mouse.move(box.x + 8, box.y + box.height / 2);
+      await until(p, () => !document.getElementById('itemDots').hidden);
+      await p.locator('#itemDots').click();
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+      const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+      const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), label)]);
+      return { lines, chooser };
+    };
+    const first = await menuLine('Update from this device…');
+    check(t, first.lines.includes('Update from this device…'), `a file's menu has "Update from this device…" (${first.lines.join(' | ')})`);
+    await first.chooser.setFiles([{ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Plan\n\nThe second.\n') }]);
+    await until(p, () => /newer version/.test(document.querySelector('#gate')?.textContent || ''), undefined, 10000);
+    const files = (await api('/api/files?path=updates')).map((f) => f.path).sort();
+    const cfg = await api('/api/config');
+    const pair = (cfg.alike?.same || []).some((s) => s.includes('updates/plan.md') && s.includes('updates/plan 2.md'));
+    check(t, files.join() === 'updates/plan 2.md,updates/plan.md' && pair, `sent beside it as "plan 2.md", the old one kept, the two versions of one document (${files.join(', ')}; joined: ${pair})`);
+    const plan = await fetch(base + '/raw/updates/plan.md').then((r) => r.text());
+    check(t, plan.includes('The first.'), '  the file on the hub was not written over');
+    await p.click('#gate button.main');
+    const again = await menuLine('Update from this device…');
+    await again.chooser.setFiles([{ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Plan\n\nThe second.\n') }]);
+    await until(p, () => /nothing was sent/.test(document.querySelector('#gate')?.textContent || ''), undefined, 10000);
+    const files2 = (await api('/api/files?path=updates')).map((f) => f.path);
+    check(t, files2.length === 2, `the same bytes again: the hub has them already, nothing sent (${await p.evaluate(() => document.querySelector('#gate p').textContent)})`);
   }],
   ['phone bar', async (t) => {
     // One bar over the page on a phone: no tab bar; every button 44 px or more; back, the title opening the contents,
