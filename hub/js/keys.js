@@ -38,7 +38,8 @@ export const SHORTCUTS = [
 
 // On a phone, with no keys (23 November 2026, asked: "the quick items that have shortcuts on their own quick button, in
 // addition to the menus we already have"): how each is done there, listed by "?" on a touch screen. "the quick row" is
-// the line of buttons over the note box while nothing is being written (app.js, quickRow). Every shortcut has one
+// the line of buttons over the note box while nothing is being written (app.js, quickRow; on a document, out once ⚡ at
+// the page's top left is pressed). Every shortcut has one
 // (test:keys), and a new one says its phone way here in the same commit.
 export const TOUCH = {
   nav: '☰ at the top left, or a swipe in from the left edge',

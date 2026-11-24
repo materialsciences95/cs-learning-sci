@@ -2364,6 +2364,7 @@
     #composer.idle .inner { flex-wrap: wrap; }
     #composer.idle #quickRow { display: flex; flex: 0 0 100%; gap: 6px; padding: 0 0 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; max-height: 44px; transition: max-height .2s, padding .2s, opacity .2s; }
     #composer.idle #quickRow::-webkit-scrollbar { display: none; }
+    #composer.idle #quickRow.shut { display: none; }   /* on a document, until asked for (bareQuick) */
     #composer.idle #quickRow.folded { max-height: 0; padding: 0; opacity: 0; pointer-events: none; }
     body:is(.m-side, .m-right, .lightbox, .picking) #quickRow { display: none !important; }
     #quickRow button { flex: none; position: relative; width: 38px; height: 38px; padding: 8px; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--paper); color: var(--ink); }
@@ -2423,7 +2424,8 @@
     #bareBar #bareFind { width: 30px; padding: 6px; border-radius: 50%; }   /* the magnifier, as in the top bar: the row is short, TAATAP at its right */
     #bareFind span { display: none; }
     #bareFind svg { display: block; }
-    body.fullable:not(.bare) #bareBar > :not(#bareFull) { display: none; }
+    body.fullable:not(.bare) #bareBar > :not(#bareFull, #bareQuick) { display: none; }
+    #bareQuick[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
     body:is(.fullable, .bare) #work .md { padding-top: 32px; }   /* the toggle is 6 to 36 px down */
     #sideTools .setSwitches > #fullToggle { display: flex; }
     body:has(.devboxHost) #tocBtn { display: none; }   /* the console has no contents, and its first line is where the button would be */
