@@ -337,16 +337,26 @@ run() { # run <port> <root> <log>: the request script
   LONG="$("$PY" -c 'print(":".join(["a"*39]*4))')"   # 159 bytes: four levels of 39
   req "tags: a long nested name kept, one too long left out" status-only -X POST "${J[@]}" -d "{\"base\":1000000,\"set\":[{\"tag\":\"$LONG\",\"items\":[]},{\"tag\":\"${LONG}xx\",\"items\":[]}]}" "$B/api/tags"
   echo "names kept: $(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(sorted(len(t["tag"]) for t in json.load(sys.stdin)["tags"]))')"
-  # Up to 40,000 items in all: 30,000 in 15 tags, then 9,998 to make it 40,000 with the two there are, then one more,
-  # refused with nothing of it written. Each piece is under the body's 512 KB.
+  # No limit on the tags (24 November 2026, asked): 30,000 items in 15 tags, then 9,998 to make it 40,000 with the two
+  # there are, then one more, taken (it was refused, 413, past 40,000). Each piece is under the body's 512 KB. Then a
+  # tag of 2500 items, past the 2000 one tag held, set with its first 1500 and added to in a second request ("add"),
+  # and an "add" to a tag the hub does not have, refused (409).
   "$PY" -c 'import json; print(json.dumps({"base":1000000,"set":[{"tag":"bulk%d"%i,"items":[{"target":"x"}]*2000} for i in range(15)]}))' > "$WORK/bulk0.json"
   "$PY" -c 'import json; print(json.dumps({"base":1000000,"set":[{"tag":"bulk%d"%i,"items":[{"target":"x"}]*(2000 if i<19 else 1998)} for i in range(15,20)]}))' > "$WORK/bulk1.json"
   "$PY" -c 'import json; print(json.dumps({"base":1000000,"set":[{"tag":"bulk-more","items":[{"target":"x"}]}]}))' > "$WORK/bulk2.json"
   req "tags: 30,000 items"    status-only -X POST "${J[@]}" -d @"$WORK/bulk0.json" "$B/api/tags"
   req "tags: 40,000 in all"   status-only -X POST "${J[@]}" -d @"$WORK/bulk1.json" "$B/api/tags"
-  req "tags: one more refused" body -X POST "${J[@]}" -d @"$WORK/bulk2.json" "$B/api/tags"
+  req "tags: one more, past 40,000, taken" status-only -X POST "${J[@]}" -d @"$WORK/bulk2.json" "$B/api/tags"
   echo "tags and items now: $(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; t=json.load(sys.stdin)["tags"]; print(len(t), sum(len(x["items"]) for x in t))')"
-  "$PY" -c 'import json; print(json.dumps({"base":1000000,"drop":["bulk%d"%i for i in range(20)]+["course:week-one","'"$LONG"'"],"log":[{"op":"delete","tag":"course:week-one","ts":11}]}))' > "$WORK/bulk3.json"
+  REV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  "$PY" -c 'import json,sys; print(json.dumps({"base":int(sys.argv[1]),"set":[{"tag":"bigtag","items":[{"target":"big/%d.md"%i} for i in range(1500)]}]}))' "$REV" > "$WORK/big0.json"
+  req "tags: a large tag, its first part" status-only -X POST "${J[@]}" -d @"$WORK/big0.json" "$B/api/tags"
+  REV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  "$PY" -c 'import json,sys; print(json.dumps({"base":int(sys.argv[1]),"add":[{"tag":"BigTag","items":[{"target":"big/%d.md"%i} for i in range(1500,2500)]}]}))' "$REV" > "$WORK/big1.json"
+  req "tags: a large tag, the rest added" status-only -X POST "${J[@]}" -d @"$WORK/big1.json" "$B/api/tags"
+  echo "the large tag holds: $(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; t=[x for x in json.load(sys.stdin)["tags"] if x["tag"]=="bigtag"][0]["items"]; print(len(t), t[0]["target"], t[-1]["target"])')"
+  req "tags: added to a tag not there" status-only -X POST "${J[@]}" -d '{"base":1000000,"add":[{"tag":"nowhere","items":[{"target":"x"}]}]}' "$B/api/tags"
+  "$PY" -c 'import json; print(json.dumps({"base":1000000,"drop":["bulk%d"%i for i in range(20)]+["bulk-more","bigtag","course:week-one","'"$LONG"'"],"log":[{"op":"delete","tag":"course:week-one","ts":11}]}))' > "$WORK/bulk3.json"
   req "tags: dropped again"   body -X POST "${J[@]}" -d @"$WORK/bulk3.json" "$B/api/tags"
   # Collections: cleaned and bounded; a parent that is no collection, itself, or a loop becomes none; an id twice keeps the first.
   req "set collections"       body -X PUT "${J[@]}" -d '{"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"},{"label":"no target"},{"target":"bad\u0007"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","parent":"nope","items":[]},{"id":"c4","name":"Self","parent":"c4","items":[]},{"id":"c5","name":"Loop a","parent":"c6","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"bad id!","name":"Bad id","items":[]},{"id":"c1","name":"Twice","items":[]},{"id":"c7","name":"","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"

@@ -1,3 +1,12 @@
+## No limit on the tags (24 November 2026, asked; `REVIEW.md` 183)
+
+Asked: "fix this One known gap remains: a tag sent by a script or an old page still stops at 2,000 items without warning. - dont want any limits on tags especially since theyre folders now".
+
+- [x] The server keeps every tag and every item (no 2000 tags, 2000 a tag, 40,000 in all); a locked tag locks every path.
+- [x] A tag too large for one request goes in parts (`POST /api/tags`' `add`; `changesOf`), and a hub that drops the parts is found out.
+- [x] Organize refuses only past 500 collections.
+- [ ] Not run in full after it: the browser suite, `test:offline`; not measured on the small profile with a tag far past 2000 things; not built on Windows; not seen on the iPhone.
+
 # Hub — to do
 
 ## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 182)

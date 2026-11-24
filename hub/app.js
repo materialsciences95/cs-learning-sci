@@ -7,7 +7,7 @@ import { alikeSets, replacePlan, heldPath, secondsPlan, foldSame } from './js/al
 import { keptBy, keptSays, holdsKept, withoutKept, PROGRAMS as KEPT_PROGRAMS } from './js/keptby.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, dueItems } from './js/autokeep.js';
-import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
+import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, keyOf as tagKeyOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
@@ -16335,7 +16335,16 @@ async function sendGroups() {
         else {
           const { drop, pieces } = changesOf(groups, store.get('tagsSeen:' + root) || {});
           try {
-            for (let i = 0; i < pieces.length; i++) c = await api('/api/tags', 'POST', { base: i ? c.rev : base, set: pieces[i], drop: i ? [] : drop, log: i ? [] : log });
+            for (let i = 0; i < pieces.length; i++) {
+              const { set, add, expect } = pieces[i];
+              c = await api('/api/tags', 'POST', { base: i ? c.rev : base, set, ...(add.length ? { add } : {}), drop: i ? [] : drop, log: i ? [] : log });
+              // A large tag sent in parts (no limit on a tag: changesOf): the hub must hold what was sent so far, or it
+              // is one that does not know "add" yet, and the rest would be lost without a word.
+              for (const [k, n] of Object.entries(expect)) {
+                const had = (c?.tags || []).find((g) => tagKeyOf(g.tag) === k);
+                if (!had || (had.items || []).length < n) throw new Error('the hub kept only part of a large tag: it needs restarting with the new version');
+              }
+            }
           } catch (e) {
             if (e.status === 409 && e.data?.root) { if (root !== config.root) return; config = ours(e.data); store.set(configSlot(), config); bringTagsTogether(config); continue; }   // changed on the hub since: brought together, sent again
             if (e.status !== 404 && e.status !== 405) throw e;
@@ -18661,7 +18670,7 @@ async function orgBackup(copy) {
   return true;
 }
 // Why the plan cannot be applied: the hub's limits it would pass (none: it can).
-const orgOver = (plan, due) => overLimits(orgOutcome(plan, due), { shut: tagShut });
+const orgOver = (plan, due) => overLimits(orgOutcome(plan, due));
 // The tags and the collections as they would be once applied (for what auto-download would do).
 function orgOutcome(plan, due) {
   let g = groups, c = collections;

@@ -147,21 +147,49 @@ export const sumOf = (g) => {
 // The hub's tags as last seen here: each name (in lower case) and the sum of what it held.
 export const seenOf = (groups) => Object.fromEntries((groups || []).map((g) => [keyOf(g.tag), sumOf(g)]));
 // What of `groups` has to be sent for the hub, which last had `seen`, to have it: the tags new or changed, and the
-// names of those gone. Each piece of `set` is at most `most` characters of JSON (the hub takes bodies up to 512 KB).
+// names of those gone. Each piece is { set, add, expect }, at most `most` characters of JSON (the hub takes bodies up to
+// 512 KB). There is no limit on a tag (24 November 2026, asked): one too large for a piece goes as a set with its first
+// items, then as "add" pieces with the rest (POST /api/tags); `expect` is what that tag then holds on the hub, by name in
+// lower case, so a hub that does not know "add" (one not restarted) is found out rather than left short.
 export function changesOf(groups, seen = {}, most = 400000) {
   const now = new Map((groups || []).map((g) => [keyOf(g.tag), g]));
   const set = [...now.values()].filter((g) => !Object.hasOwn(seen, keyOf(g.tag)) || seen[keyOf(g.tag)] !== sumOf(g)).map(({ rev, ...g }) => g);
   const drop = Object.keys(seen).filter((k) => !now.has(k));
   const pieces = [];
-  let piece = [], size = 0;
+  let piece = { set: [], add: [], expect: {} }, size = 0;
+  const flush = () => { if (piece.set.length || piece.add.length) pieces.push(piece); piece = { set: [], add: [], expect: {} }; size = 0; };
   for (const g of set) {
     const n = JSON.stringify(g).length;
-    if (piece.length && size + n > most) { pieces.push(piece); piece = []; size = 0; }
-    piece.push(g);
-    size += n;
+    if (n <= most) {
+      if (size && size + n > most) flush();
+      piece.set.push(g);
+      size += n;
+      continue;
+    }
+    // Too large for one piece: its items in runs that fit, the first set, the rest added, each run a piece of its own.
+    flush();
+    const items = g.items || [], head = JSON.stringify({ ...g, items: [] }).length;
+    let run = [], runSize = head, first = true, sent = 0;
+    const out = () => {
+      sent += run.length;
+      const part = { ...g, items: run };
+      if (first) piece.set.push(part); else piece.add.push({ tag: g.tag, ts: g.ts, items: run });
+      piece.expect[keyOf(g.tag)] = sent;
+      first = false;
+      flush();
+      run = [];
+      runSize = head;
+    };
+    for (const it of items) {
+      const k = JSON.stringify(it).length + 1;
+      if (run.length && runSize + k > most) out();
+      run.push(it);
+      runSize += k;
+    }
+    out();
   }
-  if (piece.length) pieces.push(piece);
-  return { set, drop, pieces: pieces.length ? pieces : [[]] };
+  flush();
+  return { set, drop, pieces: pieces.length ? pieces : [{ set: [], add: [], expect: {} }] };
 }
 
 // A tag a file gives itself (its front matter) cannot be renamed in the hub: it is the file's. A rename of it is shown

@@ -86,8 +86,16 @@ check(eq(ch.set.map((g) => g.tag), ['b', 'new']) && eq(ch.drop, ['gone']), 'only
 check(!('rev' in changesOf([{ ...t('x', []), rev: 3 }], {}).set[0]), 'the hub\'s rev is not sent back');
 const many = Array.from({ length: 30 }, (_, i) => t('t' + i, Array.from({ length: 200 }, (_, k) => 'some/long/enough/path/' + k + '.md')));
 const big = changesOf(many, {}, 50000);
-check(big.pieces.length > 1 && big.pieces.flat().length === 30 && big.pieces.every((p) => JSON.stringify(p).length <= 50000 + 20000), 'a large change goes in pieces, every tag in one');
-check(eq(changesOf([], {}).pieces, [[]]), 'nothing to send is one empty piece (the records may still go)');
+check(big.pieces.length > 1 && big.pieces.flatMap((p) => p.set).length === 30 && big.pieces.every((p) => !p.add.length && JSON.stringify(p.set).length <= 50000), 'a large change goes in pieces, every tag in one');
+check(eq(changesOf([], {}).pieces, [{ set: [], add: [], expect: {} }]), 'nothing to send is one empty piece (the records may still go)');
+// No limit on a tag (24 November 2026, asked): one larger than a piece goes in parts, set with its first items, then added to.
+const huge = t('Huge', Array.from({ length: 5000 }, (_, k) => 'some/long/enough/path/' + k + '.md'));
+const parts = changesOf([t('small', ['1']), huge, t('after', ['2'])], {}, 50000).pieces;
+const hugeSet = parts.flatMap((p) => p.set).filter((g) => g.tag === 'Huge'), hugeAdd = parts.flatMap((p) => p.add);
+check(hugeSet.length === 1 && hugeAdd.length > 1 && hugeAdd.every((g) => g.tag === 'Huge'), 'a tag too large for a piece: set once, the rest added');
+check(eq([...hugeSet, ...hugeAdd].flatMap((g) => g.items.map((i) => i.target)), huge.items.map((i) => i.target)), 'every item of it is sent, once, in order');
+check(parts.every((p) => JSON.stringify({ set: p.set, add: p.add }).length <= 50000 + 200), 'each piece is within the size');
+check(parts.filter((p) => p.expect.huge).map((p) => p.expect.huge).at(-1) === 5000 && parts.flatMap((p) => p.set).map((g) => g.tag).includes('after'), 'what the hub then holds is expected, to the last; the tags around it are sent too');
 
 // A file's own tag shown under its new name.
 check(aliasOf('ch-6', [{ op: 'rename', from: 'ch-6', to: 'linear-algebra:ch-6', ts: 1 }]) === 'linear-algebra:ch-6', 'a file\'s own tag follows a rename');

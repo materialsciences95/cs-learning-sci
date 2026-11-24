@@ -1314,7 +1314,10 @@ static void list_changed(cJSON *settings, const char *list) {
 // file line by line. What a request holds is one tag (at most 2000 items), whatever the number of tags.
 // hub.json keeps what says how they changed: "rev", "revs" (above) and "tagLog" (records of renames, removals and
 // items taken out, for a device that was out of reach to apply to what it still has; the reader's js/tags.js).
-static const int TAGS_MOST = 2000, TAG_ITEMS_EACH = 2000, TAG_ITEMS_ALL = 40000, TAG_LOG_MOST = 1000;
+// No limit on how many tags there are or what a tag holds (24 November 2026, asked: "dont want any limits on tags
+// especially since theyre folders now"): each is read and written a tag at a time, so what a request holds is one tag;
+// a tag larger than a request's body is sent in parts (POST /api/tags' "add"). Only a request's bytes are bounded.
+static const int TAG_LOG_MOST = 1000;
 static const size_t TAG_NAME_MOST = 160, TAGS_BODY_MOST = 512u << 10;
 static bool plain_text(const cJSON *v, size_t most) {
   if (!cJSON_IsString(v) || !v->valuestring) return false;
@@ -1377,8 +1380,8 @@ static cJSON *clean_rule(const cJSON *rule, bool notes) {
 
 // A tag as a page sent it, cleaned: its name (text without control characters, up to 160 bytes: up to four levels
 // joined by ":"), when it was last added to, and its items, each what it is called and the address of what it is, and
-// when it was put there; up to 2000 items, and no more than `left` (counted down). Null when it is not a tag.
-static cJSON *clean_tag(const cJSON *grp, int &left) {
+// when it was put there; every item it has. Null when it is not a tag.
+static cJSON *clean_tag(const cJSON *grp) {
   const cJSON *tag = cJSON_GetObjectItemCaseSensitive(grp, "tag"), *items = cJSON_GetObjectItemCaseSensitive(grp, "items"), *ts = cJSON_GetObjectItemCaseSensitive(grp, "ts");
   if (!plain_text(tag, TAG_NAME_MOST) || !cJSON_IsArray(items)) return nullptr;
   cJSON *o = cJSON_CreateObject(), *list = cJSON_CreateArray();
@@ -1388,7 +1391,7 @@ static cJSON *clean_tag(const cJSON *grp, int &left) {
   const cJSON *it;
   cJSON_ArrayForEach(it, items) {
     const cJSON *label = cJSON_GetObjectItemCaseSensitive(it, "label"), *target = cJSON_GetObjectItemCaseSensitive(it, "target"), *its = cJSON_GetObjectItemCaseSensitive(it, "ts");
-    if (n >= TAG_ITEMS_EACH || left <= 0 || !plain_text(target, 1000)) continue;
+    if (!plain_text(target, 1000)) continue;
     cJSON *x = cJSON_CreateObject();
     cJSON_AddStringToObject(x, "label", plain_text(label, 200) ? label->valuestring : "");
     cJSON_AddStringToObject(x, "target", target->valuestring);
@@ -1396,7 +1399,6 @@ static cJSON *clean_tag(const cJSON *grp, int &left) {
     if (cJSON_IsNumber(its) && its->valuedouble >= 0) cJSON_AddNumberToObject(x, "ts", its->valuedouble);
     cJSON_AddItemToArray(list, x);
     n++;
-    left--;
   }
   cJSON_AddItemToObject(o, "items", list);
   return o;
@@ -1487,10 +1489,8 @@ static bool move_tags_out(cJSON *settings) {
   if (!is_file(tags_file())) {
     TagWriter w;
     const double rev = next_rev(settings);
-    int left = TAG_ITEMS_ALL;
     each_stored_tag(settings, [&](const cJSON *t, const string &) {
-      if (w.tags >= TAGS_MOST) return true;
-      Json clean(clean_tag(t, left));
+      Json clean(clean_tag(t));
       if (!clean.p) return true;
       cJSON_AddNumberToObject(clean.p, "rev", rev);
       w.line(dump(clean.p), cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(clean.p, "items")));
@@ -2670,8 +2670,8 @@ static bool lock_entry(const cJSON *l, LockRule &r) {
   if (cJSON_IsNumber(n) && n->valuedouble >= 1000 && n->valuedouble <= 5000000) r.rounds = static_cast<unsigned>(n->valuedouble);
   return lock_b64(r.salt, 64) && lock_b64(r.hash, 128);
 }
-// The paths a locked tag's items lead to are bounded as the tags are (TAG_ITEMS_ALL): never more than that in all.
-static const size_t LOCK_PATHS_MOST = 40000;
+// The paths a locked tag's or collection's items lead to: every one, as 64-bit hashes (8 bytes a path). Never cut: a
+// path left out would be served to a device that has not unlocked it (24 November 2026, when the tags' limits went).
 static std::shared_ptr<const LockSet> locks_now() {
   const string key = ROOT + "|" + std::to_string(settings_gen.load()) + "|" + stat_key(ROOT + "/hub.json") + "|" + stat_key(tags_file());
   {
@@ -2715,7 +2715,7 @@ static std::shared_ptr<const LockSet> locks_now() {
       if (!target.empty() && target[0] == '#') { if (target.size() > 1) names.insert(lower(target.substr(1))); return; }
       const string path = target_path(target);
       Strings parts;
-      if (!path.empty() && clean_parts(path, parts, false) && r.exact.size() + r.prefixes.size() < LOCK_PATHS_MOST) lock_path(r, join(parts), path.back() == '/');
+      if (!path.empty() && clean_parts(path, parts, false)) lock_path(r, join(parts), path.back() == '/');
     };
     cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(c, "items")) by_target(str_of(x, "target"));
     cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(c, "keep")) if (cJSON_IsString(x)) by_target(x->valuestring);
@@ -2725,7 +2725,6 @@ static std::shared_ptr<const LockSet> locks_now() {
     if (!names.empty()) set->tags = true;
     set->rules.push_back(std::move(r));
   }
-  size_t paths = 0;
   if (!tag_rules.empty()) each_stored_tag(cfg.p, [&](const cJSON *t, const string &) {
     const string name = lower(str_of(t, "tag"));
     for (const auto &[locked, at] : tag_rules) {
@@ -2735,9 +2734,8 @@ static std::shared_ptr<const LockSet> locks_now() {
       cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(t, "items")) {
         const string path = target_path(str_of(it, "target"));
         Strings parts;
-        if (path.empty() || paths >= LOCK_PATHS_MOST || !clean_parts(path, parts, false)) continue;
+        if (path.empty() || !clean_parts(path, parts, false)) continue;
         lock_path(r, join(parts), path.back() == '/');
-        paths++;
       }
     }
     return true;
@@ -5655,12 +5653,10 @@ static http::Response answer(http::Request &req) {
       });
       const double rev = next_rev(file.p);
       bool differs = false;
-      int left = TAG_ITEMS_ALL;
       TagWriter w;
       const cJSON *grp;
       cJSON_ArrayForEach(grp, groups) {
-        if (w.tags >= TAGS_MOST) break;
-        Json clean(clean_tag(grp, left));
+        Json clean(clean_tag(grp));
         if (!clean.p || (!closed.empty() && tag_closed(*lockset, closed, tag_key(clean.p))) || !seen.insert(tag_key(clean.p)).second) continue;
         auto had = stored.find(tag_key(clean.p));
         const bool same = had != stored.end() && had->second.first == tag_sum(clean.p);
@@ -6107,8 +6103,10 @@ static http::Response answer(http::Request &req) {
   // drops that was changed on the hub since then (its own "rev" is later), or one it sets that the hub does not have
   // while the tags changed since (renamed or dropped there, perhaps), refuses the whole change, 409 with the settings
   // as they are now; tags it does not touch may have changed without that. A tag set replaces the one of its
-  // name (in lower case) where it was, or is added last; one dropped goes. Refused, 413, past 2000 tags or 40,000 items
-  // in all, with nothing written; bodies up to 512 KB (a reader sends a larger change in pieces).
+  // name (in lower case) where it was, or is added last; one dropped goes. "add": [tags] puts the items of each after
+  // those of the tag of its name, stored or set in the same request (a tag too large for one body is sent so: set
+  // with its first items, then added to; guarded by base as a set is); one the hub does not have is refused, 409. No
+  // limit on the tags or their items; bodies up to 512 KB (a reader sends a larger change in pieces).
   if (p == "/api/tags" && m == "POST") {
     string text;
     if (int bad = req.read_body(text, TAGS_BODY_MOST)) return body_error(bad);
@@ -6127,13 +6125,23 @@ static http::Response answer(http::Request &req) {
     std::map<string, cJSON *> sent;   // owned by `keep`
     Json keep(cJSON_CreateArray());
     std::set<string> dropped;
-    int left = TAG_ITEMS_ALL;
     const cJSON *t;
     cJSON_ArrayForEach(t, set) {
-      cJSON *clean = clean_tag(t, left);
+      cJSON *clean = clean_tag(t);
       if (!clean) continue;
       cJSON_AddItemToArray(keep.p, clean);
       sent[tag_key(clean)] = clean;
+    }
+    // Items to add to a tag (its later parts), by name; a set of the same name in this request takes them after its own.
+    std::map<string, cJSON *> added;   // owned by `keep`
+    cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(body.p, "add")) {
+      cJSON *clean = clean_tag(t);
+      if (!clean) continue;
+      cJSON_AddItemToArray(keep.p, clean);
+      const string key = tag_key(clean);
+      if (sent.count(key)) { cJSON *to = cJSON_GetObjectItemCaseSensitive(sent[key], "items"), *it; cJSON *from = cJSON_GetObjectItemCaseSensitive(clean, "items"); while ((it = cJSON_DetachItemFromArray(from, 0))) cJSON_AddItemToArray(to, it); }
+      else if (added.count(key)) { cJSON *to = cJSON_GetObjectItemCaseSensitive(added[key], "items"), *it; cJSON *from = cJSON_GetObjectItemCaseSensitive(clean, "items"); while ((it = cJSON_DetachItemFromArray(from, 0))) cJSON_AddItemToArray(to, it); }
+      else added[key] = clean;
     }
     cJSON_ArrayForEach(t, drop) if (plain_text(t, TAG_NAME_MOST)) dropped.insert(lower(t->valuestring));
     // Nothing is changed, renamed or dropped under a lock this device has not unlocked (see tag_closed): as stored.
@@ -6141,6 +6149,7 @@ static http::Response answer(http::Request &req) {
       const std::vector<size_t> closed = closed_for(*lockset, device);
       for (auto at = sent.begin(); at != sent.end();) at = tag_closed(*lockset, closed, at->first) ? sent.erase(at) : std::next(at);
       for (auto at = dropped.begin(); at != dropped.end();) at = tag_closed(*lockset, closed, *at) ? dropped.erase(at) : std::next(at);
+      for (auto at = added.begin(); at != added.end();) at = tag_closed(*lockset, closed, at->first) ? added.erase(at) : std::next(at);
     }
     const double rev = next_rev(file.p);
     bool conflict = false;
@@ -6149,9 +6158,25 @@ static http::Response answer(http::Request &req) {
     int items = 0;
     each_stored_tag(file.p, [&](const cJSON *tag, const string &line) {
       const string key = tag_key(tag);
-      const bool touched = sent.count(key) || dropped.count(key);
+      const bool touched = sent.count(key) || dropped.count(key) || added.count(key);
       if (touched && tag_rev(tag) > base->valuedouble) { conflict = true; return false; }
       if (dropped.count(key) && !sent.count(key)) return true;
+      if (added.count(key)) {
+        // The stored tag with the items sent after its own: parsed here, one tag (the line is written anew).
+        Json with(cJSON_Duplicate(tag, 1));
+        cJSON *to = cJSON_GetObjectItemCaseSensitive(with.p, "items"), *from = cJSON_GetObjectItemCaseSensitive(added[key], "items"), *it;
+        if (!cJSON_IsArray(to)) { cJSON_DeleteItemFromObjectCaseSensitive(with.p, "items"); to = cJSON_AddArrayToObject(with.p, "items"); }
+        while ((it = cJSON_DetachItemFromArray(from, 0))) cJSON_AddItemToArray(to, it);
+        const cJSON *ts = cJSON_GetObjectItemCaseSensitive(added[key], "ts");
+        if (cJSON_IsNumber(ts)) { cJSON_DeleteItemFromObjectCaseSensitive(with.p, "ts"); cJSON_AddNumberToObject(with.p, "ts", ts->valuedouble); }
+        cJSON_DeleteItemFromObjectCaseSensitive(with.p, "rev");
+        cJSON_AddNumberToObject(with.p, "rev", rev);
+        const int n = cJSON_GetArraySize(to);
+        w.line(dump(with.p), n);
+        items += n;
+        placed.insert(key);
+        return true;
+      }
       if (sent.count(key)) {
         cJSON *with = sent[key];
         cJSON_DeleteItemFromObjectCaseSensitive(with, "rev");
@@ -6171,6 +6196,8 @@ static http::Response answer(http::Request &req) {
     // there since (another device's rename takes the old name away), so that is refused too, for the device to bring
     // its list together with the hub's records first. A tag new on both sides is joined the same way.
     if (!conflict && list_rev(file.p, "tags") > base->valuedouble) for (auto &kv : sent) if (!placed.count(kv.first)) { conflict = true; break; }
+    // Items added to a tag the hub does not have (taken away since, or never there): refused, for the device to send it whole.
+    if (!conflict) for (auto &kv : added) if (!placed.count(kv.first)) { conflict = true; break; }
     if (conflict) return config_response(device, 409);
     for (auto &kv : sent) {
       if (placed.count(kv.first)) continue;
@@ -6180,7 +6207,6 @@ static http::Response answer(http::Request &req) {
       w.line(dump(kv.second), n);
       items += n;
     }
-    if (w.tags > TAGS_MOST || items > TAG_ITEMS_ALL) return http::error(413, "too many tags: at most 2000 tags, holding 40,000 items in all");
     if (!w.finish()) return http::error(500, "could not save");
     cJSON_DeleteItemFromObjectCaseSensitive(file.p, "tags");
     cJSON_DeleteItemFromObjectCaseSensitive(file.p, "groups");
