@@ -13673,8 +13673,6 @@ async function wrPieceRows(query) {
     if (rows.length > 200) break;
   }
   if (!q.length) rows.push({ label: 'A new piece', target: 'writing:', doc: 'starting with this note', group: 'Pieces' });
-  const box = notePicker.element.querySelector('.mg-pk-find');
-  if (box) box.placeholder = 'Find a piece of Writings or a heading in one';
   return rows;
 }
 async function wrLinkNote(id, target) {
@@ -15420,6 +15418,14 @@ function paintPhoneBar() {
 document.body.classList.toggle('phoneCards', !!view.phoneCards);
 function pageMenu() {
   const pane = state.active, p = state.panes[pane], path = p?.active, out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
+  // With the quick buttons below, ‹ › are here rather than in the row ("... holds left and right"): greyed with how
+  // many lie each way, and the menu opens again after a step, for going back and forth.
+  if (document.body.classList.contains('qbar') && (p?.tabs?.length || 0) > 1) {
+    const at = Math.max(0, p.tabs.indexOf(path)), before = at, after = p.tabs.length - at - 1;
+    const step = (d) => () => { if (stepTab(d)) setTimeout(() => $('mMore').click(), 0); };
+    out.push(['‹ Tab before' + (before ? ` · ${before}` : ''), before ? step(-1) : null, false, 'This is the first tab.']);
+    out.push(['Next tab ›' + (after ? ` · ${after}` : ''), after ? step(1) : null, false, 'This is the last tab.']);
+  }
   if (path && findable(path)) put('Find in this page', () => openFind());
   if (path && isPdf(path)) {
     put(state.pdfTools ? 'Put this PDF’s controls away' : 'This PDF’s controls (size, theme, keep)', () => $('mTools').click());
@@ -21092,9 +21098,9 @@ linkBtn.onclick = () => { if (picker.shown) return picker.close(); askLink({ at:
 // as they were. ⌘3 is "#" on the idle line already (tagBtn), and the text size is in ◐ (showLook).
 const QUICK_ICON = {
   find: SEEK_ICON,
+  music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   themes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
   apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/></svg>',
-  music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   notes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   prevTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>',
   nextTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg>',
@@ -21130,8 +21136,11 @@ $('composer').querySelector('.inner').prepend(quickRow);
 // opens the nav on the bottom left - maybe find icon can just turn into a small button that says find in tiny
 // letters"; "maybe turn it into a settings toggle to be on by default"): on a phone with the setting on (view.quickBar,
 // "quick buttons below"), the top bar's own buttons, the same elements, are moved into the row: the list's (☰, or the
-// search's magnifier in Search mode) first, then "find" in small letters, the row's own, the notes in place of its
-// notes, and ⋯ last; the top bar keeps back and the page's name. The row is out on a document too, and stays out as
+// search's magnifier in Search mode) first, then "find" in small letters, the music, the look, the apps, the notes in
+// place of its notes, ⋯, × and the settings' gear last (24 November 2026, asked: "nav, find , music, theme, apps,
+// notes, x, gear"; "... holds left and right"): the tabs' ‹ › are not in the row then but the first two lines of ⋯'s
+// menu, which opens again after a step so the tabs can be gone back and forth (pageMenu); the top bar keeps back and
+// the page's name. The row is out on a document too, and stays out as
 // the tabs are stepped through. Off, or on a computer, they are where they were.
 const BAR_HOME = ['mBack', 'mFiles', 'mHead', 'mTools', 'mFind', 'mNotes', 'mMore'];
 function placeBar() {
@@ -21139,7 +21148,7 @@ function placeBar() {
   document.body.classList.toggle('qbar', on);
   const files = $('mFiles'), find = $('mFind'), notes = $('mNotes'), more = $('mMore');
   if (on) {
-    if (files.parentElement !== quickRow) { quickRow.prepend(files, find); quickRow.querySelector('[data-key="notes"]').after(notes); quickRow.append(more); }
+    if (files.parentElement !== quickRow) { quickRow.prepend(files, find); quickRow.querySelector('[data-key="notes"]').after(notes); quickRow.querySelector('[data-key="closeTab"]').before(more); }
     find.textContent = 'find';
   } else if (files.parentElement === quickRow) {
     $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
@@ -22383,9 +22392,9 @@ const picker = new Picker(pickerOpts);
 // can be deleted from Writings and it'll auto unlink on the notes panel"). Its rows are the pieces and their headings
 // (wrPieceRows); one pressed puts the note in the piece as "Send to Writings…" does (wrEmbedNote). Nothing is written
 // into the note: the panel's "in Writings" line under it is read from the pieces (wrEmbedded), so a note taken out of
-// the piece in Writings is unlinked there by itself. The engine's picker knows three kinds by name; a fourth is drawn
-// from `labels` the same way (its search box says "Find a document" until the engine has a word for it: TODO.md).
-const notePicker = new Picker({ ...pickerOpts, kinds: ['annotation', 'document', 'web', 'writings'], labels: { writings: 'Writings' } });
+// the piece in Writings is unlinked there by itself. A kind of the reader's own, as the engine's picker takes since
+// 0.11.0: its tab and its find box's words from `labels`.
+const notePicker = new Picker({ ...pickerOpts, kinds: ['annotation', 'document', 'web', 'writings'], labels: { writings: 'Writings', 'find:writings': 'Find a piece of Writings or a heading in one' } });
 const pickerShown = () => picker.shown || notePicker.shown;
 function askLink(ask) {
   if (looking) return;
