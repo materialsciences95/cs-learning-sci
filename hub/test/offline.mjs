@@ -3409,10 +3409,37 @@ async function ownOff(name, userAgent) {
       await p.waitForTimeout(300);
       const f3 = await fx();
       check(f3.pop === 'false' && f3.glow === 'false' && f3.accent2 === f0.accent2 && f3.title !== f1.accent2 && !f3.tinted, `  and let go of: the theme as it was (${JSON.stringify(f3)})`);
+      // The accent's hue on the ring and the ripples' strength (asked: "a rainbow diagram i can pick around"; "a ripple
+      // effect intensity slider… a little stronger on phone"): the keys move the hue, "auto" puts it back; the ripples
+      // start stronger on a phone and are deeper at 200%; both kept over a reload with the server still off.
+      const rg = () => p.evaluate(() => {
+        const cs = getComputedStyle(document.documentElement), d = document.getElementById('drape'), ring = document.getElementById('ownRing');
+        let most = 0;
+        if (d && !d.hidden) { const px = d.getContext('2d').getImageData(0, 0, d.width, d.height).data; for (let k = 3; k < px.length; k += 4) most = Math.max(most, px[k]); }
+        return { now: +ring.getAttribute('aria-valuenow'), text: ring.getAttribute('aria-valuetext'), accent: cs.getPropertyValue('--accent').trim(), auto: document.getElementById('ownHueAuto').getAttribute('aria-pressed'), ripple: document.getElementById('ownRipple').value, most };
+      });
+      const r0 = await rg();
+      await p.evaluate(() => { const r = document.getElementById('ownRing'); r.focus(); for (const key of ['PageUp', 'PageUp', 'ArrowRight']) r.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+      await p.waitForTimeout(300);
+      const r1 = await rg();
+      check(r0.auto === 'true' && /worked out/.test(r0.text) && r1.auto === 'false' && r1.now === (r0.now + 65) % 360 && r1.accent !== r0.accent, `  the ring: the keys turn the accent's hue, worked out at first (${r0.now} → ${r1.now}, ${r0.accent} → ${r1.accent})`);
+      check(r0.ripple === (phone ? '1.3' : '1'), `  the ripples ${phone ? 'a little stronger on a phone' : 'as they were on a computer'} until moved (${r0.ripple})`);
+      await p.evaluate(() => { const r = document.getElementById('ownRipple'); r.value = '2'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); });
+      await p.waitForTimeout(400);
+      const r2 = await rg();
+      check(r2.ripple === '2' && r2.most > r0.most, `  the ripples at 200%: the cloth deeper (${r0.most} → ${r2.most} of 255 at its most)`);
+      await start();
+      const r3 = await rg();
+      check(r3.now === r1.now && r3.accent === r2.accent && r3.ripple === '2', `  the hue and the ripples kept over a reload with the server still off (${JSON.stringify(r3)})`);
+      await p.evaluate(() => document.getElementById('ownHueAuto').click());
+      await p.evaluate(() => { const r = document.getElementById('ownRipple'); r.value = '1'; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); });
+      await p.waitForTimeout(300);
+      const r4 = await rg();
+      check(r4.auto === 'true' && r4.now === r0.now && r4.ripple === '1', `  "auto": the hue worked out again (${r4.now})`);
       if (!phone) {
         await p.keyboard.press('Alt+8');
         await p.waitForSelector('.lookMenu', { timeout: 5000 });
-        const lk = await p.evaluate(() => ({ lines: [...document.querySelectorAll('.lookMenu .lookList button')].map((b) => b.dataset.value).filter((v) => v === 'yellow' || v === 'custom'), box: !!document.querySelector('.lookMenu #ownBox:not([hidden])'), fx: !!document.querySelector('.lookMenu #ownBox #ownPop') && !!document.querySelector('.lookMenu #ownBox #ownGlow') }));
+        const lk = await p.evaluate(() => ({ lines: [...document.querySelectorAll('.lookMenu .lookList button')].map((b) => b.dataset.value).filter((v) => v === 'yellow' || v === 'custom'), box: !!document.querySelector('.lookMenu #ownBox:not([hidden])'), fx: !!document.querySelector('.lookMenu #ownBox #ownPop') && !!document.querySelector('.lookMenu #ownBox #ownGlow') && !!document.querySelector('.lookMenu #ownBox #ownRing') && !!document.querySelector('.lookMenu #ownBox #ownRipple') }));
         await p.evaluate(() => { const i = document.getElementById('ownHex'); i.value = '#2a1f3d'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
         await p.keyboard.press('Escape');
         const after = await look(p);

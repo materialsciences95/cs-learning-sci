@@ -6020,19 +6020,24 @@ const checks = [
     // Pop and glow (24 November 2026, REVIEW.md 189): a device that has set neither takes them from the hub's look; one
     // that set a switch by hand keeps its own, whatever the hub's look says after.
     const cfg = await api('/api/config');
-    await api('/api/config', 'PUT', { look: { ...(cfg.look || {}), theme: 'custom', own: 'ffd6a5', ownFx: 'pop-glow' } });
+    await api('/api/config', 'PUT', { look: { ...(cfg.look || {}), theme: 'custom', own: 'ffd6a5', ownFx: 'pop-glow-h210' } });
     const p = await page(t);
     await open(p, 'FRONTPAGE.md');
     await until(p, () => document.getElementById('ownPop').getAttribute('aria-pressed') === 'true');
     const took = await p.evaluate(() => [document.getElementById('ownPop').getAttribute('aria-pressed'), document.getElementById('ownGlow').getAttribute('aria-pressed')]);
-    check(t, took.join() === 'true,true', `a device that has set neither takes both from the hub (${took.join()})`);
+    await until(p, () => document.getElementById('ownRing').getAttribute('aria-valuenow') === '210');
+    const hue = await p.evaluate(() => document.getElementById('ownRing').getAttribute('aria-valuetext'));
+    check(t, took.join() === 'true,true' && hue === '210 degrees', `a device that has set neither takes both from the hub, and the accent's hue picked on another (${took.join()}, ${hue})`);
+    await p.waitForTimeout(1500);
+    check(t, (await api('/api/config')).look.ownFx === 'pop-glow-h210', 'the look as it was taken is what is sent back');
     await p.evaluate(() => document.getElementById('ownGlow').click());   // set by hand: off
     await p.waitForTimeout(1500);   // the look is sent after a pause
-    await api('/api/config', 'PUT', { look: { ...(await api('/api/config')).look, ownFx: 'pop-glow' } });   // another device's, after
+    await api('/api/config', 'PUT', { look: { ...(await api('/api/config')).look, ownFx: 'pop-glow-h30' } });   // another device's, after
     await open(p, 'FRONTPAGE.md');
     await p.waitForTimeout(800);
     const kept = await p.evaluate(() => [document.getElementById('ownPop').getAttribute('aria-pressed'), document.getElementById('ownGlow').getAttribute('aria-pressed')]);
-    check(t, kept.join() === 'true,false', `a switch set by hand is kept over the hub's look after a reload, and the other as it was taken (${kept.join()})`);
+    const keptHue = await p.evaluate(() => document.getElementById('ownRing').getAttribute('aria-valuenow'));
+    check(t, kept.join() === 'true,false' && keptHue === '210', `a switch set by hand is kept over the hub's look after a reload, and the other and the hue as they were taken (${kept.join()}, ${keptHue})`);
     await api('/api/config', 'PUT', { look: cfg.look || {} });
   }],
   ['a file updated', async (t) => {

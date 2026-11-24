@@ -102,11 +102,12 @@ function reach([L, C, h], on, bar, light) {
  * cleaned; `base` the colour the paper moves around (the same, but for a mid colour, `lifted`); `stops` the colours
  * it passes through, the first `base`; `tokens` the theme's colour tokens, without the `--`.
  */
-export function tintTheme(asked, { pop = false, glow = false } = {}) {
+export function tintTheme(asked, { pop = false, glow = false, hue = null, ripple = 1 } = {}) {
   const hex = cleanHex(asked) || DEFAULT;
   let [L, C, h] = toOklch(hex);
   const light = luminance(hex) >= Math.sqrt(LIGHT_LUM * DARK_LUM);
-  const sheen = glow ? glowOf(hex, light) : null;   // from the colour asked, so the sheen does not move as the paper lifts
+  const turn = cleanHue(hue), folds = cleanRipple(ripple), strength = DRAPE_STRENGTH * folds;
+  const sheen = glow ? glowOf(hex, light, folds) : null;   // from the colour asked, so the sheen does not move as the paper lifts
   // Near white or black there is no room on one side: the drift's lightness goes the other way (a white paper moves
   // into its tints, never past white, where it would stand still).
   const top = Math.max(...DRIFT.map(([, dl]) => dl));
@@ -115,7 +116,7 @@ export function tintTheme(asked, { pop = false, glow = false } = {}) {
   // Every point held to its side of the line: the whole drift lifted (or deepened) together until its farthest point
   // is, so it keeps its shape. A colour already on its side is left exactly as it is.
   // (Measured as text is seen: black on a light paper, white on a dark, under the cloth's layers too, at INK_LEAST:1.)
-  const on = (s) => draped(s, light, DRAPE_STRENGTH, sheen).every((x) => ratioOn(light ? '#000000' : '#ffffff', x) >= INK_LEAST);
+  const on = (s) => draped(s, light, strength, sheen).every((x) => ratioOn(light ? '#000000' : '#ffffff', x) >= INK_LEAST);
   let stops = points(L), L0 = L;
   for (let i = 0; i < 200 && !on(stops); i++) { L0 += light ? 0.004 : -0.004; stops = points(L0); }
   if (!on(stops)) stops = stops.map((x) => (on([x]) ? x : light ? fromOklch([lightnessFor(LIGHT_LUM, 0, h, true), 0, h]) : fromOklch([lightnessFor(DARK_LUM, 0, h, false), 0, h])));
@@ -124,13 +125,17 @@ export function tintTheme(asked, { pop = false, glow = false } = {}) {
   [L, C, h] = toOklch(base);
   if (C < 0.02) [, , h] = toOklch(hex);
   const paper = stops;
-  stops = draped(stops, light, DRAPE_STRENGTH, sheen);   // every token measured on the cloth's folds too: its shadows and its lights (and the glow's sheen)
+  stops = draped(stops, light, strength, sheen);   // every token measured on the cloth's folds too: its shadows and its lights (and the glow's sheen)
   const ink0 = light ? [0.24, Math.min(0.05, C * 0.5), h] : [0.95, Math.min(0.03, C * 0.4), h];
   const ink = reach(ink0, stops, 10, light);
   const away = (dh, l, c, bar) => reach([light ? l : 1 - l + 0.12, c, h + dh], stops, bar, light);
   const muted = reach([light ? 0.42 : 0.8, Math.min(0.06, C * 0.6), h], stops, 5, light);
-  const accent = away(180, 0.46, 0.15, 4.6);
-  const accent2 = fromOklch([light ? 0.6 : 0.78, 0.17, h + 180]);
+  // The accent's hue: the far side of the paper's, or the one picked on the ring (`hue`), which the pop takes too.
+  // On dark paper a yellow at the accent's usual lightness is olive (24 November 2026, asked about #1d163e's): the
+  // nearer its hue is to yellow, the lighter it starts, as a yellow is seen bright or not as yellow at all.
+  const aHue = turn === null ? h + 180 : turn, yellow = light ? 0 : Math.max(0, Math.cos(((aHue - YELLOW_HUE) * Math.PI) / 180)) ** 3;
+  const accent = reach([light ? 0.46 : 0.66 + 0.12 * yellow, 0.15, aHue], stops, 4.6, light);
+  const accent2 = fromOklch([light ? 0.6 : 0.78, 0.17, turn === null ? h + 180 : turn]);
   const code = { 'c-kw': away(300, 0.44, 0.14, 4.6), 'c-str': away(145 - h, 0.46, 0.12, 4.6), 'c-com': reach([light ? 0.48 : 0.75, Math.min(0.04, C * 0.4), h], stops, 4.6, light),
     'c-num': away(60 - h, 0.48, 0.13, 4.6), 'c-fn': away(255 - h, 0.45, 0.13, 4.6), 'c-type': away(300 - h, 0.45, 0.13, 4.6) };
   const state = { ok: away(145 - h, 0.47, 0.13, 4.6), bad: away(28 - h, 0.47, 0.17, 4.6), wait: away(70 - h, 0.47, 0.12, 4.6),
@@ -145,13 +150,36 @@ export function tintTheme(asked, { pop = false, glow = false } = {}) {
   };
   // Pop: the second colour as the Panel themes have it, near the opposite of the paper and as vivid as a screen shows,
   // for titles, what is pressed and the small marks; links and text are as they were.
+  const grey = toOklch(hex)[1] < 0.02;
+  let hueAuto = (h + 180) % 360;
   if (pop) {
-    const p = popOf(toOklch(hex)[1] < 0.02 ? null : h, light, stops);
+    const p = popOf(grey ? null : h, light, stops, turn);
     Object.assign(tokens, { accent2: p.colour, press: p.colour, 'press-ink': p.ink, 'title-ink': p.colour });
+    hueAuto = turn === null ? p.hue : popOf(grey ? null : h, light, stops).hue;
   }
   // The thread of soft edges' stitches, as Pale Sky's are its gold: the links' colour, or the pop's when it is on.
   tokens.stitch = pop ? tokens.accent2 : tokens.accent;
-  return { hex, base, light, stops: paper, tokens, lifted: base !== hex, pop: !!pop, glow: sheen };
+  return { hex, base, light, stops: paper, tokens, lifted: base !== hex, pop: !!pop, glow: sheen, hue: turn, hueAuto: Math.round(hueAuto) % 360, ripple: folds, strength };
+}
+
+// The accent's hue picked by hand (24 November 2026, asked: "a color picker for the accent color after it does its
+// auto calculations, a rainbow diagram i can pick around"): a whole number of degrees of OKLCH hue, 0 to 359, or null
+// for the hue worked out from the paper. Only the hue is the user's: how light and how vivid it is is still worked out,
+// so it keeps its bar on every colour the paper passes through, as the automatic one does.
+export function cleanHue(v) {
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? ((Math.round(n) % 360) + 360) % 360 : null;
+}
+// How strong the cloth's ripples are (24 November 2026, asked: "a ripple effect intensity slider… a little stronger on
+// phone, but I'd like to be able to vary it when I want"): a share of DRAPE_STRENGTH, 0 (no folds) to RIPPLE_MOST, in
+// tenths. The paper and every colour are measured at the strength chosen, so text keeps its bar at any of them.
+export const RIPPLE_MOST = 2;
+const YELLOW_HUE = 105;   // OKLCH's yellow, where the accent on dark paper starts lightest
+export const RIPPLE_PHONE = 1.3;
+export function cleanRipple(v) {
+  const n = Number(v);
+  return v === null || v === undefined || v === '' || !Number.isFinite(n) ? 1 : Math.round(Math.min(RIPPLE_MOST, Math.max(0, n)) * 10) / 10;
 }
 
 // ---- pop and glow (24 November 2026, asked: two switches on top of the theme) -----------------------------------
@@ -167,7 +195,7 @@ export const POP_TURN = 165;
 export const POP_BAR = 3.05;   // 3:1, with room for the canvas's whole-number alpha and the browser's 8-bit mixing
 const POP_GREY_HUE = 345;
 export const POP_LEEWAY = 25;
-function popOf(h, light, on) {
+function popOf(h, light, on, fixed = null) {
   // The turn from POP_TURN - POP_LEEWAY to + POP_LEEWAY (the Panel themes span 120 to 178) that keeps the most
   // chroma once it stands POP_BAR:1 from the paper; within a little of the most, the one nearest POP_TURN.
   // At a hue, the lightness (of those a screen can show it vivid at, on this side of the paper) that keeps the most
@@ -180,11 +208,13 @@ function popOf(h, light, on) {
     }
     return best || { colour: fromOklch([light ? 0.3 : 0.94, 0.4, hue]), chroma: 0 };
   };
-  const turns = h === null ? [0] : Array.from({ length: (2 * POP_LEEWAY) / 5 + 1 }, (_, i) => i * 5 - POP_LEEWAY);
-  const tried = turns.map((d) => ({ d, ...fit(h === null ? POP_GREY_HUE : (h + POP_TURN + d + 360) % 360) }));
+  // A hue picked by hand (`fixed`) is taken as it is: only its lightness is fitted.
+  const turns = h === null || fixed !== null ? [0] : Array.from({ length: (2 * POP_LEEWAY) / 5 + 1 }, (_, i) => i * 5 - POP_LEEWAY);
+  const hueOf = (d) => (fixed !== null ? fixed : h === null ? POP_GREY_HUE : (h + POP_TURN + d + 360) % 360);
+  const tried = turns.map((d) => ({ d, hue: hueOf(d), ...fit(hueOf(d)) }));
   const most = Math.max(...tried.map((x) => x.chroma));
-  const { colour } = tried.filter((x) => x.chroma >= most - 0.02).sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0];
-  return { colour, ink: ratio(colour, '#000000') >= ratio(colour, '#ffffff') ? '#000000' : '#ffffff' };
+  const { colour, hue } = tried.filter((x) => x.chroma >= most - 0.02).sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0];
+  return { colour, hue, ink: ratio(colour, '#000000') >= ratio(colour, '#ffffff') ? '#000000' : '#ffffff' };
 }
 
 // Glow (asked with a picture: paint swatches, a fluorescent orange, pinks and greens with a gold sheen, a blue with a
@@ -193,10 +223,10 @@ function popOf(h, light, on) {
 // dark paper it is the colour itself, vivid, as a fluorescent paint glows. How much of it, at most, in `most`: the
 // theme's colours are measured under it, text and paper alike (`draped`, `ratioOn`).
 export const GLOW_SPREAD = 50;
-function glowOf(hex, light) {
+function glowOf(hex, light, folds = 1) {
   const [, C, h] = toOklch(hex), c = C < 0.02 ? 0 : light ? 0.09 : 0.4;
   const at = (dh) => fromOklch(light ? [0.97, c, h + dh] : [0.62, c, h + dh]);
-  return { a: at(GLOW_SPREAD), b: at(-GLOW_SPREAD), mid: at(0), fold: light ? 0.14 : 0.1, bloom: light ? 0.14 : 0.1, most: light ? 0.2 : 0.14 };
+  return { a: at(GLOW_SPREAD), b: at(-GLOW_SPREAD), mid: at(0), fold: (light ? 0.14 : 0.1) * folds, bloom: light ? 0.14 : 0.1, most: light ? 0.2 : 0.14 };
 }
 
 // The cloth over the paper (24 November 2026, asked: "ripples/folds/draped/drapery cloth texture, not like cross

@@ -27,7 +27,7 @@ import { compile as compileName, partsOf as nameParts, plan as namePlan, format 
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
@@ -276,7 +276,11 @@ function adoptLook() {
   if (look) {
     if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
     if (fresh.own && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
-    if (fresh.ownFx && /^(none|pop|glow|pop-glow)$/.test(look.ownFx)) for (const k of ['pop', 'glow']) setOwnHow(k, look.ownFx.split('-').includes(k), false);   // the switches, by a flag of their own: set by hand here, never overruled
+    const fx = typeof look.ownFx === 'string' && look.ownFx.match(/^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?$/);
+    if (fresh.ownFx && fx) {   // the switches and the accent's hue, by a flag of their own: set by hand here, never overruled
+      for (const k of ['pop', 'glow']) setOwnHow(k, fx[1].split('-').includes(k), false);
+      setOwnHow('hue', fx[2] && +fx[2] < 360 ? cleanHue(fx[2]) : null, false);
+    }
     if (fresh.theme && (look.theme === HC_FROM || [...$('theme').options].some((o) => o.value === look.theme))) setTheme(look.theme);
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
     if (fresh.panes) {
@@ -588,12 +592,17 @@ let ownHex = cleanHex(store.get('ownColour')) || OWN_DEFAULT;
 let ownFavs = cleanFavourites(store.get('ownFavs'));
 // Pop and glow (24 November 2026, asked: "an optional toggle on top"; "Glow will also be a toggle optional on top"),
 // each a switch under the colour, kept on the device and sent with the look as `ownFx` ("pop", "glow", "pop-glow",
-// "none"): one value, not two, since the hub keeps 16 a look.
-const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true };
-const ownFx = () => [ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none';
+// "none"): one value, not two, since the hub keeps 16 a look. The accent's hue picked on the ring (24 November 2026,
+// asked: "a color picker for the accent color after it does its auto calculations, a rainbow diagram i can pick
+// around") goes in the same value, "-h" and its degrees after the switches ("pop-h210"), none while it is worked out.
+// The ripples' strength (asked the same day: "a ripple effect intensity slider… a little stronger on phone, but I'd
+// like to be able to vary it") is this device's alone (`ownRipple`), a phone's a little stronger until one is chosen.
+const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')),
+  ripple: store.get('ownRipple') == null ? (matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? RIPPLE_PHONE : 1) : cleanRipple(store.get('ownRipple')) };
+const ownFx = () => ([ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none') + (ownHow.hue === null ? '' : '-h' + ownHow.hue);
 let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
 let ownMemo = null;
-const ownMade = () => (ownMemo?.hex === ownHex && ownMemo.pop === ownHow.pop && !!ownMemo.glow === ownHow.glow ? ownMemo : (ownMemo = tintTheme(ownHex, ownHow)));
+const ownMade = () => (ownMemo?.hex === ownHex && ownMemo.pop === ownHow.pop && !!ownMemo.glow === ownHow.glow && ownMemo.hue === ownHow.hue && ownMemo.ripple === ownHow.ripple ? ownMemo : (ownMemo = tintTheme(ownHex, ownHow)));
 function ownStyle() {
   let st = document.getElementById('ownTheme');
   if (!st) { st = document.createElement('style'); st.id = 'ownTheme'; document.head.append(st); }
@@ -624,6 +633,9 @@ function paintOwn() {
     return line;
   }));
   for (const k of ['pop', 'glow']) $(k === 'pop' ? 'ownPop' : 'ownGlow').setAttribute('aria-pressed', ownHow[k]);
+  paintRing(t);
+  if (document.activeElement !== $('ownRipple')) $('ownRipple').value = ownHow.ripple;
+  $('ownRippleSays').textContent = Math.round(ownHow.ripple * 100) + '%';
   $('ownSays').textContent = t.lifted ? `Text does not read well enough on ${t.hex}, so the paper moves around ${t.base}, the nearest colour it does.` : '';
   for (const sw of document.querySelectorAll('.lookList [data-value="custom"] .lookSw')) Object.assign(sw.style, { background: t.base, color: t.tokens.ink, borderColor: t.tokens.accent });
   if (!box.closest('.lookMenu')) box.hidden = !document.querySelector('[data-theme="custom"]');
@@ -650,18 +662,70 @@ $('ownPick').addEventListener('change', () => setOwn($('ownPick').value));
 $('ownHex').addEventListener('input', () => { const h = cleanHex($('ownHex').value); $('ownHex').setAttribute('aria-invalid', !h && $('ownHex').value.trim() !== ''); if (h) ownSoon(h); });
 $('ownHex').addEventListener('change', () => { if (cleanHex($('ownHex').value)) setOwn($('ownHex').value); $('ownHex').value = ownHex; $('ownHex').removeAttribute('aria-invalid'); });
 $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('ownHex').dispatchEvent(new Event('change')); } });
-// A switch pressed: the theme made again with it, and the cloth drawn again (the glow is in it).
-function setOwnHow(k, on, keep = true) {
-  if (ownHow[k] === on) return;
-  ownHow[k] = on;
-  if (keep) { store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); }   // both: the other may have come from the hub
-  ownStyle();
-  applyContrast();
-  dressBooks();
-  paintOwn();
-  ownChosen?.();
-  if (keep) pushLook();
+// A switch pressed, a hue picked, the ripples moved: the theme made again with it, and the cloth drawn again (the glow
+// and the ripples are in it). `keep` also when nothing changed: the end of a drag keeps what its steps showed.
+function setOwnHow(k, v, keep = true) {
+  if (ownHow[k] !== v) {
+    ownHow[k] = v;
+    ownStyle();
+    applyContrast();
+    dressBooks();
+    paintOwn();
+    ownChosen?.();
+  }
+  if (!keep) return;
+  if (k === 'ripple') { store.set('ownRipple', ownHow.ripple); return; }   // this device's alone: not in the look
+  store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue);   // all: the others may have come from the hub
+  pushLook();
 }
+// One a frame while a drag or a slider goes, the last always.
+const ownHowNext = {};
+let ownHowFrame = 0;
+function ownHowSoon(k, v) { ownHowNext[k] = v; if (!ownHowFrame) ownHowFrame = requestAnimationFrame(() => { ownHowFrame = 0; for (const [x, y] of Object.entries(ownHowNext)) setOwnHow(x, y, false); for (const x in ownHowNext) delete ownHowNext[x]; }); }
+function ownHowNow(k, v) { delete ownHowNext[k]; setOwnHow(k, v); }   // the last of a drag: kept, and no step after it
+// The ring of hues (#ownRing): OKLCH's hues round it, 0 at the top and clockwise, as the colours are mixed; its dot the
+// accent's hue now, its small mark the hue worked out from the paper, its middle the accent itself (or the pop, when on).
+// Dragged or pressed, the hue under the finger; the arrows 5 degrees, Page Up and Down 30, Delete or "auto" back to
+// what is worked out. Only the hue is picked: the theme still fits its lightness so every token keeps its bar.
+const RING_HUES = Array.from({ length: 13 }, (_, i) => fromOklch([0.72, 0.13, i * 30]) + ' ' + i * 30 + 'deg').join(', ');
+$('ownRing').style.setProperty('--ring', `conic-gradient(${RING_HUES})`);
+function paintRing(t) {
+  const ring = $('ownRing'), now = t.hue ?? t.hueAuto, mark = (e, h) => e.style.setProperty('--at', h + 'deg');
+  mark($('ownRingDot'), now);
+  mark($('ownRingAuto'), t.hueAuto);
+  $('ownRingMid').style.background = t.pop ? t.tokens.accent2 : t.tokens.accent;
+  ring.setAttribute('aria-valuenow', now);
+  ring.setAttribute('aria-valuetext', `${now} degrees${t.hue === null ? ', worked out from the paper' : ''}`);
+  $('ownHueAuto').setAttribute('aria-pressed', t.hue === null);
+  $('ownHueAuto').disabled = t.hue === null;
+}
+function ringHue(e) {
+  const r = $('ownRing').getBoundingClientRect(), x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
+  return cleanHue((Math.atan2(x, -y) * 180) / Math.PI);
+}
+$('ownRing').addEventListener('pointerdown', (e) => {
+  if (e.button > 0) return;
+  e.preventDefault();
+  const ring = $('ownRing');
+  ring.focus({ preventScroll: true });
+  ring.setPointerCapture?.(e.pointerId);
+  ownHowSoon('hue', ringHue(e));
+  const move = (m) => ownHowSoon('hue', ringHue(m));
+  const up = (u) => { ring.removeEventListener('pointermove', move); ring.removeEventListener('pointerup', up); ring.removeEventListener('pointercancel', up); ownHowNow('hue', u.type === 'pointerup' ? ringHue(u) : ownHowNext.hue ?? ownHow.hue); };
+  ring.addEventListener('pointermove', move);
+  ring.addEventListener('pointerup', up);
+  ring.addEventListener('pointercancel', up);
+});
+$('ownRing').addEventListener('keydown', (e) => {
+  const step = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 30, PageDown: -30 }[e.key];
+  if (step === undefined && e.key !== 'Delete' && e.key !== 'Backspace') return;
+  e.preventDefault();
+  e.stopPropagation();   // the ring's: not the reader's shortcuts
+  setOwnHow('hue', step === undefined ? null : cleanHue((ownHow.hue ?? ownMade().hueAuto) + step));
+});
+$('ownHueAuto').onclick = () => setOwnHow('hue', null);
+$('ownRipple').addEventListener('input', () => { ownHowSoon('ripple', cleanRipple($('ownRipple').value)); $('ownRippleSays').textContent = Math.round(cleanRipple($('ownRipple').value) * 100) + '%'; });
+$('ownRipple').addEventListener('change', () => ownHowNow('ripple', cleanRipple($('ownRipple').value)));
 $('ownPop').onclick = () => setOwnHow('pop', !ownHow.pop);
 $('ownGlow').onclick = () => setOwnHow('glow', !ownHow.glow);
 $('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
@@ -681,7 +745,7 @@ function drapeFrame() {
   const w = Math.ceil(innerWidth / DRAPE_STEP) + 1, h = Math.ceil(innerHeight / DRAPE_STEP) + 1;
   if (drapeCanvas.width !== w || drapeCanvas.height !== h) { drapeCanvas.width = w; drapeCanvas.height = h; }
   const cx = drapeCanvas.getContext('2d'), img = cx.createImageData(w, h), t = ownMade();
-  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() / 1000) % 1e6, t.light, undefined, t.glow);
+  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() / 1000) % 1e6, t.light, t.strength, t.glow);
   cx.putImageData(img, 0, 0);
   drapeCanvas.hidden = false;
   drapeCanvas.dataset.frame = ++drapeFrames;
