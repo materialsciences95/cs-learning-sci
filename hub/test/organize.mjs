@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import {
   emptyDraft, validDraft, addTags, dropTags, setFields, renameInDraft, through, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh,
   rowOf, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, overLimits, HUB_COLLS_MOST, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
-  afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern, keepOne, matchSet, pickLines,
+  afterApply, keepable, nextApply, editCollection, collectionsEdited, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern, keepOne, matchSet, pickLines,
 } from '../js/organize.js';
 import { keptBy, keptSays, holdsKept, withoutKept } from '../js/keptby.js';
 let n = 0, bad = 0;
@@ -285,6 +285,46 @@ check(APPLY_STEPS.indexOf('names') > APPLY_STEPS.indexOf('details') && APPLY_STE
   st = go({ sel: [], anchor: 'a' }, { how: 'range', path: 'f', mode: 'only' }, { most: 3 });
   check(st.sel.length === 3 && st.over === 3, 'past the most at once: what could not be held is counted');
   check(eq(go({ sel: ['b'] }, { how: 'one', path: 'gone' }).sel, ['b']), 'a line no longer shown: nothing changes');
+}
+
+// ---- collections already on the hub, changed (the collection maker) ------------------------------------------------
+{
+  const ed = emptyDraft(1);
+  check(editCollection(ed, 'c1', { add: ['#Papers', 'raft'], paths: ['a/1.md', 'a/1.md'] }) === 3, 'tags and files put in a collection on the hub, each once');
+  check(editCollection(ed, 'c1', { drop: ['papers'] }) === 1 && eq(ed.edits.c1.add, ['raft']) && !ed.edits.c1.drop.length, 'a tag dropped that was added in the draft takes the add back');
+  editCollection(ed, 'c1', { drop: ['old'] });
+  check(editCollection(ed, '../x', { add: ['t'] }) === 0 && !ed.edits['../x'], 'no collection with an id that is no id');
+  check(draftCount(ed) === 3, `counted: a tag added, a tag dropped, a file (${draftCount(ed)})`);
+  const back = validDraft(keepable(ed));
+  check(eq(back.edits.c1, ed.edits.c1), 'kept and read back the same');
+  const hub = { c1: { name: 'Reading list', v: 2, tags: ['old', 'week'] }, c2: { name: 'Old', tags: [] }, c3: { name: 'Shut', v: 2, tags: [], locked: true } };
+  editCollection(ed, 'c2', { add: ['x'] }); editCollection(ed, 'c3', { add: ['x'] }); editCollection(ed, 'c9', { add: ['x'] });
+  const pl = planApply(ed, { exists: (p) => p !== 'gone.md', coll: (id) => hub[id] || null });
+  const e = pl.edits[0];
+  check(pl.edits.length === 1 && e.own === 'Reading-list' && eq(e.add, ['Reading-list', 'raft']) && eq(e.drop, ['old']) && eq(e.paths, ['a/1.md']), `planned: its own tag made from its name for the files, the tags added and dropped (${JSON.stringify(e)})`);
+  check(eq(pl.editsLeft.map((x) => x.why).sort(), ['gone', 'locked', 'old']), 'one of the old shape, locked or gone is left and said');
+  const list = [{ id: 'c1', name: 'Reading list', v: 2, tags: ['old', 'week'], items: [] }, { id: 'c2', name: 'Old', items: [] }];
+  const next = collectionsEdited(list, pl, 7);
+  check(eq(next[0].tags, ['week', 'Reading-list', 'raft']) && next[0].own === 'Reading-list' && next[0].ts === 7 && list[0].tags.length === 2 && next[1] === list[1], `applied: tags, its own tag; the list given and the others as they were (${JSON.stringify(next[0])})`);
+  check(eq(collectionsEdited(next, pl, 8)[0].tags, next[0].tags), 'applied twice, the same');
+  check(tagsAfter([], pl, { now: 1 }).find((g) => g.tag === 'Reading-list')?.items.length === 1, 'the files go under its own tag');
+  const later = afterApply(ed, ['done'], '', 9, pl.editsLeft);
+  check(eq(Object.keys(later.edits).sort(), ['c2', 'c3']) && eq(later.edits.c3.add, ['x']) && !later.edits.c1 && !later.edits.c9, 'after applying: the changes to one locked or of the old shape wait in the draft, those applied and to one gone do not');
+  check(draftCount(later) === 2 && eq(validDraft(keepable(later)).edits, keepable(later).edits), 'they are counted, and kept and read back the same');
+  {
+    const r = emptyDraft(); editCollection(r, 'c1', { paths: ['p/in.md'] });
+    const sets = rowSets(r);
+    check(rowOf({ path: 'p/in.md' }, { draft: r }).pending && rowOf({ path: 'p/in.md' }, { draft: r, ...sets }).pending && !rowOf({ path: 'p/out.md' }, { draft: r, ...sets }).pending, 'a file put in a collection on the hub is a changed line, with or without the Sets');
+    check(filterRows([rowOf({ path: 'p/in.md' }, { draft: r, ...sets })], { show: 'changed' }).length === 1, 'and shown by "changed"');
+  }
+  const ln = changeLines(ed).find((l) => l.kind === 'edit' && l.id === 'c1');
+  check(ln && eq(ln.add, ['raft']), 'a line in Changes');
+  dropChange(ed, ln.undo);
+  check(!ed.edits.c1, 'taken back from Changes');
+  const fp = emptyDraft(); editCollection(fp, 'c1', { paths: ['z.md'] }); forgetPath(fp, 'z.md');
+  check(!fp.edits.c1, 'a file forgotten takes its put-in with it');
+  const withOwn = planApply((() => { const x = emptyDraft(); editCollection(x, 'c1', { paths: ['a/1.md'], drop: ['mine'] }); return x; })(), { coll: () => ({ name: 'N', v: 2, own: 'mine', tags: ['mine'] }) });
+  check(eq(withOwn.edits[0].add, []) && eq(withOwn.edits[0].drop, []) && withOwn.edits[0].own === 'mine', 'files put in one with its own tag go under it, and that tag is not dropped with them');
 }
 
 console.log(`${n - bad} of ${n} checks passed`);

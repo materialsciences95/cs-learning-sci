@@ -989,7 +989,7 @@ static bool listed(bool is_dir, const string &name, const string &r, const strin
 // One document of the list. `changed`, in seconds, is left out when negative (a book's pages carry the book file's).
 // `tags`, if any, are those its front matter gives (see read_front).
 static void put_doc(Listing &ls, const string &path, const string &group, string title, bool side, bool front, bool links, int64_t changed, const string &book_title,
-                    const Strings *tags = nullptr) {
+                    const Strings *tags = nullptr, const epub::Book *about = nullptr) {
   // A file saved under a shorter name, or a page of such a book, says the path it was given ("asked"), and goes by the
   // name it was given where it would have gone by its file's name.
   string asked;
@@ -1010,6 +1010,18 @@ static void put_doc(Listing &ls, const string &path, const string &group, string
   o.put(",\"title\":");
   o.str(title);
   if (!book_title.empty()) { o.put(",\"bookTitle\":"); o.str(book_title); } // whose page it is, for wherever the page is named away from its book
+  if (about && (!about->author.empty() || !about->year.empty() || !about->publisher.empty() || !about->language.empty() || !about->about.empty())) {
+    // What the book says of itself, on its first page only (the rest would say it again): `bookInfo` { author, year,
+    // publisher, language, about }, each there only when the book says it.
+    o.put(",\"bookInfo\":{");
+    bool first = true;
+    for (const auto &[k, v] : {std::pair<const char *, const string *>{"author", &about->author}, {"year", &about->year}, {"publisher", &about->publisher}, {"language", &about->language}, {"about", &about->about}}) {
+      if (v->empty()) continue;
+      o.put(first ? "\"" : ",\""); o.put(k); o.put("\":"); o.str(*v);
+      first = false;
+    }
+    o.put("}");
+  }
   o.put(side ? ",\"side\":true" : ",\"side\":false");
   o.put(front ? ",\"front\":true" : ",\"front\":false");
   if (changed >= 0) { char num[32]; std::snprintf(num, sizeof num, ",\"changed\":%lld", static_cast<long long>(changed)); o.put(num); }
@@ -1031,11 +1043,13 @@ static void list_book(const string &abs, const string &rel, Listing &ls, int64_t
     if (!zip::list(abs, entries, most_in_memory()) || !epub::open(abs, entries, book, most_in_memory())) return;
   }
   const bool side = matches(rel, ls.side);   // a book's pages are on the side when the book is
+  bool said = false;   // the book's details go with its first page listed
   for (const epub::Chapter &c : book.chapters) {
     Strings parts;
     const string path = rel + "/" + c.path;
     if (!is_html(c.path) || !clean_parts(path, parts, true) || join(parts) != path) continue;   // not a page, or not a path the reader could ask for
-    put_doc(ls, path, rel, c.title, side, false, false, time, book.title);
+    put_doc(ls, path, rel, c.title, side, false, false, time, book.title, nullptr, said ? nullptr : &book);
+    said = true;
   }
 }
 static void list_entry(const string &dir, const string &rel, const string &name, bool is_dir, int64_t time, uint64_t size, Listing &ls) {
@@ -7030,6 +7044,11 @@ static http::Response answer(http::Request &req) {
   // `from` (a book's: on its pages too) is put on `to` as it is, its id, anchors, replies and links unchanged: the
   // words are where they were, byte for byte. Nothing else of the note changes. → { "moved": n }. 409 when the two are
   // not the same bytes, 404 when either is not there (or is locked to this device).
+  // With "versions": true (24 November 2026, asked: "replace needs to fully remove the unwanted versions from the hub"),
+  // the two may differ: a version is being taken off for another. Every note on `from` is still moved, its id, replies
+  // and links unchanged, and also given `from` ({ id: its own, doc: where it was, at }); one named in "places" (as
+  // /api/notes/carry takes them: id, quote, anchor, heading, headingText, placed, quoteFrom) is put where the reader
+  // found its words in `to`. A note not named (on a PDF's page, a book's page, a moment) keeps its place as it was.
   if (p == "/api/notes/move" && m == "POST") {
     string raw;
     if (int bad = json_body(req, raw)) return body_error(bad);
@@ -7050,12 +7069,20 @@ static http::Response answer(http::Request &req) {
       if (hex[i].empty()) hex[i] = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
       if (hex[i].empty()) return http::error(500, "could not read the file");
     }
-    if (hex[0] != hex[1]) return http::error(409, "not the same bytes");
+    const bool versions = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body.p, "versions"));
+    const bool differ = hex[0] != hex[1];
+    if (differ && !versions) return http::error(409, "not the same bytes");
+    const cJSON *places = cJSON_GetObjectItemCaseSensitive(body.p, "places");
+    if (places && (!cJSON_IsArray(places) || cJSON_GetArraySize(places) > 5000)) return http::error(400, "places must be a list");
+    std::map<string, const cJSON *> place_of;
+    if (differ && places) { const cJSON *x; cJSON_ArrayForEach(x, places) { const string id = str_of(x, "id"); if (!id.empty()) place_of[id] = x; } }
     std::lock_guard<std::mutex> g(store_lock);
     bool intact;
     Json notes(read_notes(intact));
     if (!intact) return damaged_error("notes.json");
+    if (differ && !room_for(raw.size() * 2)) return http::error(507, "storage is full");
     int moved = 0;
+    const string at = now_iso();
     cJSON *n;
     cJSON_ArrayForEach(n, notes.p) {
       const string doc = str_of(n, "doc");
@@ -7064,6 +7091,29 @@ static http::Response answer(http::Request &req) {
       else if (starts_with(doc, from + "/")) now = to + doc.substr(from.size());   // a page of a book
       else continue;
       set_str(n, "doc", now);
+      if (differ) {
+        const string id = str_of(n, "id");
+        if (!cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(n, "from"))) {   // where it was first, if it was carried before
+          cJSON_DeleteItemFromObjectCaseSensitive(n, "from");
+          cJSON *f = cJSON_AddObjectToObject(n, "from");
+          cJSON_AddStringToObject(f, "id", id.c_str());
+          cJSON_AddStringToObject(f, "doc", doc.c_str());
+          cJSON_AddStringToObject(f, "at", at.c_str());
+        }
+        auto pl = place_of.find(id);
+        if (pl != place_of.end()) {
+          const cJSON *w = pl->second;
+          for (const char *k : {"quote", "heading", "headingText", "anchor", "placed", "quoteFrom"}) cJSON_DeleteItemFromObjectCaseSensitive(n, k);
+          cJSON_AddStringToObject(n, "quote", str_of(w, "quote").substr(0, 20000).c_str());
+          cJSON_AddStringToObject(n, "heading", str_of(w, "heading").substr(0, 500).c_str());
+          cJSON_AddStringToObject(n, "headingText", str_of(w, "headingText").substr(0, 500).c_str());
+          if (cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(w, "anchor"))) cJSON_AddItemToObject(n, "anchor", a);
+          const string placed = str_of(w, "placed");
+          cJSON_AddStringToObject(n, "placed", (placed == "exact" || placed == "nearby" || placed == "fuzzy" || placed == "heading" ? placed : "lost").c_str());
+          const string quote_from = str_of(w, "quoteFrom");
+          if (!quote_from.empty()) cJSON_AddStringToObject(n, "quoteFrom", quote_from.substr(0, 20000).c_str());
+        }
+      }
       moved++;
     }
     if (moved && !write_notes(notes.p)) return http::error(500, "could not save");

@@ -152,6 +152,16 @@ function pdfWithPages() {
 
 // ---- the hub ------------------------------------------------------------------------------
 let server;
+// Organize's "Collection…" for picked files: where collections are there already it asks which (or a new one, the
+// collection maker); this goes on to the maker's name box either way (24 November 2026).
+async function orgNewCollection(p, until) {
+  await until(p, () => !document.getElementById('gate').hidden && document.querySelector('#gate button.main'));
+  if (await p.evaluate(() => document.querySelector('#gate button.main').textContent.startsWith('A new collection'))) {
+    await p.evaluate(() => document.querySelector('#gate button.main').click());
+    await until(p, () => document.querySelector('#gate button.main')?.textContent.startsWith('Make it'));
+  }
+  await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+}
 async function startHub() {
   const hubd = process.env.HUBD || join(repo, 'server-cpp', win ? 'hubd.exe' : 'hubd');
   if (!existsSync(hubd)) throw new Error(`no server at ${hubd}: build it first (cd server-cpp && make)`);
@@ -203,6 +213,13 @@ async function pressTag(p, name, scope = '#tree') {
   await p.waitForTimeout(100);   // the fold's toggle noted by the reader (state.navTagsOpen), so a redraw keeps it open
   await p.evaluate(([sc, n]) => [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n).click(), [scope, name]);
   await until(p, ([sc, n]) => { for (const d of document.querySelectorAll(sc + ' :is(details.nav-tags, details.seekSect[data-sect="tags"])')) if (!d.open) d.open = true; const b = [...document.querySelectorAll(sc + ' .sect.group .tag')].find((x) => x.firstChild?.textContent === '#' + n); return !!b && b.getAttribute('aria-expanded') === 'true' && !!b.closest('details')?.open; }, [scope, name]);
+}
+// A Kind's page or a tag's page in cards, where its tags are panels that open where they are (since 24 November 2026 a
+// table unless cards are chosen): "cards" pressed on its bar, and the page drawn again with them.
+async function cardsOn(p) {
+  await until(p, () => [...document.querySelectorAll('.pane.active .viewAs button')].some((b) => b.textContent === 'cards'), null, 15000);
+  await p.evaluate(() => { const b = [...document.querySelectorAll('.pane.active .viewAs button')].find((x) => x.textContent === 'cards'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+  await until(p, () => [...document.querySelectorAll('.pane.active .viewAs button')].some((b) => b.textContent === 'cards' && b.getAttribute('aria-pressed') === 'true'));
 }
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 const COMPUTER = { viewport: { width: 1300, height: 900 } };
@@ -542,9 +559,10 @@ const checks = [
     }
     await openSearch(p);
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
-    // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the tags and the collections.
+    // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the collections and the tags.
     const shut = await p.evaluate(() => [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')).concat(document.querySelector('#seekNow .hit, #seekNow .whereRow') ? ['listed'] : []));
     check(t, shut.filter((x) => x !== 'inbox')[0] === 'where' && !shut.slice(1).includes('inbox') && !shut.some((x) => x.endsWith(':open') || x === 'listed'), `"/" opens it on closed panels, nothing listed until one is pressed (${shut.join(', ')})`);
+    check(t, !shut.includes('tags') || !shut.includes('colls') || shut.indexOf('colls') < shut.indexOf('tags'), `  the collections before the tags (24 November 2026, asked) (${shut.join(', ')})`);
     await p.click('#seekNow details.seekSect[data-sect="where"] > summary');
     await until(p, () => document.querySelector('#seekNow .seekSect[data-sect="where"][open] .sub'));
     const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .seekSect[data-sect="where"] .sub')].map((e) => e.textContent));
@@ -1247,12 +1265,15 @@ const checks = [
     try {
       const p = await page(t);
       await home(p);
-      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where) .tick'));
-      const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('tagbox') ? 'tags' : b.classList.contains('where') ? 'where' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
+      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick'));
+      const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('tagbox') ? 'tags' : b.classList.contains('where') ? 'where' : b.classList.contains('collbox') ? 'colls' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
       const first = await boxes();
-      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where) .tick .said')?.textContent);
+      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick .said')?.textContent);
       check(t, /^Tags\d/.test(first.tags?.[0]) && first.tags[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
         `the front page's boxes each fold under their name and count: the tags (in #fav's place) folded, the others open (${JSON.stringify(first)})`);
+      // The collections before the tags, open (24 November 2026, asked: "Collections should show more prominent and first on pages before tags").
+      const collBox = await p.evaluate(() => { const boxes = [...document.querySelectorAll('.latestRow > .latest')]; return { before: boxes.findIndex((b) => b.classList.contains('collbox')) < boxes.findIndex((b) => b.classList.contains('tagbox')), lines: [...document.querySelectorAll('.latest.collbox .tick[data-path^="collection:"]')].length, pics: document.querySelectorAll('.latest.collbox .tick .tthumb').length }; });
+      check(t, first.colls?.[1] === true && collBox.before && collBox.lines > 0 && collBox.pics === collBox.lines, `  the collections' box before the tags', open, a line with its picture for each (${JSON.stringify(collBox)})`);
       check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
       await p.click('.latest.tagbox summary');
       await until(p, () => document.querySelector('.latest.tagbox .chips button'));
@@ -1260,7 +1281,7 @@ const checks = [
       await p.click('.latest.tagbox .chips button[data-tag="fav"]');
       await until(p, () => document.querySelector('.latest.tagbox .tick[data-target="discrete-math/lessons/4-relations.md"] .tthumb'));
       check(t, true, '  a mark pressed lists what is under it, with its picture');
-      await p.click('.latest:not(.tagbox):not(.where) summary');
+      await p.click('.latest:not(.tagbox):not(.where):not(.collbox) summary');
       await p.waitForTimeout(200);
       await p.reload();
       await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden);
@@ -2922,8 +2943,8 @@ const checks = [
     const { got, drawn, ok } = await until(p, lines, [rows, true], 15000).then((h) => h.jsonValue(), () => p.evaluate(lines, [rows, false]));
     check(t, ok, `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document drawn small (${JSON.stringify(got)}, drawn: ${drawn}${ok ? '' : '; the first line at ' + await p.evaluate((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? Math.round(r.top) + ' of ' + innerHeight : 'none'; }, rows)})`);
     await open(p, 'tag:fav/');
-    await until(p, () => document.querySelectorAll('.pane.active .tagList .item .tthumb').length === 4);
-    const big = await p.evaluate(() => Math.round(document.querySelector('.pane.active .tagList .item .tthumb').getBoundingClientRect().width));
+    await until(p, () => document.querySelectorAll('.pane.active .tagItems tbody tr .tthumb').length === 4);
+    const big = await p.evaluate(() => Math.round(document.querySelector('.pane.active .tagItems tbody tr .tthumb').getBoundingClientRect().width));
     check(t, big === 40, `on the tag's page, larger (${big} px)`);
     await open(p, (await api('/api/config')).front);
     await until(p, () => document.querySelector('.latest.tagbox summary'));
@@ -3389,7 +3410,7 @@ const checks = [
     await until(p, () => { const r = document.querySelector('.pane.active table.collList tr[data-item="linked-list.md"]'); return r && /\d/.test(r.querySelector('td.size').textContent); });
     const lines = await p.evaluate(() => [...document.querySelectorAll('.pane.active table.collList tbody tr')].map((r) => [r.querySelector('td.kind').textContent, r.querySelector('td.size').textContent, r.querySelector('td.when').textContent, r.querySelector('small.meta').textContent]));
     const fileLine = lines.find((l) => l[0] === 'MD'), folderLine = lines.find((l) => l[0] === 'Folder');
-    check(t, lines.length === 3 && lines.map((l) => l[0]).sort().join() === 'Collection,Folder,MD' && /\d (B|KB)$/.test(fileLine[1]) && /\d{4}/.test(fileLine[2]) && /\d/.test(folderLine[1]) && /\d{4}/.test(folderLine[2]) && fileLine[3].startsWith('MD · '), `as a list: three lines, each with its kind, the file and the folder with a size and a date (${JSON.stringify(lines)})`);
+    check(t, lines.length === 4 && lines.map((l) => l[0]).sort().join() === 'Collection,Folder,MD,Tag' && /\d (B|KB)$/.test(fileLine[1]) && /\d{4}/.test(fileLine[2]) && /\d/.test(folderLine[1]) && /\d{4}/.test(folderLine[2]) && fileLine[3].startsWith('MD · '), `as a list: four lines (its tag one of them since 24 November 2026), each with its kind, the file and the folder with a size and a date (${JSON.stringify(lines)})`);
     await p.evaluate(() => document.querySelector('.pane.active table.collList th.name button').click());
     await until(p, () => document.querySelector('.pane.active table.collList th.name')?.getAttribute('aria-sort') === 'ascending');
     check(t, await p.evaluate(() => { const n = [...document.querySelectorAll('.pane.active table.collList td.name > span')].map((e) => e.textContent); return n.join() === [...n].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })).join(); }), '  its Name heading puts them A to Z, folders, files and all together');
@@ -4049,20 +4070,19 @@ const checks = [
     // Its page.
     await until(p, () => [...document.querySelectorAll('#tree .group-foot .qlink')].some((b) => b.textContent === 'its page'));
     await p.evaluate(() => [...document.querySelectorAll('#tree .group-foot .qlink')].find((b) => b.textContent === 'its page').click());
-    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === '#fav' && document.querySelectorAll('.pane.active .tagList .item').length === 2);
-    const row = '.pane.active .tagList .item[data-target="fonts.pdf"]';
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === '#fav' && document.querySelectorAll('.pane.active .tagItems tbody tr').length === 2);
+    const row = '.pane.active .tagItems tbody tr[data-target="fonts.pdf"]';
+    // A table by default since 24 November 2026 (asked): a line with its picture, name, kind, size, date, keep and remove….
     const parts = await p.evaluate((r) => [...document.querySelector(r).querySelectorAll('a, button')].map((b) => b.classList[b.classList.length - 1]), row);
-    check(t, JSON.stringify(parts) === '["dlB","st","sideB","sure"]'.replace('"sure"', '"untag"'), `a tag has its own page: each line with download, keep, → and remove… (${parts})`);
-    const href = await p.getAttribute(`${row} .dlB`, 'href');
-    check(t, (await p.getAttribute(`${row} .dlB`, 'download')) === 'fonts.pdf' && (await fetch(new URL(href, base))).ok, `  its download is the file itself (${href})`);
+    check(t, parts.at(-1) === 'untag' && parts.length === 2, `a tag has its own page: each line with keep and remove… (${parts})`);
     await p.click(`${row} .untag`);
     await p.waitForTimeout(400);
     check(t, (await fav()).items.length === 2 && /remove from #fav\?/.test(await p.textContent(`${row} .untag`)), '  remove… asks first');
     await p.click(`${row} .untag`);
     check(t, (await waitFav((g) => g.items.length === 1)).items[0].target === 'trips/', '  and then takes it out, on the hub');
-    await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 1);
-    await p.click('.pane.active .tagList .item .untag');
-    await p.click('.pane.active .tagList .item .untag');
+    await until(p, () => document.querySelectorAll('.pane.active .tagItems tbody tr').length === 1);
+    await p.click('.pane.active .tagItems tbody tr .untag');
+    await p.click('.pane.active .tagItems tbody tr .untag');
     const empty = await waitFav((g) => g && !g.items.length);
     check(t, empty && !empty.items.length && await p.evaluate(() => document.querySelector('.pane.active article h1')?.textContent === '#fav'), 'taken out to the last, the tag and its page stay');
     // "add things…" on its page: picking straight into the tag.
@@ -4072,7 +4092,7 @@ const checks = [
     await p.click('#tree .file[data-path="attack.md"] .pickBtn');
     await p.evaluate(() => [...document.querySelectorAll('#pickBar button')].find((b) => b.textContent === 'add to it').click());
     check(t, (await waitFav((g) => g.items.length === 1)).items[0]?.target === 'attack.md', '“add things…” on the page: + on a file and “add to it” puts it under the tag');
-    await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 1);
+    await until(p, () => document.querySelectorAll('.pane.active .tagItems tbody tr').length === 1);
     // The front page's #fav: keep and → only.
     await open(p, (await api('/api/config')).front);
     await until(p, () => document.querySelector('.latest.tagbox summary'));
@@ -4114,7 +4134,7 @@ const checks = [
     await p.keyboard.type('re');
     await until(p, () => document.querySelectorAll('#tagAsk .tagSug').length === 3);
     const typed = await sugs();
-    check(t, first.slice(0, 4).join() === '#fav,#reading,#review,#later' && typed.join() === '#reading,#review,#re', `#fav first, then the tags there are, the latest first; narrowed as it is typed, a new one of the name last (${first} → ${typed})`);
+    check(t, first.slice(0, 4).join() === '#fav,#reading,#review,#later' && typed.join() === '#review,#reading,#re', `#fav first, then the tags there are, the latest first; narrowed as it is typed (the shorter name first where they match alike: js/tagsuggest.js), a new one of the name last (${first} → ${typed})`);
     await p.keyboard.type('a');
     await until(p, () => document.querySelectorAll('#tagAsk .tagSug').length === 2);
     await p.keyboard.press('Enter');
@@ -4267,7 +4287,7 @@ const checks = [
     const fileLines = await menu('.pane.active [data-path="trips/notes.md"]', PIN);
     await until(p, () => document.querySelector('#tree details.pinsBox[open] .file[data-path="trips/notes.md"]'));
     check(t, fileLines[0] === 'Open' && fileLines.includes(PIN), `a file's menu pins it: it is in “Pinned” in the file list, open (${fileLines.slice(0, 5).join(' · ')})`);
-    await p.click('#tree summary[data-colls]');
+    await p.evaluate(() => { const d = document.querySelector('#tree details.collsBox'); if (d && !d.open) d.querySelector('summary').click(); });   // open by itself since 24 November 2026 (collsBox)
     await menu('#tree summary[data-coll="pinc"]', PIN);
     await until(p, () => document.querySelector('#tree details.pinsBox .file[data-path="collection:pinc/"]'));
     await open(p, 'shelf/');
@@ -4510,6 +4530,7 @@ const checks = [
     let cards = [];
     for (let i = 0; i < 40; i++) {
       await open(p, 'kind:document/');
+      await cardsOn(p);
       await until(p, () => document.querySelector('.pane.active .kindPage > .panels > details > summary'), null, 15000);
       await p.evaluate(() => { for (const d of document.querySelectorAll('.pane.active .kindPage > .panels > details')) if (/#sf[ab]/.test(d.querySelector('summary b')?.textContent || '')) d.open = true; });
       await p.waitForTimeout(300);
@@ -4575,6 +4596,97 @@ const checks = [
     await p.click('.pane.active .collTags details.tagPanel > summary .fwords');
     await until(p, () => document.querySelector('.pane.active .tagPanel[open] .thumbs.inner .thumb[data-path="discrete-math/lessons/4-relations.md"]'));
     check(t, await p.evaluate(() => document.querySelector('.pane.active article h1').textContent !== 'Maths' && !!document.querySelector('.pane.active .tagPanel .fopen')), '  opened where it is: the files carrying the tag as small cards, and “open” for the tag’s own page');
+  }],
+  ['tag views', async (t) => {
+    // 24 November 2026, asked: "Need table views on all tags, tables and cards - often getting the horizontal bar
+    // expandables, but that should just be on card mode. Want thumbnails on tags." A tag's page, a Kind's page and a
+    // collection's tags: a table by default (or the collection's list), panels only with cards; a tag has a picture.
+    await api('/api/config', 'PUT', { tags: [{ tag: 'tv', ts: 2, items: [{ target: 'trips/pictures/photo-1.png' }, { target: 'trips/' }, { target: 'attack.md' }] }, { tag: 'tv:inner', ts: 1, items: [{ target: 'trips/pictures/photo-2.png' }] }], collections: [{ id: 'cv', name: 'Viewed', ts: 1, items: [{ target: '#tv' }, { target: 'attack.md' }] }] });
+    const p = await page(t);
+    await open(p, 'tag:tv/');
+    await until(p, () => document.querySelectorAll('.pane.active .tagItems tbody tr').length === 4, null, 15000);
+    const table = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { rows: [...a.querySelectorAll('.tagItems tbody tr')].map((r) => r.dataset.chip ? '#' + r.dataset.chip : r.dataset.target), panels: a.querySelectorAll('details.inboxFolder').length, pressed: a.querySelector('.tagItems .viewAs button[aria-pressed="true"]')?.textContent }; });
+    check(t, table.pressed === 'table' && !table.panels && table.rows[0] === '#tv:inner' && table.rows.length === 4, `a tag's page is a table: the tag under it a line of its own, first, then what is under it; no panels (${JSON.stringify(table)})`);
+    // Its Name heading orders the lines (the page drawn again, as the order's select does), and pressed again, reverses them.
+    const named = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .tagItems tbody tr:not([data-chip])')].map((r) => r.querySelector('.nm')?.textContent.trim() || ''));
+    const inOrder = (list, desc) => list.every((x, i) => !i || (desc ? -1 : 1) * list[i - 1].localeCompare(x, undefined, { numeric: true, sensitivity: 'base' }) <= 0);
+    const byName = [];
+    for (const desc of [false, true]) {
+      const was = JSON.stringify(await named());
+      await p.evaluate(() => document.querySelector('.pane.active .tagItems th.name button').click());
+      await until(p, (d) => document.querySelector('.pane.active .tagItems th.name')?.getAttribute('aria-sort') === (d ? 'descending' : 'ascending'), desc);
+      const now = await named();
+      byName.push({ was: JSON.parse(was), now });
+      check(t, now.length === 3 && inOrder(now, desc), `  its Name heading orders the lines by name, ${desc ? 'then the other way' : 'A first'} (${JSON.stringify(byName.at(-1))})`);
+    }
+    // The tag under it has a picture: one of the things under it (its photo), as a collection has.
+    await until(p, () => document.querySelector('.pane.active .tagItems tbody tr[data-chip="tv:inner"] .tthumb img')?.naturalWidth > 0, null, 15000);
+    check(t, true, '  the tag under it has a picture of what is under it, not only “#”');
+    await p.click('.pane.active .tagItems tbody tr[data-chip="tv:inner"] .nm');
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === '#tv:inner');
+    check(t, true, '  its line opens its page');
+    await open(p, 'tag:tv/');
+    await cardsOn(p);
+    const cards = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { panels: [...a.querySelectorAll('.tagKids > details.inboxFolder > summary')].map((x) => x.dataset.chip), tiles: a.querySelectorAll('.folderTiles .thumb.lying').length, cards: a.querySelectorAll('.tagItems > .thumbs > .thumb').length }; });
+    check(t, JSON.stringify(cards.panels) === '["tv:inner"]' && cards.tiles === 1 && cards.cards === 2, `with cards: the tag under it a panel that opens where it is, the folder lying down, the files as cards (${JSON.stringify(cards)})`);
+    await until(p, () => document.querySelector('.pane.active .tagKids summary .fpic img'), null, 15000);
+    check(t, true, '  the panel has the tag’s picture');
+    await p.reload();
+    await until(p, () => document.querySelector('.pane.active .tagKids details.inboxFolder'), null, 15000);
+    check(t, true, '  cards kept for this tag on this device, after a reload');
+    // A Kind's page: its tags as lines of a table, each with its picture, then the untagged.
+    await open(p, 'kind:picture/');
+    await until(p, () => document.querySelector('.pane.active .kindTable tbody tr[data-chip]'), null, 15000);
+    const kind = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { tags: [...a.querySelectorAll('.kindTable table:first-of-type tbody tr[data-chip]')].map((r) => r.dataset.chip), panels: a.querySelectorAll('details.inboxFolder').length }; });
+    check(t, kind.tags.includes('tv') && !kind.panels, `a Kind's page is a table of its tags, no panels (${JSON.stringify(kind)})`);
+    // Collections first (24 November 2026, asked: "Collections should show more prominent and first on pages before tags"):
+    // a Kind's page has the collections that hold its things over its tags, a tag's page those that hold what is under
+    // it, and the file list has them open, above the Kinds and the tags.
+    await until(p, () => document.querySelector('.pane.active .kindTable > h5.kindHead + .collWrap tbody tr[data-path="collection:cv/"]'), null, 15000).catch(() => null);
+    const first = await p.evaluate(() => { const a = document.querySelector('.pane.active article'), heads = [...a.querySelectorAll('.kindTable > h5')].map((h) => h.textContent); return { heads, colls: [...a.querySelectorAll('.kindTable > h5.kindHead:first-of-type + .collWrap tbody tr')].map((r) => r.dataset.path) }; });
+    check(t, first.heads[0] === 'Collections' && first.heads[1] === 'Tags' && first.colls.includes('collection:cv/'), `  the collections that hold pictures first, over the tags (${JSON.stringify(first)})`);
+    const nav = await p.evaluate(() => { const order = [...document.querySelectorAll('#tree .sect')].map((s) => s.classList.contains('colls') ? 'colls' : s.classList.contains('kinds') ? 'kinds' : s.classList.contains('group') ? 'tags' : '').filter(Boolean); return { order, open: document.querySelector('#tree details.collsBox')?.open }; });
+    check(t, nav.open && nav.order.indexOf('colls') < nav.order.indexOf('kinds') && nav.order.indexOf('kinds') < nav.order.indexOf('tags'), `  the file list: the collections open, then the Kinds, then the tags (${JSON.stringify(nav)})`);
+    await cardsOn(p);
+    await until(p, () => document.querySelector('.pane.active .kindPage > .panels > details.inboxFolder'));
+    check(t, true, '  with cards, its tags are panels again');
+    check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindColls > details.inboxFolder > summary')].some((x) => x.dataset.path === 'collection:cv/')), '  and the collections are panels over them');
+    // Opened, its cards carry what each is in it as, the panel the collection, for "Remove from collection" (collectionOut).
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindColls > details.inboxFolder > summary')].find((x) => x.dataset.path === 'collection:cv/').querySelector('.fwords').click());
+    await until(p, () => document.querySelector('.pane.active .kindColls > details.inboxFolder[open] .thumb'), null, 15000);
+    const marked = await p.evaluate(() => { const d = document.querySelector('.pane.active .kindColls > details.inboxFolder[open]'); return { inColl: d.dataset.inColl, items: [...d.querySelectorAll('.thumb')].map((x) => x.dataset.item) }; });
+    check(t, marked.inColl === 'cv' && marked.items.length && marked.items.every(Boolean), `  opened, it marks the collection and what each card is in it as (${JSON.stringify(marked)})`);
+    await open(p, 'tag:tv/');
+    await until(p, () => document.querySelector('.pane.active .tagColls .thumb[data-path="collection:cv/"]'), null, 15000);
+    check(t, await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return a.querySelector('.tagColls').compareDocumentPosition(a.querySelector('.tagItems')) & Node.DOCUMENT_POSITION_FOLLOWING; }), '  a tag’s page: the collections holding what is under it, as cards, over it');
+    // A collection's tag: a panel in the grid, a line of the list.
+    await open(p, 'collection:cv/');
+    await until(p, () => document.querySelector('.pane.active .collTags details.tagPanel'), null, 15000);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .collItems .viewAs button')].find((b) => b.textContent === 'list').click());
+    await until(p, () => document.querySelector('.pane.active .collItems tbody tr[data-chip="tv"]'));
+    check(t, await p.evaluate(() => !document.querySelector('.pane.active .collTags') && document.querySelector('.pane.active .collItems tbody tr[data-chip="tv"]').dataset.item === '#tv'), 'a collection as a list: its tag is a line of the table (with its way out of the collection), not a panel');
+    await api('/api/config', 'PUT', { tags: [], collections: [] });
+  }],
+  ['books', async (t) => {
+    // 24 November 2026, asked: "table should show all of the metadata, title, year etc, especially for books. Need the
+    // Books kind views to be tailored to books". What the book says of itself (the server's `bookInfo`, from its
+    // package file) in the table's columns, "Reading" for a book begun, and "Details…" written over it.
+    const listed = (await api('/api/docs')).find((d) => d.path.startsWith('cs-learning.epub/') && d.bookInfo);
+    check(t, listed?.bookInfo?.author && /^\d{4}$/.test(listed.bookInfo.year || ''), `the hub lists a book with what its package file says: author, year (${JSON.stringify(listed?.bookInfo)})`);
+    const p = await page(t);
+    await open(p, 'cs-learning.epub/EPUB/text/ch002.xhtml');
+    await until(p, () => document.querySelector('.pane.active .bookPage, .pane.active iframe, .pane.active article'), null, 15000);
+    await open(p, 'kind:book/');
+    await until(p, () => document.querySelector('.pane.active .itemsTable tbody tr'), null, 15000);
+    const row = await p.evaluate(() => { const a = document.querySelector('.pane.active article'), head = [...a.querySelectorAll('.itemsTable thead th')].map((h) => h.textContent.replace(/[▴▾]/g, '').trim()).filter(Boolean), tr = [...a.querySelectorAll('.itemsTable tbody tr')].find((r) => r.dataset.item === 'cs-learning.epub'); return { head, by: tr?.querySelector('td.info.by')?.textContent, year: tr?.querySelector('td.info.year')?.textContent, read: tr?.querySelector('td.info.progress')?.textContent, reading: [...a.querySelectorAll('.reading .readingCard')].map((c) => c.textContent) }; });
+    check(t, row.head.includes('Author') && row.head.includes('Year') && row.by === listed.bookInfo.author && row.year === listed.bookInfo.year, `the Books page's table: an Author and a Year column, filled from the book (${JSON.stringify(row)})`);
+    check(t, /%/.test(row.read || '') && row.reading.some((x) => /% read/.test(x)), '  a book begun on this device: how far, in its column and under “Reading”');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .itemsTable thead th.year button')][0].click());
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .itemsTable thead th.year').getAttribute('aria-sort') === 'descending'), '  sorted by year, latest first');
+    await cardsOn(p);
+    await until(p, () => document.querySelector('.pane.active .booksPage details.inboxFolder'), null, 15000);
+    const cards = await p.evaluate(() => [...document.querySelectorAll('.pane.active .booksPage > .panels > details.inboxFolder > summary')].map((s) => s.textContent));
+    check(t, cards.some((c) => /Authors/.test(c)), `with cards: the books by author, a panel each (${cards.join(' | ')})`);
   }],
   ['add under a tag', async (t) => {
     // 12 November 2026: a tag has "+ Add…" as a collection has (a name typed, put under it at once), picking into it
@@ -4812,6 +4924,87 @@ const checks = [
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, sheets: had.sheets || [], collections: (left.collections || []).filter((x) => x.id !== 'oldshelf' && x.id !== 'moSheet'), moveOver: null });   // as it was before this check
   }],
+  ['tag suggestions', async (t) => {
+    // Every field where a tag's name is typed offers the tags there are as one types (24 November 2026, asked: "All the
+    // UIs to add a tag to an item, to anything, need to auto-suggest in the input field to existing tags"; js/tagsuggest.js,
+    // suggestOn in app.js): the upload dialog's Tags, the box of "Tag…", Organize's tag on a file; never a tag locked
+    // and shut on this device.
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => !/^sugg/.test(g.tag)), { tag: 'suggest-alpha', ts: 3, items: [{ label: 'a', target: 'attack.html', ts: 3 }] }, { tag: 'sugg:week-one', ts: 2, items: [{ label: 'a', target: 'attack.html', ts: 2 }] }, { tag: 'suggest-shut', ts: 4, items: [{ label: 's', target: 'nowhere/shut.md', ts: 4 }] }] });
+    await api('/api/config', 'PUT', { tagLocks: { 'suggest-shut': { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const sugs = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel + ' .tagSug')].filter((b) => b.getClientRects().length).map((b) => b.firstChild.textContent), sel);
+    try {
+      // The upload dialog's Tags: a field of several names.
+      await p.setInputFiles('#fileInput', [{ name: 'suggested.md', mimeType: 'text/markdown', buffer: Buffer.from('# Suggested\n') }]);
+      await until(p, () => !document.getElementById('gate').hidden && document.querySelector('#gate .tagRow input'));
+      await p.click('#gate .tagRow input');
+      await p.keyboard.type('week');
+      await until(p, () => document.querySelector('#gate .tagSugs.inField:not([hidden]) .tagSug'));
+      const nested = await sugs('#gate .tagSugs.inField');
+      check(t, nested[0] === '#sugg:week-one' && !nested.includes('#suggest-alpha'), `the upload dialog's Tags: typing offers the tags there are, a nested name found by its level (${nested.join(', ')})`);
+      await p.keyboard.press('Escape');
+      check(t, await p.evaluate(() => !document.querySelector('#gate .tagSugs.inField:not([hidden])') && !document.getElementById('gate').hidden), 'Escape shuts the list and only the list');
+      for (let i = 0; i < 4; i++) await p.keyboard.press('Backspace');
+      await p.keyboard.type('sugg');
+      await until(p, () => document.querySelector('#gate .tagSugs.inField:not([hidden]) .tagSug'));
+      const first = await sugs('#gate .tagSugs.inField');
+      check(t, first[0] === '#suggest-alpha' && first.includes('#sugg:week-one') && !first.includes('#suggest-shut'), `the most recent first, none locked and shut on this device (${first.join(', ')})`);
+      await p.keyboard.press('ArrowDown');
+      await p.keyboard.press('Enter');
+      const took = await p.evaluate(() => ({ value: document.querySelector('#gate .tagRow input').value, focus: document.activeElement === document.querySelector('#gate .tagRow input'), open: !document.getElementById('gate').hidden, list: !!document.querySelector('#gate .tagSugs.inField:not([hidden])') }));
+      check(t, took.value === '#sugg:week-one ' && took.focus && took.open && !took.list, `↓ then Enter takes the second in place of the word, the field keeping the cursor, the dialog still open (${JSON.stringify(took)})`);
+      await p.keyboard.type('alph');
+      await until(p, () => document.querySelector('#gate .tagSugs.inField:not([hidden]) .tagSug'));
+      const next = await sugs('#gate .tagSugs.inField');
+      check(t, next[0] === '#suggest-alpha' && !next.includes('#sugg:week-one'), `the next word: a word of a name finds it; one typed already is not offered again (${next.join(', ')})`);
+      await p.locator('#gate .tagSugs.inField .tagSug').first().click();
+      const pressed = await p.evaluate(() => ({ value: document.querySelector('#gate .tagRow input').value, focus: document.activeElement === document.querySelector('#gate .tagRow input') }));
+      check(t, pressed.value === '#sugg:week-one #suggest-alpha ' && pressed.focus, `a press takes one too, the field keeping the cursor (${JSON.stringify(pressed)})`);
+      const look = await p.evaluate(() => { const b = document.querySelector('#gate .tagRow input'); b.value = '#sugg'; b.dispatchEvent(new Event('input')); const s = document.querySelector('#gate .tagSugs.inField .tagSug'), c = getComputedStyle(s); return { border: c.borderTopWidth, bg: c.backgroundColor, radius: c.borderTopLeftRadius }; });
+      check(t, look.border === '0px', `in the .tagSug look, not a dialog button's (${JSON.stringify(look)})`);
+      await p.evaluate(() => document.querySelector('#gate button.x')?.click());
+      await until(p, () => document.getElementById('gate').hidden);
+      // "Tag…" (askTag): the same tags in the same order, none shut here.
+      await p.click('.pane.active .tab.active', { button: 'right' });
+      await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Tag…'));
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Tag…').click());
+      await until(p, () => !document.getElementById('tagAsk').hidden);
+      await p.keyboard.type('sugg');
+      await until(p, () => document.querySelector('#tagAsk .tagSug'));
+      const asked = await sugs('#tagAsk');
+      check(t, asked[0] === '#suggest-alpha' && asked.includes('#sugg:week-one') && !asked.includes('#suggest-shut'), `“Tag…” offers the same, none shut here (${asked.join(', ')})`);
+      await p.keyboard.press('Escape');
+      // Organize: the tag box of a file at the side, a field of one name.
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+      await p.fill('#organize .orgBar input[type="search"]', 'attack');
+      await until(p, () => document.querySelector('#organize .orgSpace > .orgRow[data-path="attack.html"]'));
+      await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow[data-path="attack.html"] .orgName').click());
+      await until(p, () => document.querySelector('#organize .orgSide:not([hidden]) input[data-key="sideTag"]'));
+      await p.click('#organize .orgSide input[data-key="sideTag"]');
+      await p.keyboard.type('alph');
+      await until(p, () => document.querySelector('#organize .tagSugs.inField:not([hidden]) .tagSug'));
+      const org = await sugs('#organize .tagSugs.inField');
+      await p.keyboard.press('Enter');
+      const orgTook = await p.evaluate(() => document.querySelector('#organize .orgSide input[data-key="sideTag"]').value);
+      check(t, org[0] === '#suggest-alpha' && orgTook === 'suggest-alpha', `Organize's tag on a file: a word of the name offers it, Enter takes it (${org.join(', ')} → ${orgTook})`);
+      await p.keyboard.press('Enter');
+      await until(p, () => [...document.querySelectorAll('#organize .orgSide .orgTag')].some((x) => /suggest-alpha/.test(x.textContent)), null, 5000).then(() => check(t, true, '  and Enter again, the name whole, is the box\'s own: the tag goes in the draft'), () => check(t, false, '  and Enter again, the name whole, is the box\'s own: the tag goes in the draft'));
+      await p.evaluate(() => document.querySelector('#organize .orgClose').click());
+    } finally {
+      await api('/api/unlock', 'POST', { target: '#suggest-shut', password: 'open sesame' });   // a lock is taken off only once opened
+      await api('/api/config', 'PUT', { tagLocks: {} });
+      const c1 = await api('/api/config');
+      check(t, !c1.tagLocks, `the lock taken off again, for the checks after (${JSON.stringify(c1.tagLocks)})`);
+      await api('/api/config', 'PUT', { base: c1.rev, tags: (c1.tags || []).filter((g) => !/^sugg/.test(g.tag)) });
+    }
+  }],
   ['organize', async (t) => {
     // Organize, the migration dialog (22 November 2026, asked; TODO.md, "Organize: the migration dialog"): opened from
     // the settings, every file in one table; tags, details and a collection put in a draft, which survives the dialog
@@ -4901,7 +5094,7 @@ const checks = [
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.pending .orgTag.add').length === 2);
     check(t, await p.evaluate(() => document.querySelector('#organize .orgRow.pending .orgTag.add').textContent === '+#course:week-1'), 'Tag…: the tag in the draft, nested by its colon, shown as coming');
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
-    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await orgNewCollection(p, until);
     await p.fill('#gate input', 'Reading list');
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
     await until(p, () => document.getElementById('gate').hidden);
@@ -5237,7 +5430,7 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
     await until(p, () => document.getElementById('gate').hidden);
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
-    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await orgNewCollection(p, until);
     await p.fill('#gate input', 'Halt list');
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
     await until(p, () => document.getElementById('gate').hidden);
@@ -5312,7 +5505,7 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
     await until(p, () => document.getElementById('gate').hidden);
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
-    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await orgNewCollection(p, until);
     await p.fill('#gate input', 'Both made');
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
     await until(p, () => document.getElementById('gate').hidden);
@@ -5867,31 +6060,31 @@ const checks = [
     await api('/api/config', 'PUT', { tags: [{ tag: 'present', ts: 1, items: targets.map((target) => ({ label: decodeURIComponent(target), target })) }] });
     const p = await page(t);
     await open(p, 'tag:present/');
-    await until(p, (n) => document.querySelectorAll('.pane.active .tagList .item').length === n && document.querySelector('#tree .file, #tree summary'), targets.length, 15000);
+    await until(p, (n) => document.querySelectorAll('.pane.active .tagItems tbody tr').length === n && document.querySelector('#tree .file, #tree summary'), targets.length, 15000);
     await p.waitForTimeout(1500);   // the folder just made, listed
-    const rows = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item')].map((r) => (r.classList.contains('gone') ? 'GONE ' : 'ok ') + decodeURIComponent(r.dataset.target)));
+    const rows = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .tagItems tbody tr')].map((r) => (r.classList.contains('gone') ? 'GONE ' : 'ok ') + decodeURIComponent(r.dataset.target)));
     let now = await rows();
     check(t, now.every((r) => r.startsWith('ok ')), `books, awkward names and an accent written the other way are not crossed out (${now.join(' | ')})`);
     // Pressed, the nested book opens (a page of it, in a tab of its own).
-    await p.click('.pane.active .tagList .item[data-target^="Tagged"][data-target*="epub"]');
+    await p.click('.pane.active .tagItems tbody tr[data-target^="Tagged"][data-target*="epub"] .nm');
     await until(p, () => /\.epub\//.test(document.querySelector('.pane.active .tab.active')?.title || ''), null, 15000);
     check(t, true, 'a book pressed under a tag opens');
     // The order of a tag's lines, and the up/down button.
     await open(p, 'tag:present/');
     await until(p, () => document.querySelector('.pane.active .sortDir'));
-    const order = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item')].map((r) => decodeURIComponent(r.dataset.target)));
+    const order = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .tagItems tbody tr')].map((r) => decodeURIComponent(r.dataset.target)));
     const first = await order();
     await p.click('.pane.active .sortDir');
-    await until(p, (f) => document.querySelector('.pane.active .tagList .item')?.dataset.target !== f, encodeURI(first[0]) && first[0].split('/').map(encodeURIComponent).join('/').replace(/\(/g, '%28').replace(/\)/g, '%29'));
+    await until(p, (f) => document.querySelector('.pane.active .tagItems tbody tr')?.dataset.target !== f, encodeURI(first[0]) && first[0].split('/').map(encodeURIComponent).join('/').replace(/\(/g, '%28').replace(/\)/g, '%29'));
     const turned = await order();
     check(t, JSON.stringify(turned) === JSON.stringify([...first].reverse()), `the up/down button turns the order round (${first.length} lines, latest first to oldest first)`);
     await p.selectOption('.pane.active .sortSel', 'name');
     await until(p, () => document.querySelector('.pane.active .sortDir')?.textContent === '↑');
-    const named = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item .nm')].map((e) => e.textContent.toLowerCase()));
+    const named = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagItems tbody tr .nm')].map((e) => e.textContent.toLowerCase()));
     check(t, JSON.stringify(named) === JSON.stringify([...named].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))), `by name, A to Z, with ↑ on the button (${named.join(' | ')})`);
     await p.click('.pane.active .sortDir');
     await until(p, () => document.querySelector('.pane.active .sortDir')?.textContent === '↓');
-    const reversed = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item .nm')].map((e) => e.textContent.toLowerCase()));
+    const reversed = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagItems tbody tr .nm')].map((e) => e.textContent.toLowerCase()));
     check(t, JSON.stringify(reversed) === JSON.stringify([...named].reverse()), 'and Z to A after the button, kept for this tag on this device');
     rmSync(dir, { recursive: true, force: true });
     await api('/api/config', 'PUT', { tags: [] });
@@ -5923,13 +6116,13 @@ const checks = [
     check(t, eigen.files === 2 && eigen.own === 1 && !eigen.fileTagged && !eigen.drop && eigen.add, `a hub tag of the same name: its item and the two files (not marked to be taken out); its foot has "+ add…" and no "delete tag" (that is on its page): ${JSON.stringify(eigen)}`);
     // The tags' own pages: one only files give lists them with nothing to take out and only "add things…"; one of the hub's lists its item, then the files.
     await open(p, 'tag:linear-algebra/');
-    await until(p, () => document.querySelector('.pane.active .tagList .item.from-file'));
-    const only = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
+    await until(p, () => document.querySelector('.pane.active .tagItems tbody tr.from-file'));
+    const only = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagItems tbody tr.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
     // "rename…" since 21 November 2026 (ORGANIZATION.md, step 2): a record that shows the file's own tag under the new name; still no "delete tag".
     check(t, only.files === 1 && !only.removes && only.acts[0] === 'add things…' && only.acts.slice(1).every((a) => /^(keep |auto-download|rename…$)/.test(a)) && !only.acts.includes('delete tag'), `#linear-algebra's page: the clip, no "remove…" or "delete tag", only "add things…" (keeping it on this device, auto-downloading it, renaming it): ${JSON.stringify(only)}`);
     await open(p, 'tag:eigen/');
-    await until(p, () => document.querySelectorAll('.pane.active .tagList .item').length === 3);
-    const both = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagList .item.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
+    await until(p, () => document.querySelectorAll('.pane.active .tagItems tbody tr').length === 3);
+    const both = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { files: a.querySelectorAll('.tagItems tbody tr.from-file').length, removes: a.querySelectorAll('.untag').length, acts: [...a.querySelectorAll('.editFront button')].map((b) => b.textContent) }; });
     check(t, both.files === 2 && both.removes === 1 && both.acts.includes('delete tag'), `#eigen's page: its item with "remove…", then the two clips without: ${JSON.stringify(both)}`);
     await open(p, clipA);
     await p.fill('#find', '#eigen');
@@ -6020,19 +6213,26 @@ const checks = [
     // Pop and glow (24 November 2026, REVIEW.md 189): a device that has set neither takes them from the hub's look; one
     // that set a switch by hand keeps its own, whatever the hub's look says after.
     const cfg = await api('/api/config');
-    await api('/api/config', 'PUT', { look: { ...(cfg.look || {}), theme: 'custom', own: 'ffd6a5', ownFx: 'pop-glow' } });
+    await api('/api/config', 'PUT', { look: { ...(cfg.look || {}), theme: 'custom', own: 'ffd6a5', ownFx: 'pop-glow-h210-rabc12' } });
     const p = await page(t);
     await open(p, 'FRONTPAGE.md');
     await until(p, () => document.getElementById('ownPop').getAttribute('aria-pressed') === 'true');
     const took = await p.evaluate(() => [document.getElementById('ownPop').getAttribute('aria-pressed'), document.getElementById('ownGlow').getAttribute('aria-pressed')]);
-    check(t, took.join() === 'true,true', `a device that has set neither takes both from the hub (${took.join()})`);
+    await until(p, () => document.getElementById('ownRing').getAttribute('aria-valuenow') === '210');
+    const hue = await p.evaluate(() => document.getElementById('ownRing').getAttribute('aria-valuetext'));
+    check(t, took.join() === 'true,true' && hue === '210 degrees', `a device that has set neither takes both from the hub, and the accent's hue picked on another (${took.join()}, ${hue})`);
+    await p.waitForTimeout(1500);
+    check(t, (await api('/api/config')).look.ownFx === 'pop-glow-h210-rabc12', 'the look as it was taken is what is sent back');
+    const cloth = await p.evaluate(() => [document.getElementById('drape')?.dataset.seed, document.getElementById('ownKeepCloth').getAttribute('aria-pressed')]);
+    check(t, cloth[0] === String(parseInt('abc12', 36)) && cloth[1] === 'true', `the ripple kept on another device is the cloth here (${cloth.join()})`);
     await p.evaluate(() => document.getElementById('ownGlow').click());   // set by hand: off
     await p.waitForTimeout(1500);   // the look is sent after a pause
-    await api('/api/config', 'PUT', { look: { ...(await api('/api/config')).look, ownFx: 'pop-glow' } });   // another device's, after
+    await api('/api/config', 'PUT', { look: { ...(await api('/api/config')).look, ownFx: 'pop-glow-h30' } });   // another device's, after
     await open(p, 'FRONTPAGE.md');
     await p.waitForTimeout(800);
     const kept = await p.evaluate(() => [document.getElementById('ownPop').getAttribute('aria-pressed'), document.getElementById('ownGlow').getAttribute('aria-pressed')]);
-    check(t, kept.join() === 'true,false', `a switch set by hand is kept over the hub's look after a reload, and the other as it was taken (${kept.join()})`);
+    const keptHue = await p.evaluate(() => document.getElementById('ownRing').getAttribute('aria-valuenow'));
+    check(t, kept.join() === 'true,false' && keptHue === '210', `a switch set by hand is kept over the hub's look after a reload, and the other and the hue as they were taken (${kept.join()}, ${keptHue})`);
     await api('/api/config', 'PUT', { look: cfg.look || {} });
   }],
   ['a file updated', async (t) => {
@@ -6283,7 +6483,7 @@ const checks = [
     for (const f of ['shelf/notes-b/x.md', 'shelf/notes-b/y.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
     await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
-    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await orgNewCollection(p, until);
     await p.fill('#gate input', 'After reading');
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
     await until(p, () => document.getElementById('gate').hidden);
@@ -6305,6 +6505,7 @@ const checks = [
     await api('/api/index', 'POST', { pause: false }).catch(() => {});
     check(t, JSON.stringify(kindsNow) === JSON.stringify(kindsWas), `every Kind's page counts what it counted before: no thing lost (${JSON.stringify(kindsNow)})`);
     await open(p, 'kind:document/');
+    await cardsOn(p);
     await until(p, () => document.querySelector('.pane.active .kindPage details.inboxFolder'));
     const panels = await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindPage > .panels > details.inboxFolder > summary')].map((x) => x.textContent.trim().split(/\s/)[0]));
     const has = (n) => panels.some((x) => new RegExp('^#' + n + '\\d').test(x));

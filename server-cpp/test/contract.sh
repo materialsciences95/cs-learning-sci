@@ -325,6 +325,16 @@ run() { # run <port> <root> <log>: the request script
   echo "moved, ids kept: $(curl -s -b "$JAR" "$B/api/notes" | "$PY" -c 'import sys,json; n=json.load(sys.stdin); print(sorted(x["id"] for x in n if x["doc"]=="a/1-twin.md")[:3], sum(1 for x in n if x["doc"]=="a/1-doc.md"))')"
   req "move notes back"        body -X POST "${J[@]}" -d '{"from":"a/1-twin.md","to":"a/1-doc.md"}' "$B/api/notes/move"
   rm -f "$R/a/1-twin.md"
+  # Notes moved onto another version (replace the others with this one): differing bytes only with "versions", ids kept,
+  # `from` added, a note named in "places" put where its words were found; the version's note then taken out again.
+  printf '# Old\n\nThe old words here.\n' > "$R/a/v-old.md"; printf '# New\n\nThe new words here.\n' > "$R/a/v-new.md"
+  VID=$(curl -s -b "$JAR" "${J[@]}" -X POST -d '{"doc":"a/v-old.md","quote":"old words","text":"on the old"}' "$B/api/notes" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+  req "move versions, refused"  body -X POST "${J[@]}" -d '{"from":"a/v-old.md","to":"a/v-new.md"}' "$B/api/notes/move"
+  req "move versions, bad places" body -X POST "${J[@]}" -d '{"from":"a/v-old.md","to":"a/v-new.md","versions":true,"places":"x"}' "$B/api/notes/move"
+  req "move versions"           body -X POST "${J[@]}" -d "{\"from\":\"a/v-old.md\",\"to\":\"a/v-new.md\",\"versions\":true,\"places\":[{\"id\":\"$VID\",\"quote\":\"new words\",\"placed\":\"fuzzy\",\"quoteFrom\":\"old words\"}]}" "$B/api/notes/move"
+  echo "moved onto the version: $(curl -s -b "$JAR" "$B/api/notes" | "$PY" -c 'import sys,json; n=[x for x in json.load(sys.stdin) if x.get("text")=="on the old"][0]; print(n["id"]=="'"$VID"'", n["doc"], n["quote"], n["placed"], n["quoteFrom"], n["from"]["doc"], n["from"]["id"]=="'"$VID"'")')"
+  curl -s -o /dev/null -b "$JAR" -X DELETE "$B/api/notes/$VID"
+  rm -f "$R/a/v-old.md" "$R/a/v-new.md"
 
   req "rename title"          body -X PUT "${J[@]}" -d '{"title":"  Renamed   Title "}' "$B/api/config"
   req "front after rename"    body "$B/api/doc?path=FRONTPAGE.md"

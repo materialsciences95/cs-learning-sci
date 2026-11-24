@@ -19,16 +19,18 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
+import { shapedQuote } from './js/lines.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
+import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -276,7 +278,12 @@ function adoptLook() {
   if (look) {
     if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
     if (fresh.own && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
-    if (fresh.ownFx && /^(none|pop|glow|pop-glow)$/.test(look.ownFx)) for (const k of ['pop', 'glow']) setOwnHow(k, look.ownFx.split('-').includes(k), false);   // the switches, by a flag of their own: set by hand here, never overruled
+    const fx = typeof look.ownFx === 'string' && look.ownFx.match(/^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?(?:-r([0-9a-z]{1,6}))?$/);
+    if (fresh.ownFx && fx) {   // the switches, the accent's hue and the ripple kept, by a flag of their own: set by hand here, never overruled
+      for (const k of ['pop', 'glow']) setOwnHow(k, fx[1].split('-').includes(k), false);
+      setOwnHow('hue', fx[2] && +fx[2] < 360 ? cleanHue(fx[2]) : null, false);
+      setOwnHow('keep', fx[3] ? cleanSeed(fx[3]) : null, false);
+    }
     if (fresh.theme && (look.theme === HC_FROM || [...$('theme').options].some((o) => o.value === look.theme))) setTheme(look.theme);
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
     if (fresh.panes) {
@@ -588,12 +595,27 @@ let ownHex = cleanHex(store.get('ownColour')) || OWN_DEFAULT;
 let ownFavs = cleanFavourites(store.get('ownFavs'));
 // Pop and glow (24 November 2026, asked: "an optional toggle on top"; "Glow will also be a toggle optional on top"),
 // each a switch under the colour, kept on the device and sent with the look as `ownFx` ("pop", "glow", "pop-glow",
-// "none"): one value, not two, since the hub keeps 16 a look.
-const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true };
-const ownFx = () => [ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none';
+// "none"): one value, not two, since the hub keeps 16 a look. The accent's hue picked on the ring (24 November 2026,
+// asked: "a color picker for the accent color after it does its auto calculations, a rainbow diagram i can pick
+// around") goes in the same value, "-h" and its degrees after the switches ("pop-h210"), none while it is worked out.
+// The ripples' strength (asked the same day: "a ripple effect intensity slider… a little stronger on phone, but I'd
+// like to be able to vary it") is this device's alone (`ownRipple`), a phone's a little stronger until one is chosen.
+// A ripple kept (asked the same day: "render a different ripple each time its turned on, and maybe user can save a
+// specific instance"): the cloth's seed (js/tint.js, `clothOf`), sent in `ownFx` as "-r" and the seed in base 36 after
+// the hue; none kept, a new cloth each time Your colour is turned on.
+const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')), keep: cleanSeed(store.get('ownDrapeSeed')),
+  speed: cleanSpeed(store.get('ownSpeed')),
+  ripple: store.get('ownRipple') == null ? (matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? RIPPLE_PHONE : 1) : cleanRipple(store.get('ownRipple')) };
+let drapeOff = true, drapeSeed = ownHow.keep ?? newSeed(), drapeMemo = null;   // the cloth now (drapeFrame, below)
+// The cloth's own time: `t0` s at the moment `at`, running on at the speed chosen; a speed changed goes on from where
+// it was (no jump), a cloth laid again starts from 0.
+let drapeClock = { t0: 0, at: Date.now() };
+const speedSays = (v) => (v ? v + '×' : 'still');
+const drapeTime = () => drapeClock.t0 + ((Date.now() - drapeClock.at) / 1000) * ownHow.speed;
+const ownFx = () => ([ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none') + (ownHow.hue === null ? '' : '-h' + ownHow.hue) + (ownHow.keep === null ? '' : '-r' + ownHow.keep.toString(36));
 let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
 let ownMemo = null;
-const ownMade = () => (ownMemo?.hex === ownHex && ownMemo.pop === ownHow.pop && !!ownMemo.glow === ownHow.glow ? ownMemo : (ownMemo = tintTheme(ownHex, ownHow)));
+const ownMade = () => (ownMemo?.hex === ownHex && ownMemo.pop === ownHow.pop && !!ownMemo.glow === ownHow.glow && ownMemo.hue === ownHow.hue && ownMemo.ripple === ownHow.ripple ? ownMemo : (ownMemo = tintTheme(ownHex, ownHow)));
 function ownStyle() {
   let st = document.getElementById('ownTheme');
   if (!st) { st = document.createElement('style'); st.id = 'ownTheme'; document.head.append(st); }
@@ -624,6 +646,15 @@ function paintOwn() {
     return line;
   }));
   for (const k of ['pop', 'glow']) $(k === 'pop' ? 'ownPop' : 'ownGlow').setAttribute('aria-pressed', ownHow[k]);
+  paintRing(t);
+  if (document.activeElement !== $('ownRipple')) $('ownRipple').value = ownHow.ripple;
+  $('ownRippleSays').textContent = Math.round(ownHow.ripple * 100) + '%';
+  if (document.activeElement !== $('ownSpeed')) $('ownSpeed').value = DRAPE_SPEEDS.indexOf(ownHow.speed);
+  $('ownSpeedSays').textContent = speedSays(ownHow.speed);
+  const held = ownHow.keep !== null && ownHow.keep === drapeSeed;
+  $('ownKeepCloth').setAttribute('aria-pressed', held);
+  $('ownKeepCloth').textContent = held ? '★ ripple kept' : '☆ keep this ripple';
+  $('ownKeepCloth').title = held ? 'Let this ripple go: a new one each time Your colour is turned on' : 'Keep this ripple: the same folds each time Your colour is turned on, on every device';
   $('ownSays').textContent = t.lifted ? `Text does not read well enough on ${t.hex}, so the paper moves around ${t.base}, the nearest colour it does.` : '';
   for (const sw of document.querySelectorAll('.lookList [data-value="custom"] .lookSw')) Object.assign(sw.style, { background: t.base, color: t.tokens.ink, borderColor: t.tokens.accent });
   if (!box.closest('.lookMenu')) box.hidden = !document.querySelector('[data-theme="custom"]');
@@ -650,18 +681,84 @@ $('ownPick').addEventListener('change', () => setOwn($('ownPick').value));
 $('ownHex').addEventListener('input', () => { const h = cleanHex($('ownHex').value); $('ownHex').setAttribute('aria-invalid', !h && $('ownHex').value.trim() !== ''); if (h) ownSoon(h); });
 $('ownHex').addEventListener('change', () => { if (cleanHex($('ownHex').value)) setOwn($('ownHex').value); $('ownHex').value = ownHex; $('ownHex').removeAttribute('aria-invalid'); });
 $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('ownHex').dispatchEvent(new Event('change')); } });
-// A switch pressed: the theme made again with it, and the cloth drawn again (the glow is in it).
-function setOwnHow(k, on, keep = true) {
-  if (ownHow[k] === on) return;
-  ownHow[k] = on;
-  if (keep) { store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); }   // both: the other may have come from the hub
-  ownStyle();
-  applyContrast();
-  dressBooks();
-  paintOwn();
-  ownChosen?.();
-  if (keep) pushLook();
+// A switch pressed, a hue picked, the ripples moved: the theme made again with it, and the cloth drawn again (the glow
+// and the ripples are in it). `keep` also when nothing changed: the end of a drag keeps what its steps showed.
+function setOwnHow(k, v, keep = true) {
+  if (k === 'speed' && v !== ownHow.speed) drapeClock = { t0: drapeTime(), at: Date.now() };   // on from where it was, at the new speed
+  if (k === 'keep' && v !== null && v !== drapeSeed) { drapeSeed = v; drapeClock = { t0: 0, at: Date.now() }; drapeMemo = null; }   // a ripple kept elsewhere: shown here now
+  if (ownHow[k] !== v) {
+    ownHow[k] = v;
+    ownStyle();
+    applyContrast();
+    dressBooks();
+    paintOwn();
+    ownChosen?.();
+  }
+  if (!keep) return;
+  if (k === 'ripple') { store.set('ownRipple', ownHow.ripple); return; }   // this device's alone: not in the look
+  if (k === 'speed') { store.set('ownSpeed', ownHow.speed); return; }   // the same
+  store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);   // all: the others may have come from the hub
+  pushLook();
 }
+// One a frame while a drag or a slider goes, the last always.
+const ownHowNext = {};
+let ownHowFrame = 0;
+function ownHowSoon(k, v) { ownHowNext[k] = v; if (!ownHowFrame) ownHowFrame = requestAnimationFrame(() => { ownHowFrame = 0; for (const [x, y] of Object.entries(ownHowNext)) setOwnHow(x, y, false); for (const x in ownHowNext) delete ownHowNext[x]; }); }
+function ownHowNow(k, v) { delete ownHowNext[k]; setOwnHow(k, v); }   // the last of a drag: kept, and no step after it
+// The ring of hues (#ownRing): OKLCH's hues round it, 0 at the top and clockwise, as the colours are mixed; its dot the
+// accent's hue now, its small mark the hue worked out from the paper, its middle the accent itself (or the pop, when on).
+// Dragged or pressed, the hue under the finger; the arrows 5 degrees, Page Up and Down 30, Delete or "auto" back to
+// what is worked out. Only the hue is picked: the theme still fits its lightness so every token keeps its bar.
+const RING_HUES = Array.from({ length: 13 }, (_, i) => fromOklch([0.72, 0.13, i * 30]) + ' ' + i * 30 + 'deg').join(', ');
+$('ownRing').style.setProperty('--ring', `conic-gradient(${RING_HUES})`);
+function paintRing(t) {
+  const ring = $('ownRing'), now = t.hue ?? t.hueAuto, mark = (e, h) => e.style.setProperty('--at', h + 'deg');
+  mark($('ownRingDot'), now);
+  mark($('ownRingAuto'), t.hueAuto);
+  $('ownRingMid').style.background = t.pop ? t.tokens.accent2 : t.tokens.accent;
+  ring.setAttribute('aria-valuenow', now);
+  ring.setAttribute('aria-valuetext', `${now} degrees${t.hue === null ? ', worked out from the paper' : ''}`);
+  $('ownHueAuto').setAttribute('aria-pressed', t.hue === null);
+  ring.closest('.ownHue').classList.toggle('off', !t.pop);   // pop off: no colour to pick yet; a press turns it on
+  $('ownHueAuto').disabled = t.hue === null;
+}
+function ringHue(e) {
+  const r = $('ownRing').getBoundingClientRect(), x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
+  return cleanHue((Math.atan2(x, -y) * 180) / Math.PI);
+}
+$('ownRing').addEventListener('pointerdown', (e) => {
+  if (e.button > 0) return;
+  e.preventDefault();
+  const ring = $('ownRing');
+  ring.focus({ preventScroll: true });
+  ring.setPointerCapture?.(e.pointerId);
+  if (!ownHow.pop) setOwnHow('pop', true);   // a hue picked is a colour wanted: pop on
+  ownHowSoon('hue', ringHue(e));
+  const move = (m) => ownHowSoon('hue', ringHue(m));
+  const up = (u) => { ring.removeEventListener('pointermove', move); ring.removeEventListener('pointerup', up); ring.removeEventListener('pointercancel', up); ownHowNow('hue', u.type === 'pointerup' ? ringHue(u) : ownHowNext.hue ?? ownHow.hue); };
+  ring.addEventListener('pointermove', move);
+  ring.addEventListener('pointerup', up);
+  ring.addEventListener('pointercancel', up);
+});
+$('ownRing').addEventListener('keydown', (e) => {
+  const step = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 30, PageDown: -30 }[e.key];
+  if (step === undefined && e.key !== 'Delete' && e.key !== 'Backspace') return;
+  e.preventDefault();
+  e.stopPropagation();   // the ring's: not the reader's shortcuts
+  if (step !== undefined && !ownHow.pop) setOwnHow('pop', true);
+  setOwnHow('hue', step === undefined ? null : cleanHue((ownHow.hue ?? ownMade().hueAuto) + step));
+});
+$('ownHueAuto').onclick = () => setOwnHow('hue', null);
+$('ownRipple').addEventListener('input', () => { ownHowSoon('ripple', cleanRipple($('ownRipple').value)); $('ownRippleSays').textContent = Math.round(cleanRipple($('ownRipple').value) * 100) + '%'; });
+$('ownRipple').addEventListener('change', () => ownHowNow('ripple', cleanRipple($('ownRipple').value)));
+// How fast it moves: the slider's places are SPEEDS'; this device's alone, as the ripples' strength.
+$('ownSpeed').max = DRAPE_SPEEDS.length - 1;
+$('ownSpeed').addEventListener('input', () => { const v = DRAPE_SPEEDS[+$('ownSpeed').value] ?? 1; $('ownSpeedSays').textContent = speedSays(v); setOwnHow('speed', v, false); });
+$('ownSpeed').addEventListener('change', () => setOwnHow('speed', DRAPE_SPEEDS[+$('ownSpeed').value] ?? 1));
+// "⟳ new ripple": another cloth now (and a kept one let go of, so the new one can be kept); "☆ keep this ripple": this
+// one each time Your colour is turned on, and on the other devices, until let go of.
+$('ownNewCloth').onclick = () => { rollCloth(); if (ownHow.keep !== null) setOwnHow('keep', null); else paintOwn(); drapeFrame(); };
+$('ownKeepCloth').onclick = () => setOwnHow('keep', ownHow.keep === drapeSeed ? null : drapeSeed);
 $('ownPop').onclick = () => setOwnHow('pop', !ownHow.pop);
 $('ownGlow').onclick = () => setOwnHow('glow', !ownHow.glow);
 $('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
@@ -670,27 +767,36 @@ ownStyle();
 // stretched over the page and smoothed by the browser (the folds are hundreds of px wide). Only while the reader's own
 // theme is Your colour and the page is in sight; with reduced motion, one still frame. Its time runs from the clock,
 // so the folds are where they would be after a pause, not where they stopped.
+// Each time it is turned on (the reader opened in it, the theme chosen, high contrast turned off) it is a new cloth,
+// from a seed at random, unless one is kept (`ownHow.keep`); its time runs from then, so a kept ripple starts as it
+// was kept each time. Out of sight and back is not turned on: the same cloth goes on.
 const DRAPE_STEP = 12, drapeMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let drapeCanvas = null, drapeTimer = 0, drapeFrames = 0;
+const drapeCloth = () => (drapeMemo?.seed === drapeSeed ? drapeMemo.cloth : (drapeMemo = { seed: drapeSeed, cloth: clothOf(drapeSeed) }).cloth);
+function rollCloth() { drapeSeed = ownHow.keep ?? newSeed(); drapeClock = { t0: 0, at: Date.now() }; }
 function drapeFrame() {
   clearTimeout(drapeTimer);
   drapeTimer = 0;
-  const on = document.documentElement.dataset.theme === 'custom' && !document.hidden && !contrast;
+  const shown = document.documentElement.dataset.theme === 'custom' && !contrast, on = shown && !document.hidden;
+  if (!shown) drapeOff = true;
   if (!on) { if (drapeCanvas) drapeCanvas.hidden = true; return; }
+  if (drapeOff) { drapeOff = false; rollCloth(); if (!$('ownBox').hidden) paintOwn(); }
   if (!drapeCanvas) { drapeCanvas = el('canvas'); drapeCanvas.id = 'drape'; drapeCanvas.setAttribute('aria-hidden', 'true'); document.body.append(drapeCanvas); }
   const w = Math.ceil(innerWidth / DRAPE_STEP) + 1, h = Math.ceil(innerHeight / DRAPE_STEP) + 1;
   if (drapeCanvas.width !== w || drapeCanvas.height !== h) { drapeCanvas.width = w; drapeCanvas.height = h; }
   const cx = drapeCanvas.getContext('2d'), img = cx.createImageData(w, h), t = ownMade();
-  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() / 1000) % 1e6, t.light, undefined, t.glow);
+  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : drapeTime(), t.light, t.strength, t.glow, drapeCloth());
   cx.putImageData(img, 0, 0);
   drapeCanvas.hidden = false;
   drapeCanvas.dataset.frame = ++drapeFrames;
-  if (!drapeMotion.matches) drapeTimer = setTimeout(drapeFrame, 100);
+  drapeCanvas.dataset.seed = drapeSeed;
+  if (!drapeMotion.matches && ownHow.speed) drapeTimer = setTimeout(drapeFrame, 100);   // held still: one frame, as with reduced motion
 }
 document.addEventListener('visibilitychange', drapeFrame);
 drapeMotion.addEventListener?.('change', drapeFrame);
 addEventListener('resize', () => { if (drapeCanvas && !drapeCanvas.hidden) drapeFrame(); });
 
+let themePainted = null;   // the quick buttons' light-or-dark, once made (bareTheme)
 function setTheme(t, keep = true) {
   if (t === HC_FROM) { t = 'plain'; keep = true; if (!contrast) setContrast(true); }   // the old High contrast theme: Plain with the switch on
   document.documentElement.dataset.theme = t;
@@ -700,8 +806,36 @@ function setTheme(t, keep = true) {
   dressBooks();
   paintOwn();
   drapeFrame();
+  if (keep) appsLook();
+  themePainted?.();
 }
 $('theme').onchange = () => setTheme($('theme').value);
+// Light or dark at one press (24 November 2026, asked: "In fullscreen pdf, need the theme toggle on the quick buttons up
+// top, also Writings should have the theme toggle option as well"): the reader's theme goes from a light one to a dark
+// one and back. Each side remembers the theme last used there (`themeLight`, `themeDark`, this device's), so it returns
+// to the user's own, not a fixed pair; Plain and Dark (panel) until one is chosen. Whether a theme is dark is read from
+// its paper as drawn, so a theme added later is placed by itself. A PDF whose pages follow the theme (its "theme" switch
+// left as it was) turns with it; an app of the hub is drawn again in the new colours (appsLook).
+function themeIsDark(at = document.documentElement) {
+  const probe = el('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--paper)';
+  at.append(probe);
+  const [r, g, b] = (getComputedStyle(probe).color.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
+  probe.remove();
+  return r * 0.299 + g * 0.587 + b * 0.114 < 128;
+}
+function toggleTheme() {
+  const now = document.documentElement.dataset.theme || 'plain', dark = themeIsDark(document.body);
+  store.set(dark ? 'themeDark' : 'themeLight', now);
+  const want = store.get(dark ? 'themeLight' : 'themeDark') || (dark ? 'plain' : 'panel-dark');
+  setTheme([...$('theme').options].some((o) => o.value === want) ? want : dark ? 'plain' : 'panel-dark');
+  if (themeIsDark(document.body) === dark) setTheme(dark ? 'plain' : 'panel-dark');   // the remembered one was the same side after all
+}
+function appsLook() {
+  const frames = document.querySelectorAll('iframe.hubApp[data-app="writings"]');
+  if (!frames.length) return;
+  for (const f of frames) f.contentWindow?.postMessage({ w: 'synced', look: wrLook() }, '*');
+}
 setTheme({ focus: 'sun-sound' }[store.get('theme')] || store.get('theme') || 'plain', !fresh.theme);   // "Focus Aid" was renamed
 // The left pane (files and outline), the middle (the document being read, its tabs, the note box and the search)
 // and the right pane (the side document and notes) can have themes of their own; '' means the same as the reader.
@@ -737,7 +871,7 @@ function applyPaneThemes() {
   applyContrast();
   dressBooks();
   paintOwn();
-  pushLook();
+  pushLook();  appsLook();
 }
 // The frame (21 November 2026, asked: "greater control over the outer theme of the nav and all of that"): the bars at
 // the top (the tabs over each pane, a phone's title bar), the list on the left when it has no theme of its own, the
@@ -770,7 +904,8 @@ applyPaneThemes();
 // Reading aids: text size, roomier spacing, and a focus mode that fades
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
-const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, ...(store.get('view') || {}) };
+const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, quickBar: true, ...(store.get('view') || {}) };
+var barHook = null;   // placeBar, once the quick row is made (applyView runs before it)
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
   $('fsNow').textContent = view.fs + ' px';
@@ -783,6 +918,8 @@ function applyView() {
   $('focusToggle').setAttribute('aria-pressed', view.focus);
   $('turnToggle').setAttribute('aria-pressed', view.scrollTurn);
   $('fullToggle').setAttribute('aria-pressed', view.phoneFull !== false);
+  $('qbarToggle').setAttribute('aria-pressed', view.quickBar !== false);
+  barHook?.();
   store.set('view', view);
   dressBooks();
   if (!view.scrollTurn) for (const v of views) if (v.frame?.hint) v.frame.hint.hidden = true;   // nothing to scroll on to
@@ -796,6 +933,7 @@ $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
 $('fullToggle').onclick = () => { view.phoneFull = view.phoneFull === false; applyView(); paintBare(); };   // see readingKey
+$('qbarToggle').onclick = () => { view.quickBar = view.quickBar === false; applyView(); };   // see placeBar
 $('smaller').onclick = () => { view.fs = Math.max(14, view.fs - 1); applyView(); };
 $('bigger').onclick = () => { view.fs = Math.min(28, view.fs + 1); applyView(); };
 applyView();
@@ -848,6 +986,7 @@ function setSideOpen(open) {
   document.body.classList.toggle('side-closed', !open);
   document.body.classList.remove('side-peek');
   if (!open) document.activeElement?.blur();
+  if (!open && navLent === 'list') { navLent = ''; applySeek(); }   // the list lent in Search mode (lendList) goes with it
   $('sideToggle').title = open ? 'Tuck the sidebar away; it returns when you hover the left edge' : 'Keep the sidebar open';
   $('sideToggle').setAttribute('aria-label', open ? 'Hide sidebar' : 'Keep sidebar open');
 }
@@ -939,6 +1078,7 @@ function paintBare() {
   bareFull.setAttribute('aria-pressed', on);
   bareFull.title = on ? 'Leave full screen: the top bar back' : 'Full screen: the top bar away';
   bareFull.setAttribute('aria-label', bareFull.title);
+  requestAnimationFrame(placeFind);   // find in the page under what is at the top now
   if (on || reading) paintBareWhere();
   paintQuickRow();   // the quick row is asked for on a document (bareQuick)
 }
@@ -971,7 +1111,7 @@ bareEdge.onclick = () => setBare(false);
 $('work').append(bareEdge);
 // While they are away, two small muted things lie over the page's top left corner: a gear, which brings the bars back
 // and opens the sidebar at its settings; and, for a PDF, the page being read ("page 7 of 120"), which the tab said.
-const bareBar = el('div'), bareGear = el('button', 'ic'), bareTools = el('button', 'ic'), bareWhere = el('small'), bareLess = el('button', '', '−'), bareMore = el('button', '', '+');
+const bareBar = el('div'), bareGear = el('button', 'ic'), bareNav = el('button', 'ic'), bareWhere = el('small'), bareLess = el('button', '', '−'), bareMore = el('button', '', '+');
 bareBar.id = 'bareBar';
 bareGear.id = 'bareGear';
 bareWhere.id = 'bareWhere';
@@ -979,14 +1119,23 @@ bareGear.type = 'button';
 bareGear.title = 'Settings and the sidebar: brings the tabs and the top bar back';
 bareGear.setAttribute('aria-label', bareGear.title);
 bareGear.append($('settingsBtn').querySelector('svg').cloneNode(true));
-// On a phone, a PDF's own bar (its name, smaller and larger, night, reader, keep) comes out with the sliders button in
-// the top bar; with that bar away, the same button is here (see togglePdfTools).
-bareTools.id = 'bareTools';
-bareTools.type = 'button';
-bareTools.title = $('mTools').title;
-bareTools.setAttribute('aria-label', bareTools.title);
-bareTools.append($('mTools').querySelector('svg').cloneNode(true));
-bareTools.onclick = () => togglePdfTools();
+// The list (the left nav), out over the page with the bars still away (24 November 2026, asked: "instead of the slider
+// button, need a hamburger menu to bring up the left nav"): the sidebar, or a phone's drawer. In Search mode there is no
+// list, so it is lent for the while it is out (`navLent`; given back by lendList(false) when it goes). A PDF's own bar
+// (the sliders) is in the top bar, with the bars out.
+bareNav.id = 'bareNav';
+bareNav.type = 'button';
+bareNav.title = 'Files and outline: the list at the left';
+bareNav.setAttribute('aria-label', bareNav.title);
+bareNav.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+bareNav.onclick = () => {
+  if (navLent === 'list') return lendList(false);
+  if (seekOn()) return lendList(true);
+  if (phone.matches) return drawer('side');
+  setSideOpen(!state.sideOpen);
+  save();
+  if (state.sideOpen) focusTree();
+};
 // A PDF's smaller and larger, too: on a phone its own bar, which has them, is put away.
 for (const [b, id, title, times] of [[bareLess, 'bareLess', 'Smaller pages', 1 / 1.25], [bareMore, 'bareMore', 'Larger pages', 1.25]]) {
   b.id = id;
@@ -1031,7 +1180,17 @@ bareQuick.setAttribute('aria-label', bareQuick.title);
 bareQuick.setAttribute('aria-pressed', 'false');
 bareQuick.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>';
 bareQuick.onclick = () => setQuickOpen(!quickOpen);
-bareBar.append(bareFull, bareQuick, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
+// Light or dark (toggleTheme) among the quick buttons over the page while the bars are away: a PDF read full screen
+// turns its pages with it (24 November 2026, asked).
+const bareTheme = el('button', 'ic');
+bareTheme.id = 'bareTheme';
+bareTheme.type = 'button';
+bareTheme.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>';
+const paintBareTheme = () => { const dark = themeIsDark(); bareTheme.title = dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', dark); };
+bareTheme.onclick = () => { toggleTheme(); paintBareTheme(); };
+paintBareTheme();
+themePainted = paintBareTheme;
+bareBar.append(bareFull, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   putBare(false);
@@ -1052,9 +1211,7 @@ function paintBareWhere() {
   bareWhere.textContent = phone.matches ? at.replace(/^page (\d+) of (\d+)$/, '$1 / $2') : at;   // a phone's row is short: TAATAP has its top right corner
   bareWhere.title = at ? at + ': go to a page' : 'Go to a page';
   bareLess.hidden = bareMore.hidden = !(v?.zoom?.path === open && isPdf(open || '')) || said;
-  bareTools.hidden = !isPdf(open || '');
   bareFind.hidden = !(isPdf(open || '') ? v?.pdfFind?.path === open : findable(open));
-  bareTools.setAttribute('aria-pressed', !!state.pdfTools);
 }
 addEventListener('resize', paintBareWhere);
 function applyLayout() {
@@ -1560,6 +1717,7 @@ function tagField(preset = [], opt = {}) {
   box.title = 'Put what is added under these tags. Names with a space between; a new name makes the tag.';
   box.value = preset.map((t) => '#' + t).join(' ');
   wrap.append(box);
+  suggestOn(box, { multi: true, hash: true, after: wrap });
   const typed = () => box.value.split(/[\s,]+/).map(tagName).filter(Boolean);
   const tags = () => [...new Map(typed().map((t) => { const k = existingTag(t, groups)?.tag || t; return [k.toLowerCase(), k]; })).values()];
   const paint = () => {
@@ -1769,6 +1927,7 @@ async function offerUploads(files, folders) {
     tag.setAttribute('autocapitalize', 'off');
     tag.title = `The tag for what is in \u201c${f}\u201d (empty: none). Kept on the hub\u2019s disk as \u201c${disk}/\u201d.`;
     tagRow.append(tag);
+    suggestOn(tag, { after: row });
     own.set(f, () => { const t = tagName(tag.value); return t ? [existingTag(t, groups)?.tag || t] : []; });
     const n = el('small');
     counts.set(f, n);
@@ -1941,6 +2100,7 @@ function drawer(name) {
   const side = name === 'side' && !document.body.classList.contains('m-side');
   if (!side) adding = false;
   document.body.classList.toggle('m-side', side);
+  if (!side && navLent === 'list') { navLent = ''; applySeek(); }   // the list lent in Search mode (lendList) goes with its drawer
   if (side) focusTree();   // the list opens short, at where you are (see focusTree)
   document.body.classList.toggle('m-right', name === 'right' && !document.body.classList.contains('m-right'));
   document.body.classList.toggle('m-add', adding);
@@ -2058,6 +2218,13 @@ function setOnline(on) {
   renderNet();
   renderPlayers();
   if (on) cameBack();
+  appsNet(on);
+}
+// The apps of the hub open in a pane, told the hub came back or went away, so each brings itself up to date (Writings:
+// wrNet; YouTube Shelf: its `net` message, on which it sends what is due or reads the hub's file again).
+function appsNet(on) {
+  wrNet(on).catch(() => {});
+  for (const f of document.querySelectorAll('iframe.hubApp:not([data-app="writings"])')) f.contentWindow?.postMessage({ shelf: 'net', online: on }, '*');
 }
 // Back in reach: send what was waiting, then take the server's view of things.
 async function cameBack() {
@@ -3060,7 +3227,7 @@ function renderNet() {
   const asideB = el('button', '', `put away…${(state.aside || []).length ? ` (${state.aside.length})` : ''}`);
   asideB.title = 'What was put away on this device: out of the lists for a while, still on the hub. Bring it back, or remove its copies too';
   asideB.onclick = showAside;
-  const removed = el('button', '', 'removed folders…');
+  const removed = el('button', '', 'removed files and folders…');
   removed.title = 'Folders removed from this workspace in the last seven days: put one back, or let it go for good';
   removed.onclick = showRemoved;
   const indexB = el('button', '', 'the hub\u2019s index…');
@@ -5772,7 +5939,7 @@ function removeFolder(folder) {
   const inside = allDocs.filter((d) => d.path.startsWith(folder + '/')).length;
   showGate(`Remove “${folder.split('/').pop()}”?`, (card) => {
     const say = el('p', 'say'), go = el('button', 'main', 'Remove the folder'), no = el('button', 'link', 'Cancel');
-    card.append(el('p', '', `The folder and the ${inside} file${inside === 1 ? '' : 's'} in it are taken out of this workspace, on the server and for every device. The hub keeps it aside for seven days (less if the room is needed for something new), and it can be put back from the settings, under “removed folders…”.`),
+    card.append(el('p', '', `The folder and the ${inside} file${inside === 1 ? '' : 's'} in it are taken out of this workspace, on the server and for every device. The hub keeps it aside for seven days (less if the room is needed for something new), and it can be put back from the settings, under “removed files and folders…”.`),
       el('p', 'sub', 'Files on your own computer are not touched: a folder you uploaded can be uploaded again.'), go, no, say);
     no.onclick = closeGate;
     go.onclick = async () => {
@@ -5790,7 +5957,7 @@ function removeFolder(folder) {
       await locksChanged();
       if (done?.undo) showGate(`“${folder.split('/').pop()}” was removed`, (card) => {
         const back = el('button', '', 'Put it back'), ok = el('button', 'main', 'OK'), why = el('p', 'say');
-        card.append(el('p', 'sub', 'Kept aside on the hub for seven days; “removed folders…” in the settings puts it back later too.'), ok, back, why);
+        card.append(el('p', 'sub', 'Kept aside on the hub for seven days; “removed files and folders…” in the settings puts it back later too.'), ok, back, why);
         ok.onclick = closeGate;
         back.onclick = async () => {
           back.disabled = true;
@@ -5816,7 +5983,7 @@ async function showRemoved() {
   let list = null, why = '';
   const size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
   const fill = (card) => {
-    card.append(el('p', 'sub', 'A folder removed from this workspace is kept aside on the hub for seven days, or less when the room is needed for something new. Put back, it is where it was, with its lock; notes on it were never removed.'));
+    card.append(el('p', 'sub', 'A file or a folder removed from this workspace (deleted, or replaced by another version) is kept aside on the hub for seven days, or less when the room is needed for something new. Put back, it is where it was, with its lock; notes on it were never removed, but for a version replaced: its notes are on the one kept.'));
     if (why) return card.append(el('p', 'say', why));
     if (!list) return card.append(el('p', 'sub', 'Asking the hub…'));
     if (!list.length) return card.append(el('p', '', 'Nothing removed is kept now.'));
@@ -5844,10 +6011,10 @@ async function showRemoved() {
       card.append(row);
     }
   };
-  const redraw = () => showGate('Removed folders', fill, true);
+  const redraw = () => showGate('Removed files and folders', fill, true);
   redraw();
-  try { list = await api('/api/removed'); } catch (e) { why = e.offline ? 'The hub is not reachable: removed folders can be seen and put back only while it is.' : e.message; }
-  if (!gate.hidden && gate.querySelector('h2')?.textContent === 'Removed folders') redraw();
+  try { list = await api('/api/removed'); } catch (e) { why = e.offline ? 'The hub is not reachable: what was removed can be seen and put back only while it is.' : e.message; }
+  if (!gate.hidden && gate.querySelector('h2')?.textContent === 'Removed files and folders') redraw();
 }
 // The hub's index (ORGANIZATION.md, step 8), from the settings: how far its pass over the workspace has got (every file
 // read once, its SHA-256 kept in the workspace's hidden .hub-index), paused or let go on (POST /api/index, for every
@@ -5932,7 +6099,8 @@ async function showIndex(again = false, setsToo = true) {
   if (indexAt.state?.busy && !indexAt.state.paused) indexTimer = setTimeout(() => indexSeen(false), 3000);
 }
 async function loadDocs(asked = null) {   // `asked`: the list, already on its way (the start asks for it with the settings)
-  try { serverDocs = (asked && await asked) || await api('/api/docs'); store.set('docs:' + config.root, serverDocs); }
+  let fromHub = false;
+  try { serverDocs = (asked && await asked) || await api('/api/docs'); store.set('docs:' + config.root, serverDocs); fromHub = true; }
   catch { serverDocs = store.get('docs:' + config.root) || serverDocs; }
   // A file another program keeps in the workspace (js/keptby.js: the job app's folder) is no document of the user's: the
   // hub does not list one, and a list kept from before the rule, or an older hub's, is cut here, the one place.
@@ -5950,6 +6118,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   autoRun();   // anything new under a tag or collection that auto-downloads
   syncMeta();   // the details changed on the hub since, and those written here meanwhile (ORGANIZATION.md, step 6)
   loadSame();   // the sets of the same bytes, from the hub's index (step 8)
+  if (fromHub) letGoRemoved();   // deleted on another device, or by replacing: this device's copies go too
 }
 
 // ---- only what is on this device ---------------------------------------------------------
@@ -6565,7 +6734,6 @@ function renderTree() {
   // A loose starter file is in the starter line, or, once that is a collection, in the collection and nowhere else (the list stays as short).
   const base = { dirs: {}, files: collById(STARTER_ID) ? [] : root.files.filter((f) => starter.has(f.path)) }, loose = root.files.filter((f) => !starter.has(f.path));
   const section = (cls, heading) => { const s = el('div', 'sect' + cls); if (heading) s.append(el('div', 'sect-h', heading)); treeEl.append(s); return s; };
-  drawGroups(section);
   // The inbox is a line of its own, with nothing to open out: its page shows all of it, the latest first.
   const inboxed = !finding && !!docOf(INBOX + '/') && !starter.has(INBOX);
   if (inboxed) {
@@ -6620,9 +6788,12 @@ function renderTree() {
     });
     section(' cat pins').append(det);
   }
+  // The collections under the inbox and what is pinned, open, before the Kinds; the tags after them (24 November 2026,
+  // asked: "Collections should show more prominent and first on pages before tags"; the tags were first until then).
+  drawCollections(section, draw, root, counts);
   drawKinds(section);   // under what is pinned: the Kinds, the collections last added to, the apps (21 November 2026)
   if (!finding && !uploadsShown()) section(' cat').append(consoleLine());   // with the kinds not listed, the console is a line of its own
-  drawCollections(section, draw, root, counts);
+  drawGroups(section);
   drawSheets(section);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
   if (!uploadsShown() && !finding) {
@@ -6733,7 +6904,7 @@ function focusTree() {
   renderTree();
   // A section opened above that does not lead there after all (the inbox and a pinned folder have lines of their own): closed again.
   const marks = focusMarks(treeFocus);
-  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox, .kindsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned" and "Kinds" stay as they were left (state.pinsShut, state.kindsShut)
+  for (const det of treeEl.querySelectorAll('details[open]:not(.pinsBox, .kindsBox, .collsBox)')) if (!marks.some((m) => m === det || det.contains(m))) det.open = false;   // "Pinned", "Kinds" and "Collections" stay as they were left (state.pinsShut, state.kindsShut, state.collsShut)
   (marks[0]?.matches('details') ? marks[0].querySelector(':scope > summary') : marks[0])?.scrollIntoView({ block: 'nearest' });
 }
 // What stands for the place in the list: the folder's own line, or else the line of what is open in it (a file, a
@@ -7093,7 +7264,24 @@ function fileRow(d, label, counts) {
 // settings, the notes, the music; the outline is the contents button over the page, and the sidebar's notices (a newer
 // reader, another workspace opened) are laid over the top of the page.
 const SEEK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>';
-function seekOn() { return view.nav === 'search'; }   // a declaration: the list and the drawers ask it from the start
+function seekOn() { return navLent ? navLent === 'search' : view.nav === 'search'; }
+// The other way of getting around, lent for a moment from the small buttons over a page whose bars are away (bareNav,
+// bareSeek): 'search' while the search is open from the list, 'list' while the list is out in Search mode; '' given back.
+// The setting itself (view.nav) is never changed by it.
+var navLent = '';
+function lendList(on) {
+  if (on) { closeSeek(); navLent = 'list'; applySeek(); if (phone.matches) { if (!document.body.classList.contains('m-side')) drawer('side'); } else { setSideOpen(true); focusTree(); } return; }
+  if (navLent !== 'list') return;
+  navLent = '';
+  if (!phone.matches) setSideOpen(false);
+  applySeek();
+}
+function lendSeek() {
+  if (navLent === 'list') { navLent = ''; if (!phone.matches) setSideOpen(false); }
+  if (!seekOn()) navLent = 'search';
+  applySeek();
+  openSeek();
+}   // a declaration: the list and the drawers ask it from the start
 const seekEl = el('div'), seekHead = el('div', 'seekHead'), seekBody = el('div', 'seekBody'), seekNow = el('div'), seekFoot = el('div', 'seekFoot'), seekNotices = el('div');
 seekEl.id = 'seek';
 if (frameTheme()) { seekEl.dataset.theme = frameTheme(); queueMicrotask(applyGrey); }   // the frame's theme (applyFrameTheme)
@@ -7153,7 +7341,6 @@ function applySeek() {
   const files = $('mFiles');
   files.innerHTML = on ? SEEK_ICON : '☰';
   files.setAttribute('aria-label', on ? 'Search' : 'Files and outline');
-  bareSeek.hidden = !on;
   findBox.placeholder = on ? 'Find a file, words in files and notes, or #tag' : FIND_SAYS;
   if (on) {
     if (document.body.classList.contains('m-side')) drawer(null);   // a phone's list drawer, if it was out: there is no list now
@@ -7211,6 +7398,7 @@ function closeSeek() {
   adding = false;   // the tab bar's + asked for a tab of its own; closed without a choice, that is dropped
   if (seekEl.contains(document.activeElement)) document.activeElement.blur();
   if (seekOn() && !$('pickBar').hidden && !pick.sel) seekNotices.append($('pickBar'));   // see openSeek
+  if (navLent === 'search') { navLent = ''; applySeek(); }   // lent from the bar over a page (lendSeek): the list again
 }
 // What the search shows before anything is typed (19 November 2026, asked: "it immediately hits you with a bunch of
 // listings … not that differentiable"): three panels that open where they are (foldPanel), closed until pressed, each
@@ -7321,6 +7509,16 @@ function drawNow() {
     card('Add…', 'an app or a site', appSvg('<path d="M12 5v14M5 12h14"/>'), () => askApp(() => { renderTree(); drawNow(); })).classList.add('appAdd');
     det.append(row);
   });
+  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it);
+  // before the tags, which are many and overlap where a collection is a grouping made on purpose (24 November 2026, asked).
+  const roots = collsByLatest(collectionTree(collections).roots);
+  if (roots.length) {
+    seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
+      const bar = el('div', 'tags seekIn');
+      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
+      det.append(bar);
+    });
+  }
   // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
   // to; those only Focus Aid's clips give folded apart inside, as in the list.
   const { general, clips } = tagSplit(tagsShown());
@@ -7331,15 +7529,6 @@ function drawNow() {
       const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
       if (tags.length) drawGroups(into, drawNow, tags);
       if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
-    });
-  }
-  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it).
-  const roots = collsByLatest(collectionTree(collections).roots);
-  if (roots.length) {
-    seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
-      const bar = el('div', 'tags seekIn');
-      for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
-      det.append(bar);
     });
   }
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
@@ -7377,11 +7566,10 @@ document.addEventListener('dragenter', (e) => { if (seekOn() && seekEl.hidden &&
 const bareSeek = el('button', 'ic');
 bareSeek.id = 'bareSeek';
 bareSeek.type = 'button';
-bareSeek.title = 'Search (/ or Cmd/Ctrl+K)';
+bareSeek.title = 'Search: the search to get around, in either mode (/ or Cmd/Ctrl+K)';
 bareSeek.setAttribute('aria-label', 'Search');
 bareSeek.innerHTML = SEEK_ICON;
-bareSeek.hidden = true;
-bareSeek.onclick = () => openSeek();
+bareSeek.onclick = () => lendSeek();   // in Search mode or not (24 November 2026, asked: "regardless of what mode you're in")
 bareFull.after(bareSeek);   // after full screen's toggle, which is first while a document is in front on a phone
 // Switched on from the sidebar's settings, the sidebar goes: the search opens on the settings, to show where they went.
 // Switched off from the search, the sidebar comes back on them.
@@ -7726,11 +7914,12 @@ function renderTabs(pane) {
   back.onpointerup = back.onpointerleave = back.onpointercancel = () => clearTimeout(held);
   back.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(pane, back); };
   back.onclick = () => { if (listed) listed = false; else goBack(pane); };
-  const more = el('button', 'recentB keep', '▾');
+  const more = el('button', 'recentB keep', '|');   // a mark drawn as back is (24 November 2026, asked: "change to a | type mark, same kind of look as the < button")
   more.title = 'The latest opened (also: hold back down)';
   more.setAttribute('aria-label', 'The latest opened');
   more.onclick = () => (recentEl.hidden ? showRecent(pane, more) : hideRecent());
   const up = upButton(pane, p.active, 'upB keep');
+  up.textContent = '↑';   // a character as back's ‹ is, the same size and ink (asked the same day: "all 3 of them the same style")
   const find = el('button', 'seekB keep');
   find.innerHTML = SEEK_ICON;
   find.title = 'Search: files, words in them, notes, #tags (/ or Cmd/Ctrl+K)';
@@ -8228,7 +8417,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // two across, in the page's flow (25 October 2026; REVIEW.md 79; they were a column at the right, which pushed the
   // folders' cards down below them). Outside the article, so they are not themselves highlighted.
   // Its pictures first (up to five, chosen from those on the hub; drawFrontPics), then the boxes.
-  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
+  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest collbox'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
   scroller.append(article);
   v.body.replaceChildren(scroller);
   Object.assign(v, { scroller, article, surface: article });
@@ -9803,6 +9992,7 @@ function setImmersive(on) {
   document.body.classList.toggle('immersive', on);
   if (on) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch(() => {});   // an iPhone has none: the page alone is filled
   else if (document.fullscreenElement) document.exitFullscreen?.()?.catch(() => {});
+  barHook?.();   // the composer is hidden while immersive: the top bar's buttons go back to it, and out again after (seatBar)
 }
 // Full screen left by the device's own gesture or key: the picture goes back to fitting.
 document.addEventListener('fullscreenchange', () => {
@@ -10310,11 +10500,23 @@ setTimeout(() => marginalia().catch(() => {}), 4000);
 function openFind() {
   const path = state.panes[state.active]?.active;
   if (!path) return false;
+  requestAnimationFrame(placeFind);
   if (isPdf(path)) return openPdfFind();
   if (!views[state.active]?.surface) return false;   // nothing drawn to search (an app's own page, a picture): the browser's
   startFind(path).catch((e) => console.warn('Find could not start.', e));
   return true;
 }
+// Find in this page lies on the document (24 November 2026, asked: "Find in this page overlay is on top of the top
+// settings row, the tab header and the back button etc, it shouldnt do that"): on a phone, under the top bar, or under
+// the small buttons over the page while the bars are away; the engine's bar places itself by --mg-find-top.
+function placeFind() {
+  // Measured by the layout, not the window: a phone's keyboard coming up for the box scrolls the window as it is placed.
+  const bar = $('mobileBar'), work = $('work');
+  const top = !phone.matches ? null : document.body.classList.contains('bare') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;
+  const r = document.documentElement.style;   // inherited by every find bar, made now or later
+  if (top == null) r.removeProperty('--mg-find-top'); else r.setProperty('--mg-find-top', Math.round(top + 6) + 'px');
+}
+addEventListener('resize', () => requestAnimationFrame(placeFind));
 // The page in `pane` was drawn (again): what the find bar found is painted on it.
 function refind(pane) {
   if (pageFind?.pane === pane && pageFind.key === findKeyOf(state.panes[pane]?.active) && pageFind.bar.shown) showFind(pageFind, false);
@@ -10367,6 +10569,7 @@ async function startFind(path) {
   });
   pageFind = f;
   f.bar.open();
+  placeFind();
 }
 // Paint what was found on the page in front, and (`scroll`) bring the hit chosen to the middle of the window; a hit in
 // another chapter of a book turns to it first.
@@ -10615,6 +10818,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   const read = new Map();      // page -> its text and boxes, for the last few dozen pages drawn
   const marks = new Map();     // note id -> { exact, at }: where the engine found its words, a page's worth each (`at` [], none found)
   const lately = new Map();    // page -> its text, the last few dozen read: for a selection running through pages not drawn now
+  const lineMap = new Map();   // page -> its lines (the engine's `lines`), as long as its text is in `pages` or `lately`: the shape of a highlight's words (js/lines.js)
   const viewOf = (h) => { const page = proxies.get(h); return page.getViewport({ scale: h.clientWidth / page.getViewport({ scale: 1 }).width }); };
   const boxesIn = (view, at) => at.rects.map((r) => {
     const [ax, ay, bx, by] = view.convertToViewportRectangle([r.x0, r.y0, r.x1, r.y1]);
@@ -10627,7 +10831,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   };
   const textOf = (unit) => {
     if (!read.has(unit)) {
-      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => { lately.delete(unit); lately.set(unit, t.text); if (lately.size > 64) lately.delete(lately.keys().next().value); return { ...t, geometry }; }).catch((e) => { read.delete(unit); throw e; }));
+      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => { lately.delete(unit); lately.set(unit, t.text); lineMap.set(unit, t.lines || null); if (lately.size > 64) { const u = lately.keys().next().value; lately.delete(u); if (!pages.has(u)) lineMap.delete(u); } return { ...t, geometry }; }).catch((e) => { read.delete(unit); throw e; }));
       if (read.size > 48) read.delete(read.keys().next().value);
     }
     return read.get(unit);
@@ -10663,6 +10867,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     if (!p) return;
     p.overlay.el.remove();
     pages.delete(unit);
+    if (!lately.has(unit)) lineMap.delete(unit);
     // A selection on this page alone goes with it; one running on to other pages, or still being made, stays.
     const s = mg?.selection.sel;
     if (s?.unit === unit && (s.endUnit ?? unit) === unit && !mg.selection.holding) mg.selection.clear();
@@ -10788,7 +10993,9 @@ async function drawPdf(pane, path, box, bar, copy) {
             const text = textNow(part.unit), cut = text ? lib.trimRange(text, part.start, part.end) : null;
             if (cut && cut.end > cut.start) cuts.push({ unit: part.unit, ...cut, words: text.slice(cut.start, cut.end).replace(/\s+/g, ' ').trim() });
           }
-          const quote = cuts.map((c) => c.words).filter(Boolean).join(' ');
+          // The words with their lines' shape: a bullet on a line of its own, a paragraph apart, one running on over a
+          // page's foot joined (24 November 2026, asked; js/lines.js). Flattened only where the page's lines are not known.
+          const quote = cuts.some((c) => c.words) ? shapedQuote(cuts.map((c) => ({ text: textNow(c.unit), lines: lineMap.get(c.unit), start: c.start, end: c.end }))) : '';
           if (!quote) {
             if (pendingMg?.of !== scroller) return;
             pendingMg = null;
@@ -12121,9 +12328,25 @@ function collDocs(id, seen = new Set()) {
 }
 function collCoverUrl(id) {
   if (gateOf(collPath(id))) return Promise.resolve('');
-  if (!collCovers.has(id)) collCovers.set(id, (async () => {
+  if (!collCovers.has(id)) collCovers.set(id, coverOfDocs(collDocs(id)));
+  return collCovers.get(id);
+}
+// A tag's picture (24 November 2026, asked: "Want thumbnails on tags"): as a collection's, one of the documents under
+// it (and under the tags under it), in random order, chosen once a visit, again when the tags or the list change; out
+// of reach, only from what is kept here. A locked tag, or one shut on this device, keeps its sign. Kept beside the
+// collections' (collCovers), under a key no collection id has, so it is let go of wherever theirs are.
+function tagCoverUrl(tag) {
+  if (!tag || gateOf(tagPath(tag)) || tagShut(tag)) return Promise.resolve('');
+  const key = '#tag ' + tag.toLowerCase();
+  if (!collCovers.has(key)) collCovers.set(key, coverOfDocs(expandTarget('#' + tag)));
+  return collCovers.get(key);
+}
+const forgetTagCovers = () => { for (const k of [...collCovers.keys()]) if (String(k).startsWith('#tag ')) collCovers.delete(k); };
+// The first of `paths` (tried in random order, COLL_TRIES at most) that has a picture: its address, or ''.
+function coverOfDocs(paths) {
+  return (async () => {
     const seen = new Set(), list = [];
-    for (const p of collDocs(id)) {
+    for (const p of paths) {
       const k = isBookPage(p) ? coverKeyOf(p) : p;
       if (!k || seen.has(k) || gateOf(p) || thumbOff(k) || isVideo(k)) continue;
       seen.add(k);
@@ -12137,8 +12360,7 @@ function collCoverUrl(id) {
       return u;
     }
     return '';
-  })().catch(() => ''));
-  return collCovers.get(id);
+  })().catch(() => '');
 }
 function chooseFolderPicture(root) {
   showGate(`The picture for “${lineName(root)}”`, (c) => {
@@ -12345,6 +12567,53 @@ function detailsFor(path) {
   for (const [f, v] of Object.entries(detailsOf(metaOf(path)))) { const c = cleanField(f, v); if (c !== '') out[f] = c; }
   return out;
 }
+// ---- what a book says of itself, and what a table shows of any thing (24 November 2026, asked: "table should show all of
+// the metadata, title, year etc, especially for books") ----
+// A book's details: what its package file says (the hub reads it when it lists the book: `bookInfo` on its first page,
+// author, year, publisher, language, about), under what was written in the hub for the .epub ("Details…": title,
+// Author (the detail `artist`), year, genre win, field by field). Kept with the list, so known with the hub away.
+// What its pages say is found once for each list (`bookPages`, made again when `docs` is): it is asked inside a table's
+// sort and for each line, and finding it scanned every document each time.
+let bookPages = { of: null, n: 0, map: new Map() };
+function bookInfoOf(book) {
+  if (bookPages.of !== docs || bookPages.n !== docs.length) bookPages = { of: docs, n: docs.length, map: new Map() };
+  let said = bookPages.map.get(book);
+  if (!said) {
+    const pages = docs.filter((d) => inBook(book, d.path));
+    said = { from: pages.find((d) => d.bookInfo && typeof d.bookInfo === 'object')?.bookInfo || {}, title: pages.find((d) => d.bookTitle)?.bookTitle };
+    bookPages.map.set(book, said);
+  }
+  const from = said.from, own = detailsFor(book), text = (v) => (typeof v === 'string' ? v : '');
+  return {
+    title: own.title || hubNameOf(book).replace(/\.epub$/i, '') || said.title || givenName(book).replace(/\.epub$/i, ''),
+    author: own.artist || text(from.author), year: String(own.year || text(from.year) || ''), publisher: text(from.publisher), language: text(from.language),
+    genre: own.genre || '', about: text(from.about),
+  };
+}
+// How far through a book this device is: the page last read in it, of its pages in reading order; null if never opened.
+function bookProgress(b) {
+  const pages = b.pages || docs.filter((d) => inBook(b.book || b.path, d.path)), last = state.last?.[b.book || b.path];
+  const at = last ? pages.findIndex((d) => d.path === last) : -1;
+  return at < 0 || !pages.length ? null : Math.max(1, Math.round((100 * (at + 1)) / pages.length));
+}
+// The details a table shows for an entry (collectionTable): a book's (bookInfoOf), a file's ("Details…", or what it
+// says of itself: a track's tags). `by` is the author or artist.
+function infoOf(e) {
+  if (e.kind === 'book' && e.d) { const b = bookInfoOf(e.d.book || e.path); return { by: b.author, year: b.year, publisher: b.publisher, language: b.language, genre: b.genre, progress: bookProgress(e.d) }; }
+  if ((e.kind === 'file' || e.kind === 'ref') && e.path && !gateOf(e.path)) { const m = detailsFor(e.path); return { by: m.artist || m.albumArtist || '', album: m.album || '', year: m.year ? String(m.year) : '', genre: m.genre || '' }; }
+  return {};
+}
+// The columns of details a table has: only those some line of it fills. `by` is called by what it names.
+const INFO_COLS = [['by', ''], ['album', 'Album'], ['year', 'Year'], ['publisher', 'Publisher'], ['language', 'Language'], ['genre', 'Genre'], ['progress', 'Read']];
+function infoCols(entries) {
+  const has = new Map(INFO_COLS.map(([k]) => [k, false])), sound = { yes: 0, no: 0 };
+  for (const e of entries) {
+    const i = e.info || (e.info = infoOf(e));
+    for (const [k] of INFO_COLS) if (i[k] != null && i[k] !== '') has.set(k, true);
+    if (i.by) { if (e.path && (isAudio(e.path) || isVideo(e.path))) sound.yes++; else sound.no++; }
+  }
+  return INFO_COLS.filter(([k]) => has.get(k)).map(([k, label]) => [k, k === 'by' ? (!sound.yes ? 'Author' : !sound.no ? 'Artist' : 'By') : label]);
+}
 // The edits not yet on the hub, over what came from it (a later stamp from elsewhere still wins).
 function overDue() { const m = metaAll(); for (const d of store.get(metaDueKey()) || []) if (d?.path) m.items.set(d.path, applyEdit(m.items.get(d.path) || { path: d.path }, d.fields, d.at)); }
 // Entries from the hub: kept, this device's clock moved past their stamps (so an edit made here next is later than any
@@ -12484,7 +12753,7 @@ function detailsChanged() {
     bulkEnded = false;
     for (let i = 0; i < views.length; i++) {
       const p = state.panes[i]?.active;
-      if (p === kindPath('music') || p === STUDIO_PATH) showDoc(i, null, true);
+      if (p === kindPath('music') || p === kindPath('book') || p === STUDIO_PATH || isTagPath(p) || isCollPath(p)) showDoc(i, null, true);   // a table's details (infoOf) too
       // The Move over page holds fields being typed in: while every track is read only its count moves, in place; it is
       // drawn again once, when the reading ends.
       else if (p === MOVEOVER) { if (ended) showDoc(i, null, true); else if (bulkRead) for (const b of views[i].body.querySelectorAll('.moveOnce .readAll')) b.textContent = bulkSays(); }
@@ -12538,7 +12807,7 @@ function originLine(path) {
   return box;
 }
 async function askDetails(paths) {
-  paths = [...new Set(paths)].filter((p) => docOf(p) && !docOf(p).gallery && !gateOf(p) && !isPending(p) && !isBookPage(p) && !hubOwn(p));
+  paths = [...new Set(paths)].filter((p) => (docOf(p) ? !docOf(p).gallery : bookSet.has(p)) && !gateOf(p) && !isPending(p) && !isBookPage(p) && !hubOwn(p));   // a book is its .epub (bookInfoOf: yours over what its package says)
   const media = paths.filter((p) => isAudio(p) || isVideo(p)), left = media.length && media.length < paths.length ? paths.length - media.length : 0;
   if (media.length) paths = media;
   if (!paths.length) { net.said = 'Nothing picked has details to write: pick files that are on the hub (a folder brings what is in it).'; renderNet(); return; }
@@ -12546,6 +12815,7 @@ async function askDetails(paths) {
   if (paths.length === 1) await Promise.race([fillDetails(paths[0]), new Promise((ok) => setTimeout(ok, 3000))]);   // what the file says, if it can be read now
   const sound = media.length > 0, fields = sound ? FIELDS : ['title', 'artist', 'year', 'genre'];
   const now = sharedDetails(paths.map((p) => metaOf(p) || {})), many = paths.length > 1;
+  if (!many && bookSet.has(paths[0])) { const b = bookInfoOf(paths[0]); for (const [f, v] of [['title', b.title], ['artist', b.author], ['year', b.year]]) if (v && (now[f] == null || now[f] === '')) now[f] = v; }   // what the book says, to start from
   showGate(many ? `Details of ${paths.length} files` : `Details: ${showName(paths[0])}`, (card) => {
     card.append(el('p', 'sub', 'What is written here wins over what the file says, field by field, on every device; the file itself is never changed. Only the fields changed are saved' + (many ? ', for every file picked; “several” means they differ, and left empty each keeps its own.' : '.')));
     if (left) card.append(el('p', 'sub', `Only the sound and video picked: ${countOf(left, 'other file')} left as ${left === 1 ? 'it is' : 'they are'}.`));
@@ -12738,22 +13008,109 @@ function kindGroups(items) {
   for (const t of g.tags) t.name = shown.get(t.tag)?.tag || t.tag;
   return g;
 }
-// Cards for a run of items in an opened panel, so many at a time (a Kind may hold thousands).
-function kindCards(into, list, pane) {
+// Cards for a run of items in an opened panel, so many at a time (a Kind may hold thousands). `inColl`: the panel is a
+// collection's, so each card carries what it is there as (`data-item`) for "Remove from collection" (collectionOut).
+function kindCards(into, list, pane, inColl = '', pathOf = (it) => it.path) {
   const grid = innerGrid();
   let at = 0;
   const more = el('button', 'qlink kindMore');
   more.type = 'button';
   const draw = () => {
-    for (const it of list.slice(at, at + CARDS_AT_ONCE)) grid.append(inboxCard(it, pane));
+    for (const it of list.slice(at, at + CARDS_AT_ONCE)) { const card = inboxCard(it, pane); if (inColl) card.dataset.item = encPath(pathOf(it)); grid.append(card); }
     at = Math.min(list.length, at + CARDS_AT_ONCE);
     if (at < list.length) more.textContent = `show ${Math.min(CARDS_AT_ONCE, list.length - at)} more (${list.length - at} left)`; else more.remove();
   };
   more.onclick = draw;
+  if (inColl) into.dataset.inColl = inColl;
   into.append(grid);
   if (list.length > CARDS_AT_ONCE) into.append(more);
   draw();
 }
+// The Books page's own part (24 November 2026, asked: "Need the Books kind views to be tailored to books, and extrapolate
+// to what that could mean beyond the table"): what is being read, from where it was (this device's, `state.last`), in
+// either view; with cards, recently added and the authors as panels that open where they are, over the tags (as the
+// Music page). Worked out from the list and this device alone, so it is the same with the hub away.
+const BOOKS_RECENT = 24;
+function bookPart(article, pane, items, cards) {
+  const books = items.filter((it) => it.book);
+  const reading = books.map((b) => ({ b, at: bookProgress(b), when: openedOf(b.book) })).filter((x) => x.at != null && x.at < 100).sort((x, y) => y.when - x.when);
+  if (reading.length) {
+    const box = el('div', 'reading');
+    box.append(el('h5', '', 'Reading'));
+    const row = el('div', 'readingRow');
+    for (const { b, at } of reading.slice(0, 6)) {
+      const info = bookInfoOf(b.book), card = el('button', 'readingCard'), bar = el('span', 'readBar'), fill = el('span');
+      card.type = 'button';
+      card.dataset.path = bookTarget(b);
+      card.title = `Go on with “${info.title}” from where it was`;
+      fill.style.width = at + '%';
+      bar.append(fill);
+      const words = el('span', 'words');
+      words.append(el('b', '', info.title), el('small', '', [info.author, `${at}% read`].filter(Boolean).join(' · ')));
+      const pic = targetThumb(encPath(b.book));
+      card.append(pic, words, bar);
+      card.onclick = (e) => openDoc(bookTarget(b), { pane, side: aside(e) });
+      row.append(card);
+    }
+    box.append(row);
+    article.append(box);
+  }
+  if (!cards) return;
+  const box = el('div', 'library kindPage booksPage'), run = el('div', 'panels');
+  box.append(sizeSlider(' auto'), run);
+  const panel = (key, name, sub, list, fill = null) => foldPanel({ key: 'books:' + key, opened: kindOpen, sign: KIND_ICONS.docs, name, sub, cover: list[0] ? () => bookCover(list[0].book).then((c) => (!c ? '' : net.online ? mediaSrc(c) : keptUrl(c))).catch(() => '') : null, fill: fill || ((d) => kindCards(d, list, pane)) });
+  const latest = (b) => Math.max(0, ...b.pages.map((d) => d.changed || 0));
+  const recent = [...books].sort((a, b) => latest(b) - latest(a)).slice(0, BOOKS_RECENT);
+  if (recent.length > 1) run.append(panel('added', 'Recently added', countOf(recent.length, 'book') + ', the latest first', recent));
+  const byAuthor = new Map();
+  for (const b of books) { const a = bookInfoOf(b.book).author || ''; if (a) (byAuthor.get(a) || byAuthor.set(a, []).get(a)).push(b); }
+  const authors = [...byAuthor.entries()].sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  if (authors.length) {
+    run.append(foldPanel({
+      key: 'books:authors', opened: kindOpen, sign: KIND_ICONS.docs, name: 'Authors', sub: countOf(authors.length, 'author'),
+      fill: (d) => { const inner = el('div', 'panels kindIn'); inner.append(...authors.map(([a, list]) => panel('author:' + a.toLowerCase(), a, countOf(list.length, 'book'), [...list].sort((x, y) => (Number(bookInfoOf(x.book).year) || 0) - (Number(bookInfoOf(y.book).year) || 0))))); d.append(inner); },
+    }));
+  }
+  const none = books.filter((b) => !bookInfoOf(b.book).author);
+  if (none.length && authors.length) run.append(panel('noauthor', 'No author given', countOf(none.length, 'book') + ' whose file names none (“Details…” in its menu gives it one)', none));
+  if (run.children.length) { article.append(box); article.append(el('h5', 'musicTags', 'By tag')); }
+}
+// Things of a Kind (asItems: files, and books as one line each) as a table of their own, under a heading, sorted by its
+// headings (kept under `key` on this device), so many at a time.
+const ITEM_SORTS = ['name', 'by', 'album', 'year', 'publisher', 'language', 'genre', 'progress', 'kind', 'added'];
+function itemsTable(items, pane, key, heading) {
+  const list = items.map((it) => (it.book ? { kind: 'book', target: encPath(it.path), path: it.path, d: it, name: bookInfoOf(it.path).title, type: 'EPUB', rank: 3 } : { kind: 'file', target: encPath(it.path), path: it.path, d: it, name: sortName(it), type: sortKind(it) || '—', rank: 3 }));
+  const part = el('div', 'itemsTable');
+  let room = CARDS_AT_ONCE * 2;
+  const draw = () => {
+    collectionFacts(list, new Map());
+    const sorted = sortCollection(list, sortFor(key)), shown = sorted.slice(0, room), more = el('button', 'qlink kindMore');
+    more.type = 'button';
+    more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, sorted.length - shown.length)} more (${sorted.length - shown.length} left)`;
+    more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
+    part.replaceChildren(el('h5', '', heading), collectionTable(shown, pane, key, draw, ITEM_SORTS), ...(shown.length < sorted.length ? [more] : []));
+  };
+  draw();
+  return part;
+}
+// The collections that hold any of `paths` (files, or books by their own path), the one holding most of them first (the
+// one last added to first among equals), each with the paths of these it holds: shown first on a Kind's page and a
+// tag's (24 November 2026, asked: "Collections should show more prominent and first on pages before tags -
+// Collections will actually make for neat groupings, tags get to be so much"). From membersIn, kept until the
+// collections or the list change (forgetMembers); a locked collection holds nothing here.
+function collsHolding(paths) {
+  const want = new Set(paths), out = [];
+  if (!want.size) return out;
+  const unit = (m) => (want.has(m) ? m : /^(.*?\.epub)\//i.exec(m)?.[1] || null);   // a page of a book: the book
+  for (const c of collsByLatest(collections)) {
+    const held = new Set();
+    for (const m of membersIn(c.id)) { const u = unit(m); if (u && want.has(u)) held.add(u); }
+    if (held.size) out.push({ c, held });
+  }
+  return out.sort((a, b) => b.held.size - a.held.size);
+}
+// A collection as a line of a table (collectionTable), with how many of `held` it holds.
+const collRow = (c, sub) => ({ kind: 'collection', target: null, coll: c, name: c.name, type: 'Collection', rank: 0, sub, changed: c.ts > 1e11 ? c.ts / 1000 : 0 });
 function kindBody(article, pane, id) {
   const k = kindById(id), items = kindItems().get(id) || [];
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
@@ -12764,8 +13121,64 @@ function kindBody(article, pane, id) {
   const g = kindGroups(items), tagged = items.length - g.untagged.length;
   article.append(el('p', 'sub kindSays', `${countOf(items.length, k.one)}. ${!g.tags.length ? 'None carries a tag yet: “Tag…” in any item’s menu puts it under one.' : `${tagged} under ${countOf(g.tags.length, 'tag')}, the tag last added to first${g.untagged.length ? `; ${g.untagged.length} with no tag, last` : ''}.`}`));
   if (id === 'music') musicPart(article, pane, items);
+  // Its tags as a table or as panels (24 November 2026, asked: "table views on all tags, tables and cards - often getting
+  // the horizontal bar expandables, but that should just be on card mode"): kept for this Kind on this device
+  // (`state.tables`, 'kind:<id>'), a table unless cards were chosen. The table is a line for each tag, its picture
+  // (tagCoverUrl), how many of this Kind it holds, each to its page; then the untagged ones as lines of their own.
+  const tkey = 'kind:' + id, cards = state.tables?.[tkey] === false, viewAs = el('div', 'viewAs');
+  viewAs.setAttribute('role', 'group');
+  viewAs.setAttribute('aria-label', 'Show as');
+  for (const [on, label] of [[false, 'table'], [true, 'cards']]) {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(cards === on));
+    b.onclick = () => { const tb = { ...(state.tables || {}) }; if (on) tb[tkey] = false; else delete tb[tkey]; state.tables = tb; save(); showDoc(pane, null, true); };
+    viewAs.append(b);
+  }
+  const kbar = el('div', 'listBar kindBar');
+  kbar.append(viewAs);
+  if (id === 'book') bookPart(article, pane, items, cards);
+  // The collections that hold any of them, first, before the tags (collsHolding): lines of a table of their own, or
+  // panels of this Kind's things in each. A thing folded with its copies (step 8b) is held where any of them is, as its
+  // tags are those of any of them (itemTags): it is shown at one path, which may be a copy the collection does not hold.
+  const pathsOf = (it) => (it.same ? it.same.map((m) => m.path) : [it.path]);
+  const held = collsHolding(items.flatMap(pathsOf)).map(({ c, held: h }) => ({ c, raw: h, held: new Set(items.filter((it) => pathsOf(it).some((p) => h.has(p))).map((it) => it.path)) })).sort((a, b) => b.held.size - a.held.size);
+  if (!cards) {
+    kbar.append(el('small', 'count', [held.length ? countOf(held.length, 'collection') : '', countOf(g.tags.length, 'tag'), g.untagged.length ? `${g.untagged.length} untagged` : ''].filter(Boolean).join(' · ')));
+    const box = el('div', 'listing kindTable');
+    box.append(kbar);
+    if (held.length) box.append(el('h5', 'kindHead', 'Collections'), collectionTable(held.map(({ c, held: h }) => collRow(c, `${countOf(h.size, k.one)} of these`)), pane, tkey + ':colls', () => showDoc(pane, null, true), []));
+    const shownTags = tagsShown();
+    const rows = g.tags.map((t) => { const real = shownTags.find((x) => lowEq(x.tag, t.name)); return { kind: 'tag', tag: real ? real.tag : t.name, name: '#' + t.name, type: 'Tag', rank: 0, sub: countOf(t.items.length, k.one) }; });
+    const tagTable = rows.length ? collectionTable(rows, pane, tkey + ':tags', () => showDoc(pane, null, true), []) : null;
+    // The Books page (24 November 2026, asked: "the Books kind views to be tailored to books"): every book in one table
+    // first, its author, year, publisher, language and how far it is read, sortable by each; its tags after, "By tag".
+    if (id === 'book') { box.append(itemsTable(items, pane, tkey + ':all', 'Every book')); if (tagTable) box.append(el('h5', '', 'By tag'), tagTable); }
+    else {
+      if (tagTable) box.append(...(held.length ? [el('h5', 'kindHead', 'Tags')] : []), tagTable);
+      if (g.untagged.length) box.append(itemsTable(g.untagged, pane, tkey + ':untagged', 'Untagged'));
+    }
+    article.append(box);
+    return;
+  }
   const box = el('div', 'library kindPage'), run = el('div', 'panels');
-  box.append(...(id === 'music' ? [] : [sizeSlider(' auto')]), run);   // the Music page has its slider over its own part
+  box.append(kbar, ...(id === 'music' || id === 'book' ? [] : [sizeSlider(' auto')]), run);   // the Music and Books pages have their slider over their own part
+  if (id === 'book') article.querySelector(':scope > .kindSays')?.after(kbar);   // the Books page's own part is long: its switch over it, where it is seen
+  if (held.length) {
+    const colls = el('div', 'panels kindColls');
+    colls.append(...held.map(({ c, raw, held: h }) => {
+      const mine = items.filter((it) => h.has(it.path));
+      return foldPanel({
+        key: `kind:${id}:coll:${c.id}`, opened: kindOpen, sign: KIND_ICONS.coll, cover: () => collCoverUrl(c.id), name: c.name, sub: `${countOf(mine.length, k.one)} of these`, data: { path: collPath(c.id) },
+        go: (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the collection’s own page: everything in it, of every Kind',
+        fill: (det) => kindCards(det, mine, pane, c.id, (it) => pathsOf(it).find((p) => raw.has(p)) || it.path),   // with data-in-coll and data-item (the copy the collection holds), as collectionPanel
+      });
+    }));
+    // After Music's and Books' own parts, before their "By tag"; elsewhere under the bar, with "Tags" after.
+    const byTag = article.querySelector(':scope > h5.musicTags');
+    if (byTag) { const lib = el('div', 'library kindPage kindCollsBox'); lib.append(el('h5', 'kindHead', 'Collections'), colls); byTag.before(lib); }
+    else run.before(el('h5', 'kindHead', 'Collections'), colls, ...(g.tags.length || g.untagged.length ? [el('h5', 'kindHead', 'Tags')] : []));
+  }
   // Nested tags as a tree of panels (ORGANIZATION.md, step 2): a parent's panel holds a panel for each tag under it,
   // then the cards of what carries the parent itself; a parent nobody made ("a" where only "a:b" is) is a line with
   // no page and nothing of its own. The top lines in the order of the tag last added to under each.
@@ -12774,7 +13187,7 @@ function kindBody(article, pane, id) {
   const tagPanel = (node) => {
     const own = node.made ? byName.get(node.path.toLowerCase()) : null, n = allIn(node).size;
     return foldPanel({
-      key: `kind:${id}:#${node.path.toLowerCase()}`, opened: kindOpen, sign: HASH_SIGN, name: '#' + (node.path.includes(':') ? node.name : node.path),
+      key: `kind:${id}:#${node.path.toLowerCase()}`, opened: kindOpen, sign: HASH_SIGN, cover: () => tagCoverUrl(node.path), name: '#' + (node.path.includes(':') ? node.name : node.path),
       sub: countOf(n, k.one) + (node.kids.length ? ` · ${countOf(node.kids.length, 'tag')} under it` : ''), data: own ? { tag: own.name } : {},
       ...(own ? { go: (e) => openDoc(tagPath(own.name), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the tag’s own page: everything under it, of every Kind' } : {}),
       fill: (det) => {
@@ -12877,6 +13290,7 @@ function showHubApp(pane, app) {
   const box = el('div', 'viewer hubAppBox');
   box.append(frame);
   v.body.replaceChildren(box);
+  barHook?.();   // Writings has no note box: the quick row's top bar buttons go back up (seatBar)
 }
 // What the app asks, and the answer. `load`: the file as the hub has it (else this device's copy), with the preferences;
 // `save`: the file written to the hub, guarded by what it was when last read (a change made on another device meanwhile
@@ -13053,7 +13467,7 @@ async function wrRefusal(err) {
   return { full, say: 'Not kept on this device: the browser has no room left for it' + (e?.quota ? ` (it reports ${mb(e.usage || 0)} used of the ${mb(e.quota)} it allows here)` : '') + '. Remove kept copies under “On this device”, then write on: it is tried again with the next change.' };
 }
 const wrStamp = () => { seeStamps([{ stamps: { w: Weave.latest(wr.state) } }]); return stamp(); };
-function wrPush(x) { for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', ...x }, '*'); }
+function wrPush(x) { if (x.state) wrNotesAgain(); for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', ...x }, '*'); }
 const wrTime = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 let wrTimer = 0;
 const wrLater = (ms = 3000) => { clearTimeout(wrTimer); wrTimer = setTimeout(() => wrSend(), ms); };
@@ -13061,19 +13475,37 @@ const wrLater = (ms = 3000) => { clearTimeout(wrTimer); wrTimer = setTimeout(() 
 // the job app's companion keeps for it in its own folder, read when Writings opens. Nothing is asked of the Notebook;
 // with the hub away, the folder locked or no such file, nothing happens. What it changes is kept here and sent as any
 // other change.
+// Since 24 November 2026 (asked: "All job applications synced to Writings and made Writings pieces mistakenly … stop the
+// apps from doing that in batches") a piece is made only for an application the person picks in Writings ("Your pieces →
+// Applications…": `makeApps`), or for every new one when they turn that on there (the app's preference `autoApps`, on
+// this device); the pieces already made, and prompts pasted by hand, are still brought up to date by themselves. The
+// rest are offered (Weave.offered), the last file read held in `wrAppsRead` for the app to pick from.
 const WR_APPS = 'Apps/JobAppApp/writings/applications.json';
-async function wrApplications() {
+let wrAppsRead = null;
+const wrAutoApps = () => (store.get(appPrefsKey(WRITINGS)) || {}).autoApps === '1';
+async function wrApplications(make = wrAutoApps() ? true : null) {
   try {
     const r = await call(rawUrl(WR_APPS), { cache: 'no-store', quiet: true });
-    if (!r.ok) return;
+    if (!r.ok) { if (r.status === 404) wrAppsRead = null; return; }
     const apps = Weave.applications(await r.text());
-    if (!apps?.list.length) return;
-    const next = structuredClone(wr.state), ids = Weave.applyApplications(next, apps, wrStamp());
-    if (!ids.length) return;
-    wr.state = next; wr.due = true;
-    await wrQueue(() => wrKeep(ids));
+    wrAppsRead = apps?.list.length ? apps : null;
+    if (!wrAppsRead) return;
+    return (await wrMakeApps(make)).refused?.say;   // this device refused to keep them: said by the caller
   } catch { /* the hub out of reach: next time */ }
 }
+// Pieces for the applications last read: `make` as Weave.applyApplications takes it. Kept here, read back, and sent as
+// any change; returns the ids of the pieces changed and, when this device refused to keep them, `refused` (wrRefusal's
+// { full, say }: they are still sent to the hub).
+async function wrMakeApps(make) {
+  if (!wrAppsRead) return { ids: [] };
+  await wrLocal();
+  const next = structuredClone(wr.state), ids = Weave.applyApplications(next, wrAppsRead, wrStamp(), { make });
+  if (!ids.length) return { ids };
+  wr.state = next; wr.due = true;
+  const k = await wrQueue(() => wrKeep(ids));
+  return k.ok ? { ids } : { ids, refused: await wrRefusal(k.err) };
+}
+const wrOffers = () => (wrAppsRead && wr ? Weave.offered(wr.state, wrAppsRead) : []);
 async function wrLoad() {
   await wrLocal();
   let say = '', bad = false;
@@ -13092,9 +13524,36 @@ async function wrLoad() {
     } else if (r.status === 404) say = Object.keys(wr.state.pieces).length ? 'On this device, sent to the hub as you write' : 'A blank page: what you write is kept on this device and on the hub';
     else say = 'This device’s copy: the hub answered ' + r.status;
   } catch { say = Object.keys(wr.state.pieces).length ? 'The hub is out of reach: this device’s copy, sent when it answers' : 'The hub is out of reach: what you write is kept on this device and sent when it answers'; }
-  await wrApplications();
+  const appsRefused = await wrApplications();
+  if (appsRefused && !bad) { say = appsRefused; bad = true; }
   if (wr.due) wrLater(800);
-  return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook() };
+  return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook(), offers: wrOffers(), online: net.online };
+}
+// The hub came back, or went out of reach (setOnline): an open Writings is brought up to date by itself (asked: "Writings
+// app should refresh itself automatically when online/offline status/state switches, user shouldn't have to"). Back: the
+// hub's copy merged in (what this device wrote out of reach is sent by cameBack's wrSend), the applications read again,
+// and the app given the pieces as they are now and where they are. Away: only said; the app goes on on this device's copy.
+async function wrNet(on) {
+  if (!document.querySelector('iframe.hubApp[data-app="writings"]')) return;
+  if (!on) return wrPush({ say: 'The hub is out of reach: this device’s copy, sent when it answers', online: false });
+  let refused = '';
+  try {
+    await wrLocal();
+    const r = await call(rawUrl(WRITINGS.data), { cache: 'no-store', quiet: true });
+    if (r.ok) {
+      const blob = await r.blob(), theirs = Weave.parse(await blob.text()), was = wr.state;
+      const k = await wrQueue(async () => {
+        wr.state = Weave.merge(wr.state, theirs);
+        if (JSON.stringify(wr.state) !== JSON.stringify(theirs)) wr.due = true;
+        wr.base = wr.due ? wr.base : await sha256Of(blob);
+        return wrKeep(Object.keys(wr.state.pieces).filter((id) => JSON.stringify(wr.state.pieces[id]) !== JSON.stringify(was.pieces[id])));
+      });
+      if (!k.ok) refused = (await wrRefusal(k.err)).say;
+    }
+    refused = refused || await wrApplications();
+    wrPush({ state: JSON.stringify(wr.state), say: refused || 'Back in reach of the hub · ' + wrTime(), bad: !!refused, online: true, offers: wrOffers() });
+    if (wr.due) wrLater(800);
+  } catch { /* out of reach again: the next change of state says so */ }
 }
 // The app's pieces as they now are, merged in here (whatever it sends, nothing of what is here is lost), kept on this
 // device and read back, then sent to the hub a little later.
@@ -13104,6 +13563,7 @@ function wrSave(pieces) {
     const incoming = Weave.clean({ pieces }), ids = Object.keys(incoming.pieces);
     wr.state = Weave.merge(wr.state, incoming);
     wr.due = true;
+    wrNotesAgain();
     const k = await wrKeep(ids);
     wrLater();
     if (!k.ok) return { ok: false, ...(await wrRefusal(k.err)) };
@@ -13171,11 +13631,64 @@ async function wrPublish() {
     loadDocs().catch(() => {});
   }
 }
-// The reader's colours and reading font, for the app to be drawn as a page of the hub.
+// The reader's colours and reading font, for the app to be drawn as a page of the hub; `dark` from its paper, so the
+// app's own controls (and the browser's) follow.
 function wrLook() {
-  const cs = getComputedStyle(views[state.active]?.root || document.body), vars = {};
+  const root = views[state.active]?.root || document.body, cs = getComputedStyle(root), vars = {};
   for (const k of ['paper', 'ink', 'muted', 'rule', 'accent', 'shade', 'mark', 'field', 'quote', 'bad']) { const v = cs.getPropertyValue('--' + k).trim(); if (v) vars[k] = v; }
-  return { vars, font: cs.getPropertyValue('--body').trim() || undefined };
+  return { vars, font: cs.getPropertyValue('--body').trim() || undefined, dark: themeIsDark(root), theme: document.documentElement.dataset.theme || '' };
+}
+// "Link a document" from Writings (24 November 2026, asked: "Want to be able to link a document from the hub into a
+// Writings piece"): the documents open in the tabs first, then any the words find, by name or path; never one in a
+// locked place, never a file another program keeps, never Writings' own data. Answered with the one pressed, its path
+// and its name, or null when closed. Nothing of the document goes to the app: the piece keeps its path, and the reader
+// opens it (`source`) only while it is listed and open.
+function wrLinkPick(have = []) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (x) => { if (done) return; done = true; resolve(x); };
+    const fine = (path) => !!docOf(path) && !gateOf(path) && !keptBy(path) && path !== WRITINGS.data && !have.includes(path);
+    showGate('Link a document', (card) => {
+      card.classList.add('sheetAsk', 'wrPick');
+      const words = el('input'), found = el('div', 'wrFound');
+      words.type = 'search';
+      words.placeholder = 'A document’s name, or words of its path';
+      words.setAttribute('aria-label', 'Find a document to link');
+      words.autocomplete = 'off';
+      const open = [...new Set(state.panes.flatMap((p) => p?.tabs || []))].filter(fine);
+      const draw = () => {
+        const w = foldWords(words.value);
+        found.replaceChildren();
+        const row = (path, sub) => {
+          const d = docOf(path), b = el('button', 'wrRow');
+          b.type = 'button';
+          b.append(el('span', 'nm', titleOf(d)), el('small', '', sub));
+          b.title = titleOf(d) + '\n' + path;
+          b.onclick = () => { closeGate(); finish({ path, title: titleOf(d).slice(0, 200) }); };
+          found.append(b);
+        };
+        if (!w) {
+          if (open.length) { found.append(el('p', 'sub', 'Open in your tabs')); for (const p of open.slice(0, 30)) row(p, p.split('/').slice(0, -1).join('/') || 'at the top'); }
+          else found.append(el('p', 'sub', 'Type a name to find a document of the hub.'));
+          return;
+        }
+        let n = 0;
+        for (const d of docs) {
+          if (!fine(d.path) || !w.split(' ').every((x) => foldWords(titleOf(d) + ' ' + d.path).includes(x))) continue;
+          row(d.path, d.path.split('/').slice(0, -1).join('/') || 'at the top');
+          if (++n >= 80) break;
+        }
+        if (!n) found.append(el('p', 'sub', 'No document with those words.'));
+      };
+      words.oninput = draw;
+      onEnter(words, () => found.querySelector('button')?.click());
+      card.append(el('p', 'sub', 'It is kept with the piece, in its top corner: pressed, it opens in a tab beside the writing.'), words, found);
+      draw();
+      queueMicrotask(() => { if (!phone.matches) words.focus(); });
+    }, true);
+    const watch = new MutationObserver(() => { if (gate.hidden || !gate.querySelector('.wrPick')) { watch.disconnect(); finish(null); } });
+    watch.observe(gate, { attributes: true, childList: true });
+  });
 }
 async function wrMessage(d, answer, frame) {
   if (d.w === 'selectedPiece') {
@@ -13221,8 +13734,17 @@ async function wrMessage(d, answer, frame) {
     }
     else if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
     else if (typeof e.path === 'string' && docOf(e.path) && !gateOf(e.path)) openDoc(e.path, { side });
+    else if (typeof e.path === 'string') sayHere('That document is not in the hub now (or is in a locked place).');
     return answer({ ok: true });
   }
+  if (d.w === 'linkDoc') return answer({ ref: await wrLinkPick(Array.isArray(d.have) ? d.have.filter((x) => typeof x === 'string').slice(0, 100) : []) });
+  if (d.w === 'makeApps') {   // pieces for the applications the person picked in the app (Weave.offered), or the setting turned on
+    const ids = Array.isArray(d.ids) ? d.ids.filter((x) => typeof x === 'string' && x.length <= 200).slice(0, 300) : [];
+    const made = await wrMakeApps(d.all === true ? true : new Set(ids));
+    if (made.ids.length) wrLater(800);
+    return answer({ state: JSON.stringify(wr.state), made: made.ids.length, offers: wrOffers(), ...(made.refused ? { ok: false, say: made.refused.say, full: made.refused.full } : {}) });
+  }
+  if (d.w === 'theme') { toggleTheme(); return answer({ look: wrLook() }); }
   if (d.w === 'openPublished' && typeof d.slug === 'string') {
     const path = WR_PUB + d.slug.replace(/[^a-z0-9-]/g, '') + '.md';
     if (docOf(path)) openDoc(path); else sayHere('Not on the hub yet: it is sent when the hub answers.');   // beside the writing, in its pane
@@ -13445,6 +13967,85 @@ async function wrClipText(path) {
 // writings and specific articles, chapters"): which piece, and under which of its headings (or at its end, or a new
 // piece); the highlight comes in with its note and replies, written into this device's copy here and sent as any
 // change, and drawn at once in the app if it is open.
+// A note put into a piece (`pid`, or a new one when none), at the end of it or under one of its headings (`parent`): with
+// its replies, as Bring in has it; kept here, read back, sent, and drawn at once if the app is open.
+async function wrEmbedNote(n, pid, parent = '') {
+  await wrLocal();
+  const st = wrStamp(), emb = wrNoteEmb(n);
+  const next = structuredClone(wr.state), p = pid ? next.pieces[pid] : Weave.newPiece(next, n.quote ? n.quote.slice(0, 60) : 'From my notes', st);
+  if (!p) return sayHere('That piece is not on this device.');
+  const kids = Weave.kidsOf(p, parent);
+  Weave.add(p, { parent, after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st);
+  const res = await wrSave({ [p.id]: p });
+  wrPush({ state: JSON.stringify(wr.state) });
+  sayHere(res.ok ? `Sent to “${Weave.title(p)}”.` : res.say);
+}
+// The Writings tab of a note's link picker: the pieces, the latest first, each with its headings under it; what is
+// typed filters on a piece's title and a heading's words. A row's target is `writing:<piece>` or `writing:<piece>#<heading>`.
+async function wrPieceRows(query) {
+  await wrLocal();
+  const q = foldWords(query).split(' ').filter(Boolean), has = (t) => q.every((w) => foldWords(t).includes(w));
+  const latest = (p) => Number(Weave.latest({ pieces: { x: p } }).slice(0, 16)) || p.made || 0;
+  const n = notes.find((x) => x.id === linkAsk?.into), inIt = n ? new Set(wrEmbedded(n.id).map((x) => x.id)) : new Set();
+  const rows = [];
+  for (const p of Object.values(wr.state.pieces).filter((x) => Weave.stateOf(x) !== 'gone').sort((a, b) => latest(b) - latest(a))) {
+    const title = Weave.title(p), heads = Weave.tree(p).filter((b) => b.kind === 'h' && b.text);
+    const mine = !q.length || has(title), hs = heads.filter((h) => mine || has(h.text));
+    if (!mine && !hs.length) continue;
+    rows.push({ label: title, target: 'writing:' + p.id, doc: (Weave.stateOf(p) === 'published' ? 'published · ' : '') + (inIt.has(p.id) ? 'already in it · ' : '') + 'at its end', group: 'Pieces' });
+    for (const h of hs.slice(0, 12)) rows.push({ label: h.text, target: 'writing:' + p.id + '#' + h.id, doc: 'under this heading, in “' + title + '”', group: title });
+    if (rows.length > 200) break;
+  }
+  if (!q.length) rows.push({ label: 'A new piece', target: 'writing:', doc: 'starting with this note', group: 'Pieces' });
+  return rows;
+}
+async function wrLinkNote(id, target) {
+  const n = notes.find((x) => x.id === id);
+  const m = /^writing:([A-Za-z0-9_-]{0,40})(?:#([A-Za-z0-9_-]{1,40}))?$/.exec(target || '');
+  if (!n || !m || gateOf(n.doc)) return;   // never from a locked place
+  await wrEmbedNote(n, m[1] || null, m[2] || '');
+}
+// The pieces a note is in (not taken out, nor the block): read from this device's copy of the pieces each time the panel
+// is drawn, so taking it out in Writings takes the line away. [{ id, title }].
+let wrEmbMemo = { of: null, map: new Map() };
+function wrEmbedded(noteId) {
+  if (!wr || wr.root !== config.root) { if (config.root && !wrEmbMemo.asked) { wrEmbMemo.asked = true; wrLocal().then(wrNotesAgain, () => {}); } return []; }
+  if (wrEmbMemo.of !== wr.state) {
+    const map = new Map();
+    for (const p of Object.values(wr.state.pieces)) {
+      if (Weave.stateOf(p) === 'gone') continue;
+      for (const b of Weave.tree(p)) if (b.kind === 'e' && b.emb?.kind === 'note' && b.emb.id) { const l = map.get(b.emb.id) || []; if (!l.some((x) => x.id === p.id)) l.push({ id: p.id, title: Weave.title(p) }); map.set(b.emb.id, l); }
+    }
+    wrEmbMemo = { of: wr.state, map };
+  }
+  return wrEmbMemo.map.get(noteId) || [];
+}
+// The pieces changed (written in Writings, sent here, brought together with another device's): the notes panel drawn
+// again, only when which notes are in which pieces changed, so a block taken out in Writings takes its line away here.
+let wrEmbSeen = '';
+function wrNotesAgain() {
+  if (!wr) return;
+  wrEmbedded('');
+  const seen = JSON.stringify([...wrEmbMemo.map]);
+  if (seen === wrEmbSeen) return;
+  wrEmbSeen = seen;
+  if (notesEl.isConnected) renderNotes(false);
+}
+// Under a note in the panel: "✎ in Writings: “Piece”", each pressed opens the piece; nothing when it is in none.
+function wrLine(n) {
+  const list = wrEmbedded(n.id);
+  if (!list.length) return null;
+  const box = el('div', 'wrIn');
+  box.append('✎ in Writings: ');
+  list.forEach((p, i) => {
+    const b = el('button', 'qlink', '“' + p.title + '”');
+    b.type = 'button';
+    b.title = 'Open this piece in Writings';
+    b.onclick = (e) => { e.stopPropagation(); wrInitialQuery.set('writing', p.id); wrInitialQuery.set('workspace', wrSpace()); openDoc('app:writings'); for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', open: p.id }, '*'); };
+    box.append(...(i ? [', '] : []), b);
+  });
+  return box;
+}
 async function wrSendTo(n) {
   await wrLocal();
   const pieces = Object.values(wr.state.pieces).filter((p) => Weave.stateOf(p) !== 'gone');
@@ -13454,16 +14055,7 @@ async function wrSendTo(n) {
     card.classList.add('sheetAsk', 'wrPick');
     card.append(el('p', 'sub', (n.quote ? '“' + n.quote.slice(0, 120) + (n.quote.length > 120 ? '…”' : '”') : n.text.slice(0, 120)) + ' — into which piece, and where in it?'));
     const list = el('div', 'wrFound');
-    const put = async (pid, parent) => {
-      closeGate();
-      const st = wrStamp(), emb = wrNoteEmb(n);
-      const next = structuredClone(wr.state), p = pid ? next.pieces[pid] : Weave.newPiece(next, n.quote ? n.quote.slice(0, 60) : 'From my notes', st);
-      const kids = Weave.kidsOf(p, parent);
-      Weave.add(p, { parent, after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st);
-      const res = await wrSave({ [p.id]: p });
-      wrPush({ state: JSON.stringify(wr.state) });
-      sayHere(res.ok ? `Sent to “${Weave.title(p)}”.` : res.say);
-    };
+    const put = async (pid, parent) => { closeGate(); await wrEmbedNote(n, pid, parent); };
     const line = (label, small, run, depth = 0) => { const b = el('button', 'wrRow', ''); b.type = 'button'; b.append(el('span', 'nm', label), el('small', '', small)); b.title = label; b.style.paddingLeft = 8 + depth * 16 + 'px'; b.onclick = run; return b; };
     for (const p of pieces) {
       list.append(line(Weave.title(p), Weave.stateOf(p) === 'published' ? 'published · at its end' : 'at its end', () => put(p.id, '')));
@@ -13473,8 +14065,8 @@ async function wrSendTo(n) {
     card.append(list);
   }, true);
 }
-// The lines the file list has for these (renderTree, under the inbox): the Kinds, each to its page; the collections
-// last added to; the apps. Three sections that open and close, the first open until it is closed.
+// The lines the file list has for these (renderTree, under the inbox and the collections): the Kinds, each to its page;
+// the apps. Two sections that open and close, the first open until it is closed.
 function drawKinds(section) {
   if (finding) return;
   const by = kindItems(), sect = section(' cat kinds');
@@ -13515,14 +14107,7 @@ function drawKinds(section) {
       kids.append(line(STUDIO_PATH, 'Studio', null, kSign('mic'), (e) => { away(); openDoc(STUDIO_PATH, { side: e.metaKey || e.ctrlKey || e.altKey }); }));
     });
   }
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) {
-    part(':lately', 'Lately', 'The collections last made, changed or added to', false, (kids, sum) => {
-      sum.prepend(kSign('coll'));
-      sum.append(el('small', '', ' · ' + lately.length));
-      for (const c of lately) kids.append(line(collPath(c.id), c.name, collCount(c), null, (e) => { away(); openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey }); }));
-    });
-  }
+  // The collections last added to were a part here ("Lately") until 24 November 2026: "Collections" is above, open.
   part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
     sum.prepend(kSign('app'));
     for (const a of HUB_APPS) kids.append(line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); }));   // the hub's own, first
@@ -13532,11 +14117,11 @@ function drawKinds(section) {
     kids.append(add);
   });
 }
-const COLLS_LATELY = 5;   // collections under "Lately"
+const COLLS_LATELY = 6;   // collections on the short home, first ("Collections")
 // The main front page under its own top (21 November 2026, asked: "maybe a short home - I still like the front page
 // general concept - really just the top, I hardly ever scroll down and use the rest of the page - inbox is still
 // useful also"). What the front page says of itself is cut after its first lines, with "more" for the rest; then the
-// inbox, the Kinds, the collections last added to, what is pinned, the apps. Each a line or a panel that opens where
+// inbox, the collections last added to, the Kinds, what is pinned, the apps. Each a line or a panel that opens where
 // it is; nothing here leaves out a thing, since every thing has a Kind.
 const HOME_LINES = 3;   // blocks of the front page's own text shown before "more"
 function shortHome(article, pane) {
@@ -13591,6 +14176,14 @@ function shortHome(article, pane) {
     det.classList.add('homeInbox');
     box.append(panels([det]));
   }
+  // The collections, the one last added to first, before the Kinds (24 November 2026, asked: "Collections should show
+  // more prominent and first on pages before tags"; they were under the Kinds, as "Lately").
+  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
+  if (lately.length) {
+    const h = el('h5', 'homeColls', 'Collections');
+    if (collections.length > lately.length) h.append(el('small', '', ` · the ${lately.length} last added to, of ${collections.length}`));
+    box.append(h, sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
+  }
   // The Kinds: a tile each, to its page.
   const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
   if (kinds.length) {
@@ -13619,8 +14212,6 @@ function shortHome(article, pane) {
     tiles.append(st);
     box.append(h, tiles);
   }
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) box.append(el('h5', '', 'Lately'), sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
   article.append(box);
   addLibrary(article, pane, 'pins');   // what is pinned: a panel of its own, as it was
   const apps = el('div', 'library home homeApps'), row = el('div', 'tags');
@@ -14151,12 +14742,14 @@ function inboxCard(d, pane, within = '') {
       coverSeen.observe(t);
     }
   }
-  const name = d.book ? d.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop();
+  const info = d.book ? bookInfoOf(d.book) : null;   // a book: its own title, and its author and year under it
+  const name = d.book ? info.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop();
   const b = el('b', '', name);
-  const sub = within ? folderOf(d.book || p).slice(within.length + 1) : '';   // deeper in the folder: where, under the name
+  const sub = within ? folderOf(d.book || p).slice(within.length + 1) : info ? [info.author, info.year].filter(Boolean).join(' · ') : '';   // deeper in the folder: where, under the name
   if (sub) { b.textContent = ''; b.classList.add('two'); b.append(el('span', 'nm', name), el('small', '', sub)); }
   t.append(b);
-  if (booky) t.append(el('em', '', d.book ? 'EPUB' : 'PDF'));
+  const read = d.book ? bookProgress(d) : null;
+  if (booky) t.append(el('em', '', d.book ? 'EPUB' + (read != null ? ` · ${read}%` : '') : 'PDF'));
   if (!d.book && !isPending(p)) t.append(keepBtn(p, d.same?.map((m) => m.path)));
   if (d.same) t.title += '\nalso at: ' + d.same.filter((m) => m.path !== d.path).map((m) => m.path).join(', ');   // the same bytes at other paths (step 8b)
   const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
@@ -14297,7 +14890,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -14395,13 +14988,14 @@ function itemActions(it) {
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
-    if (it.kind === 'file' && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
+    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
     if (it.kind === 'file' && fileUpdatable(it.path) && net.online) put('Update from this device…', () => updateFile(it.path));   // a newer version of it, beside it (updateFile)
     put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
     out.push(showHereAct(it));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
     else put('Put away on this device', () => putAside([it.path]));
+    if (deletable(it.path)) put('Delete…', () => askDelete(it.path));   // off the hub for every device, kept aside seven days
   } else if (it.kind === 'folder') {
     const page = pageOf(it.path);
     if (page) newTab('Open in a new tab', page);
@@ -14573,7 +15167,7 @@ function showItemMenu(it, x, y) {
   }
   { const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, as = it.el?.dataset.item; if (inColl && as && collById(inColl)) setVia(as, inColl); }   // "Open" in this menu goes through the collection too (addCrumbs)
   { const out = collectionOut(it); if (out) acts.push(out); }
-  if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
+  if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target, !!it.el.closest('.tagItems')); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
   showMenu(acts, x, y);
 }
 // "Remove from collection “name”" (15 November 2026, asked: "remove a folder or anything from a collection with right
@@ -14810,7 +15404,7 @@ function versionsStrip(set, pane) {
     keep.title = 'Put the other versions away on this device; they stay on the hub, and “put away…” in the settings brings them back';
     keep.onclick = () => putAside(members.filter((x) => x !== d).map((x) => x.book || x.path));
     apart.title = 'Not a version of the others: taken out of this set, for every device';
-    over.title = 'Put this one in place of every other version, wherever it is, for every device; what it replaces is kept aside seven days';
+    over.title = 'Keep this one and take every other version off the hub, for every device, their notes, tags and collections moved onto this one; what is removed is kept aside seven days';
     over.onclick = () => askReplaceOthers(d, members);
     apart.onclick = () => saveAlike({ same: config.alike?.same || [], apart: [...(config.alike?.apart || []), ...members.filter((x) => x !== d).map((x) => [x.book || x.path, path])] });
     row.append(el('b', '', d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d)),
@@ -14855,7 +15449,7 @@ function versionsStrip(set, pane) {
     r.row.dataset.partner = other;
     if (hub.url || asLastSaid) return;   // another hub's files are not removed from here, nor on the sets alone
     const rm = el('button', 'qlink', 'remove this copy from the hub…');
-    rm.title = 'Taken off the hub for every device, kept aside seven days (“removed folders…” in the settings puts it back)';
+    rm.title = 'Taken off the hub for every device, kept aside seven days (“removed files and folders…” in the settings puts it back)';
     rm.onclick = async () => {
       if (!net.online) { rm.textContent = 'the hub is out of reach'; return; }
       if (rm.textContent !== 'remove it from the hub for every device?') {
@@ -14874,7 +15468,7 @@ function versionsStrip(set, pane) {
       if (!x || x !== y) { r.row.querySelector('.exact')?.remove(); rm.remove(); r.row.append(el('small', '', x && y ? 'not the same bytes any more' : 'the hub could not say whether they are the same')); return; }
       try {
         const done = await api('/api/file?path=' + encodeURIComponent(mine), 'DELETE');
-        r.row.replaceChildren(el('b', '', givenName(mine)), el('small', '', 'removed from the hub' + (done.undo ? '; “removed folders…” in the settings puts it back' : '')));
+        r.row.replaceChildren(el('b', '', givenName(mine)), el('small', '', 'removed from the hub' + (done.undo ? '; “removed files and folders…” in the settings puts it back' : '')));
         // A row that was said to be the same as this one is no longer anyone's copy here.
         for (const [p, o] of rowsEl) if (p !== mine && o.row.dataset.partner === mine) { o.row.querySelector('.exact')?.remove(); o.row.querySelector('.removeCopy')?.remove(); delete o.row.dataset.partner; }
       } catch (e) { rm.textContent = e.message; }
@@ -14884,110 +15478,206 @@ function versionsStrip(set, pane) {
   }
   return box;
 }
-// ---- replace the others with this one (19 November 2026, asked; REVIEW.md 147) ----------------------------------
-// From a set's strip: the chosen version is put in place of every other, wherever it is, for every device. Nothing is
-// written over outright: each other version is first taken off the hub as "remove this copy" does (DELETE /api/file,
-// kept aside seven days, "removed folders…" in the settings puts it back), then this one's bytes are sent to its path
-// (or, for another ending, beside it under its name with this one's: js/alike.js, replacePlan), and each is counted
-// only once the hub's SHA-256 of it is this one's. What cannot be written over (a folder served where it is, a locked
-// folder, a file not yet sent) is left and said so. Notes stay with their file: on one replaced at its path the reader
-// finds their words in the new text where it can; on one taken away they go aside with it. A copy this device kept of a
-// replaced version is fetched again and read back; the old copy stays until the new one is in.
+// ---- replace the others with this one (19 November 2026, asked; REVIEW.md 147; a removal since 24 November 2026) ----
+// From a set's strip: the chosen version is kept, and every other is taken off the hub, for every device (24 November
+// 2026, asked: "replace needs to fully remove the unwanted versions from the hub"; until then each other was written
+// over with the chosen bytes and so stayed, a copy, in every list). For each other version, in turn: its notes are moved
+// onto the one kept (moveNotesOnto: the same bytes as Organize's "Keep only…" moves them, else re-placed by their words
+// where they are in a text, their ids, replies and links kept), its tags and collections are put on the one kept
+// (retarget), and only then is it taken off the hub (DELETE /api/file: kept aside seven days, "removed files and
+// folders…" in the settings puts it back, without the notes, which stay on the one kept). This device's copies of it go
+// at once; every other device lets go of its own when it next reaches the hub (letGoRemoved). What cannot be taken off
+// (a folder served where it is, a locked folder, a file not yet sent, a file another program keeps) is left and said so.
 const pathOfDoc = (d) => d.book || d.path;
 const shownName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
 // What this device keeps of a path: the file, or a book's pages and what they need.
 const keptUnder = (p) => [...records, ...held.keys()].filter((k) => k === p || k.startsWith(p + '/'));   // its records, or its hold
 function replaceCannot(p) {
   if (keptBy(p)) return `it is ${keptSays(p)}, not a document of yours`;   // replacePlan refuses it too (js/alike.js)
-  if (servedFolder(p)) return 'it is in a folder of your computer served where it is, which the hub never writes into';
+  if (servedFolder(p)) return 'it is in a folder of your computer served where it is, which the hub never removes from';
   if (gateOf(p)) return 'it is in a locked folder';
   if (isPending(p)) return 'it is waiting to be sent from this device';
+  if (isFront(p) || p === config.front) return 'it is a front page';
   return '';
+}
+const notesUnder = (p) => notes.filter((n) => n.doc === p || n.doc.startsWith(p + '/'));
+// Every note on `from` (a book's: on its pages) moved onto `to`, the one kept (24 November 2026). The same bytes: as
+// Organize's "Keep only…" (POST /api/notes/move, checked there by SHA-256), every note exactly where it was. Another
+// version: POST /api/notes/move with "versions", each note of a text placed by its words in `to` as "carry them here"
+// would place it (planCarries: at the same words, nearby, where they come closest, on its heading, or not found but
+// kept), with `from` saying where it was; a note on a PDF's or a book's page or on a moment of a recording keeps its
+// place as it was. Its id is kept either way, so a link to it ([…](ann:<id>)) still opens it. → how many were moved.
+async function moveNotesOnto(from, to) {
+  if (!notesUnder(from).length) return 0;
+  const book = bookSet.has(from) || bookSet.has(to);
+  const [a, b] = book ? ['', ''] : await Promise.all([serverPrint(from), serverPrint(to)]);
+  if (a && a === b) return (await api('/api/notes/move', 'POST', { from, to }))?.moved || 0;
+  let places = [];
+  const texty = !book && !isPdf(to) && !isMedia(to) && !isBinary(to);
+  if (texty) {
+    const list = notesUnder(from).filter((n) => n.doc === from && !n.mg && !timed(n));
+    if (list.length) places = (await planCarries(list, to)).filter(({ plan }) => !plan.reply).map(({ note, plan }) => ({ id: note.id, quote: plan.quote, anchor: plan.anchor, heading: plan.heading, headingText: plan.headingText, placed: plan.placed, quoteFrom: plan.quoteFrom }));
+  }
+  return (await api('/api/notes/move', 'POST', { from, to, versions: true, places }))?.moved || 0;
+}
+// The tags and collections that hold `from` hold `to` instead (once each). → whether anything changed.
+function retarget(from, to) {
+  const f = encPath(from), t = encPath(to);
+  let tags = false, colls = false;
+  for (const g of groups) {
+    if (!g.items.some((it) => it.target === f)) continue;
+    const had = g.items.some((it) => it.target === t);
+    g.items = had ? g.items.filter((it) => it.target !== f) : g.items.map((it) => (it.target === f ? { ...it, target: t, label: refLabel(givenName(to)) } : it));
+    tags = true;
+  }
+  for (const c of collections) {
+    if (c.items?.some((it) => it.target === f)) { const had = c.items.some((it) => it.target === t); c.items = had ? c.items.filter((it) => it.target !== f) : c.items.map((it) => (it.target === f ? { ...it, target: t, label: refLabel(givenName(to)) } : it)); colls = true; }
+    if (c.keep?.includes(f)) { c.keep = [...new Set(c.keep.map((k) => (k === f ? t : k)))]; colls = true; }
+  }
+  if (tags) saveGroups();
+  if (colls) saveCollections();
+  return tags || colls;
+}
+// What follows a path taken off the hub, on this device: its copies (a book's pages among them) let go, the queue and
+// the tabs without it, what was drawn from it forgotten.
+async function afterTakenOff(paths) {
+  for (const path of paths) {
+    for (const k of keptUnder(path)) await dropCopy(k);
+    for (const p of [path, ...[...blobUrls.keys(), ...remoteBlobs.keys()].filter((k) => k.startsWith(path + '/'))]) { bookEngines.delete(p); bookOpen.delete(p); scanSeen.delete(p); if (blobUrls.has(p)) { URL.revokeObjectURL(blobUrls.get(p)); blobUrls.delete(p); } if (remoteBlobs.has(p)) { URL.revokeObjectURL(remoteBlobs.get(p)); remoteBlobs.delete(p); } }
+  }
+  const gone = (p) => paths.some((x) => p === x || p.startsWith(x + '/'));
+  if (queue.some(gone) || unshuffled.some(gone)) { queue = queue.filter((p) => !gone(p)); unshuffled = unshuffled.filter((p) => !gone(p)); saveQueue(); }
+  for (let i = state.panes.length - 1; i >= 0; i--) for (const t of [...(state.panes[i]?.tabs || [])]) if (gone(t)) await closeTab(i, t);
 }
 function askReplaceOthers(d, members) {
   const src = pathOfDoc(d), others = members.filter((x) => x !== d), byPath = new Map(others.map((x) => [pathOfDoc(x), x]));
-  const taken = new Set([...allDocs.map((x) => x.book || x.path), ...pendingFiles.map((x) => x.path)]);
-  const plan = replacePlan(src, others.map(pathOfDoc), taken, replaceCannot), doing = plan.filter((x) => x.act !== 'skip');
+  const plan = replacePlan(src, others.map(pathOfDoc), replaceCannot), doing = plan.filter((x) => x.act !== 'skip');
   const where = (p) => folderOf(p) || 'at the top';
   showGate(`Replace the other versions with “${shownName(d)}”?`, (card) => {
     card.classList.add('replaceAsk');
-    card.append(el('p', '', `This one (${where(src)}) is put in place of ${doing.length === 1 ? 'the other version' : `the ${doing.length} other versions`}, for every device. What it replaces is taken off the hub and kept aside seven days: “removed folders…” in the settings puts it back.`));
+    card.append(el('p', '', `This one (${where(src)}) is kept as it is. ${doing.length === 1 ? 'The other version is' : `The ${doing.length} other versions are`} taken off the hub and out of every list, on every device; ${doing.length === 1 ? 'its' : 'their'} notes, tags and collections are put on this one first. The hub keeps what it removes aside for seven days: “removed files and folders…” in the settings puts it back.`));
     const list = el('ul', 'replacePlan');
     for (const x of plan) {
       const o = byPath.get(x.from), li = el('li', x.act);
-      const what = { replace: 'replaced by this one', move: `taken away; this one put there as “${x.to.split('/').pop()}”`, remove: 'taken away; this one is at that name already', skip: `left as it is: ${x.why}` }[x.act];
-      li.append(el('b', '', shownName(o)), el('small', '', `${where(x.from)} · ${what}`));
-      const n = noteCountOf(o);
-      if (n && x.act !== 'skip') li.append(el('small', 'warn', (n === 1 ? 'its note ' : `its ${n} notes `) + (x.act === 'replace' ? `stay${n === 1 ? 's' : ''}, found in the new text where the words are there` : `go${n === 1 ? 'es' : ''} aside with it (back if it is put back)`)));
-      if (keptUnder(x.from).length && x.act !== 'skip') li.append(el('small', '', 'on this device: fetched again once replaced'));
+      li.append(el('b', '', shownName(o)), el('small', '', `${where(x.from)} · ${x.act === 'skip' ? `left as it is: ${x.why}` : 'removed from the hub'}`));
+      const n = notesUnder(x.from).length;
+      if (n && x.act !== 'skip') li.append(el('small', 'warn', `${n === 1 ? 'its note moves' : `its ${n} notes move`} onto this one`));
+      if (keptUnder(x.from).length && x.act !== 'skip') li.append(el('small', '', 'on this device: its copy goes'));
       list.append(li);
     }
     card.append(list);
-    if (!doing.length) { card.append(el('p', 'sub', 'Nothing can be replaced.')); return; }
+    if (!doing.length) { card.append(el('p', 'sub', 'Nothing can be removed.')); return; }
     if (!net.online) { card.append(el('p', 'sub', 'The hub is out of reach: this needs it. Try again once it answers.')); return; }
-    const go = el('button', 'danger', `Replace ${doing.length === 1 ? 'it' : `all ${doing.length}`}`), no = el('button', '', 'Cancel');
+    const go = el('button', 'danger', `Remove ${doing.length === 1 ? 'it' : `all ${doing.length}`}`), no = el('button', '', 'Cancel');
     no.onclick = closeGate;
     go.onclick = () => replaceOthers(src, plan, card);
     card.append(go, no);
   }, true);
 }
 async function replaceOthers(src, plan, card) {
-  const say = el('p', 'replaceSay', 'Reading this one from the hub…');
+  const say = el('p', 'replaceSay', 'Removing…');
   card.querySelectorAll(':scope > button:not(.x)').forEach((b) => b.remove());
   card.append(say);
   const lines = [...card.querySelectorAll('.replacePlan li')], mark = (x, text, ok) => { const li = lines[plan.indexOf(x)]; li?.classList.add(ok ? 'done' : 'failed'); li?.append(el('small', ok ? 'ok' : 'warn', text)); };
-  let blob, sha;
-  try {
-    const r = await call(rawUrl(src));
-    if (!r.ok) throw new Error('the hub answered ' + r.status);
-    blob = await r.blob();
-    sha = await serverPrint(src);
-    if (!sha) throw new Error('the hub could not say what is in it');
-  } catch (e) { say.textContent = `Nothing was replaced: this one could not be read from the hub (${e.message}).`; return; }
-  const refetch = [];   // [from, to] kept on this device before
-  let done = 0, failed = 0;
+  const all = plan.filter((y) => y.act !== 'skip').length, gone = [];
+  let done = 0, failed = 0, moved = 0;
   for (const x of plan) {
     if (x.act === 'skip') continue;
-    say.textContent = `Replacing ${done + failed + 1} of ${plan.filter((y) => y.act !== 'skip').length}…`;
-    const had = keptUnder(x.from);
+    say.textContent = `Removing ${done + failed + 1} of ${all}…`;
     try {
-      const gone = await api('/api/file?path=' + encodeURIComponent(x.from), 'DELETE');
-      if (x.act !== 'remove') {
-        const r = await call('/api/upload?path=' + encodeURIComponent(x.to), { method: 'POST', body: blob });
-        const a = await r.json().catch(() => ({}));
-        if (!r.ok || a.skipped) throw new Error(a.error || (a.skipped ? 'a file of that name came meanwhile' : 'the hub answered ' + r.status) + (gone.undo ? '; the old one is under “removed folders…”' : ''));
-        if (a.path && a.path !== x.to) x.to = a.path;   // the hub shortened its name
-        if ((await serverPrint(x.to)) !== sha) throw new Error('the hub’s file did not read back as this one');
-      }
-      if (had.length) refetch.push([x, had]);
-      for (const p of [x.from, x.to]) { bookEngines.delete(p); bookOpen.delete(p); scanSeen.delete(p); if (blobUrls.has(p)) { URL.revokeObjectURL(blobUrls.get(p)); blobUrls.delete(p); } if (remoteBlobs.has(p)) { URL.revokeObjectURL(remoteBlobs.get(p)); remoteBlobs.delete(p); } }
+      moved += await moveNotesOnto(x.from, src);   // first: a version is never taken off with its notes on it
+      retarget(x.from, src);
+      await api('/api/file?path=' + encodeURIComponent(x.from), 'DELETE');
+      gone.push(x.from);
       done++;
-      mark(x, x.act === 'remove' ? '✓ taken away' : '✓ replaced, read back from the hub', true);
-    } catch (e) { failed++; mark(x, '✗ ' + e.message, false); }
+      mark(x, '✓ removed', true);
+    } catch (e) { failed++; mark(x, '✗ ' + (e.offline ? 'the hub went out of reach' : e.message), false); }
   }
+  await afterTakenOff(gone);
+  await loadNotes();
   await loadDocs();
-  // This device's copies: fetched again from the hub and read back; the old one goes only once the new one is in, or
-  // when the version it was is no longer on the hub.
-  let fetched = 0, notFetched = 0;
-  for (const [x, had] of refetch) {
-    const fresh = x.act === 'remove' ? [] : docs.filter((y) => (y.path === x.to || y.path.startsWith(x.to + '/')) && keepablePath(y.path)).map((y) => y.path);
-    let got = true;
-    // What other paths read from the old copy get their own first (their bytes are as they were); the new one is
-    // fetched as its own, never held by the copy it replaces.
-    for (const u of new Set(had.map(copyUnit))) if (heldBy.get(u)?.size && !(await endHolds(u))) got = false;
-    if (got) for (const p of fresh) if ((await keepCopy(p, true, { own: true })) !== true) got = false;
-    if (!got) { notFetched++; continue; }
-    if (fresh.length) fetched++;
-    for (const p of had) if (!fresh.includes(p)) { await dropCopy(p); autoKept(p); }   // not let go of for auto-download: it was replaced, not removed by hand
-  }
-  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || docOf(p)?.gallery || plan.some((x) => p === x.to || p.startsWith(x.to + '/') || p === x.from))) showDoc(i, null, true); }   // the strips are drawn again with the set as it now is
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || docOf(p)?.gallery || p === src || inBook(src, p))) showDoc(i, null, true); }   // the strips are drawn again with the set as it now is
   renderTree(); renderNet(); paintFolderKeeps(); autoRun();
-  say.textContent = [`${done} of ${done + failed} replaced.`, failed ? 'The rest are as the lines say.' : '', fetched ? `${fetched} on this device fetched again.` : '', notFetched ? `${notFetched} could not be fetched again here: the old copy stays on this device.` : ''].filter(Boolean).join(' ');
-  card.querySelector('h2').textContent = failed ? (done ? 'Partly replaced' : 'Not replaced') : 'Replaced';
+  say.textContent = [`${done} of ${done + failed} removed.`, moved ? `${countOf(moved, 'note')} moved onto this one.` : '', failed ? 'The rest are as the lines say.' : ''].filter(Boolean).join(' ');
+  card.querySelector('h2').textContent = failed ? (done ? 'Partly done' : 'Nothing removed') : 'Done';
   const ok = el('button', 'main', 'Done');
   ok.onclick = closeGate;
   card.append(ok);
   ok.focus();
+}
+// ---- delete a file (24 November 2026, asked: "a straight up delete button") ---------------------------------------
+// "Delete…" in a file's or a book's menu takes it off the hub, out of every list, the search and the inbox, on every
+// device (DELETE /api/file), as "remove folder…" does a folder: the hub keeps it aside for seven days, and "removed files
+// and folders…" in the settings, or "Put it back" at once, brings it back where it was. Its notes, tags and collections
+// are not touched: they are hidden while it is gone (nothing is drawn for a path not in the list) and are there again
+// when it is put back. This device's copies of it go at once; every other device lets go of its own when it next
+// reaches the hub (letGoRemoved). Never a file another program keeps, one in a folder served where it is, a locked one,
+// one not yet sent, a front page, or another hub's.
+const deletable = (path) => !hub.url && !replaceCannot(path);
+function askDelete(path) {
+  const name = bookSet.has(path) ? givenName(path) : docOf(path) && !isBinary(path) ? titleOf(docOf(path)) : showName(path);
+  const why = hub.url ? 'it is on another hub' : replaceCannot(path);
+  showGate(`Delete “${name}”?`, (card) => {
+    card.classList.add('deleteAsk');
+    card.append(el('p', '', 'It is taken off the hub and out of every list, on every device. The copy kept on this device goes now; other devices let theirs go when they next reach the hub. The hub keeps the file aside for seven days, and “removed files and folders…” in the settings puts it back.'));
+    const n = notesUnder(path).length;
+    if (n) card.append(el('p', 'sub', `${n === 1 ? 'Its note stays' : `Its ${n} notes stay`} with it, out of sight, and ${n === 1 ? 'is' : 'are'} there again if it is put back.`));
+    const say = el('p', 'say');
+    if (why) { card.append(el('p', 'say', `It cannot be deleted from here: ${why}.`)); return; }
+    if (!net.online) { card.append(el('p', 'say', 'The hub is out of reach: a file can be deleted only while it answers.')); return; }
+    const go = el('button', 'danger', 'Delete'), no = el('button', '', 'Cancel');
+    no.onclick = closeGate;
+    go.onclick = async () => {
+      go.disabled = no.disabled = true;
+      let done;
+      try { done = await api('/api/file?path=' + encodeURIComponent(path), 'DELETE'); }
+      catch (e) { go.disabled = no.disabled = false; say.textContent = e.offline ? 'The hub went out of reach: nothing was deleted.' : e.message; return; }
+      await afterTakenOff([path]);
+      await loadDocs();
+      renderTree(); renderNet(); paintFolderKeeps(); autoRun();
+      for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || p.startsWith('collection:') || p.startsWith('tag:') || p.startsWith('kind:') || docOf(p)?.gallery)) showDoc(i, null, true); }
+      showGate(`“${name}” was deleted`, (c2) => {
+        c2.classList.add('deleteDone');
+        const back = el('button', '', 'Put it back'), ok = el('button', 'main', 'OK'), w = el('p', 'say');
+        c2.append(el('p', 'sub', done?.undo ? 'Kept aside on the hub for seven days; “removed files and folders…” in the settings puts it back later too.' : 'The hub could not keep it aside: it is gone for good.'), ok);
+        if (done?.undo) c2.append(back);
+        c2.append(w);
+        ok.onclick = closeGate;
+        back.onclick = async () => {
+          back.disabled = true;
+          try { await putBack(done.undo); closeGate(); }
+          catch (e) { back.disabled = false; w.textContent = e.offline ? 'The hub is out of reach.' : e.message; }
+        };
+        ok.focus();
+      }, true);
+    };
+    card.append(go, no, say);
+  }, true);
+}
+// Deletes reach every device (24 November 2026, asked): when the list comes from the hub, at most every 30 s, what the
+// hub keeps aside as removed (GET /api/removed: files and folders, deleted, replaced or removed, for seven days) is
+// asked, and this device lets go of its copies of each one that is not in the list now (put back meanwhile, or another
+// file at its name since, it stays). A locked one is left (its copies are asked for by password, never removed by
+// something else). A device away longer than the seven days keeps its copies; "what is gone from the hub" in its
+// settings still names them.
+const removedAsk = { at: 0, busy: false };
+async function letGoRemoved() {
+  if (!net.online || hub.url || removedAsk.busy || Date.now() - removedAsk.at < 30000) return;
+  removedAsk.busy = true; removedAsk.at = Date.now();
+  try {
+    const list = await api('/api/removed').catch(() => null);
+    if (!Array.isArray(list)) return;
+    const here = new Set(allDocs.map((d) => d.path)), drop = [];
+    for (const r of list) {
+      const from = typeof r?.from === 'string' ? r.from : '';
+      if (!from || r.locked || gateOf(from) || isFront(from) || from === config.front) continue;
+      if (here.has(from) || allDocs.some((d) => d.path.startsWith(from + '/'))) continue;   // there again
+      const mine = keptUnder(from).filter((k) => !here.has(k) && !isPending(k) && !pinned(k));
+      if (mine.length) drop.push(...mine);
+    }
+    for (const k of drop) await dropCopy(k);
+    if (drop.length) { net.said = `${countOf(drop.length, 'copy', 'copies')} of what was removed from the hub let go of on this device.`; setTimeout(() => { net.said = ''; renderNet(); }, 8000); renderNet(); }
+  } finally { removedAsk.busy = false; }
 }
 // "Same and alike" on the main front page: every set, the one that stands for it with the badge.
 function appendAlike(article, pane) {
@@ -15136,7 +15826,9 @@ function paintPhoneBar() {
   b.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, b); };
   b.onclick = () => { if (listed) listed = false; else goBack(state.active); };
   $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
-  bareFind.innerHTML = '<span>find</span>' + SEEK_ICON;   // the word on a computer; on a phone the magnifier, as in its top bar (the row over the page is short there)
+  // the word on a computer; on a phone a page with a magnifier on it (the row over the page is short there), not the
+  // search's bare magnifier, which is beside it (bareSeek) since 24 November 2026
+  bareFind.innerHTML = '<span>find</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5M13 3l5 5v2M13 3v5h5"/><circle cx="16" cy="16" r="3.2"/><path d="M18.4 18.4L21 21"/></svg>';
   $('mHead').onclick = (e) => {
     if (Date.now() - ($('mHead').swiped || 0) < 400) return;   // the end of a swipe on it (the tabs), not a tap
     if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
@@ -15148,6 +15840,14 @@ function paintPhoneBar() {
 document.body.classList.toggle('phoneCards', !!view.phoneCards);
 function pageMenu() {
   const pane = state.active, p = state.panes[pane], path = p?.active, out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
+  // With the quick buttons below, ‹ › are here rather than in the row ("... holds left and right"): greyed with how
+  // many lie each way, and the menu opens again after a step, for going back and forth.
+  if (document.body.classList.contains('qbar') && (p?.tabs?.length || 0) > 1) {
+    const at = Math.max(0, p.tabs.indexOf(path)), before = at, after = p.tabs.length - at - 1;
+    const step = (d) => () => { if (stepTab(d)) setTimeout(() => $('mMore').click(), 0); };
+    out.push(['‹ Tab before' + (before ? ` · ${before}` : ''), before ? step(-1) : null, false, 'This is the first tab.']);
+    out.push(['Next tab ›' + (after ? ` · ${after}` : ''), after ? step(1) : null, false, 'This is the last tab.']);
+  }
   if (path && findable(path)) put('Find in this page', () => openFind());
   if (path && isPdf(path)) {
     put(state.pdfTools ? 'Put this PDF’s controls away' : 'This PDF’s controls (size, theme, keep)', () => $('mTools').click());
@@ -15223,11 +15923,12 @@ function sortSelect(key, redraw, only = null) {
   return box;
 }
 // What a tag's lines are ordered by: when each was put under it, its name, its kind, or when it was last opened.
+// (`name`: its label, else the name it is shown under.)
 // (`added`: the order they were put there in, whatever times they carry.)
 function sortTagItems(items, { by, desc }, all) {
   const at = new Map(all.map((x, i) => [x, i])), recent = new Map((state.recent || []).map((p, i) => [p, i]));
   const kindOf = (it) => { const k = targetKind(it.target), p = targetPath(it.target); return k + ':' + (/\.([a-z0-9]{1,6})$/i.exec(p)?.[1] || '').toLowerCase(); };
-  const value = { added: (it) => at.get(it), name: (it) => shownLabel(it) || '', kind: kindOf, opened: (it) => recent.get(targetPath(it.target)) ?? Infinity }[by] || ((it) => at.get(it));
+  const value = { added: (it) => at.get(it), name: (it) => shownLabel(it) || targetLabel(it.target) || '', kind: kindOf, opened: (it) => recent.get(targetPath(it.target)) ?? Infinity }[by] || ((it) => at.get(it));
   return [...items].sort((a, b) => {
     const x = value(a), y = value(b);
     const c = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) : (x === y ? 0 : x < y ? -1 : 1);
@@ -15777,12 +16478,12 @@ function outlineName(n) {
 }
 // The places of a page the reader drew (a front page, a folder's, a collection's, a tag's, a sheet's, the inbox, the
 // player): its headings, its panels (opened where they are when gone to), a folder's kinds (its tiles: pressed, as on
-// the page) and the cards and lines in sight. What is in a
-// panel that is shut is not drawn, so it is not listed: opening the panel is how it comes.
+// the page) and the cards and lines in sight, a table's lines among them (a tag's page is a table unless cards were
+// chosen: REVIEW.md 195, 199). What is in a panel that is shut is not drawn, so it is not listed: opening the panel is how it comes.
 function landmarks(root, scroller) {
   const out = [], top = scroller.getBoundingClientRect().top;
   let here = null;
-  for (const n of root.querySelectorAll('h1, h2, h3, h4, h5, details.inboxFolder, details.acc, details.mtree, .latest > details, button.tile, .thumb, .item, .track')) {
+  for (const n of root.querySelectorAll('h1, h2, h3, h4, h5, details.inboxFolder, details.acc, details.mtree, .latest > details, button.tile, .thumb, .item, .track, table.files > tbody > tr')) {
     if (!n.getClientRects().length || n.closest('.sheetRow, .latest > details > :not(summary)')) continue;
     const head = /^H\d$/.test(n.tagName), panel = n.tagName === 'DETAILS', tile = n.matches('button.tile'), inside = !!n.parentElement.closest('details.inboxFolder, details.acc, details.mtree');
     const [text, small] = outlineName(n);
@@ -15847,7 +16548,7 @@ function pageOutline(pane = state.active) {
       const t = say?.getClientRects().length ? [...say.childNodes].filter((x) => x.nodeType === 3 || !x.matches?.('button, select, a')).map((x) => x.textContent).join('').replace(/^[○◐●\s]+/, '').trim() : '';
       if (t) o.says.push(t.length > 90 ? t.slice(0, 88) + '…' : t);
     }
-    if (!o.says.length) { const panels = o.lines.filter((l) => l.node.tagName === 'DETAILS').length, things = o.lines.filter((l) => l.node.matches('.thumb, .item')).length; if (panels) o.says.push(countOf(panels, g === 'inbox' ? 'folder' : 'group')); if (things) o.says.push(countOf(things, 'item')); }
+    if (!o.says.length) { const panels = o.lines.filter((l) => l.node.tagName === 'DETAILS').length, things = o.lines.filter((l) => l.node.matches('.thumb, .item, tr')).length; if (panels) o.says.push(countOf(panels, g === 'inbox' ? 'folder' : 'group')); if (things) o.says.push(countOf(things, 'item')); }
     o.none = 'Nothing here yet.';
     scrolls(v.scroller);
     return o;
@@ -16469,7 +17170,7 @@ let groups = [];
 const pick = { on: false, items: [], into: null, tag: null, sel: false };   // `into`: the collection the picked go in, instead of under a tag; `tag`: the tag there is that they go under (startPickInto), its name not asked; `sel`: selecting, on a phone or a touch screen (lines are tapped, the bar is a sheet at the foot)
 const FAV = 'fav';
 const favGroup = () => groups.find((g) => g.tag === FAV);
-const saveGroups = () => { tagIdx = null; forgetMembers(); noteTagChanges(); store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
+const saveGroups = () => { tagIdx = null; forgetMembers(); forgetTagCovers(); noteTagChanges(); store.set('groups:' + config.root, groups); registerTags(); paintFav(); renderLatest(); if (findTag) { findTag = tagQuery(finding); renderTree(); drawFound(); } sendGroups(); refreshTagPages(); autoRun(); };
 // The tags (called groups in this code and in this device's store; "tags" in the reader and on the hub since 24 October
 // 2026, "groups" in hub.json before: the server reads either and writes the new name) are the workspace's, kept on the
 // hub so every device has the same ones; this device keeps a copy, for when the hub is out of reach. A change made then
@@ -17113,7 +17814,7 @@ function groupEntries(c) {
     list.push(d);
   }
   for (const it of asItems(list)) {
-    if (it.book) out.push({ kind: 'book', target: encPath(it.path), path: it.path, d: it, name: it.title, type: 'EPUB', rank: 3 });
+    if (it.book) out.push({ kind: 'book', target: encPath(it.path), path: it.path, d: it, name: bookInfoOf(it.path).title, type: 'EPUB', rank: 3 });
     else out.push({ kind: 'file', target: encPath(it.path), path: it.path, d: it, name: sortName(it), type: sortKind(it) || '—', rank: 3 });
   }
   const gone = [];
@@ -17285,6 +17986,7 @@ function editGroup(id) {
     const outWrap = el('div', 'sheetPart');
     const [exTagsWrap, exTags] = field('tagged (names, a space between)');
     exTags.value = (except.tags || []).map((t) => '#' + t).join(' ');
+    suggestOn(exTags, { multi: true, hash: true, after: exTagsWrap });
     exTags.oninput = paint;
     const [exWordsWrap, exWords] = field('named with these words');
     exWords.value = except.words || '';
@@ -17379,6 +18081,7 @@ function askTranslate(id) {
     card.classList.add('sheetAsk', 'groupAsk');
     const [nameWrap, name] = field('The tag for what is in it');
     name.value = tagName(c.name);
+    suggestOn(name, { after: nameWrap });
     const clash = el('p', 'sub groupClash'), plan = el('ul', 'groupPlan'), count = el('p', 'sub sheetFound'), imp = impactLine(id), go = el('button', 'main', 'Make it a group of tags');
     const now = membersIn(id).size;
     const draft = () => {
@@ -17636,6 +18339,7 @@ function movePanel(f, opened, redraw) {
   return foldPanel({ key: 'move:' + f.name, opened, sign: FOLDER_SIGN, name: f.name, sub, data: { folder: f.name }, fill: (det) => {
     const box = el('div', 'moveReview'), [nameWrap, name] = field('Its tag ');
     name.value = r.tag;
+    suggestOn(name, { after: nameWrap });
     const clash = el('p', 'sub groupClash'), skip = el('label', 'checkRow'), skipBox = el('input'), how = el('select'), ticks = el('div', 'moveTicks');
     skipBox.type = 'checkbox';
     skipBox.checked = r.skip;
@@ -17963,6 +18667,7 @@ const orgPlanCtx = () => {
     tags: (p) => orgTagsOf(ix, p), details: (p) => detailsFor(p), exists: (p) => !!docOf(p) || orgSizes.got.has(p) || docs.some((x) => x.path.startsWith(p + '/')),
     notes: (p) => (/\.epub$/i.test(p) ? notes.filter((n) => inBook(p, n.doc)).length : counts.get(p) || 0), alike: config.alike || {},
     nameOf: (p) => hubNameOf(p) || p.split('/').pop(),
+    coll: (id) => { const c = collById(id); return c ? { name: c.name, own: c.own, tags: c.tags || [], v: c.v, locked: !!(c.locked || gateOf(collPath(id))) } : null; },
   };
 };
 // The folders at the top and what each would become, from the Move over page's review. `due`: confirmed, not left as
@@ -17986,7 +18691,7 @@ const orgReportOf = (due) => { const report = moveNow(); return { ...report, fol
 
 // ---- the dialog ------------------------------------------------------------------------------------------------------
 let org = null;   // while it is open: { root, card, tabs, body, say, count, side, … }
-const ORG_TABS = [['files', 'Files'], ['folders', 'Folders → tags'], ['tags', 'Tags'], ['same', 'Duplicates & similar'], ['changes', 'Changes']];
+const ORG_TABS = [['files', 'Files'], ['folders', 'Folders → tags'], ['colls', 'Collections'], ['tags', 'Tags'], ['same', 'Duplicates & similar'], ['changes', 'Changes']];
 function openOrganize() {
   if (org) return;
   const d = orgDraft(), root = el('div'), card = el('div', 'orgCard'), head = el('div', 'orgTop');
@@ -18064,7 +18769,7 @@ function orgTab(id) {
   for (const [t, b] of org.tabBtns) { b.setAttribute('aria-selected', String(t === d.view.tab)); b.classList.toggle('on', t === d.view.tab); }
   if (d.view.tab !== 'files') orgCloseSide(true);
   org.body.replaceChildren();
-  ({ files: orgFiles, folders: orgFoldersTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[d.view.tab](org.body);
+  ({ files: orgFiles, folders: orgFoldersTab, colls: orgCollsTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[d.view.tab](org.body);
   const s = org.body.querySelector('.orgScroll');
   if (s) s.scrollTop = d.view.scroll[d.view.tab] || 0;
   orgKeep();
@@ -18082,7 +18787,7 @@ function orgRepaintNow() {
   if (org.busy) return;
   const s = org.body.querySelector('.orgScroll'), at = s?.scrollTop || 0;
   org.body.replaceChildren();
-  ({ folders: orgFoldersTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[tab](org.body);
+  ({ folders: orgFoldersTab, colls: orgCollsTab, tags: orgTagsTab, same: orgSameTab, changes: orgChangesTab })[tab](org.body);
   const s2 = org.body.querySelector('.orgScroll');
   if (s2) s2.scrollTop = at;
   back();
@@ -18262,7 +18967,7 @@ function orgFiles(host) {
       orgBtn('Tag…', '', () => orgAskTag(paths), 'Put the picked files under a tag (a colon nests: course:week-1)'),
       orgBtn('Untag…', '', () => orgAskUntag(paths), 'Take a tag off the picked files'),
       orgBtn('Details…', '', () => orgAskDetails(paths), 'Write the details of the picked files (title, artist, album…); the files themselves are never changed'),
-      orgBtn('Collection…', '', () => orgAskCollection(paths), 'Make a collection of the picked files'),
+      orgBtn('Collection…', '', () => orgAskCollection(paths), 'Put the picked files in a collection: one on the hub, one new in the draft, or a new one'),
       orgBtn('Clear', 'quiet', () => setSel(new Set())));
   };
   allBox.onchange = () => { if (allBox.checked) pickAct({ how: 'all' }); else { const s = sel(); for (const r of shown) s.delete(r.path); setSel(s); } };
@@ -18423,11 +19128,11 @@ function orgOpenSide(path, again = false) {
   const tagIn = el('input'), go = orgBtn('Add', '', () => { const t = tagName(tagIn.value); if (!t) return tagIn.focus(); addTags(d, [path], [t]); tagIn.value = ''; orgChanged(); });
   tagIn.placeholder = 'a tag (course:week-1 nests)';
   tagIn.setAttribute('aria-label', 'A tag to put on it');
-  tagIn.setAttribute('list', orgTagList());
   tagIn.dataset.key = 'sideTag';
   onEnter(tagIn, () => go.click());
   const addRow = el('div', 'orgInline');
   addRow.append(tagIn, go);
+  suggestOn(tagIn, { after: addRow, extra: orgTagExtra });
   side.append(chips, addRow);
   // The name the hub shows (by pattern in Files, or here by hand): the file on the disk keeps its own.
   side.append(el('h5', '', 'Name in the hub'));
@@ -18484,23 +19189,19 @@ function orgCloseSide(quiet = false) {
   const d = orgDraft();
   if (d.view.open) { d.view.open = ''; if (!quiet) orgKeep(); }
 }
-// The tags there are and those the draft makes, offered as one is typed (a datalist in the dialog).
-function orgTagList() {
-  let list = org.root.querySelector('#orgTagNames');
-  if (!list) { list = el('datalist'); list.id = 'orgTagNames'; org.root.append(list); }
-  if (org.tagListAt?.[0] === orgVer && org.tagListAt[1] === groups) return list.id;
-  org.tagListAt = [orgVer, groups];
-  const d = orgDraft(), names = new Set(tagsShown().map((t) => t.tag));
-  for (const p of Object.keys(d.add)) for (const t of d.add[p]) names.add(t);
-  for (const c of d.colls) for (const t of c.tags) names.add(t);
-  list.replaceChildren(...[...names].sort((a, b) => a.localeCompare(b)).slice(0, 3000).map((t) => new Option(t)));
-  return list.id;
+// The tags the draft makes, offered after those there are as one types a tag (suggestOn; it was a datalist, which a
+// phone's browser shows poorly and which matched only from the start).
+function orgTagExtra() {
+  const d = orgDraft(), names = [];
+  for (const p of Object.keys(d.add)) for (const t of d.add[p]) names.push(t);
+  for (const c of d.colls) for (const t of c.tags) names.push(t);
+  return names;
 }
 // Tag…: one name (a colon nests), put on every file picked, in the draft.
 function orgAskTag(paths) {
   showGate(`Tag ${countOf(paths.length, 'file')}`, (card) => {
     const [w, box] = field('Tag (a colon nests it: course:week-1)'), ok = el('button', 'main', 'Put on them'), no = el('button', '', 'Cancel'), said = el('p', 'sub');
-    box.setAttribute('list', orgTagList());
+    suggestOn(box, { after: w, extra: orgTagExtra });
     box.oninput = () => { const t = tagName(box.value), had = t && tagsShown().find((x) => tagFold(x.tag) === tagFold(t)); said.textContent = had ? `#${had.tag} is a tag already (${countOf(tagCount(had), 'thing')}): they join it.` : t && t.includes(':') ? `Nested: under #${tagParent(t)}.` : ''; };
     ok.onclick = () => { const t = tagName(box.value); if (!t) return box.focus(); const over = addTags(orgDraft(), paths, [t]); closeGate(); orgChanged(); orgSay(`#${t} put on ${countOf(paths.length - over, 'file')} in the draft${over ? `; ${over} could not be held (the draft holds tags for ${PATHS_MOST} files at most: apply, then go on)` : ''}.`); };
     no.onclick = closeGate;
@@ -18582,35 +19283,239 @@ function orgAskDetails(paths) {
     card.append(grid, said, ok, no);
   }, true);
 }
-// Collection…: a new one (a group of tags, step 3: what is put in goes under a tag of its name, and it may gather other
-// tags too), or one already in the draft.
+// Collection…: where the picked files, or the ticked tags, go: a collection on the hub (a group of tags), one new in the
+// draft, or a new one (the collection maker, orgMakeCollection). Files go under the collection's own tag; tags join the
+// tags it gathers. All in the draft until Apply.
 function orgAskCollection(paths, tags = []) {
+  const d = orgDraft(), what = paths.length ? countOf(paths.length, 'file') : tags.map((t) => '#' + t).join(' ');
+  const hub = orgCollsOnHub().filter((x) => x.can), fresh = d.colls;
+  if (!hub.length && !fresh.length) return orgMakeCollection({ paths, tags });
+  showGate(paths.length ? `Put ${what} in a collection` : 'Put the tags in a collection', (card) => {
+    card.classList.add('orgAskColl');
+    const make = el('button', 'main', 'A new collection…');
+    make.onclick = () => { closeGate(); orgMakeCollection({ paths, tags }); };
+    const find = el('input'), list = el('div', 'orgPickList');
+    find.type = 'search';
+    find.placeholder = 'Find a collection…';
+    find.setAttribute('aria-label', 'Find a collection');
+    const into = (name, go) => { go(); closeGate(); orgChanged(); orgSay(`${paths.length ? what : tags.map((t) => '#' + t).join(' ')} put in “${name}” in the draft.`); };
+    const paint = () => {
+      const q = find.value.trim().toLowerCase(), hit = (n) => !q || n.toLowerCase().includes(q);
+      list.replaceChildren();
+      for (const c of fresh.filter((x) => hit(x.name))) list.append(orgBtn(`“${c.name}”, new in the draft`, 'orgPickLine', () => into(c.name, () => { addToNew(d, c.id, paths); c.tags = cleanTags([...c.tags, ...tags]); })));
+      for (const x of hub.filter((y) => hit(y.c.name))) list.append(orgBtn(`“${x.c.name}” · ${x.says}`, 'orgPickLine', () => into(x.c.name, () => editCollection(d, x.c.id, { add: tags, paths }))));
+      if (!list.childElementCount) list.append(el('p', 'sub', 'None by that name.'));
+    };
+    find.oninput = paint;
+    paint();
+    card.append(el('p', 'sub', paths.length ? 'They go under its own tag, so it holds them wherever they are kept.' : 'It gathers them as well as its own: everything carrying one of them is in it.'), make);
+    if (hub.length + fresh.length > 8) card.append(find);
+    const no = el('button', '', 'Cancel');
+    no.onclick = closeGate;
+    card.append(list, no);
+    queueMicrotask(() => (hub.length + fresh.length > 8 ? find : make).focus());
+  }, true);
+}
+// The collections on the hub as Organize shows them: each with whether it can be changed here (a group of tags, not
+// locked on this device), why not, and a line about it.
+function orgCollsOnHub() {
+  return collections.filter((c) => c.name).map((c) => {
+    const locked = !!(c.locked || gateOf(collPath(c.id)));
+    const why = locked ? 'locked: unlock it to change it' : !isGroup(c) ? 'of the old shape: make it a group of tags from its menu (or the Move over page) to change it here' : '';
+    const m = locked ? null : membersIn(c.id), n = m ? (m.size ?? m.length ?? 0) : 0;
+    return { c, can: !why, why, says: locked ? 'locked' : [isGroup(c) ? countOf((c.tags || []).length, 'tag') : countOf(c.items.length, 'item'), countOf(n, 'thing')].join(' · ') };
+  }).sort((a, b) => a.c.name.localeCompare(b.c.name, undefined, { numeric: true, sensitivity: 'base' }));
+}
+// Every tag as a line with a tick, nested by its colons, with a box to find one by name: for the collection maker and
+// for a collection's tags. `picked` is a Set of names, changed in place; `onchange` after each tick.
+const ORG_PICK_LINES = 600;
+function orgTagPicker(picked, onchange = () => {}) {
+  const d = orgDraft(), wrap = el('div', 'orgPicker'), find = el('input'), list = el('div', 'orgPickList'), says = el('p', 'sub orgPickSays');
+  find.type = 'search';
+  find.placeholder = 'Find a tag…';
+  find.setAttribute('aria-label', 'Find a tag');
+  const counts = new Map(), names = new Set();
+  for (const t of tagsShown()) { const n = orgThrough(t.tag, d.renames); names.add(n); counts.set(n.toLowerCase(), tagCount(t)); }
+  for (const p of Object.keys(d.add)) for (const t of d.add[p]) names.add(orgThrough(t, d.renames));
+  for (const t of picked) names.add(t);
+  const has = (t) => [...picked].some((x) => lowEq(x, t));
+  const sayPicked = () => { says.textContent = picked.size ? `Gathers ${[...picked].map((t) => '#' + t).join(' ')}` : 'No tag ticked yet.'; };
+  const line = (path, label, depth) => {
+    const lab = el('label', 'orgPickTag'), tick = el('input'), n = counts.get(path.toLowerCase());
+    tick.type = 'checkbox';
+    tick.checked = has(path);
+    tick.onchange = () => { for (const x of [...picked]) if (lowEq(x, path)) picked.delete(x); if (tick.checked) picked.add(path); sayPicked(); onchange(); };
+    lab.style.paddingLeft = 8 + depth * 16 + 'px';
+    lab.append(tick, el('span', '', label), el('small', 'sub', n ? countOf(n, 'thing') : 'the tags under it'));
+    return lab;
+  };
+  const paint = () => {
+    const q = tagFold(find.value.trim().replace(/^#+/, '')), lines = [];
+    const walk = (nodes, depth) => { for (const nd of nodes) { if (lines.length >= ORG_PICK_LINES) return; if (!q || tagFold(nd.path).includes(q)) lines.push(line(nd.path, q ? '#' + nd.path : (depth ? '' : '#') + nd.name, q ? 0 : depth)); walk(nd.kids, depth + 1); } };
+    walk(tagTree([...names]), 0);
+    list.replaceChildren(...lines);
+    if (lines.length >= ORG_PICK_LINES) list.append(el('p', 'sub', `The first ${ORG_PICK_LINES} shown: find a tag by its name for the rest.`));
+    if (!lines.length) list.append(el('p', 'sub', names.size ? 'No tag by that name.' : 'No tag yet: tag files first (Files, or Folders → tags).'));
+  };
+  find.oninput = paint;
+  find.dataset.key = 'orgPickFind';
+  // A name typed and taken from what is offered (suggestOn), Enter or a press: ticked, the box emptied for the next.
+  suggestOn(find, { after: find, names: () => [...names].map((tag) => ({ tag, small: counts.has(tag.toLowerCase()) ? String(counts.get(tag.toLowerCase())) : '' })), onTake: (tag) => {
+    for (const x of [...picked]) if (lowEq(x, tag)) picked.delete(x);
+    picked.add(tag);
+    names.add(tag);
+    find.value = '';
+    paint();
+    sayPicked();
+    onchange();
+  } });
+  paint();
+  sayPicked();
+  wrap.append(find, list, says);
+  return wrap;
+}
+// About how many things a set of tags gathers on this device (the hub's own, worked out from the lists held here).
+function orgGathers(tags, paths = []) {
+  const all = new Set(paths);
+  for (const t of tags) for (const p of expandTarget('#' + t)) all.add(p);
+  return all.size;
+}
+// The collection maker: a name, the tags it gathers (ticked from every tag), and the files picked in Files if any. A
+// group of tags (ORGANIZATION.md, step 3), made in the draft.
+function orgMakeCollection({ paths = [], tags = [] } = {}) {
   const d = orgDraft();
-  showGate(paths.length ? `A collection of ${countOf(paths.length, 'file')}` : 'A collection of tags', (card) => {
-    if (d.colls.length && paths.length) {
-      card.append(el('p', 'sub', 'Put them in one already in the draft:'));
-      for (const c of d.colls) card.append(orgBtn(`“${c.name}” (${countOf(c.paths.length, 'file')})`, '', () => { addToNew(d, c.id, paths); closeGate(); orgChanged(); orgSay(`Put in “${c.name}” in the draft.`); }));
+  if (d.colls.length >= COLLS_MOST) return orgSay(`The draft holds ${COLLS_MOST} new collections at most: apply, then go on.`);
+  showGate('A new collection', (card) => {
+    card.classList.add('orgAskColl');
+    const picked = new Set(cleanTags(tags)), [nw, name] = field('Its name'), count = el('p', 'sub');
+    let withFiles = paths.length > 0;
+    const paint = () => { count.textContent = `${countOf(orgGathers([...picked], withFiles ? paths : []), 'thing')} in it, as the tags are now${d.renames.length ? ' (before the renames in the draft)' : ''}.`; };
+    const picker = orgTagPicker(picked, paint);
+    card.append(nw, el('h5', '', 'The tags it gathers: everything carrying one of them, or a tag under one, is in it'), picker);
+    if (paths.length) {
+      const row = el('label', 'checkRow'), box = el('input');
+      box.type = 'checkbox';
+      box.checked = true;
+      box.onchange = () => { withFiles = box.checked; paint(); };
+      row.append(box, ` put the ${countOf(paths.length, 'picked file')} in it too (under a tag of its own name)`);
+      card.append(row);
     }
-    const [nw, name] = field(d.colls.length && paths.length ? 'Or a new one: its name' : 'Its name'), [tw, more] = field('It gathers these tags too (optional, a space between)');
-    more.value = tags.join(' ');
-    more.setAttribute('list', orgTagList());
-    const said = el('p', 'sub', 'A group of tags: it shows everything carrying any of its tags. What is put in it goes under a tag of its own name.');
-    const ok = el('button', 'main', 'Make it in the draft'), no = el('button', '', 'Cancel');
+    const said = el('p', 'sub'), ok = el('button', 'main', 'Make it in the draft'), no = el('button', '', 'Cancel');
     ok.onclick = () => {
-      if (!name.value.trim()) return name.focus();
-      const taken = collections.find((c) => c.name.toLowerCase() === name.value.trim().toLowerCase()) || d.colls.find((c) => c.name.toLowerCase() === name.value.trim().toLowerCase());
+      const n = name.value.trim();
+      if (!n) { said.textContent = 'Give it a name.'; return name.focus(); }
+      if (!picked.size && !withFiles) { said.textContent = 'Tick a tag for it to gather (or put the picked files in it).'; return; }
+      const taken = collections.find((c) => lowEq(c.name, n)) || d.colls.find((c) => lowEq(c.name, n));
       if (taken && !ok.dataset.sure) { said.textContent = `There is a collection called “${taken.name}” already: press again to make a second one of that name.`; ok.dataset.sure = '1'; return; }
-      const c = newCollection(d, { name: name.value, tags: more.value.split(/[\s,]+/).map(tagName).filter(Boolean), paths }, newCollectionId);
+      const c = newCollection(d, { name: n, tags: [...picked], paths: withFiles ? paths : [] }, newCollectionId);
       closeGate();
       if (!c) return orgSay(`The draft holds ${COLLS_MOST} new collections at most: apply, then go on.`);
       orgChanged();
-      orgSay(`“${c.name}” made in the draft.`);
+      orgSay(`“${c.name}” made in the draft${c.tags.length ? `, gathering ${c.tags.map((t) => '#' + t).join(' ')}` : ''}.`);
     };
     no.onclick = closeGate;
     onEnter(name, () => ok.click());
-    card.append(nw, tw, said, ok, no);
+    card.append(count, said, ok, no);
+    paint();
     queueMicrotask(() => name.focus());
   }, true);
+}
+// A collection's tags, ticked from every tag: one on the hub (what changes is kept as tags added and dropped) or one new
+// in the draft (its tags replaced).
+function orgCollTags(id) {
+  const d = orgDraft(), mine = d.colls.find((x) => x.id === id), c = mine || collById(id);
+  if (!c) return;
+  const e = d.edits?.[id], now = mine ? mine.tags : cleanTags([...(c.tags || []).map((t) => orgThrough(t, d.renames)).filter((t) => !(e?.drop || []).some((x) => lowEq(x, t))), ...(e?.add || [])]);
+  showGate(`“${c.name}”: the tags it gathers`, (card) => {
+    card.classList.add('orgAskColl');
+    const picked = new Set(now), count = el('p', 'sub'), warn = el('p', 'sub orgWarn');
+    const own = mine ? '' : c.own ? orgThrough(c.own, d.renames) : '';
+    const paint = () => {
+      count.textContent = `${countOf(orgGathers([...picked], mine ? mine.paths : []), 'thing')} in it with these, as the tags are now.`;
+      warn.textContent = own && ![...picked].some((t) => lowEq(t, own)) ? `#${own} is its own tag, what was put in it by hand: without it, it no longer holds those.` : '';
+    };
+    card.append(orgTagPicker(picked, paint), count, warn);
+    const ok = el('button', 'main', 'Keep in the draft'), no = el('button', '', 'Cancel');
+    ok.onclick = () => {
+      if (mine) mine.tags = cleanTags([...picked]);
+      else {
+        const was = (c.tags || []).map((t) => orgThrough(t, d.renames)), paths = e?.paths || [];
+        if (d.edits) delete d.edits[id];
+        editCollection(d, id, { add: [...picked].filter((t) => !was.some((x) => lowEq(x, t))), drop: was.filter((t) => ![...picked].some((x) => lowEq(x, t))), paths });
+      }
+      closeGate();
+      orgChanged();
+      orgSay(`The tags of “${c.name}” changed in the draft.`);
+    };
+    no.onclick = closeGate;
+    card.append(ok, no);
+    paint();
+  }, true);
+}
+
+// ---- Collections: the collection maker (24 November 2026, asked: "Need a collection maker in Organize") ----------------
+// Every collection, new in the draft and on the hub, before the tags (as they grow many, collections are the way about):
+// make one from tags, change the tags one gathers, put the files picked in Files in one. All in the draft until Apply.
+function orgCollsTab(host) {
+  const d = orgDraft(), sel = (d.view.sel || []).filter((p) => !keptBy(p)), edits = d.edits || {};
+  host.append(el('p', 'sub orgLead', 'A collection is a group of tags: everything carrying any of its tags (or a tag under one) is in it, wherever it is kept. Make one by ticking tags, change the tags one gathers, or put the files picked in Files in one (they go under a tag of its own). Nothing reaches the hub until Apply.'));
+  const bar = el('div', 'orgBar'), find = el('input');
+  bar.append(orgBtn('New collection…', 'main', () => orgMakeCollection({ paths: sel }), sel.length ? `A new collection; the ${sel.length} picked in Files can go in it too` : 'A new collection, from the tags it gathers'));
+  if (sel.length) bar.append(el('small', 'sub', `${countOf(sel.length, 'file')} picked in Files`));
+  const hub = orgCollsOnHub();
+  if (hub.length + d.colls.length > 8) {
+    find.type = 'search';
+    find.placeholder = 'Find a collection…';
+    find.setAttribute('aria-label', 'Find a collection');
+    find.dataset.key = 'orgCollFind';
+    find.value = org.collQ || '';
+    find.oninput = () => { org.collQ = find.value; orgRepaint(); };
+    bar.append(find);
+  }
+  host.append(bar);
+  const q = (org.collQ || '').trim().toLowerCase(), hit = (n) => !q || n.toLowerCase().includes(q);
+  const scroll = el('div', 'orgScroll');
+  const chips = (list, cls = '') => { const row = el('div', 'tags'); for (const t of list) row.append(el('span', 'tag' + cls, '#' + t)); return row; };
+  const box = (name, says, acts) => { const b = el('div', 'orgColl'), head = el('div', 'orgCollHead'); head.append(el('b', '', name), el('small', 'sub', says)); b.append(head); if (acts.length) { const a = el('div', 'orgInline'); a.append(...acts); b.append(a); } return b; };
+  const putHere = (go) => sel.length ? [orgBtn(`Put the ${sel.length} picked in it`, '', go, 'The files picked in Files go under its own tag')] : [];
+  const fresh = d.colls.filter((c) => hit(c.name));
+  if (fresh.length) {
+    scroll.append(el('h4', '', 'New, in the draft'));
+    for (const c of fresh) {
+      const b = box(c.name, [countOf(c.tags.length, 'tag'), c.paths.length ? `${countOf(c.paths.length, 'file')} put in it` : ''].filter(Boolean).join(' · '), [
+        orgBtn('Tags…', '', () => orgCollTags(c.id), 'Tick the tags it gathers'),
+        ...putHere(() => { const n = addToNew(d, c.id, sel); orgChanged(); orgSay(`${countOf(n, 'file')} put in “${c.name}” in the draft.`); }),
+        orgBtn('Take back', 'quiet', () => { dropChange(d, { kind: 'coll', id: c.id }); orgChanged(); orgSay(`“${c.name}” taken out of the draft.`); }),
+      ]);
+      b.classList.add('pending');
+      if (c.tags.length) b.append(chips(c.tags.map((t) => orgThrough(t, d.renames))));
+      scroll.append(b);
+    }
+  }
+  const shown = hub.filter((x) => hit(x.c.name));
+  scroll.append(el('h4', '', `On the hub (${hub.length})`));
+  if (!hub.length) scroll.append(el('p', 'sub', 'No collection yet.'));
+  else if (!shown.length) scroll.append(el('p', 'sub', 'None by that name.'));
+  for (const { c, can, why, says } of shown) {
+    const e = edits[c.id];
+    const b = box(c.name, says, !can ? [] : [
+      orgBtn('Tags…', '', () => orgCollTags(c.id), 'Tick the tags it gathers'),
+      ...putHere(() => { const n = editCollection(d, c.id, { paths: sel }); orgChanged(); orgSay(`${countOf(n, 'file')} put in “${c.name}” in the draft.`); }),
+      ...(e ? [orgBtn('Take back', 'quiet', () => { dropChange(d, { kind: 'edit', id: c.id }); orgChanged(); orgSay(`The changes to “${c.name}” taken out of the draft.`); })] : []),
+    ]);
+    if (why) b.append(el('p', 'sub', why));
+    else {
+      const stays = (c.tags || []).map((t) => orgThrough(t, d.renames)), drop = e?.drop || [];
+      const row = chips(stays.filter((t) => !drop.some((x) => lowEq(x, t))));
+      for (const t of e?.add || []) row.append(el('span', 'tag adding', '+#' + orgThrough(t, d.renames)));
+      for (const t of drop) row.append(el('span', 'tag dropping', '#' + orgThrough(t, d.renames)));
+      if (row.childElementCount) b.append(row);
+      if (e?.paths.length) b.append(el('small', 'sub', `${countOf(e.paths.length, 'file')} put in it in the draft`));
+      if (e) b.classList.add('pending');
+    }
+    scroll.append(b);
+  }
+  host.append(scroll);
 }
 
 // ---- Folders → tags ----------------------------------------------------------------------------------------------------
@@ -18660,6 +19565,7 @@ function orgFoldersTab(host) {
     skipBox.onchange = () => keep({ skip: skipBox.checked });
     const ctl = el('div', 'orgInline');
     ctl.append(el('span', 'sub', '→ #'), tagIn, inner, conf, skip);
+    suggestOn(tagIn, { after: ctl, extra: orgTagExtra });
     row.append(headLine, ctl);
     const had = !r.skip && r.tag && groups.find((g) => tagFold(g.tag) === tagFold(r.tag));
     if (had && !x.held.includes(had.tag)) row.append(el('p', 'sub orgWarn', `#${had.tag} is a tag already, with ${countOf(had.items.length, 'item')}: this folder joins it.`));
@@ -18693,7 +19599,7 @@ function orgTagsTab(host) {
   const was = new Map(shownTags.map((t) => [orgThrough(t.tag, d.renames).toLowerCase(), t]));
   host.append(el('p', 'sub orgLead', 'Every tag, nested by its colons. Rename one to put it under another (“week-1” renamed “course:week-1”); everything under it follows. A rename is in the draft until applied. Press a name to see what carries it.'));
   const picked = new Set(), bar = el('div', 'orgBar');
-  const fromTags = orgBtn('Collection of the ticked tags…', '', () => orgAskCollection([], [...picked]), 'A collection that gathers the tags ticked below');
+  const fromTags = orgBtn('Collection of the ticked tags…', '', () => orgAskCollection([], [...picked]), 'Put the tags ticked below in a collection: a new one, or one there already');
   fromTags.disabled = true;
   bar.append(fromTags);
   host.append(bar);
@@ -18855,7 +19761,7 @@ function orgChangesTab(host) {
     for (const t of d.last.said) ul.append(el('li', '', t));
     scroll.append(ul);
     if (d.last.copy) {
-      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); names and details written go back too if ticked there, and stay otherwise; copies taken off are in “removed folders…” in the settings for seven days.'));
+      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); names and details written go back too if ticked there, and stay otherwise; copies taken off are in “removed files and folders…” in the settings for seven days.'));
       scroll.append(orgBtn('Put the settings back as they were…', 'danger', () => askMoveBack(state.active, d.last.copy)));
     }
   }
@@ -18882,6 +19788,7 @@ function orgChangesTab(host) {
     else if (l.kind === 'drop') item(`Take #${l.tag} off ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
     else if (l.kind === 'meta') item(`${DETAIL_NAMES[l.field]}: ${l.value === '' ? 'none' : `“${l.value}”`} on ${countOf(l.paths.length, 'file')}`, few(l.paths), undo);
     else if (l.kind === 'names') item(`New names for ${countOf(l.paths.length, 'file')}`, l.examples.map(([a, b]) => `${a} → ${b}`).join('; ') + (l.paths.length > 3 ? ` and ${l.paths.length - 3} more` : '') + ' (the files on the disk keep their own)', undo, 'Every new name taken back (one at a time: the file’s side in Files)');
+    else if (l.kind === 'edit') item(`Change collection “${collById(l.id)?.name || 'gone from the hub'}”`, [l.add.length ? 'gathers ' + l.add.map((t) => '#' + t).join(' ') + ' too' : '', l.drop.length ? 'no longer ' + l.drop.map((t) => '#' + t).join(' ') : '', l.paths.length ? `${countOf(l.paths.length, 'file')} put in it` : ''].filter(Boolean).join('; '), undo);
     else if (l.kind === 'coll') item(`New collection “${l.name}”`, [l.tags.length ? 'gathers ' + l.tags.map((t) => '#' + t).join(' ') : '', l.paths.length ? `${countOf(l.paths.length, 'file')} put in it` : ''].filter(Boolean).join('; '), undo);
     else if (l.kind === 'same') item('Versions of one document', few(l.paths), undo);
     else if (l.kind === 'apart') item('Not the same document', l.paths.join(' and '), undo);
@@ -18892,8 +19799,9 @@ function orgChangesTab(host) {
   const plan = planApply(d, orgPlanCtx()), notes = el('ul', 'groupPlan');
   for (const x of plan.notOut) notes.append(el('li', '', `#${x.tag} comes to ${countOf(x.paths.length, 'file')} from a folder or the file itself: it cannot be taken off one file, and is left (take it off the folder instead).`));
   if (plan.keepNotes.length) notes.append(el('li', '', `${countOf(plan.keepNotes.length, 'copy', 'copies')} with notes on ${plan.keepNotes.length === 1 ? 'it is' : 'them are'} not taken off.`));
+  for (const x of plan.editsLeft) notes.append(el('li', '', `The changes to ${x.name ? `“${x.name}”` : 'a collection no longer on the hub'} are left: ${x.why === 'gone' ? 'it is not on the hub any more' : x.why === 'locked' ? 'it is locked on this device (unlock it, and they apply)' : 'it is of the old shape (make it a group of tags first)'}.`));
   if (plan.gone.length) notes.append(el('li', '', `${countOf(plan.gone.length, 'file')} no longer on the hub ${plan.gone.length === 1 ? 'is' : 'are'} left out: ${few(plan.gone)}.`));
-  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
+  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.edits.length || plan.alike.same.length || plan.alike.apart.length;
   if (settings) notes.append(el('li', '', 'First, a copy of the hub’s settings as they are now is kept, to put back if wanted.'));
   notes.append(el('li', '', 'Nothing on the disk moves but the copies taken off, and no note is touched: every copy kept on a device stays kept.'));
   scroll.append(el('h4', '', 'Before it applies'), notes);
@@ -19027,7 +19935,7 @@ async function orgApplySteps(say) {
   let due = orgFolderDue(), plan = planApply(d, orgPlanCtx());
   // Not begun past the hub's limits, however Apply was reached (the button is off too).
   if (!d.applying.done.length) { const over = orgOver(plan, due); if (over.length) { delete d.applying; orgChanged(true); throw new Error(over[0]); } }
-  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
+  const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.edits.length || plan.alike.same.length || plan.alike.apart.length;
   if (!done('copy')) {
     // The hub as it was before the migration, kept until let go by hand (MIGRATION-READINESS.md, G4): the first copy
     // an Apply makes while none is kept, with the names and details beside it. Later ones are among the three that
@@ -19082,6 +19990,7 @@ async function orgApplySteps(say) {
         const map = (t) => orgThrough(t, [r]);
         for (const src of [d.add, d.drop]) for (const p of Object.keys(src)) src[p] = [...new Set(src[p].map(map))];
         for (const c of d.colls) c.tags = [...new Set(c.tags.map(map))];
+        for (const e of Object.values(d.edits || {})) { e.add = [...new Set(e.add.map(map))]; e.drop = [...new Set(e.drop.map(map))]; }
         d.renames.shift();
         made.push(`#${r.from} → #${r.to}`);
         orgChanged(true);
@@ -19095,7 +20004,7 @@ async function orgApplySteps(say) {
   }
   plan = planApply(d, orgPlanCtx());
   if (!done('tags')) {
-    if (plan.put.length || plan.out.length || plan.colls.some((c) => c.paths.length)) {
+    if (plan.put.length || plan.out.length || plan.colls.some((c) => c.paths.length) || plan.edits.some((e) => e.paths.length)) {
       say('Writing the tags…');
       groups = tagsAfter(groups, plan, { target: encPath, labelOf });
       saveGroups();
@@ -19117,6 +20026,17 @@ async function orgApplySteps(say) {
       collections = [...collections, ...make];
       saveCollections();
       said.push(`${countOf(make.length, 'collection')} made: ${make.map((c) => `“${c.name}”`).join(', ')}.`);
+      orgChanged(true);
+      await collSending;
+      check('collections');
+    }
+    // Collections on the hub changed (the collection maker): only those still a group, not locked here (the plan says
+    // so). Applied twice, the same: a tag gathered once, the own tag set once.
+    if (plan.edits.length) {
+      say('Changing the collections…');
+      collections = collectionsEdited(collections, plan);
+      saveCollections();
+      said.push(`${countOf(plan.edits.length, 'collection')} changed: ${plan.edits.map((e) => `“${e.name}”`).join(', ')}.`);
       orgChanged(true);
       await collSending;
       check('collections');
@@ -19177,11 +20097,15 @@ async function orgApplySteps(say) {
       orgChanged(true);
     }
     const n = d.applying.removed || 0;
-    if (n) said.push(`${countOf(n, 'copy', 'copies')} taken off the hub (in “removed folders…” in the settings for seven days).`);
+    if (n) said.push(`${countOf(n, 'copy', 'copies')} taken off the hub (in “removed files and folders…” in the settings for seven days).`);
     if (d.applying.moved) { said.push(`${countOf(d.applying.moved, 'note')} moved onto the copy kept, each where it was.`); await loadNotes(); }
     mark('remove');
   }
-  orgD = afterApply(d, said.length ? said : ['Nothing needed writing: the hub had it all already.'], d.applying.copy);
+  // Changes to a collection locked here or of the old shape were not applied: they stay in the draft, and the record
+  // says they are still waiting (afterApply).
+  const waiting = plan.editsLeft.filter((x) => x.why !== 'gone' && d.edits?.[x.id]);
+  const told = [...(said.length ? said : ['Nothing needed writing: the hub had it all already.']), ...waiting.map((x) => `The changes to ${x.name ? `“${x.name}”` : 'a collection'} are still waiting in the draft: ${x.why === 'locked' ? 'it is locked on this device (unlock it, and Apply again)' : 'it is of the old shape (make it a group of tags, and Apply again)'}.`)];
+  orgD = afterApply(d, told, d.applying.copy, Date.now(), waiting);
   orgRoot = root;
   orgChanged(true);
   say('Applied.');
@@ -19290,18 +20214,24 @@ function collectionEntries(id) {
     if (kind === 'collection') { coll(collById(collIdOf(target)), target); continue; }
     if (kind === 'tag') { tags.push(target); continue; }   // a panel of its own under the items (collectionTagPanel)
     if (!asideShown.on && (kind === 'folder' || kind === 'file') && (putAway(path) || putAway(path + '/'))) { away++; continue; }
-    const d = docOf(path);
-    if (kind === 'folder' || (!d && !bookSet.has(path) && tally.has(path))) { out.push({ kind: 'folder', target, path, name: lineName(path), type: 'Folder', rank: 1, sub: gateOf(frontOf(path)) ? 'locked' : saysCount(path) }); continue; }
-    if (!d && bookSet.has(path)) {
-      const b = asItems(docs.filter((x) => inBook(path, x.path) && inView(x)))[0];
-      if (b) out.push({ kind: 'book', target, path, d: b, name: b.title, type: 'EPUB', rank: 3 });
-      continue;
-    }
-    if (!d || d.gallery || !inView(d)) continue;
-    if (kind === 'file') out.push({ kind, target, path, d, name: sortName(d), type: sortKind(d) || '—', rank: 3 });
-    else out.push({ kind: 'ref', target, path, d, name: targetLabel(target), type: kind === 'note' ? 'Note' : 'Heading', rank: 3 });
+    const e = entryOf(target);
+    if (e) out.push(e);
   }
   return { entries: out, gone, away, tags };
+}
+// One thing named by a target (a folder, a book, a file, a heading or a note in a document) as an entry of a page's
+// grid or list: collectionCard, collectionTable. A collection, a tag and what is gone are the caller's; null for what
+// is not shown (a gallery, out of view).
+function entryOf(target) {
+  const kind = targetKind(target), path = targetPath(target), d = docOf(path);
+  if (kind === 'folder' || (!d && !bookSet.has(path) && tally.has(path))) return { kind: 'folder', target, path, name: lineName(path), type: 'Folder', rank: 1, sub: gateOf(frontOf(path)) ? 'locked' : saysCount(path) };
+  if (!d && bookSet.has(path)) {
+    const b = asItems(docs.filter((x) => inBook(path, x.path) && inView(x)))[0];
+    return b ? { kind: 'book', target, path, d: b, name: bookInfoOf(path).title, type: 'EPUB', rank: 3 } : null;
+  }
+  if (!d || d.gallery || !inView(d)) return null;
+  if (kind === 'file') return { kind, target, path, d, name: sortName(d), type: sortKind(d) || '—', rank: 3 };
+  return { kind: 'ref', target, path, d, name: targetLabel(target), type: kind === 'note' ? 'Note' : 'Heading', rank: 3 };
 }
 // When each was last changed (a folder: the latest of what is in it) and, where `sizes` has them (the server's, or a
 // kept copy's), how large (a folder: all in it, from the server's list of it alone; a file measured by itself, `one`,
@@ -19359,7 +20289,10 @@ function sortCollection(entries, { by, desc }) {
   const opened = (e) => (e.kind === 'book' ? Math.min(...e.d.pages.map((p) => recent.get(p.path) ?? Infinity)) : e.d ? recent.get(e.path) ?? Infinity : Infinity);
   const counts = new Map();   // as sortItems: a document's notes, a book's those of all its pages
   if (by === 'notes') for (const n of notes) { counts.set(n.doc, (counts.get(n.doc) || 0) + 1); const at = n.doc?.search(/\.epub\//i); if (at >= 0) { const b = n.doc.slice(0, at + 5); counts.set(b, (counts.get(b) || 0) + 1); } }
-  const value = { name: (e) => e.name, kind: (e) => e.rank + ' ' + e.type, added: (e) => e.changed || 0, size: (e) => e.size ?? -1, opened, notes: (e) => (e.d ? counts.get(e.path) || 0 : 0) }[by] || ((e) => e.name);
+  const info = (e, k) => (e.info || (e.info = infoOf(e)))[k];
+  const value = { name: (e) => e.name, kind: (e) => e.rank + ' ' + e.type, added: (e) => e.changed || 0, size: (e) => e.size ?? -1, opened, notes: (e) => (e.d ? counts.get(e.path) || 0 : 0),
+    by: (e) => info(e, 'by') || '\uffff', album: (e) => info(e, 'album') || '\uffff', publisher: (e) => info(e, 'publisher') || '\uffff', language: (e) => info(e, 'language') || '\uffff', genre: (e) => info(e, 'genre') || '\uffff',
+    year: (e) => Number(info(e, 'year')) || 0, progress: (e) => info(e, 'progress') ?? -1 }[by] || ((e) => e.name);   // what has no author, album… last
   const names = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
   return [...entries].sort((a, b) => {
     const x = value(a), y = value(b);
@@ -19371,6 +20304,7 @@ function sortCollection(entries, { by, desc }) {
 function openEntry(e, pane, ev) {
   const side = aside(ev);
   if (e.kind === 'collection') return openDoc(collPath(e.coll.id), { pane, side });
+  if (e.kind === 'tag') return openDoc(tagPath(e.tag), { pane, side });
   if (e.kind === 'ref') return openRef(e.target, side);
   if (e.kind === 'folder') { const u = unitOf(e.path), to = u ? u.page : pageOf(e.path); return to ? openDoc(to, { pane, side }) : openFolder(e.path, side); }
   const to = e.kind === 'book' ? bookTarget(e.d) : e.path;
@@ -19434,6 +20368,7 @@ function collectionCard(e, pane) {
     }
   }
   if (e.target) card.dataset.item = e.target;
+  if (e.inTag) Object.assign(card.dataset, { target: e.target, tag: e.inTag, label: e.label || '' });
   return card;
 }
 // A tag in a collection (14 November 2026, asked: "a file display of files in a tag on the collection page, in a
@@ -19447,7 +20382,7 @@ function collectionTagPanel(pane, id, target) {
   const files = () => sortItems(asItems([...new Set(expandTarget(target))].map(docOf).filter((d) => d && !d.gallery && !d.front && !gateOf(d.path) && inView(d))), { by: 'name', desc: false });
   const n = files().length;
   const det = foldPanel({
-    key: id + ':' + target, opened: collOpen, sign: HASH_SIGN, data: { chip: tag, item: target },
+    key: id + ':' + target, opened: collOpen, sign: HASH_SIGN, cover: () => tagCoverUrl(tag), data: { chip: tag, item: target },
     name: target, sub: n ? `${n} file${n === 1 ? '' : 's'} carry it` : 'nothing carries it yet',
     go: (e) => openDoc(tagPath(tag), { pane, side: aside(e) }),
     goTitle: 'Open the tag’s own page',
@@ -19460,37 +20395,67 @@ function collectionTagPanel(pane, id, target) {
   det.classList.add('tagPanel');
   return det;
 }
+// A tag as a panel that opens where it is (the cards of a tag's page, the tags under it; 24 November 2026, asked): its
+// picture (tagCoverUrl), its name, how much is under it; opened, the files under it (and under the tags under it) as
+// small cards, INBOX_MAX at most; "open" goes to its page. `opened` keeps which are open while the reader is open.
+const tagOpen = new Set();
+function tagFoldPanel(pane, t, opened = tagOpen, where = '') {
+  const tag = t.tag, files = () => sortItems(asItems([...new Set(expandTarget('#' + tag))].map(docOf).filter((d) => d && !d.gallery && !d.front && !gateOf(d.path) && inView(d))), { by: 'name', desc: false });
+  const kids = tagNest(tag).down.length, n = tagCount(t);
+  const det = foldPanel({
+    key: where + '#' + tag.toLowerCase(), opened, sign: HASH_SIGN, cover: () => tagCoverUrl(tag), data: { chip: tag },
+    name: '#' + (tag.includes(':') ? tag.slice(tag.lastIndexOf(':') + 1) : tag), sub: countOf(n, 'thing') + (kids ? ` · ${countOf(kids, 'tag')} under it` : ''),
+    go: (e) => openDoc(tagPath(tag), { pane, side: aside(e) }),
+    goTitle: 'Open the tag’s own page',
+    fill: (d) => {
+      const list = files(), grid = innerGrid();
+      for (const x of list.slice(0, INBOX_MAX)) grid.append(inboxCard(x, pane));
+      panelRest(d, grid, list.length);
+    },
+  });
+  det.classList.add('tagPanel');
+  det.title = '#' + tag;
+  return det;
+}
 const dayOf = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 // The same as a list: a line for each, with its picture small (targetThumb), its name, its kind, its size and when it
 // last changed, and at its end what keeps a file on this device. The headings set the order, as the bar's chooser
 // does. On a phone the three are one line under the name, so they are still said where there is no room for columns.
-function collectionTable(entries, pane, key, redraw) {
+// `sorts`: the headings that set the order (all of them when not given; a tag's page keeps its own order, sortTagItems).
+// An entry may be a tag (`kind: 'tag'`, `tag`: a line to its page, its menu the tag's), and one on a tag's page carries
+// `inTag`, so that its menu ends with the way out from under it (showItemMenu).
+function collectionTable(entries, pane, key, redraw, sorts = null) {
   const rule = sortFor(key), table = el('table', 'files collList'), head = el('thead'), body = el('tbody'), hr = el('tr');
-  for (const [by, label, cls] of [['', 'Picture', 'pic'], ['name', 'Name', 'name'], ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['added', 'Changed', 'when'], ['', 'Keep on this device', 'dl']]) {
+  const cols = infoCols(entries);   // the details some line has: author or artist, album, year, publisher, language, genre, how far read
+  for (const [by, label, cls] of [['', 'Picture', 'pic'], ['name', 'Name', 'name'], ...cols.map(([k, l]) => [k, l, 'info ' + k]), ['kind', 'Kind', 'kind'], ['size', 'Size', 'size'], ['added', 'Changed', 'when'], ['', 'Keep on this device', 'dl']]) {
     const th = el('th');
     th.className = cls;
-    if (by) {
+    if (by && (!sorts || sorts.includes(by))) {
       const b = el('button', '', label);
       b.type = 'button';
       if (rule.by === by) { th.setAttribute('aria-sort', rule.desc ? 'descending' : 'ascending'); b.append(rule.desc ? ' ▾' : ' ▴'); }
-      b.onclick = () => { setSort(key, by, rule.by === by ? !rule.desc : by === 'size' || by === 'added'); redraw(); };
+      b.onclick = () => { setSort(key, by, rule.by === by ? !rule.desc : by === 'size' || by === 'added' || by === 'year' || by === 'progress'); redraw(); };
       th.append(b);
-    } else th.append(el('span', 'vh', label));
+    } else th.append(el('span', by ? '' : 'vh', label));   // a heading that does not sort is still said; the picture's and the keep's only to a screen reader
     hr.append(th);
   }
   head.append(hr);
   for (const e of entries) {
     const tr = el('tr'), pic = el('td', 'pic'), name = el('td', 'name'), dl = el('td', 'dl');
     if (e.kind === 'collection') tr.dataset.path = collPath(e.coll.id);
+    else if (e.kind === 'tag') { tr.dataset.chip = e.tag; tr.dataset.path = tagPath(e.tag); }
     else if (e.kind === 'folder') tr.dataset.folder = e.path;
     else tr.dataset.path = e.kind === 'book' ? bookTarget(e.d) : e.path;
     if (e.target) tr.dataset.item = e.target;
+    if (e.inTag) Object.assign(tr.dataset, { target: e.target, tag: e.inTag, label: e.label || '' });
+    if (e.fromFile) tr.classList.add('from-file');
     tr.tabIndex = 0;
-    pic.append(targetThumb(e.target || 'collection:' + e.coll.id));
+    pic.append(targetThumb(e.kind === 'tag' ? '#' + e.tag : e.target || 'collection:' + e.coll.id));
     const size = e.size != null ? fileSize(e.size) : '', when = e.changed ? dayOf(e.changed) : '';
     name.append(rowName(e.name));
     if (e.sub) name.append(el('small', 'sub', e.sub));
-    name.append(el('small', 'meta', [e.type, size, when].filter(Boolean).join(' · ')));
+    const info = e.info || (e.info = infoOf(e));
+    name.append(el('small', 'meta', [info.by, info.year, info.progress != null ? info.progress + '% read' : '', e.type, e.kind === 'tag' || e.kind === 'collection' ? e.sub : '', size, when].filter(Boolean).join(' · ')));   // a tag's count kept on a phone, where `sub` is not shown; on a phone the details are said here, the columns being away
     if (e.path) name.title = e.path;
     const whenCell = el('td', 'when', when || '—');
     if (e.changed) whenCell.title = new Date(e.changed * 1000).toLocaleString();
@@ -19498,13 +20463,30 @@ function collectionTable(entries, pane, key, redraw) {
     else if (e.kind === 'file' && isPending(e.path)) dl.append(el('small', '', 'not sent yet'));
     else if (e.kind === 'file' && canKeep(e.path) && !gateOf(e.path)) dl.append(keepBtn(e.path));
     else if (e.kind === 'folder' && !gateOf(frontOf(e.path)) && keepableIn(e.path).length) dl.append(cardKeep(e.path));
-    tr.append(pic, name, el('td', 'kind', e.type), el('td', 'size', size || '—'), whenCell, dl);
+    if (e.inTag && e.target) {   // on a tag's page: out from under it, asked twice (as its lines were: REVIEW.md 77); on a phone, its menu's
+      const out = el('button', 'qlink untag', 'remove…');
+      out.type = 'button';
+      out.title = `Take this out from under #${e.inTag} (nothing is removed from the hub)`;
+      out.onclick = (ev) => {
+        ev.stopPropagation();
+        if (out.dataset.sure !== '1') { out.dataset.sure = '1'; out.textContent = `remove from #${e.inTag}?`; out.classList.add('sure'); return; }
+        untag(e.inTag, e.target, true);
+      };
+      tr.addEventListener('pointerleave', () => { if (out.dataset.sure === '1') { out.dataset.sure = ''; out.textContent = 'remove…'; out.classList.remove('sure'); } });
+      dl.append(out);
+    }
+    const infoCells = cols.map(([k]) => { const v = info[k], td = el('td', 'info ' + k, v == null || v === '' ? '—' : k === 'progress' ? v + '%' : String(v)); if (v) td.title = String(v); return td; });
+    tr.append(pic, name, ...infoCells, el('td', 'kind', e.type), el('td', 'size', size || '—'), whenCell, dl);
     tr.onclick = tapShowsWhole(tr, (ev) => openEntry(e, pane, ev));
     tr.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === tr) openEntry(e, pane, ev); };
     body.append(tr);
   }
   table.append(head, body);
-  return table;
+  // In a box the width of its place, so that the columns it can do without go by the room the pane has (a container
+  // query, index.html), not the window's: a Kind's page beside the notes is narrow on a wide screen.
+  const wrap = el('div', 'collWrap');
+  wrap.append(table);
+  return wrap;
 }
 function collectionBody(article, pane, id) {
   const c = collById(id);
@@ -19566,7 +20548,10 @@ function collectionBody(article, pane, id) {
     more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, shown.length - part.length)} more (${shown.length - part.length} left)`;
     more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
     const rest = part.length < shown.length ? [more] : [];
-    if (listed) { listing.replaceChildren(bar, collectionTable(part, pane, key, draw), ...rest); return; }
+    // Its tags (an old collection's): in the list, lines of the table, first; in the grid, panels under the items
+    // (24 November 2026, asked: the panels that open out only with cards).
+    if (listed) { listing.replaceChildren(bar, collectionTable([...tagLines(), ...part], pane, key, draw), ...rest); tagRun.remove(); return; }
+    if (tags.length && !tagRun.isConnected) listing.after(tagRun);
     // The folders and collections in it are tiles lying down, in a run of their own over the files' cards (tileOf);
     // each run in the order chosen.
     const tiles = el('div', 'folderTiles'), grid = el('div', 'thumbs');
@@ -19578,8 +20563,10 @@ function collectionBody(article, pane, id) {
   const came = (ev) => { const as = ev.target.closest?.('[data-item]')?.dataset.item; if (as) setVia(as, id); };
   listing.addEventListener('click', came, true);
   listing.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') came(ev); }, true);
-  if (entries.length) { draw(); article.append(listing); }
-  if (tags.length) { const run = el('div', 'panels collTags'); run.append(...tags.map((t) => collectionTagPanel(pane, id, t))); article.append(run); }
+  const tagRun = el('div', 'panels collTags');
+  tagRun.append(...tags.map((t) => collectionTagPanel(pane, id, t)));
+  const tagLines = () => tags.map((target) => { const tg = tagsShown().find((x) => lowEq(x.tag, target.slice(1))), tag = tg ? tg.tag : target.slice(1); return { kind: 'tag', tag, target, name: '#' + tag, type: 'Tag', rank: 0, sub: ((n) => countOf(n, 'file') + (n === 1 ? ' carries it' : ' carry it'))(new Set(expandTarget(target)).size) }; });
+  if (entries.length || tags.length) { article.append(listing); draw(); }
   if (!entries.length && !tags.length) article.append(el('p', 'sub', group ? 'Nothing gathered yet. “+ Add…” above puts things in (under its own tag); “tags and rules…” below chooses the tags it gathers.' : 'Nothing in it yet. “+ Add…” above finds what to put in by its name; “Add to a collection…” in any item’s menu puts that item here.'));
   if (gone.length) {
     const box = el('div', 'listing');
@@ -19587,7 +20574,7 @@ function collectionBody(article, pane, id) {
     for (const it of gone) {
       const row = el('div', 'item gone'), out = el('button', 'qlink', 'take out');
       out.onclick = (e) => { e.stopPropagation(); takeOutOf(id, it.target); };
-      row.append(el('span', '', targetLabel(it.target)), el('small', '', 'removed from the hub; “removed folders…” in the settings puts it back'), out);
+      row.append(el('span', '', targetLabel(it.target)), el('small', '', 'removed from the hub; “removed files and folders…” in the settings puts it back'), out);
       box.append(row);
     }
     article.append(box);
@@ -19647,12 +20634,17 @@ function drawCollections(section, draw, root, counts) {
   add.setAttribute('aria-label', add.title);
   add.onclick = (e) => { e.preventDefault(); e.stopPropagation(); askNewCollection(null); };
   sum.append(add);
-  holdOpen(det, ':colls');
+  // First in the list and open until it is closed, then closed until it is opened (`state.collsShut`), as "Kinds" is:
+  // the collections are the groupings made on purpose, the tags many and overlapping (24 November 2026, asked:
+  // "Collections should show more prominent and first on pages before tags"). Opened too when what is open is in one.
+  det.classList.add('collsBox');
+  det.open = !state.collsShut || state.opened.includes(':colls');
+  det.addEventListener('toggle', () => { pinNext(); state.collsShut = !det.open; if (!det.open) state.opened = state.opened.filter((k) => k !== ':colls'); if (!det.open) for (const inner of det.querySelectorAll('details[open]')) inner.open = false; stickFolders(); save(); });
   det.append(sum, kids);
   const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
   const goneRow = (c, it) => {
     const row = el('div', 'file gone'), out = el('button', '', '×');
-    row.title = 'Removed from the hub; “removed folders…” in the settings puts it back';
+    row.title = 'Removed from the hub; “removed files and folders…” in the settings puts it back';
     out.title = 'Take out of this collection';
     out.setAttribute('aria-label', out.title);
     out.onclick = (e) => { e.stopPropagation(); takeOutOf(c.id, it.target); };
@@ -20499,6 +21491,27 @@ function tagsShown(recent = false) {
   return recent ? [...out, ...own].sort((a, b) => b.ts - a.ts) : [...out, ...own];   // the sort keeps the groups' order where times tie
 }
 const tagCount = (t) => t.items.length + t.files.length;
+// The tags offered as one types a tag's name (js/tagsuggest.js; 24 November 2026, asked: "All the UIs to add a tag to
+// an item, to anything, need to auto-suggest in the input field to existing tags"): those this device holds, so with
+// the hub out of reach too, #fav first, then the most recently used, then those only files give themselves; never one
+// locked and shut on this device (tagShut, its page gated). `extra`: names a draft makes (Organize), offered after.
+function tagChoices(extra = []) {
+  const out = [], seen = new Set();
+  const add = (tag, small) => { const k = tagFold(tag || ''); if (!k || seen.has(k) || tagShut(tag) || gateOf(tagPath(tag))) return; seen.add(k); out.push({ tag, small }); };
+  const shown = tagsShown(), byKey = new Map(shown.map((t) => [t.tag.toLowerCase(), t])), fav = byKey.get(FAV);
+  if (fav) add(fav.tag, String(tagCount(fav)));
+  for (const g of recentGroups()) { const t = byKey.get(g.tag.toLowerCase()); if (t) add(t.tag, String(tagCount(t))); }
+  for (const t of shown) if (!t.group) add(t.tag, String(tagCount(t)));
+  for (const t of extra) add(t, 'in the draft');
+  return out;
+}
+// The suggester on a field where a tag's name is typed to give it to something (attachTagSuggest): every such field
+// has it, one look and one set of keys. `opt`: { multi, hash, after, onTake, extra() }, or `names()` for a list of
+// its own (Organize's tag picker: the names as its draft has them), still without a tag shut here.
+function suggestOn(input, opt = {}) {
+  const names = opt.names ? () => opt.names().filter((c) => !tagShut(c.tag) && !gateOf(tagPath(c.tag))) : () => tagChoices(opt.extra?.() || []);
+  return attachTagSuggest(input, { ...opt, names });
+}
 // When something was last put under a tag (19 November 2026, asked): an item's own `ts`, when it was put there (since
 // that day; the server keeps it), the latest of them; for a tag whose items are all older than that, the tag's `ts`,
 // which putting something under it has always moved (as has renaming it, which cannot be told apart now); for a tag
@@ -20565,12 +21578,12 @@ pickName.autocomplete = 'off';
 const pickHints = el('div', 'tags');
 function paintHints() {
   const typed = tagName(pickName.value).toLowerCase();
-  const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => tagMatches(g.tag, typed));   // #fav is always offered; any level of a nested name (js/tags.js, matches)
-  const list = [...has.filter((g) => g.tag.toLowerCase().startsWith(typed)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(typed))].slice(0, 5);
+  // The same tags, in the same order, as every field where a tag is typed (askChoices: #fav always; never one shut here).
+  const list = askChoices(pickName.value).slice(0, 5);
   pickHints.replaceChildren(...list.map((g) => {
     const same = g.tag.toLowerCase() === typed, b = el('button', 'tag', '#' + g.tag);
     b.type = 'button';
-    b.append(el('small', '', ' ' + g.items.length));
+    b.append(el('small', '', ' ' + (g.small || '0')));
     b.setAttribute('aria-pressed', same);
     b.title = same ? 'What is picked goes under this tag' : 'Put under this tag: writes its name';
     b.onclick = () => { pickName.value = g.tag; paintHints(); pickName.focus(); };
@@ -20820,9 +21833,9 @@ linkBtn.onclick = () => { if (picker.shown) return picker.close(); askLink({ at:
 // as they were. ⌘3 is "#" on the idle line already (tagBtn), and the text size is in ◐ (showLook).
 const QUICK_ICON = {
   find: SEEK_ICON,
+  music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   themes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
   apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/></svg>',
-  music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   notes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   prevTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>',
   nextTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg>',
@@ -20846,7 +21859,49 @@ for (const id of Object.keys(QUICK_ICON)) {
 }
 const quickCount = el('small', 'n');
 quickRow.querySelector('[data-key="notes"]').append(quickCount);
+const tabsLeft = el('small', 'n'), tabsRight = el('small', 'n');
+quickRow.querySelector('[data-key="prevTab"]').append(tabsLeft);
+quickRow.querySelector('[data-key="nextTab"]').append(tabsRight);
+const swipeL = el('span', 'swipeL', '‹'), swipeR = el('span', 'swipeR', '›');
+swipeL.setAttribute('aria-hidden', 'true'); swipeR.setAttribute('aria-hidden', 'true');
+$('mHead').prepend(swipeL); $('mHead').append(swipeR);
 $('composer').querySelector('.inner').prepend(quickRow);
+// Quick buttons below (24 November 2026, asked: "put just the tab name and the back button up top, make it smaller
+// height wise, move the ... to the bottom quick row, remove finder from the top, and keep the magnifying glass that
+// opens the nav on the bottom left - maybe find icon can just turn into a small button that says find in tiny
+// letters"; "maybe turn it into a settings toggle to be on by default"): on a phone with the setting on (view.quickBar,
+// "quick buttons below"), the top bar's own buttons, the same elements, are moved into the row: the list's (☰, or the
+// search's magnifier in Search mode) first, then "find" in small letters, the music, the look, the apps, the notes in
+// place of its notes, ⋯, × and the settings' gear last (24 November 2026, asked: "nav, find , music, theme, apps,
+// notes, x, gear"; "... holds left and right"): the tabs' ‹ › are not in the row then but the first two lines of ⋯'s
+// menu, which opens again after a step so the tabs can be gone back and forth (pageMenu); the top bar keeps back and
+// the page's name. The row is out on a document too, and stays out as the tabs are stepped through. Off, or on a
+// computer, they are where they were. The row is only there under the idle note box: wherever that is not (Writings,
+// which has no note box; a note being written; the lightbox full screen) the buttons are in the top bar for that
+// while, or the list, ⋯ and the notes would be out of reach (seatBar, from paintQuickRow, which runs as the note box
+// goes idle or busy and as what is in front changes).
+const BAR_HOME = ['mBack', 'mFiles', 'mHead', 'mTools', 'mFind', 'mNotes', 'mMore'];
+function placeBar() {
+  document.body.classList.toggle('qbar', phone.matches && view.quickBar !== false);
+  paintQuickRow();
+}
+const barInRow = () => $('mFiles').parentElement === quickRow;
+function seatBar() {
+  const c = $('composer');
+  const inRow = document.body.classList.contains('qbar') && c.classList.contains('idle') && getComputedStyle(c).display !== 'none';
+  const files = $('mFiles'), find = $('mFind'), notes = $('mNotes'), more = $('mMore');
+  if (inRow === barInRow()) return;
+  if (inRow) {
+    quickRow.prepend(files, find); quickRow.querySelector('[data-key="notes"]').after(notes); quickRow.querySelector('[data-key="closeTab"]').before(more);
+    find.textContent = 'find';
+    quickRow.classList.remove('folded');
+  } else {
+    $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
+    find.innerHTML = SEEK_ICON;
+  }
+}
+barHook = placeBar;
+phone.addEventListener('change', placeBar);
 quickRow.onclick = (e) => {
   const b = e.target.closest('button[data-key]');
   if (!b) return;
@@ -20863,7 +21918,10 @@ function stepTab(step) {
   if (!phone.matches) return void cycleTab(step);
   const pane = state.active, p = state.panes[pane];
   if (!p || p.tabs.length < 2) { quickSay('Only one tab open.'); return false; }
-  const i = p.tabs.indexOf(p.active), to = p.tabs[(i + step + p.tabs.length) % p.tabs.length];
+  // Not round from the last to the first (24 November 2026, asked: "grey an option out if theres no page to the left"):
+  // the row's ‹ and › and the faint ones beside the page's name say how many lie each way.
+  const i = p.tabs.indexOf(p.active), to = p.tabs[i + step];
+  if (!to) { quickSay(step > 0 ? 'This is the last tab.' : 'This is the first tab.'); return false; }
   goToTab(pane, to).then(() => quickSay(`${tabName(to)} · ${p.tabs.indexOf(to) + 1}/${p.tabs.length}`));
   return true;
 }
@@ -20909,23 +21967,36 @@ function setQuickOpen(on) {
   paintQuickRow();
 }
 function paintQuickRow() {
+  seatBar();
   if (!phone.matches) return;
   const a = activeDoc() || '', tabs = state.panes[state.active]?.tabs || [];
-  const doc = document.body.classList.contains('fullable');
-  quickRow.classList.toggle('shut', doc && !quickOpen);
-  bareQuick.hidden = !doc;
+  const doc = document.body.classList.contains('fullable'), below = document.body.classList.contains('qbar');
+  quickRow.classList.toggle('shut', doc && !quickOpen && !below);
+  bareQuick.hidden = !doc || below;
   bareQuick.setAttribute('aria-pressed', doc && quickOpen);
   const show = { find: !!a && findable(a) && !!(isPdf(a) || views[state.active]?.surface), music: !!docOf(kindPath('music')), prevTab: tabs.length > 1, nextTab: tabs.length > 1, closeTab: !!a && !(tabs.length === 1 && a === config.front) };
   for (const b of quickRow.children) if (b.dataset.key in show) b.hidden = !show[b.dataset.key];
+  // How many tabs lie before this one and after it: the row's ‹ and › greyed where there are none, the faint ones
+  // beside the page's name only where there are some.
+  const at = tabs.indexOf(a), before = at < 0 ? 0 : at, after = at < 0 ? 0 : tabs.length - at - 1;
+  quickRow.querySelector('[data-key="prevTab"]').disabled = !before;
+  quickRow.querySelector('[data-key="nextTab"]').disabled = !after;
+  tabsLeft.textContent = before || '';
+  tabsRight.textContent = after || '';
+  swipeL.hidden = !before; swipeR.hidden = !after;
+  swipeL.title = `${before} ${before === 1 ? 'tab' : 'tabs'} before this`;
+  swipeR.title = `${after} ${after === 1 ? 'tab' : 'tabs'} after this`;
   quickRow.querySelector('[data-key="music"]').setAttribute('aria-pressed', musicPageOpen());
   const n = ($('mNotes').textContent.match(/\((\d+)\)/) || [])[1] || '';
+  $('mNotes').dataset.n = n;
   if (quickCount.textContent !== n) { quickCount.textContent = n; const nb = quickCount.parentElement; nb.setAttribute('aria-label', nb.title + (n ? `, ${n}` : '')); }
   // What is in front changed: the row is out again (a page opened at its remembered place, or one too short to scroll,
   // never folds it by itself: only the reader's own scrolling does).
   const now = state.active + '\n' + a;
-  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); if (quickOpen) { quickOpen = false; quickRow.classList.toggle('shut', doc); bareQuick.setAttribute('aria-pressed', 'false'); } }
+  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); if (quickOpen) { quickOpen = false; quickRow.classList.toggle('shut', doc && !below); bareQuick.setAttribute('aria-pressed', 'false'); } }
 }
 let quickFront = '';
+placeBar();   // here, once all the row's own are made
 // Folded away while the page is scrolled on by the reader's finger, back when scrolled up 24 px or more or near the
 // top. Only the page's own scroller counts (not a code block or a table scrolled sideways), only just after a touch
 // moved (not a place restored as a page opens), and not while the fold itself moves the page's end (--note-room
@@ -20933,7 +22004,7 @@ let quickFront = '';
 const quickTop = new WeakMap();
 let quickMoved = 0, quickToggled = 0;
 document.addEventListener('touchmove', () => { quickMoved = Date.now(); }, { passive: true, capture: true });
-const quickFold = (on) => { if (quickRow.classList.contains('folded') !== on) { quickRow.classList.toggle('folded', on); quickToggled = Date.now(); } };
+const quickFold = (on) => { if (on && barInRow()) return;   /* the only way to the list, ⋯ and the notes: never folded away */ if (quickRow.classList.contains('folded') !== on) { quickRow.classList.toggle('folded', on); quickToggled = Date.now(); } };
 document.addEventListener('scroll', (e) => {
   const at = e.target;
   if (!phone.matches || !(at?.classList?.contains('scroller') || at?.classList?.contains('pdfpages')) || !at.closest?.('#panes .pane')) return;
@@ -21005,8 +22076,8 @@ pickName.addEventListener('keydown', (e) => { if (e.key === 'Enter') savePick();
 function targetThumb(target) {
   const box = el('span', 'tthumb'), kind = targetKind(target), path = targetPath(target);
   const sign = (k) => { box.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${KIND_ICONS[k]}</svg>`; };
-  const later = (find) => { box.fill = async () => { const got = await find(); if (!got || !box.isConnected) return; if (typeof got === 'string') { const i = el('img'); i.alt = ''; i.onerror = () => i.remove(); i.src = got; box.replaceChildren(i); } else box.replaceChildren(got); }; coverSeen.observe(box); };
-  if (kind === 'tag') { box.textContent = '#'; box.classList.add('hash'); return box; }
+  const later = (find) => { box.fill = async () => { const got = await find(); if (!got || !box.isConnected) return; if (typeof got === 'string') { const i = el('img', pageCovers.has(got) ? 'page' : ''); i.alt = ''; i.onerror = () => i.remove(); i.src = got; box.replaceChildren(i); } else box.replaceChildren(got); }; coverSeen.observe(box); };
+  if (kind === 'tag') { box.textContent = '#'; box.classList.add('hash'); later(async () => { const u = await tagCoverUrl(target.slice(1)); if (u) box.classList.remove('hash'); return u; }); return box; }
   if (kind === 'collection') { sign('coll'); later(() => collCoverUrl(collIdOf(target))); return box; }
   if (kind === 'note') { sign('notes'); return box; }
   const book = !docOf(path) && bookSet.has(path);
@@ -21102,6 +22173,7 @@ function tagFrontBox(article, tag) {
     box.append(safeHtml(md), open);
   }).catch(() => {});
 }
+const TAG_COLLS = 12;   // collections shown on a tag's page, over what is under it
 function tagBody(article, pane, tag) {
   const t = tagsShown().find((x) => x.tag === tag), g = t ? t.group || t : null;   // a tag only files give has no group (fileTagged)
   if (!g) { article.append(el('p', 'say', 'This tag is gone.')); return; }
@@ -21117,58 +22189,95 @@ function tagBody(article, pane, tag) {
   // A nested tag (ORGANIZATION.md, step 2): the tags it is under, and those under it, each to its page. What is under
   // those is this tag's as well wherever a tag stands for what it holds (a collection, auto-download, the find box).
   const nest = tagNest(g.tag);
-  if (nest.up.length || nest.down.length) {
+  if (nest.up.length) {
     const box = el('div', 'tags tagNest');
     const mark = (t, words) => { const b = el('button', 'tag', words); b.type = 'button'; b.dataset.chip = t.tag; b.title = `#${t.tag}'s page`; b.onclick = () => openDoc(tagPath(t.tag)); b.append(el('small', '', ' ' + tagCount(t))); return b; };
-    if (nest.up.length) box.append(el('small', 'from-files', 'under '), ...nest.up.map((t) => mark(t, '#' + t.tag)));
-    if (nest.down.length) box.append(el('small', 'from-files', nest.up.length ? ' · with ' : 'with '), ...nest.down.map((t) => mark(t, '#' + t.tag.slice(g.tag.length + 1))));
+    box.append(el('small', 'from-files', 'under '), ...nest.up.map((t) => mark(t, '#' + t.tag)));
     article.append(box);
   }
-  // Their order, and the button that turns it round: kept for this tag on this device.
-  if (shown.length > 1) { const bar = el('div', 'listBar'); bar.append(sortSelect(sortKey, () => showDoc(pane, null, true), ['added', 'name', 'kind', 'opened'])); article.append(bar); }
-  const list = el('div', 'listing tagList');
+  // The collections that hold what is under it, before what is under it (collsHolding; 24 November 2026, asked:
+  // "Collections should show more prominent and first on pages before tags"): cards with their pictures, the one
+  // holding most of it first, each to its page.
+  const inColls = collsHolding(expandTarget('#' + g.tag));
+  if (inColls.length) {
+    const sect = el('div', 'library tagColls');
+    sect.append(el('h5', '', 'In collections'));
+    sect.lastChild.append(el('small', '', ` · ${countOf(inColls.length, 'collection')} holding what is under it`));
+    sect.append(collectionCards(pane, inColls.slice(0, TAG_COLLS).map((x) => x.c)));
+    if (inColls.length > TAG_COLLS) sect.append(el('p', 'sub', `and ${inColls.length - TAG_COLLS} more, in the file list's Collections.`));
+    article.append(sect);
+  }
+  // What is under it, as a table or as cards (24 November 2026, asked: "Need table views on all tags, tables and cards
+  // - often getting the horizontal bar expandables, but that should just be on card mode"). One bar, as a collection's
+  // page has: table or cards (kept for this tag on this device, `state.tables`; a table unless cards were chosen, as
+  // its lines were before), the order, and in cards the size. In the table the tags under it are lines of their own,
+  // each to its page; in cards they are panels that open where they are (foldPanel), over the folders lying down and
+  // the files' cards. A thing's menu ends with "Take out of #tag" (showItemMenu); one tagged so in its own file has none.
+  const down = nest.down.filter((t) => !tagParent(t.tag) || lowEq(tagParent(t.tag), g.tag));   // the tags right under it: theirs are under them
+  const gone = [], entries = [];
   for (const item of shown) {
-    const row = el('div', 'item'), kind = targetKind(item.target), path = fileTarget(item.target);
-    row.tabIndex = 0;
-    row.setAttribute('role', 'button');
-    Object.assign(row.dataset, { target: item.target, label: item.label || '', tag: g.tag });
-    const name = rowName(shownLabel(item));
-    const parent = targetPath(item.target).split('/').slice(0, -1).join(' / ');
-    const where = kind === 'folder' ? (parent ? 'folder in ' + parent : 'folder') : kind === 'file' ? parent || 'top level' : kind === 'heading' ? 'a heading' : kind === 'note' ? 'a note' : kind;
-    row.append(targetThumb(item.target), name, el('small', 'where', where));
-    if (!targetThere(item.target)) row.classList.add('gone');
-    if (path && !isPending(path)) row.append(dlLink(path));
-    if (path) { const st = keepMark(path, () => showDoc(pane, null, true)); if (st) row.append(st); }
-    row.append(rightBtn(() => openRef(item.target, true)));
-    const out = el('button', 'qlink untag', 'remove…');
-    out.type = 'button';
-    out.title = `Take this out from under #${g.tag} (nothing is removed from the hub)`;
-    out.onclick = (e) => {
-      e.stopPropagation();
-      if (out.dataset.sure !== '1') { out.dataset.sure = '1'; out.textContent = `remove from #${g.tag}?`; out.classList.add('sure'); return; }
-      untag(g.tag, item.target, true);
-    };
-    row.addEventListener('pointerleave', () => { if (out.dataset.sure === '1') { out.dataset.sure = ''; out.textContent = 'remove…'; out.classList.remove('sure'); } });
-    row.append(out);
-    row.onclick = tapShowsWhole(row, (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey));
-    list.append(row);
+    const kind = targetKind(item.target);
+    let e = null;
+    if (kind === 'collection') { const c = collById(collIdOf(item.target)); if (c) e = { kind: 'collection', target: item.target, coll: c, name: c.name, type: 'Collection', rank: 0, sub: countOf(collCount(c), 'item'), changed: c.ts > 1e11 ? c.ts / 1000 : 0 }; }
+    else if (kind === 'tag') { const tg = tagsShown().find((x) => lowEq(x.tag, item.target.slice(1))); if (tg) e = { kind: 'tag', tag: tg.tag, target: item.target, name: '#' + tg.tag, type: 'Tag', rank: 0, sub: countOf(tagCount(tg), 'thing') }; }
+    else if (targetThere(item.target)) e = entryOf(item.target);
+    if (!e && !targetThere(item.target)) { gone.push(item); continue; }
+    if (!e) continue;
+    if (item.label) e.name = shownLabel(item);
+    entries.push(Object.assign(e, { inTag: g.tag, label: item.label || '' }));
   }
   for (const p of t.files) {
-    // A file tagged so in its own front matter: as a line above, but with nothing to take out.
-    const row = el('div', 'item from-file'), target = encPath(p);
-    row.tabIndex = 0;
-    row.setAttribute('role', 'button');
-    Object.assign(row.dataset, { target, label: '' });
-    const parent = p.split('/').slice(0, -1).join(' / ');
-    row.append(targetThumb(target), rowName(titleOf(docOf(p))), el('small', 'where', (parent || 'top level') + ' · tagged in the file'));
-    if (!isPending(p)) row.append(dlLink(p));
-    const st = keepMark(p, () => showDoc(pane, null, true));
-    if (st) row.append(st);
-    row.append(rightBtn(() => openRef(p, true)));
-    row.onclick = tapShowsWhole(row, (e) => openRef(p, e.metaKey || e.ctrlKey || e.altKey));
-    list.append(row);
+    const e = entryOf(encPath(p));
+    if (e) entries.push(Object.assign(e, { fromFile: true, sub: [e.sub, 'tagged in the file'].filter(Boolean).join(' · ') }));
   }
-  if (shown.length || t.files.length) article.append(list);
+  const tagRows = down.map((x) => ({ kind: 'tag', tag: x.tag, name: '#' + x.tag.slice(g.tag.length + 1), type: 'Tag', rank: 0, sub: countOf(tagCount(x), 'thing') }));
+  const listing = el('div', 'listing tagItems');
+  listing.dataset.tag = g.tag;
+  let sizes = new Map(), asked = false, room = CARDS_AT_ONCE * 2;   // a tag may hold thousands (no limit on tags): so many at a time
+  const draw = () => {
+    const rule = sortFor(sortKey), cards = state.tables?.[sortKey] === false;
+    if (!cards && !asked && entries.length) { asked = true; sizesOfCollection(sortKey, entries).then((m) => { sizes = m; if (listing.isConnected && m.size) draw(); }); }
+    collectionFacts(entries, sizes);
+    const bar = el('div', 'listBar'), viewAs = el('div', 'viewAs');
+    viewAs.setAttribute('role', 'group');
+    viewAs.setAttribute('aria-label', 'Show as');
+    for (const [on, label] of [[false, 'table'], [true, 'cards']]) {
+      const b = el('button', '', label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(cards === on));
+      b.onclick = () => { const tb = { ...(state.tables || {}) }; if (on) tb[sortKey] = false; else delete tb[sortKey]; state.tables = tb; save(); draw(); };
+      viewAs.append(b);
+    }
+    bar.append(viewAs);
+    if (cards) bar.append(sizeSlider());
+    if (shown.length > 1) bar.append(sortSelect(sortKey, () => showDoc(pane, null, true), ['added', 'name', 'kind', 'opened']));
+    bar.append(el('small', 'count', countOf(entries.length, 'thing') + (tagRows.length ? ` · ${countOf(tagRows.length, 'tag')} under it` : '')));
+    new ResizeObserver(() => listing.style.setProperty('--barH', bar.offsetHeight + 'px')).observe(bar);
+    const part = entries.slice(0, room), more = el('button', 'qlink kindMore');
+    more.type = 'button';
+    more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, entries.length - part.length)} more (${entries.length - part.length} left)`;
+    more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
+    const rest = part.length < entries.length ? [more] : [];
+    if (!cards) { listing.replaceChildren(bar, collectionTable([...tagRows, ...part], pane, sortKey, () => showDoc(pane, null, true), ['name']), ...rest); return; }
+    const panels = el('div', 'panels tagKids'), tiles = el('div', 'folderTiles'), grid = el('div', 'thumbs');
+    panels.append(...down.map((x) => tagFoldPanel(pane, x, tagOpen, 'tag:' + g.tag)));
+    grid.style.setProperty('--card', cardSize() + 'px');
+    for (const e of part) (e.kind === 'collection' || e.kind === 'folder' || e.kind === 'tag' ? tiles : grid).append(e.kind === 'tag' ? tagFoldPanel(pane, tagsShown().find((x) => x.tag === e.tag), tagOpen, 'tag:' + g.tag) : collectionCard(e, pane));
+    listing.replaceChildren(bar, ...[panels, tiles, grid].filter((x) => x.children.length), ...rest);
+  };
+  if (entries.length || tagRows.length) { draw(); article.append(listing); }
+  if (gone.length) {
+    const box = el('div', 'listing');
+    box.append(el('h5', '', 'Not on the hub now'));
+    for (const it of gone) {
+      const row = el('div', 'item gone'), out = el('button', 'qlink', 'take out');
+      out.type = 'button';
+      out.onclick = (e) => { e.stopPropagation(); untag(g.tag, it.target, true); };
+      row.append(el('span', '', shownLabel(it) || targetLabel(it.target)), el('small', '', 'removed from the hub'), out);
+      box.append(row);
+    }
+    article.append(box);
+  }
   const foot = el('div', 'group-foot');
   const carry = taggedNotes(new Set([g.tag.toLowerCase()])).length;
   if (carry) {
@@ -21338,17 +22447,22 @@ function openAsk(cfg, at = null) {
   tagAsk.style.top = (r.top > innerHeight / 2 ? Math.max(8, r.top - h - 6) : Math.min(innerHeight - h - 8, r.bottom + 6)) + 'px';
   input.focus();
 }
+// What the box offers for what is typed: the same tags and order as every field where a tag is typed (tagChoices,
+// suggestTags), #fav always among them, first with nothing typed.
+function askChoices(raw) {
+  const choices = tagChoices();
+  if (!choices.some((c) => c.tag === FAV) && !tagShut(FAV)) choices.unshift({ tag: FAV, small: '0' });
+  return suggestTags(choices, String(raw || '').trim().replace(/^#+/, ''), 8);
+}
 function askTag(item, at = null) {
   if (!item) return;
   const inTag = (g) => g.items.some((x) => x.target === item.target);
   openAsk({
     what: 'Tag: ' + (item.label || targetLabel(item.target)), label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
-      const typed = tagName(raw), low = typed.toLowerCase();
-      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => tagMatches(g.tag, low));   // #fav first, always offered; any level of a nested name
-      const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8)
-        .map((g) => ({ tag: g.tag, text: '#' + g.tag, small: inTag(g) ? 'under it already' : String(g.items.length), in: inTag(g), inSays: `Under #${g.tag} already.` }));
-      if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
+      const typed = tagName(raw);
+      const out = askChoices(raw).map((c) => { const g = groups.find((x) => x.tag === c.tag), on = !!g && inTag(g); return { tag: c.tag, text: '#' + c.tag, small: on ? 'under it already' : c.small || '0', in: on, inSays: `Under #${c.tag} already.` }; });
+      if (typed && !out.some((o) => tagFold(o.tag) === tagFold(typed))) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
       return out;
     },
     take: (o) => { addToTag(o.tag, [item]); return `Put under #${o.tag}.`; },
@@ -21366,10 +22480,8 @@ function askTagMany(at = null) {
   openAsk({
     what: n === 1 ? 'Tag: ' + (items[0].label || targetLabel(items[0].target)) : `Tag the ${n} selected`, label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
-      const typed = tagName(raw), low = typed.toLowerCase();
-      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => tagMatches(g.tag, low));
-      const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8).map((g) => ({ tag: g.tag, text: '#' + g.tag, small: String(g.items.length) }));
-      if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
+      const typed = tagName(raw), out = askChoices(raw).map((c) => ({ tag: c.tag, text: '#' + c.tag, small: c.small || '0' }));
+      if (typed && !out.some((o) => tagFold(o.tag) === tagFold(typed))) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
       return out;
     },
     take: (o) => { addToTag(o.tag, items); if (pick.sel && !pick.into && !pick.tag) didPick(`under #${o.tag}`); else endPick(); setTimeout(closeTagAsk, 0); net.said = `${n === 1 ? 'Put' : `${n} put`} under #${o.tag}.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); return ''; },
@@ -22041,16 +23153,17 @@ function paintWay() {
 // here"; one pressed comes back with the link written, Cancel without. Words that were only selected are made a
 // highlight before leaving (as the flyout's "note" does), so the note stays on them whatever is drawn meanwhile.
 let linkAsk = null, looking = null;
-const picker = new Picker({
+const pickerOpts = {
   links: ({ kind, query }) => (kind === 'annotation' ? annotationRows(notes, {
     here: notesDoc() || '', recent: state.recent || [], query, nameOf: docName, colorOf: (t) => (t ? typeOf(t)?.color : '') || '',
     skip: (n) => !!gateOf(n.doc) || !docOf(n.doc) || n.id === linkAsk?.into || n.id === editingNote,
-  }) : documentRows(query)),
+  }) : kind === 'writings' ? wrPieceRows(query) : documentRows(query)),
   on: {
     pick: (row, kind) => {
       const ask = linkAsk;
       linkAsk = null;
       if (!ask) return;
+      if (kind === 'writings') return wrLinkNote(ask.into, row.target);   // embedded in the piece, not written into the note
       const bare = kind === 'web' && row.label === row.target && /^https?:/i.test(row.target);
       writeLink(ask, bare ? row.target : `[${linkLabel(row.label, kind === 'web' ? 'link' : 'note')}](${row.target})`);
     },
@@ -22058,14 +23171,25 @@ const picker = new Picker({
     cancel: (why) => { const ask = linkAsk; linkAsk = null; if (ask && !ask.into && why !== 'outside') input.focus(); else paintIdle(); },
     look: () => startLooking(),
   },
-});
+};
+const picker = new Picker(pickerOpts);
+// "link" on a note of the panel: the same picker with a fourth tab, Writings (24 November 2026, asked: "the link button
+// on a note/in that panel should have a Writings tab to link a note to a piece individually, and have it embedded. It
+// can be deleted from Writings and it'll auto unlink on the notes panel"). Its rows are the pieces and their headings
+// (wrPieceRows); one pressed puts the note in the piece as "Send to Writings…" does (wrEmbedNote). Nothing is written
+// into the note: the panel's "in Writings" line under it is read from the pieces (wrEmbedded), so a note taken out of
+// the piece in Writings is unlinked there by itself. A kind of the reader's own, as the engine's picker takes since
+// 0.11.0: its tab and its find box's words from `labels`.
+const notePicker = new Picker({ ...pickerOpts, kinds: ['annotation', 'document', 'web', 'writings'], labels: { writings: 'Writings', 'find:writings': 'Find a piece of Writings or a heading in one' } });
+const pickerShown = () => picker.shown || notePicker.shown;
 function askLink(ask) {
   if (looking) return;
   linkAsk = ask;
   hideFlyout();
   if (phone.matches) away();   // the note box in sight, the picker over it
   paintIdle();
-  picker.open(composerEl);
+  if (ask.into) wrLocal().catch(() => {});   // the pieces, read for the Writings tab
+  (ask.into ? notePicker : picker).open(composerEl);
 }
 // Documents, for the picker: this document's headings, then documents (those opened lately first), then folders.
 function documentRows(query) {
@@ -22160,7 +23284,7 @@ async function endLooking(id) {
   else if (!L.ask.into) input.focus();
 }
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !looking || picker.shown || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (e.key !== 'Escape' || !looking || pickerShown() || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   e.preventDefault();
   endLooking(null);
 });
@@ -23361,7 +24485,7 @@ function renderNotes(rehighlight = true) {
       const del = el('button', '', 'delete');
       del.onclick = async () => { if (del.textContent === 'delete') return (del.textContent = 'really delete?'); await noteOp({ kind: 'del', id: n.id }); loadNotes(); };
       const link = el('button', '', 'link');
-      link.title = 'Add a link to another highlight or note, in any document, at the end of this one';
+      link.title = 'Add a link to another highlight or note, in any document, at the end of this one; or put this note in a piece of Writings (its Writings tab)';
       link.onclick = () => askLink({ into: n.id });
       const copy = el('button', 'copyNote', 'copy'), under = n === top ? (threads.get(top.id) || []).length : 0;   // a reply's own, counted when pressed
       copy.title = `Copy ${n.quote ? 'the highlight and ' : ''}this note${under ? ` with the ${under} ${under === 1 ? 'reply' : 'replies'} under it` : n === top ? '' : ' with any reply under it'}, as ${copyAs() === 'md' ? 'Markdown' : 'rich text'} (chosen at the top of the notes)`;
@@ -23383,6 +24507,8 @@ function renderNotes(rehighlight = true) {
         acts.prepend(here);
       }
       div.append(meta);
+      const inWr = wrLine(n);
+      if (inWr) div.append(inWr);
       const back = backLine(n);
       if (back) div.append(back);
       notesEl.append(div);
@@ -23474,7 +24600,7 @@ function chooseFrontPics() {
     paint();
   }, true);
 }
-const LATEST_OPEN = { where: true, recent: true, tags: false };
+const LATEST_OPEN = { where: true, recent: true, colls: true, tags: false };
 function latestBox(box, id, label, count, rows) {
   const open = { ...LATEST_OPEN, ...(state.latestOpen || {}) }[id];
   const fold = el('details'), head = el('summary');
@@ -23493,7 +24619,7 @@ function renderLatest() {
     box.hidden = !parts.length;
     latestBox(box, 'where', 'Where you were', 0, parts.map((p) => whereRow(p)));
   }
-  for (const box of document.querySelectorAll('.latest:not(.favs, .where)')) {
+  for (const box of document.querySelectorAll('.latest:not(.favs, .where, .collbox)')) {
     const recent = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)).sort((x, y) => (y.ts > x.ts ? 1 : y.ts < x.ts ? -1 : 0)).slice(0, 15);
     box.hidden = !recent.length;   // an empty box says nothing worth its room
     latestBox(box, 'recent', 'Recent annotations', recent.length, recent.map((n) => {
@@ -23507,6 +24633,24 @@ function renderLatest() {
       row.append(el('div', 'meta', new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (n.replyTo ? ' · reply' : '') + (timed(n) ? ' · ' + atLabel(n.media) : '') + ' · ' + titleOf(docOf(n.doc))));
       row.onclick = async () => { await openDoc(n.doc); showNote(n.id); };
       return row;
+    }));
+  }
+  // Before the tags, the collections, open (24 November 2026, asked: "Collections should show more prominent and first
+  // on pages before tags"): each a line with its picture and how much is in it, to its page, the one last added to first.
+  for (const box of document.querySelectorAll('.latest.collbox')) {
+    const list = collsByLatest(collections);
+    box.hidden = !list.length;
+    if (!list.length) continue;
+    latestBox(box, 'colls', 'Collections', list.length, list.map((c) => {
+      const r = el('div', 'tick tagged'), n = collCount(c);
+      r.tabIndex = 0;
+      r.setAttribute('role', 'button');
+      r.dataset.path = collPath(c.id);
+      r.append(targetThumb('collection:' + c.id), el('div', 'said', c.name), el('small', 'n', String(n)));
+      r.title = `${c.name} · ${countOf(n, 'item')}`;
+      r.onclick = (e) => openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey });
+      r.onkeydown = (e) => { if (e.key === 'Enter' && e.target === r) r.onclick(e); };
+      return r;
     }));
   }
   // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first, then from the tag last added to

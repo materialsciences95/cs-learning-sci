@@ -69,6 +69,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/sheets.mjs
       - name: Copying a note (hub/js/copy.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/copy.mjs
+      - name: A PDF highlight's words keep their lines (hub/js/lines.js)
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/lines.mjs
       - name: Timestamps (hub/js/stamps.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/stamps.mjs
       - name: Pictures written into a markdown document (hub/js/pictures.js)
@@ -85,6 +87,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tint.mjs
       - name: Tags (hub/js/tags.js), nested names and the records that carry a rename or a removal across
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tags.mjs
+      - name: Tags offered as one types (hub/js/tagsuggest.js), matched folded, the best first
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tagsuggest.mjs
       - name: The rule language (hub/js/rules.js), what a collection takes in and leaves out
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/rules.mjs
       - name: Organize (hub/js/organize.js), the migration dialog's draft and the plan Apply writes

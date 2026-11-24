@@ -2255,6 +2255,18 @@
         }, true);
         if (inHub) {
             window.addEventListener('message', e => { const d = e.data; if (e.source !== parent || !d || d.shelf !== 'answer' || !hubWaiting.has(d.id)) return; hubWaiting.get(d.id)(d); hubWaiting.delete(d.id); });
+            // The hub came back or went away (24 November 2026, asked: the apps refresh themselves when online or offline
+            // changes): back, what changed here is sent, or else the hub's copy is read again and shown if it differs;
+            // away, it is only said. Nothing typed here is lost either way: a change waiting is sent, never read over.
+            window.addEventListener('message', async e => {
+                const d = e.data; if (e.source !== parent || !d || d.shelf !== 'net' || !ready) return;
+                if (!d.online) { status('The hub is out of reach · kept on this device'); return; }
+                if (dirty) { hubSave(); return; }
+                const a = await askHub({ shelf: 'load' });
+                if (dirty || typeof a.text !== 'string') { status(a.say || 'Back in reach of the hub'); return; }
+                if (a.text !== snapshot()) { try { state = validate(JSON.parse(a.text)); revision++; render(); } catch (err) { message('The shelf on the hub could not be read: ' + err.message); } }
+                $('#filename').textContent = a.where || 'On the hub'; status(a.say || 'Back in reach of the hub');
+            });
             document.addEventListener('click', e => {
                 const a = e.target.closest?.('a[href]'); if (!a || a.hasAttribute('download')) return;
                 let u; try { u = new URL(a.getAttribute('href'), location.href); } catch { return; }
