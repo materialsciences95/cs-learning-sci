@@ -817,6 +817,7 @@ function paintBare() {
   bareFull.title = on ? 'Leave full screen: the top bar back' : 'Full screen: the top bar away';
   bareFull.setAttribute('aria-label', bareFull.title);
   if (on || reading) paintBareWhere();
+  paintQuickRow();   // the quick row is asked for on a document (bareQuick)
 }
 $('bare').onclick = () => setBare(!bareOn());
 // The skip buttons, first in the order Tab goes in: to what the pane in use shows (a document's text, a book's or a page's
@@ -895,7 +896,19 @@ bareFull.type = 'button';
 bareFull.hidden = true;
 bareFull.append($('bare').querySelector('svg').cloneNode(true));
 bareFull.onclick = () => setBare(!bareOn());
-bareBar.append(bareFull, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
+// The quick buttons over a document (24 November 2026, asked: "show them only after user presses a quick button up top
+// especially on full screen document mode on phone"): beside full screen's toggle, with the bars out or away; it brings
+// out the quick row over the note box (quickRow), which is not there on a document until then.
+const bareQuick = el('button', 'ic');
+bareQuick.id = 'bareQuick';
+bareQuick.type = 'button';
+bareQuick.hidden = true;
+bareQuick.title = 'Quick buttons: find, look, apps, music, notes, tabs, settings';
+bareQuick.setAttribute('aria-label', bareQuick.title);
+bareQuick.setAttribute('aria-pressed', 'false');
+bareQuick.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>';
+bareQuick.onclick = () => setQuickOpen(!quickOpen);
+bareBar.append(bareFull, bareQuick, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   putBare(false);
@@ -19756,6 +19769,7 @@ quickRow.onclick = (e) => {
   const b = e.target.closest('button[data-key]');
   if (!b) return;
   const id = b.dataset.key;
+  setQuickOpen(false);   // asked for over a document: used, it goes again
   if (id === 'find') return void openFind();
   if (id === 'prevTab' || id === 'nextTab') return void stepTab(id === 'nextTab' ? 1 : -1);
   if (id === 'closeTab') return void quickClose();
@@ -19803,9 +19817,22 @@ function quickSay(text, act = '', fn = null) {
   quickSayEl.hidden = false;
   quickSayTimer = setTimeout(() => { quickSayEl.hidden = true; }, act ? 6000 : 2500);
 }
+// On a document (a phone's readingKey lets it through: body.fullable) the row is out only once asked for, by the button
+// over the page's top left (bareQuick), until a button of it is used, the page is scrolled, or another page comes in
+// front; on the pages the reader draws (the front page, Kinds, collections, Music…) it is there as before.
+let quickOpen = false;
+function setQuickOpen(on) {
+  quickOpen = !!on;
+  if (quickOpen) quickRow.classList.remove('folded');
+  paintQuickRow();
+}
 function paintQuickRow() {
   if (!phone.matches) return;
   const a = activeDoc() || '', tabs = state.panes[state.active]?.tabs || [];
+  const doc = document.body.classList.contains('fullable');
+  quickRow.classList.toggle('shut', doc && !quickOpen);
+  bareQuick.hidden = !doc;
+  bareQuick.setAttribute('aria-pressed', doc && quickOpen);
   const show = { find: !!a && findable(a) && !!(isPdf(a) || views[state.active]?.surface), music: !!docOf(kindPath('music')), prevTab: tabs.length > 1, nextTab: tabs.length > 1, closeTab: !!a && !(tabs.length === 1 && a === config.front) };
   for (const b of quickRow.children) if (b.dataset.key in show) b.hidden = !show[b.dataset.key];
   quickRow.querySelector('[data-key="music"]').setAttribute('aria-pressed', musicPageOpen());
@@ -19814,7 +19841,7 @@ function paintQuickRow() {
   // What is in front changed: the row is out again (a page opened at its remembered place, or one too short to scroll,
   // never folds it by itself: only the reader's own scrolling does).
   const now = state.active + '\n' + a;
-  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); }
+  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); if (quickOpen) { quickOpen = false; quickRow.classList.toggle('shut', doc); bareQuick.setAttribute('aria-pressed', 'false'); } }
 }
 let quickFront = '';
 // Folded away while the page is scrolled on by the reader's finger, back when scrolled up 24 px or more or near the
@@ -19832,6 +19859,7 @@ document.addEventListener('scroll', (e) => {
   if (was === now) return;   // sideways
   quickTop.set(at, now);
   if (was == null || t - quickMoved > 1000 || t - quickToggled < 400) return;
+  if (quickOpen && Math.abs(now - was) > 8) return setQuickOpen(false);   // asked for over a document: reading on puts it away
   if (now <= 48) quickFold(false);
   else if (now > was) quickFold(true);
   else if (was - now >= 24) quickFold(false);

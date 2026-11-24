@@ -2898,7 +2898,9 @@ async function quickOff(name, userAgent) {
   const row = () => p.evaluate(() => { const r = document.getElementById('quickRow'); return { shown: !!r && getComputedStyle(r).display !== 'none' && !r.classList.contains('folded'), folded: !!r?.classList.contains('folded'), keys: r ? [...r.querySelectorAll('button')].filter((b) => !b.hidden).map((b) => b.dataset.key) : [] }; });
   const tabsNow = () => p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .tab')].map((t) => t.title));
   const front = () => p.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '');
-  const tapKey = (k) => p.tap(`#quickRow button[data-key="${k}"]`);
+  // On a document the row is out only once ⚡ (#bareQuick) is pressed (24 November 2026, asked); elsewhere it is there.
+  const shut = () => p.evaluate(() => document.getElementById('quickRow').classList.contains('shut'));
+  const tapKey = async (k) => { if (await shut()) { await p.tap('#bareQuick'); await settle(300); } await p.tap(`#quickRow button[data-key="${k}"]`); };
   const swipe = (sel, dx) => p.evaluate(({ sel, dx }) => {
     const t = document.querySelector(sel), r = t.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
     const touch = (cx) => new Touch({ identifier: 1, target: t, clientX: cx, clientY: y });
@@ -2926,7 +2928,23 @@ async function quickOff(name, userAgent) {
     await start('kept/reading.md');
     await until(() => document.querySelectorAll('#panes .pane.active article p').length >= 2, null, 20000);
     await settle(600);
+    const asked = await p.evaluate(() => ({ row: getComputedStyle(document.getElementById('quickRow')).display, quick: getComputedStyle(document.getElementById('bareQuick')).display }));
+    if (shots) await p.screenshot({ path: join(shots, 'quick-asked.png') });
+    await p.tap('#bareFull');   // full screen: ⚡ beside its toggle still
+    await settle(500);
+    const full = await p.evaluate(() => ({ bare: document.body.classList.contains('bare'), quick: getComputedStyle(document.getElementById('bareQuick')).display, row: getComputedStyle(document.getElementById('quickRow')).display }));
+    await p.tap('#bareQuick');
+    await settle(300);
+    const fullOut = await p.evaluate(() => getComputedStyle(document.getElementById('quickRow')).display);
+    if (shots) await p.screenshot({ path: join(shots, 'quick-full.png') });
+    await p.tap('#bareQuick');
+    await p.tap('#bareFull');
+    await settle(500);
+    check(full.bare && full.quick !== 'none' && full.row === 'none' && fullOut !== 'none', `  in full screen too: ⚡ beside its toggle, the row out once pressed (${JSON.stringify(full)}, ${fullOut})`);
+    await p.tap('#bareQuick');
+    await settle(300);
     const r0 = await row();
+    check(asked.row === 'none' && asked.quick !== 'none', `on a document the row is not out until ⚡ at the page's top left is pressed (${JSON.stringify(asked)})`);
     check(r0.shown && ['find', 'themes', 'apps', 'notes', 'closeTab', 'settings'].every((k) => r0.keys.includes(k)) && !r0.keys.includes('nextTab'), `the quick row is over the idle note box, its tab steps away with one tab (${r0.keys.join(' ')})`);
     if (shots) await p.screenshot({ path: join(shots, 'quick-row.png') });
 
@@ -3022,29 +3040,28 @@ async function quickOff(name, userAgent) {
     await p.keyboard.press('Escape');
     check(first === 'On this phone', `  "?" on a touch screen lists the phone's ways first ("${first}")`);
 
-    // Scrolled on, the row folds away; scrolled back up, it is there.
+    // On a document, asked for with ⚡: put away again by a finger scrolling on, and by another page coming in front.
     await settle(300);
-    // A finger's scroll is a touchmove, then the scroller's scroll; a place set without one (a page opening where it was
-    // left) folds nothing.
     const scrollTo = (y, finger) => p.evaluate(({ y, finger }) => { const s = document.querySelector('#panes .pane.active .scroller'); if (finger) document.dispatchEvent(new Event('touchmove')); s.scrollTop = y; }, { y, finger });
     await scrollTo(200, false);
     await settle(500);
-    const restored = await row();
+    await p.tap('#bareQuick');
+    await settle(500);
+    const out = !(await shut());
+    await scrollTo(260, false);
+    await settle(500);
+    const restoredKeeps = !(await shut());
     await scrollTo(600, true);
     await settle(500);
-    const down = await row();
-    await scrollTo(590, true);
-    await settle(500);
-    const small = await row();
-    await scrollTo(300, true);
-    await settle(500);
-    const up = await row();
-    await scrollTo(900, true);
+    const scrolledAway = await shut();
+    await p.tap('#bareQuick');
     await settle(500);
     await p.evaluate(() => { const r = document.querySelector('#panes .pane.active .tab:not(.active)'); r?.click(); });
     await settle(900);
-    const moved = await row();
-    check(!restored.folded && down.folded && small.folded && !up.folded && !moved.folded, `  a finger scrolling on folds the row (a place set without one does not, nor a small step up); scrolled back up, or another tab in front, it is there (${[restored, down, small, up, moved].map((x) => x.folded).join(', ')})`);
+    await p.evaluate(() => { const r = document.querySelector('#panes .pane.active .tab:not(.active)'); r?.click(); });
+    await settle(900);
+    const movedAway = await shut();
+    check(out && restoredKeeps && scrolledAway && movedAway, `  ⚡'s row is put away by a finger scrolling on (not by a place set without one) and by another page in front (${[out, restoredKeeps, scrolledAway, movedAway].join(', ')})`);
   } catch (e) { check(false, 'quick: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
