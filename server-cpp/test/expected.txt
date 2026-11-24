@@ -427,6 +427,18 @@ Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'
 200 {"doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "Body one", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
 ## anchored note gone
 200 {"ok": true}
+## highlight with look
+200 {"doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "Body one", "quoteMd": "**Body** one", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
+## look without a quote
+200 {"doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "", "status": "open", "text": "no words", "ts": "<ts>", "type": ""}
+## new quote drops look
+200 {"doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "Body", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
+## new quote with look
+200 {"doc": "a/1-doc.md", "heading": "", "headingText": "", "id": "<id>", "quote": "Body one", "quoteMd": "# Body one", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
+## looked note gone
+200 {"ok": true}
+## looked note 2 gone
+200 {"ok": true}
 ## anchored note 2 gone
 200 {"ok": true}
 ## note with a stamp

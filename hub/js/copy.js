@@ -30,6 +30,12 @@ export function quoteOf(n, moment = () => '') {
   const q = oneLine(n.quote);
   return q ? `“${q}”` : moment(n) || '';
 }
+// A PDF highlight's words with their look (`quoteMd`, js/lines.js richQuote; 24 November 2026): as a Markdown quotation,
+// a line of its own kept by a hard break ("  " at its end) where it is inside a paragraph or an item.
+export function quoteMdBlock(md) {
+  return String(md || '').trim().split(/\n{2,}/).map((block) => block.split('\n').map((l, i, all) => (i < all.length - 1 && !/^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(all[i + 1]) ? l + '  ' : l)).join('\n'))
+    .join('\n\n').split('\n').map((l) => (l ? '> ' + l : '>')).join('\n');
+}
 // Characters that would make Markdown of a quotation's words.
 const escMd = (s) => s.replace(/[\\*_`[\]<>]/g, '\\$&');
 
@@ -70,7 +76,8 @@ export function copyMarkdown(list, { url = () => '', moment } = {}) {
   const out = [];
   list.forEach((n, k) => {
     const parts = [], q = oneLine(n.quote);
-    if (q) parts.push(`*“${escMd(q)}”*`);
+    if (q && n.quoteMd) parts.push(quoteMdBlock(n.quoteMd));
+    else if (q) parts.push(`*“${escMd(q)}”*`);
     else if (moment?.(n)) parts.push(`*${moment(n)}*`);
     const text = String(n.text || '').replace(/\s+$/, '');
     if (text) parts.push(boldLines(pointLinks(text, url)));
@@ -107,7 +114,15 @@ export function writeRich(box, list, { html, url = () => '', moment, doc = box.o
     const part = doc.createElement('div');
     if (k) part.style.marginLeft = '1.5em';
     const q = quoteOf(n, moment);
-    if (q) {
+    if (q && n.quoteMd && html) {
+      // The words with the look the page gave them, set in as a quotation.
+      const t = doc.createElement('template'), bq = doc.createElement('blockquote');
+      t.innerHTML = html(n.quoteMd);
+      for (const a of t.content.querySelectorAll('a[href]')) if (!/^(https?:|mailto:)/i.test(a.getAttribute('href'))) a.replaceWith(...a.childNodes);
+      bq.style.cssText = 'margin:0 0 1em;padding-left:1em;border-left:3px solid #ccc';
+      bq.append(t.content);
+      part.append(bq);
+    } else if (q) {
       const p = doc.createElement('p'), i = doc.createElement('em');
       i.textContent = q;
       p.append(i);
