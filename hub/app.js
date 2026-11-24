@@ -13104,7 +13104,7 @@ async function wrRefusal(err) {
   return { full, say: 'Not kept on this device: the browser has no room left for it' + (e?.quota ? ` (it reports ${mb(e.usage || 0)} used of the ${mb(e.quota)} it allows here)` : '') + '. Remove kept copies under “On this device”, then write on: it is tried again with the next change.' };
 }
 const wrStamp = () => { seeStamps([{ stamps: { w: Weave.latest(wr.state) } }]); return stamp(); };
-function wrPush(x) { for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', ...x }, '*'); }
+function wrPush(x) { if (x.state) wrNotesAgain(); for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', ...x }, '*'); }
 const wrTime = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 let wrTimer = 0;
 const wrLater = (ms = 3000) => { clearTimeout(wrTimer); wrTimer = setTimeout(() => wrSend(), ms); };
@@ -13196,6 +13196,7 @@ function wrSave(pieces) {
     const incoming = Weave.clean({ pieces }), ids = Object.keys(incoming.pieces);
     wr.state = Weave.merge(wr.state, incoming);
     wr.due = true;
+    wrNotesAgain();
     const k = await wrKeep(ids);
     wrLater();
     if (!k.ok) return { ok: false, ...(await wrRefusal(k.err)) };
@@ -13599,6 +13600,87 @@ async function wrClipText(path) {
 // writings and specific articles, chapters"): which piece, and under which of its headings (or at its end, or a new
 // piece); the highlight comes in with its note and replies, written into this device's copy here and sent as any
 // change, and drawn at once in the app if it is open.
+// A note put into a piece (`pid`, or a new one when none), at the end of it or under one of its headings (`parent`): with
+// its replies, as Bring in has it; kept here, read back, sent, and drawn at once if the app is open.
+async function wrEmbedNote(n, pid, parent = '') {
+  await wrLocal();
+  const st = wrStamp(), emb = wrNoteEmb(n);
+  const next = structuredClone(wr.state), p = pid ? next.pieces[pid] : Weave.newPiece(next, n.quote ? n.quote.slice(0, 60) : 'From my notes', st);
+  if (!p) return sayHere('That piece is not on this device.');
+  const kids = Weave.kidsOf(p, parent);
+  Weave.add(p, { parent, after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st);
+  const res = await wrSave({ [p.id]: p });
+  wrPush({ state: JSON.stringify(wr.state) });
+  sayHere(res.ok ? `Sent to “${Weave.title(p)}”.` : res.say);
+}
+// The Writings tab of a note's link picker: the pieces, the latest first, each with its headings under it; what is
+// typed filters on a piece's title and a heading's words. A row's target is `writing:<piece>` or `writing:<piece>#<heading>`.
+async function wrPieceRows(query) {
+  await wrLocal();
+  const q = foldWords(query).split(' ').filter(Boolean), has = (t) => q.every((w) => foldWords(t).includes(w));
+  const latest = (p) => Number(Weave.latest({ pieces: { x: p } }).slice(0, 16)) || p.made || 0;
+  const n = notes.find((x) => x.id === linkAsk?.into), inIt = n ? new Set(wrEmbedded(n.id).map((x) => x.id)) : new Set();
+  const rows = [];
+  for (const p of Object.values(wr.state.pieces).filter((x) => Weave.stateOf(x) !== 'gone').sort((a, b) => latest(b) - latest(a))) {
+    const title = Weave.title(p), heads = Weave.tree(p).filter((b) => b.kind === 'h' && b.text);
+    const mine = !q.length || has(title), hs = heads.filter((h) => mine || has(h.text));
+    if (!mine && !hs.length) continue;
+    rows.push({ label: title, target: 'writing:' + p.id, doc: (Weave.stateOf(p) === 'published' ? 'published · ' : '') + (inIt.has(p.id) ? 'already in it · ' : '') + 'at its end', group: 'Pieces' });
+    for (const h of hs.slice(0, 12)) rows.push({ label: h.text, target: 'writing:' + p.id + '#' + h.id, doc: 'under this heading, in “' + title + '”', group: title });
+    if (rows.length > 200) break;
+  }
+  if (!q.length) rows.push({ label: 'A new piece', target: 'writing:', doc: 'starting with this note', group: 'Pieces' });
+  const box = notePicker.element.querySelector('.mg-pk-find');
+  if (box) box.placeholder = 'Find a piece of Writings or a heading in one';
+  return rows;
+}
+async function wrLinkNote(id, target) {
+  const n = notes.find((x) => x.id === id);
+  const m = /^writing:([A-Za-z0-9_-]{0,40})(?:#([A-Za-z0-9_-]{1,40}))?$/.exec(target || '');
+  if (!n || !m || gateOf(n.doc)) return;   // never from a locked place
+  await wrEmbedNote(n, m[1] || null, m[2] || '');
+}
+// The pieces a note is in (not taken out, nor the block): read from this device's copy of the pieces each time the panel
+// is drawn, so taking it out in Writings takes the line away. [{ id, title }].
+let wrEmbMemo = { of: null, map: new Map() };
+function wrEmbedded(noteId) {
+  if (!wr || wr.root !== config.root) { if (config.root && !wrEmbMemo.asked) { wrEmbMemo.asked = true; wrLocal().then(wrNotesAgain, () => {}); } return []; }
+  if (wrEmbMemo.of !== wr.state) {
+    const map = new Map();
+    for (const p of Object.values(wr.state.pieces)) {
+      if (Weave.stateOf(p) === 'gone') continue;
+      for (const b of Weave.tree(p)) if (b.kind === 'e' && b.emb?.kind === 'note' && b.emb.id) { const l = map.get(b.emb.id) || []; if (!l.some((x) => x.id === p.id)) l.push({ id: p.id, title: Weave.title(p) }); map.set(b.emb.id, l); }
+    }
+    wrEmbMemo = { of: wr.state, map };
+  }
+  return wrEmbMemo.map.get(noteId) || [];
+}
+// The pieces changed (written in Writings, sent here, brought together with another device's): the notes panel drawn
+// again, only when which notes are in which pieces changed, so a block taken out in Writings takes its line away here.
+let wrEmbSeen = '';
+function wrNotesAgain() {
+  if (!wr) return;
+  wrEmbedded('');
+  const seen = JSON.stringify([...wrEmbMemo.map]);
+  if (seen === wrEmbSeen) return;
+  wrEmbSeen = seen;
+  if (notesEl.isConnected) renderNotes(false);
+}
+// Under a note in the panel: "✎ in Writings: “Piece”", each pressed opens the piece; nothing when it is in none.
+function wrLine(n) {
+  const list = wrEmbedded(n.id);
+  if (!list.length) return null;
+  const box = el('div', 'wrIn');
+  box.append('✎ in Writings: ');
+  list.forEach((p, i) => {
+    const b = el('button', 'qlink', '“' + p.title + '”');
+    b.type = 'button';
+    b.title = 'Open this piece in Writings';
+    b.onclick = (e) => { e.stopPropagation(); wrInitialQuery.set('writing', p.id); wrInitialQuery.set('workspace', wrSpace()); openDoc('app:writings'); for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', open: p.id }, '*'); };
+    box.append(...(i ? [', '] : []), b);
+  });
+  return box;
+}
 async function wrSendTo(n) {
   await wrLocal();
   const pieces = Object.values(wr.state.pieces).filter((p) => Weave.stateOf(p) !== 'gone');
@@ -13608,16 +13690,7 @@ async function wrSendTo(n) {
     card.classList.add('sheetAsk', 'wrPick');
     card.append(el('p', 'sub', (n.quote ? '“' + n.quote.slice(0, 120) + (n.quote.length > 120 ? '…”' : '”') : n.text.slice(0, 120)) + ' — into which piece, and where in it?'));
     const list = el('div', 'wrFound');
-    const put = async (pid, parent) => {
-      closeGate();
-      const st = wrStamp(), emb = wrNoteEmb(n);
-      const next = structuredClone(wr.state), p = pid ? next.pieces[pid] : Weave.newPiece(next, n.quote ? n.quote.slice(0, 60) : 'From my notes', st);
-      const kids = Weave.kidsOf(p, parent);
-      Weave.add(p, { parent, after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st);
-      const res = await wrSave({ [p.id]: p });
-      wrPush({ state: JSON.stringify(wr.state) });
-      sayHere(res.ok ? `Sent to “${Weave.title(p)}”.` : res.say);
-    };
+    const put = async (pid, parent) => { closeGate(); await wrEmbedNote(n, pid, parent); };
     const line = (label, small, run, depth = 0) => { const b = el('button', 'wrRow', ''); b.type = 'button'; b.append(el('span', 'nm', label), el('small', '', small)); b.title = label; b.style.paddingLeft = 8 + depth * 16 + 'px'; b.onclick = run; return b; };
     for (const p of pieces) {
       list.append(line(Weave.title(p), Weave.stateOf(p) === 'published' ? 'published · at its end' : 'at its end', () => put(p.id, '')));
@@ -22195,16 +22268,17 @@ function paintWay() {
 // here"; one pressed comes back with the link written, Cancel without. Words that were only selected are made a
 // highlight before leaving (as the flyout's "note" does), so the note stays on them whatever is drawn meanwhile.
 let linkAsk = null, looking = null;
-const picker = new Picker({
+const pickerOpts = {
   links: ({ kind, query }) => (kind === 'annotation' ? annotationRows(notes, {
     here: notesDoc() || '', recent: state.recent || [], query, nameOf: docName, colorOf: (t) => (t ? typeOf(t)?.color : '') || '',
     skip: (n) => !!gateOf(n.doc) || !docOf(n.doc) || n.id === linkAsk?.into || n.id === editingNote,
-  }) : documentRows(query)),
+  }) : kind === 'writings' ? wrPieceRows(query) : documentRows(query)),
   on: {
     pick: (row, kind) => {
       const ask = linkAsk;
       linkAsk = null;
       if (!ask) return;
+      if (kind === 'writings') return wrLinkNote(ask.into, row.target);   // embedded in the piece, not written into the note
       const bare = kind === 'web' && row.label === row.target && /^https?:/i.test(row.target);
       writeLink(ask, bare ? row.target : `[${linkLabel(row.label, kind === 'web' ? 'link' : 'note')}](${row.target})`);
     },
@@ -22212,14 +22286,25 @@ const picker = new Picker({
     cancel: (why) => { const ask = linkAsk; linkAsk = null; if (ask && !ask.into && why !== 'outside') input.focus(); else paintIdle(); },
     look: () => startLooking(),
   },
-});
+};
+const picker = new Picker(pickerOpts);
+// "link" on a note of the panel: the same picker with a fourth tab, Writings (24 November 2026, asked: "the link button
+// on a note/in that panel should have a Writings tab to link a note to a piece individually, and have it embedded. It
+// can be deleted from Writings and it'll auto unlink on the notes panel"). Its rows are the pieces and their headings
+// (wrPieceRows); one pressed puts the note in the piece as "Send to Writings…" does (wrEmbedNote). Nothing is written
+// into the note: the panel's "in Writings" line under it is read from the pieces (wrEmbedded), so a note taken out of
+// the piece in Writings is unlinked there by itself. The engine's picker knows three kinds by name; a fourth is drawn
+// from `labels` the same way (its search box says "Find a document" until the engine has a word for it: TODO.md).
+const notePicker = new Picker({ ...pickerOpts, kinds: ['annotation', 'document', 'web', 'writings'], labels: { writings: 'Writings' } });
+const pickerShown = () => picker.shown || notePicker.shown;
 function askLink(ask) {
   if (looking) return;
   linkAsk = ask;
   hideFlyout();
   if (phone.matches) away();   // the note box in sight, the picker over it
   paintIdle();
-  picker.open(composerEl);
+  if (ask.into) wrLocal().catch(() => {});   // the pieces, read for the Writings tab
+  (ask.into ? notePicker : picker).open(composerEl);
 }
 // Documents, for the picker: this document's headings, then documents (those opened lately first), then folders.
 function documentRows(query) {
@@ -22314,7 +22399,7 @@ async function endLooking(id) {
   else if (!L.ask.into) input.focus();
 }
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !looking || picker.shown || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (e.key !== 'Escape' || !looking || pickerShown() || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   e.preventDefault();
   endLooking(null);
 });
@@ -23515,7 +23600,7 @@ function renderNotes(rehighlight = true) {
       const del = el('button', '', 'delete');
       del.onclick = async () => { if (del.textContent === 'delete') return (del.textContent = 'really delete?'); await noteOp({ kind: 'del', id: n.id }); loadNotes(); };
       const link = el('button', '', 'link');
-      link.title = 'Add a link to another highlight or note, in any document, at the end of this one';
+      link.title = 'Add a link to another highlight or note, in any document, at the end of this one; or put this note in a piece of Writings (its Writings tab)';
       link.onclick = () => askLink({ into: n.id });
       const copy = el('button', 'copyNote', 'copy'), under = n === top ? (threads.get(top.id) || []).length : 0;   // a reply's own, counted when pressed
       copy.title = `Copy ${n.quote ? 'the highlight and ' : ''}this note${under ? ` with the ${under} ${under === 1 ? 'reply' : 'replies'} under it` : n === top ? '' : ' with any reply under it'}, as ${copyAs() === 'md' ? 'Markdown' : 'rich text'} (chosen at the top of the notes)`;
@@ -23537,6 +23622,8 @@ function renderNotes(rehighlight = true) {
         acts.prepend(here);
       }
       div.append(meta);
+      const inWr = wrLine(n);
+      if (inWr) div.append(inWr);
       const back = backLine(n);
       if (back) div.append(back);
       notesEl.append(div);

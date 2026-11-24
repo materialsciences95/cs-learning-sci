@@ -1854,6 +1854,8 @@
   #notes button.backLine { padding: 0 2px; border: 0; background: none; color: var(--muted); font: 12px var(--head); cursor: pointer; }   /* under a pointer, the reader's own press colour, as every button */
   .backLine::after { content: ' \25b8'; }
   .backLine[aria-expanded="true"]::after { content: ' \25be'; }
+  #notes .wrIn { color: var(--muted); font: 12px var(--head); padding: 0 2px; }   /* the pieces of Writings a note is in */
+  #notes .wrIn .qlink { display: inline; margin: 0; font: inherit; }
   .note.linkedTo { box-shadow: inset 3px 0 0 var(--accent2); }
   .note .meta button.linkHere { font-weight: 700; }
   /* The way back along links followed: over the page, and first in the notes. */

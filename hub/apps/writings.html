@@ -1480,6 +1480,8 @@ function synced(d) {
   if (d.look) applyLook(d.look);   // the hub's theme changed (appsLook)
   if (Array.isArray(d.offers)) { offers = d.offers; if (!$('#sheet').hidden && sheetKind === 'pieces' && !picking) showPieces(); }
   if (typeof d.online === 'boolean') document.body.classList.toggle('away', !d.online);
+  // A piece asked for from the reader (a note's "in Writings" line), the app open already: opened, if it is here.
+  if (typeof d.open === 'string' && d.open !== piece?.id) { const p = state.pieces[d.open]; if (p && F(p, 'state') !== 'gone') openPiece(d.open); }
   if (d.say) say(d.say, !!d.bad);
   if (d.toast) toast(d.toast);
   if (piece && d.state) drawRefs();

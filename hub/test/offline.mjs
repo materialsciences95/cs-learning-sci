@@ -2956,6 +2956,30 @@ async function wrJoinOff(name, userAgent, phone) {
       const wide = await f.evaluate(() => { const e = document.querySelector('#body .b.emb').getBoundingClientRect(), t = document.querySelector('#body .b:not(.emb)').getBoundingClientRect(); return { emb: Math.round(e.width), text: Math.round(t.width) }; });
       check(wide.emb > wide.text + 100, `on a wide screen a clip brought in spans beyond the text's margins (${JSON.stringify(wide)})`);
     }
+    // A note put in a piece from its "link" button's Writings tab: embedded there, a line under it in the panel; taken out
+    // in Writings, the line goes by itself.
+    if (!phone) {
+      await f.waitForFunction(() => /Saved on the hub|Kept on this device/.test(document.getElementById('status').textContent), null, { timeout: 8000 }).catch(() => {});
+      await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'lists/form.pdf')?.click());
+      await until(() => [...document.querySelectorAll('#notes .note button')].some((b) => b.textContent === 'link'), null, 8000);
+      await p.evaluate(() => [...document.querySelectorAll('#notes .note button')].find((b) => b.textContent === 'link').click());
+      await until(() => [...document.querySelectorAll('.mg-pk-tab')].some((t) => t.textContent === 'Writings'), null, 5000);
+      await p.evaluate(() => [...document.querySelectorAll('.mg-pk-tab')].find((t) => t.textContent === 'Writings').click());
+      await until(() => [...document.querySelectorAll('.mg-pk-row')].some((r) => r.textContent.includes('Linked piece')), null, 5000);
+      const tabs = await p.evaluate(() => [...document.querySelectorAll('.mg-pk-tab')].filter((t) => t.offsetParent).map((t) => t.textContent));
+      await p.evaluate(() => [...document.querySelectorAll('.mg-pk-row')].find((r) => r.textContent.includes('Linked piece')).click());
+      const line = await until(() => /in Writings: “Linked piece”/.test(document.querySelector('#notes .wrIn')?.textContent || ''), null, 8000).then(() => true, () => false);
+      await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'app:writings')?.click());
+      f = await frameOf(p);
+      await f.evaluate(() => { const x = Object.values(state.pieces).find((y) => Weave.title(y) === 'Linked piece'); if (piece?.id !== x.id) openPiece(x.id); });
+      const inIt = await f.waitForFunction(() => [...document.querySelectorAll('#body .b.emb')].some((b) => /After the list/.test(b.textContent)), null, { timeout: 8000 }).then(() => true, () => false);
+      check(tabs.includes('Writings'), `a note's link has a Writings tab (${JSON.stringify(tabs)})`);
+      check(line && inIt, `a piece picked there has the note embedded (${inIt}) and the panel says it is in it (${line})`);
+      await f.evaluate(() => { [...document.querySelectorAll('#body .b.emb')].find((b) => /After the list/.test(b.textContent)).remove(); commit(); send(); });
+      await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'lists/form.pdf')?.click());
+      const gone = await until(() => document.querySelector('#notes .note') && !document.querySelector('#notes .wrIn'), null, 8000).then(() => true, () => false);
+      check(gone, `taken out in Writings, the note's "in Writings" line goes from the panel by itself (${gone})`);
+    }
   } catch (e) { check(false, 'wrjoin: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
   await ctx.close(); await other.close();
   rmSync(join(ws, 'Apps'), { recursive: true, force: true });
