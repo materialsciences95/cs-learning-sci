@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,writings,keys,spread,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,writings,keys,quick,spread,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -21,7 +21,7 @@ const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 
 const port = Number(process.env.HUB_TEST_PORT || 4431), base = `http://localhost:${port}`;
 const results = [];
 const shots = process.env.HUB_TEST_SHOTS || '';   // a folder to put pictures of some steps in (the player's sheet), when asked
-const check = (ok, what) => { results.push((ok ? 'ok    ' : 'FAIL  ') + label + what); };
+const check = (ok, what) => { results.push((ok ? 'ok    ' : 'FAIL  ') + label + what); if (process.env.HUB_TEST_LIVE) console.log(results.at(-1)); };
 let label = '';   // which run of the checks (see run)
 
 // A PDF of three pages, each saying its number.
@@ -2758,29 +2758,52 @@ async function keysOff(name) {
     await setTheme();
     const t0 = await theme();
     await p.keyboard.press('Control+8');
-    await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
     await settle(200);
-    const onIt = await p.evaluate(() => { const at = document.querySelector('#gate .pickLine[aria-selected="true"]'); return at === document.activeElement && at.querySelector('.pickName').textContent === document.getElementById('theme').selectedOptions[0].text; });
-    check(onIt && (await theme()) === t0, `Ctrl+8 opens on the theme in use (${t0}), nothing changed by opening it`);
+    const onIt = await p.evaluate(() => { const at = document.querySelector('#gate .lookList [aria-checked="true"]'); return at === document.activeElement && at.querySelector('.pickName').textContent === document.getElementById('theme').selectedOptions[0].text; });
+    check(onIt && (await theme()) === t0, `Ctrl+8 opens the look on the theme in use (${t0}), nothing changed by opening it`);
+    const holds = await p.evaluate(() => { const m = document.querySelector('#gate .lookMenu'); return { heads: [...m.querySelectorAll('.lookSec h3')].map((h) => h.textContent), has: ['contrastToggle', 'softToggle', 'themeMode', 'themeFrame', 'fontToggle', 'uiFont', 'bigger', 'smaller', 'roomyToggle'].filter((id) => m.contains(document.getElementById(id))).length, sw: m.querySelectorAll('.lookSw').length, themes: document.getElementById('theme').options.length, cols: new Set([...m.querySelectorAll('.lookSec')].map((s) => Math.round(s.getBoundingClientRect().left))).size }; });
+    check(holds.has === 9 && holds.sw === holds.themes && holds.heads.includes('Text') && holds.heads.includes('Panes and frame') && holds.heads.includes('Over any theme') && holds.cols >= 3, `  it holds every theme with its colours, the panes, high contrast and the rest, the typefaces and the size, in columns (${JSON.stringify(holds)})`);
+    if (process.env.HUB_TEST_SHOTS) await p.screenshot({ path: `${process.env.HUB_TEST_SHOTS}/look-desktop.png` });
+    const fsA = await fs();
+    await p.click('#gate .lookMenu #bigger');
+    check((await fs()) !== fsA, `  A+ in it makes the text larger (${fsA} → ${await fs()})`);
+    await p.click('#gate .lookMenu #smaller');
+    await p.focus('#gate .lookList [aria-checked="true"]');
     await p.keyboard.press('ArrowDown');
     const t1 = await theme();
     await p.keyboard.press('Shift+Slash');
-    check(await p.evaluate(() => !!document.querySelector('#gate:not([hidden]) .keyPick')), '  "?" over it does not close it (a dialog\'s keys are its own)');
+    check(await p.evaluate(() => !!document.querySelector('#gate:not([hidden]) .lookMenu')), '  "?" over it does not close it (a dialog\'s keys are its own)');
     await p.keyboard.press('Escape');
     check(t1 !== t0 && (await theme()) === t0 && await p.evaluate(() => document.getElementById('gate').hidden), `Ctrl+8: the arrows try a theme (${t1}), Escape puts back ${t0}`);
+    check(await p.evaluate(() => ['contrastToggle', 'themeMode', 'fontToggle', 'bigger'].every((id) => document.getElementById('sideTools').contains(document.getElementById(id)))), '  and the settings\' controls it lent are back in the settings');
     await p.keyboard.press('Control+8');
-    await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
     await settle(200);
     await p.keyboard.press('ArrowDown');
     await p.focus('#gate .card > .x');
     await p.keyboard.press('Enter');
     check((await theme()) === t0 && await p.evaluate(() => document.getElementById('gate').hidden), '  Enter on its "close" closes it, putting back the theme there was');
     await p.keyboard.press('Control+8');
-    await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
+    await settle(200);
     await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown');
     const t2 = await theme();
     await p.keyboard.press('Enter');
-    check((await theme()) === t2 && await p.evaluate((t) => localStorage.getItem('theme')?.includes(t), t2), `  and Enter keeps one (${t2})`);
+    const stays = await p.evaluate(() => !document.getElementById('gate').hidden);
+    await p.keyboard.press('Escape');
+    check(stays && (await theme()) === t2 && await p.evaluate((t) => localStorage.getItem('theme')?.includes(t), t2), `  and Enter keeps one (${t2}), the look staying open; Escape then leaves it`);
+    await p.setViewportSize({ width: 390, height: 844 });
+    await settle(300);
+    await p.keyboard.press('Control+8');
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
+    await settle(300);
+    const sheet = await p.evaluate(() => { const c = document.querySelector('#gate .lookMenu'), r = c.getBoundingClientRect(); return { cols: new Set([...c.querySelectorAll('.lookSec')].map((s) => Math.round(s.getBoundingClientRect().left))).size, foot: Math.round(innerHeight - r.bottom), wide: Math.round(r.width), scrolls: c.scrollHeight > c.clientHeight, over: document.documentElement.scrollWidth > innerWidth }; });
+    if (process.env.HUB_TEST_SHOTS) await p.screenshot({ path: `${process.env.HUB_TEST_SHOTS}/look-phone.png` });
+    await p.keyboard.press('Escape');
+    await p.setViewportSize({ width: 1300, height: 860 });
+    await settle(300);
+    check(sheet.cols === 1 && sheet.foot <= 1 && sheet.wide === 390 && sheet.scrolls && !sheet.over, `  on a phone, the look is a sheet at the foot, one column that scrolls (${JSON.stringify(sheet)})`);
     await setTheme(tOrig);
 
     // ⌘3: the tag box on what is open, a collection at its foot.
@@ -2904,6 +2927,176 @@ async function keysOff(name) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The phone's ways to what has a key (23 November 2026, asked; `TODO.md`, "Phone ways for the keyboard shortcuts"): the
+// quick row over the note box, "Highlight" for words selected, the title swiped for the tabs, close with Undo, the
+// look's theme kept as it closes, "#" with nothing highlighted, "?" saying the phone's ways, the row folding on scroll.
+// At a phone's size, touch, with the hub's process stopped.
+async function quickOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading with keys\n\nThe first paragraph has enough words in it to be selected for a highlight here.\n\nThe second paragraph also has enough words in it to be selected for a note.\n\n' + Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 3} is here so that the page is long enough to be scrolled on a phone.`).join('\n\n') + '\n');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const settle = (ms = 400) => p.waitForTimeout(ms);
+  const row = () => p.evaluate(() => { const r = document.getElementById('quickRow'); return { shown: !!r && getComputedStyle(r).display !== 'none' && !r.classList.contains('folded'), folded: !!r?.classList.contains('folded'), keys: r ? [...r.querySelectorAll('button')].filter((b) => !b.hidden).map((b) => b.dataset.key) : [] }; });
+  const tabsNow = () => p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .tab')].map((t) => t.title));
+  const front = () => p.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '');
+  const tapKey = (k) => p.tap(`#quickRow button[data-key="${k}"]`);
+  const swipe = (sel, dx) => p.evaluate(({ sel, dx }) => {
+    const t = document.querySelector(sel), r = t.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const touch = (cx) => new Touch({ identifier: 1, target: t, clientX: cx, clientY: y });
+    t.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [touch(x)], changedTouches: [touch(x)] }));
+    const end = new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [touch(x + dx)] });
+    t.dispatchEvent(end);
+    if (!end.defaultPrevented) t.click();   // a browser clicks after a touch it was not told to drop
+    return end.defaultPrevented;
+  }, { sel, dx });
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.click('#mFiles');
+    await p.click('#settingsBtn');
+    const keep = p.locator('button', { hasText: 'keep all documents' });
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await settle(200);
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000)
+      .catch(async () => { throw new Error('not all documents kept: ' + await p.evaluate(() => document.getElementById('settings').innerText.replace(/\s+/g, ' ').slice(0, 900))); });
+    await p.click('#mFiles').catch(() => {});
+    await settle(1000);
+    await stopHub();
+
+    await start('kept/reading.md');
+    await until(() => document.querySelectorAll('#panes .pane.active article p').length >= 2, null, 20000);
+    await settle(600);
+    const r0 = await row();
+    check(r0.shown && ['find', 'themes', 'apps', 'notes', 'closeTab', 'settings'].every((k) => r0.keys.includes(k)) && !r0.keys.includes('nextTab'), `the quick row is over the idle note box, its tab steps away with one tab (${r0.keys.join(' ')})`);
+    if (shots) await p.screenshot({ path: join(shots, 'quick-row.png') });
+
+    // Words selected: the row goes, "Save note" is "Highlight" and highlights.
+    const marks = () => p.evaluate(() => document.querySelectorAll('#panes .pane.active article mark').length);
+    const m0 = await marks();
+    await p.evaluate(() => {
+      const para = document.querySelectorAll('#panes .pane.active article p')[0], t0 = para.firstChild, r = document.createRange();
+      r.setStart(t0, 4); r.setEnd(t0, 30);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      document.dispatchEvent(new Event('selectionchange'));
+      para.closest('article').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await until(() => document.getElementById('send').textContent === 'Highlight' && getComputedStyle(document.getElementById('send')).display !== 'none', null, 8000).catch(() => {});
+    const sel = await p.evaluate(() => ({ send: document.getElementById('send').textContent, row: getComputedStyle(document.getElementById('quickRow')).display }));
+    if (shots) await p.screenshot({ path: join(shots, 'quick-highlight.png') });
+    await p.evaluate(() => document.getElementById('flyout').hidden || document.dispatchEvent(new Event('noop')));
+    await p.tap('#send');
+    await until((m) => document.querySelectorAll('#panes .pane.active article mark').length > m, m0, 8000).catch(() => {});
+    const m1 = await marks();
+    check(sel.send === 'Highlight' && sel.row === 'none' && m1 > m0, `  words selected: the row makes way, "Save note" reads "Highlight" and highlights them (${JSON.stringify(sel)}, marks ${m0} → ${m1})`);
+    await p.evaluate(() => { document.getElementById('input').value = 'typed'; document.getElementById('input').dispatchEvent(new Event('input')); });
+    check(await p.evaluate(() => document.getElementById('send').textContent) === 'Save note', '  and with words typed it is "Save note" again');
+    await p.evaluate(() => { document.getElementById('input').value = ''; document.getElementById('input').dispatchEvent(new Event('input')); document.getElementById('input').blur(); });
+    await p.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('#panes .pane.active article')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+    await p.keyboard.press('Escape');
+    await settle(600);
+
+    // "#" with nothing highlighted: what is open, and a collection under it (⌘3's).
+    await p.evaluate(() => { document.activeElement?.blur?.(); });
+    await settle(400);
+    const tagNow = await p.evaluate(() => { const b = document.getElementById('tagBtn'); b.click(); const a = document.getElementById('tagAsk'); return { open: !a.hidden, coll: !!a.querySelector('.tagColl') }; });
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => { const a = document.getElementById('tagAsk'); if (!a.hidden) a.querySelector('.x, button[aria-label="Close"]')?.click(); });
+    await settle(300);
+    check(tagNow.open, `  "#" on the idle line opens the tag box (${JSON.stringify(tagNow)})`);
+
+    // Apps from the row, Music opened: two tabs, the steps there.
+    await settle(400);
+    await tapKey('apps');
+    await until(() => document.querySelector('#gate:not([hidden]) .appCard'));
+    const cardName = await p.evaluate(() => { const c = [...document.querySelectorAll('#gate .appCard')].find((x) => /^Music$/.test(x.querySelector('.pickName')?.textContent || '')) || document.querySelector('#gate .appCard'); c.click(); return c.querySelector('.pickName').textContent; });
+    await until(() => document.querySelectorAll('#panes .pane.active .tab').length >= 2, null, 10000).catch(() => {});
+    await settle(800);
+    const t2 = await tabsNow(), f2 = await front();
+    const r2 = await row();
+    check(t2.length === 2 && r2.keys.includes('prevTab') && r2.keys.includes('nextTab'), `  ▦ opens the apps; ${cardName} opened makes two tabs, and ‹ › are in the row (${t2.join(', ')}; ${r2.keys.join(' ')})`);
+    await tapKey('prevTab');
+    await settle(800);
+    const f3 = await front(), said = await p.evaluate(() => { const s = document.getElementById('quickSay'); return s.hidden ? '' : s.textContent; });
+    check(f3 !== f2 && /1\/2|2\/2/.test(said), `  ‹ goes to the tab before (${f2} → ${f3}), and says which of how many ("${said}")`);
+
+    // The title swiped: the next tab; a tap still opens the contents, a swipe does not.
+    const prevented = await swipe('#mHead', -120);
+    await settle(800);
+    const f4 = await front(), dial = await p.evaluate(() => !document.getElementById('gate').hidden || !!document.querySelector('#tocPanel:not([hidden]), .tocPanel:not([hidden]), #dial[aria-expanded="true"]'));
+    check(prevented && f4 !== f3 && !dial, `  a swipe left on the title goes to the next tab (${f3} → ${f4}), with no tap after it`);
+    const back = await swipe('#mHead', 120);
+    await settle(800);
+    check(back && (await front()) === f3, '  and a swipe right, back');
+
+    // × closes the tab, Undo puts it back in its place.
+    const before = await tabsNow(), closing = await front();
+    await tapKey('closeTab');
+    await settle(800);
+    const after = await tabsNow(), undo = await p.evaluate(() => !!document.querySelector('#quickSay:not([hidden]) button'));
+    if (shots) await p.screenshot({ path: join(shots, 'quick-undo.png') });
+    await p.tap('#quickSay button').catch(() => {});
+    await settle(1200);
+    const again = await tabsNow();
+    check(after.length === before.length - 1 && undo && JSON.stringify(again) === JSON.stringify(before), `  × closes the tab in front (${closing}) and Undo puts it back where it was (${before.join(', ')} → ${after.join(', ')} → ${again.join(', ')})`);
+
+    // The look: a theme tried and closed is kept on a touch screen.
+    await p.evaluate(() => { const r = document.querySelector('#panes .pane.active .tab[title="kept/reading.md"]'); r?.click(); });
+    await settle(600);
+    const theme = () => p.evaluate(() => document.documentElement.dataset.theme);
+    const th0 = await theme();
+    await tapKey('themes');
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
+    await settle(300);
+    const other = await p.evaluate((t) => [...document.querySelectorAll('#gate .lookList button')].find((b) => b.dataset.value !== t).dataset.value, th0);
+    await p.focus(`#gate .lookList button[data-value="${other}"]`);
+    await settle(200);
+    await p.tap('#gate .card > .x');
+    await settle(300);
+    check((await theme()) === other && await p.evaluate((t) => (localStorage.getItem('theme') || '').includes(t), other), `  ◐: a theme tried, then the look closed, is kept on a touch screen (${th0} → ${other})`);
+    await p.evaluate((t) => { const s = document.getElementById('theme'); s.value = t; s.dispatchEvent(new Event('change')); }, th0);
+
+    // "?" says the phone's ways first.
+    await p.keyboard.press('Shift+Slash');
+    await until(() => document.querySelector('#gate:not([hidden]) .keysCard'));
+    const first = await p.evaluate(() => document.querySelector('#gate .keysCard .label')?.textContent);
+    await p.keyboard.press('Escape');
+    check(first === 'On this phone', `  "?" on a touch screen lists the phone's ways first ("${first}")`);
+
+    // Scrolled on, the row folds away; scrolled back up, it is there.
+    await settle(300);
+    // A finger's scroll is a touchmove, then the scroller's scroll; a place set without one (a page opening where it was
+    // left) folds nothing.
+    const scrollTo = (y, finger) => p.evaluate(({ y, finger }) => { const s = document.querySelector('#panes .pane.active .scroller'); if (finger) document.dispatchEvent(new Event('touchmove')); s.scrollTop = y; }, { y, finger });
+    await scrollTo(200, false);
+    await settle(500);
+    const restored = await row();
+    await scrollTo(600, true);
+    await settle(500);
+    const down = await row();
+    await scrollTo(590, true);
+    await settle(500);
+    const small = await row();
+    await scrollTo(300, true);
+    await settle(500);
+    const up = await row();
+    await scrollTo(900, true);
+    await settle(500);
+    await p.evaluate(() => { const r = document.querySelector('#panes .pane.active .tab:not(.active)'); r?.click(); });
+    await settle(900);
+    const moved = await row();
+    check(!restored.folded && down.folded && small.folded && !up.folded && !moved.folded, `  a finger scrolling on folds the row (a place set without one does not, nor a small step up); scrolled back up, or another tab in front, it is there (${[restored, down, small, up, moved].map((x) => x.folded).join(', ')})`);
+  } catch (e) { check(false, 'quick: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
   if (runs('scanned')) await scanned('[scanned] ', null);
@@ -2953,6 +3146,8 @@ try {
   if (runs('writings')) await writingsOff('[writings] ', null);
   if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
   if (runs('keys')) await keysOff('[keys] ');
+  if (runs('quick')) await quickOff('[quick, a phone] ', null);
+  if (runs('quick')) await quickOff('[quick, as an iPhone] ', IPHONE);
   if (runs('spread')) await spreadOff('[across pages, a computer] ', null, false);
   if (runs('spread')) await spreadOff('[across pages, a phone] ', null, true);
   if (runs('spread')) await spreadOff('[across pages, as an iPhone] ', IPHONE, true);

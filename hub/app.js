@@ -26,7 +26,7 @@ const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
-import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap } from './js/keys.js';
+import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
@@ -1922,7 +1922,11 @@ function showProblem(err) {
 // panels that manage devices and the passphrase.
 const gate = $('gate');
 const gateOpen = () => !gate.hidden;
+// What a dialog lent from elsewhere goes back before the gate shows something else or closes (showLook's controls).
+let gateLeave = null;
+function leaveGate() { const f = gateLeave; gateLeave = null; f?.(); }
 function showGate(title, build, canClose) {
+  leaveGate();
   const card = el('div', 'card');
   card.append(el('h2', '', title));
   build(card);
@@ -1931,7 +1935,7 @@ function showGate(title, build, canClose) {
   gate.hidden = false;
   card.querySelector('input, button')?.focus();
 }
-function closeGate() { gate.hidden = true; gate.replaceChildren(); }
+function closeGate() { leaveGate(); gate.hidden = true; gate.replaceChildren(); }
 // Leaving the hub (21 November 2026, asked; REVIEW.md 152): before any link to somewhere outside the hub's own address
 // is followed, a small dialog shows the whole address, and only "Open" opens it (in a tab of its own, with nothing of
 // the hub's address sent along). Every way out goes through here: links in the reader's own page are caught by one
@@ -14350,6 +14354,7 @@ function paintPhoneBar() {
   $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
   bareFind.innerHTML = '<span>find</span>' + SEEK_ICON;   // the word on a computer; on a phone the magnifier, as in its top bar (the row over the page is short there)
   $('mHead').onclick = (e) => {
+    if (Date.now() - ($('mHead').swiped || 0) < 400) return;   // the end of a swipe on it (the tabs), not a tap
     if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
     if (!$('tocBtn').hidden && getComputedStyle($('tocBtn')).display !== 'none') $('tocBtn').click();
   };
@@ -15245,6 +15250,7 @@ function chrome({ notes: withNotes = true } = {}) {
   // TAATAP's word sits over the top right of the page, where an app of the hub has its own buttons (Writings' search):
   // put away while an app is in front in either pane.
   document.getElementById('taatap')?.classList.toggle('onApp', state.panes.some((p) => !!hubAppOf(p.active || '')));
+  paintQuickRow();
   lightboxSync();
   paintCoverBtn();
   for (const sum of treeEl.querySelectorAll('summary[data-folder]')) paintQuick(sum);
@@ -15399,11 +15405,21 @@ function renderContext() {
 // press: a button in it must not move from under the finger or the pointer.
 const composerEl = $('composer'), HELP = input.placeholder;
 let pressingComposer = false, idleTimer = 0;
+// "Save note" with words selected and nothing written is "Highlight" (23 November 2026, asked: the phone's way to the
+// highlight Enter makes on a computer, in the thumb's reach): pressed, the words are highlighted in the colour in use, as
+// the flyout's check does. Back to "Save note" as soon as anything is typed, and never for a reply or an edit.
+const highlightsNow = () => !input.value.trim() && !!pendingQuote && !replyTo && !editingNote && !hlNote() && !!activeDoc();
+function paintSend() {
+  const b = $('send'), hl = highlightsNow(), say = hl ? 'Highlight' : 'Save note';
+  if (b.textContent !== say) { b.textContent = say; b.title = hl ? 'Highlight the words selected, in the colour in use' : 'Save the note'; }
+}
 function paintIdle() {
   clearTimeout(idleTimer);
+  paintSend();
   const busy = !!input.value.trim() || !!replyTo || !!editingNote || !!hlNote() || !!pendingQuote || pick.on || !!linkAsk || document.activeElement === input;
   if (!busy && pressingComposer) return;   // tried again when the press is over
   composerEl.classList.toggle('idle', !busy);
+  paintQuickRow();
   input.placeholder = !busy ? 'Write a note…' : touch.matches ? (pendingQuote || hlNote() ? 'Write a note on these words…' : 'Write a note…') : HELP;   // a touch screen has no keys to name (REVIEW.md 66)
 }
 const idleSoon = () => { clearTimeout(idleTimer); idleTimer = setTimeout(paintIdle, 250); };
@@ -15528,6 +15544,7 @@ $('composer').onsubmit = async (e) => {
   e.preventDefault();
   discardAsk = null;   // saved, not discarded
   const text = input.value.trim(), doc = activeDoc();
+  if (highlightsNow()) { await highlightSelection(curType().id); return paintSend(); }   // "Highlight" (paintSend)
   if (!text || !doc) return;
   const hl = hlNote(), to = replyTo && notes.find((n) => n.id === replyTo), mine = editingNote && notes.find((n) => n.id === editingNote);
   // A note goes on something: a highlight, words selected (made a highlight in the colour in use), a moment of a
@@ -19879,7 +19896,9 @@ tagBtn.type = 'button';
 tagBtn.title = 'Put under a tag: type its name';
 tagBtn.setAttribute('aria-label', tagBtn.title);
 favBtn.after(tagBtn);
-tagBtn.onclick = () => { if (!tagAsk.hidden) return closeTagAsk(); askTag(favItem(), tagBtn.getBoundingClientRect()); };
+// With a highlight, its tags; with none, what is open, with "Add to a collection…" under it (tagThis, ⌘3's: 23 November
+// 2026, the phone plan, so the phone has ⌘3's way at the thumb; a locked page has nothing to tag, as the locks say).
+tagBtn.onclick = () => { if (!tagAsk.hidden) return closeTagAsk(); if (!hlNote()) return tagThis(tagBtn.getBoundingClientRect()); askTag(favItem(), tagBtn.getBoundingClientRect()); };
 // The link button: a link to another highlight or note (or a document, or a web page) where the cursor is, chosen in
 // the picker; the same as typing "//" (askLink).
 const linkBtn = el('button');
@@ -19891,6 +19910,144 @@ linkBtn.setAttribute('aria-label', linkBtn.title);
 tagBtn.after(linkBtn);
 linkBtn.after(musicBtn);   // the player's sheet, on a phone (openPlaySheet): last before "Save note"
 linkBtn.onclick = () => { if (picker.shown) return picker.close(); askLink({ at: input.selectionStart ?? input.value.length, len: 0 }); };
+// ---- the quick row: a phone's way to what has a key (23 November 2026, asked: "the quick items that have shortcuts on
+// their own quick button, in addition to the menus we already have - dont mess with the current context menus").
+// One line of buttons over the note box's idle line, a phone's alone, there while nothing is being written (with words
+// selected, "Highlight" is at the thumb instead: paintSend). It rides the keyboard with the note box, so it is there in
+// full screen too, where the top bar is away; scrolled on, it folds away, and comes back scrolling up or at an end.
+// Each button is a shortcut of keys.js (its data-key is the shortcut's id, run as runKey runs it), so the row, the keys
+// and "?" agree; one that would do nothing here is left out rather than greyed. The menus (⋯, a line's long press) are
+// as they were. ⌘3 is "#" on the idle line already (tagBtn), and the text size is in ◐ (showLook).
+const QUICK_ICON = {
+  find: SEEK_ICON,
+  themes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
+  apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/></svg>',
+  music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
+  notes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  prevTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>',
+  nextTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg>',
+  closeTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  settings: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+};
+const QUICK_SAYS = { find: 'Find in this page', themes: 'Look: themes, high contrast, typefaces, text size', apps: 'Apps', music: 'Music', notes: 'Notes', prevTab: 'Tab before', nextTab: 'Next tab', closeTab: 'Close this tab', settings: 'Settings' };
+const quickRow = el('div');
+quickRow.id = 'quickRow';
+quickRow.setAttribute('role', 'toolbar');
+quickRow.setAttribute('aria-label', 'Quick actions');
+for (const id of Object.keys(QUICK_ICON)) {
+  const b = el('button');
+  b.type = 'button';
+  b.dataset.key = id;
+  b.innerHTML = QUICK_ICON[id];
+  const k = SHORTCUTS.find((x) => x.id === id);
+  b.title = QUICK_SAYS[id] + (k && !touch.matches ? ` (${keyLabel(k.keys[0], /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''))})` : '');   // a touch screen has no keys to name (REVIEW.md 66); MAC is set further down
+  b.setAttribute('aria-label', b.title);
+  quickRow.append(b);
+}
+const quickCount = el('small', 'n');
+quickRow.querySelector('[data-key="notes"]').append(quickCount);
+$('composer').querySelector('.inner').prepend(quickRow);
+quickRow.onclick = (e) => {
+  const b = e.target.closest('button[data-key]');
+  if (!b) return;
+  const id = b.dataset.key;
+  if (id === 'find') return void openFind();
+  if (id === 'prevTab' || id === 'nextTab') return void stepTab(id === 'nextTab' ? 1 : -1);
+  if (id === 'closeTab') return void quickClose();
+  runKey(id);
+};
+// The tabs of the pane in front, on a phone (one pane there: cycleTab's way through both is a computer's). False when
+// there is no other tab to go to.
+function stepTab(step) {
+  if (!phone.matches) return void cycleTab(step);
+  const pane = state.active, p = state.panes[pane];
+  if (!p || p.tabs.length < 2) { quickSay('Only one tab open.'); return false; }
+  const i = p.tabs.indexOf(p.active), to = p.tabs[(i + step + p.tabs.length) % p.tabs.length];
+  goToTab(pane, to).then(() => quickSay(`${tabName(to)} · ${p.tabs.indexOf(to) + 1}/${p.tabs.length}`));
+  return true;
+}
+// Closing a tab from the row: said, with Undo for a moment, which opens it again where it was in the order.
+async function quickClose() {
+  const pane = state.active, p = state.panes[pane], a = p?.active;
+  if (!a) return;
+  const at = p.tabs.indexOf(a), name = tabName(a), frontWas = p.tabs.includes(config.front);
+  await closeTab(pane, a);
+  const frontAdded = !frontWas && p.tabs.length === 1 && p.tabs[0] === config.front;   // the last tab closed: closeTab put the front page there
+  quickSay(`Closed “${name}”.`, 'Undo', async () => {
+    await openDoc(a, { pane, keep: true });
+    const t = state.panes[pane]?.tabs;
+    if (!t || !t.includes(a)) return;
+    if (frontAdded && t.includes(config.front) && state.panes[pane].active !== config.front) t.splice(t.indexOf(config.front), 1);
+    t.splice(t.indexOf(a), 1);
+    t.splice(Math.min(at, t.length), 0, a);
+    renderTabs(pane);
+    save();
+  });
+}
+// A passing line over the note box (not a dialog, as sayHere is on a phone): what was done, and its undo.
+const quickSayEl = el('div');
+quickSayEl.id = 'quickSay';
+quickSayEl.setAttribute('role', 'status');
+quickSayEl.hidden = true;
+$('composer').querySelector('.inner').append(quickSayEl);
+let quickSayTimer = 0;
+function quickSay(text, act = '', fn = null) {
+  clearTimeout(quickSayTimer);
+  quickSayEl.replaceChildren(el('span', '', text));
+  if (act && fn) { const b = el('button', 'quiet', act); b.type = 'button'; b.onclick = () => { clearTimeout(quickSayTimer); quickSayEl.hidden = true; fn(); }; quickSayEl.append(b); }
+  quickSayEl.hidden = false;
+  quickSayTimer = setTimeout(() => { quickSayEl.hidden = true; }, act ? 6000 : 2500);
+}
+function paintQuickRow() {
+  if (!phone.matches) return;
+  const a = activeDoc() || '', tabs = state.panes[state.active]?.tabs || [];
+  const show = { find: !!a && findable(a) && !!(isPdf(a) || views[state.active]?.surface), music: !!docOf(kindPath('music')), prevTab: tabs.length > 1, nextTab: tabs.length > 1, closeTab: !!a && !(tabs.length === 1 && a === config.front) };
+  for (const b of quickRow.children) if (b.dataset.key in show) b.hidden = !show[b.dataset.key];
+  quickRow.querySelector('[data-key="music"]').setAttribute('aria-pressed', musicPageOpen());
+  const n = ($('mNotes').textContent.match(/\((\d+)\)/) || [])[1] || '';
+  if (quickCount.textContent !== n) { quickCount.textContent = n; const nb = quickCount.parentElement; nb.setAttribute('aria-label', nb.title + (n ? `, ${n}` : '')); }
+  // What is in front changed: the row is out again (a page opened at its remembered place, or one too short to scroll,
+  // never folds it by itself: only the reader's own scrolling does).
+  const now = state.active + '\n' + a;
+  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); }
+}
+let quickFront = '';
+// Folded away while the page is scrolled on by the reader's finger, back when scrolled up 24 px or more or near the
+// top. Only the page's own scroller counts (not a code block or a table scrolled sideways), only just after a touch
+// moved (not a place restored as a page opens), and not while the fold itself moves the page's end (--note-room
+// follows the note box's height, and a page at its end is pulled up as it shrinks: that is not the reader scrolling).
+const quickTop = new WeakMap();
+let quickMoved = 0, quickToggled = 0;
+document.addEventListener('touchmove', () => { quickMoved = Date.now(); }, { passive: true, capture: true });
+const quickFold = (on) => { if (quickRow.classList.contains('folded') !== on) { quickRow.classList.toggle('folded', on); quickToggled = Date.now(); } };
+document.addEventListener('scroll', (e) => {
+  const at = e.target;
+  if (!phone.matches || !(at?.classList?.contains('scroller') || at?.classList?.contains('pdfpages')) || !at.closest?.('#panes .pane')) return;
+  const was = quickTop.get(at), now = at.scrollTop, t = Date.now();
+  if (was === now) return;   // sideways
+  quickTop.set(at, now);
+  if (was == null || t - quickMoved > 1000 || t - quickToggled < 400) return;
+  if (now <= 48) quickFold(false);
+  else if (now > was) quickFold(true);
+  else if (was - now >= 24) quickFold(false);
+  else quickTop.set(at, was);   // a small step up: measured from where it was
+}, true);
+// The page's title swiped sideways (23 November 2026, asked): the next tab (swiped left) or the one before. A tap still
+// opens the contents; the title starts past the left edge's 24 px, so the drawers' swipes are not taken from it.
+{
+  const head = $('mHead');
+  let s0 = null;
+  head.addEventListener('touchstart', (e) => { s0 = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, at: Date.now() } : null; }, { passive: true });
+  head.addEventListener('touchend', (e) => {
+    const s = s0; s0 = null;
+    if (!s || !phone.matches) return;
+    const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+    if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - s.at > 800) return;
+    e.preventDefault();   // no click after it: a swipe is not a tap on the title
+    head.swiped = Date.now();
+    if (!stepTab(dx < 0 ? 1 : -1)) { head.classList.add('nudge'); setTimeout(() => head.classList.remove('nudge'), 150); }
+  }, { passive: false });
+}
 // What "#fav" is pressed for: the highlight or note being worked on, or else the document that is open.
 function favItem() {
   const n = hlNote(), path = activeDoc(), d = docOf(path);
@@ -21193,6 +21350,7 @@ function putInNote(paths) {
   input.focus();
   if (!document.execCommand('insertText', false, put)) { input.setRangeText(put, input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
   paintNotePics();
+  return put;
 }
 // A picture made fit to keep with a note: redrawn on this device as a JPEG at most PHOTO_EDGE pixels on its long side,
 // turned as the camera held it. That turns a HEIC (an iPhone's own format, which only Apple's browsers show) into
@@ -21348,9 +21506,15 @@ const noteMemo = recordLib && recordLib.recordControl({
       const { memoName } = await memoLib();
       const ext = memo.ext === 'webm' ? 'weba' : memo.ext;   // a WebM of sound alone: the hub lists ".weba" as sound, ".webm" as video
       const file = new File([memo.blob], memoName(new Date(memo.started), ext), { type: memo.type.split(';')[0] });
+      const on = { ...pendingNow(), doc: activeDoc(), edit: editingNote, reply: replyTo };   // what the memo was on as it stopped
       const paths = await addFiles([file], [], MEMO_DIR);   // not kept: addFiles has said why
       if (!paths.length) return;
-      putInNote(paths);
+      const put = putInNote(paths);
+      const still = !pickedSince(on) && activeHl === on.hl && activeDoc() === on.doc && editingNote === on.edit && replyTo === on.reply;   // nothing else chosen while it was kept
+      // A memo alone in the box is saved as it stops (23 November 2026, the phone plan: one press fewer, and nothing left
+      // as a link in a box not saved when the app is left). Never over an edit or a reply, and only on something a note
+      // can go on; with words written beside it, "Save note" saves as before. The memo was read back by addFiles already.
+      if (still && input.value.trim() === put && !editingNote && !replyTo && (hlNote() || pendingQuote || pendingTime)) $('composer').requestSubmit();
       const why = { time: 'it reached an hour', bytes: 'it reached the largest file the hub takes', room: 'this device has little room left (or it reached the largest file the hub takes)', hidden: 'the page was hidden', ended: 'the microphone went away', refused: 'it could not be kept' }[memo.why];
       if (why) memoSay(`The memo was ended and kept (${clockOf(memo.seconds)}): ${why}.`);
     },
@@ -21607,7 +21771,9 @@ let flyHl = null;   // the highlight the flyout was shown over, if any
 const flyActs = {
   type: (id) => pickType(id),
   // On a fresh selection, "note" highlights it first; the highlight is then the one being annotated: the box says so.
-  note: async () => { if (!flyHl) await highlightSelection(curType().id); input.focus(); },
+  // The box takes the focus first, inside the press, so a phone's keyboard comes up (iOS raises it only for a focus made
+  // in the press itself, not after an await: 23 November 2026, the phone plan); the highlight is made after.
+  note: async () => { input.focus(); if (!flyHl) await highlightSelection(curType().id); if (document.activeElement !== input) input.focus(); },
   newAnnotation: () => newAnnotation(flyHl),
   edit: (id) => editNote(id),
   remove: async (id) => { await noteOp({ kind: 'del', id }); activeHl = null; renderContext(); loadNotes(); },
@@ -22803,7 +22969,7 @@ function runKey(id) {
     case 'zoomIn': return zoomKey(1);
     case 'zoomOut': return zoomKey(-1);
     case 'zoomReset': return zoomKey(0);
-    case 'themes': return showThemes();
+    case 'themes': return showLook();
     case 'music': return openDoc(kindPath('music'), { pane: 0 });
     case 'tags': return !tagAsk.hidden && tagAsk.querySelector('.tagColl') ? tagAsk.querySelector('.tagColl').click() : tagThis();   // pressed again: the collections
     case 'nextTab': return cycleTab(1);
@@ -22858,15 +23024,17 @@ function zoomKey(dir) {
   applyView();
 }
 // ⌘3: what is open, under a tag (the box of "Tag…"), and at its foot a collection ("Add to a collection…").
-function tagThis() {
-  const a = activeDoc() || '', at = { left: innerWidth / 2 - 170, right: innerWidth / 2 + 170, top: 72, bottom: 72 };
+function tagThis(at = { left: innerWidth / 2 - 170, right: innerWidth / 2 + 170, top: 72, bottom: 72 }) {
+  const a = activeDoc() || '';
   const target = isCollPath(a) ? 'collection:' + collIdOf(a) : docOf(a) && !docOf(a).gallery && !gateOf(a) ? encPath(a) : null;
   if (!target) return sayHere('Nothing here to tag: open a document, a file or a collection first.');
   const label = isCollPath(a) ? refLabel(docOf(a).title) : refLabel(isMedia(a) ? showName(a) : titleOf(docOf(a)) || a);
   const coll = el('button', 'quiet tagColl', 'Add to a collection…');
   coll.type = 'button';
   coll.title = `Put it in a collection (${keyLabel('mod+3', MAC)} again)`;
-  coll.onclick = () => { closeTagAsk(); chooseCollection([target], (c) => openDoc(collPath(c.id))); };
+  // On a phone the page stays where it is, and says where it went (23 November 2026, the phone plan: no trip to the
+  // collection and back); a computer opens the collection, as before.
+  coll.onclick = () => { closeTagAsk(); chooseCollection([target], (c) => (phone.matches ? quickSay(`Put in “${c?.name || 'the collection'}”.`) : openDoc(collPath(c.id)))); };
   askTag({ label, target }, at);
   tagAsk.append(coll);
 }
@@ -22952,16 +23120,84 @@ function pickList(title, items, { cards = false, at = 0, look, take, gone, sub }
   const x = gate.querySelector('.card > .x');
   if (x && gone) x.addEventListener('click', gone);
 }
-// ⌘8: the themes, each tried as the arrows go to it (not kept), the one Enter takes kept; Escape puts back the one there was.
-function showThemes() {
-  const sel = $('theme'), was = sel.value;
-  const items = [...sel.options].map((o) => ({ value: o.value, name: o.text, small: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '' }));
-  pickList('Theme', items, {
-    at: items.findIndex((t) => t.value === was),
-    look: (t) => setTheme(t.value, false),
-    take: (t) => setTheme(t.value),
-    gone: () => setTheme(was, false),
-  });
+// ⌘8: the look (23 November 2026, asked: "should have all the settings, per-panel themes, high contrast… font settings
+// and font size… in columns by sections"). Every theme as a line with its own colours, a column for each kind of theme
+// (the theme menu's groups), then the panes' themes, the switches over any theme (high contrast, soft edges, pages in
+// theme) and the text (typefaces, size, roomy, reading focus). Those last are the settings' own controls, lent while
+// the dialog is open and put back where they were when it goes (gateLeave), so there is one of each and no second
+// path to what they do. A theme moved onto with the arrows is tried; Enter or a press keeps it, the dialog staying
+// open; Escape or "close" puts back the theme last kept.
+function themeColours(v) {
+  if (v === 'plain') {   // the defaults, :root's own: a probe would take the theme in use
+    for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch { continue; }
+      for (const r of rules) if (r.selectorText === ':root' && r.style.getPropertyValue('--paper')) return ['--paper', '--ink', '--accent'].map((k) => r.style.getPropertyValue(k).trim()); }
+  }
+  const probe = el('span');
+  probe.dataset.theme = v;
+  probe.hidden = true;
+  document.body.append(probe);
+  const cs = getComputedStyle(probe), got = ['--paper', '--ink', '--accent'].map((k) => cs.getPropertyValue(k).trim());
+  probe.remove();
+  return got;
+}
+function showLook() {
+  const sel = $('theme');
+  let kept = sel.value;
+  const groups = [];
+  for (const o of sel.options) {
+    const g = o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : 'Themes';
+    if (groups.at(-1)?.name !== g) groups.push({ name: g, items: [] });
+    groups.at(-1).items.push({ value: o.value, name: o.text });
+  }
+  const lent = [];
+  const lend = (node, into) => { const mark = document.createComment('lent'); node.before(mark); lent.push([node, mark]); into.append(node); };
+  showGate('Look', (card) => {
+    card.classList.add('lookMenu');
+    const cols = el('div', 'lookCols'), btns = [];
+    const section = (name) => { const s = el('section', 'lookSec'); s.append(el('h3', '', name)); cols.append(s); return s; };
+    const mark = () => btns.forEach((b) => b.setAttribute('aria-checked', b.dataset.value === kept));
+    for (const g of groups) {
+      const list = el('div', 'lookList');
+      list.setAttribute('role', 'radiogroup');
+      list.setAttribute('aria-label', g.name);
+      for (const it of g.items) {
+        const b = el('button', 'pickLine');
+        b.type = 'button';
+        b.setAttribute('role', 'radio');
+        b.dataset.value = it.value;
+        const [paper, ink, accent] = themeColours(it.value), sw = el('span', 'lookSw', 'Aa');
+        Object.assign(sw.style, { background: paper, color: ink, borderColor: accent || ink });
+        b.append(sw, el('span', 'pickName', it.name));
+        b.onfocus = () => setTheme(it.value, false);
+        b.onclick = () => { kept = it.value; setTheme(kept); mark(); };
+        btns.push(b);
+        list.append(b);
+      }
+      section(g.name).append(list);
+    }
+    const panes = el('div', 'setGroup');
+    for (const id of ['themeMode', 'themeSide', 'themeMiddle', 'themeRight', 'themeFrame']) lend($(id), panes);
+    section('Panes and frame').append(panes);
+    const over = el('div', 'setGroup');
+    lend($('contrastToggle').parentElement, over);
+    section('Over any theme').append(over);
+    lend($('fontToggle').parentElement, section('Text'));
+    cols.addEventListener('focusout', (e) => { if (!touch.matches && e.target.closest?.('.lookList') && !e.relatedTarget?.closest?.('.lookList')) setTheme(kept, false); });   // with keys, a theme tried and left for another control: the one kept again (on a touch screen the one showing stays: gateLeave)
+    card.append(cols, el('p', 'sub keyFoot', touch.matches ? 'A theme pressed is kept, and so is the one showing when this closes' : '↑ ↓ to try each theme · Enter or a press keeps it · Esc puts back the one kept'));
+    card.addEventListener('keydown', (e) => {
+      const n = btns.indexOf(e.target);
+      if (n >= 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault();
+        btns[(n + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length].focus();
+      } else if (n >= 0 && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); btns[n].click(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeGate(); }
+    });
+    mark();
+    queueMicrotask(() => { const b = btns.find((x) => x.dataset.value === kept) || btns[0]; b?.focus(); b?.scrollIntoView({ block: 'nearest' }); });
+  }, true);
+  // On a touch screen the theme showing as it closes (swiped down, or "close") is kept (23 November 2026, asked: "keep
+  // the theme tried"); with keys, Escape puts back the one kept.
+  gateLeave = () => { for (const [node, mark] of lent) mark.replaceWith(node); if (touch.matches && sel.value !== kept) setTheme(sel.value); else setTheme(kept, false); };
 }
 // The apps, one list for the apps' cards (⌘⇧Space) and the search's "Apps" panel (drawNow): the hub's own, Music, the
 // Studio, the console, then the suite's and those added on this device (appList, as the file list's "Apps": outside
@@ -23008,6 +23244,12 @@ function showKeys() {
       }
       return t;
     };
+    // On a touch screen, first how each is done there with no keys (TOUCH in keys.js; the quick row, the title's swipe).
+    if (phone.matches && touch.matches) {
+      const t = el('table', 'keyTable');
+      for (const r of SHORTCUTS) { const tr = el('tr'), w = el('td'), how = el('td', 'keyKeys'); how.append(TOUCH[r.id] || ''); w.append(r.says); tr.append(w, how); t.append(tr); }
+      card.append(el('div', 'label', 'On this phone'), t);
+    }
     card.append(el('div', 'label', 'Anywhere'), table(SHORTCUTS));
     card.append(el('div', 'label', 'Over the flyout (words selected, or a highlight)'), table(FLYOUT_KEYS));
     const [lettersRow, letters] = switchRow('Show these letters over the flyout\'s buttons', store.get('flyKeys') !== false);

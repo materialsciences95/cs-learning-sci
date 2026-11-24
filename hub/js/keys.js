@@ -19,7 +19,7 @@ export const SHORTCUTS = [
   ['tags', ['mod+3', 'alt+3'], 'Tag what is open, or put it in a collection', 'tab'],
   ['fullscreen', ['mod+4', 'alt+4'], 'Toggle full screen', 'tab'],
   ['music', ['mod+7', 'alt+7'], 'Music', 'tab'],
-  ['themes', ['mod+8', 'alt+8'], 'Choose a theme (the arrows try each, Enter keeps it)', 'tab'],
+  ['themes', ['mod+8', 'alt+8'], 'The look: themes (the arrows try each, Enter keeps it), the panes\' themes, high contrast, the typefaces and the text size', 'tab'],
   ['settings', ['mod+,', 'alt+,'], 'Settings, in either mode (also ⌘ and ⇧ tapped together on a Mac, Ctrl and Shift elsewhere, as set below)'],
   ['notes', ['ctrl+n', 'alt+n'], 'Open or close the notes on the right', 'ctrlN'],
   ['zoomIn', ['mod+='], 'Larger: a PDF\'s pages, or the text'],
@@ -29,12 +29,40 @@ export const SHORTCUTS = [
   ['prevTab', ['ctrl+shift+tab', 'alt+['], 'Tab before', 'ctrlTab'],
   ['apps', ['mod+shift+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
   ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
-  ['closeTab', ['mod+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'close'],
+  ['closeTab', ['mod+w', 'ctrl+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'close'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
   ['find', ['mod+f'], 'Find in what is open'],
   ['search', ['mod+k', '/'], 'Search'],
   ['help', ['?'], 'These shortcuts'],
 ].map(([id, keys, says, gone]) => ({ id, keys, says, gone: gone || '' }));
+
+// On a phone, with no keys (23 November 2026, asked: "the quick items that have shortcuts on their own quick button, in
+// addition to the menus we already have"): how each is done there, listed by "?" on a touch screen. "the quick row" is
+// the line of buttons over the note box while nothing is being written (app.js, quickRow). Every shortcut has one
+// (test:keys), and a new one says its phone way here in the same commit.
+export const TOUCH = {
+  nav: '☰ at the top left, or a swipe in from the left edge',
+  searchMode: 'Settings, "search to get around"',
+  listMode: 'Settings, "search to get around" off',
+  tags: '# on the note box: a highlight\'s tags, or with none what is open, and "Add to a collection…" under it',
+  fullscreen: 'The corners at the page\'s top left (documents open full screen)',
+  music: '♪ in the quick row',
+  themes: '◐ in the quick row: themes, panes, high contrast, typefaces, text size',
+  settings: '⚙ in the quick row, or ☰ then the gear',
+  notes: 'Notes at the top, the speech bubble in the quick row, or a swipe in from the right edge',
+  zoomIn: 'A+ in ◐ (the quick row); a PDF is pinched',
+  zoomOut: 'A− in ◐ (the quick row); a PDF is pinched',
+  zoomReset: 'The size between A− and A+ in ◐',
+  nextTab: '› in the quick row, or a swipe left on the page\'s title',
+  prevTab: '‹ in the quick row, or a swipe right on the page\'s title',
+  apps: '▦ in the quick row',
+  otherSide: 'Not on a phone: one pane',
+  closeTab: '× in the quick row, with Undo for a moment after',
+  closeRight: 'Not on a phone: one pane',
+  find: 'The magnifier in the quick row (or at the top)',
+  search: 'The magnifier at the top left in Search mode, or ☰',
+  help: 'Settings, "keyboard shortcuts…"',
+};
 
 // Over the flyout (words selected, or a highlight pressed): what each key does there. Listed, and shown as small letters
 // over its buttons on a computer (`hint`).
@@ -49,8 +77,8 @@ export const FLYOUT_KEYS = [
 // Why a key may never reach the page, said under it in the list: on a Mac (`mac`) and elsewhere (`other`), each with
 // its own keys' names (`goneSays`).
 export const GONE = {
-  close: { mac: 'Cmd+W can be reserved to close a browser tab or window; use Option+W if it is not delivered to the hub (not while typing, where Option types)',
-    other: 'Ctrl+W can be reserved to close a browser tab or window; use Alt+W if it is not delivered to the hub' },
+  close: { mac: '⌘W is the browser\'s in a browser tab (it closes the tab or the window), never a page\'s; ⌃W (the Mac\'s Control key) always reaches the hub, and ⌥W too (not while typing in a box, where ⌥ types)',
+    other: 'Ctrl+W is usually the browser\'s (it closes its tab or the window) and may never reach the hub: Alt+W' },
   tab: { mac: '⌘1 to ⌘8 choose a browser\'s tabs: in a browser tab use ⌥ and the number (not while typing in a box, where ⌥ types); the installed hub has both',
     other: 'Ctrl+1 to Ctrl+8 choose a browser\'s tabs: in a browser tab use Alt and the number; the installed hub has both' },
   ctrlN: { mac: '⌃ here is the Mac\'s Control key (⌘N is a new window); ⌥N too; neither while typing in a box (⌃N moves down a line, ⌥ types)',
@@ -84,9 +112,10 @@ export function pressed(e, key, mac) {
 }
 // Whether a key counts while typing in a box of text: ⌘ (Ctrl) keys, Ctrl+Tab (it types nothing), and away from a
 // Mac the Alt keys, which type nothing there (AltGr, which does, comes as Ctrl+Alt and is no shortcut). A letter or ?
-// types; on a Mac ⌥ and a key types (⌥] is ‘), and Ctrl+N moves down a line.
+// types; on a Mac ⌥ and a key types (⌥] is ‘), and Ctrl+N moves down a line. Ctrl+W types nothing (on a Mac the
+// Control key; elsewhere the browser keeps it).
 export function countsTyping(key, mac) {
-  return key.startsWith('mod+') || key.startsWith('ctrl+tab') || key.startsWith('ctrl+shift+tab') || (!mac && key.startsWith('alt+'));
+  return key.startsWith('mod+') || key === 'ctrl+w' || key.startsWith('ctrl+tab') || key.startsWith('ctrl+shift+tab') || (!mac && key.startsWith('alt+'));
 }
 // The shortcut a keydown is, or null. `typing`: the press was in a box of text (countsTyping).
 export function shortcutOf(e, mac, typing = false) {
