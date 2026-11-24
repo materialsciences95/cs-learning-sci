@@ -152,21 +152,20 @@
      change, but around a colour the user chose (the settings, or ⌘8): its hue a few degrees either side, a little
      lighter and darker, over four minutes and back. The colours it passes through, and every token drawn on them, are
      worked out on the device from that colour (js/tint.js, `tintCss`) and written into <style id="ownTheme"> by the
-     reader (`applyOwn` in app.js); what is here is only what does not depend on it. It moves in small steps, two a
-     second, so the page is drawn again twice a second rather than at every frame. Over it a cloth: threads of noise
-     in the ink's colour at a few hundredths of its strength, drawn large so it is hard to say what it is, sliding a
-     little over ten minutes and back. It is over the whole reader when the reader's theme is Your colour (a pane with
-     it alone has the colour moving, not the cloth), and is never pressed: pointer-events none. With reduced motion,
-     neither moves. */
+     reader (`ownStyle` in app.js); what is here is only what does not depend on it. It moves in small steps, two a
+     second, so the page is drawn again twice a second rather than at every frame. Over it a cloth: folds of cloth hanging as a curtain's, each swaying on its own time over minutes, their shadows and lights at a few
+     hundredths of the ink's and white (js/tint.js, FOLDS), drawn by the reader on a small canvas (#drape) ten times a
+     second. It is over the whole reader when the reader's theme is Your colour (a pane with it alone has the colour
+     moving, not the cloth), and is never pressed: pointer-events none. With reduced motion, neither moves. */
   @property --own { syntax: '<color>'; inherits: true; initial-value: #ffd6a5; }
   [data-theme="custom"] { --paper: var(--own); }
   @media (prefers-reduced-motion: no-preference) {
     [data-theme="custom"] { animation: ownDrift 240s steps(80) infinite; }
-    :root[data-theme="custom"] body::after { animation: ownWeave 600s ease-in-out infinite alternate; will-change: transform; }
   }
-  :root[data-theme="custom"] body::after { content: ""; position: fixed; inset: -24%; z-index: 2147483000; pointer-events: none; background: var(--own-weave, none) 0 0 / 1600px 1600px; opacity: .09; }
-  @keyframes ownWeave { from { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); } to { transform: translate3d(5%, 3%, 0) rotate(2.5deg) scale(1.06); } }
-  @media print { :root[data-theme="custom"] body::after { display: none; } }
+  /* the cloth: a small canvas the reader draws (drapeFrame in app.js), stretched over the page and smoothed by the browser */
+  #drape { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2147483000; pointer-events: none; }
+  #drape[hidden] { display: none; }
+  @media print { #drape { display: none; } }
   /* The panel themes (25 October 2026; from the panel of ig-rb-ext, its ThemeContext.tsx, by the user's guide "Panel
      Theme Guides"), after the reader's own. Each role of the panel's in the reader's token: paper its background,
      shade its expanded rows, ink its text, muted its quieter text, rule its border, quote its secondary text; the accent

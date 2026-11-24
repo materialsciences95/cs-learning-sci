@@ -3342,8 +3342,8 @@ async function ownOff(name, userAgent) {
   rmSync(join(work, 'state'), { recursive: true, force: true });
   await startHub();
   const look = (p) => p.evaluate(() => {
-    const r = document.documentElement, cs = getComputedStyle(r), w = getComputedStyle(document.body, '::after');
-    return { theme: r.dataset.theme, paper: cs.getPropertyValue('--paper').trim(), drift: cs.animationName, weave: w.backgroundImage.slice(0, 30), weaveMoves: w.animationName, pointer: w.pointerEvents,
+    const r = document.documentElement, cs = getComputedStyle(r), d = document.getElementById('drape');
+    return { theme: r.dataset.theme, paper: cs.getPropertyValue('--paper').trim(), drift: cs.animationName, cloth: !!d && !d.hidden && getComputedStyle(d).display !== 'none', frame: +(d?.dataset.frame || 0), pointer: d ? getComputedStyle(d).pointerEvents : '',
       favs: [...document.querySelectorAll('#ownFavs .ownUse')].map((b) => b.textContent), hex: document.getElementById('ownHex').value, box: !document.getElementById('ownBox').hidden };
   });
   const choose = (p, id, v) => p.evaluate(([id, v]) => { const s = document.getElementById(id); s.value = v; s.dispatchEvent(new Event('change')); }, [id, v]);
@@ -3365,7 +3365,9 @@ async function ownOff(name, userAgent) {
       check(y.theme === 'yellow' && y.paper === '#ffffb6' && !y.box, `Pale Yellow chosen with the server off, on ${on}, and still the theme after a reload (${JSON.stringify({ theme: y.theme, paper: y.paper })})`);
       await choose(p, 'theme', 'custom');
       const c0 = await look(p);
-      check(c0.theme === 'custom' && c0.box && c0.drift === 'ownDrift' && c0.weave.startsWith('url("data:image/svg+xml') && c0.weaveMoves === 'ownWeave' && c0.pointer === 'none', `  Your colour: its paper moving, the cloth over it and never pressed, its controls under the theme (${JSON.stringify(c0)})`);
+      await p.waitForTimeout(600);
+      const c0b = await look(p);
+      check(c0.theme === 'custom' && c0.box && c0.drift === 'ownDrift' && c0.cloth && c0b.frame > c0.frame && c0.pointer === 'none', `  Your colour: its paper moving, the cloth's folds over it, moving and never pressed, its controls under the theme (${JSON.stringify({ ...c0, later: c0b.frame })})`);
       await p.evaluate(() => { const i = document.getElementById('ownHex'); i.value = '#ffffb6'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
       await p.waitForTimeout(100);
       await p.evaluate(() => document.getElementById('ownSave').click());
@@ -3402,7 +3404,12 @@ async function ownOff(name, userAgent) {
     await p.goto(base + '/'); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'), null, { timeout: 20000 });
     await choose(p, 'theme', 'custom');
     const r = await look(p);
-    check(r.drift === 'none' && r.weaveMoves === 'none' && r.paper === 'rgb(255, 214, 165)', `  with reduced motion: the paper the colour itself and still, the cloth still (${JSON.stringify({ drift: r.drift, weave: r.weaveMoves, paper: r.paper })})`);
+    await p.waitForTimeout(600);
+    const r2 = await look(p);
+    check(r.drift === 'none' && r.cloth && r2.frame === r.frame && r.paper === 'rgb(255, 214, 165)', `  with reduced motion: the paper the colour itself and still, the cloth there and still (${JSON.stringify({ drift: r.drift, cloth: r.cloth, frames: [r.frame, r2.frame], paper: r.paper })})`);
+    await p.evaluate(() => document.getElementById('contrastToggle').click());
+    const hc = await look(p);
+    check(!hc.cloth, `  with high contrast: no cloth (${JSON.stringify({ cloth: hc.cloth })})`);
   } catch (e) { check(false, 'your colour, reduced motion: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();

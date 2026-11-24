@@ -1,3 +1,9 @@
+## A single file updated from the device (24 November 2026, asked; `REVIEW.md` 188)
+
+- [x] "Update from this device…" in a file's menu (`updateFile` in `app.js`): the file chosen sent beside the old as its newer version (`merge=1`, `saveAlike`), never over it; the same bytes send nothing.
+- [x] The browser suite's "a file updated".
+- [ ] Seen on the iPhone, and with the browser's file picker (the check takes the plain chooser).
+
 ## The front page's pictures on every device (24 November 2026, asked; `REVIEW.md` 187)
 
 - [x] The pictures chosen for the main front page kept on each device by themselves, as the front page is (`pinned`, `isFrontPic`, `pinFront` in `app.js`), never offered for removal while chosen; `test:offline` part `pinned`.
@@ -6,7 +12,7 @@
 ## Pale Yellow and Your colour (24 November 2026, asked; `REVIEW.md` 186)
 
 - [x] Pale Yellow (`yellow`), modelled on the other themes, an orange accent; in the menu under "More" and in ⌘8.
-- [x] Your colour (`custom`): a theme worked out on the device from one hex (`hub/js/tint.js`), its paper moving around the colour as Sun Sound's moves through its own, a faint cloth sliding over it; every token at the bars on every colour it passes through; reduced motion respected.
+- [x] Your colour (`custom`): a theme worked out on the device from one hex (`hub/js/tint.js`), its paper moving around the colour as Sun Sound's moves through its own, faint drapery over it whose folds move slowly (`drapeSlope`, `drawDrape`; `#drape`, `drapeFrame` in `app.js`; asked the same day for folds, not a weave); every token at the bars on every colour it passes through; reduced motion respected.
 - [x] The colour well, the hex, ☆ favourite and the favourites in the settings (under the theme, while it is used) and in ⌘8's Look; the colour sent with the look, the favourites kept on the device.
 - [x] `npm run test:tint` (CI), `test:offline` part `own`, the browser suite's theme lists; screenshots with the server stopped.
 - [ ] Seen on the iPhone: the drift, the cloth, and what they cost the battery.

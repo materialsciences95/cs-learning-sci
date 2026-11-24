@@ -27,7 +27,7 @@ import { compile as compileName, partsOf as nameParts, plan as namePlan, format 
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, addFavourite, removeFavourite, cleanFavourites, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
@@ -565,6 +565,7 @@ function applyContrast() {
   for (const id of ['side', 'work', 'right']) { const e = $(id); if (e) hcDress(e); }
   for (const e of frameTargets()) if (e.dataset.theme) hcDress(e); else for (const k of HC_SET) e.style.removeProperty('--' + k);   // the frame, with a theme of its own
   applyGrey();
+  drapeFrame();   // none under high contrast
 }
 function setContrast(on, keep = true) {
   contrast = on;
@@ -585,6 +586,8 @@ $('contrastToggle').onclick = () => setContrast(!contrast);
 let ownHex = cleanHex(store.get('ownColour')) || OWN_DEFAULT;
 let ownFavs = cleanFavourites(store.get('ownFavs'));
 let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
+let ownMemo = null;
+const ownMade = () => (ownMemo?.hex === ownHex ? ownMemo : (ownMemo = tintTheme(ownHex)));
 function ownStyle() {
   let st = document.getElementById('ownTheme');
   if (!st) { st = document.createElement('style'); st.id = 'ownTheme'; document.head.append(st); }
@@ -593,7 +596,7 @@ function ownStyle() {
 // The controls drawn again: the colour, its hex (not while it is being typed in), "☆ favourite" pressed when it is one,
 // the favourites, and a line when a mid colour was lifted or deepened so text reads on it.
 function paintOwn() {
-  const box = $('ownBox'), t = tintTheme(ownHex);
+  const box = $('ownBox'), t = ownMade();
   $('ownPick').value = ownHex;
   if (document.activeElement !== $('ownHex')) { $('ownHex').value = ownHex; $('ownHex').removeAttribute('aria-invalid'); }
   const fav = ownFavs.includes(ownHex);
@@ -628,6 +631,7 @@ function setOwn(hex, keep = true) {
   if (keep && !document.querySelector('[data-theme="custom"]')) setTheme('custom');
   else { applyContrast(); dressBooks(); }
   paintOwn();
+  drapeFrame();
   ownChosen?.();
   if (keep) pushLook();
 }
@@ -641,6 +645,30 @@ $('ownHex').addEventListener('change', () => { if (cleanHex($('ownHex').value)) 
 $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('ownHex').dispatchEvent(new Event('change')); } });
 $('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
 ownStyle();
+// The cloth over Your colour (js/tint.js, FOLDS): drawn on a canvas a twelfth of the page's size, ten times a second,
+// stretched over the page and smoothed by the browser (the folds are hundreds of px wide). Only while the reader's own
+// theme is Your colour and the page is in sight; with reduced motion, one still frame. Its time runs from the clock,
+// so the folds are where they would be after a pause, not where they stopped.
+const DRAPE_STEP = 12, drapeMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let drapeCanvas = null, drapeTimer = 0, drapeFrames = 0;
+function drapeFrame() {
+  clearTimeout(drapeTimer);
+  drapeTimer = 0;
+  const on = document.documentElement.dataset.theme === 'custom' && !document.hidden && !contrast;
+  if (!on) { if (drapeCanvas) drapeCanvas.hidden = true; return; }
+  if (!drapeCanvas) { drapeCanvas = el('canvas'); drapeCanvas.id = 'drape'; drapeCanvas.setAttribute('aria-hidden', 'true'); document.body.append(drapeCanvas); }
+  const w = Math.ceil(innerWidth / DRAPE_STEP) + 1, h = Math.ceil(innerHeight / DRAPE_STEP) + 1;
+  if (drapeCanvas.width !== w || drapeCanvas.height !== h) { drapeCanvas.width = w; drapeCanvas.height = h; }
+  const cx = drapeCanvas.getContext('2d'), img = cx.createImageData(w, h), t = ownMade();
+  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() / 1000) % 1e6, t.light);
+  cx.putImageData(img, 0, 0);
+  drapeCanvas.hidden = false;
+  drapeCanvas.dataset.frame = ++drapeFrames;
+  if (!drapeMotion.matches) drapeTimer = setTimeout(drapeFrame, 100);
+}
+document.addEventListener('visibilitychange', drapeFrame);
+drapeMotion.addEventListener?.('change', drapeFrame);
+addEventListener('resize', () => { if (drapeCanvas && !drapeCanvas.hidden) drapeFrame(); });
 
 function setTheme(t, keep = true) {
   if (t === HC_FROM) { t = 'plain'; keep = true; if (!contrast) setContrast(true); }   // the old High contrast theme: Plain with the switch on
@@ -650,6 +678,7 @@ function setTheme(t, keep = true) {
   applyContrast();
   dressBooks();
   paintOwn();
+  drapeFrame();
 }
 $('theme').onchange = () => setTheme($('theme').value);
 setTheme({ focus: 'sun-sound' }[store.get('theme')] || store.get('theme') || 'plain', !fresh.theme);   // "Focus Aid" was renamed
@@ -1345,6 +1374,65 @@ async function updateFolder(folder) {
   const some = (n, what) => `${n} ${what}`;
   done((send.length ? [added && some(added, 'added'), updated && some(updated, 'changed, each added beside the one before as its newer version'), same && some(same, 'the hub had already elsewhere, so not sent again'), failed && some(failed, 'not sent (press "update\u2026" again to retry)')].filter(Boolean).join(', ') + '.' : 'Nothing is new or changed.')
     + ` ${src.files.length - skipped - send.length} as they were.` + (skipped ? ` ${skipped} hidden or over 50 MB left out.` : ''));
+}
+// One file brought up to date from this device (24 November 2026, asked: "need to be able to update individual files'
+// uploads also, like we could folders"): as "update…" on a folder does for each changed file, the file chosen goes
+// beside the one on the hub as its newer version, never over it (ORGANIZATION.md, step 4, decision 1): the next free
+// name in its folder ("notes 2.md"), the two said to be versions of one document (hub.json's "alike"), the newer shown
+// first; the notes stay on the old, and "carry them here" in the notes panel takes them over. Bytes the hub already has
+// are not sent again (`merge=1`): the same file is said to be unchanged, the same bytes elsewhere are said where.
+// A browser that can (Chrome and its kin, on a computer) remembers which file it was, as for folders, so the next time
+// it only asks for leave to read it; any other shows the chooser each time. Not offered for a file of a folder served
+// where it is (the computer's own, read-only here), one another program keeps, a locked one or one not sent yet.
+const canPickFile = 'showOpenFilePicker' in window;
+const fileUpdatable = (path) => !!docOf(path) && !isPending(path) && !gateOf(path) && !servedFolder(path) && !keptBy(path) && !bookSet.has(path);
+async function fileSource(path) {
+  if (!canPickFile) return new Promise((ok) => {
+    const inp = el('input');
+    inp.type = 'file';
+    inp.onchange = () => ok(inp.files[0] ? { file: inp.files[0] } : null);
+    inp.oncancel = () => ok(null);
+    inp.click();
+  });
+  let handle = await folderHandles.get('file:' + path);
+  if (handle && (await handle.queryPermission({ mode: 'read' })) !== 'granted' && (await handle.requestPermission({ mode: 'read' }).catch(() => 'denied')) !== 'granted') handle = null;
+  const known = !!handle;
+  if (!handle) { try { [handle] = await showOpenFilePicker({ multiple: false }); } catch { return null; } }
+  try { return { file: await handle.getFile(), handle, known }; } catch { return { file: null, handle: null, known }; }
+}
+async function updateFile(path) {
+  const src = await fileSource(path);   // first, while the press still counts as one: a browser gives leave to read only then
+  if (!src) return;
+  const name = path.split('/').pop();
+  let box, line = el('p', '', 'Reading the file…');
+  const done = (text) => { line.textContent = text; const ok = el('button', 'main', 'OK'); ok.onclick = closeGate; box.append(ok); ok.focus(); };
+  showGate(`Update “${givenName(path)}”`, (card) => { box = card; card.append(line); });
+  if (!src.file) return done('That file could not be read. It may have been moved or renamed: press "Update from this device…" again and choose it.');
+  if (src.file.size > uploadLimit) return done(`“${src.file.name}” is over the most the hub takes in one file (${mb(uploadLimit)}).`);
+  if (!net.online) return done('The server is not reachable: nothing was sent.');
+  if (src.file.name !== name && !src.known && !(await new Promise((ok) => {
+    const go = el('button', 'main', `Update from “${src.file.name}”`), no = el('button', 'link', 'Cancel');
+    line.textContent = `The file chosen is “${src.file.name}”, and this one is “${name}”. It would be added beside it as its newer version.`;
+    go.onclick = () => { go.remove(); no.remove(); ok(true); };
+    no.onclick = () => ok(false);
+    box.append(go, no);
+  }))) return closeGate();
+  // Its own ending, if it has one, else the one on the hub: "notes.md" from "notes.txt" would be read as the wrong kind.
+  const ext = (src.file.name.match(/\.[^./]+$/) || name.match(/\.[^./]+$/) || [''])[0], stem = path.replace(/\.[^./]*$/, '');
+  const taken = new Set(allDocs.map((d) => d.path));
+  let to = stem + ext;
+  for (let n = 2; taken.has(to); n++) to = `${stem} ${n}${ext}`;
+  line.textContent = 'Sending…';
+  let r;
+  try { r = await call('/api/upload?path=' + encodeURIComponent(to) + '&merge=1', { method: 'POST', body: src.file }).then((res) => res.json()); }
+  catch (e) { return done(e.offline || !net.online ? 'The server is not reachable: nothing was sent.' : `It was not sent: ${e.message || e}`); }
+  if (src.handle) await folderHandles.set('file:' + path, src.handle);
+  if (r?.same) return done(r.same === path ? `“${givenName(path)}” is already as it is on this device: nothing was sent.` : `The hub has these bytes already, at “${r.same}”: nothing was sent.`);
+  if (!r?.saved) return done('The hub did not take it. Press "Update from this device…" again to retry.');
+  const now = r.path || to;
+  await saveAlike({ same: [...(config.alike?.same || []), [path, now]], apart: config.alike?.apart || [] });
+  await loadDocs();
+  done(`Added beside it as its newer version, “${now.split('/').pop()}”. The two are versions of one document; its notes stay on the one before (the notes panel's “carry them here” takes them over).`);
 }
 // A browser's folder picker refuses some folders outright ("it contains system files": a home folder, a drive's top, a
 // Library). Its older chooser does not, and gives every file to choose from here (system and hidden ones are left out
@@ -14288,6 +14376,7 @@ function itemActions(it) {
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
+    if (it.kind === 'file' && fileUpdatable(it.path) && net.online) put('Update from this device…', () => updateFile(it.path));   // a newer version of it, beside it (updateFile)
     put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
     out.push(showHereAct(it));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));

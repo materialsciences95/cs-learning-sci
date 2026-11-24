@@ -111,7 +111,7 @@ export function tintTheme(asked) {
   const points = (L0) => DRIFT.map(([dh, dl, dc]) => fromOklch([L0 + (flip ? flip * Math.abs(dl) : dl), C * dc, h + dh]));
   // Every point held to its side of the line: the whole drift lifted (or deepened) together until its farthest point
   // is, so it keeps its shape. A colour already on its side is left exactly as it is.
-  const on = (s) => s.every((x) => (light ? luminance(x) >= LIGHT_LUM : luminance(x) <= DARK_LUM));
+  const on = (s) => draped(s, light).every((x) => (light ? luminance(x) >= LIGHT_LUM : luminance(x) <= DARK_LUM));
   let stops = points(L), L0 = L;
   for (let i = 0; i < 200 && !on(stops); i++) { L0 += light ? 0.004 : -0.004; stops = points(L0); }
   if (!on(stops)) stops = stops.map((x) => (on([x]) ? x : light ? fromOklch([lightnessFor(LIGHT_LUM, 0, h, true), 0, h]) : fromOklch([lightnessFor(DARK_LUM, 0, h, false), 0, h])));
@@ -119,6 +119,8 @@ export function tintTheme(asked) {
   const base = stops[0];
   [L, C, h] = toOklch(base);
   if (C < 0.02) [, , h] = toOklch(hex);
+  const paper = stops;
+  stops = draped(stops, light);   // every token measured on the cloth's folds too: its shadows and its lights
   const ink0 = light ? [0.24, Math.min(0.05, C * 0.5), h] : [0.95, Math.min(0.03, C * 0.4), h];
   const ink = reach(ink0, stops, 10, light);
   const away = (dh, l, c, bar) => reach([light ? l : 1 - l + 0.12, c, h + dh], stops, bar, light);
@@ -137,34 +139,71 @@ export function tintTheme(asked) {
     reply: light ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.07)', field: light ? 'rgba(255, 255, 255, 0.32)' : 'rgba(0, 0, 0, 0.22)', quote: muted,
     press: ink, 'press-ink': base, ...code, ...state,
   };
-  return { hex, base, light, stops, tokens, lifted: base !== hex };
+  return { hex, base, light, stops: paper, tokens, lifted: base !== hex };
 }
 
-// The cloth laid over the paper: two fields of noise stretched into threads, one across and one down, in the ink's
-// colour at a few hundredths of its strength, drawn large ("zoomed in so it's not easy to tell what it is"). One tile,
-// stitched so its edges meet; the reader lays it over the whole page, never pressed, and moves it slowly (index.html, `--own-weave`).
-export function weaveSvg(ink) {
-  const [r, g, b] = rgbOf(cleanHex(ink) || '#000000').map((x) => x.toFixed(3));
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640">`
-    + `<filter id="w" x="0" y="0" width="100%" height="100%">`
-    + `<feTurbulence type="fractalNoise" baseFrequency="0.006 0.09" numOctaves="3" seed="7" stitchTiles="stitch" result="a"/>`
-    + `<feTurbulence type="fractalNoise" baseFrequency="0.09 0.006" numOctaves="3" seed="3" stitchTiles="stitch" result="b"/>`
-    + `<feBlend in="a" in2="b" mode="multiply" result="c"/>`
-    + `<feColorMatrix in="c" type="matrix" values="0 0 0 0 ${r}  0 0 0 0 ${g}  0 0 0 0 ${b}  -1.6 0 0 0 1.1"/>`
-    + `</filter><rect width="100%" height="100%" filter="url(#w)"/></svg>`;
+// The cloth over the paper (24 November 2026, asked: "ripples/folds/draped/drapery cloth texture, not like cross
+// stitch"; "the animation is as if the drapery/ripples were moving, slowly"): folds hanging down, as a curtain's, each
+// bending as it falls and swaying on its own slow time, lit from one side so a fold's one face is in shadow and the
+// other catches the light. The height of the cloth is a sum of FOLDS, worked out at a point and a moment; what is
+// drawn is its slope across, as the ink's colour at a few hundredths for a shadow and white for a light. Everything is
+// in the page's own pixels, so the folds are as large on a phone as on a computer ("zoomed in"). The reader draws it
+// small on a canvas over the page (`drapeFrame` in app.js) and lets the browser smooth it up: the folds are wide, so
+// nothing is lost, and a frame is a few thousand points.
+//   wave: px from one fold to the next; sway: px down the cloth for one bend; amp: its share; period: s for one sway.
+export const FOLDS = [
+  { wave: 520, sway: 1500, bend: 1.4, amp: 1, period: 170, drift: 260 },
+  { wave: 300, sway: 1100, bend: 1.1, amp: 0.55, period: 130, drift: 210 },
+  { wave: 820, sway: 2100, bend: 1.8, amp: 0.8, period: 230, drift: 330 },
+  { wave: 190, sway: 800, bend: 0.9, amp: 0.25, period: 97, drift: 150 },
+];
+const TAU = Math.PI * 2;
+const SLOPE_MOST = FOLDS.reduce((n, f) => n + (f.amp * TAU) / f.wave, 0);
+/** The cloth's slope across at (x, y) px, at t s: from -1 (a face turned from the light) to 1 (one turned to it). */
+export function drapeSlope(x, y, t) {
+  let s = 0;
+  for (const f of FOLDS) {
+    const bend = f.bend * Math.sin((TAU * y) / f.sway + (TAU * t) / f.period);
+    s += ((f.amp * TAU) / f.wave) * Math.cos((TAU * x) / f.wave + bend + (TAU * t) / f.drift);
+  }
+  return Math.max(-1, Math.min(1, (s / SLOPE_MOST) * 1.8));
 }
-export const weaveUrl = (ink) => `url("data:image/svg+xml,${encodeURIComponent(weaveSvg(ink))}")`;
+/** How strong the cloth is: its deepest shadow, black at this much of opaque (less on dark paper), its brightest light white. */
+export const DRAPE_STRENGTH = 0.08;
+/** `[shadow, light]`, each the most of opaque it reaches: light paper shows the shadows more, dark paper the lights. */
+export const drapeAlphas = (light, strength = DRAPE_STRENGTH) => [strength * (light ? 1 : 0.55), strength * (light ? 0.7 : 1)];
+const mixTo = (hex, to, a) => hexOf(rgbOf(hex).map((c) => c * (1 - a) + to * a));
+/** Each colour, then it under the cloth's deepest shadow and under its brightest light (mixed as the page lays it). */
+export const draped = (colours, light, strength = DRAPE_STRENGTH) => {
+  const [d, l] = drapeAlphas(light, strength);
+  return colours.flatMap((x) => [x, mixTo(x, 0, d), mixTo(x, 1, l)]);
+};
+/**
+ * One frame of the cloth into `data` (an ImageData's, `w` × `h` points, each `step` px of the page), at `t` s: a
+ * shadow black, a light white, each at most what `drapeAlphas` gives. The theme's colours are measured on both
+ * (`draped`), so text keeps its bar wherever a fold passes under it.
+ */
+export function drawDrape(data, w, h, step, t, light = true, strength = DRAPE_STRENGTH) {
+  const [dark, lit] = drapeAlphas(light, strength);
+  for (let j = 0, k = 0; j < h; j++) {
+    for (let i = 0; i < w; i++, k += 4) {
+      const s = drapeSlope(i * step, j * step, t), v = s < 0 ? 0 : 255;
+      data[k] = v; data[k + 1] = v; data[k + 2] = v; data[k + 3] = Math.round(Math.abs(s) * (s < 0 ? dark : lit) * 255);
+    }
+  }
+  return data;
+}
 
 /**
  * The style sheet for `[data-theme="custom"]`: its tokens, `--own` at the colour (what is shown where nothing moves:
  * reduced motion, a probe), and `@keyframes ownDrift` through its stops. Text: the reader puts it in a <style> of
- * its own. The rest (the animation and the cloth) is in index.html, so it is there before a colour is chosen.
+ * its own. The drift's animation is in index.html, so it is there before a colour is chosen; the cloth is drawn by the reader.
  */
 export function tintCss(asked) {
   const t = tintTheme(asked);
   const decl = Object.entries(t.tokens).map(([k, v]) => `--${k}: ${v};`).join(' ');
   const n = t.stops.length, frames = t.stops.map((s, i) => `${((i * 100) / n).toFixed(2)}% { --own: ${s}; }`).join(' ');
-  return `[data-theme="custom"] { color-scheme: ${t.light ? 'light' : 'dark'}; --own: ${t.base}; --paper: var(--own); ${decl} --own-weave: ${weaveUrl(t.tokens.ink)}; }\n`
+  return `[data-theme="custom"] { color-scheme: ${t.light ? 'light' : 'dark'}; --own: ${t.base}; --paper: var(--own); ${decl} }\n`
     + `@keyframes ownDrift { ${frames} 100% { --own: ${t.stops[0]}; } }\n`;
 }
 

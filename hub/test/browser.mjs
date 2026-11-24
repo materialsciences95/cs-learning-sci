@@ -5957,6 +5957,41 @@ const checks = [
     for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
     check(t, (await frame.locator('#orderSel').inputValue()) === 'name' && JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'back from last first to a name order: loaded again, by name');
   }],
+  ['a file updated', async (t) => {
+    // "Update from this device…" in a single file's menu (24 November 2026, asked: "like we could folders"): the file
+    // chosen is sent beside the one on the hub as its newer version, never over it; the same bytes again send nothing.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('updates/plan.md'), { method: 'POST', body: '# Plan\n\nThe first.\n' });
+    const p = await page(t);
+    await p.addInitScript(() => { delete window.showOpenFilePicker; });   // the chooser every browser has (Safari's)
+    await open(p, 'updates/plan.md');
+    await until(p, () => document.querySelector('.pane .tab.active'));
+    const menuLine = async (label) => {
+      const tab = p.locator('.pane .tab.active').first(), box = await tab.boundingBox();
+      await p.mouse.move(box.x + 8, box.y + box.height / 2);
+      await until(p, () => !document.getElementById('itemDots').hidden);
+      await p.locator('#itemDots').click();
+      await until(p, () => !document.getElementById('itemMenu').hidden);
+      const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+      const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), label)]);
+      return { lines, chooser };
+    };
+    const first = await menuLine('Update from this device…');
+    check(t, first.lines.includes('Update from this device…'), `a file's menu has "Update from this device…" (${first.lines.join(' | ')})`);
+    await first.chooser.setFiles([{ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Plan\n\nThe second.\n') }]);
+    await until(p, () => /newer version/.test(document.querySelector('#gate')?.textContent || ''), undefined, 10000);
+    const files = (await api('/api/files?path=updates')).map((f) => f.path).sort();
+    const cfg = await api('/api/config');
+    const pair = (cfg.alike?.same || []).some((s) => s.includes('updates/plan.md') && s.includes('updates/plan 2.md'));
+    check(t, files.join() === 'updates/plan 2.md,updates/plan.md' && pair, `sent beside it as "plan 2.md", the old one kept, the two versions of one document (${files.join(', ')}; joined: ${pair})`);
+    const plan = await fetch(base + '/raw/updates/plan.md').then((r) => r.text());
+    check(t, plan.includes('The first.'), '  the file on the hub was not written over');
+    await p.click('#gate button.main');
+    const again = await menuLine('Update from this device…');
+    await again.chooser.setFiles([{ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Plan\n\nThe second.\n') }]);
+    await until(p, () => /nothing was sent/.test(document.querySelector('#gate')?.textContent || ''), undefined, 10000);
+    const files2 = (await api('/api/files?path=updates')).map((f) => f.path);
+    check(t, files2.length === 2, `the same bytes again: the hub has them already, nothing sent (${await p.evaluate(() => document.querySelector('#gate p').textContent)})`);
+  }],
   ['phone bar', async (t) => {
     // One bar over the page on a phone: no tab bar; every button 44 px or more; back, the title opening the contents,
     // and ⋯ with the tabs and what can be done with the document.
