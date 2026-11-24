@@ -27,7 +27,7 @@ import { compile as compileName, partsOf as nameParts, plan as namePlan, format 
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
@@ -276,10 +276,11 @@ function adoptLook() {
   if (look) {
     if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
     if (fresh.own && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
-    const fx = typeof look.ownFx === 'string' && look.ownFx.match(/^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?$/);
-    if (fresh.ownFx && fx) {   // the switches and the accent's hue, by a flag of their own: set by hand here, never overruled
+    const fx = typeof look.ownFx === 'string' && look.ownFx.match(/^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?(?:-r([0-9a-z]{1,6}))?$/);
+    if (fresh.ownFx && fx) {   // the switches, the accent's hue and the ripple kept, by a flag of their own: set by hand here, never overruled
       for (const k of ['pop', 'glow']) setOwnHow(k, fx[1].split('-').includes(k), false);
       setOwnHow('hue', fx[2] && +fx[2] < 360 ? cleanHue(fx[2]) : null, false);
+      setOwnHow('keep', fx[3] ? cleanSeed(fx[3]) : null, false);
     }
     if (fresh.theme && (look.theme === HC_FROM || [...$('theme').options].some((o) => o.value === look.theme))) setTheme(look.theme);
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
@@ -597,9 +598,13 @@ let ownFavs = cleanFavourites(store.get('ownFavs'));
 // around") goes in the same value, "-h" and its degrees after the switches ("pop-h210"), none while it is worked out.
 // The ripples' strength (asked the same day: "a ripple effect intensity slider… a little stronger on phone, but I'd
 // like to be able to vary it") is this device's alone (`ownRipple`), a phone's a little stronger until one is chosen.
-const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')),
+// A ripple kept (asked the same day: "render a different ripple each time its turned on, and maybe user can save a
+// specific instance"): the cloth's seed (js/tint.js, `clothOf`), sent in `ownFx` as "-r" and the seed in base 36 after
+// the hue; none kept, a new cloth each time Your colour is turned on.
+const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')), keep: cleanSeed(store.get('ownDrapeSeed')),
   ripple: store.get('ownRipple') == null ? (matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? RIPPLE_PHONE : 1) : cleanRipple(store.get('ownRipple')) };
-const ownFx = () => ([ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none') + (ownHow.hue === null ? '' : '-h' + ownHow.hue);
+let drapeOff = true, drapeSeed = ownHow.keep ?? newSeed(), drapeStart = Date.now(), drapeMemo = null;   // the cloth now (drapeFrame, below)
+const ownFx = () => ([ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none') + (ownHow.hue === null ? '' : '-h' + ownHow.hue) + (ownHow.keep === null ? '' : '-r' + ownHow.keep.toString(36));
 let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
 let ownMemo = null;
 const ownMade = () => (ownMemo?.hex === ownHex && ownMemo.pop === ownHow.pop && !!ownMemo.glow === ownHow.glow && ownMemo.hue === ownHow.hue && ownMemo.ripple === ownHow.ripple ? ownMemo : (ownMemo = tintTheme(ownHex, ownHow)));
@@ -636,6 +641,10 @@ function paintOwn() {
   paintRing(t);
   if (document.activeElement !== $('ownRipple')) $('ownRipple').value = ownHow.ripple;
   $('ownRippleSays').textContent = Math.round(ownHow.ripple * 100) + '%';
+  const held = ownHow.keep !== null && ownHow.keep === drapeSeed;
+  $('ownKeepCloth').setAttribute('aria-pressed', held);
+  $('ownKeepCloth').textContent = held ? '★ ripple kept' : '☆ keep this ripple';
+  $('ownKeepCloth').title = held ? 'Let this ripple go: a new one each time Your colour is turned on' : 'Keep this ripple: the same folds each time Your colour is turned on, on every device';
   $('ownSays').textContent = t.lifted ? `Text does not read well enough on ${t.hex}, so the paper moves around ${t.base}, the nearest colour it does.` : '';
   for (const sw of document.querySelectorAll('.lookList [data-value="custom"] .lookSw')) Object.assign(sw.style, { background: t.base, color: t.tokens.ink, borderColor: t.tokens.accent });
   if (!box.closest('.lookMenu')) box.hidden = !document.querySelector('[data-theme="custom"]');
@@ -665,6 +674,7 @@ $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.prev
 // A switch pressed, a hue picked, the ripples moved: the theme made again with it, and the cloth drawn again (the glow
 // and the ripples are in it). `keep` also when nothing changed: the end of a drag keeps what its steps showed.
 function setOwnHow(k, v, keep = true) {
+  if (k === 'keep' && v !== null && v !== drapeSeed) { drapeSeed = v; drapeStart = Date.now(); drapeMemo = null; }   // a ripple kept elsewhere: shown here now
   if (ownHow[k] !== v) {
     ownHow[k] = v;
     ownStyle();
@@ -675,7 +685,7 @@ function setOwnHow(k, v, keep = true) {
   }
   if (!keep) return;
   if (k === 'ripple') { store.set('ownRipple', ownHow.ripple); return; }   // this device's alone: not in the look
-  store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue);   // all: the others may have come from the hub
+  store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);   // all: the others may have come from the hub
   pushLook();
 }
 // One a frame while a drag or a slider goes, the last always.
@@ -726,6 +736,10 @@ $('ownRing').addEventListener('keydown', (e) => {
 $('ownHueAuto').onclick = () => setOwnHow('hue', null);
 $('ownRipple').addEventListener('input', () => { ownHowSoon('ripple', cleanRipple($('ownRipple').value)); $('ownRippleSays').textContent = Math.round(cleanRipple($('ownRipple').value) * 100) + '%'; });
 $('ownRipple').addEventListener('change', () => ownHowNow('ripple', cleanRipple($('ownRipple').value)));
+// "⟳ new ripple": another cloth now (and a kept one let go of, so the new one can be kept); "☆ keep this ripple": this
+// one each time Your colour is turned on, and on the other devices, until let go of.
+$('ownNewCloth').onclick = () => { rollCloth(); if (ownHow.keep !== null) setOwnHow('keep', null); else paintOwn(); drapeFrame(); };
+$('ownKeepCloth').onclick = () => setOwnHow('keep', ownHow.keep === drapeSeed ? null : drapeSeed);
 $('ownPop').onclick = () => setOwnHow('pop', !ownHow.pop);
 $('ownGlow').onclick = () => setOwnHow('glow', !ownHow.glow);
 $('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
@@ -734,21 +748,29 @@ ownStyle();
 // stretched over the page and smoothed by the browser (the folds are hundreds of px wide). Only while the reader's own
 // theme is Your colour and the page is in sight; with reduced motion, one still frame. Its time runs from the clock,
 // so the folds are where they would be after a pause, not where they stopped.
+// Each time it is turned on (the reader opened in it, the theme chosen, high contrast turned off) it is a new cloth,
+// from a seed at random, unless one is kept (`ownHow.keep`); its time runs from then, so a kept ripple starts as it
+// was kept each time. Out of sight and back is not turned on: the same cloth goes on.
 const DRAPE_STEP = 12, drapeMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let drapeCanvas = null, drapeTimer = 0, drapeFrames = 0;
+const drapeCloth = () => (drapeMemo?.seed === drapeSeed ? drapeMemo.cloth : (drapeMemo = { seed: drapeSeed, cloth: clothOf(drapeSeed) }).cloth);
+function rollCloth() { drapeSeed = ownHow.keep ?? newSeed(); drapeStart = Date.now(); }
 function drapeFrame() {
   clearTimeout(drapeTimer);
   drapeTimer = 0;
-  const on = document.documentElement.dataset.theme === 'custom' && !document.hidden && !contrast;
+  const shown = document.documentElement.dataset.theme === 'custom' && !contrast, on = shown && !document.hidden;
+  if (!shown) drapeOff = true;
   if (!on) { if (drapeCanvas) drapeCanvas.hidden = true; return; }
+  if (drapeOff) { drapeOff = false; rollCloth(); if (!$('ownBox').hidden) paintOwn(); }
   if (!drapeCanvas) { drapeCanvas = el('canvas'); drapeCanvas.id = 'drape'; drapeCanvas.setAttribute('aria-hidden', 'true'); document.body.append(drapeCanvas); }
   const w = Math.ceil(innerWidth / DRAPE_STEP) + 1, h = Math.ceil(innerHeight / DRAPE_STEP) + 1;
   if (drapeCanvas.width !== w || drapeCanvas.height !== h) { drapeCanvas.width = w; drapeCanvas.height = h; }
   const cx = drapeCanvas.getContext('2d'), img = cx.createImageData(w, h), t = ownMade();
-  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() / 1000) % 1e6, t.light, t.strength, t.glow);
+  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() - drapeStart) / 1000, t.light, t.strength, t.glow, drapeCloth());
   cx.putImageData(img, 0, 0);
   drapeCanvas.hidden = false;
   drapeCanvas.dataset.frame = ++drapeFrames;
+  drapeCanvas.dataset.seed = drapeSeed;
   if (!drapeMotion.matches) drapeTimer = setTimeout(drapeFrame, 100);
 }
 document.addEventListener('visibilitychange', drapeFrame);

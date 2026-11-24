@@ -3,7 +3,7 @@
 // (EVALUATION.md: text 7:1, secondary text, links, code and wrong 4.5:1, field edges and marks 3:1) against every one
 // of them; the colour chosen is kept exactly unless text cannot read on it; the style sheet; the favourites.
 //   node test/tint.mjs
-import { cleanHex, tintTheme, tintCss, ratio, toOklch, drapeSlope, drawDrape, drapeAlphas, DRAPE_STRENGTH, bloomAt, POP_TURN, POP_LEEWAY, POP_BAR, cleanHue, cleanRipple, RIPPLE_MOST, RIPPLE_PHONE, cleanFavourites, addFavourite, removeFavourite, FAVOURITES_MOST, DEFAULT } from '../js/tint.js';
+import { cleanHex, tintTheme, tintCss, ratio, toOklch, drapeSlope, drawDrape, drapeAlphas, DRAPE_STRENGTH, bloomAt, POP_TURN, POP_LEEWAY, POP_BAR, cleanHue, cleanRipple, RIPPLE_MOST, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, LEAN_MOST, SEED_MOST, cleanFavourites, addFavourite, removeFavourite, FAVOURITES_MOST, DEFAULT } from '../js/tint.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -138,6 +138,30 @@ for (const c of colours) {
 { const w2 = 40, h2 = 30, px2 = drawDrape(new Uint8ClampedArray(w2 * h2 * 4), w2, h2, 12, 9, true, DRAPE_STRENGTH * RIPPLE_MOST), most2 = Math.max(...drapeAlphas(true, DRAPE_STRENGTH * RIPPLE_MOST));
   let top = 0; for (let k = 3; k < px2.length; k += 4) top = Math.max(top, px2[k]);
   check(top <= Math.ceil(most2 * 255) && top > Math.ceil(Math.max(...drapeAlphas(true)) * 255), `the strongest ripples: deeper folds, at most ${Math.round(most2 * 100)}% of opaque (${top})`); }
+
+// A cloth from a seed (24 November 2026, asked: "randomly ripple in a different direction or at least render a different
+// ripple each time its turned on, and maybe user can save a specific instance"): the same seed the same cloth; seeds
+// lean every way within LEAN_MOST; the lean wanders as it moves; the slope in range and moving slowly whatever the seed;
+// a frame never deeper than the plain cloth's, so every colour measured above holds.
+check(cleanSeed(12345) === 12345 && cleanSeed('9ix') === parseInt('9ix', 36) && cleanSeed(SEED_MOST) === SEED_MOST, 'a seed: a whole number, or its base 36');
+for (const v of [0, -1, 1.5, SEED_MOST + 1, 'ZZ', '1234567', '', null, true, 'a-b']) check(cleanSeed(v) === null, `not a seed: ${JSON.stringify(v)}`);
+check(Array.from({ length: 50 }, newSeed).every((n) => cleanSeed(n) === n) && new Set(Array.from({ length: 50 }, newSeed)).size > 45, 'new seeds: each a seed, and different');
+check(eq(clothOf(777), clothOf(777)) && eq(clothOf(null), clothOf(undefined)) && clothOf(null).lean === 0, 'the same seed, the same cloth; none, the cloth as it was');
+check(drapeSlope(130, 240, 7) === drapeSlope(130, 240, 7, clothOf(null)), 'no seed: the slope exactly as before');
+const leans = Array.from({ length: 40 }, (_, i) => (clothOf(1000 + i * 7919).lean * 180) / Math.PI);
+check(Math.min(...leans) < -LEAN_MOST / 2 && Math.max(...leans) > LEAN_MOST / 2 && leans.every((l) => Math.abs(l) <= LEAN_MOST), `seeds lean every way, within ${LEAN_MOST} degrees (${Math.min(...leans).toFixed(0)} to ${Math.max(...leans).toFixed(0)})`);
+const look = (c, t) => { const v = []; for (let y = 0; y < 600; y += 40) for (let x = 0; x < 800; x += 40) v.push(drapeSlope(x, y, t, c)); return v; };
+const apart = (a, b) => a.reduce((n, x, i) => n + Math.abs(x - b[i]), 0) / a.length;
+check(apart(look(clothOf(11), 30), look(clothOf(12), 30)) > 0.3, `two seeds, two different cloths (${apart(look(clothOf(11), 30), look(clothOf(12), 30)).toFixed(2)} apart on average)`);
+for (const seed of [1, 4242, 99991, SEED_MOST]) {
+  const c = clothOf(seed), a = look(c, 50), frame = apart(a, look(c, 50.1)), minute = apart(a, look(c, 110));
+  check(a.every((x) => x >= -1 && x <= 1) && Math.min(...a) < -0.4 && Math.max(...a) > 0.4 && frame < 0.02 && minute > 0.2, `seed ${seed}: the slope in range, moving slowly (${frame.toFixed(3)} a frame, ${minute.toFixed(2)} in a minute)`);
+}
+{ const c = clothOf(31337), turnAt = (t) => c.lean + c.wander * Math.sin((2 * Math.PI * t) / c.wanderPeriod + c.wanderPhase), most = Math.max(...Array.from({ length: 60 }, (_, i) => Math.abs(turnAt(i * 10) - turnAt(0))));
+  check(c.wander > 0 && most * 180 / Math.PI > 15, `the lean wanders as it moves (up to ${(most * 180 / Math.PI).toFixed(0)} degrees in ten minutes)`); }
+{ const w3 = 40, h3 = 30, px3 = drawDrape(new Uint8ClampedArray(w3 * h3 * 4), w3, h3, 12, 9, true, DRAPE_STRENGTH, null, clothOf(5150));
+  let top = 0; for (let k = 3; k < px3.length; k += 4) top = Math.max(top, px3[k]);
+  check(top > 0 && top <= Math.ceil(Math.max(...drapeAlphas(true)) * 255), `a seeded frame no deeper than the plain cloth's (${top})`); }
 
 // Favourites.
 check(eq(cleanFavourites(['#ABC', 'aabbcc', 'nope', '#ffffb6', 3]), ['#aabbcc', '#ffffb6']), 'favourites: cleaned, each once');

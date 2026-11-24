@@ -4,7 +4,8 @@
 - [x] A ring of hues to pick the accent's (`#ownRing`, "auto" back to what is worked out): only the hue picked, its lightness still fitted; the pop takes it too; kept on the device and sent in `ownFx` (`-h<degrees>`).
 - [x] A ripples slider (0 to 200%), this device's alone, a phone starting at 130%; every token measured at the strength chosen.
 - [x] `test:tint`, `test:offline` part `own`, the browser suite's "your colour's switches from the hub".
-- [ ] Seen on the iPhone: a finger dragged round the ring, the slider, the stronger ripples.
+- [x] A different ripple each time Your colour is turned on (`clothOf`: a seed's lean, wander and folds), "⟳ new ripple", and "☆ keep this ripple" sent in `ownFx` as `-r<seed>` (`REVIEW.md` 191).
+- [ ] Seen on the iPhone: a finger dragged round the ring, the slider, the stronger ripples, a new one each time and one kept.
 
 ## Pop and glow on Your colour (24 November 2026, asked; `REVIEW.md` 189)
 

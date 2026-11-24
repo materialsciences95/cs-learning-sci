@@ -3436,10 +3436,31 @@ async function ownOff(name, userAgent) {
       await p.waitForTimeout(300);
       const r4 = await rg();
       check(r4.auto === 'true' && r4.now === r0.now && r4.ripple === '1', `  "auto": the hue worked out again (${r4.now})`);
+      // A new ripple each time it is turned on, one kept (asked: "render a different ripple each time its turned on, and
+      // maybe user can save a specific instance"): the canvas names its cloth's seed.
+      const seed = () => p.evaluate(() => ({ seed: document.getElementById('drape')?.dataset.seed, kept: document.getElementById('ownKeepCloth').getAttribute('aria-pressed') }));
+      const reTheme = async () => { await p.evaluate(() => { const t = document.getElementById('theme'); t.value = 'plain'; t.dispatchEvent(new Event('change')); t.value = 'custom'; t.dispatchEvent(new Event('change')); }); await p.waitForTimeout(300); };
+      const s0 = await seed();
+      await reTheme();
+      const s1 = await seed();
+      await p.evaluate(() => document.getElementById('ownNewCloth').click());
+      await p.waitForTimeout(200);
+      const s2 = await seed();
+      check(s0.seed && s1.seed && s1.seed !== s0.seed && s2.seed !== s1.seed && s0.kept === 'false', `  a new ripple each time it is turned on, and with "new ripple" (${s0.seed} → ${s1.seed} → ${s2.seed})`);
+      await p.evaluate(() => document.getElementById('ownKeepCloth').click());
+      await reTheme();
+      const s3 = await seed();
+      await start();
+      const s4 = await seed();
+      check(s3.seed === s2.seed && s3.kept === 'true' && s4.seed === s2.seed && s4.kept === 'true', `  one kept: the same each time it is turned on, and after a reload with the server still off (${s3.seed}, ${s4.seed})`);
+      await p.evaluate(() => document.getElementById('ownKeepCloth').click());
+      await reTheme();
+      const s5 = await seed();
+      check(s5.seed !== s2.seed && s5.kept === 'false', `  let go of: a new one again (${s5.seed})`);
       if (!phone) {
         await p.keyboard.press('Alt+8');
         await p.waitForSelector('.lookMenu', { timeout: 5000 });
-        const lk = await p.evaluate(() => ({ lines: [...document.querySelectorAll('.lookMenu .lookList button')].map((b) => b.dataset.value).filter((v) => v === 'yellow' || v === 'custom'), box: !!document.querySelector('.lookMenu #ownBox:not([hidden])'), fx: !!document.querySelector('.lookMenu #ownBox #ownPop') && !!document.querySelector('.lookMenu #ownBox #ownGlow') && !!document.querySelector('.lookMenu #ownBox #ownRing') && !!document.querySelector('.lookMenu #ownBox #ownRipple') }));
+        const lk = await p.evaluate(() => ({ lines: [...document.querySelectorAll('.lookMenu .lookList button')].map((b) => b.dataset.value).filter((v) => v === 'yellow' || v === 'custom'), box: !!document.querySelector('.lookMenu #ownBox:not([hidden])'), fx: !!document.querySelector('.lookMenu #ownBox #ownPop') && !!document.querySelector('.lookMenu #ownBox #ownGlow') && !!document.querySelector('.lookMenu #ownBox #ownRing') && !!document.querySelector('.lookMenu #ownBox #ownRipple') && !!document.querySelector('.lookMenu #ownBox #ownKeepCloth') }));
         await p.evaluate(() => { const i = document.getElementById('ownHex'); i.value = '#2a1f3d'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
         await p.keyboard.press('Escape');
         const after = await look(p);

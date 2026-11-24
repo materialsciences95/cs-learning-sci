@@ -246,14 +246,48 @@ export const FOLDS = [
 ];
 const TAU = Math.PI * 2;
 const SLOPE_MOST = FOLDS.reduce((n, f) => n + (f.amp * TAU) / f.wave, 0);
+// One cloth of many (24 November 2026, asked: "can it also randomly ripple in a different direction or at least render
+// a different ripple each time its turned on, and maybe user can save a specific instance"): a whole number, the seed,
+// makes the cloth's lean (up to LEAN_MOST degrees from hanging straight, either way), how far and how slowly that lean
+// wanders as it moves (so the ripples turn now one way, now another, over minutes), and for each fold its width (85 to
+// 115%), its starting place and the way it travels. The same seed is the same cloth on every device; none is the cloth
+// as it was. A seed changes only the folds' shape: how deep they are, and so every colour's contrast, is the same.
+export const LEAN_MOST = 60;
+export const SEED_MOST = 2147483647;
+/** A seed as kept: a whole number from 1 to SEED_MOST, from a number or its base 36; null for anything else. */
+export function cleanSeed(v) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^[0-9a-z]{1,6}$/.test(v) ? parseInt(v, 36) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= SEED_MOST ? n : null;
+}
+/** A new seed, at random. */
+export const newSeed = () => 1 + Math.floor(Math.random() * SEED_MOST);
+const PLAIN_CLOTH = { lean: 0, wander: 0, wanderPeriod: 1, wanderPhase: 0, most: SLOPE_MOST, folds: FOLDS.map((f) => ({ ...f, dir: 1, at: 0, bendAt: 0 })) };
+/** The cloth a seed makes (see above); the cloth as it was for none. */
+export function clothOf(seed) {
+  const n = cleanSeed(seed);
+  if (n === null) return PLAIN_CLOTH;
+  let a = n >>> 0;
+  const rand = () => {   // mulberry32: the same numbers from the same seed, everywhere
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const deg = Math.PI / 180;
+  const lean = (rand() * 2 - 1) * LEAN_MOST * deg, wander = (10 + rand() * 20) * deg, wanderPeriod = 300 + rand() * 300, wanderPhase = rand() * TAU;
+  const folds = FOLDS.map((f) => ({ ...f, wave: f.wave * (0.85 + rand() * 0.3), dir: rand() < 0.5 ? -1 : 1, at: rand() * TAU, bendAt: rand() * TAU }));
+  return { lean, wander, wanderPeriod, wanderPhase, folds, most: folds.reduce((m, f) => m + (f.amp * TAU) / f.wave, 0) };
+}
 /** The cloth's slope across at (x, y) px, at t s: from -1 (a face turned from the light) to 1 (one turned to it). */
-export function drapeSlope(x, y, t) {
+export function drapeSlope(x, y, t, cloth = PLAIN_CLOTH) {
+  const turn = cloth.lean + cloth.wander * Math.sin((TAU * t) / cloth.wanderPeriod + cloth.wanderPhase);
+  const u = turn ? x * Math.cos(turn) + y * Math.sin(turn) : x, v = turn ? y * Math.cos(turn) - x * Math.sin(turn) : y;
   let s = 0;
-  for (const f of FOLDS) {
-    const bend = f.bend * Math.sin((TAU * y) / f.sway + (TAU * t) / f.period);
-    s += ((f.amp * TAU) / f.wave) * Math.cos((TAU * x) / f.wave + bend + (TAU * t) / f.drift);
+  for (const f of cloth.folds) {
+    const bend = f.bend * Math.sin((TAU * v) / f.sway + (TAU * t) / f.period + f.bendAt);
+    s += ((f.amp * TAU) / f.wave) * Math.cos((TAU * u) / f.wave + bend + (f.dir * TAU * t) / f.drift + f.at);
   }
-  return Math.max(-1, Math.min(1, (s / SLOPE_MOST) * 1.8));
+  return Math.max(-1, Math.min(1, (s / cloth.most) * 1.8));
 }
 /** How strong the cloth is: its deepest shadow, black at this much of opaque (less on dark paper), its brightest light white. */
 export const DRAPE_STRENGTH = 0.08;
@@ -294,12 +328,12 @@ export function bloomAt(x, y, W, H, t) {
  * shadow black, a light white, each at most what `drapeAlphas` gives. The theme's colours are measured on both
  * (`draped`), so text keeps its bar wherever a fold passes under it.
  */
-export function drawDrape(data, w, h, step, t, light = true, strength = DRAPE_STRENGTH, sheen = null) {
+export function drawDrape(data, w, h, step, t, light = true, strength = DRAPE_STRENGTH, sheen = null, cloth = PLAIN_CLOTH) {
   const [dark, lit] = drapeAlphas(light, strength);
   const A = sheen && rgbOf(sheen.a).map((x) => x * 255), B = sheen && rgbOf(sheen.b).map((x) => x * 255), W = w * step, H = h * step;
   for (let j = 0, k = 0; j < h; j++) {
     for (let i = 0; i < w; i++, k += 4) {
-      const x = i * step, y = j * step, s = drapeSlope(x, y, t);
+      const x = i * step, y = j * step, s = drapeSlope(x, y, t, cloth);
       if (!sheen) {
         const v = s < 0 ? 0 : 255;
         data[k] = v; data[k + 1] = v; data[k + 2] = v; data[k + 3] = Math.round(Math.abs(s) * (s < 0 ? dark : lit) * 255);
