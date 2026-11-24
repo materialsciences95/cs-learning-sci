@@ -204,6 +204,22 @@ async function run(name, phone) {
     check(await p.evaluate(() => [...document.querySelectorAll('section.pane ul.clipLines a')].some((a) => /A riff in D/.test(a.textContent)) && document.activeElement?.classList.contains('clipLine')),
       'it is listed under the Studio\'s Ideas at once, and the box is ready for the next');
     await shot(phone ? 'studio-clips-phone.png' : 'studio-clips-desktop.png');
+    if (!phone) {
+      // The quick buttons on a computer (24 November 2026, asked), each with its key small over it; off from the settings.
+      await start('README.md');
+      await until(() => document.querySelector('#composer.idle #quickRow button[data-key="themes"]')?.offsetParent, null, 10000).catch(() => {});
+      const row = await p.evaluate(() => [...document.querySelectorAll('#quickRow button[data-key]')].filter((b) => b.offsetParent).map((b) => b.dataset.key + '=' + (b.dataset.kl || '') + '/' + getComputedStyle(b, '::after').content));
+      check(row.length >= 5 && row.every((x) => /=[^/]+\/"/.test(x)), `on a computer the quick buttons are over the note box, each with its key written over it (${row.join(', ')})`);
+      await shot('quick-row-desktop.png');
+      await p.evaluate(() => document.getElementById('dquickToggle').click());
+      check(await p.evaluate(() => !document.querySelector('#quickRow')?.offsetParent), '  and "quick buttons on a computer" in the settings puts them away');
+      await p.evaluate(() => document.getElementById('dquickToggle').click());
+      await p.keyboard.press('Control+8');
+      await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
+      await p.evaluate(() => document.activeElement?.blur());
+      await p.keyboard.press('Escape');
+      check(await p.evaluate(() => document.getElementById('gate').hidden), '  Escape closes the Look');
+    }
 
     // The hub's process stopped.
     await start('app:chordbook');

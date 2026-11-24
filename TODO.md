@@ -62,7 +62,7 @@ Asked: "formats much better for highlighted pdf but want to go further, is it ma
 - [x] Gauntlet pages listed as `"site": "gauntlet"`, not `made` (they could not be kept on a device). `make test` recorded.
 - [x] Clips typed in the Studio's Ideas: markdown like a note (the engine's keys, pictures, links), `Clips/<words>.md` with Focus Aid's front matter (`title`, `tags`) and `id`, `source`, `created`, `updated`; the Kind Clips; a clip wherever Focus Aid's are (sheets' clip rows and replies). `test:apps`.
 - [ ] A clip edited in place from the hub, and two clips of one `id` shown as one (ORGANIZATION.md, Section 12, step 3).
-- [ ] Escape closes any overlay, asking where something would be lost; the quick buttons on a computer with their keys' letters (asked the same day; in hand).
+- [x] Escape closes any overlay (any dialog with a close, Organize), asking first where words were typed; the quick buttons on a computer with their keys in signs over them, "quick buttons on a computer" in the settings (`REVIEW.md` 209). `test:offline` part `quick` brought up to date with REVIEW.md 202.
 
 ## Chordbook and The Gauntlet, apps of the hub; apps open on the right (24 November 2026, asked; `REVIEW.md` 207)
 

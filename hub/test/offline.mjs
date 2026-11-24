@@ -3780,6 +3780,24 @@ async function keysOff(name) {
     await shot('keys-list-desktop.png');
     await p.keyboard.press('Shift+Slash');
     check(await p.evaluate(() => document.getElementById('gate').hidden), '  and "?" again closes it');
+    // Escape closes what is in front wherever the focus is (24 November 2026, asked), asking first where words were typed.
+    await p.keyboard.press('Shift+Slash');
+    await until(() => document.querySelector('#gate:not([hidden]) .keysCard'));
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('Escape');
+    check(await p.evaluate(() => document.getElementById('gate').hidden), '  Escape closes the list of keys, the focus anywhere');
+    await p.keyboard.press('Control+8');
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('Escape');
+    check(await p.evaluate(() => document.getElementById('gate').hidden), '  and the Look (Ctrl+8)');
+    await p.evaluate(() => { [...document.querySelectorAll('a, button')].find((x) => /^organize…/.test(x.textContent.trim()))?.click(); });
+    const orgOpen = await until(() => document.body.classList.contains('organizing'), null, 8000).then(() => true, () => false);
+    if (orgOpen) {
+      await p.evaluate(() => document.activeElement?.blur());
+      await p.keyboard.press('Escape');
+      check(await p.evaluate(() => !document.body.classList.contains('organizing')), '  and Organize, its draft kept');
+    } else check(false, '  Organize opened from the settings, to be closed by Escape');
   } catch (e) { check(false, 'keys: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
@@ -3835,36 +3853,37 @@ async function quickOff(name, userAgent) {
     await settle(600);
     const asked = await p.evaluate(() => ({ row: getComputedStyle(document.getElementById('quickRow')).display, quick: getComputedStyle(document.getElementById('bareQuick')).display }));
     if (shots) await p.screenshot({ path: join(shots, 'quick-asked.png') });
-    await p.tap('#bareFull');   // full screen: ⚡ beside its toggle still
+    await p.tap('#bareFull');   // full screen: the toggle, ⚡ and find only with the bars out (CLAUDE.md, "Full screen on a phone"; REVIEW.md 202)
     await settle(500);
     const full = await p.evaluate(() => ({ bare: document.body.classList.contains('bare'), quick: getComputedStyle(document.getElementById('bareQuick')).display, row: getComputedStyle(document.getElementById('quickRow')).display }));
-    await p.tap('#bareQuick');
-    await settle(300);
-    const fullOut = await p.evaluate(() => getComputedStyle(document.getElementById('quickRow')).display);
     if (shots) await p.screenshot({ path: join(shots, 'quick-full.png') });
-    await p.tap('#bareQuick');
-    // The hamburger brings out the list over the page, and the search button opens the search, in either mode; neither
-    // changes the mode, nor puts the bars back.
+    // Over a full-screen page, the way around of the mode in use (24 November 2026; CLAUDE.md, "Full screen on a phone"):
+    // in list mode ☰ brings out the list over the page, in search mode the magnifier opens the search; neither changes
+    // the mode, nor puts the bars back.
     const nav = async () => {
       const mode = await p.evaluate(() => ({ nav: document.body.classList.contains('seek') ? 'search' : 'list', seek: document.body.classList.contains('seek') }));
-      await p.tap('#bareNav'); await settle(400);
-      const list = await p.evaluate(() => ({ side: document.body.classList.contains('m-side'), seek: document.body.classList.contains('seek'), bare: document.body.classList.contains('bare'), tree: !!document.querySelector('#tree')?.offsetHeight }));
-      await p.touchscreen.tap(375, 420); await settle(400);   // the page beside the drawer: it goes, as any drawer
-      const listGone = await p.evaluate(() => ({ side: document.body.classList.contains('m-side'), seek: document.body.classList.contains('seek') }));
-      await p.tap('#bareSeek'); await settle(400);
-      const search = await p.evaluate(() => ({ open: !document.getElementById('seek').hidden, bare: document.body.classList.contains('bare') }));
-      await p.keyboard.press('Escape'); await settle(300);
-      const after = await p.evaluate(() => ({ nav: document.body.classList.contains('seek') ? 'search' : 'list', seek: document.body.classList.contains('seek'), shut: document.getElementById('seek').hidden }));
-      check(list.side && !list.seek && list.bare && list.tree && !listGone.side && listGone.seek === mode.seek && search.open && search.bare && after.nav === mode.nav && after.seek === mode.seek && after.shut,
-        `  over a full-screen page in ${mode.nav} mode: ☰ brings out the list and takes it back, the search button opens the search, and the mode is as it was (${JSON.stringify({ list, listGone, search, after })})`);
+      const shown = await p.evaluate(() => ({ nav: getComputedStyle(document.getElementById('bareNav')).display !== 'none', seek: getComputedStyle(document.getElementById('bareSeek')).display !== 'none' }));
+      let did = {};
+      if (!mode.seek) {
+        await p.tap('#bareNav'); await settle(400);
+        did = await p.evaluate(() => ({ side: document.body.classList.contains('m-side'), bare: document.body.classList.contains('bare'), tree: !!document.querySelector('#tree')?.offsetHeight }));
+        await p.touchscreen.tap(375, 420); await settle(400);   // the page beside the drawer: it goes, as any drawer
+      } else {
+        await p.tap('#bareSeek'); await settle(400);
+        did = await p.evaluate(() => ({ open: !document.getElementById('seek').hidden, bare: document.body.classList.contains('bare') }));
+        await p.keyboard.press('Escape'); await settle(300);
+      }
+      const after = await p.evaluate(() => ({ seek: document.body.classList.contains('seek'), side: document.body.classList.contains('m-side'), shut: document.getElementById('seek').hidden }));
+      const ok = mode.seek ? shown.seek && !shown.nav && did.open && did.bare : shown.nav && !shown.seek && did.side && did.bare && did.tree;
+      check(ok && after.seek === mode.seek && !after.side && after.shut, `  over a full-screen page in ${mode.nav} mode: its own way around shows and works, and the mode is as it was (${JSON.stringify({ shown, did, after })})`);
     };
     await nav();
     await p.evaluate(() => document.getElementById('navToggle').click()); await settle(300); await p.keyboard.press('Escape'); await p.evaluate(() => document.getElementById('backdrop')?.click()); await settle(300);
     await nav();
     await p.evaluate(() => document.getElementById('navToggle').click()); await settle(300); await p.keyboard.press('Escape'); await p.evaluate(() => document.getElementById('backdrop')?.click()); await settle(300);
-    await p.tap('#bareFull');
+    await p.evaluate(() => document.getElementById('bare').click());   // the bars back (the note box's toggle: #bareFull is away in full screen)
     await settle(500);
-    check(full.bare && full.quick !== 'none' && full.row === 'none' && fullOut !== 'none', `  in full screen too: ⚡ beside its toggle, the row out once pressed (${JSON.stringify(full)}, ${fullOut})`);
+    check(full.bare && full.quick === 'none' && full.row === 'none', `  in full screen ⚡ is away with the toggle, the row with it (${JSON.stringify(full)})`);
     await p.tap('#bareQuick');
     await settle(300);
     const r0 = await row();

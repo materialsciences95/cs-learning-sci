@@ -971,6 +971,7 @@ function applyView() {
   $('turnToggle').setAttribute('aria-pressed', view.scrollTurn);
   $('fullToggle').setAttribute('aria-pressed', view.phoneFull !== false);
   $('qbarToggle').setAttribute('aria-pressed', view.quickBar !== false);
+  $('dquickToggle').setAttribute('aria-pressed', view.deskQuick !== false);
   barHook?.();
   store.set('view', view);
   dressBooks();
@@ -986,6 +987,7 @@ $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
 $('fullToggle').onclick = () => { view.phoneFull = view.phoneFull === false; applyView(); paintBare(); };   // see readingKey
 $('qbarToggle').onclick = () => { view.quickBar = view.quickBar === false; applyView(); };   // see placeBar
+$('dquickToggle').onclick = () => { view.deskQuick = view.deskQuick === false; applyView(); };   // see placeBar: the quick row on a computer
 $('smaller').onclick = () => { view.fs = Math.max(14, view.fs - 1); applyView(); };
 $('bigger').onclick = () => { view.fs = Math.min(28, view.fs + 1); applyView(); };
 applyView();
@@ -2448,6 +2450,29 @@ function showGate(title, build, canClose) {
   card.querySelector('input, button')?.focus();
 }
 function closeGate() { leaveGate(); gate.hidden = true; gate.replaceChildren(); }
+// Escape closes whatever is in front (24 November 2026, asked: "escape key to close any overlays like theme or ?
+// shortcuts key or organize, with confirmation if necessary"), wherever the focus is: a dialog that can be closed (its
+// "close"), once its own Escape had its say (a field emptied, a box of its own closed: they prevent the default). One
+// where something was typed and not kept asks first: the first Escape says so in it, a second leaves it.
+// Typed: a text field of the dialog written in since it opened (the Look's controls apply as they change: nothing to lose).
+gate.addEventListener('input', (e) => { if (e.target.matches?.('input[type="text"], input:not([type]), input[type="search"], input[type="url"], input[type="email"], input[type="password"], textarea, [contenteditable="true"]')) e.target.closest('.card')?.setAttribute('data-typed', '1'); });
+const gateTyped = (card) => card.dataset.typed && !card.classList.contains('lookMenu') && [...card.querySelectorAll('input, textarea, [contenteditable="true"]')].some((f) => f.offsetParent && (f.isContentEditable ? f.textContent.trim() : f.type !== 'password' && f.type !== 'checkbox' && f.type !== 'radio' && f.type !== 'range' && f.value.trim()));
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  if (gate.hidden) { if (org && !document.querySelector('#itemMenu:not([hidden])')) { e.preventDefault(); if (org.side && !org.side.hidden) orgCloseSide(); else closeOrganize(); } return; }   // Organize, its draft kept as it goes
+  const card = gate.querySelector(':scope > .card'), x = card?.querySelector(':scope > button.x');
+  if (!card || !x) return;   // one that cannot be closed (unlocking, a step under way)
+  if (e.target.matches?.('input[type="search"]') && e.target.value) return;   // the box is emptied first
+  e.preventDefault();
+  if (gateTyped(card) && !card.dataset.leaving) {
+    card.dataset.leaving = '1';
+    const say = el('p', 'sub escSays', 'What was typed here is not kept. Escape again to leave it, or go on.');
+    say.setAttribute('role', 'status');
+    card.append(say);
+    return;
+  }
+  x.click();
+});
 // Leaving the hub (21 November 2026, asked; REVIEW.md 152): before any link to somewhere outside the hub's own address
 // is followed, a small dialog shows the whole address, and only "Open" opens it (in a tab of its own, with nothing of
 // the hub's address sent along). Every way out goes through here: links in the reader's own page are caught by one
@@ -22254,7 +22279,11 @@ for (const id of Object.keys(QUICK_ICON)) {
   b.dataset.key = id;
   b.innerHTML = QUICK_ICON[id];
   const k = SHORTCUTS.find((x) => x.id === id);
-  b.title = QUICK_SAYS[id] + (k && !touch.matches ? ` (${keyLabel(k.keys[0], /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''))})` : '');   // a touch screen has no keys to name (REVIEW.md 66); MAC is set further down
+  const said = k ? keyLabel(k.keys[0], /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')) : '';
+  b.title = QUICK_SAYS[id] + (said && !touch.matches ? ` (${said})` : '');   // a touch screen has no keys to name (REVIEW.md 66); MAC is set further down
+  // Drawn small over the button on a computer, as the flyout's letters are (body.dquick): the key in signs, so it fits
+  // over a button (the title says it in full).
+  if (said) b.dataset.kl = said.replace(/Ctrl\+/g, '⌃').replace(/Shift\+/g, '⇧').replace(/Alt\+/g, '⌥').replace(/Space$/, '␣').replace(/Tab$/, '⇥').replace(/\+$/, '+').replace(/\+(?=.)/g, '');
   b.setAttribute('aria-label', b.title);
   quickRow.append(b);
 }
@@ -22282,8 +22311,13 @@ $('composer').querySelector('.inner').prepend(quickRow);
 // while, or the list, ⋯ and the notes would be out of reach (seatBar, from paintQuickRow, which runs as the note box
 // goes idle or busy and as what is in front changes).
 const BAR_HOME = ['mBack', 'mFiles', 'mHead', 'mTools', 'mFind', 'mNotes', 'mMore'];
+// On a computer (24 November 2026, asked: "the quick action buttons that are on phone w a toggle to keep it on in
+// settings, on desktop, with a tiny letter above them like on the highlight flyout to show their corresponding keyboard
+// shortcuts"): the same row over the idle note box, each button's key drawn small over it, while "quick buttons on a
+// computer" is on (view.deskQuick, this device's, on unless switched off: body.dquick). The top bar's own buttons stay.
 function placeBar() {
   document.body.classList.toggle('qbar', phone.matches && view.quickBar !== false);
+  document.body.classList.toggle('dquick', !phone.matches && view.deskQuick !== false);
   paintQuickRow();
 }
 const barInRow = () => $('mFiles').parentElement === quickRow;
@@ -22369,7 +22403,7 @@ function setQuickOpen(on) {
 }
 function paintQuickRow() {
   seatBar();
-  if (!phone.matches) return;
+  if (!phone.matches && !document.body.classList.contains('dquick')) return;
   const a = activeDoc() || '', tabs = state.panes[state.active]?.tabs || [];
   const doc = document.body.classList.contains('fullable'), below = document.body.classList.contains('qbar');
   quickRow.classList.toggle('shut', doc && !quickOpen && !below);
