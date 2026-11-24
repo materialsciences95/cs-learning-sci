@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,keys,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,look,keys,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -170,6 +170,31 @@ function listPdf() {
 mkdirSync(join(ws, 'lists'), { recursive: true });
 writeFileSync(join(ws, 'lists', 'form.pdf'), listPdf());
 writeFileSync(join(ws, 'outside', 'links.txt'), 'https://outside.example/a-saved-page\n');
+
+// A highlight's look kept (part "look", 24 November 2026, asked: links, bold, headings, hierarchy kept "so it feels like
+// rtf"): one page with a heading in a large type, a bold label, an italic line, a list, a link over words and a paragraph.
+function lookPdf() {
+  const objs = [], add = (x) => objs.push(x), line = (f, size, y, t) => `BT /${f} ${size} Tf 72 ${y} Td (${t}) Tj ET`;
+  const one = [line('F2', 28, 318, 'Letters of Intent'), 'BT /F2 12 Tf 72 280 Td (Full Name) Tj /F1 12 Tf ( * [Text field]) Tj ET', line('F3', 12, 264, 'If you reside in more than one place.'),
+    line('F1', 12, 232, '- Your current role'), line('F1', 12, 216, '- Your country'), line('F1', 12, 184, 'See the application page for more.'),
+    line('F1', 12, 150, 'A plain paragraph in the page\'s own size, as most of its words are, to measure'), line('F1', 12, 136, 'the headings by: this line and the one above it are the page\'s body.')].join('\n');
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('<< /Type /Pages /Kids [4 0 R] /Count 1 >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 360] /Contents 5 0 R /Resources << /Font << /F1 3 0 R /F2 6 0 R /F3 7 0 R >> >> /Annots [8 0 R] >>');
+  add(`<< /Length ${one.length} >>\nstream\n${one}\nendstream`);
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>');
+  add('<< /Type /Annot /Subtype /Link /Rect [96 180 204 196] /Border [0 0 0] /A << /S /URI /URI (https://example.com/apply) >> >>');
+  let out = '%PDF-1.4\n';
+  const at = [];
+  objs.forEach((o, i) => { at.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  return Buffer.from(out + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1');
+}
+mkdirSync(join(ws, 'look'), { recursive: true });
+writeFileSync(join(ws, 'look', 'form.pdf'), lookPdf());
 
 let server;
 async function startHub() {
@@ -3007,6 +3032,63 @@ async function spreadOff(name, userAgent, phone) {
   }
 }
 
+// A PDF highlight keeps the look of its words (part "look", 24 November 2026, asked): made with the hub in reach, its
+// `quoteMd` holds the heading, the bold label, the italic line, the list and the link; the notes panel draws them; the
+// hub keeps the field; and with the hub's process stopped the panel still draws them from what the device holds.
+async function lookOff(name, userAgent, phone) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+  await startHub();
+  const ctx = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 } }), serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const doc = 'look/form.pdf';
+  const opened = () => until(() => document.querySelector('.mg-selectable') && [...document.querySelectorAll('.pdfpage .pdftext')].some((t) => /Your country/.test(t.textContent)), null, 30000);
+  const mine = () => p.evaluate(async (d) => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return (store.get('notes:' + root) || []).filter((n) => n.doc === d); }, doc);
+  const drawn = () => p.evaluate(() => { const q = document.querySelector('.note .quote'); return q ? { rich: q.classList.contains('rich'), h1: q.querySelector('.nh1')?.textContent || '', bold: [...q.querySelectorAll('strong')].map((x) => x.textContent), em: [...q.querySelectorAll('em')].map((x) => x.textContent), items: [...q.querySelectorAll('li')].map((x) => x.textContent), link: q.querySelector('a')?.getAttribute('href') || '', style: getComputedStyle(q).fontStyle } : null; });
+  try {
+    await p.goto(base + '/');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await p.goto(base + '/?doc=' + encodeURIComponent(doc));
+    await opened();
+    const at = (x, y) => p.evaluate(([x, y]) => { const r = document.querySelector('.pdfpage[data-n="1"]').getBoundingClientRect(); return { x: r.left + (x / 612) * r.width, y: r.top + ((360 - y) / 360) * r.height }; }, [x, y]);
+    const from = await at(73, 330), to = await at(380, 138);
+    await p.mouse.move(from.x, from.y); await p.mouse.down(); await p.mouse.move(to.x, to.y, { steps: 14 }); await p.mouse.up();
+    await until(() => { const f = document.getElementById('flyout'); return f && !f.hidden && f.querySelector('.mg-fl-sw'); }, null, 5000).catch(() => {});
+    await p.evaluate(() => document.querySelector('#flyout .mg-fl-sw')?.click());
+    let n = [];
+    for (let i = 0; i < 60 && !n.length; i++) { await p.waitForTimeout(150); n = await mine(); }
+    const md = n[0]?.quoteMd || '';
+    check(md.startsWith('# Letters of Intent\n\n') && md.includes('**Full Name** \\* \\[Text field\\]') && md.includes('*If you reside in more than one place.*') && md.includes('- Your current role\n- Your country') && md.includes('See [the application page](https://example.com/apply) for more.'),
+      `the highlight keeps its look as markdown: the heading, the bold label, the italic line, the list, the link (${JSON.stringify(md)})`);
+    check(/^Letters of Intent\n/.test(n[0]?.quote || '') && !/\*\*|^#|\]\(/m.test(n[0]?.quote || ''), `its quote stays the plain words (${JSON.stringify(n[0]?.quote)})`);
+    await until(() => document.querySelector('.note .quote.rich'), null, 5000).catch(() => {});
+    const on = await drawn();
+    check(on?.rich && on.h1 === 'Letters of Intent' && on.bold.includes('Full Name') && on.em.some((x) => x.includes('If you reside')) && on.items.join('|') === 'Your current role|Your country' && on.link === 'https://example.com/apply' && on.style === 'normal', `the notes panel draws the words with their look (${JSON.stringify(on)})`);
+    let onHub = [];
+    for (let i = 0; i < 80 && !onHub.length; i++) { await p.waitForTimeout(200); try { onHub = JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8')).filter((x) => x.doc === doc); } catch { /* being written */ } }
+    check(onHub[0]?.quoteMd === md, `the hub keeps the look beside the quote (${JSON.stringify(onHub[0]?.quoteMd?.slice(0, 40))})`);
+    // Kept, then the hub stopped: opened again from the device, the look is still drawn.
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    const keep = p.locator('button', { hasText: 'keep all documents' });
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000).catch(() => {});
+    await p.waitForTimeout(800);
+    await stopHub();
+    await p.goto(base + '/?doc=' + encodeURIComponent(doc));
+    await opened().catch(() => {});
+    await until(() => document.querySelector('.note .quote.rich'), null, 10000).catch(() => {});
+    const off = await drawn();
+    check(off?.rich && off.h1 === 'Letters of Intent' && off.items.length === 2 && off.link === 'https://example.com/apply', `with the hub stopped, the panel still draws the look (${JSON.stringify(off)})`);
+    if (shots) await p.screenshot({ path: join(shots, `look-${phone ? 'phone' : 'desktop'}.png`) });
+  } finally {
+    await ctx.close();
+    if (server.exitCode === null && server.signalCode === null) await stopHub();
+  }
+}
+
 // Writings joined to the hub (part "wrjoin", 24 November 2026, asked): a PDF highlight keeps its lines and Writings shows
 // them; the job app's applications are offered, not made, and those made are taken out together; a document linked to a
 // piece is in its top corner and opens in a tab; the theme turns from the app; the app follows the hub going away and
@@ -3045,8 +3127,9 @@ async function wrJoinOff(name, userAgent, phone) {
       let n = [];
       for (let i = 0; i < 40 && !n.length; i++) { await p.waitForTimeout(150); n = await p.evaluate(async (d) => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return (store.get('notes:' + root) || []).filter((x) => x.doc === d); }, doc); }
       check(n[0]?.quote === 'Please list:\n- Your current role\n- Your country\n\nAfter the list, a paragraph that runs on here.', `a highlight over a PDF's list keeps a line for each item and the paragraph after it apart (${JSON.stringify(n[0]?.quote)})`);
-      const shown = await p.evaluate(() => { const q = document.querySelector('.note .quote'); return q ? { ws: getComputedStyle(q).whiteSpace, lines: Math.round(q.getBoundingClientRect().height / parseFloat(getComputedStyle(q).lineHeight || '20')) } : null; });
-      check(shown?.ws === 'pre-line', `the notes panel shows its lines (${JSON.stringify(shown)})`);
+      // A list on it: the look kept too (part "look"), drawn as items; without a look, the plain words with their lines.
+      const shown = await p.evaluate(() => { const q = document.querySelector('.note .quote'); return q ? { ws: getComputedStyle(q).whiteSpace, items: q.querySelectorAll('li').length, rich: q.classList.contains('rich') } : null; });
+      check(shown?.rich ? shown.items === 2 : shown?.ws === 'pre-line', `the notes panel shows its lines (${JSON.stringify(shown)})`);
       for (let i = 0; i < 40; i++) { if (JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8')).length) break; await p.waitForTimeout(200); }
     }
     // Writings opened: the applications offered, none made.
@@ -4041,6 +4124,7 @@ try {
   if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
   if (runs('wrjoin')) await wrJoinOff('[writings joined, a computer] ', null, false);
   if (runs('wrjoin')) await wrJoinOff('[writings joined, as an iPhone] ', IPHONE, true);
+  if (runs('look')) await lookOff('[a highlight\'s look, a computer] ', null, false);
   if (runs('keys')) await keysOff('[keys] ');
   if (runs('quick')) await quickOff('[quick, a phone] ', null);
   if (runs('quick')) await quickOff('[quick, as an iPhone] ', IPHONE);

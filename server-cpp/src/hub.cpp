@@ -2518,6 +2518,10 @@ static cJSON *clean_engine_anchor(const cJSON *from) {
   }
   return a;
 }
+// A highlight's words as markdown with their look (`quoteMd`, 24 November 2026; hub/js/lines.js `richQuote`): any text,
+// at most 60,000 bytes (three times what a quote is cut to elsewhere: the marks and the links' addresses), not empty.
+static bool quote_md_ok(const string &md) { return !md.empty() && md.size() <= 60000; }
+
 static cJSON *clean_mg(const cJSON *in) {
   if (!cJSON_IsObject(in)) return nullptr;
   const string doc = str_of(in, "doc");
@@ -6954,6 +6958,9 @@ static http::Response answer(http::Request &req) {
     cJSON_AddStringToObject(note, "heading", str_of(body.p, "heading").c_str());
     cJSON_AddStringToObject(note, "headingText", str_of(body.p, "headingText").c_str());
     cJSON_AddStringToObject(note, "quote", quote.c_str());
+    // The same words as markdown, with the look they had on a PDF's page (24 November 2026; hub/js/lines.js): kept
+    // only beside a quote, and only as long as one may sensibly be.
+    if (const string md = str_of(body.p, "quoteMd"); !quote.empty() && quote_md_ok(md)) cJSON_AddStringToObject(note, "quoteMd", md.c_str());
     cJSON_AddStringToObject(note, "type", str_of(body.p, "type").c_str());
     if (cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(body.p, "anchor"))) cJSON_AddItemToObject(note, "anchor", a);
     if (cJSON *mg = clean_mg(cJSON_GetObjectItemCaseSensitive(body.p, "mg"))) cJSON_AddItemToObject(note, "mg", mg);
@@ -7014,6 +7021,7 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(copy, "anchor");
       cJSON_DeleteItemFromObjectCaseSensitive(copy, "mg");   // the engine's anchor is the other file's
       for (const char *k : {"from", "quoteFrom", "placed", "quote", "heading", "headingText"}) cJSON_DeleteItemFromObjectCaseSensitive(copy, k);
+      if (str_of(want, "quote").substr(0, 20000) != str_of(orig, "quote")) cJSON_DeleteItemFromObjectCaseSensitive(copy, "quoteMd");   // the look of other words
       const string made = new_id();
       cJSON_AddStringToObject(copy, "id", made.c_str());
       cJSON_AddStringToObject(copy, "doc", join(to_parts).c_str());
@@ -7103,6 +7111,7 @@ static http::Response answer(http::Request &req) {
         auto pl = place_of.find(id);
         if (pl != place_of.end()) {
           const cJSON *w = pl->second;
+          if (str_of(w, "quote").substr(0, 20000) != str_of(n, "quote")) cJSON_DeleteItemFromObjectCaseSensitive(n, "quoteMd");   // the look of other words
           for (const char *k : {"quote", "heading", "headingText", "anchor", "placed", "quoteFrom"}) cJSON_DeleteItemFromObjectCaseSensitive(n, k);
           cJSON_AddStringToObject(n, "quote", str_of(w, "quote").substr(0, 20000).c_str());
           cJSON_AddStringToObject(n, "heading", str_of(w, "heading").substr(0, 500).c_str());
@@ -7166,6 +7175,11 @@ static http::Response answer(http::Request &req) {
       // A moment of a sound or video file is replaced only by another: a new quote leaves it as it is.
       if (media.p) { cJSON_DeleteItemFromObjectCaseSensitive(note, "media"); cJSON_AddItemToObject(note, "media", media.p); media.p = nullptr; }
       for (const char *key : {"quote", "heading", "headingText"}) if (has_str(body.p, key)) set_str(note, key, str_of(body.p, key));
+      // A new quote comes with its own look (quoteMd), or with none: the old one is for the old words.
+      if (has_str(body.p, "quote") || has_str(body.p, "quoteMd")) {
+        cJSON_DeleteItemFromObjectCaseSensitive(note, "quoteMd");
+        if (const string md = str_of(body.p, "quoteMd"); quote_md_ok(md) && !str_of(note, "quote").empty()) cJSON_AddStringToObject(note, "quoteMd", md.c_str());
+      }
       // A new quote comes with its own anchor, or with none: the old one is for the old quote.
       if (a || has_str(body.p, "quote")) cJSON_DeleteItemFromObjectCaseSensitive(note, "anchor");
       if (a) { cJSON_AddItemToObject(note, "anchor", a); a = nullptr; }

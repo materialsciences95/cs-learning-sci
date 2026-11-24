@@ -12,7 +12,7 @@ import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf a
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
-import { copySet, copyMarkdown, writeRich } from './js/copy.js';
+import { copySet, copyMarkdown, writeRich, quoteMdBlock } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth } from './js/sync.js';
@@ -26,7 +26,7 @@ const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
-import { shapedQuote } from './js/lines.js';
+import { shapedQuote, richQuote, charStyles, pdfRuns, pdfLinkBoxes } from './js/lines.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
 import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
@@ -10836,6 +10836,30 @@ async function drawPdf(pane, path, box, bar, copy) {
     }
     return read.get(unit);
   };
+  // The look of a page's words (24 November 2026, asked: a highlight "maintain[s] both links, bolding, header (h1-4)
+  // sizing, hierarchy etc"; js/lines.js): PDF.js's runs of text with their fonts and its links, matched to the engine's
+  // letters by where each is. Read only when a highlight is made on the page, kept for the last few dozen.
+  const looks = new Map();
+  const fontNames = async (page, ids) => {
+    const one = (id) => new Promise((done) => { try { page.commonObjs.get(id, (f) => done(f?.name || '')); } catch { done(''); } });
+    const wait = (ms) => new Promise((done) => setTimeout(() => done(null), ms));
+    let names = await Promise.race([Promise.all(ids.map(one)), wait(600)]);
+    // A page not drawn lately: its fonts come with its drawing's instructions, read once (nothing is drawn).
+    if (!names) { await page.getOperatorList().catch(() => {}); names = await Promise.race([Promise.all(ids.map(one)), wait(600)]); }
+    return Object.fromEntries(ids.map((id, i) => [id, names?.[i] || '']));
+  };
+  const lookOf = (unit) => {
+    if (!looks.has(unit)) {
+      looks.set(unit, (async () => {
+        const page = await doc.getPage(unit + 1);
+        const [t, tc, annotations] = await Promise.all([textOf(unit), page.getTextContent(), page.getAnnotations({ intent: 'display' }).catch(() => [])]);
+        const fonts = await fontNames(page, [...new Set(tc.items.map((i) => i.fontName).filter(Boolean))]);
+        return charStyles({ text: t.text, geometry: t.geometry, lines: t.lines }, pdfRuns(tc.items, tc.styles, fonts), pdfLinkBoxes(annotations));
+      })().catch((e) => { looks.delete(unit); throw e; }));
+      if (looks.size > 48) looks.delete(looks.keys().next().value);
+    }
+    return looks.get(unit);
+  };
   const recolour = async (canvas, view, unit, theme) => {
     const t = await textOf(unit);
     await mg.recolourer.apply(canvas, mg.lib.pageJob(theme, { images: t.images, lines: t.lines?.map((l) => l.bbox), ocr: t.ocr, needsOcr: t.needsOcr, pageBox: mg.summary.units[unit].pageBox }, mg.lib.pdfjsToPx(view, 1)));
@@ -11010,7 +11034,12 @@ async function drawPdf(pane, path, box, bar, copy) {
               of: scroller, clear: () => selection.clear(),
               fields: async () => {
                 const [anchor, ...more] = await Promise.all(cuts.map((c) => engine.createAnchor(c.unit, c.start, c.end)));
-                return { mg: { doc: summary.info.fingerprint, anchor, ...(more.length ? { more } : {}) }, heading: '', headingText: first === last ? 'page ' + (first + 1) : `pages ${first + 1}\u2013${last + 1}` };
+                // The same words with their look as markdown (js/lines.js richQuote): what of it is known within a moment
+                // or two; a page whose look could not be read still gives its headings by size and its lists.
+                const seen = await Promise.race([Promise.all(cuts.map((c) => lookOf(c.unit).catch(() => null))), new Promise((done) => setTimeout(() => done([]), 2500))]);
+                let quoteMd = '';
+                try { quoteMd = richQuote(cuts.map((c, i) => ({ text: textNow(c.unit) ?? '', lines: lineMap.get(c.unit), start: c.start, end: c.end, look: seen[i] || null }))); } catch { /* the plain words only */ }
+                return { mg: { doc: summary.info.fingerprint, anchor, ...(more.length ? { more } : {}) }, heading: '', headingText: first === last ? 'page ' + (first + 1) : `pages ${first + 1}\u2013${last + 1}`, quoteMd };
               },
             };
             // The swatches come when the selection has stopped changing, beside it.
@@ -13758,7 +13787,7 @@ function wrNoteEmb(n) {
   const under = new Set([n.id]), replies = [];
   for (let grew = true; grew; ) { grew = false; for (const x of notes) if (x.replyTo && under.has(x.replyTo) && !under.has(x.id)) { under.add(x.id); replies.push(x); grew = true; } }
   replies.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
-  return { kind: 'note', id: n.id, quote: n.quote || '', text: n.text || '', doc: n.doc, docTitle: docName(n.doc), where: wrWhere(n), type: n.type || '', colour: types().find((t) => t.id === n.type)?.color || '', ts: n.ts || '', replies: replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) };
+  return { kind: 'note', id: n.id, quote: n.quote || '', ...(n.quote && n.quoteMd ? { quoteMd: n.quoteMd } : {}), text: n.text || '', doc: n.doc, docTitle: docName(n.doc), where: wrWhere(n), type: n.type || '', colour: types().find((t) => t.id === n.type)?.color || '', ts: n.ts || '', replies: replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) };
 }
 // Notes brought into pieces, brought up to date when their notes change (asked: "an embedded note doesn't refresh when
 // you edit the note later"): after the notes are read or one is changed here, every piece on this device is compared
@@ -21135,7 +21164,7 @@ function noteRow({ note: n, replies }, src, go, docTitle) {
   const row = el('div', 'sheetRow'), there = !!docOf(n.doc), reach = there && (net.online || kept.has(n.doc));
   row.dataset.id = n.id;
   if (n.quote || timed(n)) {
-    const q = el('button', 'quote', timed(n) ? '▶ ' + atLabel(n.media) + (n.quote ? '  ' + n.quote : '') : n.quote);
+    const q = timed(n) ? el('button', 'quote', '▶ ' + atLabel(n.media) + (n.quote ? '  ' + n.quote : '')) : quoteBody(el('button', 'quote'), n, { inert: true });
     q.type = 'button';
     if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
     q.title = !there ? 'Its document is not on the hub now' : reach ? 'Go to this passage' : 'Its document is not on this device, and the hub is out of reach';
@@ -22909,6 +22938,19 @@ function noteTextHtml(text) {
   noteHtml.set(text, html);
   return html;
 }
+// A highlight's words as shown in full: with the look they had on a PDF's page where it was kept (`quoteMd`, js/lines.js
+// richQuote: headings, bold, italics, links, lists), drawn as a note's markdown is; else as they are, their lines kept.
+// `inert`: inside a button, where a link cannot be pressed: its words stay, underlined, and the press is the button's.
+function quoteBody(q, n, { inert = false, most = 0 } = {}) {
+  if (n.quoteMd && typeof n.quoteMd === 'string') {
+    q.classList.add('rich');
+    const t = noteText(n.quoteMd, {});
+    if (inert) for (const a of t.querySelectorAll('a')) { const sp = el('span', 'qlinkWords'); sp.append(...a.childNodes); a.replaceWith(sp); }
+    if (most) q.classList.add('cut');
+    q.append(t);
+  } else q.textContent = most && n.quote.length > most ? n.quote.slice(0, most) + '…' : n.quote;
+  return q;
+}
 function noteText(text, opts = {}) {
   const box = el('div', 'text'), made = document.createElement('template');
   made.innerHTML = noteTextHtml(text);
@@ -22986,7 +23028,7 @@ function linkCard(id, { at = '', chain = [], back = false } = {}) {
     return card;
   }
   if (n.quote || timed(n)) {
-    const q = el('div', 'quote', n.quote || '▶ ' + atLabel(n.media));
+    const q = n.quote ? quoteBody(el('div', 'quote'), n) : el('div', 'quote', '▶ ' + atLabel(n.media));
     if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
     card.append(q);
   }
@@ -24100,7 +24142,7 @@ async function exportNotes(mine, format = 'png', named = '') {   // `named`: wha
     if (legend.length) out.push(legend.map((t) => '**' + t.name + '**').join(' · '), '');
     for (const r of rows) {
       out.push(`## ${r.i + 1}${r.n.headingText ? ' · ' + r.n.headingText : ''}`, '');
-      if (r.n.quote) out.push(quoted(r.n.quote), '');
+      if (r.n.quote) out.push(r.n.quoteMd ? quoteMdBlock(r.n.quoteMd) : quoted(r.n.quote), '');   // a PDF's with its look (js/lines.js)
       if (r.t?.name && r.n.type) out.push('_' + r.t.name + '_', '');
       const all = [r.n, ...r.replies].filter((x) => x.text);
       all.forEach((x, k) => out.push((k ? '↳ ' : '') + under(textOf(x.text)).trim(), ''));
@@ -24430,9 +24472,10 @@ function renderNotes(rehighlight = true) {
       // On words or a moment: the words (or the moment) stand out to the left, what is written goes in under them.
       if (n === top && (n.quote || timed(n))) div.classList.add('onWords');
       if (n.quote && (n !== top || i === 0)) {
-        const q = el('div', 'quote', n.quote.length > 160 ? n.quote.slice(0, 160) + '…' : n.quote);
+        const q = quoteBody(el('div', 'quote'), n, { most: 160 });
         if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
-        q.onclick = () => {
+        q.onclick = (e) => {
+          if (e.target.closest('a')) return;   // a link in the words (a PDF's, kept with them) is followed, not the highlight
           away();
           seekNote(n);
           selectHighlight(n.id);
@@ -24471,7 +24514,7 @@ function renderNotes(rehighlight = true) {
       }
       if (pendingQuote) {
         const attach = el('button', '', n.quote ? 'move to selection' : 'attach selection');
-        attach.onclick = async () => { await noteOp({ kind: 'set', id: n.id, fields: { quote: pendingQuote, ...(await pendingPlace()) } }); pendingQuote = ''; dropPendingMg(); renderContext(); loadNotes(); };
+        attach.onclick = async () => { await noteOp({ kind: 'set', id: n.id, fields: { quote: pendingQuote, quoteMd: '', ...(await pendingPlace()) } }); pendingQuote = ''; dropPendingMg(); renderContext(); loadNotes(); };
         acts.append(attach);
       }
       const edit = el('button', '', 'edit');

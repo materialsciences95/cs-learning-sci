@@ -2039,6 +2039,22 @@
   .note.onWords > :not(.quote):not(.at) { margin-left: 24px; }
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
   .note .quote { font-family: var(--body); font-size: 16px; font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; white-space: pre-line; }   /* a PDF highlight's lines kept (js/lines.js) */
+  /* A PDF highlight's words with their look (quoteMd: headings, bold, links, lists; js/lines.js): upright, as the page had
+     them, drawn as a note's markdown; in the notes panel cut to a few lines, faded (the whole is on the page). */
+  .quote.rich { font-style: normal; white-space: normal; color: var(--ink); }
+  .quote.rich .text { font-size: inherit; font-family: var(--body); }
+  .quote.rich .text p { margin: 0 0 .5em; }
+  .quote.rich .text > :last-child { margin-bottom: 0; }
+  .quote.rich .text ul, .quote.rich .text ol { margin: .2em 0 .5em; padding-left: 1.4em; }
+  .quote.rich .text li > ul, .quote.rich .text li > ol { margin: 0; }
+  .quote.rich .text .nh { font-family: var(--head); font-weight: 600; line-height: 1.3; margin: .5em 0 .2em; }
+  .quote.rich .text .nh:first-child { margin-top: 0; }
+  .quote.rich .text .nh1 { font-size: 1.3em; }
+  .quote.rich .text .nh2 { font-size: 1.17em; }
+  .quote.rich .text .nh3 { font-size: 1.06em; }
+  .quote.rich .text .nh4 { font-size: 1em; }
+  .quote.rich .qlinkWords { text-decoration: underline; text-underline-offset: 2px; }
+  .quote.rich.cut { max-height: 9.5em; overflow: hidden; mask-image: linear-gradient(to bottom, #000 70%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); }
   .note .at { display: block; border: 0; border-left: 3px solid var(--mark); padding: 0 0 0 8px; margin-bottom: 6px; color: var(--accent); font-variant-numeric: tabular-nums; }   /* the moment of a sound or video file it is on */
   /* A note's text is markdown (noteText): drawn small, in the documents' typefaces and code colours. */
   .note .text { font-family: var(--body); font-size: 15px; overflow-wrap: anywhere; }
