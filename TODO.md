@@ -1,4 +1,4 @@
-## Collections first, before tags (24 November 2026, asked; `REVIEW.md` 192)
+## Collections first, before tags (24 November 2026, asked; `REVIEW.md` 197)
 
 - [x] The file list: "Collections" open until closed, before the Kinds; the tags after the Kinds; "Lately" under the Kinds gone (the same list).
 - [x] The short home: "Collections" before the Kinds; a "Collections" box, open, before "Tags" over the title.
@@ -9,7 +9,7 @@
 - [ ] Seen on the iPhone; measured with 500 collections on a phone.
 - [ ] A page of every collection, if asked (the file list's "Collections" is the whole list now).
 
-## Every detail in the tables; a Books page made for books (24 November 2026, asked; `REVIEW.md` 191)
+## Every detail in the tables; a Books page made for books (24 November 2026, asked; `REVIEW.md` 196)
 
 - [x] The server lists a book's author, year, publisher, language and description from its package file, on its first page as `bookInfo` (`epub.hpp`, `put_doc`; `server-cpp/API.md`).
 - [x] Every table (`collectionTable`: a collection's list, a tag's page, a Kind's page) has a column for each detail some line has (author or artist, album, year, publisher, language, genre, how far read), each sortable; on a phone they are said under the name; the columns give way as the table's place narrows (`.collWrap`, container queries).
@@ -21,7 +21,7 @@
 - [ ] How far a book is read, on every device (it is this device's now).
 - [ ] The detail columns in a folder's own table (`fileTable`).
 
-## Tags as a table or as cards; a picture for each tag (24 November 2026, asked; `REVIEW.md` 190)
+## Tags as a table or as cards; a picture for each tag (24 November 2026, asked; `REVIEW.md` 195)
 
 - [x] A tag's page: "table" or "cards" (a table unless cards were chosen, kept for that tag on this device), the tags under it as lines of the table or as panels that open where they are in cards; "remove…" on a computer and "Take out of #tag" in every line's menu (`tagBody`, `collectionTable`, `tagFoldPanel`).
 - [x] A Kind's page: the same switch; the table a line for each tag, then the untagged as a table; panels only with cards (`kindBody`).
