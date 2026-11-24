@@ -91,32 +91,23 @@ export function alikeSets(items, said = {}) {
   return out;
 }
 
-// "Replace the others with this one" (19 November 2026, asked): what becomes of each other version of a set when one of
-// them is put in its place, everywhere it is. `src` the path of the one chosen; `others` the paths of the rest; `taken`
-// every path of the workspace (and those waiting to be sent); `cannot(path)` a reason a path may not be written over
-// (a folder served where it is, a locked one, a file not yet sent), or ''. Each other version gets one of:
-//   replace  the file at its path becomes this one's bytes (the same ending);
-//   move     it is taken away and this one is put beside where it was, under its name with this one's ending (an EPUB
-//            replaced by a PDF: "book.epub" goes, "book.pdf" comes), unless a file of that name is there already;
-//   remove   it is taken away, nothing put in its place: this one, or another version just replaced, is at that name;
+// "Replace the others with this one" (19 November 2026, asked; made a removal 24 November 2026, asked: "replace needs to
+// fully remove the unwanted versions from the hub"): what becomes of each other version of a set when the one chosen is
+// kept in their place. `src` the path of the one chosen; `others` the paths of the rest; `cannot(path)` a reason a path
+// may not be taken off the hub (a folder served where it is, a locked one, a file not yet sent), or ''. Each other
+// version gets one of:
+//   remove   its notes, tags and collections are put on the one chosen, and it is taken off the hub (kept aside seven
+//            days): it shows nowhere any more, on any device;
 //   skip     left as it is, with `why`.
-// The ones at their own paths come first, so a move never lands on a version that is itself to be replaced.
-// A file another program keeps (js/keptby.js) is never replaced, moved onto or taken away, whatever `cannot` says, and
-// is never the one put in the others' place (the plan is then every other skipped).
-export function replacePlan(src, others, taken = new Set(), cannot = () => '') {
-  const e = ending(src), at = new Set([src]), plan = [];
-  const renamed = (p) => { const o = ending(p), bare = o ? p.slice(0, -(o.length + 1)) : p; return e ? `${bare}.${e}` : bare; };
-  const todo = [...new Set(others)].filter((p) => p && p !== src).map((from) => ({ from, to: ending(from) === e ? from : renamed(from) }));
-  todo.sort((a, b) => (a.to === a.from ? 0 : 1) - (b.to === b.from ? 0 : 1));
-  for (const { from, to } of todo) {
+// Nothing is written over and nothing is put in its place: the one chosen stays where it is, as it is. (Until 24
+// November the others were written over with the chosen bytes, at their own paths or beside them: every "version" stayed,
+// a copy now, and was still listed everywhere.) A file another program keeps (js/keptby.js) is never taken away, and is
+// never the one chosen (the plan is then every other skipped).
+export function replacePlan(src, others, cannot = () => '') {
+  const plan = [];
+  for (const from of [...new Set(others)].filter((p) => p && p !== src)) {
     const why = keptSays(src) ? `the one chosen is ${keptSays(src)}` : keptSays(from) || cannot(from);
-    if (why) { plan.push({ from, to: from, act: 'skip', why }); continue; }
-    if (to === from) { at.add(to); plan.push({ from, to, act: 'replace' }); continue; }
-    if (at.has(to)) { plan.push({ from, to, act: 'remove' }); continue; }
-    if (taken.has(to)) { plan.push({ from, to: from, act: 'skip', why: `a file named “${to.split('/').pop()}” is there already` }); continue; }
-    if (keptSays(to) || cannot(to)) { plan.push({ from, to: from, act: 'skip', why: keptSays(to) || cannot(to) }); continue; }
-    at.add(to);
-    plan.push({ from, to, act: 'move' });
+    plan.push(why ? { from, act: 'skip', why } : { from, act: 'remove' });
   }
   return plan;
 }

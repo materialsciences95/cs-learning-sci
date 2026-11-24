@@ -7030,6 +7030,11 @@ static http::Response answer(http::Request &req) {
   // `from` (a book's: on its pages too) is put on `to` as it is, its id, anchors, replies and links unchanged: the
   // words are where they were, byte for byte. Nothing else of the note changes. → { "moved": n }. 409 when the two are
   // not the same bytes, 404 when either is not there (or is locked to this device).
+  // With "versions": true (24 November 2026, asked: "replace needs to fully remove the unwanted versions from the hub"),
+  // the two may differ: a version is being taken off for another. Every note on `from` is still moved, its id, replies
+  // and links unchanged, and also given `from` ({ id: its own, doc: where it was, at }); one named in "places" (as
+  // /api/notes/carry takes them: id, quote, anchor, heading, headingText, placed, quoteFrom) is put where the reader
+  // found its words in `to`. A note not named (on a PDF's page, a book's page, a moment) keeps its place as it was.
   if (p == "/api/notes/move" && m == "POST") {
     string raw;
     if (int bad = json_body(req, raw)) return body_error(bad);
@@ -7050,12 +7055,20 @@ static http::Response answer(http::Request &req) {
       if (hex[i].empty()) hex[i] = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
       if (hex[i].empty()) return http::error(500, "could not read the file");
     }
-    if (hex[0] != hex[1]) return http::error(409, "not the same bytes");
+    const bool versions = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body.p, "versions"));
+    const bool differ = hex[0] != hex[1];
+    if (differ && !versions) return http::error(409, "not the same bytes");
+    const cJSON *places = cJSON_GetObjectItemCaseSensitive(body.p, "places");
+    if (places && (!cJSON_IsArray(places) || cJSON_GetArraySize(places) > 5000)) return http::error(400, "places must be a list");
+    std::map<string, const cJSON *> place_of;
+    if (differ && places) { const cJSON *x; cJSON_ArrayForEach(x, places) { const string id = str_of(x, "id"); if (!id.empty()) place_of[id] = x; } }
     std::lock_guard<std::mutex> g(store_lock);
     bool intact;
     Json notes(read_notes(intact));
     if (!intact) return damaged_error("notes.json");
+    if (differ && !room_for(raw.size() * 2)) return http::error(507, "storage is full");
     int moved = 0;
+    const string at = now_iso();
     cJSON *n;
     cJSON_ArrayForEach(n, notes.p) {
       const string doc = str_of(n, "doc");
@@ -7064,6 +7077,29 @@ static http::Response answer(http::Request &req) {
       else if (starts_with(doc, from + "/")) now = to + doc.substr(from.size());   // a page of a book
       else continue;
       set_str(n, "doc", now);
+      if (differ) {
+        const string id = str_of(n, "id");
+        if (!cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(n, "from"))) {   // where it was first, if it was carried before
+          cJSON_DeleteItemFromObjectCaseSensitive(n, "from");
+          cJSON *f = cJSON_AddObjectToObject(n, "from");
+          cJSON_AddStringToObject(f, "id", id.c_str());
+          cJSON_AddStringToObject(f, "doc", doc.c_str());
+          cJSON_AddStringToObject(f, "at", at.c_str());
+        }
+        auto pl = place_of.find(id);
+        if (pl != place_of.end()) {
+          const cJSON *w = pl->second;
+          for (const char *k : {"quote", "heading", "headingText", "anchor", "placed", "quoteFrom"}) cJSON_DeleteItemFromObjectCaseSensitive(n, k);
+          cJSON_AddStringToObject(n, "quote", str_of(w, "quote").substr(0, 20000).c_str());
+          cJSON_AddStringToObject(n, "heading", str_of(w, "heading").substr(0, 500).c_str());
+          cJSON_AddStringToObject(n, "headingText", str_of(w, "headingText").substr(0, 500).c_str());
+          if (cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(w, "anchor"))) cJSON_AddItemToObject(n, "anchor", a);
+          const string placed = str_of(w, "placed");
+          cJSON_AddStringToObject(n, "placed", (placed == "exact" || placed == "nearby" || placed == "fuzzy" || placed == "heading" ? placed : "lost").c_str());
+          const string quote_from = str_of(w, "quoteFrom");
+          if (!quote_from.empty()) cJSON_AddStringToObject(n, "quoteFrom", quote_from.substr(0, 20000).c_str());
+        }
+      }
       moved++;
     }
     if (moved && !write_notes(notes.p)) return http::error(500, "could not save");

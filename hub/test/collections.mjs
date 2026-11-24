@@ -181,33 +181,22 @@ acheck(alikeSets([{ path: 'a.md', name: 'a.md' }, { path: 'b/a.md', name: 'a.md'
   acheck(kept.length === 0, 'a pair said apart stays apart, the same bytes or not');
   acheck(alikeSets(docs2, { bytes: ['nonsense', [1, 2], null] }).length === sets2.length, 'what is not a list of paths is passed over');
 }
-// "Replace the others with this one": what becomes of each other version.
+// "Replace the others with this one": every other version taken away, or left with why.
 {
-  const plan = replacePlan('maths/Rosen.pdf', ['old/Rosen (1).pdf', 'books/rosen.epub', 'maths/Rosen.epub', 'shared/Rosen.pdf', 'x/rosen.epub', 'y/rosen.epub', 'y/rosen.md'],
-    new Set(['maths/Rosen.pdf', 'old/Rosen (1).pdf', 'books/rosen.epub', 'maths/Rosen.epub', 'shared/Rosen.pdf', 'x/rosen.epub', 'x/rosen.pdf', 'y/rosen.epub', 'y/rosen.md']),
-    (p) => (p.startsWith('shared/') ? 'a folder of your own computer' : ''));
+  const plan = replacePlan('maths/Rosen.pdf', ['old/Rosen (1).pdf', 'books/rosen.epub', 'maths/Rosen.epub', 'shared/Rosen.pdf'], (p) => (p.startsWith('shared/') ? 'a folder of your own computer' : ''));
   const of = (p) => plan.find((x) => x.from === p) || {};
-  acheck(of('old/Rosen (1).pdf').act === 'replace' && of('old/Rosen (1).pdf').to === 'old/Rosen (1).pdf', 'same ending: replaced at its own path');
-  acheck(of('books/rosen.epub').act === 'move' && of('books/rosen.epub').to === 'books/rosen.pdf', 'another ending: this one put in its place under its name with this one\'s ending');
-  acheck(of('maths/Rosen.epub').act === 'remove', 'beside the chosen one, under its name: only taken away');
-  acheck(of('shared/Rosen.pdf').act === 'skip' && /own computer/.test(of('shared/Rosen.pdf').why), 'what may not be written over is left, with why');
-  acheck(of('x/rosen.epub').act === 'skip' && /there already/.test(of('x/rosen.epub').why), 'a move onto a file that is not a version is not made');
-  acheck(of('y/rosen.epub').act === 'move' && of('y/rosen.md').act === 'remove' && of('y/rosen.md').to === 'y/rosen.pdf', 'two versions that come to one name: one moved, the other taken away');
+  acheck(['old/Rosen (1).pdf', 'books/rosen.epub', 'maths/Rosen.epub'].every((p) => of(p).act === 'remove' && !of(p).to), 'every other version, whatever its ending or folder, is taken away, nothing put in its place');
+  acheck(of('shared/Rosen.pdf').act === 'skip' && /own computer/.test(of('shared/Rosen.pdf').why), 'what may not be taken off is left, with why');
   acheck(replacePlan('a/n.md', ['b/n.md', 'a/n.md', 'b/n.md']).length === 1, 'the chosen one and repeats are not in the plan');
-  const order = replacePlan('a/book.pdf', ['b/book.epub', 'b/book.pdf'], new Set(['a/book.pdf', 'b/book.epub', 'b/book.pdf']));
-  acheck(order.find((x) => x.from === 'b/book.pdf').act === 'replace' && order.find((x) => x.from === 'b/book.epub').act === 'remove', 'one at its own path is replaced first, so the other is only taken away');
-  const skipped = replacePlan('a/book.pdf', ['b/book.epub', 'b/book.pdf'], new Set(['a/book.pdf', 'b/book.epub', 'b/book.pdf']), (p) => (p === 'b/book.pdf' ? 'locked' : ''));
-  acheck(skipped.find((x) => x.from === 'b/book.epub').act === 'skip', 'a move never lands on a version that was left as it is');
   // A file another program keeps in the workspace (js/keptby.js: the job app's Apps/JobAppApp/) is never a version of a
-  // document, never replaced, never moved onto and never the one put in the others' place.
+  // document, never taken away and never the one kept in the others' place.
   const ATT = `Apps/JobAppApp/attachments/${'ab'.repeat(32)}.bin`;
   const theirs = alikeSets([{ path: 'p/cv.pdf', name: 'cv.pdf', size: 9 }, { path: ATT, name: 'cv.pdf', size: 9 }, { path: 'q/cv.pdf', name: 'cv (1).pdf', size: 9 }], { bytes: [['p/cv.pdf', ATT, 'q/cv.pdf']], same: [['p/cv.pdf', ATT]] });
   acheck(theirs.length === 1 && theirs[0].items.every((x) => x.path !== ATT) && !(ATT in theirs[0].copy) && theirs[0].exactPairs.every((pr) => !pr.includes(ATT)), 'another program\'s file is in no set, by name, by what was said or by its bytes');
   acheck(alikeSets([{ path: 'p/cv.pdf', name: 'cv.pdf', size: 9 }, { path: ATT, name: 'cv.pdf', size: 9 }], { bytes: [['p/cv.pdf', ATT]] }).length === 0, 'a document and an attachment with its bytes are no set at all');
-  const kp = replacePlan('p/cv.pdf', [ATT, 'q/cv.pdf'], new Set(['p/cv.pdf', ATT, 'q/cv.pdf']));
-  acheck(kp.find((x) => x.from === ATT).act === 'skip' && /kept by the job app/.test(kp.find((x) => x.from === ATT).why) && kp.find((x) => x.from === 'q/cv.pdf').act === 'replace', 'replacing the others leaves it, with why, whatever the caller allows');
-  acheck(replacePlan(ATT, ['p/cv.pdf', 'q/cv.pdf']).every((x) => x.act === 'skip' && /kept by the job app/.test(x.why)), 'it is never put in the place of the user\'s documents');
-  acheck(replacePlan('Apps/x.pdf', ['Apps/JobAppApp/x.epub'], new Set()).every((x) => x.act === 'skip'), 'and nothing is moved into its folder');
+  const kp = replacePlan('p/cv.pdf', [ATT, 'q/cv.pdf']);
+  acheck(kp.find((x) => x.from === ATT).act === 'skip' && /kept by the job app/.test(kp.find((x) => x.from === ATT).why) && kp.find((x) => x.from === 'q/cv.pdf').act === 'remove', 'replacing the others leaves it, with why, whatever the caller allows');
+  acheck(replacePlan(ATT, ['p/cv.pdf', 'q/cv.pdf']).every((x) => x.act === 'skip' && /kept by the job app/.test(x.why)), 'it is never kept in the place of the user\'s documents');
 }
 // One kept copy for each set of the same bytes (step 8b): which record opens a path.
 {

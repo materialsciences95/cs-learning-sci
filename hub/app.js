@@ -3060,7 +3060,7 @@ function renderNet() {
   const asideB = el('button', '', `put away…${(state.aside || []).length ? ` (${state.aside.length})` : ''}`);
   asideB.title = 'What was put away on this device: out of the lists for a while, still on the hub. Bring it back, or remove its copies too';
   asideB.onclick = showAside;
-  const removed = el('button', '', 'removed folders…');
+  const removed = el('button', '', 'removed files and folders…');
   removed.title = 'Folders removed from this workspace in the last seven days: put one back, or let it go for good';
   removed.onclick = showRemoved;
   const indexB = el('button', '', 'the hub\u2019s index…');
@@ -5772,7 +5772,7 @@ function removeFolder(folder) {
   const inside = allDocs.filter((d) => d.path.startsWith(folder + '/')).length;
   showGate(`Remove “${folder.split('/').pop()}”?`, (card) => {
     const say = el('p', 'say'), go = el('button', 'main', 'Remove the folder'), no = el('button', 'link', 'Cancel');
-    card.append(el('p', '', `The folder and the ${inside} file${inside === 1 ? '' : 's'} in it are taken out of this workspace, on the server and for every device. The hub keeps it aside for seven days (less if the room is needed for something new), and it can be put back from the settings, under “removed folders…”.`),
+    card.append(el('p', '', `The folder and the ${inside} file${inside === 1 ? '' : 's'} in it are taken out of this workspace, on the server and for every device. The hub keeps it aside for seven days (less if the room is needed for something new), and it can be put back from the settings, under “removed files and folders…”.`),
       el('p', 'sub', 'Files on your own computer are not touched: a folder you uploaded can be uploaded again.'), go, no, say);
     no.onclick = closeGate;
     go.onclick = async () => {
@@ -5790,7 +5790,7 @@ function removeFolder(folder) {
       await locksChanged();
       if (done?.undo) showGate(`“${folder.split('/').pop()}” was removed`, (card) => {
         const back = el('button', '', 'Put it back'), ok = el('button', 'main', 'OK'), why = el('p', 'say');
-        card.append(el('p', 'sub', 'Kept aside on the hub for seven days; “removed folders…” in the settings puts it back later too.'), ok, back, why);
+        card.append(el('p', 'sub', 'Kept aside on the hub for seven days; “removed files and folders…” in the settings puts it back later too.'), ok, back, why);
         ok.onclick = closeGate;
         back.onclick = async () => {
           back.disabled = true;
@@ -5816,7 +5816,7 @@ async function showRemoved() {
   let list = null, why = '';
   const size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
   const fill = (card) => {
-    card.append(el('p', 'sub', 'A folder removed from this workspace is kept aside on the hub for seven days, or less when the room is needed for something new. Put back, it is where it was, with its lock; notes on it were never removed.'));
+    card.append(el('p', 'sub', 'A file or a folder removed from this workspace (deleted, or replaced by another version) is kept aside on the hub for seven days, or less when the room is needed for something new. Put back, it is where it was, with its lock; notes on it were never removed, but for a version replaced: its notes are on the one kept.'));
     if (why) return card.append(el('p', 'say', why));
     if (!list) return card.append(el('p', 'sub', 'Asking the hub…'));
     if (!list.length) return card.append(el('p', '', 'Nothing removed is kept now.'));
@@ -5844,10 +5844,10 @@ async function showRemoved() {
       card.append(row);
     }
   };
-  const redraw = () => showGate('Removed folders', fill, true);
+  const redraw = () => showGate('Removed files and folders', fill, true);
   redraw();
-  try { list = await api('/api/removed'); } catch (e) { why = e.offline ? 'The hub is not reachable: removed folders can be seen and put back only while it is.' : e.message; }
-  if (!gate.hidden && gate.querySelector('h2')?.textContent === 'Removed folders') redraw();
+  try { list = await api('/api/removed'); } catch (e) { why = e.offline ? 'The hub is not reachable: what was removed can be seen and put back only while it is.' : e.message; }
+  if (!gate.hidden && gate.querySelector('h2')?.textContent === 'Removed files and folders') redraw();
 }
 // The hub's index (ORGANIZATION.md, step 8), from the settings: how far its pass over the workspace has got (every file
 // read once, its SHA-256 kept in the workspace's hidden .hub-index), paused or let go on (POST /api/index, for every
@@ -5932,7 +5932,8 @@ async function showIndex(again = false, setsToo = true) {
   if (indexAt.state?.busy && !indexAt.state.paused) indexTimer = setTimeout(() => indexSeen(false), 3000);
 }
 async function loadDocs(asked = null) {   // `asked`: the list, already on its way (the start asks for it with the settings)
-  try { serverDocs = (asked && await asked) || await api('/api/docs'); store.set('docs:' + config.root, serverDocs); }
+  let fromHub = false;
+  try { serverDocs = (asked && await asked) || await api('/api/docs'); store.set('docs:' + config.root, serverDocs); fromHub = true; }
   catch { serverDocs = store.get('docs:' + config.root) || serverDocs; }
   // A file another program keeps in the workspace (js/keptby.js: the job app's folder) is no document of the user's: the
   // hub does not list one, and a list kept from before the rule, or an older hub's, is cut here, the one place.
@@ -5950,6 +5951,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   autoRun();   // anything new under a tag or collection that auto-downloads
   syncMeta();   // the details changed on the hub since, and those written here meanwhile (ORGANIZATION.md, step 6)
   loadSame();   // the sets of the same bytes, from the hub's index (step 8)
+  if (fromHub) letGoRemoved();   // deleted on another device, or by replacing: this device's copies go too
 }
 
 // ---- only what is on this device ---------------------------------------------------------
@@ -14402,6 +14404,7 @@ function itemActions(it) {
     out.push(showHereAct(it));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
     else put('Put away on this device', () => putAside([it.path]));
+    if (deletable(it.path)) put('Delete…', () => askDelete(it.path));   // off the hub for every device, kept aside seven days
   } else if (it.kind === 'folder') {
     const page = pageOf(it.path);
     if (page) newTab('Open in a new tab', page);
@@ -14810,7 +14813,7 @@ function versionsStrip(set, pane) {
     keep.title = 'Put the other versions away on this device; they stay on the hub, and “put away…” in the settings brings them back';
     keep.onclick = () => putAside(members.filter((x) => x !== d).map((x) => x.book || x.path));
     apart.title = 'Not a version of the others: taken out of this set, for every device';
-    over.title = 'Put this one in place of every other version, wherever it is, for every device; what it replaces is kept aside seven days';
+    over.title = 'Keep this one and take every other version off the hub, for every device, their notes, tags and collections moved onto this one; what is removed is kept aside seven days';
     over.onclick = () => askReplaceOthers(d, members);
     apart.onclick = () => saveAlike({ same: config.alike?.same || [], apart: [...(config.alike?.apart || []), ...members.filter((x) => x !== d).map((x) => [x.book || x.path, path])] });
     row.append(el('b', '', d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d)),
@@ -14855,7 +14858,7 @@ function versionsStrip(set, pane) {
     r.row.dataset.partner = other;
     if (hub.url || asLastSaid) return;   // another hub's files are not removed from here, nor on the sets alone
     const rm = el('button', 'qlink', 'remove this copy from the hub…');
-    rm.title = 'Taken off the hub for every device, kept aside seven days (“removed folders…” in the settings puts it back)';
+    rm.title = 'Taken off the hub for every device, kept aside seven days (“removed files and folders…” in the settings puts it back)';
     rm.onclick = async () => {
       if (!net.online) { rm.textContent = 'the hub is out of reach'; return; }
       if (rm.textContent !== 'remove it from the hub for every device?') {
@@ -14874,7 +14877,7 @@ function versionsStrip(set, pane) {
       if (!x || x !== y) { r.row.querySelector('.exact')?.remove(); rm.remove(); r.row.append(el('small', '', x && y ? 'not the same bytes any more' : 'the hub could not say whether they are the same')); return; }
       try {
         const done = await api('/api/file?path=' + encodeURIComponent(mine), 'DELETE');
-        r.row.replaceChildren(el('b', '', givenName(mine)), el('small', '', 'removed from the hub' + (done.undo ? '; “removed folders…” in the settings puts it back' : '')));
+        r.row.replaceChildren(el('b', '', givenName(mine)), el('small', '', 'removed from the hub' + (done.undo ? '; “removed files and folders…” in the settings puts it back' : '')));
         // A row that was said to be the same as this one is no longer anyone's copy here.
         for (const [p, o] of rowsEl) if (p !== mine && o.row.dataset.partner === mine) { o.row.querySelector('.exact')?.remove(); o.row.querySelector('.removeCopy')?.remove(); delete o.row.dataset.partner; }
       } catch (e) { rm.textContent = e.message; }
@@ -14884,110 +14887,206 @@ function versionsStrip(set, pane) {
   }
   return box;
 }
-// ---- replace the others with this one (19 November 2026, asked; REVIEW.md 147) ----------------------------------
-// From a set's strip: the chosen version is put in place of every other, wherever it is, for every device. Nothing is
-// written over outright: each other version is first taken off the hub as "remove this copy" does (DELETE /api/file,
-// kept aside seven days, "removed folders…" in the settings puts it back), then this one's bytes are sent to its path
-// (or, for another ending, beside it under its name with this one's: js/alike.js, replacePlan), and each is counted
-// only once the hub's SHA-256 of it is this one's. What cannot be written over (a folder served where it is, a locked
-// folder, a file not yet sent) is left and said so. Notes stay with their file: on one replaced at its path the reader
-// finds their words in the new text where it can; on one taken away they go aside with it. A copy this device kept of a
-// replaced version is fetched again and read back; the old copy stays until the new one is in.
+// ---- replace the others with this one (19 November 2026, asked; REVIEW.md 147; a removal since 24 November 2026) ----
+// From a set's strip: the chosen version is kept, and every other is taken off the hub, for every device (24 November
+// 2026, asked: "replace needs to fully remove the unwanted versions from the hub"; until then each other was written
+// over with the chosen bytes and so stayed, a copy, in every list). For each other version, in turn: its notes are moved
+// onto the one kept (moveNotesOnto: the same bytes as Organize's "Keep only…" moves them, else re-placed by their words
+// where they are in a text, their ids, replies and links kept), its tags and collections are put on the one kept
+// (retarget), and only then is it taken off the hub (DELETE /api/file: kept aside seven days, "removed files and
+// folders…" in the settings puts it back, without the notes, which stay on the one kept). This device's copies of it go
+// at once; every other device lets go of its own when it next reaches the hub (letGoRemoved). What cannot be taken off
+// (a folder served where it is, a locked folder, a file not yet sent, a file another program keeps) is left and said so.
 const pathOfDoc = (d) => d.book || d.path;
 const shownName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
 // What this device keeps of a path: the file, or a book's pages and what they need.
 const keptUnder = (p) => [...records, ...held.keys()].filter((k) => k === p || k.startsWith(p + '/'));   // its records, or its hold
 function replaceCannot(p) {
   if (keptBy(p)) return `it is ${keptSays(p)}, not a document of yours`;   // replacePlan refuses it too (js/alike.js)
-  if (servedFolder(p)) return 'it is in a folder of your computer served where it is, which the hub never writes into';
+  if (servedFolder(p)) return 'it is in a folder of your computer served where it is, which the hub never removes from';
   if (gateOf(p)) return 'it is in a locked folder';
   if (isPending(p)) return 'it is waiting to be sent from this device';
+  if (isFront(p) || p === config.front) return 'it is a front page';
   return '';
+}
+const notesUnder = (p) => notes.filter((n) => n.doc === p || n.doc.startsWith(p + '/'));
+// Every note on `from` (a book's: on its pages) moved onto `to`, the one kept (24 November 2026). The same bytes: as
+// Organize's "Keep only…" (POST /api/notes/move, checked there by SHA-256), every note exactly where it was. Another
+// version: POST /api/notes/move with "versions", each note of a text placed by its words in `to` as "carry them here"
+// would place it (planCarries: at the same words, nearby, where they come closest, on its heading, or not found but
+// kept), with `from` saying where it was; a note on a PDF's or a book's page or on a moment of a recording keeps its
+// place as it was. Its id is kept either way, so a link to it ([…](ann:<id>)) still opens it. → how many were moved.
+async function moveNotesOnto(from, to) {
+  if (!notesUnder(from).length) return 0;
+  const book = bookSet.has(from) || bookSet.has(to);
+  const [a, b] = book ? ['', ''] : await Promise.all([serverPrint(from), serverPrint(to)]);
+  if (a && a === b) return (await api('/api/notes/move', 'POST', { from, to }))?.moved || 0;
+  let places = [];
+  const texty = !book && !isPdf(to) && !isMedia(to) && !isBinary(to);
+  if (texty) {
+    const list = notesUnder(from).filter((n) => n.doc === from && !n.mg && !timed(n));
+    if (list.length) places = (await planCarries(list, to)).filter(({ plan }) => !plan.reply).map(({ note, plan }) => ({ id: note.id, quote: plan.quote, anchor: plan.anchor, heading: plan.heading, headingText: plan.headingText, placed: plan.placed, quoteFrom: plan.quoteFrom }));
+  }
+  return (await api('/api/notes/move', 'POST', { from, to, versions: true, places }))?.moved || 0;
+}
+// The tags and collections that hold `from` hold `to` instead (once each). → whether anything changed.
+function retarget(from, to) {
+  const f = encPath(from), t = encPath(to);
+  let tags = false, colls = false;
+  for (const g of groups) {
+    if (!g.items.some((it) => it.target === f)) continue;
+    const had = g.items.some((it) => it.target === t);
+    g.items = had ? g.items.filter((it) => it.target !== f) : g.items.map((it) => (it.target === f ? { ...it, target: t, label: refLabel(givenName(to)) } : it));
+    tags = true;
+  }
+  for (const c of collections) {
+    if (c.items?.some((it) => it.target === f)) { const had = c.items.some((it) => it.target === t); c.items = had ? c.items.filter((it) => it.target !== f) : c.items.map((it) => (it.target === f ? { ...it, target: t, label: refLabel(givenName(to)) } : it)); colls = true; }
+    if (c.keep?.includes(f)) { c.keep = [...new Set(c.keep.map((k) => (k === f ? t : k)))]; colls = true; }
+  }
+  if (tags) saveGroups();
+  if (colls) saveCollections();
+  return tags || colls;
+}
+// What follows a path taken off the hub, on this device: its copies (a book's pages among them) let go, the queue and
+// the tabs without it, what was drawn from it forgotten.
+async function afterTakenOff(paths) {
+  for (const path of paths) {
+    for (const k of keptUnder(path)) await dropCopy(k);
+    for (const p of [path, ...[...blobUrls.keys(), ...remoteBlobs.keys()].filter((k) => k.startsWith(path + '/'))]) { bookEngines.delete(p); bookOpen.delete(p); scanSeen.delete(p); if (blobUrls.has(p)) { URL.revokeObjectURL(blobUrls.get(p)); blobUrls.delete(p); } if (remoteBlobs.has(p)) { URL.revokeObjectURL(remoteBlobs.get(p)); remoteBlobs.delete(p); } }
+  }
+  const gone = (p) => paths.some((x) => p === x || p.startsWith(x + '/'));
+  if (queue.some(gone) || unshuffled.some(gone)) { queue = queue.filter((p) => !gone(p)); unshuffled = unshuffled.filter((p) => !gone(p)); saveQueue(); }
+  for (let i = state.panes.length - 1; i >= 0; i--) for (const t of [...(state.panes[i]?.tabs || [])]) if (gone(t)) await closeTab(i, t);
 }
 function askReplaceOthers(d, members) {
   const src = pathOfDoc(d), others = members.filter((x) => x !== d), byPath = new Map(others.map((x) => [pathOfDoc(x), x]));
-  const taken = new Set([...allDocs.map((x) => x.book || x.path), ...pendingFiles.map((x) => x.path)]);
-  const plan = replacePlan(src, others.map(pathOfDoc), taken, replaceCannot), doing = plan.filter((x) => x.act !== 'skip');
+  const plan = replacePlan(src, others.map(pathOfDoc), replaceCannot), doing = plan.filter((x) => x.act !== 'skip');
   const where = (p) => folderOf(p) || 'at the top';
   showGate(`Replace the other versions with “${shownName(d)}”?`, (card) => {
     card.classList.add('replaceAsk');
-    card.append(el('p', '', `This one (${where(src)}) is put in place of ${doing.length === 1 ? 'the other version' : `the ${doing.length} other versions`}, for every device. What it replaces is taken off the hub and kept aside seven days: “removed folders…” in the settings puts it back.`));
+    card.append(el('p', '', `This one (${where(src)}) is kept as it is. ${doing.length === 1 ? 'The other version is' : `The ${doing.length} other versions are`} taken off the hub and out of every list, on every device; ${doing.length === 1 ? 'its' : 'their'} notes, tags and collections are put on this one first. The hub keeps what it removes aside for seven days: “removed files and folders…” in the settings puts it back.`));
     const list = el('ul', 'replacePlan');
     for (const x of plan) {
       const o = byPath.get(x.from), li = el('li', x.act);
-      const what = { replace: 'replaced by this one', move: `taken away; this one put there as “${x.to.split('/').pop()}”`, remove: 'taken away; this one is at that name already', skip: `left as it is: ${x.why}` }[x.act];
-      li.append(el('b', '', shownName(o)), el('small', '', `${where(x.from)} · ${what}`));
-      const n = noteCountOf(o);
-      if (n && x.act !== 'skip') li.append(el('small', 'warn', (n === 1 ? 'its note ' : `its ${n} notes `) + (x.act === 'replace' ? `stay${n === 1 ? 's' : ''}, found in the new text where the words are there` : `go${n === 1 ? 'es' : ''} aside with it (back if it is put back)`)));
-      if (keptUnder(x.from).length && x.act !== 'skip') li.append(el('small', '', 'on this device: fetched again once replaced'));
+      li.append(el('b', '', shownName(o)), el('small', '', `${where(x.from)} · ${x.act === 'skip' ? `left as it is: ${x.why}` : 'removed from the hub'}`));
+      const n = notesUnder(x.from).length;
+      if (n && x.act !== 'skip') li.append(el('small', 'warn', `${n === 1 ? 'its note moves' : `its ${n} notes move`} onto this one`));
+      if (keptUnder(x.from).length && x.act !== 'skip') li.append(el('small', '', 'on this device: its copy goes'));
       list.append(li);
     }
     card.append(list);
-    if (!doing.length) { card.append(el('p', 'sub', 'Nothing can be replaced.')); return; }
+    if (!doing.length) { card.append(el('p', 'sub', 'Nothing can be removed.')); return; }
     if (!net.online) { card.append(el('p', 'sub', 'The hub is out of reach: this needs it. Try again once it answers.')); return; }
-    const go = el('button', 'danger', `Replace ${doing.length === 1 ? 'it' : `all ${doing.length}`}`), no = el('button', '', 'Cancel');
+    const go = el('button', 'danger', `Remove ${doing.length === 1 ? 'it' : `all ${doing.length}`}`), no = el('button', '', 'Cancel');
     no.onclick = closeGate;
     go.onclick = () => replaceOthers(src, plan, card);
     card.append(go, no);
   }, true);
 }
 async function replaceOthers(src, plan, card) {
-  const say = el('p', 'replaceSay', 'Reading this one from the hub…');
+  const say = el('p', 'replaceSay', 'Removing…');
   card.querySelectorAll(':scope > button:not(.x)').forEach((b) => b.remove());
   card.append(say);
   const lines = [...card.querySelectorAll('.replacePlan li')], mark = (x, text, ok) => { const li = lines[plan.indexOf(x)]; li?.classList.add(ok ? 'done' : 'failed'); li?.append(el('small', ok ? 'ok' : 'warn', text)); };
-  let blob, sha;
-  try {
-    const r = await call(rawUrl(src));
-    if (!r.ok) throw new Error('the hub answered ' + r.status);
-    blob = await r.blob();
-    sha = await serverPrint(src);
-    if (!sha) throw new Error('the hub could not say what is in it');
-  } catch (e) { say.textContent = `Nothing was replaced: this one could not be read from the hub (${e.message}).`; return; }
-  const refetch = [];   // [from, to] kept on this device before
-  let done = 0, failed = 0;
+  const all = plan.filter((y) => y.act !== 'skip').length, gone = [];
+  let done = 0, failed = 0, moved = 0;
   for (const x of plan) {
     if (x.act === 'skip') continue;
-    say.textContent = `Replacing ${done + failed + 1} of ${plan.filter((y) => y.act !== 'skip').length}…`;
-    const had = keptUnder(x.from);
+    say.textContent = `Removing ${done + failed + 1} of ${all}…`;
     try {
-      const gone = await api('/api/file?path=' + encodeURIComponent(x.from), 'DELETE');
-      if (x.act !== 'remove') {
-        const r = await call('/api/upload?path=' + encodeURIComponent(x.to), { method: 'POST', body: blob });
-        const a = await r.json().catch(() => ({}));
-        if (!r.ok || a.skipped) throw new Error(a.error || (a.skipped ? 'a file of that name came meanwhile' : 'the hub answered ' + r.status) + (gone.undo ? '; the old one is under “removed folders…”' : ''));
-        if (a.path && a.path !== x.to) x.to = a.path;   // the hub shortened its name
-        if ((await serverPrint(x.to)) !== sha) throw new Error('the hub’s file did not read back as this one');
-      }
-      if (had.length) refetch.push([x, had]);
-      for (const p of [x.from, x.to]) { bookEngines.delete(p); bookOpen.delete(p); scanSeen.delete(p); if (blobUrls.has(p)) { URL.revokeObjectURL(blobUrls.get(p)); blobUrls.delete(p); } if (remoteBlobs.has(p)) { URL.revokeObjectURL(remoteBlobs.get(p)); remoteBlobs.delete(p); } }
+      moved += await moveNotesOnto(x.from, src);   // first: a version is never taken off with its notes on it
+      retarget(x.from, src);
+      await api('/api/file?path=' + encodeURIComponent(x.from), 'DELETE');
+      gone.push(x.from);
       done++;
-      mark(x, x.act === 'remove' ? '✓ taken away' : '✓ replaced, read back from the hub', true);
-    } catch (e) { failed++; mark(x, '✗ ' + e.message, false); }
+      mark(x, '✓ removed', true);
+    } catch (e) { failed++; mark(x, '✗ ' + (e.offline ? 'the hub went out of reach' : e.message), false); }
   }
+  await afterTakenOff(gone);
+  await loadNotes();
   await loadDocs();
-  // This device's copies: fetched again from the hub and read back; the old one goes only once the new one is in, or
-  // when the version it was is no longer on the hub.
-  let fetched = 0, notFetched = 0;
-  for (const [x, had] of refetch) {
-    const fresh = x.act === 'remove' ? [] : docs.filter((y) => (y.path === x.to || y.path.startsWith(x.to + '/')) && keepablePath(y.path)).map((y) => y.path);
-    let got = true;
-    // What other paths read from the old copy get their own first (their bytes are as they were); the new one is
-    // fetched as its own, never held by the copy it replaces.
-    for (const u of new Set(had.map(copyUnit))) if (heldBy.get(u)?.size && !(await endHolds(u))) got = false;
-    if (got) for (const p of fresh) if ((await keepCopy(p, true, { own: true })) !== true) got = false;
-    if (!got) { notFetched++; continue; }
-    if (fresh.length) fetched++;
-    for (const p of had) if (!fresh.includes(p)) { await dropCopy(p); autoKept(p); }   // not let go of for auto-download: it was replaced, not removed by hand
-  }
-  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || docOf(p)?.gallery || plan.some((x) => p === x.to || p.startsWith(x.to + '/') || p === x.from))) showDoc(i, null, true); }   // the strips are drawn again with the set as it now is
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || docOf(p)?.gallery || p === src || inBook(src, p))) showDoc(i, null, true); }   // the strips are drawn again with the set as it now is
   renderTree(); renderNet(); paintFolderKeeps(); autoRun();
-  say.textContent = [`${done} of ${done + failed} replaced.`, failed ? 'The rest are as the lines say.' : '', fetched ? `${fetched} on this device fetched again.` : '', notFetched ? `${notFetched} could not be fetched again here: the old copy stays on this device.` : ''].filter(Boolean).join(' ');
-  card.querySelector('h2').textContent = failed ? (done ? 'Partly replaced' : 'Not replaced') : 'Replaced';
+  say.textContent = [`${done} of ${done + failed} removed.`, moved ? `${countOf(moved, 'note')} moved onto this one.` : '', failed ? 'The rest are as the lines say.' : ''].filter(Boolean).join(' ');
+  card.querySelector('h2').textContent = failed ? (done ? 'Partly done' : 'Nothing removed') : 'Done';
   const ok = el('button', 'main', 'Done');
   ok.onclick = closeGate;
   card.append(ok);
   ok.focus();
+}
+// ---- delete a file (24 November 2026, asked: "a straight up delete button") ---------------------------------------
+// "Delete…" in a file's or a book's menu takes it off the hub, out of every list, the search and the inbox, on every
+// device (DELETE /api/file), as "remove folder…" does a folder: the hub keeps it aside for seven days, and "removed files
+// and folders…" in the settings, or "Put it back" at once, brings it back where it was. Its notes, tags and collections
+// are not touched: they are hidden while it is gone (nothing is drawn for a path not in the list) and are there again
+// when it is put back. This device's copies of it go at once; every other device lets go of its own when it next
+// reaches the hub (letGoRemoved). Never a file another program keeps, one in a folder served where it is, a locked one,
+// one not yet sent, a front page, or another hub's.
+const deletable = (path) => !hub.url && !replaceCannot(path);
+function askDelete(path) {
+  const name = bookSet.has(path) ? givenName(path) : docOf(path) && !isBinary(path) ? titleOf(docOf(path)) : showName(path);
+  const why = hub.url ? 'it is on another hub' : replaceCannot(path);
+  showGate(`Delete “${name}”?`, (card) => {
+    card.classList.add('deleteAsk');
+    card.append(el('p', '', 'It is taken off the hub and out of every list, on every device. The copy kept on this device goes now; other devices let theirs go when they next reach the hub. The hub keeps the file aside for seven days, and “removed files and folders…” in the settings puts it back.'));
+    const n = notesUnder(path).length;
+    if (n) card.append(el('p', 'sub', `${n === 1 ? 'Its note stays' : `Its ${n} notes stay`} with it, out of sight, and ${n === 1 ? 'is' : 'are'} there again if it is put back.`));
+    const say = el('p', 'say');
+    if (why) { card.append(el('p', 'say', `It cannot be deleted from here: ${why}.`)); return; }
+    if (!net.online) { card.append(el('p', 'say', 'The hub is out of reach: a file can be deleted only while it answers.')); return; }
+    const go = el('button', 'danger', 'Delete'), no = el('button', '', 'Cancel');
+    no.onclick = closeGate;
+    go.onclick = async () => {
+      go.disabled = no.disabled = true;
+      let done;
+      try { done = await api('/api/file?path=' + encodeURIComponent(path), 'DELETE'); }
+      catch (e) { go.disabled = no.disabled = false; say.textContent = e.offline ? 'The hub went out of reach: nothing was deleted.' : e.message; return; }
+      await afterTakenOff([path]);
+      await loadDocs();
+      renderTree(); renderNet(); paintFolderKeeps(); autoRun();
+      for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || p.startsWith('collection:') || p.startsWith('tag:') || p.startsWith('kind:') || docOf(p)?.gallery)) showDoc(i, null, true); }
+      showGate(`“${name}” was deleted`, (c2) => {
+        c2.classList.add('deleteDone');
+        const back = el('button', '', 'Put it back'), ok = el('button', 'main', 'OK'), w = el('p', 'say');
+        c2.append(el('p', 'sub', done?.undo ? 'Kept aside on the hub for seven days; “removed files and folders…” in the settings puts it back later too.' : 'The hub could not keep it aside: it is gone for good.'), ok);
+        if (done?.undo) c2.append(back);
+        c2.append(w);
+        ok.onclick = closeGate;
+        back.onclick = async () => {
+          back.disabled = true;
+          try { await putBack(done.undo); closeGate(); }
+          catch (e) { back.disabled = false; w.textContent = e.offline ? 'The hub is out of reach.' : e.message; }
+        };
+        ok.focus();
+      }, true);
+    };
+    card.append(go, no, say);
+  }, true);
+}
+// Deletes reach every device (24 November 2026, asked): when the list comes from the hub, at most every 30 s, what the
+// hub keeps aside as removed (GET /api/removed: files and folders, deleted, replaced or removed, for seven days) is
+// asked, and this device lets go of its copies of each one that is not in the list now (put back meanwhile, or another
+// file at its name since, it stays). A locked one is left (its copies are asked for by password, never removed by
+// something else). A device away longer than the seven days keeps its copies; "what is gone from the hub" in its
+// settings still names them.
+const removedAsk = { at: 0, busy: false };
+async function letGoRemoved() {
+  if (!net.online || hub.url || removedAsk.busy || Date.now() - removedAsk.at < 30000) return;
+  removedAsk.busy = true; removedAsk.at = Date.now();
+  try {
+    const list = await api('/api/removed').catch(() => null);
+    if (!Array.isArray(list)) return;
+    const here = new Set(allDocs.map((d) => d.path)), drop = [];
+    for (const r of list) {
+      const from = typeof r?.from === 'string' ? r.from : '';
+      if (!from || r.locked || gateOf(from) || isFront(from) || from === config.front) continue;
+      if (here.has(from) || allDocs.some((d) => d.path.startsWith(from + '/'))) continue;   // there again
+      const mine = keptUnder(from).filter((k) => !here.has(k) && !isPending(k) && !pinned(k));
+      if (mine.length) drop.push(...mine);
+    }
+    for (const k of drop) await dropCopy(k);
+    if (drop.length) { net.said = `${countOf(drop.length, 'copy', 'copies')} of what was removed from the hub let go of on this device.`; setTimeout(() => { net.said = ''; renderNet(); }, 8000); renderNet(); }
+  } finally { removedAsk.busy = false; }
 }
 // "Same and alike" on the main front page: every set, the one that stands for it with the badge.
 function appendAlike(article, pane) {
@@ -18855,7 +18954,7 @@ function orgChangesTab(host) {
     for (const t of d.last.said) ul.append(el('li', '', t));
     scroll.append(ul);
     if (d.last.copy) {
-      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); names and details written go back too if ticked there, and stay otherwise; copies taken off are in “removed folders…” in the settings for seven days.'));
+      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); names and details written go back too if ticked there, and stay otherwise; copies taken off are in “removed files and folders…” in the settings for seven days.'));
       scroll.append(orgBtn('Put the settings back as they were…', 'danger', () => askMoveBack(state.active, d.last.copy)));
     }
   }
@@ -19177,7 +19276,7 @@ async function orgApplySteps(say) {
       orgChanged(true);
     }
     const n = d.applying.removed || 0;
-    if (n) said.push(`${countOf(n, 'copy', 'copies')} taken off the hub (in “removed folders…” in the settings for seven days).`);
+    if (n) said.push(`${countOf(n, 'copy', 'copies')} taken off the hub (in “removed files and folders…” in the settings for seven days).`);
     if (d.applying.moved) { said.push(`${countOf(d.applying.moved, 'note')} moved onto the copy kept, each where it was.`); await loadNotes(); }
     mark('remove');
   }
@@ -19587,7 +19686,7 @@ function collectionBody(article, pane, id) {
     for (const it of gone) {
       const row = el('div', 'item gone'), out = el('button', 'qlink', 'take out');
       out.onclick = (e) => { e.stopPropagation(); takeOutOf(id, it.target); };
-      row.append(el('span', '', targetLabel(it.target)), el('small', '', 'removed from the hub; “removed folders…” in the settings puts it back'), out);
+      row.append(el('span', '', targetLabel(it.target)), el('small', '', 'removed from the hub; “removed files and folders…” in the settings puts it back'), out);
       box.append(row);
     }
     article.append(box);
@@ -19652,7 +19751,7 @@ function drawCollections(section, draw, root, counts) {
   const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
   const goneRow = (c, it) => {
     const row = el('div', 'file gone'), out = el('button', '', '×');
-    row.title = 'Removed from the hub; “removed folders…” in the settings puts it back';
+    row.title = 'Removed from the hub; “removed files and folders…” in the settings puts it back';
     out.title = 'Take out of this collection';
     out.setAttribute('aria-label', out.title);
     out.onclick = (e) => { e.stopPropagation(); takeOutOf(c.id, it.target); };
