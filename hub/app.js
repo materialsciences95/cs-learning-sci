@@ -458,7 +458,7 @@ function dressGauntlet(v) {
 let gauntletCss = null;
 const gauntletStyles = () => (gauntletCss ||= import('./js/gauntlet.js').then((m) => m.GAUNTLET_CSS, () => { gauntletCss = null; return null; }));
 // The bar over a Gauntlet page, once it has loaded in `frame`.
-async function gauntletBar(v, frame, d) {
+async function gauntletBar(v, frame, d, path = '') {
   v.body.querySelector(':scope > .pageLook')?.remove();
   v.gauntlet = null;
   // Its own styles: what they set on <html>. Without them (a page of the site uploaded without its assets folder) it
@@ -500,7 +500,7 @@ async function gauntletBar(v, frame, d) {
   toApp.type = 'button';
   toApp.title = 'Back to the pages of The Gauntlet, an app of the hub';
   toApp.onclick = () => openDoc(GAUNTLET.page, { pane: Math.max(0, views.indexOf(v)) });
-  bar.append(toApp, pick, night);
+  bar.append(...(path === gauntletEntry() ? [] : [toApp]), pick, night);
   if (!styled) bar.append(el('span', 'pageLookWhy', 'no styles of its own'));
   v.body.prepend(bar);
   v.gauntlet = { d, skin: d.documentElement.dataset.skin === 'classic' ? 'classic' : 'dots', styled, bar, pick, night };
@@ -1232,7 +1232,7 @@ function applyLayout() {
   // One width for the column, whether or not it holds a document.
   // An app in front on the right takes half the window (or more, if the column was made wider), as asked; dragged, the
   // column's width is the reader's as ever.
-  const appRight = split && /^app:/.test(state.panes[1]?.active || '');   // the hub's apps' pages (HUB_APPS)
+  const appRight = split && (/^app:/.test(state.panes[1]?.active || '') || gauntletPage(state.panes[1]?.active || ''));   // the hub's apps' pages (HUB_APPS), and the Gauntlet's
   const w = Math.max(240, Math.min(appRight ? Math.max(state.notesW, (innerWidth - (state.sideW || 250)) / 2) : state.notesW, innerWidth * 0.6));
   r.style.setProperty('--right-w', Math.round(w) + 'px');
   r.style.setProperty('--notes-h', state.notesH + '%');
@@ -5562,6 +5562,17 @@ const HUB_APPS = [{ id: 'yt-shelf', name: 'YouTube Shelf', page: 'app:yt-shelf',
 // A page of the Gauntlet workbook, as the server lists it.
 const gauntletPage = (path) => docOf(path)?.made === 'gauntlet';
 const GAUNTLET = HUB_APPS.find((a) => a.id === 'gauntlet');
+// The Gauntlet is its site (24 November 2026, asked: "just make it display the actual html app, and let user navigate the
+// whole gauntlet through the gauntlet-html web app ui - pages are treated like documents and their notes stay on each
+// page"): opening the app opens the site's front page, `index.html` (the shortest path of one), a page like any other
+// whose links open the others in the pane (the frame's click handler); only with no front page uploaded is the app its
+// own list of the pages the server marks (gauntletAppBody).
+const gauntletEntry = () => {
+  const own = docs.filter((d) => gauntletPage(d.path) && inView(d) && /(^|\/)index\.html$/i.test(d.path)).map((d) => d.path);
+  return own.sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length)[0] || '';
+};
+// The app a path belongs to: an app's own page, or a page of the Gauntlet's.
+const appOf = (path) => hubAppOf(path) || (gauntletPage(path) ? GAUNTLET : null);
 const hubAppOf = (path) => HUB_APPS.find((a) => a.page === path);
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
@@ -7706,6 +7717,7 @@ async function goBack(pane = state.active) {
 document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft' && !e.target.matches?.('input, textarea, [contenteditable]')) { e.preventDefault(); goBack(); } });
 
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false } = {}) {
+  if (path === GAUNTLET.page && docOf(path)) { const entry = gauntletEntry(); if (entry) path = entry; }   // the app is its site's front page
   if (!docOf(path)) return;
   closePlaySheet();   // the player's sheet, if it was up: something else is being gone to
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
@@ -7720,11 +7732,11 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   // "Apps maybe should open as a half of the right tab by default, and can move"): "← main" on its tab moves it and is
   // remembered for that app on this device (`state.appsMain`), "to the right →" undoes that. An app open already is
   // gone to where it is; going back and starting up are taken as they are.
-  if (hubAppOf(path) && !phone.matches && !back && !starting && !side && !state.appsMain?.[hubAppOf(path).id] && !state.panes.some((p) => p.tabs.includes(path))) {
-    if (state.panes.length > 1) pane = 1; else { pane = 0; side = true; }   // `side` is the other pane from `pane`
+  if (appOf(path) && !phone.matches && !back && !starting && !side && !state.appsMain?.[appOf(path).id] && !state.panes.some((p) => p.tabs.includes(path)) && appOf(state.panes[pane]?.active || '')?.id !== appOf(path).id) {   // not from a page of the same app: its links go on in place
+    if (state.panes.length > 1) { pane = 1; keep = true; } else { pane = 0; side = true; }   // `side` is the other pane from `pane`; every app on the right is a tab of its own (asked: "even consecutively, even multiple tabs on the right side")
   }
-  else if (hubAppOf(path) && side && !back) {
-    const from = state.panes.findIndex((p) => p.tabs.includes(path)), id = hubAppOf(path).id;
+  else if (appOf(path) && side && !back) {
+    const from = state.panes.findIndex((p) => p.tabs.includes(path)), id = appOf(path).id;
     if (from === 1) state.appsMain = { ...(state.appsMain || {}), [id]: true };
     else if (from === 0 && state.appsMain?.[id]) { const m = { ...state.appsMain }; delete m[id]; state.appsMain = m; }
   }
@@ -8266,7 +8278,7 @@ async function drawDoc(pane, hash, keepScroll) {
           v.dress.dataset.page = '1';
           d.head.append(v.dress);
           dressBook(v);
-          if (isGauntlet(d)) gauntletBar(v, frame, d); else { v.gauntlet = null; v.body.querySelector(':scope > .pageLook')?.remove(); }
+          if (isGauntlet(d)) gauntletBar(v, frame, d, path); else { v.gauntlet = null; v.body.querySelector(':scope > .pageLook')?.remove(); }
         } else {
           v.dress = d.createElement('style');
           d.head.append(v.dress);

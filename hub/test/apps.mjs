@@ -64,6 +64,7 @@ async function run(name, phone) {
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
   mkdirSync(join(ws, 'lessons'), { recursive: true });
   writeFileSync(join(ws, 'lessons', 'module-1.html'), '<!doctype html>\n<html lang="en" data-skin="dots"><head><title>Module 1: Loops</title></head><body><main data-module="1"><h1>Loops</h1><p>A loop runs its body again.</p></main></body></html>\n');
+  writeFileSync(join(ws, 'lessons', 'index.html'), '<!doctype html>\n<html lang="en" data-skin="dots"><head><title>Gauntlet</title></head><body><main data-module="0"><h1>The Gauntlet</h1><p><a id="go" href="module-1.html">Module 1</a></p></main></body></html>\n');
   writeFileSync(join(ws, 'lessons', 'plain.html'), '<!doctype html>\n<html lang="en"><head><title>Not a module</title></head><body><p>A saved page.</p></body></html>\n');
   await startHub();
   const ctx = await browser.newContext({ serviceWorkers: 'allow', ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: IPHONE } : { viewport: { width: 1400, height: 900 } }) });
@@ -97,7 +98,7 @@ async function run(name, phone) {
     // Apps on the right, The Gauntlet.
     const listed = await (await fetch(base + '/api/docs')).json();
     const made = listed.filter((d) => d.made).map((d) => d.path + ':' + d.made).join(', ');
-    check(made === 'lessons/module-1.html:gauntlet', `the server lists the Gauntlet's page as made by it, and only that one (${made})`);
+    check(made === 'lessons/index.html:gauntlet, lessons/module-1.html:gauntlet', `the server lists the Gauntlet's pages as made by it, and only those (${made})`);
     const rightApp = () => p.evaluate(() => document.querySelector('#rightDoc .tab.active')?.title || '');
     const homeApp = async (name) => {
       await start('FRONTPAGE.md');
@@ -107,33 +108,44 @@ async function run(name, phone) {
     const paneOf = (page) => p.evaluate((x) => { const t = [...document.querySelectorAll('.tab')].find((e) => e.title === x); return !t ? -1 : t.closest('#rightDoc') ? 1 : 0; }, page);
     if (!phone) {
       await homeApp('The Gauntlet');
-      await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'app:gauntlet', null, 10000).catch(() => {});
-      check(await rightApp() === 'app:gauntlet', `an app opens in the right pane (${await rightApp() || 'not there'})`);
+      await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'lessons/index.html', null, 10000).catch(() => {});
+      check(await rightApp() === 'lessons/index.html', `an app opens in the right pane (${await rightApp() || 'not there'})`);
       const share = await p.evaluate(() => { const r = document.getElementById('right').getBoundingClientRect(), l = document.getElementById('panes').getBoundingClientRect(); return Math.round(r.width / (r.width + l.width) * 100); });
       check(share >= 45 && share <= 55, `taking half the room beside the list (${share}%)`);
     } else await start('app:gauntlet');
-    await until(() => document.querySelector('.gauntletPage .thumb[data-path="lessons/module-1.html"]'), null, 15000).catch(() => {});
-    const cards = await p.evaluate(() => [...document.querySelectorAll('.gauntletPage .thumb')].map((t) => t.dataset.path).join(', '));
-    check(cards === 'lessons/module-1.html', `The Gauntlet's page shows its page, not the saved one beside it (${cards})`);
-    await p.click('.gauntletPage .thumb[data-path="lessons/module-1.html"]');
+    // The app is its site: its front page opens, its links go on in place, a page is a document, and every app is a tab of its own on the right.
+    const right = () => p.evaluate(() => [...document.querySelectorAll('#rightDoc .tab')].map((t) => t.title + (t.classList.contains('active') ? '*' : '')).join(' '));
+    await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html'), null, 15000).catch(() => {});
+    check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html')), `The Gauntlet opens the site's own front page (${await right()})`);
+    check(!(await p.evaluate(() => [...document.querySelectorAll('.pageLook .toApp')].some((b) => b.offsetParent))), 'with no way back to the app on the front page itself');
+    const gframe = () => p.frameLocator(phone ? '#panes iframe' : '#rightDoc iframe');
+    await gframe().locator('a#go').click();
     await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/module-1.html'), null, 15000).catch(() => {});
-    await until(() => document.querySelector('.tab.active[title="lessons/module-1.html"]') && [...document.querySelectorAll('.pageLook .toApp')].some((b) => b.offsetParent), null, 15000).catch(() => {});
+    check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/module-1.html')), `its link opens the next page as a document, in place (${await right()})`);
+    if (!phone) check((await right()).split(' ').length === 1, 'not as a tab of its own');
+    await until(() => [...document.querySelectorAll('.pageLook .toApp')].some((b) => b.offsetParent), null, 15000).catch(() => {});
     const way = await p.evaluate(() => [...document.querySelectorAll('.pageLook .toApp')].find((b) => b.offsetParent)?.textContent || '');
-    check(/The Gauntlet/.test(way), `its page opens with its bar, beginning with the way back to the app (${way})`);
+    check(/The Gauntlet/.test(way), `the page's bar begins with the way back to the app (${way})`);
     await p.locator('.pageLook .toApp:visible').first().click();
-    await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'app:gauntlet'), null, 10000).catch(() => {});
-    check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'app:gauntlet')), 'which goes back to its page');
+    await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html'), null, 10000).catch(() => {});
+    check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html')), 'which goes back to the front page');
     if (!phone) {
-      check(await rightApp() === 'app:gauntlet', 'in the app\'s pane, where the page was opened from (' + await p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => (t.closest('#rightDoc') ? 'R:' : 'M:') + t.title + (t.classList.contains('active') ? '*' : '')).join(' ')) + ')');
+      check((await right()).includes('lessons/index.html*'), `in the right pane (${await right()})`);
+      // Another app, opened while this one is up on the right: a tab of its own there.
+      await homeApp('YouTube Shelf');
+      await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'app:yt-shelf', null, 10000).catch(() => {});
+      check(/lessons\/index.html/.test(await right()) && /app:yt-shelf\*/.test(await right()), `a second app opened on the right is a tab beside the first (${await right()})`);
+      await p.evaluate(() => [...document.querySelectorAll('#rightDoc .tab')].find((t) => t.title === 'lessons/index.html')?.click());
+      await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'lessons/index.html', null, 10000).catch(() => {});
       // Moved to the main pane, it opens there next time.
       await p.click('#rightDoc .rightActs .toMain');
-      await until(() => document.querySelector('#panes .tab.active')?.title === 'app:gauntlet', null, 10000).catch(() => {});
-      check(await paneOf('app:gauntlet') === 0, '"← main" moves it to the main pane');
-      await p.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.title === 'app:gauntlet')?.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
-      await until(() => ![...document.querySelectorAll('.tab')].some((t) => t.title === 'app:gauntlet'), null, 10000).catch(() => {});
+      await until(() => document.querySelector('#panes .tab.active')?.title === 'lessons/index.html', null, 10000).catch(() => {});
+      check(await paneOf('lessons/index.html') === 0, '"← main" moves it to the main pane');
+      await p.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.title === 'lessons/index.html')?.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
+      await until(() => ![...document.querySelectorAll('.tab')].some((t) => t.title === 'lessons/index.html'), null, 10000).catch(() => {});
       await homeApp('The Gauntlet');
-      await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'app:gauntlet'), null, 10000).catch(() => {});
-      check(await paneOf('app:gauntlet') === 0, `closed and opened again, it opens in the main pane where it was put (pane ${await paneOf('app:gauntlet')})`);
+      await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html'), null, 10000).catch(() => {});
+      check(await paneOf('lessons/index.html') === 0, `closed and opened again, it opens in the main pane where it was put (pane ${await paneOf('lessons/index.html')})`);
       await homeApp('Chordbook');
       await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'app:chordbook', null, 10000).catch(() => {});
       check(await paneOf('app:chordbook') === 1, 'another app still opens on the right');
@@ -190,8 +202,8 @@ async function run(name, phone) {
       await shot(phone ? 'chordbook-server-off-phone.png' : 'chordbook-server-off-desktop.png');
       // The Gauntlet's page, from what this device holds.
       await p.goto(base + '/?doc=' + encodeURIComponent('app:gauntlet'));
-      await until(() => document.querySelector('.gauntletPage .thumb[data-path="lessons/module-1.html"]'), null, 15000).catch(() => {});
-      check(await p.evaluate(() => !!document.querySelector('.gauntletPage .thumb[data-path="lessons/module-1.html"]')), 'with the hub stopped, The Gauntlet\'s page lists its page');
+      await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html'), null, 15000).catch(() => {});
+      check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/index.html')), 'with the hub stopped, The Gauntlet still goes to its front page (the page itself is there when it was kept on this device)');
       await startHub();
       const sent = await waitFor(async () => { const x = await hubFile('Apps/Chordbook/chordbook.json'); return x && (await x.text()).includes('Away Song'); }, 60000);
       check(!!sent, 'and sent to the hub when it is back');
