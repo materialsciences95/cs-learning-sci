@@ -494,7 +494,13 @@ async function gauntletBar(v, frame, d) {
   night.setAttribute('aria-label', 'Dark');
   pick.onchange = () => { state.gauntletLook = pick.value; save(); views.forEach(dressGauntlet); };
   night.onclick = () => { state.gauntletDark = night.getAttribute('aria-pressed') !== 'true'; save(); views.forEach(dressGauntlet); };
-  bar.append(pick, night);
+  // Its place is the app (24 November 2026, asked: "each of its pages still referred to as pages but always open in
+  // the app section"): the bar begins with the way back to The Gauntlet's page, in this pane.
+  const toApp = el('button', 'quiet toApp', '‹ ' + GAUNTLET.name);
+  toApp.type = 'button';
+  toApp.title = 'Back to the pages of The Gauntlet, an app of the hub';
+  toApp.onclick = () => openDoc(GAUNTLET.page, { pane: Math.max(0, views.indexOf(v)) });
+  bar.append(toApp, pick, night);
   if (!styled) bar.append(el('span', 'pageLookWhy', 'no styles of its own'));
   v.body.prepend(bar);
   v.gauntlet = { d, skin: d.documentElement.dataset.skin === 'classic' ? 'classic' : 'dots', styled, bar, pick, night };
@@ -1224,7 +1230,10 @@ function applyLayout() {
   // The list's width (a computer: dragged at its edge, from 250 to 360 px; see sideGrip).
   document.documentElement.style.setProperty('--side-w', Math.max(250, Math.min(360, state.sideW || 250)) + 'px');
   // One width for the column, whether or not it holds a document.
-  const w = Math.max(240, Math.min(state.notesW, innerWidth * 0.6));
+  // An app in front on the right takes half the window (or more, if the column was made wider), as asked; dragged, the
+  // column's width is the reader's as ever.
+  const appRight = split && /^app:/.test(state.panes[1]?.active || '');   // the hub's apps' pages (HUB_APPS)
+  const w = Math.max(240, Math.min(appRight ? Math.max(state.notesW, (innerWidth - (state.sideW || 250)) / 2) : state.notesW, innerWidth * 0.6));
   r.style.setProperty('--right-w', Math.round(w) + 'px');
   r.style.setProperty('--notes-h', state.notesH + '%');
 }
@@ -5544,7 +5553,15 @@ const HUB_APPS = [{ id: 'yt-shelf', name: 'YouTube Shelf', page: 'app:yt-shelf',
   // Chordbook (24 November 2026, asked: "Chordbook should be an app, since its already so integrated"): the user's own
   // app (klyle-11/chordbook) built for the hub by hub/apps/chordbook/build.mjs, its library one file kept as YouTube
   // Shelf's is (its own backup's shape), a song exported from it saved as a Song under `songs` (`shelf: 'song'`).
-  { id: 'chordbook', name: 'Chordbook', page: 'app:chordbook', src: '/apps/chordbook.html', data: 'Apps/Chordbook/chordbook.json', songs: 'Apps/Chordbook/Songs' }];
+  { id: 'chordbook', name: 'Chordbook', page: 'app:chordbook', src: '/apps/chordbook.html', data: 'Apps/Chordbook/chordbook.json', songs: 'Apps/Chordbook/Songs' },
+  // The Gauntlet (24 November 2026, asked: "may as well be an app, each of its pages still referred to as pages but
+  // always open in the app section"): no frame of its own; its page is drawn by the reader (`drawn`, gauntletAppBody),
+  // the workbook's pages the server lists as `made: "gauntlet"` (is_gauntlet in hub.cpp). A page of it is still a page,
+  // opened as any HTML page with its bar (gauntletBar), and its place is the app (placeSteps; gauntletPage).
+  { id: 'gauntlet', name: 'The Gauntlet', page: 'app:gauntlet', drawn: 'gauntlet' }];
+// A page of the Gauntlet workbook, as the server lists it.
+const gauntletPage = (path) => docOf(path)?.made === 'gauntlet';
+const GAUNTLET = HUB_APPS.find((a) => a.id === 'gauntlet');
 const hubAppOf = (path) => HUB_APPS.find((a) => a.page === path);
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
@@ -5697,7 +5714,7 @@ function applyLocks() {
   if (!gateOf(frontOf(INBOX))) docMap.set(INBOX + '/', { path: INBOX + '/', title: 'Inbox', gallery: 'inbox', side: false, front: false });
   // The console likewise: a page that is no file, always there (see showConsole).
   docMap.set(CONSOLE, { path: CONSOLE, title: 'Console', gallery: 'console', side: false, front: false });
-  for (const a of HUB_APPS) docMap.set(a.page, { path: a.page, title: a.name, gallery: 'app', side: false, front: false });   // the hub's own apps (showHubApp)
+  for (const a of HUB_APPS) docMap.set(a.page, { path: a.page, title: a.name, gallery: a.drawn || 'app', side: false, front: false });   // the hub's own apps (showHubApp)
   docMap.set(MOVEOVER, { path: MOVEOVER, title: 'Move over', gallery: 'moveover', side: false, front: false });   // ORGANIZATION.md, step 5 (showMoveOver)
   docMap.set(STUDIO_PATH, { path: STUDIO_PATH, title: 'Studio', gallery: 'studio', side: false, front: false });   // ORGANIZATION.md, step 6 (studioBody)
   // Each Kind's page (see kindBody): what is of that Kind, under its tags.
@@ -7699,6 +7716,18 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   // right pane before). The right pane is asked for: ⌥\\ or "to the right" on the tab bar, ⇧Enter in the apps, a
   // ⌘/Ctrl/Alt press on a line (aside).
   if (!back && !starting && !side && hubAppOf(state.panes[pane]?.active)?.beside && path !== state.panes[pane]?.active) keep = true;
+  // An app opens in the right pane, half the window, unless it was moved to the main pane (24 November 2026, asked:
+  // "Apps maybe should open as a half of the right tab by default, and can move"): "← main" on its tab moves it and is
+  // remembered for that app on this device (`state.appsMain`), "to the right →" undoes that. An app open already is
+  // gone to where it is; going back and starting up are taken as they are.
+  if (hubAppOf(path) && !phone.matches && !back && !starting && !side && !state.appsMain?.[hubAppOf(path).id] && !state.panes.some((p) => p.tabs.includes(path))) {
+    if (state.panes.length > 1) pane = 1; else { pane = 0; side = true; }   // `side` is the other pane from `pane`
+  }
+  else if (hubAppOf(path) && side && !back) {
+    const from = state.panes.findIndex((p) => p.tabs.includes(path)), id = hubAppOf(path).id;
+    if (from === 1) state.appsMain = { ...(state.appsMain || {}), [id]: true };
+    else if (from === 0 && state.appsMain?.[id]) { const m = { ...state.appsMain }; delete m[id]; state.appsMain = m; }
+  }
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
   // Asked for the other side while it is open on this one (the tab bar's "open on right" / "to other side", or the
@@ -8140,11 +8169,12 @@ async function drawDoc(pane, hash, keepScroll) {
   v.held?.();   // the pictures written into a markdown document (heldPictures)
   Object.assign(v, { held: null, heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null });
   sweepBooks();
+  if (pane === 1) applyLayout();   // an app in front on the right takes half the window (applyLayout)
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
   if (gateOf(path)) { showLock(pane, gateOf(path)); return; }
 
   if (path === CONSOLE) { showConsole(pane); return; }
-  if (hubAppOf(path)) { showHubApp(pane, hubAppOf(path)); return; }
+  if (hubAppOf(path)) { if (hubAppOf(path).drawn) showGallery(pane, path); else showHubApp(pane, hubAppOf(path)); return; }
   if (path === MOVEOVER) { showMoveOver(pane); return; }
   if (docOf(path)?.gallery) { showGallery(pane, path); return; }
   if (isAudio(path)) { showPlayer(pane, path); return; }
@@ -12949,6 +12979,21 @@ function musicPart(article, pane, items) {
 // The Studio (decided, A: ORGANIZATION.md, Section 11): a page of four fixed rules over Kinds and tags, nothing kept of
 // its own. A song exported from Chordbook is a page whose own title is "Chordbook" (nameAlike keeps it as `ownTitle`).
 const isSong = (it) => isHtml(it.path) && (docOf(it.path)?.ownTitle ?? docOf(it.path)?.title) === 'Chordbook';
+// The Gauntlet's own page (`drawn` in HUB_APPS): the workbook's pages, in the order of their paths (a module's number
+// first, as the server orders names), as cards or a table like a Kind's (kindCards, itemsTable), nothing kept of its own.
+function gauntletAppBody(article, pane) {
+  const list = docs.filter((d) => gauntletPage(d.path) && inView(d));
+  article.append(el('p', 'sub kindSays', list.length
+    ? `${countOf(list.length, 'page')} of the Gauntlet workbook, wherever they are kept. Each opens here, as a page of this app, with its skin and light or dark over it.`
+    : 'No page of the Gauntlet workbook yet. Add its modules or its "Export HTML" files (“+” → files), and each shows here as a page of this app.'));
+  if (!list.length) return;
+  const box = el('div', 'library kindPage gauntletPage');
+  box.append(sizeSlider(' auto'));
+  const run = el('div', 'panels');
+  kindCards(run, list, pane);
+  box.append(run);
+  article.append(box);
+}
 function studioBody(article, pane) {
   const all = [...kindItems().entries()].flatMap(([kind, list]) => list.map((it) => ({ it, kind })));
   const into = new Map(STUDIO.map((p) => [p.id, []]));
@@ -14234,7 +14279,7 @@ function shortHome(article, pane) {
   for (const a of HUB_APPS) {
     const b = el('button', 'tag', a.name);
     b.type = 'button';
-    b.title = 'An app of the hub: what it keeps is “' + a.data + '”, on the hub';
+    b.title = a.data ? 'An app of the hub: what it keeps is “' + a.data + '”, on the hub' : 'An app of the hub';
     b.onclick = (e) => openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey });
     row.append(b);
   }
@@ -14324,7 +14369,13 @@ function addLibrary(article, pane, part = 'all') {
 // was: the engine reads every word in the article into the map highlights are anchored by, and `nav` is one of its blocks.
 function placeSteps(path, peek = false) {
   const g = docOf(path)?.gallery, steps = [];
-  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind' || g === 'moveover' || g === 'studio') {
+  // A page of the Gauntlet's: its place is the app, wherever its file is (asked: "always open in the app section").
+  if (gauntletPage(path)) {
+    if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
+    steps.push({ page: GAUNTLET.page, name: GAUNTLET.name });
+    return steps;
+  }
+  if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind' || g === 'moveover' || g === 'studio' || g === 'gauntlet') {
     if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
     const way = g === 'collection' ? collectionChain(collections, collIdOf(path)) : [];
     for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
@@ -14347,6 +14398,7 @@ function stepName(path) {
   if (g === 'kind') return kindById(kindIdOf(path))?.name || 'Kind';
   if (g === 'moveover') return 'Move over';
   if (g === 'studio') return 'Studio';
+  if (g === 'gauntlet') return GAUNTLET.name;
   if (isFront(path) && d?.title) return d.title;   // a folder's front page, by the title it was seen with
   if (g || isFront(path)) { const f = folderOf(path); return f ? f.split('/').pop() : tabName(path); }
   return tabName(path);
@@ -14473,7 +14525,7 @@ async function showConsole(pane) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || collById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : kind === 'studio' ? 'Studio' : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || collById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : kind === 'studio' ? 'Studio' : kind === 'gauntlet' ? GAUNTLET.name : lineName(folder)));
   scroller.append(article);
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
@@ -14483,6 +14535,7 @@ function showGallery(pane, path) {
   else if (kind === 'tag') tagBody(article, pane, tagOfPath(path));
   else if (kind === 'kind') kindBody(article, pane, kindIdOf(path));
   else if (kind === 'studio') studioBody(article, pane);
+  else if (kind === 'gauntlet') gauntletAppBody(article, pane);
   else if (kind === 'inbox') inboxBody(article, pane, folder);
   else if (path.endsWith('/')) folderBody(article, pane, folder, ['one', 'set', 'folder'].includes(kind) ? null : kind);
   else {
@@ -14495,14 +14548,14 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind' || kind === 'studio') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
+  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind' || kind === 'studio' || kind === 'gauntlet') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
   // A collection's page has what is done to it under its title, as a folder's has; so has a tag's and a sheet's
   // (they were at the page's foot until 14 November 2026, far from the title they act on: REVIEW.md 132).
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); actsTop(article, acts); }
   if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); actsTop(article, acts); }
   if (kind === 'sheet') { const acts = el('div', 'editFront'); acts.append(...sheetActs(sheetIdOf(path))); actsTop(article, acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind' && kind !== 'studio') {
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind' && kind !== 'studio' && kind !== 'gauntlet') {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
@@ -14512,7 +14565,7 @@ function showGallery(pane, path) {
     actsTop(article, acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind' && kind !== 'studio') { addLockTop(article, folder); addKeepTop(article, folder); }
+  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind' && kind !== 'studio' && kind !== 'gauntlet') { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
@@ -15104,7 +15157,7 @@ function showHereAct(it) {
   const label = 'Show on this device', off = (why) => [label, null, false, why];
   const path = it.path;
   if (path === CONSOLE) return off('The console is a page of the hub, not a file.');
-  if (hubAppOf(path)) return off('An app of the hub, not a file: what it keeps is “' + hubAppOf(path).data + '”.');
+  if (hubAppOf(path)) return off('An app of the hub, not a file' + (hubAppOf(path).data ? ': what it keeps is “' + hubAppOf(path).data + '”.' : '.'));
   if (!hub.url && session?.here) {
     if (isPending(path)) return off('It is still waiting to be sent to the hub, so it is not on this computer’s disk yet.');
     if (!net.online) return off('The hub’s server is not running: start it, and this shows it in the file manager.');
@@ -16469,6 +16522,7 @@ function outlineKind(pane = state.active) {
   if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'inbox') return [g, g];
   if (g === 'kind') return ['kind', 'Kind'];
   if (g === 'moveover' || g === 'studio') return ['doc', 'page'];
+  if (g === 'gauntlet') return ['app', 'app'];
   if (g === 'music') return ['audio', 'music'];
   if (g || isFront(path)) return ['folder', 'folder'];
   if (isAudio(path)) return ['audio', 'sound'];
@@ -25281,7 +25335,7 @@ function showLook() {
 // the hub, so asked first, goOutside). Each with the sign of what it is.
 const appSvg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 function appItems() {
-  const sign = { 'yt-shelf': KIND_ICONS.video, writings: KIND_ICONS.notes, chordbook: KIND_ICONS.audio };
+  const sign = { 'yt-shelf': KIND_ICONS.video, writings: KIND_ICONS.notes, chordbook: KIND_ICONS.audio, gauntlet: KIND_ICONS.docs || KIND_ICONS.mixed };
   const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
   return [
     ...HUB_APPS.map((a) => ({ name: a.name, page: a.page, small: 'app', icon: appSvg(sign[a.id] || KIND_ICONS.app) })),

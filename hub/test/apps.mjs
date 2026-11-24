@@ -1,5 +1,8 @@
-// Chordbook, an app of the hub (hub/apps/chordbook.html, built by hub/apps/chordbook/build.mjs), against the real
-// server on a scratch copy of the sample, with the hub's process stopped and started again:
+// The hub's apps (24 November 2026), against the real server on a scratch copy of the sample, with the hub's process
+// stopped and started again.
+// Apps open on the right, half the window, and stay where they were moved ("← main"); The Gauntlet's page lists the
+// workbook's pages (listed by the server as made: "gauntlet"), and a page opened from it has the app as its place.
+// Chordbook (hub/apps/chordbook.html, built by hub/apps/chordbook/build.mjs):
 //   - served as a stranger (CSP_APP), drawn in its frame with no error, nothing of its own stored
 //   - a song made is saved on the hub, in Apps/Chordbook/chordbook.json (Chordbook's own backup's shape)
 //   - "HTML" saves the song on the hub as Apps/Chordbook/Songs/<name>.html, a page whose player the hub trusts, and
@@ -8,7 +11,7 @@
 //     says it is kept on this device, and sends it when the hub is back
 // As a computer and as an iPhone by its name, at a phone's size.
 //
-//   node test/chordbook.mjs     (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
+//   node test/apps.mjs     (npm run test:apps)     (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 // HUB_TEST_PORT moves it off 4433; HUB_TEST_SHOTS=<folder> leaves pictures there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -18,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
-const work = join(repo, 'server-cpp', 'build', 'chordbook-test'), ws = join(work, 'ws');
+const work = join(repo, 'server-cpp', 'build', 'apps-test'), ws = join(work, 'ws');
 const port = Number(process.env.HUB_TEST_PORT || 4433), base = `http://localhost:${port}`;
 const shots = process.env.HUB_TEST_SHOTS || '';
 const results = [];
@@ -59,6 +62,9 @@ async function run(name, phone) {
   cpSync(join(repo, 'sample'), ws, { recursive: true });
   mkdirSync(join(ws, 'notes'), { recursive: true });
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+  mkdirSync(join(ws, 'lessons'), { recursive: true });
+  writeFileSync(join(ws, 'lessons', 'module-1.html'), '<!doctype html>\n<html lang="en" data-skin="dots"><head><title>Module 1: Loops</title></head><body><main data-module="1"><h1>Loops</h1><p>A loop runs its body again.</p></main></body></html>\n');
+  writeFileSync(join(ws, 'lessons', 'plain.html'), '<!doctype html>\n<html lang="en"><head><title>Not a module</title></head><body><p>A saved page.</p></body></html>\n');
   await startHub();
   const ctx = await browser.newContext({ serviceWorkers: 'allow', ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: IPHONE } : { viewport: { width: 1400, height: 900 } }) });
   const p = await ctx.newPage(), errors = [];
@@ -88,6 +94,51 @@ async function run(name, phone) {
     const csp = r.headers.get('content-security-policy') || '';
     check(r.ok && /sandbox allow-scripts/.test(csp) && !/allow-same-origin/.test(csp), 'served as a stranger (a sandbox without allow-same-origin)');
 
+    // Apps on the right, The Gauntlet.
+    const listed = await (await fetch(base + '/api/docs')).json();
+    const made = listed.filter((d) => d.made).map((d) => d.path + ':' + d.made).join(', ');
+    check(made === 'lessons/module-1.html:gauntlet', `the server lists the Gauntlet's page as made by it, and only that one (${made})`);
+    const rightApp = () => p.evaluate(() => document.querySelector('#rightDoc .tab.active')?.title || '');
+    const homeApp = async (name) => {
+      await start('FRONTPAGE.md');
+      await until((n) => [...document.querySelectorAll('.homeApps button')].some((b) => b.textContent === n), name, 10000);
+      await p.evaluate((n) => [...document.querySelectorAll('.homeApps button')].find((b) => b.textContent === n).click(), name);
+    };
+    const paneOf = (page) => p.evaluate((x) => { const t = [...document.querySelectorAll('.tab')].find((e) => e.title === x); return !t ? -1 : t.closest('#rightDoc') ? 1 : 0; }, page);
+    if (!phone) {
+      await homeApp('The Gauntlet');
+      await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'app:gauntlet', null, 10000).catch(() => {});
+      check(await rightApp() === 'app:gauntlet', `an app opens in the right pane (${await rightApp() || 'not there'})`);
+      const share = await p.evaluate(() => { const r = document.getElementById('right').getBoundingClientRect(), l = document.getElementById('panes').getBoundingClientRect(); return Math.round(r.width / (r.width + l.width) * 100); });
+      check(share >= 45 && share <= 55, `taking half the room beside the list (${share}%)`);
+    } else await start('app:gauntlet');
+    await until(() => document.querySelector('.gauntletPage .thumb[data-path="lessons/module-1.html"]'), null, 15000).catch(() => {});
+    const cards = await p.evaluate(() => [...document.querySelectorAll('.gauntletPage .thumb')].map((t) => t.dataset.path).join(', '));
+    check(cards === 'lessons/module-1.html', `The Gauntlet's page shows its page, not the saved one beside it (${cards})`);
+    await p.click('.gauntletPage .thumb[data-path="lessons/module-1.html"]');
+    await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/module-1.html'), null, 15000).catch(() => {});
+    await until(() => document.querySelector('.tab.active[title="lessons/module-1.html"]') && [...document.querySelectorAll('.pageLook .toApp')].some((b) => b.offsetParent), null, 15000).catch(() => {});
+    const way = await p.evaluate(() => [...document.querySelectorAll('.pageLook .toApp')].find((b) => b.offsetParent)?.textContent || '');
+    check(/The Gauntlet/.test(way), `its page opens with its bar, beginning with the way back to the app (${way})`);
+    await p.locator('.pageLook .toApp:visible').first().click();
+    await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'app:gauntlet'), null, 10000).catch(() => {});
+    check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'app:gauntlet')), 'which goes back to its page');
+    if (!phone) {
+      check(await rightApp() === 'app:gauntlet', 'in the app\'s pane, where the page was opened from (' + await p.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => (t.closest('#rightDoc') ? 'R:' : 'M:') + t.title + (t.classList.contains('active') ? '*' : '')).join(' ')) + ')');
+      // Moved to the main pane, it opens there next time.
+      await p.click('#rightDoc .rightActs .toMain');
+      await until(() => document.querySelector('#panes .tab.active')?.title === 'app:gauntlet', null, 10000).catch(() => {});
+      check(await paneOf('app:gauntlet') === 0, '"← main" moves it to the main pane');
+      await p.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.title === 'app:gauntlet')?.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
+      await until(() => ![...document.querySelectorAll('.tab')].some((t) => t.title === 'app:gauntlet'), null, 10000).catch(() => {});
+      await homeApp('The Gauntlet');
+      await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'app:gauntlet'), null, 10000).catch(() => {});
+      check(await paneOf('app:gauntlet') === 0, `closed and opened again, it opens in the main pane where it was put (pane ${await paneOf('app:gauntlet')})`);
+      await homeApp('Chordbook');
+      await until(() => document.querySelector('#rightDoc .tab.active')?.title === 'app:chordbook', null, 10000).catch(() => {});
+      check(await paneOf('app:chordbook') === 1, 'another app still opens on the right');
+    }
+
     await start('app:chordbook');
     let f = await app();
     check(true, 'drawn in its frame: its song list, and the line saying where its things are');
@@ -112,13 +163,13 @@ async function run(name, phone) {
     await shot(phone ? 'chordbook-phone.png' : 'chordbook-desktop.png');
 
     await start('studio:/');
-    const songs = () => [...document.querySelectorAll('#panes .pane.active details')].find((d) => /^Songs/.test(d.querySelector('summary')?.textContent.trim() || ''));
-    await until((x) => { const d = (0, eval)(x)(); return d && /1 thing/.test(d.querySelector('summary').textContent); }, songs.toString(), 20000).catch(() => {});
-    const said = await p.evaluate((x) => (0, eval)(x)()?.querySelector('summary').textContent.replace(/\s+/g, ' ').trim() || 'no Songs panel', songs.toString());
+    const songsSays = () => p.evaluate(() => [...document.querySelectorAll('section.pane details > summary')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).find((t) => /^Songs/.test(t)) || 'no Songs panel');
+    for (let i = 0; i < 40 && !/1 thing/.test(await songsSays()); i++) await p.waitForTimeout(500);
+    const said = await songsSays();
     check(/1 thing/.test(said), `the Studio's Songs holds it (${said})`);
-    await p.evaluate((x) => { const d = (0, eval)(x)(); if (d) d.open = true; }, songs.toString());
-    await until((x) => /Hub Song/.test((0, eval)(x)()?.textContent || ''), songs.toString(), 10000).catch(() => {});
-    check(await p.evaluate((x) => /Hub Song/.test((0, eval)(x)()?.textContent || ''), songs.toString()), 'named by its file, "Hub Song", not "Chordbook"');
+    await p.evaluate(() => { const d = [...document.querySelectorAll('section.pane details')].find((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '')); if (d) d.open = true; });
+    await until(() => [...document.querySelectorAll('section.pane details')].some((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '') && /Hub Song/.test(x.textContent)), null, 10000).catch(() => {});
+    check(await p.evaluate(() => [...document.querySelectorAll('section.pane details')].some((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '') && /Hub Song/.test(x.textContent))), 'named by its file, "Hub Song", not "Chordbook"');
 
     // The hub's process stopped.
     await start('app:chordbook');
@@ -134,9 +185,13 @@ async function run(name, phone) {
     await f.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => /New Song/.test(b.textContent)), null, { timeout: 10000 }).catch(() => {});
     if (await f.evaluate(() => [...document.querySelectorAll('button')].some((b) => /New Song/.test(b.textContent)))) {
       await newSong(f, 'Away Song');
-      await f.waitForFunction(() => /this device/.test(document.getElementById('hubLine').textContent), null, { timeout: 10000 }).catch(() => {});
-      check(/this device/.test(await line(f)), `a song made with the hub stopped is kept on this device (${await line(f)})`);
+      await f.waitForFunction(() => /sent when it answers/.test(document.getElementById('hubLine').textContent), null, { timeout: 10000 }).catch(() => {});
+      check(/sent when it answers/.test(await line(f)), `a song made with the hub stopped is kept on this device (${await line(f)})`);
       await shot(phone ? 'chordbook-server-off-phone.png' : 'chordbook-server-off-desktop.png');
+      // The Gauntlet's page, from what this device holds.
+      await p.goto(base + '/?doc=' + encodeURIComponent('app:gauntlet'));
+      await until(() => document.querySelector('.gauntletPage .thumb[data-path="lessons/module-1.html"]'), null, 15000).catch(() => {});
+      check(await p.evaluate(() => !!document.querySelector('.gauntletPage .thumb[data-path="lessons/module-1.html"]')), 'with the hub stopped, The Gauntlet\'s page lists its page');
       await startHub();
       const sent = await waitFor(async () => { const x = await hubFile('Apps/Chordbook/chordbook.json'); return x && (await x.text()).includes('Away Song'); }, 60000);
       check(!!sent, 'and sent to the hub when it is back');
@@ -145,7 +200,7 @@ async function run(name, phone) {
     } else check(false, 'its song list, with the hub stopped');
     check(!errors.length, 'no error in the reader or the app' + (errors.length ? ': ' + errors.slice(0, 4).join(' | ') : ''));
   } catch (e) {
-    check(false, 'stopped: ' + e.message.split('\n')[0]);
+    check(false, 'stopped: ' + e.message.split('\n')[0] + ' ' + (e.stack || '').split('\n').find((l) => l.includes('apps.mjs')));
   } finally {
     await ctx.close();
     server?.kill();
