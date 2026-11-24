@@ -1,3 +1,15 @@
+## Every detail in the tables; a Books page made for books (24 November 2026, asked; `REVIEW.md` 191)
+
+- [x] The server lists a book's author, year, publisher, language and description from its package file, on its first page as `bookInfo` (`epub.hpp`, `put_doc`; `server-cpp/API.md`).
+- [x] Every table (`collectionTable`: a collection's list, a tag's page, a Kind's page) has a column for each detail some line has (author or artist, album, year, publisher, language, genre, how far read), each sortable; on a phone they are said under the name; the columns give way as the table's place narrows (`.collWrap`, container queries).
+- [x] The Books page: "Reading" (begun and not finished, with how far), "Every book" as one table then "By tag"; with cards, recently added, by author, no author given (`bookPart`, `itemsTable`).
+- [x] "Details…" on a book, filled from the book; what is written there wins (`askDetails`, `bookInfoOf`).
+- [x] Browser suite "books"; `test:offline` parts `kinds`, `collection`, `tags`, `nested`.
+- [ ] Seen on the iPhone; built on Windows.
+- [ ] A PDF's own title and author (its info dictionary), and PDFs that are books among the Books, if asked.
+- [ ] How far a book is read, on every device (it is this device's now).
+- [ ] The detail columns in a folder's own table (`fileTable`).
+
 ## Tags as a table or as cards; a picture for each tag (24 November 2026, asked; `REVIEW.md` 190)
 
 - [x] A tag's page: "table" or "cards" (a table unless cards were chosen, kept for that tag on this device), the tags under it as lines of the table or as panels that open where they are in cards; "remove…" on a computer and "Take out of #tag" in every line's menu (`tagBody`, `collectionTable`, `tagFoldPanel`).

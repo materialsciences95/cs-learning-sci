@@ -2031,7 +2031,7 @@ async function kindsOff(name, userAgent) {
     // As a table, with the hub off: a line for each tag, then the untagged as lines; back to cards after.
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'table').click());
     await until(() => document.querySelector('.pane.active .kindTable tbody tr[data-chip]'), null, 20000);
-    const tbl = await p.evaluate(() => ({ tags: [...document.querySelectorAll('.pane.active .kindTable > table tbody tr[data-chip]')].map((r) => r.dataset.chip), untagged: document.querySelectorAll('.pane.active .kindUntaggedTable tbody tr').length, panels: document.querySelectorAll('.pane.active details.inboxFolder').length, wide: document.documentElement.scrollWidth > innerWidth }));
+    const tbl = await p.evaluate(() => ({ tags: [...document.querySelectorAll('.pane.active .kindTable > .collWrap tbody tr[data-chip]')].map((r) => r.dataset.chip), untagged: document.querySelectorAll('.pane.active .itemsTable tbody tr').length, panels: document.querySelectorAll('.pane.active details.inboxFolder').length, wide: document.documentElement.scrollWidth > innerWidth }));
     check(tbl.tags.join() === 'Newer,older' && tbl.untagged > 0 && !tbl.panels && !tbl.wide, `as a table with the hub off: a line for each tag, then the untagged, no panels, nothing wider than the screen (${JSON.stringify(tbl)})`);
     await shot('kind-table-server-off-phone.png');
     await cardsOn();

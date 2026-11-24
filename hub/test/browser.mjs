@@ -4624,6 +4624,27 @@ const checks = [
     check(t, await p.evaluate(() => !document.querySelector('.pane.active .collTags') && document.querySelector('.pane.active .collItems tbody tr[data-chip="tv"]').dataset.item === '#tv'), 'a collection as a list: its tag is a line of the table (with its way out of the collection), not a panel');
     await api('/api/config', 'PUT', { tags: [], collections: [] });
   }],
+  ['books', async (t) => {
+    // 24 November 2026, asked: "table should show all of the metadata, title, year etc, especially for books. Need the
+    // Books kind views to be tailored to books". What the book says of itself (the server's `bookInfo`, from its
+    // package file) in the table's columns, "Reading" for a book begun, and "Details…" written over it.
+    const listed = (await api('/api/docs')).find((d) => d.path.startsWith('cs-learning.epub/') && d.bookInfo);
+    check(t, listed?.bookInfo?.author && /^\d{4}$/.test(listed.bookInfo.year || ''), `the hub lists a book with what its package file says: author, year (${JSON.stringify(listed?.bookInfo)})`);
+    const p = await page(t);
+    await open(p, 'cs-learning.epub/EPUB/text/ch002.xhtml');
+    await until(p, () => document.querySelector('.pane.active .bookPage, .pane.active iframe, .pane.active article'), null, 15000);
+    await open(p, 'kind:book/');
+    await until(p, () => document.querySelector('.pane.active .itemsTable tbody tr'), null, 15000);
+    const row = await p.evaluate(() => { const a = document.querySelector('.pane.active article'), head = [...a.querySelectorAll('.itemsTable thead th')].map((h) => h.textContent.replace(/[▴▾]/g, '').trim()).filter(Boolean), tr = [...a.querySelectorAll('.itemsTable tbody tr')].find((r) => r.dataset.item === 'cs-learning.epub'); return { head, by: tr?.querySelector('td.info.by')?.textContent, year: tr?.querySelector('td.info.year')?.textContent, read: tr?.querySelector('td.info.progress')?.textContent, reading: [...a.querySelectorAll('.reading .readingCard')].map((c) => c.textContent) }; });
+    check(t, row.head.includes('Author') && row.head.includes('Year') && row.by === listed.bookInfo.author && row.year === listed.bookInfo.year, `the Books page's table: an Author and a Year column, filled from the book (${JSON.stringify(row)})`);
+    check(t, /%/.test(row.read || '') && row.reading.some((x) => /% read/.test(x)), '  a book begun on this device: how far, in its column and under “Reading”');
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .itemsTable thead th.year button')][0].click());
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .itemsTable thead th.year').getAttribute('aria-sort') === 'descending'), '  sorted by year, latest first');
+    await cardsOn(p);
+    await until(p, () => document.querySelector('.pane.active .booksPage details.inboxFolder'), null, 15000);
+    const cards = await p.evaluate(() => [...document.querySelectorAll('.pane.active .booksPage > .panels > details.inboxFolder > summary')].map((s) => s.textContent));
+    check(t, cards.some((c) => /Authors/.test(c)), `with cards: the books by author, a panel each (${cards.join(' | ')})`);
+  }],
   ['add under a tag', async (t) => {
     // 12 November 2026: a tag has "+ Add…" as a collection has (a name typed, put under it at once), picking into it
     // marks what is there already and takes a book's line, the pick bar is small, one "+" stands for the four buttons

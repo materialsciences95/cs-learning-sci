@@ -82,6 +82,8 @@ An `.epub` file is listed as a folder of its pages, in reading order: each page 
 
 A page of a book also has `bookTitle`, the book's own title, when the book gives one: the reader puts it after the page's name wherever the page is named away from its book.
 
+The first page listed of a book also has `bookInfo`, what the book's package file says of it besides its title, each key only when the book gives it: `{ "author", "year", "publisher", "language", "about" }`. `author` is its first three creators joined with ", ", `year` the first four digits of its first date, `about` its description with any markup taken out; each is cut to 200 bytes (the language to 40, `about` to 600) on a character's edge. The reader shows them in its tables and on the Books page, under what was written in "Details…".
+
 A file the hub saved under a shorter name (see `POST /api/upload`), and each page of such a book, also has `asked`: the path it was given. Its `title`, where it would be the file's name, is the name it was given. The reader shows folders and books by those names too.
 
 `title` is the first `# Heading` (markdown), `<title>` (HTML), or the file name. Pictures, video, sound and PDFs are listed by their file names. Sound is `.mp3`, `.m4a`, `.wav`, `.ogg`, `.weba` and, since 15 November 2026, `.aiff`, `.aif`, `.flac`, `.aac`, `.opus`, `.oga`; `/raw/` sends them as `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/webm`, `audio/aiff`, `audio/flac`, `audio/aac` and `audio/ogg` for the last two (`REVIEW.md` 140). The server never changes a sound file; where a browser cannot decode AIFF the reader rewraps it on the device (`hub/js/aiff.js`).

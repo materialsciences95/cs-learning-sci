@@ -1550,10 +1550,17 @@
   table.collList .pic .tthumb { display: flex; width: 40px; height: 40px; }
   table.collList td.name small.meta { display: none; }
   table.collList td.dl:has(.untag) { white-space: nowrap; }
+  table.collList .info { color: var(--muted); max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* a thing's details (infoCols): one line each, whole on hover */
+  table.collList:has(.info) td.name { min-width: 12em; }   /* the name keeps room beside them; the less needed go first as its place narrows */
+  .collWrap { container-type: inline-size; }
+  @container (max-width: 900px) { table.collList :is(th, td).info:is(.publisher, .language) { display: none; } }
+  @container (max-width: 720px) { table.collList :is(th, td):is(.info.album, .info.genre, .kind) { display: none; } }
+  table.collList .info.year, table.collList .info.progress { font-variant-numeric: tabular-nums; }
   table.collList .untag { margin-left: 8px; color: var(--muted); white-space: nowrap; }
   table.collList .untag.sure { color: var(--bad); font-weight: 600; }
   table.collList tr.gone .nm { color: var(--muted); text-decoration: line-through; }
-  @media (max-width: 560px) { table.collList .size, table.collList .untag { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }
+  @container (max-width: 560px) { table.collList :is(th, td):is(.size, .info, .kind, .when) { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }   /* a phone, or a narrow pane: the details one line under the name */
+  @media (max-width: 560px) { table.collList .untag { display: none; } }
   .listBar small.count { color: var(--muted); font: 12px var(--head); }
   /* A collection's folders and collections: tiles lying down, over the files' cards (tileOf in app.js) */
   .folderTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 0 0 12px; }
@@ -2409,7 +2416,17 @@
   .syncActs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
   .syncPairs { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
   .musicBar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
-  .musicPage + h5.musicTags { margin: 16px 0 8px; }
+  .musicPage + h5.musicTags, .booksPage + h5.musicTags { margin: 16px 0 8px; }
+  /* The Books page's "Reading": a card for each book being read, its cover, title, author and how far (bookPart) */
+  .reading > h5 { margin: 8px 0; }
+  .readingRow { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin: 0 0 16px; }
+  .readingCard { position: relative; display: flex; gap: 12px; align-items: center; min-width: 0; padding: 8px 12px 12px; text-align: left; font: inherit; }
+  .readingCard .tthumb { width: 40px; height: 56px; border-radius: var(--r-xs); }
+  .readingCard .words { display: flex; flex-direction: column; min-width: 0; }
+  .readingCard .words :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .readingCard .words small { color: var(--muted); font-size: 12px; }
+  .readingCard .readBar { position: absolute; left: 12px; right: 12px; bottom: 4px; height: 4px; border-radius: var(--r-xs); background: var(--shade); overflow: hidden; }
+  .readingCard .readBar > span { display: block; height: 100%; background: var(--accent); }
   .studyMoments { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin: 8px 0; }
   .studyMoments > b { font: 14px var(--head); margin-right: 4px; }
   .sheetAsk .groupImpact { margin: 6px 0 0; }
