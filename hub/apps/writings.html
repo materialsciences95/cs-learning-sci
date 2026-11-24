@@ -82,6 +82,13 @@
   .b.emb { white-space: normal; margin: .2em 0 1em calc(var(--l, 0) * 1.4em); padding: var(--s3) var(--s4); border-left: 4px solid var(--c, var(--mark));
     background: var(--shade); border-radius: 0 var(--r-m) var(--r-m) 0; font-size: .92em; cursor: default; user-select: none; -webkit-user-select: none; }
   .emb .q { font-style: italic; }
+  /* A PDF highlight with its look (quoteMd): upright, its headings, lists and paragraphs as the page had them. */
+  .emb .q.rich { font-style: normal; white-space: normal; }
+  .emb .q.rich .p + *, .emb .q.rich .items + *, .emb .q.rich .h + * { margin-top: .5em; }
+  .emb .q.rich .h { font-family: var(--head, inherit); font-weight: 600; line-height: 1.3; }
+  .emb .q.rich .h1 { font-size: 1.3em; } .emb .q.rich .h2 { font-size: 1.17em; } .emb .q.rich .h3 { font-size: 1.06em; }
+  .emb .q.rich .item { position: relative; padding-left: calc(1.4em + var(--d, 0) * 1.4em); }
+  .emb .q.rich .item::before { content: attr(data-mark); position: absolute; left: calc(var(--d, 0) * 1.4em); }
   .emb .t { margin-top: var(--s2); font-weight: 600; white-space: pre-wrap; }
   .emb .r { margin: var(--s2) 0 0 var(--s4); color: var(--quote); white-space: pre-wrap; }
   .emb .src { display: block; margin-top: var(--s3); padding: 0; border: 0; background: none; color: var(--accent); font: 12px/1.4 var(--ui); cursor: pointer; text-align: left;
@@ -314,6 +321,9 @@ const Weave = (() => {
       if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !/^[A-Za-z]:/.test(e.roundupPath)) out.roundupPath = e.roundupPath;
     }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
+    // The quote's look as markdown (a PDF's highlight, 24 November 2026: the reader's js/lines.js): kept whole beside a
+    // quote, or not at all (a cut one could end inside a mark).
+    if (out.quote && typeof e.quoteMd === 'string' && e.quoteMd.trim() && e.quoteMd.length <= MOST.emb * 2) out.quoteMd = e.quoteMd;
     if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
     if (out.colour && !/^#[0-9a-fA-F]{3,8}$|^[a-z]{3,20}$/.test(out.colour)) delete out.colour;
     // The thread under a note, its replies oldest first, as they were when it was brought in.
@@ -733,7 +743,9 @@ const Weave = (() => {
     const parts = [];
     // A quote keeps its lines (a PDF's, since 24 November 2026: js/lines.js): a paragraph apart by a blank line, a line of
     // its own (a bullet, a line of a form) by a hard break, so the published page reads as the page did.
-    if (e.quote) parts.push('“' + e.quote.trim().split(/\n{2,}/).map((x) => x.split('\n').map((l) => l.trim()).join('  \n')).join('\n\n') + '”');
+    // One with its look (quoteMd: headings, bold, links, lists) is that markdown as it is, a line of its own by a hard break.
+    if (e.quote && e.quoteMd) parts.push(e.quoteMd.trim().split(/\n{2,}/).map((x) => x.split('\n').map((l, i, all) => (i < all.length - 1 && !/^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(all[i + 1]) ? l + '  ' : l)).join('\n')).join('\n\n'));
+    else if (e.quote) parts.push('“' + e.quote.trim().split(/\n{2,}/).map((x) => x.split('\n').map((l) => l.trim()).join('  \n')).join('\n\n') + '”');
     if (e.text) parts.push(e.kind === 'application' ? '*' + e.text.trim().replace(/\*/g, '\\*') + '*' : e.text.trim());
     for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
     const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');
@@ -954,11 +966,13 @@ function ask(msg) {
 const tell = (msg) => { if (inHub) parent.postMessage({ ...msg, t: hubToken }, '*'); };
 // The hub's keys (22 November 2026): a key of the reader's shortcuts pressed in here is the frame's, which the reader
 // cannot hear, so it is handed over (app.js "keyboard shortcuts", the message's `hubKey`): the ⌘ (Ctrl) keys the reader
-// uses, Ctrl+Tab, and its ⌥ (Alt) keys where ⌥ types nothing (away from a Mac; on a Mac outside a box of text).
+// uses, Ctrl+Tab, and its ⌥ (Alt) keys where ⌥ types nothing (away from a Mac; on a Mac outside a box of text), and
+// back, Ctrl+← or Alt+←, outside a box of text.
 // Everything else is this page's (typing, ⌘B, ⌘⇧O, ⌘Z…), and so are ⌘+, ⌘− and ⌘0: the browser zooms this page.
 const hubMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 const hubTyping = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
 const hubKeyOf = (e) => {
+  if (e.code === 'ArrowLeft' && !e.shiftKey && !e.metaKey && e.ctrlKey !== e.altKey) return !hubTyping(e.target);   // back (Ctrl+← or Alt+←; 24 November 2026), never while typing, where it moves by a word
   if (e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Tab' || (hubMac && !e.shiftKey && e.code === 'KeyW'))) return true;
   if (e.altKey && !e.ctrlKey && !e.metaKey) {   // AltGr, which types, comes as Ctrl+Alt: not handed over
     if (hubMac && hubTyping(e.target)) return false;
@@ -1003,6 +1017,34 @@ const pieceTime = (p) => { let t = p.made || 0; for (const r of Object.values(p.
 const when = (ms) => { if (!ms) return ''; const d = new Date(ms), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) }); };
 
 // ---- inline markdown: drawn as rich text, read back as markdown ---------------------------------------------------
+// A PDF highlight's words with the look the page gave them (the reader's js/lines.js richQuote, 24 November 2026): the
+// few kinds of block it writes (# headings, "- " and "1. " items a step in for each two spaces, paragraphs, a line of
+// its own), each line's words through `inl`; what it escaped at a line's start shown as written.
+function richQuote(md) {
+  const box = el('div', 'q rich');
+  let list = null;
+  const words = (t) => inl(t.replace(/^\\([#>+-])/, '$1').replace(/^(\d{1,9})\\([.)])/, '$1$2'));
+  for (const block of String(md).trim().split(/\n{2,}/)) {
+    const lines = block.split('\n');
+    const h = /^(#{1,4}) (.*)$/.exec(lines[0]);
+    if (h && lines.length === 1) { const x = el('div', 'h h' + h[1].length); x.innerHTML = words(h[2]); box.append(x); list = null; continue; }
+    if (/^\s*(?:-|\d{1,9}\.) /.test(lines[0])) {
+      list = el('div', 'items');
+      let item = null;
+      for (const l of lines) {
+        const m = /^(\s*)(-|\d{1,9}\.) (.*)$/.exec(l);
+        if (m) { item = el('div', 'item'); item.style.setProperty('--d', String(Math.floor(m[1].length / 2))); item.dataset.mark = m[2] === '-' ? '•' : m[2]; item.innerHTML = words(m[3]); list.append(item); }
+        else if (item) item.innerHTML += '<br>' + words(l.trim());
+      }
+      box.append(list);
+      continue;
+    }
+    const p = el('div', 'p');
+    p.innerHTML = lines.map((l) => words(l)).join('<br>');
+    box.append(p);
+  }
+  return box;
+}
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const okHref = (u) => /^(https?:|mailto:|ann:|#|\.{0,2}\/|[^:]*$)/i.test(u.trim());
 function inl(s) {
@@ -1106,7 +1148,8 @@ function drawEmb(d, e) {
     return;
   }
   if (e.colour) d.style.setProperty('--c', e.colour);
-  if (e.quote) d.append(el('div', 'q', '“' + e.quote.trim() + '”'));
+  if (e.quote && e.quoteMd) d.append(richQuote(e.quoteMd));
+  else if (e.quote) d.append(el('div', 'q', '“' + e.quote.trim() + '”'));
   if (e.text) { const t = el('div', 't'); t.innerHTML = inl(e.text.trim()); d.append(t); }
   for (const r of e.replies || []) { const x = el('div', 'r'); x.innerHTML = '↳ ' + inl(r.text.trim()); d.append(x); }
   const src = el('button', 'src', '— ' + ([e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note')) + ' ↗');

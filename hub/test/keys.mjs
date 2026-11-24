@@ -81,6 +81,13 @@ down('Shift', 0, { shiftKey: true }); check(up('Shift', 100, {}) === false, '⇧
 const w = chordTap(false); w.down({ key: 'Control', timeStamp: 0, ctrlKey: true }); w.down({ key: 'Shift', timeStamp: 30, ctrlKey: true, shiftKey: true }); w.up({ key: 'Control', timeStamp: 120, shiftKey: true }); check(w.up({ key: 'Shift', timeStamp: 160 }) === true, 'Ctrl and Shift elsewhere, let go in any order');
 
 check(shortcutOf(ev('Digit4', ctrl), false) === 'fullscreen' && shortcutOf(ev('KeyW', ctrl), false, true) === 'closeTab', 'Ctrl+4 full screen and Ctrl+W close the active tab, including while typing');
+// Back (24 November 2026, asked: "ctrl <- arrow"): Ctrl+← and Alt+← (⌃← and ⌥← on a Mac), never while typing.
+{ const L = (m) => ev('ArrowLeft', m, 'ArrowLeft');
+  check(shortcutOf(L(ctrl), false) === 'back' && shortcutOf(L(alt), false) === 'back', 'Ctrl+← and Alt+← go back');
+  check(shortcutOf(L(ctrl), true) === 'back' && shortcutOf(L(alt), true) === 'back' && shortcutOf(L(meta), true) === null, '⌃← and ⌥← on a Mac; ⌘← (the line\'s start) is left alone');
+  check(shortcutOf(L(ctrl), false, true) === null && shortcutOf(L(alt), false, true) === null && shortcutOf(L(alt), true, true) === null, 'while typing the arrow is the box\'s (a word to the left)');
+  check(shortcutOf(L({ ...ctrl, shiftKey: true }), false) === null && shortcutOf(L({ ctrlKey: true, altKey: true }), false) === null && shortcutOf(L({}), false) === null, 'Ctrl+⇧← (selecting), Ctrl+Alt+← and ← alone are not back');
+  check(keyLabel('ctrl+arrowleft', false) === 'Ctrl+←' && keyLabel('ctrl+arrowleft', true) === '⌃←' && keyLabel('alt+arrowleft', true) === '⌥←', 'written Ctrl+←, ⌃← and ⌥←'); }
 const missing = SHORTCUTS.filter((k) => !TOUCH[k.id]).map((k) => k.id), stray = Object.keys(TOUCH).filter((id) => !SHORTCUTS.some((k) => k.id === id));
 check(!missing.length && !stray.length, `every shortcut says its way on a phone, and only shortcuts do (${missing.concat(stray).join(', ') || 'all there'})`);
 console.log(bad ? `${bad} of ${n} failed` : `all ${n} passed`);

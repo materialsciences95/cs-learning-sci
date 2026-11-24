@@ -787,6 +787,23 @@ static http::Response book_error(int status) { return http::error(status, status
 // What makes a file one of saved links, judged by its beginning so a long file is not read through for the list:
 // a browser's export of bookmarks, and a text or JSON file with a web address in it.
 static bool is_bookmarks(const string &abs) { string start; return read_start(abs, start, 512) && start.find("NETSCAPE-Bookmark-file") != string::npos; }
+// A page of the Gauntlet workbook (klyle-11/gauntlet-html-reader: a module, its site's page or its "Export HTML"): its
+// <html> tag carries `data-skin`, in the first 64 KB (the reader's `isGauntlet` looks for the same once it is drawn).
+// Listed with "made": "gauntlet", so the reader can put it under its app (24 November 2026; `REVIEW.md` 207).
+static bool is_gauntlet(const string &abs) {
+  string start;
+  if (!read_start(abs, start, 64 * 1024)) return false;
+  const string low = lower(start);
+  for (size_t at = low.find("<html"); at != string::npos; at = low.find("<html", at + 5)) {
+    const char after = at + 5 < low.size() ? low[at + 5] : '\0';
+    if (after != '>' && after != ' ' && after != '\t' && after != '\n' && after != '\r') continue;   // not <htmlx
+    const size_t end = low.find('>', at);
+    if (end == string::npos) return false;
+    const size_t skin = low.find("data-skin", at);
+    return skin != string::npos && skin < end;
+  }
+  return false;
+}
 static bool has_addresses(const string &abs) {
   string start;
   return read_start(abs, start, 64 * 1024) && (start.find("https://") != string::npos || start.find("https:\\/\\/") != string::npos);
@@ -888,7 +905,10 @@ static bool link_out(const string &abs) { return sys::is_link(abs) && !inside(ab
 // one to a line, escaped likewise (see read_front).
 // The kind is what the start of the file said, kept so it is not read again
 // either: 'd' a document, 'l' a page of links (a browser's bookmarks, a file of
-// saved links), 'n' not listed (a text file with no web address in it).
+// saved links), 'n' not listed (a text file with no web address in it); for an
+// HTML page, 'D' a page that is not the Gauntlet's and 'g' one that is
+// (is_gauntlet; 24 November 2026). An HTML page kept as 'd' was listed before
+// that was asked, and is read once more (OldTitles::find).
 static string escape_line(const string &s) {
   string out;
   for (char c : s) {
@@ -959,7 +979,7 @@ struct OldTitles {
   bool find(const string &p, int64_t st, string &out, char &out_kind, Strings &out_tags) {
     while (have && path_less(path, p)) next();
     if (!have || path != p) return false;
-    bool same = stamp == st;
+    bool same = stamp == st && !(kind == 'd' && is_html(p));   // an HTML page from before 'D' and 'g': read again, once
     if (same) { out = title; out_kind = kind; out_tags = tags; }
     next();
     return same;
@@ -989,7 +1009,7 @@ static bool listed(bool is_dir, const string &name, const string &r, const strin
 // One document of the list. `changed`, in seconds, is left out when negative (a book's pages carry the book file's).
 // `tags`, if any, are those its front matter gives (see read_front).
 static void put_doc(Listing &ls, const string &path, const string &group, string title, bool side, bool front, bool links, int64_t changed, const string &book_title,
-                    const Strings *tags = nullptr, const epub::Book *about = nullptr) {
+                    const Strings *tags = nullptr, const epub::Book *about = nullptr, const char *made = nullptr) {
   // A file saved under a shorter name, or a page of such a book, says the path it was given ("asked"), and goes by the
   // name it was given where it would have gone by its file's name.
   string asked;
@@ -1009,6 +1029,7 @@ static void put_doc(Listing &ls, const string &path, const string &group, string
   o.str(group);
   o.put(",\"title\":");
   o.str(title);
+  if (made) { o.put(",\"made\":"); o.str(made); }   // which app's page it is (list_entry: "gauntlet")
   if (!book_title.empty()) { o.put(",\"bookTitle\":"); o.str(book_title); } // whose page it is, for wherever the page is named away from its book
   if (about && (!about->author.empty() || !about->year.empty() || !about->publisher.empty() || !about->language.empty() || !about->about.empty())) {
     // What the book says of itself, on its first page only (the rest would say it again): `bookInfo` { author, year,
@@ -1065,7 +1086,7 @@ static void list_entry(const string &dir, const string &rel, const string &name,
   if (is_html(name) || ends_with(name, ".md") || !doc) {
     const int64_t stamp = time * 1000003LL + static_cast<int64_t>(size);
     if (!ls.old || !ls.old->find(r, stamp, title, kind, tags)) {
-      if (doc) { title = title_of(abs, name, &tags); kind = is_html(name) && is_bookmarks(abs) ? 'l' : 'd'; }
+      if (doc) { title = title_of(abs, name, &tags); kind = !is_html(name) ? 'd' : is_bookmarks(abs) ? 'l' : is_gauntlet(abs) ? 'g' : 'D'; }
       else { title = name; kind = has_addresses(abs) ? 'l' : 'n'; }
     }
     if (ls.titles) {
@@ -1083,7 +1104,7 @@ static void list_entry(const string &dir, const string &rel, const string &name,
     }
     if (kind == 'n') return;
   }
-  put_doc(ls, r, rel, title, matches(r, ls.side), doc && r == FRONT, kind == 'l', time, "", &tags);
+  put_doc(ls, r, rel, title, matches(r, ls.side), doc && r == FRONT, kind == 'l', time, "", &tags, nullptr, kind == 'g' ? "gauntlet" : nullptr);
 }
 
 // Some of one folder's names, held compactly: one buffer of entries ("d" or
@@ -2518,6 +2539,10 @@ static cJSON *clean_engine_anchor(const cJSON *from) {
   }
   return a;
 }
+// A highlight's words as markdown with their look (`quoteMd`, 24 November 2026; hub/js/lines.js `richQuote`): any text,
+// at most 60,000 bytes (three times what a quote is cut to elsewhere: the marks and the links' addresses), not empty.
+static bool quote_md_ok(const string &md) { return !md.empty() && md.size() <= 60000; }
+
 static cJSON *clean_mg(const cJSON *in) {
   if (!cJSON_IsObject(in)) return nullptr;
   const string doc = str_of(in, "doc");
@@ -6954,6 +6979,9 @@ static http::Response answer(http::Request &req) {
     cJSON_AddStringToObject(note, "heading", str_of(body.p, "heading").c_str());
     cJSON_AddStringToObject(note, "headingText", str_of(body.p, "headingText").c_str());
     cJSON_AddStringToObject(note, "quote", quote.c_str());
+    // The same words as markdown, with the look they had on a PDF's page (24 November 2026; hub/js/lines.js): kept
+    // only beside a quote, and only as long as one may sensibly be.
+    if (const string md = str_of(body.p, "quoteMd"); !quote.empty() && quote_md_ok(md)) cJSON_AddStringToObject(note, "quoteMd", md.c_str());
     cJSON_AddStringToObject(note, "type", str_of(body.p, "type").c_str());
     if (cJSON *a = clean_anchor(cJSON_GetObjectItemCaseSensitive(body.p, "anchor"))) cJSON_AddItemToObject(note, "anchor", a);
     if (cJSON *mg = clean_mg(cJSON_GetObjectItemCaseSensitive(body.p, "mg"))) cJSON_AddItemToObject(note, "mg", mg);
@@ -7014,6 +7042,7 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(copy, "anchor");
       cJSON_DeleteItemFromObjectCaseSensitive(copy, "mg");   // the engine's anchor is the other file's
       for (const char *k : {"from", "quoteFrom", "placed", "quote", "heading", "headingText"}) cJSON_DeleteItemFromObjectCaseSensitive(copy, k);
+      if (str_of(want, "quote").substr(0, 20000) != str_of(orig, "quote")) cJSON_DeleteItemFromObjectCaseSensitive(copy, "quoteMd");   // the look of other words
       const string made = new_id();
       cJSON_AddStringToObject(copy, "id", made.c_str());
       cJSON_AddStringToObject(copy, "doc", join(to_parts).c_str());
@@ -7103,6 +7132,7 @@ static http::Response answer(http::Request &req) {
         auto pl = place_of.find(id);
         if (pl != place_of.end()) {
           const cJSON *w = pl->second;
+          if (str_of(w, "quote").substr(0, 20000) != str_of(n, "quote")) cJSON_DeleteItemFromObjectCaseSensitive(n, "quoteMd");   // the look of other words
           for (const char *k : {"quote", "heading", "headingText", "anchor", "placed", "quoteFrom"}) cJSON_DeleteItemFromObjectCaseSensitive(n, k);
           cJSON_AddStringToObject(n, "quote", str_of(w, "quote").substr(0, 20000).c_str());
           cJSON_AddStringToObject(n, "heading", str_of(w, "heading").substr(0, 500).c_str());
@@ -7166,6 +7196,11 @@ static http::Response answer(http::Request &req) {
       // A moment of a sound or video file is replaced only by another: a new quote leaves it as it is.
       if (media.p) { cJSON_DeleteItemFromObjectCaseSensitive(note, "media"); cJSON_AddItemToObject(note, "media", media.p); media.p = nullptr; }
       for (const char *key : {"quote", "heading", "headingText"}) if (has_str(body.p, key)) set_str(note, key, str_of(body.p, key));
+      // A new quote comes with its own look (quoteMd), or with none: the old one is for the old words.
+      if (has_str(body.p, "quote") || has_str(body.p, "quoteMd")) {
+        cJSON_DeleteItemFromObjectCaseSensitive(note, "quoteMd");
+        if (const string md = str_of(body.p, "quoteMd"); quote_md_ok(md) && !str_of(note, "quote").empty()) cJSON_AddStringToObject(note, "quoteMd", md.c_str());
+      }
       // A new quote comes with its own anchor, or with none: the old one is for the old quote.
       if (a || has_str(body.p, "quote")) cJSON_DeleteItemFromObjectCaseSensitive(note, "anchor");
       if (a) { cJSON_AddItemToObject(note, "anchor", a); a = nullptr; }

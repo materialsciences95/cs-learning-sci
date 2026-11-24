@@ -25,6 +25,7 @@ export const SHORTCUTS = [
   ['zoomIn', ['mod+='], 'Larger: a PDF\'s pages, or the text'],
   ['zoomOut', ['mod+-'], 'Smaller'],
   ['zoomReset', ['mod+0'], 'Back to the usual size'],
+  ['back', ['ctrl+arrowleft', 'alt+arrowleft'], 'Back: the page this tab was on before (the tab bar\'s ‹; held down, the latest opened)', 'back'],
   ['nextTab', ['ctrl+tab', 'alt+]'], 'Next tab (through both panes; also with the tabs put away)', 'ctrlTab'],
   ['prevTab', ['ctrl+shift+tab', 'alt+['], 'Tab before', 'ctrlTab'],
   ['apps', ['mod+shift+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
@@ -54,6 +55,7 @@ export const TOUCH = {
   zoomIn: 'A+ in ◐ (the quick row); a PDF is pinched',
   zoomOut: 'A− in ◐ (the quick row); a PDF is pinched',
   zoomReset: 'The size between A− and A+ in ◐',
+  back: '‹ at the top left: in the top bar, or over the page while it is full screen',
   nextTab: '› in the quick row, or a swipe left on the page\'s title',
   prevTab: '‹ in the quick row, or a swipe right on the page\'s title',
   apps: '▦ in the quick row',
@@ -86,6 +88,8 @@ export const GONE = {
     other: 'Ctrl+N is a new window on Windows and Linux: there, Alt+N' },
   ctrlTab: { mac: 'Ctrl+Tab is the browser\'s in a browser tab (⌘Tab is the Mac\'s own, never a page\'s): there, ⌥] and ⌥[ (not while typing in a box, where ⌥ types)',
     other: 'Ctrl+Tab is the browser\'s in a browser tab: there, Alt+] and Alt+[' },
+  back: { mac: '⌃← is the Mac\'s own to begin with (Mission Control: a space to the left; it can be turned off in its Keyboard Shortcuts): ⌥← reaches the page; neither while typing in a box, where they move by a word',
+    other: 'Not while typing in a box, where Ctrl+← moves by a word: Esc out of it, or press ‹' },
   space: { mac: '⌘Space is Spotlight\'s, never a page\'s: so ⌘⇧Space',
     other: 'Ctrl+Shift+Space, the same key as on a Mac, where Cmd+Space is Spotlight\'s' },
 };
@@ -115,7 +119,9 @@ export function pressed(e, key, mac) {
 // Mac the Alt keys, which type nothing there (AltGr, which does, comes as Ctrl+Alt and is no shortcut). A letter or ?
 // types; on a Mac ⌥ and a key types (⌥] is ‘), and Ctrl+N moves down a line. Ctrl+W types nothing (on a Mac the
 // Control key; elsewhere the browser keeps it).
+// An arrow never counts (24 November 2026): Ctrl+← and ⌥← move the caret by a word in a box, and back must not take that.
 export function countsTyping(key, mac) {
+  if (key.includes('+arrow')) return false;
   return key.startsWith('mod+') || key === 'ctrl+w' || key.startsWith('ctrl+tab') || key.startsWith('ctrl+shift+tab') || (!mac && key.startsWith('alt+'));
 }
 // The shortcut a keydown is, or null. `typing`: the press was in a box of text (countsTyping).

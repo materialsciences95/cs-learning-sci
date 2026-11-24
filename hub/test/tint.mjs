@@ -3,7 +3,7 @@
 // (EVALUATION.md: text 7:1, secondary text, links, code and wrong 4.5:1, field edges and marks 3:1) against every one
 // of them; the colour chosen is kept exactly unless text cannot read on it; the style sheet; the favourites.
 //   node test/tint.mjs
-import { cleanHex, tintTheme, tintCss, ratio, toOklch, drapeSlope, drawDrape, drapeAlphas, DRAPE_STRENGTH, bloomAt, POP_TURN, POP_LEEWAY, POP_BAR, cleanHue, cleanRipple, RIPPLE_MOST, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS, cleanSpeed, jewelOf, JEWEL_HUE, LEAN_MOST, SEED_MOST, cleanFavourites, addFavourite, removeFavourite, FAVOURITES_MOST, DEFAULT } from '../js/tint.js';
+import { cleanHex, tintTheme, tintCss, ratio, toOklch, drapeSlope, drawDrape, drapeAlphas, DRAPE_STRENGTH, bloomAt, POP_TURN, POP_LEEWAY, POP_BAR, cleanHue, cleanRipple, RIPPLE_MOST, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS, cleanSpeed, jewelOf, JEWEL_HUE, LEAN_MOST, SEED_MOST, cleanFavourites, addFavourite, removeFavourite, FAVOURITES_MOST, DEFAULT, cleanRipples, addRipple, removeRipple, RIPPLES_MOST } from '../js/tint.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -179,6 +179,11 @@ check(eq(addFavourite(['#aabbcc'], 'x'), ['#aabbcc']), 'nothing added that is no
 check(eq(removeFavourite(['#aabbcc', '#ffffb6'], 'AABBCC'), ['#ffffb6']), 'one taken out');
 const many = Array.from({ length: 40 }, (_, i) => '#' + (0x100000 + i * 997).toString(16));
 check(addFavourite(many, '#123456').length === FAVOURITES_MOST && addFavourite(many, '#123456')[0] === '#123456', `at most ${FAVOURITES_MOST}, the newest kept`);
+// Kept ripples (24 November 2026): each seed once with when it was kept, the newest first, at most RIPPLES_MOST.
+check(eq(cleanRipples([{ seed: 5, at: 10 }, { seed: 7, at: 20 }, { seed: 5, at: 30 }, { seed: 0, at: 5 }, { seed: 9 }, 'x']), [{ seed: 7, at: 20 }, { seed: 5, at: 10 }]), 'kept ripples: cleaned, each seed once, the newest first');
+check(eq(addRipple([{ seed: 5, at: 10 }], 7, 20), [{ seed: 7, at: 20 }, { seed: 5, at: 10 }]) && eq(addRipple([{ seed: 7, at: 20 }, { seed: 5, at: 10 }], 5, 99)[0], { seed: 5, at: 10 }), 'a ripple kept is added with its time; kept again, it keeps its first time and comes first');
+check(eq(addRipple([], 'no-pe', 1), []) && eq(removeRipple([{ seed: 7, at: 20 }, { seed: 5, at: 10 }], 7), [{ seed: 5, at: 10 }]), 'nothing added that is no seed; one let go of');
+check(cleanRipples(Array.from({ length: 40 }, (_, i) => ({ seed: i + 1, at: i + 1 }))).length === RIPPLES_MOST, `at most ${RIPPLES_MOST}`);
 
 console.log(`${n - bad} of ${n} passed`);
 process.exit(bad ? 1 : 0);

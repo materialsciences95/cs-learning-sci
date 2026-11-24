@@ -67,6 +67,8 @@ PYEOF
   # another that is not: only the first may run, and only that script (csp_player).
   printf '<html><body><SCRIPT type="module">\nplay()</Script><script>other()</script></body></html>\n' > "$1/b/song.html"
   printf '<html><body><script>\nplay();</script></body></html>\n' > "$1/b/notsong.html"
+  # A page of the Gauntlet workbook (data-skin on its <html>): listed with "made": "gauntlet" (is_gauntlet).
+  printf '<!doctype html>\n<HTML lang="en" Data-Skin="dots"><head><title>Module 1</title></head><body><main data-module="1"></main></body></html>\n' > "$1/b/lesson.html"
   printf '{"items":[{"src":"https:\\/\\/img.example\\/a%%20b.JPG?x=1\\u0026y=2","page":"https://site.example/post/1"},{"src":"https://img.example/a%%20b.JPG?x=1&y=2"}]}\nSee https://v.example/clip.mp4, and (https://pbs.example/media/abc?format=png). Not http://plain.example/x.jpg\n<b>"https://x.example/a"b</b>\n' > "$1/b/saved.json"
   printf 'No addresses in this one.\n' > "$1/b/plain.txt"
   printf '[{"mediaUrl":"https://i.example/thumb.jpg?x=1","postUrl":"https://site.example/search","linkUrl":"https://site.example/watch?v=1&t=2","title":"A <Saved> Video","isVideo":false,"directUrls":["https://cdn.example/videoplayback?itag=401&mime=video%%2Fmp4","https://cdn.example/videoplayback?itag=251&mime=audio%%2Fwebm"]},{"nested":{"mediaUrl":"https://i.example/pic.png","ytDlpUrls":[]}},{"directUrls":["https://c.example/loop.webm"]},{"mediaUrl":"https://t.example/small.webm","isVideo":true,"title":"Clip as thumbnail","linkUrl":"https://site.example/item","directUrls":["https://d.example/full.mp4"]},{"mediaUrl":"https://t.example/only.webm","isVideo":true},{"thumbnailUrl":"https://t.example/new.jpg","sourcePage":"https://site.example/found","mediaPage":"https://site.example/leads","title":"New names","directMedia":["https://d.example/new.mp4"]},{"ThumbnailURL":"https://t.example/case.jpg","directMedia":"https://d.example/one.mp4"},{"postUrl":"https://site.example/untitled"}]\n' > "$1/b/items.json"
@@ -229,6 +231,13 @@ run() { # run <port> <root> <log>: the request script
   req "anchor replaced"       body -X PUT "${J[@]}" -d '{"quote":"Body","anchor":{"block":"abc","start":0}}' "$B/api/notes/anchored-1"
   req "quote without anchor"  body -X PUT "${J[@]}" -d '{"quote":"Body one"}' "$B/api/notes/anchored-1"
   req "anchored note gone"    body -X DELETE "$B/api/notes/anchored-1"
+  # A highlight's look as markdown (quoteMd, 24 November 2026): kept beside a quote, replaced or dropped with it.
+  req "highlight with look"   body -X POST "${J[@]}" -d '{"id":"looked-1","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","quote":"Body one","quoteMd":"**Body** one"}' "$B/api/notes"
+  req "look without a quote"  body -X POST "${J[@]}" -d '{"id":"looked-2","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","text":"no words","quoteMd":"**no**"}' "$B/api/notes"
+  req "new quote drops look"  body -X PUT "${J[@]}" -d '{"quote":"Body"}' "$B/api/notes/looked-1"
+  req "new quote with look"   body -X PUT "${J[@]}" -d '{"quote":"Body one","quoteMd":"# Body one"}' "$B/api/notes/looked-1"
+  req "looked note gone"      body -X DELETE "$B/api/notes/looked-1"
+  req "looked note 2 gone"    body -X DELETE "$B/api/notes/looked-2"
   req "anchored note 2 gone"  body -X DELETE "$B/api/notes/anchored-2"
   req "note with a stamp"     body -X POST "${J[@]}" -d '{"id":"stamped-1","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","text":"first","quote":"Body","type":"question","at":"0001760000000000-0000-aaa"}' "$B/api/notes"
   req "an older edit is not applied" body -X PUT "${J[@]}" -d '{"text":"older","at":"0001759999999999-0000-bbb"}' "$B/api/notes/stamped-1"

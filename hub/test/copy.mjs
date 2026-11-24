@@ -38,6 +38,7 @@ eq(pointLinks('[gone](ann:missing) and ![](ann:missing)', url), 'gone and [pictu
 eq(copyMarkdown(copySet(notes[0], notes)),
   '*“the clocks agree”*\n\n**why do they agree?**\n\n↳ **first reply**\n\n↳ **a reply to a reply**\n\n↳ **second reply**\n', 'the Markdown of a thread');
 eq(copyMarkdown([{ quote: 'a *star* and [b]', text: '' }]), '*“a \\*star\\* and \\[b\\]”*\n', 'the quote\'s own marks are escaped');
+eq(copyMarkdown([{ quote: 'Title Full Name: x', quoteMd: '# Title\n\n**Full Name:** x\n*help*\n\n- a\n- b', text: 'mine' }]), '> # Title\n>\n> **Full Name:** x  \n> *help*\n>\n> - a\n> - b\n\n**mine**\n', 'a PDF highlight with its look: a quotation in Markdown, its lines kept');
 eq(copyMarkdown([{ quote: '', media: { t: 1 }, text: 'at this moment' }], { moment: () => '▶ 0:01' }), '*▶ 0:01*\n\n**at this moment**\n', 'a moment where there are no words');
 eq(copyMarkdown([{ quote: '', text: 'just a note\nsecond line' }]), '**just a note**\n**second line**\n', 'a note on nothing in particular');
 
