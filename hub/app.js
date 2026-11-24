@@ -26,6 +26,7 @@ const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
+import { shapedQuote } from './js/lines.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
 import { tintCss, tintTheme, cleanHex, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
@@ -691,6 +692,7 @@ document.addEventListener('visibilitychange', drapeFrame);
 drapeMotion.addEventListener?.('change', drapeFrame);
 addEventListener('resize', () => { if (drapeCanvas && !drapeCanvas.hidden) drapeFrame(); });
 
+let themePainted = null;   // the quick buttons' light-or-dark, once made (bareTheme)
 function setTheme(t, keep = true) {
   if (t === HC_FROM) { t = 'plain'; keep = true; if (!contrast) setContrast(true); }   // the old High contrast theme: Plain with the switch on
   document.documentElement.dataset.theme = t;
@@ -700,8 +702,36 @@ function setTheme(t, keep = true) {
   dressBooks();
   paintOwn();
   drapeFrame();
+  if (keep) appsLook();
+  themePainted?.();
 }
 $('theme').onchange = () => setTheme($('theme').value);
+// Light or dark at one press (24 November 2026, asked: "In fullscreen pdf, need the theme toggle on the quick buttons up
+// top, also Writings should have the theme toggle option as well"): the reader's theme goes from a light one to a dark
+// one and back. Each side remembers the theme last used there (`themeLight`, `themeDark`, this device's), so it returns
+// to the user's own, not a fixed pair; Plain and Dark (panel) until one is chosen. Whether a theme is dark is read from
+// its paper as drawn, so a theme added later is placed by itself. A PDF whose pages follow the theme (its "theme" switch
+// left as it was) turns with it; an app of the hub is drawn again in the new colours (appsLook).
+function themeIsDark(at = document.documentElement) {
+  const probe = el('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--paper)';
+  at.append(probe);
+  const [r, g, b] = (getComputedStyle(probe).color.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
+  probe.remove();
+  return r * 0.299 + g * 0.587 + b * 0.114 < 128;
+}
+function toggleTheme() {
+  const now = document.documentElement.dataset.theme || 'plain', dark = themeIsDark(document.body);
+  store.set(dark ? 'themeDark' : 'themeLight', now);
+  const want = store.get(dark ? 'themeLight' : 'themeDark') || (dark ? 'plain' : 'panel-dark');
+  setTheme([...$('theme').options].some((o) => o.value === want) ? want : dark ? 'plain' : 'panel-dark');
+  if (themeIsDark(document.body) === dark) setTheme(dark ? 'plain' : 'panel-dark');   // the remembered one was the same side after all
+}
+function appsLook() {
+  const frames = document.querySelectorAll('iframe.hubApp[data-app="writings"]');
+  if (!frames.length) return;
+  for (const f of frames) f.contentWindow?.postMessage({ w: 'synced', look: wrLook() }, '*');
+}
 setTheme({ focus: 'sun-sound' }[store.get('theme')] || store.get('theme') || 'plain', !fresh.theme);   // "Focus Aid" was renamed
 // The left pane (files and outline), the middle (the document being read, its tabs, the note box and the search)
 // and the right pane (the side document and notes) can have themes of their own; '' means the same as the reader.
@@ -737,7 +767,7 @@ function applyPaneThemes() {
   applyContrast();
   dressBooks();
   paintOwn();
-  pushLook();
+  pushLook();  appsLook();
 }
 // The frame (21 November 2026, asked: "greater control over the outer theme of the nav and all of that"): the bars at
 // the top (the tabs over each pane, a phone's title bar), the list on the left when it has no theme of its own, the
@@ -1031,7 +1061,17 @@ bareQuick.setAttribute('aria-label', bareQuick.title);
 bareQuick.setAttribute('aria-pressed', 'false');
 bareQuick.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>';
 bareQuick.onclick = () => setQuickOpen(!quickOpen);
-bareBar.append(bareFull, bareQuick, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
+// Light or dark (toggleTheme) among the quick buttons over the page while the bars are away: a PDF read full screen
+// turns its pages with it (24 November 2026, asked).
+const bareTheme = el('button', 'ic');
+bareTheme.id = 'bareTheme';
+bareTheme.type = 'button';
+bareTheme.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>';
+const paintBareTheme = () => { const dark = themeIsDark(); bareTheme.title = dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', dark); };
+bareTheme.onclick = () => { toggleTheme(); paintBareTheme(); };
+paintBareTheme();
+themePainted = paintBareTheme;
+bareBar.append(bareFull, bareQuick, bareTheme, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   putBare(false);
@@ -2058,6 +2098,13 @@ function setOnline(on) {
   renderNet();
   renderPlayers();
   if (on) cameBack();
+  appsNet(on);
+}
+// The apps of the hub open in a pane, told the hub came back or went away, so each brings itself up to date (Writings:
+// wrNet; YouTube Shelf: its `net` message, on which it sends what is due or reads the hub's file again).
+function appsNet(on) {
+  wrNet(on).catch(() => {});
+  for (const f of document.querySelectorAll('iframe.hubApp:not([data-app="writings"])')) f.contentWindow?.postMessage({ shelf: 'net', online: on }, '*');
 }
 // Back in reach: send what was waiting, then take the server's view of things.
 async function cameBack() {
@@ -10615,6 +10662,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   const read = new Map();      // page -> its text and boxes, for the last few dozen pages drawn
   const marks = new Map();     // note id -> { exact, at }: where the engine found its words, a page's worth each (`at` [], none found)
   const lately = new Map();    // page -> its text, the last few dozen read: for a selection running through pages not drawn now
+  const lineMap = new Map();   // page -> its lines (the engine's `lines`), as long as its text is in `pages` or `lately`: the shape of a highlight's words (js/lines.js)
   const viewOf = (h) => { const page = proxies.get(h); return page.getViewport({ scale: h.clientWidth / page.getViewport({ scale: 1 }).width }); };
   const boxesIn = (view, at) => at.rects.map((r) => {
     const [ax, ay, bx, by] = view.convertToViewportRectangle([r.x0, r.y0, r.x1, r.y1]);
@@ -10627,7 +10675,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   };
   const textOf = (unit) => {
     if (!read.has(unit)) {
-      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => { lately.delete(unit); lately.set(unit, t.text); if (lately.size > 64) lately.delete(lately.keys().next().value); return { ...t, geometry }; }).catch((e) => { read.delete(unit); throw e; }));
+      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => { lately.delete(unit); lately.set(unit, t.text); lineMap.set(unit, t.lines || null); if (lately.size > 64) { const u = lately.keys().next().value; lately.delete(u); if (!pages.has(u)) lineMap.delete(u); } return { ...t, geometry }; }).catch((e) => { read.delete(unit); throw e; }));
       if (read.size > 48) read.delete(read.keys().next().value);
     }
     return read.get(unit);
@@ -10663,6 +10711,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     if (!p) return;
     p.overlay.el.remove();
     pages.delete(unit);
+    if (!lately.has(unit)) lineMap.delete(unit);
     // A selection on this page alone goes with it; one running on to other pages, or still being made, stays.
     const s = mg?.selection.sel;
     if (s?.unit === unit && (s.endUnit ?? unit) === unit && !mg.selection.holding) mg.selection.clear();
@@ -10788,7 +10837,9 @@ async function drawPdf(pane, path, box, bar, copy) {
             const text = textNow(part.unit), cut = text ? lib.trimRange(text, part.start, part.end) : null;
             if (cut && cut.end > cut.start) cuts.push({ unit: part.unit, ...cut, words: text.slice(cut.start, cut.end).replace(/\s+/g, ' ').trim() });
           }
-          const quote = cuts.map((c) => c.words).filter(Boolean).join(' ');
+          // The words with their lines' shape: a bullet on a line of its own, a paragraph apart, one running on over a
+          // page's foot joined (24 November 2026, asked; js/lines.js). Flattened only where the page's lines are not known.
+          const quote = cuts.some((c) => c.words) ? shapedQuote(cuts.map((c) => ({ text: textNow(c.unit), lines: lineMap.get(c.unit), start: c.start, end: c.end }))) : '';
           if (!quote) {
             if (pendingMg?.of !== scroller) return;
             pendingMg = null;
@@ -13061,19 +13112,36 @@ const wrLater = (ms = 3000) => { clearTimeout(wrTimer); wrTimer = setTimeout(() 
 // the job app's companion keeps for it in its own folder, read when Writings opens. Nothing is asked of the Notebook;
 // with the hub away, the folder locked or no such file, nothing happens. What it changes is kept here and sent as any
 // other change.
+// Since 24 November 2026 (asked: "All job applications synced to Writings and made Writings pieces mistakenly … stop the
+// apps from doing that in batches") a piece is made only for an application the person picks in Writings ("Your pieces →
+// Applications…": `makeApps`), or for every new one when they turn that on there (the app's preference `autoApps`, on
+// this device); the pieces already made, and prompts pasted by hand, are still brought up to date by themselves. The
+// rest are offered (Weave.offered), the last file read held in `wrAppsRead` for the app to pick from.
 const WR_APPS = 'Apps/JobAppApp/writings/applications.json';
-async function wrApplications() {
+let wrAppsRead = null;
+const wrAutoApps = () => (store.get(appPrefsKey(WRITINGS)) || {}).autoApps === '1';
+async function wrApplications(make = wrAutoApps() ? true : null) {
   try {
     const r = await call(rawUrl(WR_APPS), { cache: 'no-store', quiet: true });
-    if (!r.ok) return;
+    if (!r.ok) { if (r.status === 404) wrAppsRead = null; return; }
     const apps = Weave.applications(await r.text());
-    if (!apps?.list.length) return;
-    const next = structuredClone(wr.state), ids = Weave.applyApplications(next, apps, wrStamp());
-    if (!ids.length) return;
-    wr.state = next; wr.due = true;
-    await wrQueue(() => wrKeep(ids));
+    wrAppsRead = apps?.list.length ? apps : null;
+    if (!wrAppsRead) return;
+    await wrMakeApps(make);
   } catch { /* the hub out of reach: next time */ }
 }
+// Pieces for the applications last read: `make` as Weave.applyApplications takes it. Kept here, read back, and sent as
+// any change; returns the ids of the pieces changed.
+async function wrMakeApps(make) {
+  if (!wrAppsRead) return [];
+  await wrLocal();
+  const next = structuredClone(wr.state), ids = Weave.applyApplications(next, wrAppsRead, wrStamp(), { make });
+  if (!ids.length) return [];
+  wr.state = next; wr.due = true;
+  await wrQueue(() => wrKeep(ids));
+  return ids;
+}
+const wrOffers = () => (wrAppsRead && wr ? Weave.offered(wr.state, wrAppsRead) : []);
 async function wrLoad() {
   await wrLocal();
   let say = '', bad = false;
@@ -13094,7 +13162,31 @@ async function wrLoad() {
   } catch { say = Object.keys(wr.state.pieces).length ? 'The hub is out of reach: this device’s copy, sent when it answers' : 'The hub is out of reach: what you write is kept on this device and sent when it answers'; }
   await wrApplications();
   if (wr.due) wrLater(800);
-  return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook() };
+  return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook(), offers: wrOffers(), online: net.online };
+}
+// The hub came back, or went out of reach (setOnline): an open Writings is brought up to date by itself (asked: "Writings
+// app should refresh itself automatically when online/offline status/state switches, user shouldn't have to"). Back: the
+// hub's copy merged in (what this device wrote out of reach is sent by cameBack's wrSend), the applications read again,
+// and the app given the pieces as they are now and where they are. Away: only said; the app goes on on this device's copy.
+async function wrNet(on) {
+  if (!document.querySelector('iframe.hubApp[data-app="writings"]')) return;
+  if (!on) return wrPush({ say: 'The hub is out of reach: this device’s copy, sent when it answers', online: false });
+  try {
+    await wrLocal();
+    const r = await call(rawUrl(WRITINGS.data), { cache: 'no-store', quiet: true });
+    if (r.ok) {
+      const blob = await r.blob(), theirs = Weave.parse(await blob.text()), was = wr.state;
+      await wrQueue(async () => {
+        wr.state = Weave.merge(wr.state, theirs);
+        if (JSON.stringify(wr.state) !== JSON.stringify(theirs)) wr.due = true;
+        wr.base = wr.due ? wr.base : await sha256Of(blob);
+        await wrKeep(Object.keys(wr.state.pieces).filter((id) => JSON.stringify(wr.state.pieces[id]) !== JSON.stringify(was.pieces[id])));
+      });
+    }
+    await wrApplications();
+    wrPush({ state: JSON.stringify(wr.state), say: 'Back in reach of the hub · ' + wrTime(), online: true, offers: wrOffers() });
+    if (wr.due) wrLater(800);
+  } catch { /* out of reach again: the next change of state says so */ }
 }
 // The app's pieces as they now are, merged in here (whatever it sends, nothing of what is here is lost), kept on this
 // device and read back, then sent to the hub a little later.
@@ -13171,11 +13263,64 @@ async function wrPublish() {
     loadDocs().catch(() => {});
   }
 }
-// The reader's colours and reading font, for the app to be drawn as a page of the hub.
+// The reader's colours and reading font, for the app to be drawn as a page of the hub; `dark` from its paper, so the
+// app's own controls (and the browser's) follow.
 function wrLook() {
   const cs = getComputedStyle(views[state.active]?.root || document.body), vars = {};
   for (const k of ['paper', 'ink', 'muted', 'rule', 'accent', 'shade', 'mark', 'field', 'quote', 'bad']) { const v = cs.getPropertyValue('--' + k).trim(); if (v) vars[k] = v; }
-  return { vars, font: cs.getPropertyValue('--body').trim() || undefined };
+  return { vars, font: cs.getPropertyValue('--body').trim() || undefined, dark: themeIsDark(), theme: document.documentElement.dataset.theme || '' };
+}
+// "Link a document" from Writings (24 November 2026, asked: "Want to be able to link a document from the hub into a
+// Writings piece"): the documents open in the tabs first, then any the words find, by name or path; never one in a
+// locked place, never a file another program keeps, never Writings' own data. Answered with the one pressed, its path
+// and its name, or null when closed. Nothing of the document goes to the app: the piece keeps its path, and the reader
+// opens it (`source`) only while it is listed and open.
+function wrLinkPick(have = []) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (x) => { if (done) return; done = true; resolve(x); };
+    const fine = (path) => !!docOf(path) && !gateOf(path) && !keptBy(path) && path !== WRITINGS.data && !have.includes(path);
+    showGate('Link a document', (card) => {
+      card.classList.add('sheetAsk', 'wrPick');
+      const words = el('input'), found = el('div', 'wrFound');
+      words.type = 'search';
+      words.placeholder = 'A document’s name, or words of its path';
+      words.setAttribute('aria-label', 'Find a document to link');
+      words.autocomplete = 'off';
+      const open = [...new Set(state.panes.flatMap((p) => p?.tabs || []))].filter(fine);
+      const draw = () => {
+        const w = foldWords(words.value);
+        found.replaceChildren();
+        const row = (path, sub) => {
+          const d = docOf(path), b = el('button', 'wrRow');
+          b.type = 'button';
+          b.append(el('span', 'nm', titleOf(d)), el('small', '', sub));
+          b.title = titleOf(d) + '\n' + path;
+          b.onclick = () => { closeGate(); finish({ path, title: titleOf(d).slice(0, 200) }); };
+          found.append(b);
+        };
+        if (!w) {
+          if (open.length) { found.append(el('p', 'sub', 'Open in your tabs')); for (const p of open.slice(0, 30)) row(p, p.split('/').slice(0, -1).join('/') || 'at the top'); }
+          else found.append(el('p', 'sub', 'Type a name to find a document of the hub.'));
+          return;
+        }
+        let n = 0;
+        for (const d of docs) {
+          if (!fine(d.path) || !w.split(' ').every((x) => foldWords(titleOf(d) + ' ' + d.path).includes(x))) continue;
+          row(d.path, d.path.split('/').slice(0, -1).join('/') || 'at the top');
+          if (++n >= 80) break;
+        }
+        if (!n) found.append(el('p', 'sub', 'No document with those words.'));
+      };
+      words.oninput = draw;
+      onEnter(words, () => found.querySelector('button')?.click());
+      card.append(el('p', 'sub', 'It is kept with the piece, in its top corner: pressed, it opens in a tab beside the writing.'), words, found);
+      draw();
+      queueMicrotask(() => { if (!phone.matches) words.focus(); });
+    }, true);
+    const watch = new MutationObserver(() => { if (gate.hidden || !gate.querySelector('.wrPick')) { watch.disconnect(); finish(null); } });
+    watch.observe(gate, { attributes: true, childList: true });
+  });
 }
 async function wrMessage(d, answer, frame) {
   if (d.w === 'selectedPiece') {
@@ -13221,8 +13366,17 @@ async function wrMessage(d, answer, frame) {
     }
     else if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
     else if (typeof e.path === 'string' && docOf(e.path) && !gateOf(e.path)) openDoc(e.path, { side });
+    else if (typeof e.path === 'string') sayHere('That document is not in the hub now (or is in a locked place).');
     return answer({ ok: true });
   }
+  if (d.w === 'linkDoc') return answer({ ref: await wrLinkPick(Array.isArray(d.have) ? d.have.filter((x) => typeof x === 'string').slice(0, 100) : []) });
+  if (d.w === 'makeApps') {   // pieces for the applications the person picked in the app (Weave.offered), or the setting turned on
+    const ids = Array.isArray(d.ids) ? d.ids.filter((x) => typeof x === 'string' && x.length <= 200).slice(0, 300) : [];
+    const made = await wrMakeApps(d.all === true ? true : new Set(ids));
+    if (made.length) wrLater(800);
+    return answer({ state: JSON.stringify(wr.state), made: made.length, offers: wrOffers() });
+  }
+  if (d.w === 'theme') { toggleTheme(); return answer({ look: wrLook() }); }
   if (d.w === 'openPublished' && typeof d.slug === 'string') {
     const path = WR_PUB + d.slug.replace(/[^a-z0-9-]/g, '') + '.md';
     if (docOf(path)) openDoc(path); else sayHere('Not on the hub yet: it is sent when the hub answers.');   // beside the writing, in its pane

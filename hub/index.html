@@ -1992,7 +1992,7 @@
      14 November 2026 and taken back the same day, asked: the step in is what tells the words from the note.) */
   .note.onWords > :not(.quote):not(.at) { margin-left: 24px; }
   .note.replying { box-shadow: inset 3px 0 0 var(--accent); }
-  .note .quote { font-family: var(--body); font-size: 16px; font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; }
+  .note .quote { font-family: var(--body); font-size: 16px; font-style: italic; color: var(--muted); border-left: 3px solid var(--mark); padding-left: 8px; margin-bottom: 6px; cursor: pointer; white-space: pre-line; }   /* a PDF highlight's lines kept (js/lines.js) */
   .note .at { display: block; border: 0; border-left: 3px solid var(--mark); padding: 0 0 0 8px; margin-bottom: 6px; color: var(--accent); font-variant-numeric: tabular-nums; }   /* the moment of a sound or video file it is on */
   /* A note's text is markdown (noteText): drawn small, in the documents' typefaces and code colours. */
   .note .text { font-family: var(--body); font-size: 15px; overflow-wrap: anywhere; }
@@ -2115,6 +2115,7 @@
   #bareLess, #bareMore { font: 600 16px/1 var(--head); }
   #bareBar #bareFind { width: auto; padding: 0 10px; border-radius: var(--r-panel); font: 600 12px/1 var(--head); }
   #bareFind svg { display: none; }
+  #bareTheme[aria-pressed="true"] svg { transform: rotate(180deg); }   /* light or dark (toggleTheme): the dark half turns to say which */
   #bareBar small { padding: 2px 8px; border-radius: var(--r-box); background: color-mix(in srgb, var(--paper) 78%, transparent); font: var(--fs-xs) var(--head); white-space: nowrap; }
   #bareBar small:empty { display: none; }
   /* A PDF's page, pressed, becomes a box to key another page into (pageBox); the outline has one too, above its pages. */
@@ -2323,7 +2324,7 @@
   .sheetGroup > h2.goes:hover { color: var(--accent); }
   .sheetRow { padding: 10px 0 8px; border-bottom: 1px solid var(--rule); }
   .sheetRow:last-child { border-bottom: 0; }
-  .sheetRow .quote { display: block; width: 100%; min-height: 32px; margin: 0 0 6px; padding: 2px 0 2px 10px; border: 0; border-left: 4px solid var(--mark); border-radius: 0; background: none; text-align: left; font: italic 16px/1.45 var(--body); color: var(--muted); cursor: pointer; white-space: normal; }
+  .sheetRow .quote { display: block; width: 100%; min-height: 32px; margin: 0 0 6px; padding: 2px 0 2px 10px; border: 0; border-left: 4px solid var(--mark); border-radius: 0; background: none; text-align: left; font: italic 16px/1.45 var(--body); color: var(--muted); cursor: pointer; white-space: pre-line; }
   .sheetRow .quote:hover:not(:disabled) { color: var(--ink); }
   .sheetRow .quote:disabled { cursor: default; opacity: .75; }
   .sheetRow .sheetText { font-weight: 600; margin-left: 14px; }
