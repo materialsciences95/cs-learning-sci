@@ -1,3 +1,9 @@
+## Organize: picking lines as a file manager does (24 November 2026, asked; `REVIEW.md` 186)
+
+- [x] Click, Shift-click, ⌘/Ctrl-click, the arrow keys with and without Shift, ⌘A, Space, Enter, Escape (`pickLines` in `js/organize.js`, `pickAct` in `orgFiles`).
+- [x] A phone: a tap opens the side, a long press picks, a tap while picking picks.
+- [ ] Not built: dragging a box round lines. Not tried on a Mac or the iPhone.
+
 ## Organize: done folders folded, duplicates made the same or made one (24 November 2026, asked; `REVIEW.md` 185)
 
 Asked: folders done shown as done but still found elsewhere; duplicates given the same metadata by one clear button, or replaced by one without losing notes.
