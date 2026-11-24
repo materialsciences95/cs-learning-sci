@@ -587,4 +587,67 @@ ok('an older reader’s file: the marks are not in it, and a device that holds t
   assert.deepEqual(fields(merged.pieces[now.piece.id]), ['details', 'details-3:earlier']);
 });
 
+// Applications that come by themselves (24 November 2026): the file the job app's companion keeps, read into pieces.
+{
+  const st = (k) => String(1764000000000 + k).padStart(16, '0') + '-0000-apps';
+  const fileOf = (apps, tag = '#funding') => JSON.stringify({ format: 'NOTEBOOK-APPLICATIONS/1', tag, applications: apps });
+  const app = (id, prompts, more = {}) => ({ applicationId: id, title: 'Role ' + id, applicationUrl: 'https://learner-servr.local:8787/?application=' + encodeURIComponent(id), prompts, ...more });
+  const two = [{ field: 'details', label: 'Application requirements', text: 'Describe your research.' }, { field: 'deadline', label: 'Deadline', text: '1 December' }];
+  const embsOf = (p) => W.tree(p).filter((b) => b.emb?.kind === 'application').map((b) => b.emb.field);
+  ok('applications: the file is read, and what is not one is nothing', () => {
+    for (const bad of ['', 'x', '[]', '{}', JSON.stringify({ format: 'NOTEBOOK-APPLICATIONS/2', applications: [] }), 'x'.repeat(4000001)]) assert.equal(W.applications(bad), null);
+    const apps = W.applications(fileOf([app('a', two), app('a', two), app('', two), app('big', [{ field: 'details', label: 'L', text: 'x'.repeat(4001) }]), { title: 'no id', prompts: two }]));
+    assert.deepEqual([apps.tag, apps.list.map((x) => x.id)], ['funding', ['a']]);
+  });
+  ok('applications: each gets one piece, under the tag, a paragraph under each prompt; read again nothing changes; two devices make one', () => {
+    const apps = W.applications(fileOf([app('a', two), app('b', two)]));
+    const one = W.clean(null), other = W.clean(null);
+    const made = W.applyApplications(one, apps, st(1));
+    assert.equal(made.length, 2);
+    const p = Object.values(one.pieces).find((x) => W.field(x, 'app', '') === 'a');
+    assert.deepEqual([W.title(p), W.field(p, 'tags', []), embsOf(p), W.tree(p).map((b) => b.kind)], ['Role a', ['funding'], ['details', 'deadline'], ['e', 'p', 'e', 'p']]);
+    assert.deepEqual(W.applyApplications(one, apps, st(2)), []);
+    W.applyApplications(other, apps, st(3));
+    same(W.merge(one, other), W.merge(other, one));
+    assert.equal(Object.keys(W.merge(one, other).pieces).length, 2);
+    assert.deepEqual(embsOf(W.merge(one, other).pieces[p.id]), ['details', 'deadline']);
+    same(W.clean(JSON.parse(JSON.stringify(one))), one);
+    assert.match(W.toMarkdown(p), /tags: \["writings", "funding"\]\napplication: "a"\n/);
+  });
+  ok('applications: a new field comes at the end, one taken out is not put back, a piece removed is not made again', () => {
+    const s = W.clean(null);
+    W.applyApplications(s, W.applications(fileOf([app('a', two)])), st(1));
+    const p = Object.values(s.pieces)[0];
+    const deadline = W.tree(p).find((b) => b.emb?.field === 'deadline');
+    W.set(p, deadline.id, 'gone', true, st(2));
+    const more = W.applications(fileOf([app('a', [...two, { field: 'organization', label: 'Organization', text: 'University' }])]));
+    assert.deepEqual(W.applyApplications(s, more, st(3)), [p.id]);
+    assert.deepEqual(embsOf(p), ['details', 'organization']);
+    assert.deepEqual(W.applyApplications(s, more, st(4)), []);
+    W.setField(p, 'state', 'gone', st(5));
+    assert.deepEqual(W.applyApplications(s, more, st(6)), []);
+    assert.equal(Object.keys(s.pieces).length, 1);
+  });
+  ok('applications: a piece with prompts pasted by hand is brought up to date, nothing added, and no second piece made', () => {
+    const s = W.clean(null), p = W.newPiece(s, 'My own', st(1));
+    const [emb] = W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + JSON.stringify(app('a', [two[0]])));
+    const e = W.add(p, { kind: 'e', emb }, st(2));
+    W.add(p, { after: e, kind: 'p', text: 'My answer.' }, st(2));
+    const changedWords = [{ ...two[0], text: 'Describe your research and its use.' }, two[1]];
+    assert.deepEqual(W.applyApplications(s, W.applications(fileOf([app('a', changedWords)])), st(3)), [p.id]);
+    assert.equal(Object.keys(s.pieces).length, 1);
+    assert.deepEqual(embsOf(p), ['details']);
+    assert.ok(W.tree(p).some((b) => b.text === 'My answer.'));
+    assert.equal(W.tree(p).find((b) => b.emb).emb.text, 'Describe your research and its use.');
+  });
+  ok('applications: a reader from before them drops the piece’s `app`, and the piece is still the application’s', () => {
+    const s = W.clean(null), apps = W.applications(fileOf([app('a', two)]));
+    W.applyApplications(s, apps, st(1));
+    const p = Object.values(s.pieces)[0];
+    delete p.f.app;
+    assert.deepEqual(W.applyApplications(s, apps, st(2)), []);
+    assert.equal(Object.keys(s.pieces).length, 1);
+  });
+}
+
 console.log(`writings: ${n} checks passed`);

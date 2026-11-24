@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 //   node test/organize.mjs
 import {
   emptyDraft, validDraft, addTags, dropTags, setFields, renameInDraft, through, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh,
-  rowOf, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, overLimits, HUB_TAGS_MOST, HUB_TAG_ITEMS_EACH, HUB_TAG_ITEMS_ALL, HUB_COLLS_MOST, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
+  rowOf, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, overLimits, HUB_COLLS_MOST, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
   afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern,
 } from '../js/organize.js';
 import { keptBy, keptSays, holdsKept, withoutKept } from '../js/keptby.js';
@@ -165,21 +165,14 @@ const kept2 = validDraft(keepable(nd));
 check(eq(kept2.view.patterns, [{ match: '{a} - {b}', to: '{b} - {a}' }, { match: '{x}', to: '{x}' }]), 'patterns used lately kept, the newest first, each once, through a reload');
 check(APPLY_STEPS.indexOf('names') > APPLY_STEPS.indexOf('details') && APPLY_STEPS.indexOf('names') < APPLY_STEPS.indexOf('remove'), 'names are applied after the details and before copies are taken off');
 
-// The hub's limits, measured before Apply (MIGRATION-READINESS.md, G7).
+// The hub's limits, measured before Apply (MIGRATION-READINESS.md, G7): the collections only; the tags have none (24 November 2026).
 {
   const tagOf = (name, k) => ({ tag: name, items: Array.from({ length: k }, (_, i) => ({ target: `${name}/${i}.md` })) });
-  check(eq(overLimits({ groups: [tagOf('a', 2000), tagOf('b', 146)], collections: Array.from({ length: 500 }, (_, i) => ({ id: 'c' + i })) }), []), 'limits: a tag of 2000 things and 500 collections are within them');
-  const one = overLimits({ groups: [tagOf('everything', 2434)] });
-  check(one.length === 1 && /#everything would hold 2,434 things/.test(one[0]) && /at most 2,000/.test(one[0]), 'limits: a tag of 2434 things is refused, by name, with the number and the limit');
-  check(/^A locked tag would hold/.test(overLimits({ groups: [tagOf('secret', 2001)] }, { shut: (t) => t === 'secret' })[0]), 'limits: a tag locked on this device is not named');
-  check(overLimits({ groups: Array.from({ length: 2001 }, (_, i) => tagOf('t' + i, 1)) }).some((t) => /2,001 tags/.test(t)), 'limits: 2001 tags are refused');
-  const many = overLimits({ groups: Array.from({ length: 21 }, (_, i) => tagOf('t' + i, 1905)) });
-  check(many.length === 1 && /40,005 things in all/.test(many[0]), 'limits: 40,005 things in all are refused, no tag over its own');
+  check(eq(overLimits({ groups: [tagOf('everything', 50000), ...Array.from({ length: 3000 }, (_, i) => tagOf('t' + i, 1))], collections: Array.from({ length: 500 }, (_, i) => ({ id: 'c' + i })) }), []), 'limits: no limit on the tags (a tag of 50,000 things, 3000 tags), 500 collections within theirs');
   check(overLimits({ collections: Array.from({ length: 501 }, (_, i) => ({ id: 'c' + i })) }).some((t) => /501 collections/.test(t)), 'limits: 501 collections are refused');
-  check(overLimits({ groups: Array.from({ length: 8 }, (_, i) => tagOf('t' + i, 2001)) }).filter((t) => /would hold/.test(t)).length === 5, 'limits: at most five tags named, the rest counted');
   const src = readFileSync(new URL('../../server-cpp/src/hub.cpp', import.meta.url), 'utf8');
-  const m = /TAGS_MOST = (\d+), TAG_ITEMS_EACH = (\d+), TAG_ITEMS_ALL = (\d+)/.exec(src), c = /static const int COLLS_MOST = (\d+)/.exec(src);
-  check(!!m && !!c && eq([+m[1], +m[2], +m[3], +c[1]], [HUB_TAGS_MOST, HUB_TAG_ITEMS_EACH, HUB_TAG_ITEMS_ALL, HUB_COLLS_MOST]), 'limits: the same numbers as the server’s (hub.cpp)');
+  const c = /static const int COLLS_MOST = (\d+)/.exec(src);
+  check(!!c && +c[1] === HUB_COLLS_MOST && !/TAG_ITEMS_EACH|TAG_ITEMS_ALL|TAGS_MOST/.test(src), 'limits: the same as the server’s (hub.cpp), which has none on the tags');
 }
 
 // A file another program keeps in the workspace (js/keptby.js; 23 November 2026: the job app's Apps/JobAppApp/): a line

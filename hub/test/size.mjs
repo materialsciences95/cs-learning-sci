@@ -1,7 +1,7 @@
 // The real size (MIGRATION-READINESS.md, G7): a scratch workspace made with a hub's own counts (as hub-counts.mjs
 // prints them: numbers only), then Organize opened, filtered, sorted and applied on it in Chromium at a phone's size
-// with the processor slowed four times, each step timed against a bar; the hub's limits looked at after the
-// migration; and a plan that would pass a limit refused before Apply, saying why.
+// with the processor slowed four times, each step timed against a bar; one tag on every file applied whole (the
+// tags have no limit since 24 November 2026); what the hub holds after the migration.
 //   node test/size.mjs                    the counts below (the user's, 23 November 2026)
 //   HUB_SIZE=<file.json> node test/size.mjs   another hub's counts
 //   HUBD=<path>  another copy of the server    HUBD_ARGS="--profile small"  the Raspberry Pi's limits
@@ -170,8 +170,7 @@ async function main() {
   timed('scroll', await clock(async () => { const first = await p.evaluate(() => { const s = document.querySelector('#organize .orgSpace').parentElement; const f = document.querySelector('#organize .orgSpace > .orgRow').dataset.path; s.scrollTop = s.scrollHeight; return f; }); await until(p, (f) => { const r = document.querySelectorAll('#organize .orgSpace > .orgRow'); return r.length > 3 && ![...r].some((x) => x.dataset.path === f); }, first); }));
   const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
 
-  // A plan past a limit: every file under one tag (2000 at once is the most picked: the first 2000 by name, then the
-  // last 2000), which the hub would cut at 2000 without a word. Refused before Apply, saying why.
+  // Every file under one tag (2000 at once is the most picked: the first 2000 by name, then the last 2000).
   if (all > 2000) {
     const pickAll = async () => { await p.evaluate(() => { const b = document.querySelector('#organize input[aria-label="Pick every line shown"]'); b.scrollIntoView(); if (!b.checked) b.click(); }); await until(p, () => /2000 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''), null, 15000).catch(async (e) => { console.log('      ' + JSON.stringify(await p.evaluate(() => ({ bar: document.querySelector('#organize .orgSelBar')?.textContent, count: document.querySelector('#organize .orgCount')?.textContent, box: !!document.querySelector('#organize input[aria-label="Pick every line shown"]'), tab: document.querySelector('#organize .orgTab.on')?.textContent })))); throw e; }); };
     const tagThem = async () => { await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click()); await until(p, () => document.querySelector('#gate:not([hidden]) input')); await p.fill('#gate input', 'everything'); await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click()); await until(p, () => document.getElementById('gate').hidden); };
@@ -183,18 +182,14 @@ async function main() {
     await until(p, () => document.querySelector('#organize .orgHead .orgSort[data-col="name"]').getAttribute('aria-sort') === 'descending');
     await pickAll();
     await tagThem();
-    const before = await api('/api/config');
+    // No limit on the tags (24 November 2026, asked): applied, and the hub holds every file under it (it kept 2000).
     await tab('Changes');
-    await until(p, () => document.querySelector('#organize .orgOver') || [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent)));
-    const over = await p.evaluate(() => ({ text: document.querySelector('#organize .orgOver')?.textContent || '', off: [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent))?.disabled }));
-    check(/#everything would hold [\d,]+ things: a tag holds at most 2,000/.test(over.text) && over.off === true, `a plan past a limit is refused before Apply, and says why (“${over.text.slice(0, 160)}”)`);
-    const after = await api('/api/config');
-    check(after.rev === before.rev, 'nothing was written to the hub for it');
-    // The draft thrown away, to go on with the migration itself.
-    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.danger')].find((b) => /Throw the draft away/.test(b.textContent)).click());
-    await until(p, () => [...document.querySelectorAll('#gate button.danger')].some((b) => /Throw it away/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#gate button.danger')].find((b) => /Throw it away/.test(b.textContent)).click());
-    await until(p, () => document.getElementById('gate').hidden && !document.querySelector('#organize .orgOver'));
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+    check(!(await p.evaluate(() => document.querySelector('#organize .orgOver'))), 'one tag on every file is not refused');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 300000);
+    const every = ((await api('/api/config')).tags || []).find((g) => g.tag === 'everything');
+    check((every?.items || []).length === all, `the hub holds every file under it (${(every?.items || []).length} of ${all})`);
   }
 
   // The migration: every top folder confirmed as a tag, then Apply.
@@ -208,7 +203,7 @@ async function main() {
   lines.push(['confirm each folder (mean)', Math.round((Date.now() - t0) / names.length)]);
   console.log(`      ${names.length} folders confirmed, ${Math.round((Date.now() - t0) / names.length)} ms each`);
   timed('changes', await clock(async () => { await tab('Changes'); await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled)); }));
-  check(!(await p.evaluate(() => document.querySelector('#organize .orgOver'))), 'the migration itself is within the limits: nothing refused');
+  check(!(await p.evaluate(() => document.querySelector('#organize .orgOver'))), 'the migration itself is not refused');
   timed('apply', await clock(async () => {
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
     await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 300000);
@@ -221,7 +216,7 @@ async function main() {
   const size = (f) => { try { return statSync(join(ws, f)).size; } catch { return 0; } };
   const answer = Buffer.byteLength(JSON.stringify(c));
   console.log(`      after: ${c.tags.length} tags holding ${items} things (the largest ${most}), ${c.collections.length} collections; hub.json ${size('hub.json')} bytes, .hub.tags.json ${size('.hub.tags.json')} bytes; GET /api/config ${answer} bytes`);
-  check(c.tags.length <= 2000 && items <= 40000 && most <= 2000, `the tags within the hub's limits: ${c.tags.length} of 2000, ${items} things of 40,000, the largest ${most} of 2000`);
+  check(most >= all - 5, `the tags as applied, none cut: ${c.tags.length} tags, ${items} things, the largest ${most}`);
   check(c.collections.length <= 500, `the collections within theirs: ${c.collections.length} of 500`);
   check(size('hub.json') < 1024 * 1024 && answer < 1024 * 1024, `the settings under the megabyte a request may be: hub.json ${size('hub.json')}, an answer ${answer}`);
   const tagOf = (t) => t.replace(/ /g, '-').toLowerCase();   // as the reader names a folder's tag

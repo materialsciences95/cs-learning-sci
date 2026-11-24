@@ -190,3 +190,11 @@ Asked: "Do application Id first". Built in job-app-app (its `docs/unified-app.md
 - For the hub: prompt blocks and the link back are keyed on the `applicationId` the paste carries, whichever form. A piece with old-form ids goes on matching. Only an application restored without the document's memory has another id, and then its prompts pasted again come in as new blocks beside the old ones; nothing is removed or marked across ids. The old ones are taken out by hand.
 - "Open application in Notebook" (L2) is fixed on the job app's side: the companion's page offers "Open in the desktop app", through the scheme `jobappapp://application/<id>`. The copied link is still the companion's https address, so Writings is unchanged; from Writings on a computer it is two presses. Proposed, not built: Writings offering the desktop link itself through `goOutside`.
 - Not checked: any of it with a real Notebook and a real hub together beyond `test:prompts`; Electron, macOS, Windows, Safari and the iPhone cannot be run here.
+
+## Tied to the tag (24 November 2026, asked)
+
+- Asked: "I'd think it would be tied to the tag that job app syncs with"; of the two directions, "Both directions".
+- Notebook to Writings: at each sync with a tag set, the Notebook sends every application that is not archived and has something to answer to its companion (`POST /hub/applications`), which keeps them as `Apps/JobAppApp/writings/applications.json` in the hub's workspace. The reader reads that file when Writings opens and makes a piece for each application, under the tag. Contract: `server-cpp/API.md`, "The one file the hub reads".
+- Writings to Notebook: a piece made so, published, is a page under `Apps/Writings/` with the tag and `application: "<id>"` in its front matter. The Notebook's tag sync brings it in as a version of that application's draft; published again with other words, as one more version. A page for an application the Notebook does not hold arrives in Discover, as any tagged file.
+- The hub sends nothing to the companion and asks nothing of it. Copy and paste works as before.
+- Not checked: a real Notebook, companion and hub together on one computer, beyond the job app's round trip test and a scratch hub in Chromium.

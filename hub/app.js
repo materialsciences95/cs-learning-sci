@@ -7,7 +7,7 @@ import { alikeSets, replacePlan, heldPath, secondsPlan, foldSame } from './js/al
 import { keptBy, keptSays, holdsKept, withoutKept, PROGRAMS as KEPT_PROGRAMS } from './js/keptby.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, dueItems } from './js/autokeep.js';
-import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
+import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, keyOf as tagKeyOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
@@ -12847,6 +12847,23 @@ function wrPush(x) { for (const f of document.querySelectorAll('iframe.hubApp[da
 const wrTime = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 let wrTimer = 0;
 const wrLater = (ms = 3000) => { clearTimeout(wrTimer); wrTimer = setTimeout(() => wrSend(), ms); };
+// The Notebook's applications, each a piece by itself (24 November 2026, asked; Weave.applyApplications): the one file
+// the job app's companion keeps for it in its own folder, read when Writings opens. Nothing is asked of the Notebook;
+// with the hub away, the folder locked or no such file, nothing happens. What it changes is kept here and sent as any
+// other change.
+const WR_APPS = 'Apps/JobAppApp/writings/applications.json';
+async function wrApplications() {
+  try {
+    const r = await call(rawUrl(WR_APPS), { cache: 'no-store', quiet: true });
+    if (!r.ok) return;
+    const apps = Weave.applications(await r.text());
+    if (!apps?.list.length) return;
+    const next = structuredClone(wr.state), ids = Weave.applyApplications(next, apps, wrStamp());
+    if (!ids.length) return;
+    wr.state = next; wr.due = true;
+    await wrQueue(() => wrKeep(ids));
+  } catch { /* the hub out of reach: next time */ }
+}
 async function wrLoad() {
   await wrLocal();
   let say = '', bad = false;
@@ -12865,6 +12882,7 @@ async function wrLoad() {
     } else if (r.status === 404) say = Object.keys(wr.state.pieces).length ? 'On this device, sent to the hub as you write' : 'A blank page: what you write is kept on this device and on the hub';
     else say = 'This device’s copy: the hub answered ' + r.status;
   } catch { say = Object.keys(wr.state.pieces).length ? 'The hub is out of reach: this device’s copy, sent when it answers' : 'The hub is out of reach: what you write is kept on this device and sent when it answers'; }
+  await wrApplications();
   if (wr.due) wrLater(800);
   return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook() };
 }
@@ -16335,7 +16353,16 @@ async function sendGroups() {
         else {
           const { drop, pieces } = changesOf(groups, store.get('tagsSeen:' + root) || {});
           try {
-            for (let i = 0; i < pieces.length; i++) c = await api('/api/tags', 'POST', { base: i ? c.rev : base, set: pieces[i], drop: i ? [] : drop, log: i ? [] : log });
+            for (let i = 0; i < pieces.length; i++) {
+              const { set, add, expect } = pieces[i];
+              c = await api('/api/tags', 'POST', { base: i ? c.rev : base, set, ...(add.length ? { add } : {}), drop: i ? [] : drop, log: i ? [] : log });
+              // A large tag sent in parts (no limit on a tag: changesOf): the hub must hold what was sent so far, or it
+              // is one that does not know "add" yet, and the rest would be lost without a word.
+              for (const [k, n] of Object.entries(expect)) {
+                const had = (c?.tags || []).find((g) => tagKeyOf(g.tag) === k);
+                if (!had || (had.items || []).length < n) throw new Error('the hub kept only part of a large tag: it needs restarting with the new version');
+              }
+            }
           } catch (e) {
             if (e.status === 409 && e.data?.root) { if (root !== config.root) return; config = ours(e.data); store.set(configSlot(), config); bringTagsTogether(config); continue; }   // changed on the hub since: brought together, sent again
             if (e.status !== 404 && e.status !== 405) throw e;
@@ -18661,7 +18688,7 @@ async function orgBackup(copy) {
   return true;
 }
 // Why the plan cannot be applied: the hub's limits it would pass (none: it can).
-const orgOver = (plan, due) => overLimits(orgOutcome(plan, due), { shut: tagShut });
+const orgOver = (plan, due) => overLimits(orgOutcome(plan, due));
 // The tags and the collections as they would be once applied (for what auto-download would do).
 function orgOutcome(plan, due) {
   let g = groups, c = collections;

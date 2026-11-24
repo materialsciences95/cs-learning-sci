@@ -1,3 +1,12 @@
+## No limit on the tags (24 November 2026, asked; `REVIEW.md` 183)
+
+Asked: "fix this One known gap remains: a tag sent by a script or an old page still stops at 2,000 items without warning. - dont want any limits on tags especially since theyre folders now".
+
+- [x] The server keeps every tag and every item (no 2000 tags, 2000 a tag, 40,000 in all); a locked tag locks every path.
+- [x] A tag too large for one request goes in parts (`POST /api/tags`' `add`; `changesOf`), and a hub that drops the parts is found out.
+- [x] Organize refuses only past 500 collections.
+- [ ] Not run in full after it: the browser suite, `test:offline`; not measured on the small profile with a tag far past 2000 things; not built on Windows; not seen on the iPhone.
+
 # Hub — to do
 
 ## Ready to migrate: the gates (22 November 2026, asked; `MIGRATION-READINESS.md`; `REVIEW.md` 173 to 182)
@@ -43,6 +52,21 @@ Asked: "how some of these things that have keyboard shortcuts can be more easily
 - [x] (24 November 2026, asked: "show them only after user presses a quick button up top especially on full screen document mode on phone"; then "what do you think") On a document (`body.fullable`: a phone's readingKey), with the bars out or away, the row is out only once ⚡ beside full screen's toggle is pressed (`#bareQuick`, `setQuickOpen`, `.shut`), and goes again when one of its buttons is used, a finger scrolls the page on, or another page comes in front; on the pages the reader draws (front page, Kinds, collections, Music) it is there as before, folding as it did (no room up top there beside the crumbs). Checked: `test:offline` part `quick` (⚡ with the bars out and in full screen, the row shut until pressed, put away by scrolling and by another page), part `keys`; screenshots `quick-asked.png`, `quick-full.png`.
 - [ ] Not seen on the iPhone: the keyboard from the flyout's "note", the selection kept through the tap on "Highlight", the title's swipe beside iOS's own gestures, the row's room at 390 px with the keyboard up.
 - [ ] Left from the plan, not done: the find bar opening without an await (the plan's own risk: change it only if the keyboard is seen not to come up), a swipe down closing the search, `drawKinds`' "Apps" from `appItems()`, a "Music page" line in the player. The ⋯ menu as a sheet at the foot was dropped (asked: the menus stay as they are).
+## Writings tied to the job app's tag (24 November 2026, asked; `REVIEW.md` 180)
+
+Asked: "how does the job app -> writings flow work", then "I'd think it would be tied to the tag that job app syncs with", and on the question of which way, "Both directions". Copy and paste stays; this is beside it.
+
+- [x] Applications come by themselves. The job app's companion keeps `Apps/JobAppApp/writings/applications.json` (`server-cpp/API.md`, "The one file the hub reads"); the reader reads it when Writings opens (`wrApplications`) and `Weave.applyApplications` makes a piece for each application that has none, under the tag, with every prompt and a paragraph under each, and brings the others up to date as a paste would.
+- [x] One piece whatever device makes it: the piece's id and its blocks' ids are made from the application's id (`hashId`), so two devices that open Writings at the same moment hold one piece, and a piece removed is not made again (its id is taken). A prompt taken out by hand is not put back for the same reason.
+- [x] A piece that only holds prompts pasted by hand is brought up to date and nothing is added to it; no second piece is made for its application.
+- [x] The way back: a piece made so is published with `application: "<id>"` in its front matter and the tag among its tags (`toMarkdown`). The job app's tag sync brings the page in as a version of that application's draft (its `src/pwa/writingsPieces.ts`).
+- [x] Checked: `npm run test:writings` (37 checks); the job app's `test:prompts` and its round trip with a real `hubd`; by hand in Chromium on a scratch hub.
+- [ ] A scenario in the browser suite and in `test:offline` (the file there, Writings opened, the piece on the page; the hub away: nothing happens and nothing is lost).
+- [ ] The file is read only when Writings opens: a Notebook synced while Writings is open shows at the next opening. A watch on the file (`event:` from the hub) would bring it at once.
+- [ ] An application with only a title has no prompt and gets no piece until it has requirements, an organization, a deadline or an address.
+- [ ] A piece removed in Writings cannot be had again but by pasting its prompts into a new piece. An archived application's piece stays as it is.
+- [ ] Unpublished answers do not reach the Notebook: only a published piece goes back.
+- [ ] Not seen on the iPhone; not built on Windows or macOS.
 
 ## Full screen on a phone (22 November 2026, asked; `REVIEW.md` 170)
 
