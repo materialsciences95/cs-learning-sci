@@ -3302,7 +3302,7 @@ const checks = [
     await until(p, () => document.querySelector('.pageLook'));
     let l = await look();
     check(t, l?.skin === 'dots' && l.box === false && l.bg === 'rgb(1, 2, 3)' && l.own === 'none' && l.pick === 'dots', `an exported page: its bar, in its own skin, light as the reader is, its own ◐ hidden (${JSON.stringify(l)})`);
-    await p.evaluate(() => document.querySelector('.pageLook button').click());
+    await p.evaluate(() => document.querySelector('.pageLook button:not(.toApp)').click());
     l = await look();
     check(t, l?.box === true && l.theme === 'light' && l.bg === 'rgb(4, 5, 6)' && l.dark === 'true', `◐ makes it dark, through its checkbox (${JSON.stringify(l)})`);
     await pick('classic');
@@ -3321,7 +3321,7 @@ const checks = [
     await pick('dots');
     l = await look();
     check(t, l?.skin === 'dots' && l.theme === 'dark' && l.bg === 'rgb(29, 22, 51)' && l.own === 'none', `a page of the site without its assets: the workbook's styles, Dots, dark through data-theme, its dead buttons hidden (${JSON.stringify(l)})`);
-    await p.evaluate(() => document.querySelector('.pageLook button').click());
+    await p.evaluate(() => document.querySelector('.pageLook button:not(.toApp)').click());
     l = await look();
     check(t, l?.theme === 'light' && l.bg === 'rgb(255, 255, 252)', `and light again (${JSON.stringify(l)})`);
     await open(p, 'styled.html');
