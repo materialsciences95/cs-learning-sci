@@ -28,43 +28,47 @@
             --header-height: 64px
         }
 
-        /* Sunset: the Focus Aid look. Beige page, a slowly drifting pink-to-orange stage, ink and paper chips. */
+        /* Sunset: Focus Aid's hot pink-to-orange stage, set on a near-black page (22 November 2026, asked: the
+           gradient kept, the beige around it gone). Cards and chips stay light on the stage. */
         :root,
         [data-theme="sunset"] {
-            color-scheme: light;
-            --page: #f5f5dc;
-            --page-fg: #2d2419;
-            --page-muted: #5a4228;
-            --page-line: rgba(150, 120, 80, .3);
+            color-scheme: dark;
+            --page: #121214;
+            --page-fg: #f3ece4;
+            --page-muted: #b9ada0;
+            --page-line: rgba(255, 255, 255, .16);
             --stage: linear-gradient(45deg, #ff69b4, #ff1493, #ff6347, #ff4500, #ffa500, #ff8c00, #ff69b4);
             --stage-fg: #ffffff;
             --stage-muted: rgba(255, 255, 255, .9);
             --stage-line: rgba(255, 255, 255, .35);
             --stage-radius: 25px;
             --stage-shadow: none;
-            --card: #fffffc;
+            --card: #fffcf5;
             --card-fg: #2d2419;
             --card-muted: #5a4228;
             --card-line: rgba(150, 120, 80, .3);
-            --thumb: #f5f5dc;
-            --ink: #fffffc;
+            --thumb: #f1e9dc;
+            --ink: #fffcf5;
             --on-ink: #2d2419;
-            --ink2: hsl(35 90% 55%);
-            --on-ink2: #2d2419;
-            --chip: #2d2419;
-            --on-chip: #fffffc;
-            --paper: #fffffc;
+            --ink2: #ff8c00;
+            --on-ink2: #121214;
+            --chip: #121214;
+            --on-chip: #fffcf5;
+            --paper: #fffcf5;
             --on-paper: #2d2419;
             --primary: #ff1493;
             --on-primary: #ffffff;
             --primary-press: hsl(328 100% 42%);
-            --outline: #2d2419;
-            --echo: rgba(45, 36, 25, .3);
-            --script: #ff1493;
-            --danger: #b3123f
+            --outline: #121214;
+            --echo: rgba(0, 0, 0, .35);
+            --script: #ff4fa8;
+            --danger: #ff6b6b
         }
 
-        /* Gold and Midnight: two of the panel themes. Flat surfaces, pixel outlines, one loud hover ink. */
+        /* The nine panel themes (ig-rb-ext's panel, ThemeContext v4.24.1; the hub's "Panel Theme Guides"). Flat
+           surfaces, pixel outlines, one loud hover ink. Gold and Midnight were drawn first; the other seven map the
+           guide's roles the same way: page and stage the panel background, cards the media card, paper the expanded
+           row, outline the muted text, ink and primary the hover ink, script titles in it. */
         [data-theme="gold"] {
             color-scheme: light;
             --page: #fffcf5;
@@ -131,6 +135,244 @@
             --echo: rgba(120, 140, 255, .3);
             --script: #fff600;
             --danger: #ff8a7a
+        }
+
+        [data-theme="light"] {
+            color-scheme: light;
+            --page: #ffffff;
+            --page-fg: #1a1a1a;
+            --page-muted: #4a4a4a;
+            --page-line: #d9d9d9;
+            --stage: #ffffff;
+            --stage-fg: #1a1a1a;
+            --stage-muted: #4a4a4a;
+            --stage-line: #d9d9d9;
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #888888, 0 2px 0 #888888, -2px 0 0 #888888, 2px 0 0 #888888, 7px 7px 0 rgba(0,0,0, .25);
+            --card: #f7f7f7;
+            --card-fg: #1a1a1a;
+            --card-muted: #4a4a4a;
+            --card-line: #d9d9d9;
+            --thumb: #ebebeb;
+            --ink: #fc0fc0;
+            --on-ink: #000000;
+            --ink2: #fc0fc0;
+            --on-ink2: #000000;
+            --chip: #1a1a1a;
+            --on-chip: #ffffff;
+            --paper: #f0f0f0;
+            --on-paper: #1a1a1a;
+            --primary: #fc0fc0;
+            --on-primary: #000000;
+            --primary-press: color-mix(in srgb, #fc0fc0 80%, #000);
+            --outline: #888888;
+            --echo: rgba(0,0,0, .3);
+            --script: #fc0fc0;
+            --danger: #dc2626
+        }
+
+        [data-theme="periwinkle"] {
+            color-scheme: light;
+            --page: #f0f2ff;
+            --page-fg: #2d2d4a;
+            --page-muted: #4a4a6a;
+            --page-line: #c4c9e9;
+            --stage: #f0f2ff;
+            --stage-fg: #2d2d4a;
+            --stage-muted: #4a4a6a;
+            --stage-line: #c4c9e9;
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #7a7a9a, 0 2px 0 #7a7a9a, -2px 0 0 #7a7a9a, 2px 0 0 #7a7a9a, 7px 7px 0 rgba(130,140,200, .25);
+            --card: #e8ecff;
+            --card-fg: #2d2d4a;
+            --card-muted: #4a4a6a;
+            --card-line: #c4c9e9;
+            --thumb: #e0e3f7;
+            --ink: #ff5f1f;
+            --on-ink: #000000;
+            --ink2: #ff5f1f;
+            --on-ink2: #000000;
+            --chip: #2d2d4a;
+            --on-chip: #f0f2ff;
+            --paper: #dde1f7;
+            --on-paper: #2d2d4a;
+            --primary: #ff5f1f;
+            --on-primary: #000000;
+            --primary-press: color-mix(in srgb, #ff5f1f 80%, #000);
+            --outline: #7a7a9a;
+            --echo: rgba(130,140,200, .3);
+            --script: #ff5f1f;
+            --danger: #dc2626
+        }
+
+        [data-theme="mint"] {
+            color-scheme: light;
+            --page: #f2fcf8;
+            --page-fg: #1e3a32;
+            --page-muted: #35574c;
+            --page-line: #b1d7ca;
+            --stage: #f2fcf8;
+            --stage-fg: #1e3a32;
+            --stage-muted: #35574c;
+            --stage-line: #b1d7ca;
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #6b8a80, 0 2px 0 #6b8a80, -2px 0 0 #6b8a80, 2px 0 0 #6b8a80, 7px 7px 0 rgba(60,150,120, .25);
+            --card: #e6f5ef;
+            --card-fg: #1e3a32;
+            --card-muted: #35574c;
+            --card-line: #b1d7ca;
+            --thumb: #dcf0e9;
+            --ink: #e4007c;
+            --on-ink: #ffffff;
+            --ink2: #e4007c;
+            --on-ink2: #ffffff;
+            --chip: #1e3a32;
+            --on-chip: #f2fcf8;
+            --paper: #d3ece3;
+            --on-paper: #1e3a32;
+            --primary: #e4007c;
+            --on-primary: #ffffff;
+            --primary-press: color-mix(in srgb, #e4007c 80%, #000);
+            --outline: #6b8a80;
+            --echo: rgba(60,150,120, .3);
+            --script: #e4007c;
+            --danger: #d14343
+        }
+
+        [data-theme="rose"] {
+            color-scheme: light;
+            --page: #fff5f7;
+            --page-fg: #4a1f2e;
+            --page-muted: #6a3547;
+            --page-line: #ebc5d1;
+            --stage: #fff5f7;
+            --stage-fg: #4a1f2e;
+            --stage-muted: #6a3547;
+            --stage-line: #ebc5d1;
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #9a6a7a, 0 2px 0 #9a6a7a, -2px 0 0 #9a6a7a, 2px 0 0 #9a6a7a, 7px 7px 0 rgba(200,110,140, .25);
+            --card: #fbecf0;
+            --card-fg: #4a1f2e;
+            --card-muted: #6a3547;
+            --card-line: #ebc5d1;
+            --thumb: #f8e5ea;
+            --ink: #00d47e;
+            --on-ink: #000000;
+            --ink2: #00d47e;
+            --on-ink2: #000000;
+            --chip: #4a1f2e;
+            --on-chip: #fff5f7;
+            --paper: #f5dde4;
+            --on-paper: #4a1f2e;
+            --primary: #00d47e;
+            --on-primary: #000000;
+            --primary-press: color-mix(in srgb, #00d47e 80%, #000);
+            --outline: #9a6a7a;
+            --echo: rgba(200,110,140, .3);
+            --script: #00d47e;
+            --danger: #c02650
+        }
+
+        [data-theme="dark"] {
+            color-scheme: dark;
+            --page: #17171a;
+            --page-fg: #ececf0;
+            --page-muted: #b4b4bc;
+            --page-line: #6b6b6d;
+            --stage: #17171a;
+            --stage-fg: #ececf0;
+            --stage-muted: #b4b4bc;
+            --stage-line: #6b6b6d;
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #80808a, 0 2px 0 #80808a, -2px 0 0 #80808a, 2px 0 0 #80808a, 7px 7px 0 rgba(255,255,255, .25);
+            --card: #28282a;
+            --card-fg: #ececf0;
+            --card-muted: #b4b4bc;
+            --card-line: #6b6b6d;
+            --thumb: #333336;
+            --ink: #ff36a3;
+            --on-ink: #000000;
+            --ink2: #ff36a3;
+            --on-ink2: #000000;
+            --chip: #ececf0;
+            --on-chip: #17171a;
+            --paper: #2e2e31;
+            --on-paper: #ececf0;
+            --primary: #ff36a3;
+            --on-primary: #000000;
+            --primary-press: color-mix(in srgb, #ff36a3 80%, #fff);
+            --outline: #80808a;
+            --echo: rgba(255,255,255, .3);
+            --script: #ff36a3;
+            --danger: #f87171
+        }
+
+        [data-theme="forest"] {
+            color-scheme: dark;
+            --page: #111d17;
+            --page-fg: #e2f2e6;
+            --page-muted: #a8c8b0;
+            --page-line: #3a5b45;
+            --stage: #111d17;
+            --stage-fg: #e2f2e6;
+            --stage-muted: #a8c8b0;
+            --stage-line: #3a5b45;
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #739a7e, 0 2px 0 #739a7e, -2px 0 0 #739a7e, 2px 0 0 #739a7e, 7px 7px 0 rgba(120,200,150, .25);
+            --card: #192920;
+            --card-fg: #e2f2e6;
+            --card-muted: #a8c8b0;
+            --card-line: #3a5b45;
+            --thumb: #1f3226;
+            --ink: #ff4433;
+            --on-ink: #000000;
+            --ink2: #ff4433;
+            --on-ink2: #000000;
+            --chip: #e2f2e6;
+            --on-chip: #111d17;
+            --paper: #1d2e24;
+            --on-paper: #e2f2e6;
+            --primary: #ff4433;
+            --on-primary: #000000;
+            --primary-press: color-mix(in srgb, #ff4433 80%, #fff);
+            --outline: #739a7e;
+            --echo: rgba(120,200,150, .3);
+            --script: #ff4433;
+            --danger: #f58a7a
+        }
+
+        [data-theme="mocha"] {
+            color-scheme: dark;
+            --page: #231b17;
+            --page-fg: #f2e6da;
+            --page-muted: #cdb8a2;
+            --page-line: #664f3a;
+            --stage: #231b17;
+            --stage-fg: #f2e6da;
+            --stage-muted: #cdb8a2;
+            --stage-line: #664f3a;
+            --stage-radius: 0px;
+            --stage-shadow: 0 -2px 0 #9a8470, 0 2px 0 #9a8470, -2px 0 0 #9a8470, 2px 0 0 #9a8470, 7px 7px 0 rgba(200,160,120, .25);
+            --card: #30251e;
+            --card-fg: #f2e6da;
+            --card-muted: #cdb8a2;
+            --card-line: #664f3a;
+            --thumb: #392c23;
+            --ink: #00b4ff;
+            --on-ink: #000000;
+            --ink2: #00b4ff;
+            --on-ink2: #000000;
+            --chip: #f2e6da;
+            --on-chip: #231b17;
+            --paper: #352921;
+            --on-paper: #f2e6da;
+            --primary: #00b4ff;
+            --on-primary: #000000;
+            --primary-press: color-mix(in srgb, #00b4ff 80%, #fff);
+            --outline: #9a8470;
+            --echo: rgba(200,160,120, .3);
+            --script: #00b4ff;
+            --danger: #f08a6e
         }
 
         body.compact {
@@ -1705,8 +1947,17 @@
                     <hr>
                     <label for="theme">Theme <select id="theme">
                             <option value="sunset">Sunset</option>
-                            <option value="gold">Gold</option>
-                            <option value="midnight">Midnight</option>
+                            <optgroup label="Panel themes">
+                                <option value="light">Light</option>
+                                <option value="periwinkle">Periwinkle</option>
+                                <option value="gold">Gold</option>
+                                <option value="mint">Mint</option>
+                                <option value="rose">Rose</option>
+                                <option value="dark">Dark</option>
+                                <option value="midnight">Midnight</option>
+                                <option value="forest">Forest</option>
+                                <option value="mocha">Mocha</option>
+                            </optgroup>
                         </select></label>
                     <button id="toggle-density" aria-pressed="false">Compact mode</button>
                 </div>
@@ -2380,6 +2631,7 @@
 
 
         let searchQuery = '';
+        const SHELF_THEMES = ['sunset', 'light', 'periwinkle', 'gold', 'mint', 'rose', 'dark', 'midnight', 'forest', 'mocha'];
         let densityMode = 'compact', sidebarHidden = false, previewTimer = null, previewSource = null, theme = 'sunset';
         function applyLayout() {
             document.body.classList.toggle('compact', densityMode === 'compact'); document.body.classList.toggle('sidebar-hidden', sidebarHidden); document.documentElement.dataset.theme = theme; $('#theme').value = theme;
@@ -2387,7 +2639,7 @@
             $('#toggle-sidebar').setAttribute('aria-expanded', String(!sidebarHidden));
         }
         function syncHeaderHeight() { document.documentElement.style.setProperty('--header-height', Math.ceil(document.querySelector('header').getBoundingClientRect().height) + 'px'); }
-        function loadLayout() { try { densityMode = prefs.getItem('shelf-density') === 'comfortable' ? 'comfortable' : 'compact'; } catch { } try { const saved = prefs.getItem('shelf-theme'); if (['sunset', 'gold', 'midnight'].includes(saved)) theme = saved; const key = prefs.getItem('shelf-youtube-key'); if (key) { $('#youtube-key').value = key; $('#remember-key').checked = true; } } catch { } sidebarHidden = window.innerWidth <= 700; applyLayout(); syncHeaderHeight(); if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncHeaderHeight).observe(document.querySelector('header')); }
+        function loadLayout() { try { densityMode = prefs.getItem('shelf-density') === 'comfortable' ? 'comfortable' : 'compact'; } catch { } try { const saved = prefs.getItem('shelf-theme'); if (SHELF_THEMES.includes(saved)) theme = saved; const key = prefs.getItem('shelf-youtube-key'); if (key) { $('#youtube-key').value = key; $('#remember-key').checked = true; } } catch { } sidebarHidden = window.innerWidth <= 700; applyLayout(); syncHeaderHeight(); if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncHeaderHeight).observe(document.querySelector('header')); }
         $('#toggle-density').onclick = () => { densityMode = densityMode === 'compact' ? 'comfortable' : 'compact'; try { prefs.setItem('shelf-density', densityMode); } catch { } hideSidebarPreview(); applyLayout(); };
         $('#toggle-sidebar').onclick = () => { sidebarHidden = !sidebarHidden; hideSidebarPreview(); applyLayout(); };
         $('#theme').onchange = e => { theme = e.target.value; try { prefs.setItem('shelf-theme', theme); } catch { } applyLayout(); };
