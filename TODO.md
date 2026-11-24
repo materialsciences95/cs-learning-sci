@@ -27,7 +27,7 @@
 - [x] `npm run test:tint` (CI), `test:offline` part `own`, the browser suite's theme lists; screenshots with the server stopped.
 - [ ] Seen on the iPhone: the drift, the cloth, and what they cost the battery.
 - [ ] The favourites shared between devices (a field of their own in `hub.json`, `server-cpp/API.md`), if wanted.
-## Organize: the collection maker (24 November 2026, asked: "Need a collection maker in Organize"; `REVIEW.md` 190)
+## Organize: the collection maker (24 November 2026, asked: "Need a collection maker in Organize"; `REVIEW.md` 194)
 
 Asked the same day: collections to be more prominent than tags as the tags grow many (the pages are another thread's; here, Organize).
 
