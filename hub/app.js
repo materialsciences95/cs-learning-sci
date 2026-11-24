@@ -28,7 +28,7 @@ import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts,
 import Weave from './js/weave.js';
 import { shapedQuote } from './js/lines.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, cleanRipples, addRipple, removeRipple, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, cleanRipples, addRipple, removeRipple, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
@@ -530,12 +530,15 @@ function hcRgb(s) {
 }
 // From a theme's colours (name to [r, g, b, alpha]), the high-contrast ones (name to #rrggbb). Pure: the browser check
 // runs it on every theme.
-function hcTokens(c, { animated = false } = {}) {
+function hcTokens(c, { animated = false, veil = [] } = {}) {
   const out = {}, got = {}, paper = c.paper, light = hcLum(paper) > 0.18, ext = light ? [0, 0, 0, 1] : [255, 255, 255, 1], far = light ? [255, 255, 255, 1] : [0, 0, 0, 1];
   const ground = { ...c };
   if (!animated && paper[3] === 1) { ground.paper = hcMix(paper, far, 0.5); out.paper = hcCss(ground.paper); }
   const grounds = HC_GROUNDS.map((k) => ground[k]).filter((g) => g && g[3] === 1);
-  const meets = (x, bar, on = grounds) => on.every((g) => hcRatio(x, g) >= bar);
+  // Under Your colour's cloth (24 November 2026, asked: "the ripple itself wouldnt have to be high contrast also… high
+  // contrast for me at least is really so that the text is more readable"): the cloth stays as it is, and each colour is
+  // measured as seen under its shadow and its light, so text keeps its bar wherever a fold passes.
+  const meets = (x, bar, on = grounds) => on.every((g) => hcRatio(x, g) >= bar && veil.every((v) => hcRatio(hcMix(x, v.g, v.a), hcMix(g, v.g, v.a)) >= bar));
   for (const [k, bar] of Object.entries(HC_TOKENS)) {
     if (!c[k] || c[k][3] < 1) continue;   // a see-through colour (Sun Sound's rule) is left as the theme has it
     let x = c[k];
@@ -553,6 +556,15 @@ function hcTokens(c, { animated = false } = {}) {
   return out;
 }
 // Read what the theme gives on `e` (with what this wrote there taken off first), and write the high-contrast values on it.
+// The cloth's layers (black at its shadow's most, white at its light's) while it lies over the page under high contrast.
+function themeOf(e) { return e.closest('[data-theme]')?.dataset.theme || ''; }   // the theme an element is in: its own, or the nearest it sits in
+function hcVeil(e = document.documentElement) {
+  if (themeOf(e) !== 'custom') return [];   // a pane in another theme has no cloth over it (drapeRegion)
+  let t;
+  try { t = ownMade(); } catch { return []; }   // not yet made while the reader is starting (its first dressing is repeated once it is)
+  const [d, l] = drapeAlphas(t.light, t.strength);
+  return [{ g: [0, 0, 0, 1], a: d }, { g: [255, 255, 255, 1], a: l }].filter((v) => v.a > 0);
+}
 function hcDress(e) {
   for (const k of HC_SET) e.style.removeProperty('--' + k);
   if (!contrast) return;
@@ -562,7 +574,7 @@ function hcDress(e) {
   for (const k of new Set([...HC_GROUNDS, ...HC_SET])) { probe.style.color = ''; probe.style.color = `var(--${k})`; const v = hcRgb(getComputedStyle(probe).color); if (v) c[k] = v; }
   probe.remove();
   if (!c.paper) return;
-  const out = hcTokens(c, { animated: getComputedStyle(e).animationName !== 'none' });
+  const out = hcTokens(c, { animated: getComputedStyle(e).animationName !== 'none', veil: hcVeil(e) });
   for (const [k, v] of Object.entries(out)) e.style.setProperty('--' + k, v);
 }
 // The reader, then each pane with a theme of its own (a pane without one takes the reader's, already done).
@@ -573,7 +585,7 @@ function applyContrast() {
   for (const id of ['side', 'work', 'right']) { const e = $(id); if (e) hcDress(e); }
   for (const e of frameTargets()) if (e.dataset.theme) hcDress(e); else for (const k of HC_SET) e.style.removeProperty('--' + k);   // the frame, with a theme of its own
   applyGrey();
-  drapeFrame();   // none under high contrast
+  drapeFrame();   // the cloth stays under high contrast, the text measured under it (hcVeil)
 }
 function setContrast(on, keep = true) {
   contrast = on;
@@ -604,7 +616,7 @@ let ownFavs = cleanFavourites(store.get('ownFavs'));
 // specific instance"): the cloth's seed (js/tint.js, `clothOf`), sent in `ownFx` as "-r" and the seed in base 36 after
 // the hue; none kept, a new cloth each time Your colour is turned on.
 const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')), keep: cleanSeed(store.get('ownDrapeSeed')),
-  speed: cleanSpeed(store.get('ownSpeed')),
+  speed: cleanSpeed(store.get('ownSpeed')), inner: store.get('ownInner') !== false,   // over the pages in frames: this device's alone
   ripple: store.get('ownRipple') == null ? (matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? RIPPLE_PHONE : 1) : cleanRipple(store.get('ownRipple')) };
 let ownRipples = cleanRipples(store.get('ownRipples'));   // every ripple kept on this device, with when (js/tint.js, cleanRipples)
 let drapeOff = true, drapeSeed = ownHow.keep ?? newSeed(), drapeMemo = null;   // the cloth now (drapeFrame, below)
@@ -646,6 +658,7 @@ function paintOwn() {
     line.append(use, drop);
     return line;
   }));
+  $('ownInner').setAttribute('aria-pressed', ownHow.inner);
   for (const k of ['pop', 'glow']) $(k === 'pop' ? 'ownPop' : 'ownGlow').setAttribute('aria-pressed', ownHow[k]);
   paintRing(t);
   if (document.activeElement !== $('ownRipple')) $('ownRipple').value = ownHow.ripple;
@@ -705,6 +718,7 @@ function setOwnHow(k, v, keep = true) {
   if (!keep) return;
   if (k === 'ripple') { store.set('ownRipple', ownHow.ripple); return; }   // this device's alone: not in the look
   if (k === 'speed') { store.set('ownSpeed', ownHow.speed); return; }   // the same
+  if (k === 'inner') { store.set('ownInner', ownHow.inner); return; }   // the same
   store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);   // all: the others may have come from the hub
   pushLook();
 }
@@ -776,6 +790,7 @@ $('ownRipples').onchange = () => {
 };
 $('ownPop').onclick = () => setOwnHow('pop', !ownHow.pop);
 $('ownGlow').onclick = () => setOwnHow('glow', !ownHow.glow);
+$('ownInner').onclick = () => setOwnHow('inner', !ownHow.inner);
 $('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
 ownStyle();
 // The cloth over Your colour (js/tint.js, FOLDS): drawn on a canvas a twelfth of the page's size, ten times a second,
@@ -789,10 +804,24 @@ const DRAPE_STEP = 12, drapeMotion = matchMedia('(prefers-reduced-motion: reduce
 let drapeCanvas = null, drapeTimer = 0, drapeFrames = 0;
 const drapeCloth = () => (drapeMemo?.seed === drapeSeed ? drapeMemo.cloth : (drapeMemo = { seed: drapeSeed, cloth: clothOf(drapeSeed) }).cloth);
 function rollCloth() { drapeSeed = ownHow.keep ?? newSeed(); drapeClock = { t0: 0, at: Date.now() }; }
+// One cloth over the whole window (one seed, one clock, in the window's own coordinates), so it runs on unbroken from
+// pane to pane; where a pane or a part of the frame is in another theme it is cut away there, not drawn differently.
+function drapeRegion(parts) {
+  const root = document.documentElement.dataset.theme === 'custom';
+  const rectOf = (r) => `M${r.left.toFixed(1)} ${r.top.toFixed(1)}h${r.width.toFixed(1)}v${r.height.toFixed(1)}h${(-r.width).toFixed(1)}z`;
+  const whole = root && parts.every((e) => themeOf(e) === 'custom' || e.closest('[data-theme="custom"]'));
+  const base = whole ? [{ left: 0, top: 0, width: innerWidth, height: innerHeight }]
+    : parts.filter((e) => themeOf(e) === 'custom' && !e.parentElement?.closest('[data-theme="custom"]')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+  // "ripple over inner documents" off: the pages in frames (HTML files, the apps) are left out of the cloth, as holes in it.
+  const holes = ownHow.inner ? [] : [...document.querySelectorAll('iframe')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight);
+  if (whole && !holes.length) { drapeCanvas.style.clipPath = ''; return; }
+  drapeCanvas.style.clipPath = base.length ? `path(evenodd, '${[...base, ...holes].map(rectOf).join('')}')` : 'inset(100%)';
+}
 function drapeFrame() {
   clearTimeout(drapeTimer);
   drapeTimer = 0;
-  const shown = document.documentElement.dataset.theme === 'custom' && !contrast, on = shown && !document.hidden;
+  const parts = [$('side'), $('work'), $('right'), ...frameTargets()].filter((e) => e && !e.hidden && e.getClientRects().length);
+  const shown = document.documentElement.dataset.theme === 'custom' || parts.some((e) => themeOf(e) === 'custom'), on = shown && !document.hidden;
   if (!shown) drapeOff = true;
   if (!on) { if (drapeCanvas) drapeCanvas.hidden = true; return; }
   if (drapeOff) { drapeOff = false; rollCloth(); if (!$('ownBox').hidden) paintOwn(); }
@@ -800,8 +829,9 @@ function drapeFrame() {
   const w = Math.ceil(innerWidth / DRAPE_STEP) + 1, h = Math.ceil(innerHeight / DRAPE_STEP) + 1;
   if (drapeCanvas.width !== w || drapeCanvas.height !== h) { drapeCanvas.width = w; drapeCanvas.height = h; }
   const cx = drapeCanvas.getContext('2d'), img = cx.createImageData(w, h), t = ownMade();
-  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : drapeTime(), t.light, t.strength, t.glow, drapeCloth());
+  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : drapeTime(), t.light, t.strength, contrast ? null : t.glow, drapeCloth());   // high contrast: the folds stay, the glow's sheen is let go (the text's bars are measured under the folds: hcVeil)
   cx.putImageData(img, 0, 0);
+  drapeRegion(parts);
   drapeCanvas.hidden = false;
   drapeCanvas.dataset.frame = ++drapeFrames;
   drapeCanvas.dataset.seed = drapeSeed;

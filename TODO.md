@@ -1,4 +1,4 @@
-## Back: Ctrl+←, a ‹ over a full-screen page, the phone's full-screen row; the tab bar's scroll bar; the iPhone's keyboard; kept ripples (24 November 2026, asked; `REVIEW.md` 201)
+## Back: Ctrl+←, a ‹ over a full-screen page, the phone's full-screen row; the tab bar's scroll bar; the iPhone's keyboard; kept ripples (24 November 2026, asked; `REVIEW.md` 202)
 
 - [x] Ctrl+← (and Alt+←; ⌃← and ⌥← on a Mac) goes back to the page the tab was on: the shortcut `back` in `js/keys.js`, run by `runKey` (the old Alt+← listener of its own is gone). Never while typing in a box, where it moves by a word (`countsTyping`: an arrow never counts), nor over the gallery, whose arrows are its pictures. Writings and YouTube Shelf hand it over (`hubKeyOf`) outside a box of text. `test:keys`.
 - [x] A ‹ over the page while the bars are away (`#bareBack`, first in `#bareBar`; painted with the top bar's back in `paintPhoneBar`; held, the latest opened): a document opened from a piece of Writings on a phone opens full screen, and a PDF on a computer, so there was no back at all.
@@ -26,6 +26,14 @@
 - [ ] A PDF quote now keeps every hyphen at a line's end, a broken word too ("begin-ning"), rather than dropping a real one: decide whether to tell them apart (a dictionary, or the PDF's own soft hyphens) before moving to the engine's `shapedQuote` (0.11.1).
 - [ ] Left, small: Writings' "Make pieces" opened by itself outside the hub would say "not kept" for 0 pieces; `bookPages` is let go of when `docs` is replaced or changes length, not on a change of a document in place (none is made today); the quick row is not moved while a phone's drawer is open.
 - [x] The tab bar's three beside the search drawn alike (asked the same day: "this button to open latest opened should change to a | type mark, same kind of look as the < button … and make the up arrow match"): back ‹, the latest opened |, up ↑, each a character of back's size and ink (`renderTabs`; `.tabs > button:is(.recentB, .upB)` in `index.html`); the ↑ only in the tab bar, `upButton` elsewhere keeps its icon.
+- [ ] Not seen on the iPhone, in Safari or on Windows.
+
+## The cloth under high contrast, across panes, and over frames (24 November 2026, asked; `REVIEW.md` 201)
+
+- [x] High contrast keeps the cloth, text measured under it (`hcVeil`); glow's sheen dropped there.
+- [x] One cloth across panes in different themes (`drapeRegion`).
+- [x] "ripple over pages" switch (`#ownInner`).
+- [ ] A different colour per pane (one hex today).
 - [ ] Not seen on the iPhone, in Safari or on Windows.
 
 ## The accent's hue and the ripples on Your colour (24 November 2026, asked; `REVIEW.md` 191)
