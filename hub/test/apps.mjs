@@ -208,6 +208,13 @@ async function run(name, phone) {
       // The Studio, an app with two doors (24 November 2026, asked): under Apps and under the Kinds, the same page.
       const doors = await p.evaluate(() => ({ apps: [...document.querySelectorAll('#tree details')].some((d) => d.querySelector(':scope > summary')?.dataset.name === 'Apps' && d.querySelector('.file[data-page="studio:/"]')), kinds: !!document.querySelector('#tree .kindsBox .file[data-page="studio:/"]') }));
       check(doors.apps && doors.kinds, `the Studio is under Apps and under the Kinds, one page (${JSON.stringify(doors)})`);
+      // The apps latest opened first (24 November 2026, asked): the console pressed just now, Chordbook before it (a page
+      // the reader starts on, ?doc=, is not counted).
+      await p.evaluate(() => document.querySelector('#tree summary[data-path="devbox:console"]').click());
+      await until(() => document.querySelector('.tab.active')?.title === 'devbox:console', null, 10000).catch(() => {});
+      await p.waitForTimeout(300);
+      const order = await p.evaluate(() => [...[...document.querySelectorAll('#tree details')].find((d) => d.querySelector(':scope > summary')?.dataset.name === 'Apps').querySelectorAll(':scope > .kids > .file[data-page], :scope > .kids > details > summary[data-path]')].map((x) => x.dataset.page || x.dataset.path));
+      check(order[0] === 'devbox:console' && order[1] === 'app:chordbook', `the apps are in the order they were last opened, latest first (${order.join(', ')})`);
       // The quick buttons on a computer (24 November 2026, asked), each with its key small over it; off from the settings.
       await start('README.md');
       await until(() => document.querySelector('#composer.idle #quickRow button[data-key="themes"]')?.offsetParent, null, 10000).catch(() => {});

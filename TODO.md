@@ -1,3 +1,8 @@
+## The apps latest opened first (24 November 2026, asked; `REVIEW.md` 213)
+
+- [x] `byLatest` over `state.appSeen` in every list of apps: the file list's Apps, ⌘⇧Space and the search (`appItems`), the short home. `test:apps`.
+- [ ] Seen on the iPhone.
+
 ## Gauntlet volumes about building the hub and a reader like Acrobat (24 November 2026, asked)
 
 Asked: "Quick set of gauntlet overviews for building this type of hub UI … UI and the upload flow, database … UI and UX components and building, working with the complexity building a large application, performance, memory, the c++ and the react, in pieces for learning, reverse engineering it type thing"; and "do another if I was to build the annotation engine with a UI as basically what looks like a PDF reader … like a plain adobe acrobat but with better features".
