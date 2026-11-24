@@ -5,7 +5,7 @@
 - [x] A ripples slider (0 to 200%), this device's alone, a phone starting at 130%; every token measured at the strength chosen.
 - [x] `test:tint`, `test:offline` part `own`, the browser suite's "your colour's switches from the hub".
 - [x] A different ripple each time Your colour is turned on (`clothOf`: a seed's lean, wander and folds), "⟳ new ripple", and "☆ keep this ripple" sent in `ownFx` as `-r<seed>` (`REVIEW.md` 191).
-- [x] Pop is the accent's switch (slate or cream without it); a ruby default for dark blue to violet papers; a ripple speed slider (`REVIEW.md` 192).
+- [x] Pop is the accent's switch (slate or cream without it); a chartreuse (#7fff00) default for dark blue to violet papers; a ripple speed slider (`REVIEW.md` 192).
 - [ ] Seen on the iPhone: a finger dragged round the ring, the slider, the stronger ripples, a new one each time and one kept.
 
 ## Pop and glow on Your colour (24 November 2026, asked; `REVIEW.md` 189)
