@@ -130,12 +130,17 @@ export function tintTheme(asked, { pop = false, glow = false, hue = null, ripple
   const ink = reach(ink0, stops, 10, light);
   const away = (dh, l, c, bar) => reach([light ? l : 1 - l + 0.12, c, h + dh], stops, bar, light);
   const muted = reach([light ? 0.42 : 0.8, Math.min(0.06, C * 0.6), h], stops, 5, light);
-  // The accent's hue: the far side of the paper's, or the one picked on the ring (`hue`), which the pop takes too.
-  // On dark paper a yellow at the accent's usual lightness is olive (24 November 2026, asked about #1d163e's): the
-  // nearer its hue is to yellow, the lighter it starts, as a yellow is seen bright or not as yellow at all.
-  const aHue = turn === null ? h + 180 : turn, yellow = light ? 0 : Math.max(0, Math.cos(((aHue - YELLOW_HUE) * Math.PI) / 180)) ** 3;
-  const accent = reach([light ? 0.46 : 0.66 + 0.12 * yellow, 0.15, aHue], stops, 4.6, light);
-  const accent2 = fromOklch([light ? 0.6 : 0.78, 0.17, turn === null ? h + 180 : turn]);
+  // The accent (24 November 2026, asked: "pop is meant to toggle on/off the accent color itself - without pop, the
+  // color should be near black/slate-ish or near white/cream"): with pop off, links and the small marks are a slate
+  // on light paper, a cream on dark (links keep the browser's underline, so they are still told from the text);
+  // with pop on, a colour: the hue picked on the ring (`hue`), or the far side of the paper's, or on a dark blue to
+  // violet paper a ruby (asked: "a nicer accent color default for #1d163e… maybe a red? jewellish but not too
+  // unsaturated": `jewelOf`). On dark paper a yellow at the accent's usual lightness is olive: the nearer its hue is
+  // to yellow, the lighter it starts, as a yellow is seen bright or not as yellow at all.
+  const jewel = jewelOf(hex, light), aHue = turn ?? jewel ?? h + 180, yellow = light ? 0 : Math.max(0, Math.cos(((aHue - YELLOW_HUE) * Math.PI) / 180)) ** 3;
+  const accent = !pop ? reach(light ? [0.36, 0.035, SLATE_HUE] : [0.93, 0.03, CREAM_HUE], stops, 4.6, light)
+    : reach([light ? 0.46 : 0.66 + 0.12 * yellow, jewel !== null && turn === null ? 0.19 : 0.15, aHue], stops, 4.6, light);
+  const accent2 = !pop ? reach(light ? [0.46, 0.03, SLATE_HUE] : [0.86, 0.035, CREAM_HUE], stops, 3.05, light) : fromOklch([light ? 0.6 : 0.78, 0.17, aHue]);
   const code = { 'c-kw': away(300, 0.44, 0.14, 4.6), 'c-str': away(145 - h, 0.46, 0.12, 4.6), 'c-com': reach([light ? 0.48 : 0.75, Math.min(0.04, C * 0.4), h], stops, 4.6, light),
     'c-num': away(60 - h, 0.48, 0.13, 4.6), 'c-fn': away(255 - h, 0.45, 0.13, 4.6), 'c-type': away(300 - h, 0.45, 0.13, 4.6) };
   const state = { ok: away(145 - h, 0.47, 0.13, 4.6), bad: away(28 - h, 0.47, 0.17, 4.6), wait: away(70 - h, 0.47, 0.12, 4.6),
@@ -151,11 +156,11 @@ export function tintTheme(asked, { pop = false, glow = false, hue = null, ripple
   // Pop: the second colour as the Panel themes have it, near the opposite of the paper and as vivid as a screen shows,
   // for titles, what is pressed and the small marks; links and text are as they were.
   const grey = toOklch(hex)[1] < 0.02;
-  let hueAuto = (h + 180) % 360;
+  // The hue worked out, named for the ring's mark whether pop is on or not: the one the pop takes by itself.
+  const hueAuto = jewel ?? popOf(grey ? null : h, light, stops).hue;
   if (pop) {
-    const p = popOf(grey ? null : h, light, stops, turn);
+    const p = popOf(grey ? null : h, light, stops, turn ?? jewel);
     Object.assign(tokens, { accent2: p.colour, press: p.colour, 'press-ink': p.ink, 'title-ink': p.colour });
-    hueAuto = turn === null ? p.hue : popOf(grey ? null : h, light, stops).hue;
   }
   // The thread of soft edges' stitches, as Pale Sky's are its gold: the links' colour, or the pop's when it is on.
   tokens.stitch = pop ? tokens.accent2 : tokens.accent;
@@ -175,7 +180,19 @@ export function cleanHue(v) {
 // phone, but I'd like to be able to vary it when I want"): a share of DRAPE_STRENGTH, 0 (no folds) to RIPPLE_MOST, in
 // tenths. The paper and every colour are measured at the strength chosen, so text keeps its bar at any of them.
 export const RIPPLE_MOST = 2;
+// How fast the cloth moves (24 November 2026, asked: "Yea maybe a speed setting", after "is it moving?"): a share of
+// its own slow time, one of SPEEDS (0 holds it still), chosen on a slider by its place in the list.
+export const SPEEDS = [0, 0.5, 1, 2, 3, 4, 6, 8];
+export const cleanSpeed = (v) => { const n = Number(v); return v === null || v === undefined || v === '' || !SPEEDS.includes(n) ? 1 : n; };
 const YELLOW_HUE = 105;   // OKLCH's yellow, where the accent on dark paper starts lightest
+const SLATE_HUE = 255, CREAM_HUE = 85;   // the accent with pop off: a blue-grey slate, a warm cream
+// A dark paper of blue to violet (a sapphire, an amethyst, #1d163e's midnight indigo) takes a ruby for its accent, as
+// jewellery sets them; its far side would be a yellow, which reads as olive there. Other papers: none, the far side.
+export const RUBY_HUE = 15;
+export function jewelOf(hex, light) {
+  const [, C, h] = toOklch(hex);
+  return !light && C >= 0.02 && h >= 240 && h <= 330 ? RUBY_HUE : null;
+}
 export const RIPPLE_PHONE = 1.3;
 export function cleanRipple(v) {
   const n = Number(v);

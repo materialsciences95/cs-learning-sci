@@ -27,7 +27,7 @@ import { compile as compileName, partsOf as nameParts, plan as namePlan, format 
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
@@ -602,8 +602,14 @@ let ownFavs = cleanFavourites(store.get('ownFavs'));
 // specific instance"): the cloth's seed (js/tint.js, `clothOf`), sent in `ownFx` as "-r" and the seed in base 36 after
 // the hue; none kept, a new cloth each time Your colour is turned on.
 const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')), keep: cleanSeed(store.get('ownDrapeSeed')),
+  speed: cleanSpeed(store.get('ownSpeed')),
   ripple: store.get('ownRipple') == null ? (matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? RIPPLE_PHONE : 1) : cleanRipple(store.get('ownRipple')) };
-let drapeOff = true, drapeSeed = ownHow.keep ?? newSeed(), drapeStart = Date.now(), drapeMemo = null;   // the cloth now (drapeFrame, below)
+let drapeOff = true, drapeSeed = ownHow.keep ?? newSeed(), drapeMemo = null;   // the cloth now (drapeFrame, below)
+// The cloth's own time: `t0` s at the moment `at`, running on at the speed chosen; a speed changed goes on from where
+// it was (no jump), a cloth laid again starts from 0.
+let drapeClock = { t0: 0, at: Date.now() };
+const speedSays = (v) => (v ? v + '×' : 'still');
+const drapeTime = () => drapeClock.t0 + ((Date.now() - drapeClock.at) / 1000) * ownHow.speed;
 const ownFx = () => ([ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none') + (ownHow.hue === null ? '' : '-h' + ownHow.hue) + (ownHow.keep === null ? '' : '-r' + ownHow.keep.toString(36));
 let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
 let ownMemo = null;
@@ -641,6 +647,8 @@ function paintOwn() {
   paintRing(t);
   if (document.activeElement !== $('ownRipple')) $('ownRipple').value = ownHow.ripple;
   $('ownRippleSays').textContent = Math.round(ownHow.ripple * 100) + '%';
+  if (document.activeElement !== $('ownSpeed')) $('ownSpeed').value = DRAPE_SPEEDS.indexOf(ownHow.speed);
+  $('ownSpeedSays').textContent = speedSays(ownHow.speed);
   const held = ownHow.keep !== null && ownHow.keep === drapeSeed;
   $('ownKeepCloth').setAttribute('aria-pressed', held);
   $('ownKeepCloth').textContent = held ? '★ ripple kept' : '☆ keep this ripple';
@@ -674,7 +682,8 @@ $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.prev
 // A switch pressed, a hue picked, the ripples moved: the theme made again with it, and the cloth drawn again (the glow
 // and the ripples are in it). `keep` also when nothing changed: the end of a drag keeps what its steps showed.
 function setOwnHow(k, v, keep = true) {
-  if (k === 'keep' && v !== null && v !== drapeSeed) { drapeSeed = v; drapeStart = Date.now(); drapeMemo = null; }   // a ripple kept elsewhere: shown here now
+  if (k === 'speed' && v !== ownHow.speed) drapeClock = { t0: drapeTime(), at: Date.now() };   // on from where it was, at the new speed
+  if (k === 'keep' && v !== null && v !== drapeSeed) { drapeSeed = v; drapeClock = { t0: 0, at: Date.now() }; drapeMemo = null; }   // a ripple kept elsewhere: shown here now
   if (ownHow[k] !== v) {
     ownHow[k] = v;
     ownStyle();
@@ -685,6 +694,7 @@ function setOwnHow(k, v, keep = true) {
   }
   if (!keep) return;
   if (k === 'ripple') { store.set('ownRipple', ownHow.ripple); return; }   // this device's alone: not in the look
+  if (k === 'speed') { store.set('ownSpeed', ownHow.speed); return; }   // the same
   store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);   // all: the others may have come from the hub
   pushLook();
 }
@@ -707,6 +717,7 @@ function paintRing(t) {
   ring.setAttribute('aria-valuenow', now);
   ring.setAttribute('aria-valuetext', `${now} degrees${t.hue === null ? ', worked out from the paper' : ''}`);
   $('ownHueAuto').setAttribute('aria-pressed', t.hue === null);
+  ring.closest('.ownHue').classList.toggle('off', !t.pop);   // pop off: no colour to pick yet; a press turns it on
   $('ownHueAuto').disabled = t.hue === null;
 }
 function ringHue(e) {
@@ -719,6 +730,7 @@ $('ownRing').addEventListener('pointerdown', (e) => {
   const ring = $('ownRing');
   ring.focus({ preventScroll: true });
   ring.setPointerCapture?.(e.pointerId);
+  if (!ownHow.pop) setOwnHow('pop', true);   // a hue picked is a colour wanted: pop on
   ownHowSoon('hue', ringHue(e));
   const move = (m) => ownHowSoon('hue', ringHue(m));
   const up = (u) => { ring.removeEventListener('pointermove', move); ring.removeEventListener('pointerup', up); ring.removeEventListener('pointercancel', up); ownHowNow('hue', u.type === 'pointerup' ? ringHue(u) : ownHowNext.hue ?? ownHow.hue); };
@@ -731,11 +743,16 @@ $('ownRing').addEventListener('keydown', (e) => {
   if (step === undefined && e.key !== 'Delete' && e.key !== 'Backspace') return;
   e.preventDefault();
   e.stopPropagation();   // the ring's: not the reader's shortcuts
+  if (step !== undefined && !ownHow.pop) setOwnHow('pop', true);
   setOwnHow('hue', step === undefined ? null : cleanHue((ownHow.hue ?? ownMade().hueAuto) + step));
 });
 $('ownHueAuto').onclick = () => setOwnHow('hue', null);
 $('ownRipple').addEventListener('input', () => { ownHowSoon('ripple', cleanRipple($('ownRipple').value)); $('ownRippleSays').textContent = Math.round(cleanRipple($('ownRipple').value) * 100) + '%'; });
 $('ownRipple').addEventListener('change', () => ownHowNow('ripple', cleanRipple($('ownRipple').value)));
+// How fast it moves: the slider's places are SPEEDS'; this device's alone, as the ripples' strength.
+$('ownSpeed').max = DRAPE_SPEEDS.length - 1;
+$('ownSpeed').addEventListener('input', () => { const v = DRAPE_SPEEDS[+$('ownSpeed').value] ?? 1; $('ownSpeedSays').textContent = speedSays(v); setOwnHow('speed', v, false); });
+$('ownSpeed').addEventListener('change', () => setOwnHow('speed', DRAPE_SPEEDS[+$('ownSpeed').value] ?? 1));
 // "⟳ new ripple": another cloth now (and a kept one let go of, so the new one can be kept); "☆ keep this ripple": this
 // one each time Your colour is turned on, and on the other devices, until let go of.
 $('ownNewCloth').onclick = () => { rollCloth(); if (ownHow.keep !== null) setOwnHow('keep', null); else paintOwn(); drapeFrame(); };
@@ -754,7 +771,7 @@ ownStyle();
 const DRAPE_STEP = 12, drapeMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let drapeCanvas = null, drapeTimer = 0, drapeFrames = 0;
 const drapeCloth = () => (drapeMemo?.seed === drapeSeed ? drapeMemo.cloth : (drapeMemo = { seed: drapeSeed, cloth: clothOf(drapeSeed) }).cloth);
-function rollCloth() { drapeSeed = ownHow.keep ?? newSeed(); drapeStart = Date.now(); }
+function rollCloth() { drapeSeed = ownHow.keep ?? newSeed(); drapeClock = { t0: 0, at: Date.now() }; }
 function drapeFrame() {
   clearTimeout(drapeTimer);
   drapeTimer = 0;
@@ -766,12 +783,12 @@ function drapeFrame() {
   const w = Math.ceil(innerWidth / DRAPE_STEP) + 1, h = Math.ceil(innerHeight / DRAPE_STEP) + 1;
   if (drapeCanvas.width !== w || drapeCanvas.height !== h) { drapeCanvas.width = w; drapeCanvas.height = h; }
   const cx = drapeCanvas.getContext('2d'), img = cx.createImageData(w, h), t = ownMade();
-  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() - drapeStart) / 1000, t.light, t.strength, t.glow, drapeCloth());
+  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : drapeTime(), t.light, t.strength, t.glow, drapeCloth());
   cx.putImageData(img, 0, 0);
   drapeCanvas.hidden = false;
   drapeCanvas.dataset.frame = ++drapeFrames;
   drapeCanvas.dataset.seed = drapeSeed;
-  if (!drapeMotion.matches) drapeTimer = setTimeout(drapeFrame, 100);
+  if (!drapeMotion.matches && ownHow.speed) drapeTimer = setTimeout(drapeFrame, 100);   // held still: one frame, as with reduced motion
 }
 document.addEventListener('visibilitychange', drapeFrame);
 drapeMotion.addEventListener?.('change', drapeFrame);
