@@ -2294,14 +2294,19 @@
   #tagAsk .tagHead b { color: var(--accent); }
   #tagAsk .tagHead input { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; }
   #tagAsk .tagHead .x { border: 0; background: none; font-size: 18px; color: var(--muted); padding: 0 4px; }
-  #tagAsk .tagSugs { display: flex; flex-direction: column; margin: 6px 0; max-height: 260px; overflow-y: auto; }
-  #tagAsk .tagSug { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--r-ctl); background: none; text-align: left; font: inherit; color: var(--ink); }
+  /* The same list under every field where a tag's name is typed (js/tagsuggest.js, suggestOn in app.js; 24 November
+     2026): ":is(#tagAsk, body)" weighs as an id, so a dialog's own button rules (#gate button) do not change its look. */
+  :is(#tagAsk, body) .tagSugs { display: flex; flex-direction: column; margin: 6px 0; max-height: 260px; overflow-y: auto; }
+  :is(#tagAsk, body) .tagSug { display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 8px; border: 0; border-radius: var(--r-ctl); background: none; text-align: left; font: inherit; color: var(--ink); }
   /* Each line as tall as its words: in a column held to a height, a line would otherwise be squeezed and a long name
      run over the next one (19 November 2026, seen in "Add under #tag"). */
-  #tagAsk .tagSug { flex: none; }
-  #tagAsk .tagSug small { color: var(--muted); flex: none; white-space: nowrap; }
-  #tagAsk .tagSug[aria-selected="true"], #tagAsk .tagSug:hover { background: var(--shade); }
-  #tagAsk .tagSug.in { color: var(--muted); }
+  :is(#tagAsk, body) .tagSug { flex: none; }
+  :is(#tagAsk, body) .tagSug small { color: var(--muted); flex: none; white-space: nowrap; }
+  :is(#tagAsk, body) .tagSug[aria-selected="true"], :is(#tagAsk, body) .tagSug:hover { background: var(--shade); }
+  :is(#tagAsk, body) .tagSug.in { color: var(--muted); }
+  /* under a field: in the flow of what it is in, a box around it, so that it reads as the field's */
+  :is(#tagAsk, body) .tagSugs.inField { margin: 4px 0 8px; padding: 4px; max-height: 220px; border: 1px solid var(--rule); border-radius: var(--r-box); background: var(--paper); }
+  :is(#tagAsk, body) .tagSugs.inField[hidden] { display: none; }
   #tagAsk .tagSaid { font-size: 12px; color: var(--muted); }
   /* a tag's own page (tagBody): one line for each thing under it */
   .tagList .item { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--rule); cursor: pointer; }

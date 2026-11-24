@@ -87,6 +87,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tint.mjs
       - name: Tags (hub/js/tags.js), nested names and the records that carry a rename or a removal across
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tags.mjs
+      - name: Tags offered as one types (hub/js/tagsuggest.js), matched folded, the best first
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tagsuggest.mjs
       - name: The rule language (hub/js/rules.js), what a collection takes in and leaves out
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/rules.mjs
       - name: Organize (hub/js/organize.js), the migration dialog's draft and the plan Apply writes

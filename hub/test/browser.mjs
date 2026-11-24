@@ -4134,7 +4134,7 @@ const checks = [
     await p.keyboard.type('re');
     await until(p, () => document.querySelectorAll('#tagAsk .tagSug').length === 3);
     const typed = await sugs();
-    check(t, first.slice(0, 4).join() === '#fav,#reading,#review,#later' && typed.join() === '#reading,#review,#re', `#fav first, then the tags there are, the latest first; narrowed as it is typed, a new one of the name last (${first} → ${typed})`);
+    check(t, first.slice(0, 4).join() === '#fav,#reading,#review,#later' && typed.join() === '#review,#reading,#re', `#fav first, then the tags there are, the latest first; narrowed as it is typed (the shorter name first where they match alike: js/tagsuggest.js), a new one of the name last (${first} → ${typed})`);
     await p.keyboard.type('a');
     await until(p, () => document.querySelectorAll('#tagAsk .tagSug').length === 2);
     await p.keyboard.press('Enter');
@@ -4923,6 +4923,87 @@ const checks = [
     await q.waitForTimeout(500);
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, sheets: had.sheets || [], collections: (left.collections || []).filter((x) => x.id !== 'oldshelf' && x.id !== 'moSheet'), moveOver: null });   // as it was before this check
+  }],
+  ['tag suggestions', async (t) => {
+    // Every field where a tag's name is typed offers the tags there are as one types (24 November 2026, asked: "All the
+    // UIs to add a tag to an item, to anything, need to auto-suggest in the input field to existing tags"; js/tagsuggest.js,
+    // suggestOn in app.js): the upload dialog's Tags, the box of "Tag…", Organize's tag on a file; never a tag locked
+    // and shut on this device.
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => !/^sugg/.test(g.tag)), { tag: 'suggest-alpha', ts: 3, items: [{ label: 'a', target: 'attack.html', ts: 3 }] }, { tag: 'sugg:week-one', ts: 2, items: [{ label: 'a', target: 'attack.html', ts: 2 }] }, { tag: 'suggest-shut', ts: 4, items: [{ label: 's', target: 'nowhere/shut.md', ts: 4 }] }] });
+    await api('/api/config', 'PUT', { tagLocks: { 'suggest-shut': { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const sugs = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel + ' .tagSug')].filter((b) => b.getClientRects().length).map((b) => b.firstChild.textContent), sel);
+    try {
+      // The upload dialog's Tags: a field of several names.
+      await p.setInputFiles('#fileInput', [{ name: 'suggested.md', mimeType: 'text/markdown', buffer: Buffer.from('# Suggested\n') }]);
+      await until(p, () => !document.getElementById('gate').hidden && document.querySelector('#gate .tagRow input'));
+      await p.click('#gate .tagRow input');
+      await p.keyboard.type('week');
+      await until(p, () => document.querySelector('#gate .tagSugs.inField:not([hidden]) .tagSug'));
+      const nested = await sugs('#gate .tagSugs.inField');
+      check(t, nested[0] === '#sugg:week-one' && !nested.includes('#suggest-alpha'), `the upload dialog's Tags: typing offers the tags there are, a nested name found by its level (${nested.join(', ')})`);
+      await p.keyboard.press('Escape');
+      check(t, await p.evaluate(() => !document.querySelector('#gate .tagSugs.inField:not([hidden])') && !document.getElementById('gate').hidden), 'Escape shuts the list and only the list');
+      for (let i = 0; i < 4; i++) await p.keyboard.press('Backspace');
+      await p.keyboard.type('sugg');
+      await until(p, () => document.querySelector('#gate .tagSugs.inField:not([hidden]) .tagSug'));
+      const first = await sugs('#gate .tagSugs.inField');
+      check(t, first[0] === '#suggest-alpha' && first.includes('#sugg:week-one') && !first.includes('#suggest-shut'), `the most recent first, none locked and shut on this device (${first.join(', ')})`);
+      await p.keyboard.press('ArrowDown');
+      await p.keyboard.press('Enter');
+      const took = await p.evaluate(() => ({ value: document.querySelector('#gate .tagRow input').value, focus: document.activeElement === document.querySelector('#gate .tagRow input'), open: !document.getElementById('gate').hidden, list: !!document.querySelector('#gate .tagSugs.inField:not([hidden])') }));
+      check(t, took.value === '#sugg:week-one ' && took.focus && took.open && !took.list, `↓ then Enter takes the second in place of the word, the field keeping the cursor, the dialog still open (${JSON.stringify(took)})`);
+      await p.keyboard.type('alph');
+      await until(p, () => document.querySelector('#gate .tagSugs.inField:not([hidden]) .tagSug'));
+      const next = await sugs('#gate .tagSugs.inField');
+      check(t, next[0] === '#suggest-alpha' && !next.includes('#sugg:week-one'), `the next word: a word of a name finds it; one typed already is not offered again (${next.join(', ')})`);
+      await p.locator('#gate .tagSugs.inField .tagSug').first().click();
+      const pressed = await p.evaluate(() => ({ value: document.querySelector('#gate .tagRow input').value, focus: document.activeElement === document.querySelector('#gate .tagRow input') }));
+      check(t, pressed.value === '#sugg:week-one #suggest-alpha ' && pressed.focus, `a press takes one too, the field keeping the cursor (${JSON.stringify(pressed)})`);
+      const look = await p.evaluate(() => { const b = document.querySelector('#gate .tagRow input'); b.value = '#sugg'; b.dispatchEvent(new Event('input')); const s = document.querySelector('#gate .tagSugs.inField .tagSug'), c = getComputedStyle(s); return { border: c.borderTopWidth, bg: c.backgroundColor, radius: c.borderTopLeftRadius }; });
+      check(t, look.border === '0px', `in the .tagSug look, not a dialog button's (${JSON.stringify(look)})`);
+      await p.evaluate(() => document.querySelector('#gate button.x')?.click());
+      await until(p, () => document.getElementById('gate').hidden);
+      // "Tag…" (askTag): the same tags in the same order, none shut here.
+      await p.click('.pane.active .tab.active', { button: 'right' });
+      await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Tag…'));
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Tag…').click());
+      await until(p, () => !document.getElementById('tagAsk').hidden);
+      await p.keyboard.type('sugg');
+      await until(p, () => document.querySelector('#tagAsk .tagSug'));
+      const asked = await sugs('#tagAsk');
+      check(t, asked[0] === '#suggest-alpha' && asked.includes('#sugg:week-one') && !asked.includes('#suggest-shut'), `“Tag…” offers the same, none shut here (${asked.join(', ')})`);
+      await p.keyboard.press('Escape');
+      // Organize: the tag box of a file at the side, a field of one name.
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+      await p.fill('#organize .orgBar input[type="search"]', 'attack');
+      await until(p, () => document.querySelector('#organize .orgSpace > .orgRow[data-path="attack.html"]'));
+      await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow[data-path="attack.html"] .orgName').click());
+      await until(p, () => document.querySelector('#organize .orgSide:not([hidden]) input[data-key="sideTag"]'));
+      await p.click('#organize .orgSide input[data-key="sideTag"]');
+      await p.keyboard.type('alph');
+      await until(p, () => document.querySelector('#organize .tagSugs.inField:not([hidden]) .tagSug'));
+      const org = await sugs('#organize .tagSugs.inField');
+      await p.keyboard.press('Enter');
+      const orgTook = await p.evaluate(() => document.querySelector('#organize .orgSide input[data-key="sideTag"]').value);
+      check(t, org[0] === '#suggest-alpha' && orgTook === 'suggest-alpha', `Organize's tag on a file: a word of the name offers it, Enter takes it (${org.join(', ')} → ${orgTook})`);
+      await p.keyboard.press('Enter');
+      await until(p, () => [...document.querySelectorAll('#organize .orgSide .orgTag')].some((x) => /suggest-alpha/.test(x.textContent)), null, 5000).then(() => check(t, true, '  and Enter again, the name whole, is the box\'s own: the tag goes in the draft'), () => check(t, false, '  and Enter again, the name whole, is the box\'s own: the tag goes in the draft'));
+      await p.evaluate(() => document.querySelector('#organize .orgClose').click());
+    } finally {
+      await api('/api/unlock', 'POST', { target: '#suggest-shut', password: 'open sesame' });   // a lock is taken off only once opened
+      await api('/api/config', 'PUT', { tagLocks: {} });
+      const c1 = await api('/api/config');
+      check(t, !c1.tagLocks, `the lock taken off again, for the checks after (${JSON.stringify(c1.tagLocks)})`);
+      await api('/api/config', 'PUT', { base: c1.rev, tags: (c1.tags || []).filter((g) => !/^sugg/.test(g.tag)) });
+    }
   }],
   ['organize', async (t) => {
     // Organize, the migration dialog (22 November 2026, asked; TODO.md, "Organize: the migration dialog"): opened from

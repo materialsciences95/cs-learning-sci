@@ -1,3 +1,12 @@
+## Tags offered as one types, in every field (24 November 2026, asked; `REVIEW.md` 200)
+
+- [x] One suggester, `hub/js/tagsuggest.js` (`rankOf`, `suggestTags`, `suggestAt`, `spansAt`, `putWord`, `attachTagSuggest`), on every field where a tag is given (`suggestOn` in `app.js`): uploads, a folder upload's tags, the collection editor, a group of tags' name, Move over, Organize (a file's tag, Tag…, Folders → tags, the tag picker).
+- [x] Matched anywhere in the name, folded, across levels; "house fun" in a field of several tried as the last two words joined; the best first, then shorter, then more recent.
+- [x] From the tags this device holds (offline too), never one locked and shut here; the "#" box, the selection bar's Tag and the pick bar's marks take the same list (`askChoices`).
+- [x] `test:tagsuggest` (CI), the browser suite's "tag suggestions", `test:offline` part `tagsug`.
+- [ ] Writings' "Tags…" has no suggestions: it would need the reader's tag names by message, which it does not get today. Ask before giving it them.
+- [ ] Seen on the iPhone (the list under a field in a sheet, with the keyboard up); in Safari; on Windows.
+
 ## The review of the second joint merge (24 November 2026, asked; `REVIEW.md` 199)
 
 - [x] The theme (191–193), the collection maker (194), tags as tables or cards, the Books page and collections first (195–197) and Writings joined to the hub with the phone's header (198) joined on one branch; the numbers given out again (`REVIEW.md`, "Renumbered for the second joint merge"); everything goes in pull request #93 with its own work (190), asked.

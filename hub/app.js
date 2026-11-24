@@ -30,6 +30,7 @@ import { shapedQuote } from './js/lines.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
 import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
+import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
@@ -1716,6 +1717,7 @@ function tagField(preset = [], opt = {}) {
   box.title = 'Put what is added under these tags. Names with a space between; a new name makes the tag.';
   box.value = preset.map((t) => '#' + t).join(' ');
   wrap.append(box);
+  suggestOn(box, { multi: true, hash: true, after: wrap });
   const typed = () => box.value.split(/[\s,]+/).map(tagName).filter(Boolean);
   const tags = () => [...new Map(typed().map((t) => { const k = existingTag(t, groups)?.tag || t; return [k.toLowerCase(), k]; })).values()];
   const paint = () => {
@@ -1925,6 +1927,7 @@ async function offerUploads(files, folders) {
     tag.setAttribute('autocapitalize', 'off');
     tag.title = `The tag for what is in \u201c${f}\u201d (empty: none). Kept on the hub\u2019s disk as \u201c${disk}/\u201d.`;
     tagRow.append(tag);
+    suggestOn(tag, { after: row });
     own.set(f, () => { const t = tagName(tag.value); return t ? [existingTag(t, groups)?.tag || t] : []; });
     const n = el('small');
     counts.set(f, n);
@@ -17982,6 +17985,7 @@ function editGroup(id) {
     const outWrap = el('div', 'sheetPart');
     const [exTagsWrap, exTags] = field('tagged (names, a space between)');
     exTags.value = (except.tags || []).map((t) => '#' + t).join(' ');
+    suggestOn(exTags, { multi: true, hash: true, after: exTagsWrap });
     exTags.oninput = paint;
     const [exWordsWrap, exWords] = field('named with these words');
     exWords.value = except.words || '';
@@ -18076,6 +18080,7 @@ function askTranslate(id) {
     card.classList.add('sheetAsk', 'groupAsk');
     const [nameWrap, name] = field('The tag for what is in it');
     name.value = tagName(c.name);
+    suggestOn(name, { after: nameWrap });
     const clash = el('p', 'sub groupClash'), plan = el('ul', 'groupPlan'), count = el('p', 'sub sheetFound'), imp = impactLine(id), go = el('button', 'main', 'Make it a group of tags');
     const now = membersIn(id).size;
     const draft = () => {
@@ -18333,6 +18338,7 @@ function movePanel(f, opened, redraw) {
   return foldPanel({ key: 'move:' + f.name, opened, sign: FOLDER_SIGN, name: f.name, sub, data: { folder: f.name }, fill: (det) => {
     const box = el('div', 'moveReview'), [nameWrap, name] = field('Its tag ');
     name.value = r.tag;
+    suggestOn(name, { after: nameWrap });
     const clash = el('p', 'sub groupClash'), skip = el('label', 'checkRow'), skipBox = el('input'), how = el('select'), ticks = el('div', 'moveTicks');
     skipBox.type = 'checkbox';
     skipBox.checked = r.skip;
@@ -19121,11 +19127,11 @@ function orgOpenSide(path, again = false) {
   const tagIn = el('input'), go = orgBtn('Add', '', () => { const t = tagName(tagIn.value); if (!t) return tagIn.focus(); addTags(d, [path], [t]); tagIn.value = ''; orgChanged(); });
   tagIn.placeholder = 'a tag (course:week-1 nests)';
   tagIn.setAttribute('aria-label', 'A tag to put on it');
-  tagIn.setAttribute('list', orgTagList());
   tagIn.dataset.key = 'sideTag';
   onEnter(tagIn, () => go.click());
   const addRow = el('div', 'orgInline');
   addRow.append(tagIn, go);
+  suggestOn(tagIn, { after: addRow, extra: orgTagExtra });
   side.append(chips, addRow);
   // The name the hub shows (by pattern in Files, or here by hand): the file on the disk keeps its own.
   side.append(el('h5', '', 'Name in the hub'));
@@ -19182,23 +19188,19 @@ function orgCloseSide(quiet = false) {
   const d = orgDraft();
   if (d.view.open) { d.view.open = ''; if (!quiet) orgKeep(); }
 }
-// The tags there are and those the draft makes, offered as one is typed (a datalist in the dialog).
-function orgTagList() {
-  let list = org.root.querySelector('#orgTagNames');
-  if (!list) { list = el('datalist'); list.id = 'orgTagNames'; org.root.append(list); }
-  if (org.tagListAt?.[0] === orgVer && org.tagListAt[1] === groups) return list.id;
-  org.tagListAt = [orgVer, groups];
-  const d = orgDraft(), names = new Set(tagsShown().map((t) => t.tag));
-  for (const p of Object.keys(d.add)) for (const t of d.add[p]) names.add(t);
-  for (const c of d.colls) for (const t of c.tags) names.add(t);
-  list.replaceChildren(...[...names].sort((a, b) => a.localeCompare(b)).slice(0, 3000).map((t) => new Option(t)));
-  return list.id;
+// The tags the draft makes, offered after those there are as one types a tag (suggestOn; it was a datalist, which a
+// phone's browser shows poorly and which matched only from the start).
+function orgTagExtra() {
+  const d = orgDraft(), names = [];
+  for (const p of Object.keys(d.add)) for (const t of d.add[p]) names.push(t);
+  for (const c of d.colls) for (const t of c.tags) names.push(t);
+  return names;
 }
 // Tag…: one name (a colon nests), put on every file picked, in the draft.
 function orgAskTag(paths) {
   showGate(`Tag ${countOf(paths.length, 'file')}`, (card) => {
     const [w, box] = field('Tag (a colon nests it: course:week-1)'), ok = el('button', 'main', 'Put on them'), no = el('button', '', 'Cancel'), said = el('p', 'sub');
-    box.setAttribute('list', orgTagList());
+    suggestOn(box, { after: w, extra: orgTagExtra });
     box.oninput = () => { const t = tagName(box.value), had = t && tagsShown().find((x) => tagFold(x.tag) === tagFold(t)); said.textContent = had ? `#${had.tag} is a tag already (${countOf(tagCount(had), 'thing')}): they join it.` : t && t.includes(':') ? `Nested: under #${tagParent(t)}.` : ''; };
     ok.onclick = () => { const t = tagName(box.value); if (!t) return box.focus(); const over = addTags(orgDraft(), paths, [t]); closeGate(); orgChanged(); orgSay(`#${t} put on ${countOf(paths.length - over, 'file')} in the draft${over ? `; ${over} could not be held (the draft holds tags for ${PATHS_MOST} files at most: apply, then go on)` : ''}.`); };
     no.onclick = closeGate;
@@ -19356,6 +19358,16 @@ function orgTagPicker(picked, onchange = () => {}) {
   };
   find.oninput = paint;
   find.dataset.key = 'orgPickFind';
+  // A name typed and taken from what is offered (suggestOn), Enter or a press: ticked, the box emptied for the next.
+  suggestOn(find, { after: find, names: () => [...names].map((tag) => ({ tag, small: counts.has(tag.toLowerCase()) ? String(counts.get(tag.toLowerCase())) : '' })), onTake: (tag) => {
+    for (const x of [...picked]) if (lowEq(x, tag)) picked.delete(x);
+    picked.add(tag);
+    names.add(tag);
+    find.value = '';
+    paint();
+    sayPicked();
+    onchange();
+  } });
   paint();
   sayPicked();
   wrap.append(find, list, says);
@@ -19552,6 +19564,7 @@ function orgFoldersTab(host) {
     skipBox.onchange = () => keep({ skip: skipBox.checked });
     const ctl = el('div', 'orgInline');
     ctl.append(el('span', 'sub', '→ #'), tagIn, inner, conf, skip);
+    suggestOn(tagIn, { after: ctl, extra: orgTagExtra });
     row.append(headLine, ctl);
     const had = !r.skip && r.tag && groups.find((g) => tagFold(g.tag) === tagFold(r.tag));
     if (had && !x.held.includes(had.tag)) row.append(el('p', 'sub orgWarn', `#${had.tag} is a tag already, with ${countOf(had.items.length, 'item')}: this folder joins it.`));
@@ -21477,6 +21490,27 @@ function tagsShown(recent = false) {
   return recent ? [...out, ...own].sort((a, b) => b.ts - a.ts) : [...out, ...own];   // the sort keeps the groups' order where times tie
 }
 const tagCount = (t) => t.items.length + t.files.length;
+// The tags offered as one types a tag's name (js/tagsuggest.js; 24 November 2026, asked: "All the UIs to add a tag to
+// an item, to anything, need to auto-suggest in the input field to existing tags"): those this device holds, so with
+// the hub out of reach too, #fav first, then the most recently used, then those only files give themselves; never one
+// locked and shut on this device (tagShut, its page gated). `extra`: names a draft makes (Organize), offered after.
+function tagChoices(extra = []) {
+  const out = [], seen = new Set();
+  const add = (tag, small) => { const k = tagFold(tag || ''); if (!k || seen.has(k) || tagShut(tag) || gateOf(tagPath(tag))) return; seen.add(k); out.push({ tag, small }); };
+  const shown = tagsShown(), byKey = new Map(shown.map((t) => [t.tag.toLowerCase(), t])), fav = byKey.get(FAV);
+  if (fav) add(fav.tag, String(tagCount(fav)));
+  for (const g of recentGroups()) { const t = byKey.get(g.tag.toLowerCase()); if (t) add(t.tag, String(tagCount(t))); }
+  for (const t of shown) if (!t.group) add(t.tag, String(tagCount(t)));
+  for (const t of extra) add(t, 'in the draft');
+  return out;
+}
+// The suggester on a field where a tag's name is typed to give it to something (attachTagSuggest): every such field
+// has it, one look and one set of keys. `opt`: { multi, hash, after, onTake, extra() }, or `names()` for a list of
+// its own (Organize's tag picker: the names as its draft has them), still without a tag shut here.
+function suggestOn(input, opt = {}) {
+  const names = opt.names ? () => opt.names().filter((c) => !tagShut(c.tag) && !gateOf(tagPath(c.tag))) : () => tagChoices(opt.extra?.() || []);
+  return attachTagSuggest(input, { ...opt, names });
+}
 // When something was last put under a tag (19 November 2026, asked): an item's own `ts`, when it was put there (since
 // that day; the server keeps it), the latest of them; for a tag whose items are all older than that, the tag's `ts`,
 // which putting something under it has always moved (as has renaming it, which cannot be told apart now); for a tag
@@ -21543,12 +21577,12 @@ pickName.autocomplete = 'off';
 const pickHints = el('div', 'tags');
 function paintHints() {
   const typed = tagName(pickName.value).toLowerCase();
-  const has = [...recentGroups(), ...(favGroup() ? [] : [{ tag: FAV, items: [] }])].filter((g) => tagMatches(g.tag, typed));   // #fav is always offered; any level of a nested name (js/tags.js, matches)
-  const list = [...has.filter((g) => g.tag.toLowerCase().startsWith(typed)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(typed))].slice(0, 5);
+  // The same tags, in the same order, as every field where a tag is typed (askChoices: #fav always; never one shut here).
+  const list = askChoices(pickName.value).slice(0, 5);
   pickHints.replaceChildren(...list.map((g) => {
     const same = g.tag.toLowerCase() === typed, b = el('button', 'tag', '#' + g.tag);
     b.type = 'button';
-    b.append(el('small', '', ' ' + g.items.length));
+    b.append(el('small', '', ' ' + (g.small || '0')));
     b.setAttribute('aria-pressed', same);
     b.title = same ? 'What is picked goes under this tag' : 'Put under this tag: writes its name';
     b.onclick = () => { pickName.value = g.tag; paintHints(); pickName.focus(); };
@@ -22412,17 +22446,22 @@ function openAsk(cfg, at = null) {
   tagAsk.style.top = (r.top > innerHeight / 2 ? Math.max(8, r.top - h - 6) : Math.min(innerHeight - h - 8, r.bottom + 6)) + 'px';
   input.focus();
 }
+// What the box offers for what is typed: the same tags and order as every field where a tag is typed (tagChoices,
+// suggestTags), #fav always among them, first with nothing typed.
+function askChoices(raw) {
+  const choices = tagChoices();
+  if (!choices.some((c) => c.tag === FAV) && !tagShut(FAV)) choices.unshift({ tag: FAV, small: '0' });
+  return suggestTags(choices, String(raw || '').trim().replace(/^#+/, ''), 8);
+}
 function askTag(item, at = null) {
   if (!item) return;
   const inTag = (g) => g.items.some((x) => x.target === item.target);
   openAsk({
     what: 'Tag: ' + (item.label || targetLabel(item.target)), label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
-      const typed = tagName(raw), low = typed.toLowerCase();
-      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => tagMatches(g.tag, low));   // #fav first, always offered; any level of a nested name
-      const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8)
-        .map((g) => ({ tag: g.tag, text: '#' + g.tag, small: inTag(g) ? 'under it already' : String(g.items.length), in: inTag(g), inSays: `Under #${g.tag} already.` }));
-      if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
+      const typed = tagName(raw);
+      const out = askChoices(raw).map((c) => { const g = groups.find((x) => x.tag === c.tag), on = !!g && inTag(g); return { tag: c.tag, text: '#' + c.tag, small: on ? 'under it already' : c.small || '0', in: on, inSays: `Under #${c.tag} already.` }; });
+      if (typed && !out.some((o) => tagFold(o.tag) === tagFold(typed))) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
       return out;
     },
     take: (o) => { addToTag(o.tag, [item]); return `Put under #${o.tag}.`; },
@@ -22440,10 +22479,8 @@ function askTagMany(at = null) {
   openAsk({
     what: n === 1 ? 'Tag: ' + (items[0].label || targetLabel(items[0].target)) : `Tag the ${n} selected`, label: 'Tag name', sign: '#', placeholder: 'tag name',
     offer: (raw) => {
-      const typed = tagName(raw), low = typed.toLowerCase();
-      const fav = favGroup() || { tag: FAV, items: [] }, has = [fav, ...recentGroups().filter((g) => g !== fav)].filter((g) => tagMatches(g.tag, low));
-      const out = [...has.filter((g) => g.tag.toLowerCase().startsWith(low)), ...has.filter((g) => !g.tag.toLowerCase().startsWith(low))].slice(0, 8).map((g) => ({ tag: g.tag, text: '#' + g.tag, small: String(g.items.length) }));
-      if (typed && !out.some((o) => o.tag.toLowerCase() === low)) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
+      const typed = tagName(raw), out = askChoices(raw).map((c) => ({ tag: c.tag, text: '#' + c.tag, small: c.small || '0' }));
+      if (typed && !out.some((o) => tagFold(o.tag) === tagFold(typed))) out.push({ tag: typed, text: '#' + typed, small: 'new tag' });
       return out;
     },
     take: (o) => { addToTag(o.tag, items); if (pick.sel && !pick.into && !pick.tag) didPick(`under #${o.tag}`); else endPick(); setTimeout(closeTagAsk, 0); net.said = `${n === 1 ? 'Put' : `${n} put`} under #${o.tag}.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 6000); return ''; },

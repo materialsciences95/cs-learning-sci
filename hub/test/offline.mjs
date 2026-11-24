@@ -2596,6 +2596,68 @@ async function collMakerOff(name, userAgent, viewport = { width: 390, height: 84
 // Organize (part "organize", 22 November 2026; TODO.md, "Organize: the migration dialog"): opened with the hub's process
 // stopped, its table is drawn from what this device holds; a tag put on a file then is kept in the draft through a
 // reload with the hub still stopped, and Apply waits, saying why; with the hub back, Apply is offered again and writes it.
+// Tags offered as one types (24 November 2026, asked; js/tagsuggest.js, suggestOn in app.js), with the hub's process
+// stopped: from the tags this device holds, in the upload dialog's Tags and in Organize's tag on a file; ↓ Enter, or
+// Enter, takes one in place of the word, the field keeping the cursor.
+async function tagSugOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  await json('/api/config', 'PUT', { tags: [{ tag: 'offline-reading', ts: 3, items: [{ label: 'R', target: 'README.md', ts: 3 }] }, { tag: 'course:offline-week', ts: 2, items: [{ label: 'R', target: 'README.md', ts: 2 }] }], moveOver: null });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const sugs = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel + ' .tagSugs.inField:not([hidden]) .tagSug')].map((b) => b.firstChild.textContent), sel);
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await stopHub();
+    await start();
+    // The upload dialog's Tags.
+    await p.setInputFiles('#fileInput', [{ name: 'typed offline.md', mimeType: 'text/markdown', buffer: Buffer.from('# Typed offline\n') }]);
+    await until(() => !document.getElementById('gate').hidden && document.querySelector('#gate .tagRow input'));
+    await p.tap('#gate .tagRow input');
+    await p.keyboard.type('offl');
+    await until(() => document.querySelector('#gate .tagSugs.inField:not([hidden]) .tagSug'));
+    const up = await sugs('#gate');
+    await p.keyboard.press('ArrowDown');
+    await p.keyboard.press('Enter');
+    const took = await p.evaluate(() => ({ value: document.querySelector('#gate .tagRow input').value, focus: document.activeElement === document.querySelector('#gate .tagRow input'), open: !document.getElementById('gate').hidden }));
+    check(up.join() === '#offline-reading,#course:offline-week' && took.value === '#course:offline-week ' && took.focus && took.open, `with the hub stopped, the upload dialog's Tags offers the tags this device holds; ↓ Enter takes one, the field keeping the cursor (${up.join(', ')} → ${JSON.stringify(took)})`);
+    await p.keyboard.type('read');
+    await until(() => document.querySelector('#gate .tagSugs.inField:not([hidden]) .tagSug'));
+    await p.locator('#gate .tagSugs.inField .tagSug').first().tap();
+    const tapped = await p.evaluate(() => document.querySelector('#gate .tagRow input').value);
+    check(tapped === '#course:offline-week #offline-reading ', `  a tap takes one too (${tapped})`);
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'Cancel')?.click());
+    await until(() => document.getElementById('gate').hidden, null, 5000).catch(() => p.evaluate(() => document.querySelector('#gate button.x')?.click()));
+    // Organize's tag on a file.
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    await until(() => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(() => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 0);
+    await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
+    await until(() => document.querySelector('#organize .orgSide:not([hidden]) .orgInline input'));
+    await p.tap('#organize .orgSide .orgInline input');
+    await p.keyboard.type('week');
+    await until(() => document.querySelector('#organize .tagSugs.inField:not([hidden]) .tagSug'));
+    const org = await sugs('#organize');
+    await p.keyboard.press('Enter');
+    const orgTook = await p.evaluate(() => document.querySelector('#organize .orgSide .orgInline input').value);
+    await p.keyboard.press('Enter');
+    await until(() => document.querySelector('#organize .orgSide .orgTag.add')?.textContent.startsWith('+#course:offline-week'), null, 5000).catch(() => {});
+    const added = await p.evaluate(() => document.querySelector('#organize .orgSide .orgTag.add')?.textContent || '');
+    check(org[0] === '#course:offline-week' && orgTook === 'course:offline-week' && added.startsWith('+#course:offline-week'), `with the hub stopped, Organize's tag on a file offers a nested tag by its level; Enter takes it, Enter again puts it in the draft (${org.join(', ')} → ${orgTook} → ${added})`);
+  } catch (e) { check(false, 'tag suggestions: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 async function organizeOff(name, userAgent) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -3962,6 +4024,8 @@ try {
   if (runs('merged')) await mergedOff('[merged, as an iPhone] ', IPHONE);
   if (runs('move')) await moveOff('[move over] ', null);
   if (runs('move')) await moveOff('[move over, as an iPhone] ', IPHONE);
+  if (runs('tagsug')) await tagSugOff('[tag suggestions] ', null);
+  if (runs('tagsug')) await tagSugOff('[tag suggestions, as an iPhone] ', IPHONE);
   if (runs('organize')) await organizeOff('[organize] ', null);
   if (runs('organize')) await organizeOff('[organize, as an iPhone] ', IPHONE);
   if (runs('collmaker')) await collMakerOff('[collection maker] ', null);
