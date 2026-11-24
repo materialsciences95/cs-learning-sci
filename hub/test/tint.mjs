@@ -3,7 +3,7 @@
 // (EVALUATION.md: text 7:1, secondary text, links, code and wrong 4.5:1, field edges and marks 3:1) against every one
 // of them; the colour chosen is kept exactly unless text cannot read on it; the style sheet; the favourites.
 //   node test/tint.mjs
-import { cleanHex, tintTheme, tintCss, ratio, toOklch, drapeSlope, drawDrape, drapeAlphas, DRAPE_STRENGTH, bloomAt, POP_TURN, POP_LEEWAY, POP_BAR, cleanFavourites, addFavourite, removeFavourite, FAVOURITES_MOST, DEFAULT } from '../js/tint.js';
+import { cleanHex, tintTheme, tintCss, ratio, toOklch, drapeSlope, drawDrape, drapeAlphas, DRAPE_STRENGTH, bloomAt, POP_TURN, POP_LEEWAY, POP_BAR, cleanHue, cleanRipple, RIPPLE_MOST, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS, cleanSpeed, jewelOf, JEWEL_HUE, LEAN_MOST, SEED_MOST, cleanFavourites, addFavourite, removeFavourite, FAVOURITES_MOST, DEFAULT } from '../js/tint.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -14,7 +14,7 @@ const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const hex = (c) => '#' + c.map((x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, '0')).join('');
 const over = (x, g, a) => hex(rgb(x).map((v, i) => v * (1 - a) + rgb(g)[i] * a));
 function layersOf(t) {
-  const [d, l] = drapeAlphas(t.light), out = [null, ['#000000', d]];
+  const [d, l] = drapeAlphas(t.light, t.strength), out = [null, ['#000000', d]];
   if (!t.glow) out.push(['#ffffff', l]);
   else for (const g of [t.glow.a, t.glow.mid, t.glow.b]) { const both = t.glow.most + d * (1 - t.glow.most); out.push([g, t.glow.most], [hex(rgb(g).map((v) => (v * t.glow.most) / both)), both]); }
   return out;
@@ -83,9 +83,10 @@ for (const c of colours) {
     if (how.pop) {
       const p = t.tokens.accent2, low = lowest(t, p), grey = toOklch(c)[1] < 0.02;
       check(t.tokens.press === p && t.tokens['title-ink'] === p && low >= POP_BAR, `${name}: the pop (${p}) on the titles, what is pressed and the marks, ${low.toFixed(2)}:1 at the least`);
-      check(grey || Math.abs(hueOff(p, t.base) - POP_TURN) <= POP_LEEWAY + 1, `${name}: near the opposite of the paper, as the Panel themes' (${hueOff(p, t.base).toFixed(0)} degrees)`);
+      const ruby = jewelOf(c, t.light) !== null, toRuby = Math.min(Math.abs(toOklch(p)[2] - JEWEL_HUE), 360 - Math.abs(toOklch(p)[2] - JEWEL_HUE));
+      check(grey || (ruby ? toRuby <= 12 : Math.abs(hueOff(p, t.base) - POP_TURN) <= POP_LEEWAY + 1), ruby ? `${name}: a dark blue to violet paper pops chartreuse (${toRuby.toFixed(0)} degrees off)` : `${name}: near the opposite of the paper, as the Panel themes' (${hueOff(p, t.base).toFixed(0)} degrees)`);
       check(ratio(p, t.tokens['press-ink']) >= 4.5 && ['#000000', '#ffffff'].includes(t.tokens['press-ink']), `${name}: black or white on it, ${ratio(p, t.tokens['press-ink']).toFixed(1)}:1`);
-      check(t.tokens.accent === plain.tokens.accent || how.glow, `${name}: links as they were`);
+      check(toOklch(t.tokens.accent)[1] >= 0.045 && toOklch(plain.tokens.accent)[1] <= 0.04 && toOklch(plain.tokens.accent2)[1] <= 0.05, `${name}: pop turns the accent on: links in a colour (${t.tokens.accent}), and without it a slate or a cream (${plain.tokens.accent})`);
       check(t.tokens.stitch === p && plain.tokens.stitch === plain.tokens.accent, `${name}: soft edges' stitches in the pop, and in the links' colour without it`);
     }
     if (how.glow) check(t.glow && t.glow.most > 0 && t.glow.most <= 0.2 && t.glow.a !== undefined, `${name}: a sheen, at most ${t.glow.most} of opaque`);
@@ -94,7 +95,7 @@ for (const c of colours) {
 // The pop as vivid as the Panel themes': on most colours (a salmon's opposite is a dark teal, which cannot be).
 const vivid = colours.filter((c) => toOklch(tintTheme(c, { pop: true }).tokens.accent2)[1] >= 0.14);
 check(vivid.length >= colours.length - 4, `the pop vivid on most colours (${vivid.length} of ${colours.length} at 0.14 chroma or more)`);
-check(hueOff(tintTheme('#ffffb6', { pop: true }).tokens.accent2, '#2b4fff') < 30 && hueOff(tintTheme('#1d163e', { pop: true }).tokens.accent2, '#fff600') < 30, 'pale yellow pops blue, as Gold\'s Klein blue; midnight pops yellow, as Midnight\'s');
+check(hueOff(tintTheme('#ffffb6', { pop: true }).tokens.accent2, '#2b4fff') < 30 && Math.abs(toOklch(tintTheme('#1d163e', { pop: true }).tokens.accent2)[2] - JEWEL_HUE) < 12, 'pale yellow pops blue, as Gold\'s Klein blue; a midnight indigo pops chartreuse (asked: "maybe a red? jewellish")');
 // The glow's frame: coloured lights, never past the most, a bloom that wanders.
 const gt = tintTheme('#ffd6a5', { glow: true }), gw = 40, gh = 30, gp = drawDrape(new Uint8ClampedArray(gw * gh * 4), gw, gh, 12, 9, true, DRAPE_STRENGTH, gt.glow);
 let tinted = 0, past = 0;
@@ -103,6 +104,73 @@ check(tinted > gw * gh * 0.3 && !past, `a glowing frame: its lights in the sheen
 const b0 = bloomAt(150, 120, 1200, 800, 0), b1 = bloomAt(150, 120, 1200, 800, 90), bs = [0, 300, 600, 900, 1200].map((x) => bloomAt(x, 400, 1200, 800, 30));
 check(b0 >= 0 && b0 <= 1 && Math.abs(b0 - b1) > 0.05 && Math.max(...bs) - Math.min(...bs) > 0.2, `the bloom: soft, uneven over the page, wandering over minutes (${b0.toFixed(2)} → ${b1.toFixed(2)})`);
 check(tintCss('#ffd6a5', { pop: true }).includes('--title-ink: ' + tintTheme('#ffd6a5', { pop: true }).tokens.accent2 + ';') && !tintCss('#ffd6a5').includes('--title-ink'), 'the sheet: the pop names the titles\' ink, the plain theme leaves it');
+
+// The accent's hue picked on the ring, and the ripples' strength (24 November 2026, asked: "a color picker for the
+// accent color after it does its auto calculations, a rainbow diagram"; "a ripple effect intensity slider"). Whatever
+// is picked, every token at its bar; the hue picked is the links' and the pop's, only their lightness fitted.
+check(cleanHue(30) === 30 && cleanHue(-10) === 350 && cleanHue(360) === 0 && cleanHue('45') === 45 && cleanHue(12.6) === 13, 'a hue: whole degrees, 0 to 359');
+for (const v of [null, undefined, '', true, 'x', NaN, Infinity]) check(cleanHue(v) === null, `no hue picked: ${JSON.stringify(v) ?? 'undefined'}`);
+check(cleanRipple(undefined) === 1 && cleanRipple(3) === RIPPLE_MOST && cleanRipple(-1) === 0 && cleanRipple(1.34) === 1.3 && cleanRipple('x') === 1 && cleanRipple('0') === 0, 'a ripple strength: tenths, 0 to the most, 1 when nothing usable');
+check(RIPPLE_PHONE > 1 && RIPPLE_PHONE <= RIPPLE_MOST, `a phone's ripples a little stronger by default (${RIPPLE_PHONE})`);
+for (const c of colours) {
+  const plain = tintTheme(c);
+  check(eq(tintTheme(c, { hue: null, ripple: 1 }), plain), `${c}: no hue picked and the usual ripples, the theme as it was`);
+  { const popped = tintTheme(c, { pop: true }), d = Math.abs(toOklch(popped.tokens.accent2)[2] - plain.hueAuto) % 360;
+    check(plain.hue === null && plain.hueAuto === popped.hueAuto && (toOklch(popped.tokens.accent2)[1] < 0.04 || Math.min(d, 360 - d) <= 12), `${c}: the hue worked out named, the pop's, with pop off or on (${plain.hueAuto})`); }
+  for (const hue of [0, 60, 120, 200, 280]) for (const how of [{}, { pop: true }, { pop: true, glow: true }]) {
+    const t = tintTheme(c, { ...how, hue }), name = `${c} hue ${hue}${how.pop ? ' pop' : ''}${how.glow ? '+glow' : ''}`;
+    const short = Object.entries(bars).map(([k, bar]) => [k, lowest(t, t.tokens[k]), bar]).filter(([, r, bar]) => r < bar).map(([k, r]) => `${k} ${r.toFixed(2)}`);
+    check(!short.length, `${name}: every token at its bar${short.length ? ' (short: ' + short.slice(0, 4).join(', ') + ')' : ''}`);
+    const off = (x) => { const d = Math.abs(toOklch(x)[2] - hue) % 360; return toOklch(x)[1] < 0.04 ? 0 : Math.min(d, 360 - d); };
+    if (how.pop) check(t.hue === hue && off(t.tokens.accent) <= 12, `${name}: the links at the hue picked (${t.tokens.accent}, ${off(t.tokens.accent).toFixed(0)} degrees off)`);
+    else check(t.hue === hue && toOklch(t.tokens.accent)[1] <= 0.05, `${name}: without pop the links a slate or a cream whatever the hue (${t.tokens.accent})`);
+    if (how.pop) check(off(t.tokens.accent2) <= 12 && lowest(t, t.tokens.accent2) >= POP_BAR && t.tokens.stitch === t.tokens.accent2, `${name}: the pop at the hue picked too (${t.tokens.accent2}), ${lowest(t, t.tokens.accent2).toFixed(2)}:1, the stitches in it`);
+    else check(t.tokens.stitch === t.tokens.accent, `${name}: the stitches in the links' colour`);
+    check(t.hueAuto === tintTheme(c, how).hueAuto, `${name}: the hue it would have still named, for the ring's mark`);
+  }
+  for (const ripple of [0, 0.5, RIPPLE_PHONE, RIPPLE_MOST]) for (const how of [{}, { glow: true }]) {
+    const t = tintTheme(c, { ...how, ripple }), name = `${c} ripples ${ripple}${how.glow ? ' glow' : ''}`;
+    const short = Object.entries(bars).map(([k, bar]) => [k, lowest(t, t.tokens[k]), bar]).filter(([, r, bar]) => r < bar).map(([k, r]) => `${k} ${r.toFixed(2)}`);
+    check(Math.abs(t.strength - DRAPE_STRENGTH * ripple) < 1e-9 && !short.length, `${name}: the cloth at ${(t.strength * 100).toFixed(1)}%, every token at its bar under it${short.length ? ' (short: ' + short.slice(0, 4).join(', ') + ')' : ''}`);
+  }
+}
+// #1d163e's links (asked: "can the color for #1d163e be tweaked just slightly"): a yellow on dark paper starts light,
+// so it is a yellow and not an olive.
+{ const [L, C, H] = toOklch(tintTheme('#1d163e', { pop: true }).tokens.accent), [L2, C2] = toOklch(tintTheme('#1d163e').tokens.accent);
+  check(C >= 0.15 && Math.abs(H - JEWEL_HUE) < 12 && L2 >= 0.9 && C2 <= 0.05, `#1d163e: with pop its links a chartreuse (L ${L.toFixed(2)}, C ${C.toFixed(2)}, hue ${H.toFixed(0)}), without a cream (L ${L2.toFixed(2)}, C ${C2.toFixed(2)})`); }
+{ const t = tintTheme('#2b4f3a', { pop: true, hue: 100 }), [L, , H] = toOklch(t.tokens.accent); check(L >= 0.74 && Math.abs(H - 100) < 12, `a yellow picked on dark paper is a clear yellow, not olive (L ${L.toFixed(2)})`); }
+// A frame at the strongest ripples: twice the usual layer at the most.
+{ const w2 = 40, h2 = 30, px2 = drawDrape(new Uint8ClampedArray(w2 * h2 * 4), w2, h2, 12, 9, true, DRAPE_STRENGTH * RIPPLE_MOST), most2 = Math.max(...drapeAlphas(true, DRAPE_STRENGTH * RIPPLE_MOST));
+  let top = 0; for (let k = 3; k < px2.length; k += 4) top = Math.max(top, px2[k]);
+  check(top <= Math.ceil(most2 * 255) && top > Math.ceil(Math.max(...drapeAlphas(true)) * 255), `the strongest ripples: deeper folds, at most ${Math.round(most2 * 100)}% of opaque (${top})`); }
+
+// A cloth from a seed (24 November 2026, asked: "randomly ripple in a different direction or at least render a different
+// ripple each time its turned on, and maybe user can save a specific instance"): the same seed the same cloth; seeds
+// lean every way within LEAN_MOST; the lean wanders as it moves; the slope in range and moving slowly whatever the seed;
+// a frame never deeper than the plain cloth's, so every colour measured above holds.
+check(cleanSeed(12345) === 12345 && cleanSeed('9ix') === parseInt('9ix', 36) && cleanSeed(SEED_MOST) === SEED_MOST, 'a seed: a whole number, or its base 36');
+for (const v of [0, -1, 1.5, SEED_MOST + 1, 'ZZ', '1234567', '', null, true, 'a-b']) check(cleanSeed(v) === null, `not a seed: ${JSON.stringify(v)}`);
+check(Array.from({ length: 50 }, newSeed).every((n) => cleanSeed(n) === n) && new Set(Array.from({ length: 50 }, newSeed)).size > 45, 'new seeds: each a seed, and different');
+check(eq(clothOf(777), clothOf(777)) && eq(clothOf(null), clothOf(undefined)) && clothOf(null).lean === 0, 'the same seed, the same cloth; none, the cloth as it was');
+check(drapeSlope(130, 240, 7) === drapeSlope(130, 240, 7, clothOf(null)), 'no seed: the slope exactly as before');
+const leans = Array.from({ length: 40 }, (_, i) => (clothOf(1000 + i * 7919).lean * 180) / Math.PI);
+check(Math.min(...leans) < -LEAN_MOST / 2 && Math.max(...leans) > LEAN_MOST / 2 && leans.every((l) => Math.abs(l) <= LEAN_MOST), `seeds lean every way, within ${LEAN_MOST} degrees (${Math.min(...leans).toFixed(0)} to ${Math.max(...leans).toFixed(0)})`);
+const look = (c, t) => { const v = []; for (let y = 0; y < 600; y += 40) for (let x = 0; x < 800; x += 40) v.push(drapeSlope(x, y, t, c)); return v; };
+const apart = (a, b) => a.reduce((n, x, i) => n + Math.abs(x - b[i]), 0) / a.length;
+check(apart(look(clothOf(11), 30), look(clothOf(12), 30)) > 0.3, `two seeds, two different cloths (${apart(look(clothOf(11), 30), look(clothOf(12), 30)).toFixed(2)} apart on average)`);
+for (const seed of [1, 4242, 99991, SEED_MOST]) {
+  const c = clothOf(seed), a = look(c, 50), frame = apart(a, look(c, 50.1)), minute = apart(a, look(c, 110));
+  check(a.every((x) => x >= -1 && x <= 1) && Math.min(...a) < -0.4 && Math.max(...a) > 0.4 && frame < 0.02 && minute > 0.2, `seed ${seed}: the slope in range, moving slowly (${frame.toFixed(3)} a frame, ${minute.toFixed(2)} in a minute)`);
+}
+{ const c = clothOf(31337), turnAt = (t) => c.lean + c.wander * Math.sin((2 * Math.PI * t) / c.wanderPeriod + c.wanderPhase), most = Math.max(...Array.from({ length: 60 }, (_, i) => Math.abs(turnAt(i * 10) - turnAt(0))));
+  check(c.wander > 0 && most * 180 / Math.PI > 15, `the lean wanders as it moves (up to ${(most * 180 / Math.PI).toFixed(0)} degrees in ten minutes)`); }
+{ const w3 = 40, h3 = 30, px3 = drawDrape(new Uint8ClampedArray(w3 * h3 * 4), w3, h3, 12, 9, true, DRAPE_STRENGTH, null, clothOf(5150));
+  let top = 0; for (let k = 3; k < px3.length; k += 4) top = Math.max(top, px3[k]);
+  check(top > 0 && top <= Math.ceil(Math.max(...drapeAlphas(true)) * 255), `a seeded frame no deeper than the plain cloth's (${top})`); }
+
+// Its speed (asked: "Yea maybe a speed setting"): one of SPEEDS, still at 0, the usual pace when nothing usable.
+check(SPEEDS[0] === 0 && SPEEDS.includes(1) && SPEEDS.every((v, i) => !i || v > SPEEDS[i - 1]) && cleanSpeed(4) === 4 && cleanSpeed('0.5') === 0.5 && cleanSpeed(0) === 0, `speeds: still, then ${SPEEDS.slice(1).join(', ')} times`);
+for (const v of [undefined, null, '', 5, -1, 'fast', 100]) check(cleanSpeed(v) === 1, `not a speed, the usual pace: ${JSON.stringify(v) ?? 'undefined'}`);
 
 // Favourites.
 check(eq(cleanFavourites(['#ABC', 'aabbcc', 'nope', '#ffffb6', 3]), ['#aabbcc', '#ffffb6']), 'favourites: cleaned, each once');
