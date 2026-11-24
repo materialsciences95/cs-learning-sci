@@ -33,12 +33,12 @@
   @media print {
     @page { size: A4; margin: 10mm 13mm; }
     :root { --ink: #000; --soft: #444; --rule: #bbb; --paper: #fff; --tint: #f0f0f0; --mark: #7a3d05; }
-    body { font-size: 8.6pt; line-height: 1.28; }
+    body { font-size: 8.5pt; line-height: 1.27; }
     main { max-width: none; padding: 0; }
     h1 { font-size: 15pt; } h2 { font-size: 10pt; margin: 7pt 0 3pt; padding-top: 4pt; break-after: avoid; }
     p, ul, ol, table, pre, .never { margin-top: 3pt; margin-bottom: 3pt; } li { margin: 1.5pt 0; }
     th, td { padding-top: 2pt; padding-bottom: 2pt; }
-    code { font-size: 7.9pt; } table { font-size: 8.6pt; } footer { font-size: 8pt; margin-top: 8pt; padding-top: 5pt; }
+    code { font-size: 7.8pt; } table { font-size: 8.5pt; } footer { font-size: 8pt; margin-top: 8pt; padding-top: 5pt; }
     li, tr, pre, .never, .cols { break-inside: avoid; }
   }
 </style>
@@ -86,6 +86,7 @@
 <tr><td>Output Designr for phones</td><td>47830</td><td>One server, on the home computer</td></tr>
 </table></div>
 <p>A new app takes a port not in this table and adds its row here, in cs-learning.</p>
+<p><strong>Files in the hub's workspace.</strong> One app keeps a folder there: the job app's companion, <code>Apps/JobAppApp/</code> (its sync history and attachments, sent from the home computer). An app that wants one asks first; the rules are in cs-learning's <code>server-cpp/API.md</code>, “A folder another program keeps”. Every device paired with the hub can read and write such files. The job app's desktop app has an address scheme of its own, <code>jobappapp://</code>: no other app uses it.</p>
 <ul>
 <li><strong>Announce the name</strong> by multicast DNS as an address record for this computer's current network address, and again when the address changes (look every 30 seconds). macOS: Bonjour, e.g. <code>dns-sd -P &lt;label&gt; _https._tcp local &lt;port&gt; &lt;name&gt; &lt;address&gt;</code>. Elsewhere: a responder in your process. Several apps on one computer announcing the same name at the same address do not conflict.</li>
 <li><strong>On the home computer</strong> the hub announces <code>learner-servr.local</code> while it runs. Before announcing that name, see whether something listens on <code>127.0.0.1:4321</code>, and stay quiet if so.</li>

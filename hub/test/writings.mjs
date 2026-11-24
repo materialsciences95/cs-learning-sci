@@ -206,4 +206,385 @@ ok("the app's copy is this module's", () => {
   assert.equal(part(app), part(me), 'run: node hub/js/weave.js --into hub/apps/writings.html');
 });
 
+ok('application prompt embeds keep their field identity, survive merge and export in italics', () => {
+  const applicationUrl = 'https://notebook.example/?application=grant-1';
+  const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Fellowship', applicationUrl, prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+  const [emb] = W.applicationPrompts(payload);
+  assert.equal(emb.kind, 'application'); assert.equal(emb.applicationId, 'grant-1'); assert.equal(emb.field, 'details');
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st());
+  W.add(piece, { kind: 'e', emb }, st());
+  const merged = W.merge(state, state);
+  assert.equal(W.tree(merged.pieces[piece.id])[0].emb.applicationId, 'grant-1');
+  assert.equal(W.tree(merged.pieces[piece.id])[0].emb.applicationUrl, applicationUrl);
+  assert.equal(W.applicationPrompts(payload.replace(applicationUrl, applicationUrl + '&extra=discarded'))[0].applicationUrl, applicationUrl);
+  for (const invalid of ['javascript:alert(1)', 'https://name@notebook.example/?application=grant-1', 'https://notebook.example/?application=other']) {
+    assert.equal(W.applicationPrompts(payload.replace(applicationUrl, invalid))[0].applicationUrl, undefined);
+  }
+  assert.ok(md(piece).includes('*Describe your research.*'));
+  assert.deepEqual(W.applicationPrompts('ordinary prose'), []);
+  assert.deepEqual(W.applicationPrompts('NOTEBOOK-PROMPTS/1\n{}'), []);
+  assert.deepEqual(W.applicationPrompts(payload.replace('grant-1', '')), []);
+  assert.deepEqual(W.applicationPrompts(payload.replace('Describe your research.', 'x'.repeat(4001))), []);
+});
+
+ok('a reader from before application prompts cannot cut one down for the others', () => {
+  const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Fellowship', prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st());
+  const b = W.add(piece, { kind: 'e', emb: W.applicationPrompts(payload)[0] }, st());
+  // What the older reader made of it: a plain note under the same stamp, sent back to the hub.
+  const old = structuredClone(state), reg = old.pieces[piece.id].b[b.id || b].emb;
+  reg[0] = { kind: 'note', docTitle: reg[0].docTitle, where: reg[0].where, text: reg[0].text };
+  for (const m of [W.merge(state, old), W.merge(old, state)]) {
+    const e = W.tree(m.pieces[piece.id])[0].emb;
+    assert.equal(e.kind, 'application'); assert.equal(e.applicationId, 'grant-1'); assert.equal(e.field, 'details');
+  }
+});
+
+ok('prompts pasted again are brought up to date where they are, not put in twice', () => {
+  const pay = (text, more = []) => 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Fellowship', prompts: [{ field: 'details', label: 'Requirements', text }, ...more] });
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st());
+  const b = W.add(piece, { kind: 'e', emb: W.applicationPrompts(pay('Describe your research.'))[0] }, st());
+  const id = b.id || b;
+  let r = W.refreshPrompts(piece, W.applicationPrompts(pay('Describe your research.')), st());
+  assert.deepEqual([r.fresh.length, r.changed.length, r.same], [0, 0, 1]);
+  r = W.refreshPrompts(piece, W.applicationPrompts(pay('Describe your research in 500 words.', [{ field: 'budget', label: 'Budget', text: 'Attach a budget.' }, { field: 'budget', label: 'Budget', text: 'Attach a budget.' }])), st());
+  assert.deepEqual(r.changed, [id]); assert.equal(r.fresh.length, 1); assert.equal(r.fresh[0].field, 'budget');
+  assert.equal(W.tree(piece)[0].emb.text, 'Describe your research in 500 words.');
+  W.remove(piece, id, st());
+  assert.equal(W.refreshPrompts(piece, W.applicationPrompts(pay('x')), st()).fresh.length, 1, 'one taken out comes in anew');
+});
+
+ok('prompts from the Notebook as it writes them: a Windows clipboard, a link kept, a name with a colon, one not readable', () => {
+  // As frontend/src/pwa/ApplicationPrompts.tsx of the job app builds it (read 23 November 2026): the label in the text too.
+  const url = 'https://learner-servr.local:8787/?application=6f1c2d3e-0000-4000-8000-000000000001';
+  const body = (over = {}) => JSON.stringify({ applicationId: '6f1c2d3e-0000-4000-8000-000000000001', title: 'Fellowship', applicationUrl: url, roundupPath: 'Funding/Talk: part 1.md', prompts: [{ field: 'details', label: 'Application requirements', text: 'Application requirements: Describe your research.' }, { field: 'deadline', label: 'Deadline', text: 'Deadline: 2026-12-01' }], ...over });
+  const lf = W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + body());
+  assert.equal(lf.length, 2); assert.equal(lf[0].applicationUrl, url);
+  assert.equal(lf[0].roundupPath, 'Funding/Talk: part 1.md', 'a colon in a file\u2019s name is not a drive letter');
+  assert.equal(W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + body({ roundupPath: 'C:/Users/x/r.md' }))[0].roundupPath, undefined);
+  assert.equal(W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + body({ roundupPath: '../r.md' }))[0].roundupPath, undefined);
+  assert.equal(W.applicationPrompts('NOTEBOOK-PROMPTS/1\r\n' + body()).length, 2, 'CR LF after the first line');
+  assert.equal(W.applicationPrompts('  \nNOTEBOOK-PROMPTS/1\n' + body() + '\n').length, 2, 'space around it');
+  // Copied again where there is no way back (the Notebook opened from a file): what the piece has is kept.
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st());
+  for (const emb of lf) W.add(piece, { kind: 'e', emb }, st());
+  const bare = W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + body({ applicationUrl: undefined, roundupPath: undefined }));
+  assert.equal(bare[0].applicationUrl, undefined);
+  let r = W.refreshPrompts(piece, bare, st());
+  assert.deepEqual([r.fresh.length, r.changed.length, r.same], [0, 0, 2], 'nothing to change, and nothing taken away');
+  assert.equal(W.tree(piece)[0].emb.applicationUrl, url); assert.equal(W.tree(piece)[0].emb.roundupPath, 'Funding/Talk: part 1.md');
+  bare[0].text = 'Application requirements: Describe your research in 500 words.';
+  r = W.refreshPrompts(piece, bare, st());
+  assert.equal(r.changed.length, 1);
+  const now = W.tree(piece).map((b) => b.emb).find((e) => e.field === 'details');
+  assert.equal(now.text, bare[0].text); assert.equal(now.applicationUrl, url); assert.equal(now.roundupPath, 'Funding/Talk: part 1.md');
+  // Meant as prompts and not readable: known as such, so it is said and not pasted as JSON.
+  const long = 'NOTEBOOK-PROMPTS/1\n' + body({ prompts: [{ field: 'details', label: 'L', text: 'x'.repeat(4001) }] });
+  assert.deepEqual(W.applicationPrompts(long), []); assert.equal(W.promptsMeant(long), true);
+  assert.equal(W.promptsMeant('NOTEBOOK-PROMPTS/2\r\n{}'), true); assert.equal(W.promptsMeant('Notes on NOTEBOOK-PROMPTS/1'), false); assert.equal(W.promptsMeant('ordinary prose'), false);
+});
+
+// Requirements that got shorter (23 November 2026, asked: "Fix the old parts lingering"): the Notebook sends long
+// requirements as "details", "details-2", … and a paste with "details" in it is the whole of them as they are now.
+const reqs = (parts, more = [], id = 'grant-1') => W.applicationPrompts('NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: id, title: 'Fellowship',
+  prompts: [...parts.map((text, i) => ({ field: i ? `details-${i + 1}` : 'details', label: i ? `Requirements (${i + 1} of ${parts.length})` : 'Requirements', text })), ...more] }));
+// A piece as the page makes it from a paste: each prompt with an empty paragraph under it.
+function pasted(embs) {
+  const state = fresh(), piece = W.newPiece(state, 'Statement', st()), ids = [];
+  let after = null;
+  for (const emb of embs) { const e = W.add(piece, { after, kind: 'e', emb }, st()); const a = W.add(piece, { after: e, kind: 'p', text: '' }, st()); ids.push({ e, a }); after = a; }
+  return { state, piece, ids };
+}
+const fields = (p) => W.tree(p).filter((b) => b.kind === 'e' && b.emb.kind === 'application').map((b) => b.emb.field + (b.emb.stale ? ':' + b.emb.stale : ''));
+const texts = (p) => W.tree(p).filter((b) => b.kind !== 'e').map((b) => b.text);
+
+ok('requirements pasted again shorter: a part nothing was written under goes, with its empty paragraph', () => {
+  const { piece, ids } = pasted(reqs(['One.', 'Two.', 'Three.']));
+  W.set(piece, ids[0].a, 'text', 'My first answer.', st());
+  const r = W.refreshPrompts(piece, reqs(['One.', 'Two.']), st());
+  assert.deepEqual(r.out, [ids[2].e]); assert.deepEqual(r.hidden, [ids[2].e, ids[2].a]); assert.deepEqual(r.kept, []); assert.deepEqual(r.fresh, []);
+  assert.equal(r.changed.length, 1, 'the second is now "2 of 2"'); assert.equal(r.same, 1); assert.deepEqual(r.marked, []);
+  assert.deepEqual(fields(piece), ['details', 'details-2']);
+  assert.deepEqual(texts(piece), ['My first answer.', '']);
+  assert.ok(!md(piece).includes('Three.'));
+  // Pasted once more: nothing left to do, and the part taken out is not counted again.
+  const again = W.refreshPrompts(piece, reqs(['One.', 'Two.']), st());
+  assert.deepEqual([again.out.length, again.kept.length, again.changed.length, again.same], [0, 0, 0, 2]);
+  // Down to one part: the second goes too. No paragraph under a part (taken out by hand): the part alone goes.
+  const two = pasted(reqs(['One.', 'Two.', 'Three.']));
+  W.remove(two.piece, two.ids[1].a, st()); W.remove(two.piece, two.ids[2].a, st());
+  const r2 = W.refreshPrompts(two.piece, reqs(['One.']), st());
+  assert.equal(r2.out.length, 2); assert.deepEqual(fields(two.piece), ['details']);
+});
+
+ok('a part with an answer under it is never taken out: it stays, marked as of an earlier version', () => {
+  const { piece, ids } = pasted(reqs(['One.', 'Two.', 'Three.']));
+  W.set(piece, ids[2].a, 'text', 'What I wrote for the third.', st());
+  const r = W.refreshPrompts(piece, reqs(['One.', 'Two.']), st());
+  assert.deepEqual(r.out, []); assert.deepEqual(r.hidden, []); assert.deepEqual(r.kept, [ids[2].e]); assert.deepEqual(r.drawn.includes(ids[2].e), true);
+  assert.deepEqual(fields(piece), ['details', 'details-2', 'details-3:earlier']);
+  assert.ok(texts(piece).includes('What I wrote for the third.'));
+  assert.match(md(piece), /from an earlier version of the requirements/);
+  // Pasted again: still kept and said so, written no second time.
+  const before = JSON.stringify(piece.b[ids[2].e]);
+  const again = W.refreshPrompts(piece, reqs(['One.', 'Two.']), st());
+  assert.deepEqual(again.kept, [ids[2].e]); assert.deepEqual(again.drawn, []); assert.equal(JSON.stringify(piece.b[ids[2].e]), before);
+  // The answer need not be in the paragraph the paste made: a second paragraph, a bullet under it, a note brought in.
+  for (const put of [(p, x) => W.add(p, { after: x.a, kind: 'p', text: 'Further down.' }, st()), (p, x) => W.add(p, { parent: x.a, kind: 'li', text: 'A point.' }, st()), (p, x) => W.add(p, { after: x.a, kind: 'e', emb: { kind: 'note', id: 'n1', text: 'A note.' } }, st())]) {
+    const t = pasted(reqs(['One.', 'Two.']));
+    put(t.piece, t.ids[1]);
+    const rr = W.refreshPrompts(t.piece, reqs(['One.']), st());
+    assert.deepEqual([rr.out.length, rr.kept.length], [0, 1]); assert.deepEqual(fields(t.piece), ['details', 'details-2:earlier']);
+  }
+  // What is under a heading after the last part is not its answer.
+  const h = pasted(reqs(['One.', 'Two.']));
+  const head = W.add(h.piece, { after: h.ids[1].a, kind: 'h', text: 'Cover letter' }, st());
+  W.add(h.piece, { after: head, kind: 'p', text: 'Dear committee.' }, st());
+  assert.equal(W.refreshPrompts(h.piece, reqs(['One.']), st()).out.length, 1);
+  assert.deepEqual(texts(h.piece), ['', 'Cover letter', 'Dear committee.']);
+  // Taken out by hand (the page's "Take this prompt out"): the prompt alone, the answer stays.
+  W.set(piece, ids[2].e, 'gone', true, st());
+  assert.deepEqual(fields(piece), ['details', 'details-2']); assert.ok(texts(piece).includes('What I wrote for the third.'));
+  // The answer cleared since, then pasted again: now it goes.
+  const c = pasted(reqs(['One.', 'Two.']));
+  W.set(c.piece, c.ids[1].a, 'text', 'Draft.', st());
+  W.refreshPrompts(c.piece, reqs(['One.']), st());
+  W.set(c.piece, c.ids[1].a, 'text', '', st());
+  assert.equal(W.refreshPrompts(c.piece, reqs(['One.']), st()).out.length, 1); assert.deepEqual(fields(c.piece), ['details']);
+});
+
+ok('a kept part whose words changed under an answer is marked until dismissed; without an answer it is only updated', () => {
+  const { piece, ids } = pasted(reqs(['One.', 'Two.']));
+  W.set(piece, ids[1].a, 'text', 'My answer to two.', st());
+  let r = W.refreshPrompts(piece, reqs(['One, reworded.', 'Two, reworded.']), st());
+  assert.deepEqual(r.changed.sort(), [ids[0].e, ids[1].e].sort()); assert.deepEqual(r.marked, [ids[1].e]);
+  assert.deepEqual(fields(piece), ['details', 'details-2:changed']);
+  assert.equal(W.tree(piece).find((b) => b.id === ids[1].e).emb.text, 'Two, reworded.', 'the words are the new ones');
+  assert.ok(texts(piece).includes('My answer to two.'));
+  // Pasted again the same: the mark stays (it was not dismissed) and nothing is written.
+  r = W.refreshPrompts(piece, reqs(['One, reworded.', 'Two, reworded.']), st());
+  assert.deepEqual([r.changed.length, r.same, r.marked.length], [0, 2, 0]); assert.deepEqual(fields(piece), ['details', 'details-2:changed']);
+  // Dismissed: gone for good, until the words change again.
+  assert.equal(W.unmark(piece, ids[1].e, st()), true); assert.equal(W.unmark(piece, ids[1].e, st()), false);
+  assert.deepEqual(fields(piece), ['details', 'details-2']);
+  r = W.refreshPrompts(piece, reqs(['One, reworded.', 'Two, reworded.']), st());
+  assert.equal(r.same, 2); assert.deepEqual(fields(piece), ['details', 'details-2']);
+  r = W.refreshPrompts(piece, reqs(['One, reworded.', 'Two, a third way.']), st());
+  assert.deepEqual(r.marked, [ids[1].e]);
+  // A part of an earlier version that is asked again: with its old words no mark at all, with others "changed".
+  const back = pasted(reqs(['One.', 'Two.']));
+  W.set(back.piece, back.ids[1].a, 'text', 'Kept.', st());
+  W.refreshPrompts(back.piece, reqs(['One.']), st());
+  assert.deepEqual(fields(back.piece), ['details', 'details-2:earlier']);
+  r = W.refreshPrompts(back.piece, reqs(['One.', 'Two.']), st());
+  assert.deepEqual(r.fresh, []); assert.deepEqual(fields(back.piece), ['details', 'details-2']);
+});
+
+ok('a paste without the requirements, or of another application, takes out and marks nothing', () => {
+  const { piece } = pasted([...reqs(['One.', 'Two.', 'Three.']), ...reqs(['Other one.', 'Other two.'], [], 'grant-2')]);
+  const before = JSON.stringify(piece);
+  const other = [{ field: 'deadline', label: 'Deadline', text: '1 December' }];
+  let r = W.refreshPrompts(piece, reqs([], other), st());
+  assert.deepEqual([r.out.length, r.kept.length, r.marked.length, r.hidden.length, r.fresh.length], [0, 0, 0, 0, 1]); assert.equal(JSON.stringify(piece), before);
+  // A later part alone (never what the Notebook sends, but it is not "details"): nothing either.
+  r = W.refreshPrompts(piece, reqs(['x', 'Two.', 'y']).slice(1, 2), st());
+  assert.equal(r.out.length, 0); assert.equal(JSON.stringify(piece), before);
+  // The first application's requirements shorter: the second application's parts are not touched.
+  r = W.refreshPrompts(piece, reqs(['One.']), st());
+  assert.equal(r.out.length, 2);
+  assert.deepEqual(W.tree(piece).filter((b) => b.kind === 'e').map((b) => b.emb.applicationId + ' ' + b.emb.field), ['grant-1 details', 'grant-2 details', 'grant-2 details-2']);
+  // Other fields of the application stay whatever the paste holds: only parts of the requirements are ever stale.
+  const f = pasted(reqs(['One.', 'Two.'], other));
+  r = W.refreshPrompts(f.piece, reqs(['One.']), st());
+  assert.deepEqual(fields(f.piece), ['details', 'deadline']);
+});
+
+ok('a part taken out on one device and answered on another at the same time: the answer stands, with its prompt, in any order', () => {
+  const { state, piece, ids } = pasted(reqs(['One.', 'Two.', 'Three.']));
+  const a = structuredClone(state), b = structuredClone(state), pa = a.pieces[piece.id], pb = b.pieces[piece.id];
+  // Device A pastes the shorter requirements; device B, not having heard, answers the third part. Either may be later.
+  for (const order of ['answer first', 'paste first']) {
+    const x = structuredClone(a), y = structuredClone(b), px = x.pieces[piece.id], py = y.pieces[piece.id];
+    if (order === 'answer first') W.set(py, ids[2].a, 'text', 'Written on the other device.', st('bb'));
+    const r = W.refreshPrompts(px, reqs(['One.', 'Two.']), st('aa'));
+    if (order === 'paste first') W.set(py, ids[2].a, 'text', 'Written on the other device.', st('bb'));
+    assert.deepEqual(r.out, [ids[2].e]); assert.deepEqual(fields(px), ['details', 'details-2']);
+    const m1 = W.merge(x, y), m2 = W.merge(y, x), m3 = W.merge(W.merge(x, y), W.merge(y, x)), m4 = W.merge(m1, x);
+    same(m1, m2); same(m1, m3); same(m1, m4);
+    const p = m1.pieces[piece.id];
+    assert.ok(texts(p).includes('Written on the other device.'), order + ': the answer is kept');
+    assert.deepEqual(fields(p), ['details', 'details-2', 'details-3:earlier'], order + ': under its prompt, marked');
+    assert.equal(W.tree(p).findIndex((t) => t.id === ids[2].a), W.tree(p).findIndex((t) => t.id === ids[2].e) + 1);
+    // Through the file and back (what the hub keeps): the same.
+    same(W.parse(JSON.stringify(m1)), m1); assert.deepEqual(fields(W.parse(JSON.stringify(m1)).pieces[piece.id]), ['details', 'details-2', 'details-3:earlier']);
+    // And pasted there again: kept because answered.
+    assert.deepEqual(W.refreshPrompts(p, reqs(['One.', 'Two.']), st('aa')).kept, [ids[2].e]);
+  }
+  // Both devices paste the shorter requirements while apart: taken out once, the same in any order.
+  W.refreshPrompts(pa, reqs(['One.', 'Two.']), st('aa')); W.refreshPrompts(pb, reqs(['One.', 'Two.']), st('bb'));
+  same(W.merge(a, b), W.merge(b, a)); assert.deepEqual(fields(W.merge(a, b).pieces[piece.id]), ['details', 'details-2']);
+  // One device takes the part out, the other marks it (it has an answer the first has not seen): the answer stands.
+  const c = structuredClone(state), d = structuredClone(state), pc = c.pieces[piece.id], pd = d.pieces[piece.id];
+  W.set(pd, ids[2].a, 'text', 'Seen only here.', st('bb'));
+  W.refreshPrompts(pd, reqs(['One.', 'Two.']), st('bb')); W.refreshPrompts(pc, reqs(['One.', 'Two.']), st('aa'));
+  same(W.merge(c, d), W.merge(d, c));
+  assert.deepEqual(fields(W.merge(c, d).pieces[piece.id]), ['details', 'details-2', 'details-3:earlier']); assert.ok(texts(W.merge(c, d).pieces[piece.id]).includes('Seen only here.'));
+  // An answer typed on one device in a part whose words changed on the other: the answer and the new words both stand
+  // (no mark: neither device saw both; the next paste marks it only if the words change again).
+  const e = structuredClone(state), f = structuredClone(state);
+  W.set(f.pieces[piece.id], ids[1].a, 'text', 'Typed apart.', st('bb'));
+  W.refreshPrompts(e.pieces[piece.id], reqs(['One.', 'Two, reworded.', 'Three.']), st('aa'));
+  same(W.merge(e, f), W.merge(f, e)); assert.ok(texts(W.merge(e, f).pieces[piece.id]).includes('Typed apart.'));
+});
+
+ok('taking a part out: undone on the page it stands again; a version from before brings it back; an older reader reads it harmlessly', () => {
+  const { state, piece, ids } = pasted(reqs(['One.', 'Two.']));
+  const v = W.keep(piece, { name: 'before' });
+  W.refreshPrompts(piece, reqs(['One.']), st());
+  assert.deepEqual(fields(piece), ['details']);
+  // The page's undo puts the two blocks back and commits: `drop` written false, as the page's commit does.
+  const undone = structuredClone(piece);
+  W.set(undone, ids[1].e, 'drop', false, st()); W.set(undone, ids[1].a, 'drop', false, st());
+  assert.deepEqual(fields(undone), ['details', 'details-2:earlier']); assert.equal(W.tree(undone).length, 4);
+  // A block that never had the register is not given one by a commit.
+  const plain = structuredClone(piece); W.set(plain, ids[0].a, 'drop', false, st()); assert.equal(plain.b[ids[0].a].drop, undefined);
+  W.restore(piece, v.id, st());
+  assert.equal(W.tree(piece).length, 4); assert.equal(W.tree(piece)[2].emb.field, 'details-2');
+  // A reader from before this (it keeps only the registers it knows, and reads the mark off the prompt under the same
+  // stamp): the part and its paragraph are simply there again for it, and what it sends back cuts nothing down here.
+  const now = pasted(reqs(['One.', 'Two.']));
+  W.set(now.piece, now.ids[1].a, 'text', 'Answered.', st());
+  W.refreshPrompts(now.piece, reqs(['One.']), st());
+  const old = structuredClone(now.state), po = old.pieces[now.piece.id];
+  for (const b of Object.values(po.b)) { delete b.drop; if (b.emb?.[0]?.stale) delete b.emb[0].stale; }
+  for (const m of [W.merge(now.state, old), W.merge(old, now.state)]) assert.deepEqual(fields(m.pieces[now.piece.id]), ['details', 'details-2:earlier']);
+  // A register of nonsense is as if never written.
+  const odd = W.parse(JSON.stringify({ pieces: { [now.piece.id]: { ...now.piece, b: { ...now.piece.b, [now.ids[0].a]: { ...now.piece.b[now.ids[0].a], drop: [{ no: 1 }, st()] } } } } }));
+  assert.equal(odd.pieces[now.piece.id].b[now.ids[0].a].drop[0], false);
+  const emb = W.clean({ pieces: { x: { id: 'x', b: { y: { id: 'y', kind: ['e', st()], emb: [{ kind: 'note', text: 'n', stale: 'earlier' }, st()] }, z: { id: 'z', kind: ['e', st()], emb: [{ ...reqs(['One.'])[0], stale: 'anything' }, st()] } } } } });
+  assert.equal(emb.pieces.x.b.y.emb[0].stale, undefined, 'only a prompt carries it'); assert.equal(emb.pieces.x.b.z.emb[0].stale, undefined, 'and only the two words');
+});
+
+// Found reading the above against two devices (23 November 2026, REVIEW.md 179): the removal done again
+// by redo, an answer anywhere under the part, the requirements grown back, an older reader's file, a paste of one
+// field, the person's own words after the last part.
+ok('a removal undone and done again is still by `drop`: an answer typed on another device meanwhile stands with its prompt', () => {
+  const { state, piece, ids } = pasted(reqs(['One.', 'Two.', 'Three.']));
+  const a = structuredClone(state), b = structuredClone(state), pa = a.pieces[piece.id], pb = b.pieces[piece.id];
+  W.refreshPrompts(pa, reqs(['One.']), st('aa'));
+  // Undo: the page has the blocks again and its commit writes `drop` false for them.
+  for (const x of [ids[1], ids[2]]) { W.set(pa, x.e, 'drop', false, st('aa')); W.set(pa, x.a, 'drop', false, st('aa')); }
+  assert.deepEqual(fields(pa), ['details', 'details-2:earlier', 'details-3:earlier']);
+  // Redo: they are off the page again, and the commit hands what left to `leave`.
+  W.leave(pa, [ids[1].e, ids[1].a, ids[2].e, ids[2].a], st('aa'));
+  assert.deepEqual(fields(pa), ['details']);
+  for (const x of [ids[1], ids[2]]) for (const id of [x.e, x.a]) { assert.equal(pa.b[id].gone, undefined, 'never by `gone`'); assert.equal(pa.b[id].drop[0], true); }
+  W.set(pb, ids[1].a, 'text', 'Typed on the other device.', st('bb'));
+  const m1 = W.merge(a, b), m2 = W.merge(b, a); same(m1, m2);
+  assert.deepEqual(fields(m1.pieces[piece.id]), ['details', 'details-2:earlier']); assert.ok(texts(m1.pieces[piece.id]).includes('Typed on the other device.'));
+  // What a person takes off the page by hand is taken out as ever: a paragraph, an answered part with its answer, an
+  // earlier part alone (its paragraph stays, and words typed there later do not bring the prompt back).
+  const h = pasted(reqs(['One.', 'Two.']));
+  W.set(h.piece, h.ids[1].a, 'text', 'Answered.', st()); W.refreshPrompts(h.piece, reqs(['One.']), st());
+  const both = structuredClone(h.piece); W.leave(both, [h.ids[1].e, h.ids[1].a, h.ids[0].a], st());
+  for (const id of [h.ids[1].e, h.ids[1].a, h.ids[0].a]) assert.equal(both.b[id].gone[0], true);
+  const alone = structuredClone(h.piece); W.set(alone, h.ids[1].a, 'text', '', st()); W.leave(alone, [h.ids[1].e], st());
+  assert.equal(alone.b[h.ids[1].e].gone[0], true); W.set(alone, h.ids[1].a, 'text', 'Later.', st()); assert.deepEqual(fields(alone), ['details']);
+  W.leave(alone, ['nothing-there'], st());
+});
+
+ok('an answer typed anywhere under a part taken out elsewhere brings the prompt back over it: a second paragraph, a bullet, under the prompt, a new paragraph', () => {
+  for (const how of ['second paragraph', 'bullet', 'under the prompt', 'new paragraph', 'no paragraph between two parts']) {
+    const { state, piece, ids } = pasted(reqs(['One.', 'Two.', 'Three.']));
+    if (how === 'second paragraph') W.add(piece, { after: ids[1].a, kind: 'p', text: '' }, st(), 'second');
+    if (how === 'bullet') W.set(piece, ids[1].a, 'kind', 'li', st());
+    if (how === 'no paragraph between two parts') W.set(piece, ids[1].a, 'gone', true, st());
+    const a = structuredClone(state), b = structuredClone(state), pa = a.pieces[piece.id], pb = b.pieces[piece.id];
+    const r = W.refreshPrompts(pa, reqs(['One.']), st('aa'));
+    assert.equal(r.out.length, 2, how); assert.deepEqual(fields(pa), ['details'], how);
+    assert.ok(Object.values(pa.b).every((x) => !x.gone || x.id === ids[1].a), how + ': nothing is taken out by `gone`');
+    if (how === 'second paragraph') W.set(pb, 'second', 'text', 'The answer.', st('bb'));
+    if (how === 'bullet') W.set(pb, ids[1].a, 'text', 'The answer.', st('bb'));
+    if (how === 'under the prompt') W.add(pb, { parent: ids[1].e, kind: 'p', text: 'The answer.' }, st('bb'));
+    if (how === 'new paragraph' || how === 'no paragraph between two parts') W.add(pb, { after: ids[1].e, kind: 'p', text: 'The answer.' }, st('bb'));
+    const m1 = W.merge(a, b), m2 = W.merge(b, a), p = m1.pieces[piece.id]; same(m1, m2);
+    assert.deepEqual(fields(p), ['details', 'details-2:earlier'], how);
+    const t = W.tree(p), at = t.findIndex((x) => x.id === ids[1].e);
+    assert.equal(t[at + 1].text, 'The answer.', how + ': right under its prompt, the empty blocks beside it out of sight');
+    assert.equal(t.filter((x) => x.kind !== 'e' && !x.text).length, 1, how + ': only the first part’s own paragraph is empty');
+  }
+});
+
+ok('requirements that grow back: the part taken out is the same block brought back where it was, never a second one', () => {
+  const { state, piece, ids } = pasted(reqs(['One.', 'Two.', 'Three.']));
+  const apart = structuredClone(state);
+  W.refreshPrompts(piece, reqs(['One.']), st('aa'));
+  const stored = Object.keys(piece.b).length;
+  const r = W.refreshPrompts(piece, reqs(['One.', 'Two, longer now.', 'Three.']), st('aa'));
+  assert.equal(r.fresh.length, 0); assert.deepEqual(r.back, [ids[1].e, ids[1].a, ids[2].e, ids[2].a]);
+  assert.deepEqual(W.tree(piece).map((b) => b.id), ids.flatMap((x) => [x.e, x.a]), 'in their old places');
+  assert.deepEqual(fields(piece), ['details', 'details-2', 'details-3']); assert.equal(W.tree(piece)[2].emb.text, 'Two, longer now.');
+  assert.equal(Object.keys(piece.b).length, stored, 'nothing added');
+  // An answer typed on another device under the old part while all this went on is under the one prompt.
+  W.set(apart.pieces[piece.id], ids[2].a, 'text', 'Typed apart.', st('bb'));
+  const m1 = W.merge(state, apart), m2 = W.merge(apart, state), p = m1.pieces[piece.id]; same(m1, m2);
+  assert.deepEqual(fields(p), ['details', 'details-2', 'details-3']); assert.equal(W.tree(p)[5].text, 'Typed apart.');
+  // Short, long, short, long: the piece holds what it held.
+  for (let i = 0; i < 3; i++) { W.refreshPrompts(piece, reqs(['One.']), st('aa')); W.refreshPrompts(piece, reqs(['One.', 'Two.', 'Three.']), st('aa')); }
+  assert.equal(Object.keys(piece.b).length, stored); assert.deepEqual(fields(piece), ['details', 'details-2', 'details-3']);
+  // A part that comes back with no paragraph to answer in is given one.
+  const g = pasted(reqs(['One.', 'Two.']));
+  W.set(g.piece, g.ids[1].a, 'gone', true, st()); W.refreshPrompts(g.piece, reqs(['One.']), st());
+  const rb = W.refreshPrompts(g.piece, reqs(['One.', 'Two.']), st());
+  assert.equal(rb.back.length, 2); assert.deepEqual(W.tree(g.piece).map((b) => b.kind), ['e', 'p', 'e', 'p']);
+});
+
+ok('what is written after a block in sight is never under a part out of sight; own words after the last part count as its answer', () => {
+  // The last part taken out, then a closing paragraph written at the end of the piece (as `add` and the page's commit
+  // place it: `room`): the part does not come back for it.
+  const { piece, ids } = pasted(reqs(['One.', 'Two.']));
+  W.refreshPrompts(piece, reqs(['One.']), st());
+  W.add(piece, { after: ids[0].a, kind: 'p', text: 'A closing paragraph.' }, st());
+  assert.deepEqual(fields(piece), ['details']); assert.deepEqual(texts(piece), ['', 'A closing paragraph.']);
+  assert.ok(W.room(piece, '', piece.b[ids[0].a].pos[0], null) < piece.b[ids[1].e].pos[0]);
+  assert.ok(W.room(piece, '', null, null) < piece.b[ids[1].e].pos[0]);
+  // And it comes back where it was, over its own paragraph, when the requirements grow again.
+  W.refreshPrompts(piece, reqs(['One.', 'Two.']), st());
+  assert.deepEqual(W.tree(piece).map((b) => (b.kind === 'e' ? b.emb.field : b.text)), ['details', '', 'A closing paragraph.', 'details-2', '']);
+  // Words of the person's own that were there after the last part, with no heading between, count as written under
+  // it (decided: it errs to keeping, and says "earlier"); under a heading they do not.
+  const own = pasted(reqs(['One.', 'Two.']));
+  W.add(own.piece, { after: own.ids[1].a, kind: 'p', text: 'My own closing.' }, st());
+  assert.equal(W.refreshPrompts(own.piece, reqs(['One.']), st()).kept.length, 1);
+  const headed = pasted(reqs(['One.', 'Two.']));
+  const hd = W.add(headed.piece, { after: headed.ids[1].a, kind: 'h', text: 'Closing' }, st()); W.add(headed.piece, { after: hd, kind: 'p', text: 'My own closing.' }, st());
+  assert.equal(W.refreshPrompts(headed.piece, reqs(['One.']), st()).out.length, 1);
+});
+
+ok('a paste of one field with new words over an answer marks it changed, requirements or not; it marks nothing as earlier', () => {
+  const org = (text) => [{ field: 'organization', label: 'Organization', text }];
+  const { piece, ids } = pasted(reqs(['One.', 'Two.'], org('Fund')));
+  W.set(piece, ids[2].a, 'text', 'About them.', st());
+  const r = W.refreshPrompts(piece, reqs([], org('The Fund, Inc.')), st());
+  assert.deepEqual([r.marked.length, r.out.length, r.kept.length, r.hidden.length], [1, 0, 0, 0]);
+  assert.deepEqual(fields(piece), ['details', 'details-2', 'organization:changed']);
+});
+
+ok('an older reader’s file: the marks are not in it, and a device that holds them has more than the file, so it sends them again', () => {
+  const now = pasted(reqs(['One.', 'Two.', 'Three.']));
+  W.set(now.piece, now.ids[2].a, 'text', 'Answered.', st());
+  W.refreshPrompts(now.piece, reqs(['One.']), st());
+  // The file as a reader from before 23 November writes it: no `drop`, no `stale`.
+  const file = structuredClone(now.state);
+  for (const b of Object.values(file.pieces[now.piece.id].b)) { delete b.drop; if (b.emb?.[0]?.stale) delete b.emb[0].stale; }
+  // A device that reads only that file shows the parts again, unmarked (known: said in REVIEW.md), with nothing lost.
+  assert.deepEqual(fields(W.parse(JSON.stringify(file)).pieces[now.piece.id]), ['details', 'details-2', 'details-3']);
+  // The device that pasted (or any that had its copy) brings the two together to what it had, which is not the file:
+  // that difference is what makes the reader send it (wrLoad's `more`, wrSendOnce's merge).
+  const merged = W.merge(now.state, W.parse(JSON.stringify(file)));
+  same(merged, now.state); same(merged, W.merge(W.parse(JSON.stringify(file)), now.state));
+  assert.notEqual(JSON.stringify(merged), JSON.stringify(W.parse(JSON.stringify(file))));
+  assert.deepEqual(fields(merged.pieces[now.piece.id]), ['details', 'details-3:earlier']);
+});
+
 console.log(`writings: ${n} checks passed`);

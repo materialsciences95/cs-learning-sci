@@ -46,13 +46,19 @@ writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
 writeFileSync(join(ws, 'maths', 'Rosen Discrete Maths.pdf'), NEW);              // the one chosen
 writeFileSync(join(ws, 'old', 'Rosen Discrete Maths (1).pdf'), OLD);            // the same ending: replaced at its path
 writeFileSync(join(ws, 'books', 'rosen-discrete-maths.md'), '# Rosen\n\nThe notes taken as markdown.\n');   // another ending: replaced beside it as .pdf
+// A file another program keeps (js/keptby.js; 23 November 2026): the job app's attachment with the old version's very
+// bytes, and one with the chosen one's. Neither is a version of the document, and neither is touched.
+const ATT = `Apps/JobAppApp/attachments/${sha(OLD)}.bin`, ATT2 = `Apps/JobAppApp/attachments/${sha(NEW)}.bin`;
+mkdirSync(join(ws, 'Apps', 'JobAppApp', 'attachments'), { recursive: true });
+writeFileSync(join(ws, ATT), OLD);
+writeFileSync(join(ws, ATT2), NEW);
 const A = 'maths/Rosen Discrete Maths.pdf', B = 'old/Rosen Discrete Maths (1).pdf', C = 'books/rosen-discrete-maths.md', C2 = 'books/rosen-discrete-maths.pdf';
 
 let server;
 async function startHub() {
   const hubd = process.env.HUBD || join(repo, 'server-cpp', process.platform === 'win32' ? 'hubd.exe' : 'hubd');
   if (!existsSync(hubd)) throw new Error(`no server at ${hubd}: build it first (cd server-cpp && make)`);
-  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', join(work, 'state'), '--workspaces', join(work, 'workspaces')], { stdio: 'ignore' });
+  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', join(work, 'state'), '--workspaces', join(work, 'workspaces'), '--index-settle', '0'], { stdio: 'ignore' });
   for (let i = 0; i < 50; i++) { try { if ((await fetch(base + '/')).ok) return; } catch { /* not yet */ } await new Promise((ok) => setTimeout(ok, 200)); }
   throw new Error('the hub did not start');
 }
@@ -121,6 +127,16 @@ try {
   check(sha(readFileSync(join(ws, B))) === sha(NEW), 'the version with the same ending is now the chosen one, at its own path');
   check(!existsSync(join(ws, C)) && existsSync(join(ws, C2)) && sha(readFileSync(join(ws, C2))) === sha(NEW), 'the one with another ending went, and the chosen one is beside where it was, under its name');
   check(sha(readFileSync(join(ws, A))) === sha(NEW), 'the chosen one is as it was');
+  check(sha(readFileSync(join(ws, ATT))) === sha(OLD) && sha(readFileSync(join(ws, ATT2))) === sha(NEW) && !ask.lines.some((l) => /JobAppApp|attachments/.test(l)), 'the job app\'s files with the same bytes were never in the set, and are as they were');
+  {
+    // The hub's own answer, once its pass has been over the workspace: the same bytes are a set, without the job app's files.
+    let same = { sets: [] };
+    for (let i = 0; i < 60; i++) { const ix = await (await fetch(base + '/api/index')).json(); same = await (await fetch(base + '/api/same')).json(); if (ix.whole && same.sets.some((x) => x.includes(A))) break; await new Promise((ok) => setTimeout(ok, 500)); }
+    const mine = same.sets.find((x) => x.includes(A)) || [];
+    check(mine.includes(B) && mine.includes(C2) && !same.sets.some((x) => x.some((q) => /JobAppApp/i.test(q))), `the hub's sets of the same bytes hold the user's three and none of the job app's (${JSON.stringify(same.sets)})`);
+    const files = await (await fetch(base + '/api/files?path=' + encodeURIComponent('Apps/JobAppApp/attachments'))).json();
+    check(files.length === 2, `its files are still listed to it (${files.length})`);
+  }
   const removed = await (await fetch(base + '/api/removed')).json();
   check([B, C].every((x) => removed.some((r) => r.from === x)), `what was replaced is kept aside, to be put back (${removed.map((r) => r.from).join(', ')})`);
   const after = await keptSize(B);

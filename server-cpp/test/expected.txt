@@ -1656,6 +1656,53 @@ mg/other.md 7 5b31751d7ad9 old drive True
 [['mg/by hand.md', 'mg/plain.md', 'up/fresh.md']]
 ## origin of a file of the pass
 mg/by hand.md 65a18cf9a07a False False
+## another program's file, sent
+200 {"root": "<root>", "saved": true, "sha256": "4a01fb4b816349cf607dbf9f120c8b8761d165371e058b0f5fee1ab8e542e4c9"}
+## its file read back
+200 # My CV, the same bytes
+## its bytes are not 'here already'
+200 {}
+## my file, merging: written
+200 {"root": "<root>", "saved": true, "sha256": "4a01fb4b816349cf607dbf9f120c8b8761d165371e058b0f5fee1ab8e542e4c9"}
+## my file is there
+200 
+## its bytes are here now, as mine
+200 {"same": "mg/cv.md"}
+## my copy, merging: into mine
+200 {"root": "<root>", "same": "mg/cv.md", "sha256": "4a01fb4b816349cf607dbf9f120c8b8761d165371e058b0f5fee1ab8e542e4c9"}
+## my letter
+200 {"root": "<root>", "saved": true, "sha256": "f47e2feeccbabeea6c6f15fe005a0b71660f1049d3fddc8e49c0d53d85e2bf11"}
+## its file with my bytes, merging
+200 {"root": "<root>", "saved": true, "sha256": "f47e2feeccbabeea6c6f15fe005a0b71660f1049d3fddc8e49c0d53d85e2bf11"}
+## that one is written too
+200 
+## a page in its folder, sent
+200 {"root": "<root>", "saved": true, "sha256": "34846c00b4ce427cdfe28ead5c56a1cb200291c9bc96d8cbf4ab3d8491896b0c"}
+## its folder, listed as files
+[('4a01fb4b', 23), ('f47e2fee', 18)]
+## its folder, never documents
+[]
+## its folder, never searched
+200 []
+## its files, in no set of the same bytes
+[] []
+## its folder, removed as a folder: no
+409 {"error": "another program keeps files in this folder"}
+## nor the folder that holds it
+409 {"error": "another program keeps files in this folder"}
+## nor a part of it
+409 {"error": "another program keeps files in this folder"}
+## its file is still there
+200 
+## a folder beside it is removed
+200 
+## details for its file: none taken
+[]
+nothing written
+## its file taken off by it
+200 {"removed": "Apps/JobAppApp/sync/readme.md", "undo": "<undo>"}
+## and gone
+404 
 ## origin, hidden in a folder
 404 
 ## origin of an upload

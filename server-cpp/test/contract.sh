@@ -569,6 +569,39 @@ for l in open(sys.argv[1]):
   echo "## origin of a file of the pass"; curl -s -b "$JAR" "$B/api/origin?path=mg/by%20hand.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(o["path"], o.get("sha256","")[:12], "at" in o, "from" in o)'
   rm -f "$R/mg/by hand.md"
   kill $EV 2>/dev/null; wait $EV 2>/dev/null
+  # A folder another program keeps (API.md, "A folder another program keeps: Apps/JobAppApp/"; 23 November 2026): the job
+  # app's companion sends its files as any upload, reads them back, lists them and takes them off; they are never the
+  # user's documents: not listed, not searched, in no set of the same bytes, and no upload is merged into one, or out of
+  # its folder into the user's.
+  CV_SHA=$(printf '# My CV, the same bytes' | sha256sum | cut -c1-64)
+  LETTER_SHA=$(printf '# A letter of mine' | sha256sum | cut -c1-64)
+  req "another program's file, sent"       body -X POST -H 'Content-Type: application/octet-stream' --data-binary '# My CV, the same bytes' "$B/api/upload?path=Apps/JobAppApp/attachments/$CV_SHA.bin"
+  req "its file read back"                 body "$B/raw/Apps/JobAppApp/attachments/$CV_SHA.bin"
+  req "its bytes are not 'here already'"   body "$B/api/have?sha256=$CV_SHA&size=23"
+  req "my file, merging: written"          body -X POST --data-binary '# My CV, the same bytes' "$B/api/upload?path=mg/cv.md&merge=1"
+  req "my file is there"                   status-only "$B/raw/mg/cv.md"
+  req "its bytes are here now, as mine"    body "$B/api/have?sha256=$CV_SHA&size=23"
+  req "my copy, merging: into mine"        body -X POST --data-binary '# My CV, the same bytes' "$B/api/upload?path=mg/cv%20again.md&merge=1"
+  req "my letter"                          body -X POST --data-binary '# A letter of mine' "$B/api/upload?path=mg/letter.md"
+  req "its file with my bytes, merging"    body -X POST --data-binary '# A letter of mine' "$B/api/upload?path=Apps/JobAppApp/attachments/$LETTER_SHA.bin&merge=1"
+  req "that one is written too"            status-only "$B/raw/Apps/JobAppApp/attachments/$LETTER_SHA.bin"
+  req "a page in its folder, sent"         body -X POST --data-binary '# zzkeptword in its folder' "$B/api/upload?path=Apps/JobAppApp/sync/readme.md"
+  echo "## its folder, listed as files"; curl -s -b "$JAR" "$B/api/files?path=Apps/JobAppApp/attachments" | "$PY" -c 'import sys,json; L=json.load(sys.stdin); print(sorted((e["path"].split("/")[-1][:8], e["size"]) for e in L))'
+  echo "## its folder, never documents"; curl -s -b "$JAR" "$B/api/docs" | "$PY" -c 'import sys,json; print([d["path"] for d in json.load(sys.stdin) if d["path"].lower().startswith("apps/jobappapp")])'
+  req "its folder, never searched"         body "$B/api/search?q=zzkeptword"
+  echo "## its files, in no set of the same bytes"; curl -s -b "$JAR" "$B/api/same" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print([s for s in o["sets"] if any("JobAppApp" in p for p in s)], [s for s in o["sets"] if "mg/cv.md" in s or "mg/letter.md" in s])'
+  # Its folder is not removed as a folder of the user's, nor a folder that holds it; one beside it is, as ever. No
+  # details (so no name in the hub) are taken for a file of its.
+  req "its folder, removed as a folder: no" body -X DELETE "$B/api/folder?path=Apps/JobAppApp"
+  req "nor the folder that holds it"       body -X DELETE "$B/api/folder?path=Apps"
+  req "nor a part of it"                   body -X DELETE "$B/api/folder?path=Apps/JobAppApp/sync"
+  req "its file is still there"            status-only "$B/raw/Apps/JobAppApp/attachments/$CV_SHA.bin"
+  mkdir -p "$R/Apps/Beside"; echo '# beside' > "$R/Apps/Beside/a.md"
+  req "a folder beside it is removed"      status-only -X DELETE "$B/api/folder?path=Apps/Beside"
+  echo "## details for its file: none taken"; curl -s -b "$JAR" -X PUT -H 'Content-Type: application/json' -d "{\"items\":[{\"path\":\"Apps/JobAppApp/attachments/$CV_SHA.bin\",\"fields\":{\"name\":\"Mine\"},\"at\":\"0001760000000000-0000-test\"}]}" "$B/api/meta" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(o.get("items"))'; test -e "$R/.hub-meta.jsonl" && echo "an entry was written" || echo "nothing written"
+  req "its file taken off by it"           body -X DELETE "$B/api/file?path=Apps/JobAppApp/sync/readme.md"
+  req "and gone"                           status-only "$B/raw/Apps/JobAppApp/sync/readme.md"
+  rm -rf "$R/Apps/JobAppApp" "$R/mg/cv.md" "$R/mg/letter.md"; rmdir "$R/Apps" 2>/dev/null
   printf 'x' > "$R/mg/.x"
   req "origin, hidden in a folder"    status-only "$B/api/origin?path=mg/.x"
   rm -f "$R/mg/.x"

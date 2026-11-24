@@ -8,6 +8,7 @@ import {
   rowOf, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, overLimits, HUB_TAGS_MOST, HUB_TAG_ITEMS_EACH, HUB_TAG_ITEMS_ALL, HUB_COLLS_MOST, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
   afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern,
 } from '../js/organize.js';
+import { keptBy, keptSays, holdsKept, withoutKept } from '../js/keptby.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -179,6 +180,44 @@ check(APPLY_STEPS.indexOf('names') > APPLY_STEPS.indexOf('details') && APPLY_STE
   const src = readFileSync(new URL('../../server-cpp/src/hub.cpp', import.meta.url), 'utf8');
   const m = /TAGS_MOST = (\d+), TAG_ITEMS_EACH = (\d+), TAG_ITEMS_ALL = (\d+)/.exec(src), c = /static const int COLLS_MOST = (\d+)/.exec(src);
   check(!!m && !!c && eq([+m[1], +m[2], +m[3], +c[1]], [HUB_TAGS_MOST, HUB_TAG_ITEMS_EACH, HUB_TAG_ITEMS_ALL, HUB_COLLS_MOST]), 'limits: the same numbers as the server’s (hub.cpp)');
+}
+
+// A file another program keeps in the workspace (js/keptby.js; 23 November 2026: the job app's Apps/JobAppApp/): a line
+// of the table saying whose, and nothing of a draft may name it.
+{
+  const SHA = 'ab'.repeat(32), ATT = `Apps/JobAppApp/attachments/${SHA}.bin`, SYNC = `Apps/JobAppApp/sync/${'cd'.repeat(32)}.bin`, CV = 'papers/cv.pdf';
+  check(keptBy(ATT)?.id === 'job-app' && keptBy(SYNC) && keptBy('apps/jobappapp/x.bin') && keptBy('Apps/JobAppApp'), 'the job app\'s folder and what is in it are its own, whatever the case');
+  check(!keptBy('Apps/JobAppApp 2/x.bin') && !keptBy('Apps/Writings/writings.json') && !keptBy('Apps/YouTube Shelf/youtube-shelf.json') && !keptBy('x/Apps/JobAppApp/y.bin') && !keptBy('') && !keptBy(null), 'a folder named alike, the hub\'s own apps\' files and the same name deeper are not');
+  check(keptSays(ATT) === 'kept by the job app' && keptSays(CV) === '', 'what a line says of it');
+  check(holdsKept('Apps')?.id === 'job-app' && holdsKept('apps/') && holdsKept('Apps/JobAppApp') && holdsKept('Apps/JobAppApp/sync') && !holdsKept('Apps/Writings') && !holdsKept('App') && !holdsKept('Apps/JobAppApp 2') && !holdsKept('papers') && !holdsKept(''), 'a folder that is its folder, is in it or holds it is not one to remove whole; one beside it is');
+  check(eq(withoutKept([[CV, ATT], [CV, 'old/cv.pdf', ATT], [ATT, SYNC], 'x', null]), [[CV, 'old/cv.pdf']]), 'sets of the same bytes without them: a set left with one path is none');
+  const kd = emptyDraft(1);
+  addTags(kd, [ATT, CV], ['jobs']); dropTags(kd, [ATT], ['old']); setFields(kd, [ATT, CV], { title: 'CV' }); setNames(kd, { [ATT]: 'cv.bin', [CV]: 'My CV.pdf' });
+  const kc = newCollection(kd, { name: 'Jobs', paths: [ATT, CV] }, () => 'k1');
+  addToNew(kd, 'k1', [SYNC]);
+  markRemove(kd, [ATT, SYNC]);
+  keepHash(kd, ATT, { sha256: SHA, size: 9 }); keepHash(kd, CV, { sha256: SHA, size: 9 }); keepHash(kd, 'old/cv.pdf', { sha256: SHA, size: 9 });
+  check(!kd.add[ATT] && !kd.drop[ATT] && !kd.meta[ATT] && !kd.names[ATT] && !kd.hashes[ATT] && eq(kc.paths, [CV]) && kd.remove.length === 0, 'no tag, detail, name, collection, hash or removal is held for one');
+  check(eq(kd.add[CV], ['jobs']) && kd.meta[CV].title === 'CV' && kd.names[CV] === 'My CV.pdf' && kd.hashes[CV], 'the user\'s own file beside it is held as ever');
+  check(sayAlike(kd, [ATT, CV]) === false && kd.alike.same.length === 0, 'never said a version of a document');
+  // A draft kept before the rule, or changed by hand, is shed of them when read.
+  const old = keepable(emptyDraft(1));
+  old.add[ATT] = ['x']; old.meta[ATT] = { title: 'x' }; old.names[ATT] = 'x.bin'; old.remove = [ATT, 'old/cv.pdf']; old.hashes[ATT] = { sha256: SHA, size: 9, changed: 0 };
+  old.colls = [{ id: 'c1', name: 'C', tags: [], paths: [ATT, CV] }]; old.alike = { same: [[ATT, CV], [CV, 'old/cv.pdf', ATT]], apart: [[ATT, CV]] }; old.view = { sel: [ATT, CV] };
+  const shed = validDraft(old);
+  check(!shed.add[ATT] && !shed.meta[ATT] && !shed.names[ATT] && !shed.hashes[ATT] && eq(shed.remove, ['old/cv.pdf']) && eq(shed.colls[0].paths, [CV]) && eq(shed.alike.same, [[CV, 'old/cv.pdf']]) && shed.alike.apart.length === 0 && eq(shed.view.sel, [CV]), `a draft read back holds nothing of them (${JSON.stringify([shed.remove, shed.alike, shed.view.sel])})`);
+  // Even a draft that got one past both: the plan takes none off.
+  const forced = emptyDraft(1); forced.remove.push(ATT, 'old/cv.pdf');
+  check(eq(planApply(forced, { exists: () => true }).remove, ['old/cv.pdf']), 'the plan never takes one off, whatever the draft holds');
+  // The table: its line says whose, with nothing else on it; it is in no set.
+  const ctx = { draft: kd, kind: () => 'pdf', tags: () => [{ tag: 'apps', how: 'folder' }], details: () => ({ title: 'T' }), exact: () => 3, similar: () => 4 };
+  const row = rowOf({ path: ATT, size: 9, changed: 5, added: 4, opened: 6 }, ctx), mine = rowOf({ path: CV, size: 9, changed: 5 }, ctx), other = rowOf({ path: 'old/cv.pdf', size: 9, changed: 5 }, ctx);
+  check(row.keptBy === 'kept by the job app' && row.kind === 'other' && row.tags.length === 0 && eq(row.details, {}) && row.exact === -1 && row.similar === -1 && !row.pending && !row.remove && row.size === 9, `its line: whose it is, its size, and nothing else (${JSON.stringify(row)})`);
+  check(mine.keptBy === '' && mine.exact === 3 && mine.tags.length === 1, 'another line is as ever');
+  check(eq(sameSize([row, mine]), []) && eq(sameSize([row, mine, other]).map((g) => g.paths), [['old/cv.pdf', CV]]), 'never one of the files of one size to check by content');
+  check(eq(exactSets({ [ATT]: { sha256: SHA, size: 9 }, [CV]: { sha256: SHA, size: 9 } }), []) && eq(exactSets({ [ATT]: { sha256: SHA, size: 9 }, [CV]: { sha256: SHA, size: 9 }, 'old/cv.pdf': { sha256: SHA, size: 9 } })[0].paths, ['old/cv.pdf', CV]), 'never a member of a set of exact copies');
+  check(keeperOf([ATT, 'a/b/c/deep.pdf']) === 'a/b/c/deep.pdf', 'never the copy "kept" of a set (so never what the others are taken off for)');
+  check(filterRows([row, mine], { show: 'untagged' }).length === 0 && eq(filterRows([row, mine], { q: 'kept by the job' }).map((r) => r.path), [ATT]), 'not among the files with no tag; found by whose it is');
 }
 
 console.log(`${n - bad} of ${n} checks passed`);

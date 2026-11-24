@@ -14,6 +14,7 @@ import { ID, newId } from './collections.js';
 import { asTag } from './uploads.js';
 import { cleanName as cleanFileName } from './rename.js';
 import { parse as parseTerms, termIn } from './find.js';
+import { keptBy, keptSays } from './keptby.js';
 
 // Bounds: a draft lives in the device's small store (mirrored into IndexedDB), so it may not grow with the library.
 export const PATHS_MOST = 5000;          // files a draft may hold tag changes for, and details for (each)
@@ -40,6 +41,20 @@ const sameTag = (a, b) => fold(a) === fold(b);
 // Every key of a plain object, never through its prototype (a path called "__proto__" is a path like any other).
 const own = (o) => Object.keys(o).filter((k) => Object.prototype.hasOwnProperty.call(o, k));
 const dict = () => Object.create(null);
+// A file another program keeps in the workspace (js/keptby.js: the job app's Apps/JobAppApp/) is in the table, and
+// nothing in a draft may name it: not a tag, a detail, a name, a collection, a set of versions, a copy to take off.
+// Every way into the draft passes its paths through `ours`, and a draft read back is shed of them (`shed`).
+const theirs = (p) => !!keptBy(p);
+const ours = (paths) => (Array.isArray(paths) ? paths : [...paths]).filter((p) => !theirs(p));
+function shed(d) {
+  for (const part of [d.add, d.drop, d.meta, d.names, d.hashes]) for (const p of own(part)) if (theirs(p)) delete part[p];
+  d.remove = ours(d.remove);
+  for (const c of d.colls) c.paths = ours(c.paths);
+  d.alike.same = d.alike.same.map(ours).filter((l) => l.length >= 2);
+  d.alike.apart = d.alike.apart.filter((l) => !l.some(theirs));
+  if (Array.isArray(d.view?.sel)) d.view.sel = ours(d.view.sel);
+  return d;
+}
 
 export function emptyDraft(now = Date.now()) {
   return { v: 1, at: now, add: dict(), drop: dict(), meta: dict(), names: dict(), renames: [], colls: [], alike: { same: [], apart: [] }, remove: [], hashes: dict(), view: {} };
@@ -112,7 +127,7 @@ export function validDraft(raw, now = Date.now()) {
     // What a run stopped part way had done and said so far (the tags renamed, the lines for the record): text only.
     said: (Array.isArray(d.applying.said) ? d.applying.said : []).filter((s) => typeof s === 'string').slice(0, 40).map((s) => s.slice(0, 2000)), removed: Number.isInteger(d.applying.removed) && d.applying.removed > 0 ? d.applying.removed : 0, renamed: (Array.isArray(d.applying.renamed) ? d.applying.renamed : []).filter((s) => typeof s === 'string').slice(0, RENAMES_MOST).map((s) => s.slice(0, 400)) };
   if (d.last && typeof d.last === 'object') out.last = { at: Number.isFinite(d.last.at) ? d.last.at : 0, copy: typeof d.last.copy === 'string' ? d.last.copy : '', said: (Array.isArray(d.last.said) ? d.last.said : []).filter((s) => typeof s === 'string').slice(0, 40) };
-  return out;
+  return shed(out);   // a draft kept before the rule, or by hand: nothing of another program's files stays in it
 }
 
 // ---- changing the draft (each returns the draft, changed in place) -------------------------------------------------
@@ -128,6 +143,7 @@ const takeFrom = (into, p, tag) => {
 // how many paths could not be held (past PATHS_MOST).
 export function addTags(d, paths, tags) {
   let over = 0;
+  paths = ours(paths);
   for (const raw of tags) {
     const tag = cleanName(raw);
     if (!tag) continue;
@@ -144,6 +160,7 @@ export function addTags(d, paths, tags) {
 // that was only to be put on is no longer put on.
 export function dropTags(d, paths, tags) {
   let over = 0;
+  paths = ours(paths);
   for (const raw of tags) {
     const tag = cleanName(raw);
     if (!tag) continue;
@@ -160,7 +177,7 @@ export function dropTags(d, paths, tags) {
 // value takes that field out of the draft (back to what the hub has).
 export function setFields(d, paths, fields) {
   let over = 0;
-  for (const p of paths) {
+  for (const p of ours(paths)) {
     if (!d.meta[p] && own(d.meta).length >= PATHS_MOST) { over++; continue; }
     const m = { ...(d.meta[p] || {}) };
     for (const f of FIELDS) {
@@ -179,7 +196,7 @@ export function setFields(d, paths, fields) {
 export function setNames(d, names) {
   let over = 0;
   for (const [p, raw] of Object.entries(names)) {
-    if (!plain(p)) continue;
+    if (!plain(p) || theirs(p)) continue;
     const n = raw == null || raw === '' ? '' : cleanFileName(raw);
     if (!n) { delete d.names[p]; continue; }
     if (!d.names[p] && own(d.names).length >= PATHS_MOST) { over++; continue; }
@@ -211,7 +228,7 @@ export function through(tag, renames = []) {
 export function newCollection(d, { name, tags = [], paths = [] }, makeId = newId) {
   name = String(name || '').trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 100);
   if (!name || d.colls.length >= COLLS_MOST) return null;
-  const c = { id: makeId(), name, tags: [], paths: [...new Set(paths.filter((p) => plain(p)))].slice(0, COLL_PATHS_MOST) };
+  const c = { id: makeId(), name, tags: [], paths: [...new Set(ours(paths).filter((p) => plain(p)))].slice(0, COLL_PATHS_MOST) };
   for (const t of tags) { const n = cleanName(t); if (n && !c.tags.some((x) => sameTag(x, n)) && c.tags.length < COLL_TAGS_MOST) c.tags.push(n); }
   d.colls.push(c);
   return c;
@@ -222,12 +239,12 @@ export function addToNew(d, id, paths) {
   if (!c) return 0;
   const had = new Set(c.paths);
   let n = 0;
-  for (const p of paths) if (plain(p) && !had.has(p) && c.paths.length < COLL_PATHS_MOST) { c.paths.push(p); had.add(p); n++; }
+  for (const p of ours(paths)) if (plain(p) && !had.has(p) && c.paths.length < COLL_PATHS_MOST) { c.paths.push(p); had.add(p); n++; }
   return n;
 }
 // Versions of one document (`same`), or two files that are not (`apart`): what the reader keeps as hub.json's "alike".
 export function sayAlike(d, paths, same = true) {
-  paths = [...new Set(paths.filter((p) => plain(p)))];
+  paths = [...new Set(ours(paths).filter((p) => plain(p)))];
   if (paths.length < 2) return false;
   if (same) {
     d.alike.apart = d.alike.apart.filter(([a, b]) => !(paths.includes(a) && paths.includes(b)));
@@ -243,13 +260,14 @@ export function sayAlike(d, paths, same = true) {
 export function markRemove(d, paths, on = true) {
   for (const p of paths) {
     if (!plain(p)) continue;
+    if (on && theirs(p)) continue;   // never a file another program keeps
     if (on) { if (!d.remove.includes(p) && d.remove.length < REMOVE_MOST) d.remove.push(p); }
     else d.remove = d.remove.filter((x) => x !== p);
   }
 }
 // What "check by content" found, kept until the file changes.
 export function keepHash(d, path, { sha256, size, changed = 0 }) {
-  if (!plain(path) || !/^[0-9a-f]{64}$/.test(sha256 || '') || !Number.isFinite(size)) return;
+  if (!plain(path) || theirs(path) || !/^[0-9a-f]{64}$/.test(sha256 || '') || !Number.isFinite(size)) return;
   delete d.hashes[path];
   d.hashes[path] = { sha256, size, changed };
   const keys = own(d.hashes);
@@ -268,8 +286,18 @@ export const folderOf = (path) => { const at = String(path).lastIndexOf('/'); re
 //            exact(path) → set number or -1, similar(path) → set number or -1, draft,
 //            removing, inColl: Sets of the draft's copies to remove and files put in its collections (rowSets), so a
 //            table of thousands does not look through the draft once a line }
+// A file another program keeps (js/keptby.js) is a line too, with `keptBy` saying whose ("kept by the job app") and
+// nothing else of the hub's on it: no tag, detail, name, set or change.
 export function rowOf(item, ctx) {
   const d = ctx.draft || emptyDraft(), path = item.path, renames = d.renames;
+  if (theirs(path)) {
+    return {
+      path, name: item.name || path.split('/').pop(), folder: folderOf(path), top: topOf(path), kind: 'other', type: typeOf(path),
+      size: Number.isFinite(item.size) ? item.size : null, changed: item.changed || 0,
+      added: Number.isFinite(item.added) && item.added > 0 ? item.added : null, opened: null,
+      tags: [], adds: [], details: {}, edited: [], newName: null, exact: -1, similar: -1, remove: false, pending: false, keptBy: keptSays(path),
+    };
+  }
   const held = (ctx.tags?.(path) || []).map((t) => ({ ...t, tag: through(t.tag, renames) }));
   const drops = (d.drop[path] || []).map((t) => through(t, renames));
   const adds = (d.add[path] || []).map((t) => through(t, renames)).filter((t) => !held.some((h) => sameTag(h.tag, t)));
@@ -282,7 +310,7 @@ export function rowOf(item, ctx) {
     added: Number.isFinite(item.added) && item.added > 0 ? item.added : null, opened: Number.isFinite(item.opened) && item.opened > 0 ? item.opened : null,
     tags, adds, details: { ...now, ...mine }, edited: Object.keys(mine), newName: d.names[path] || null,
     exact: ctx.exact?.(path) ?? -1, similar: ctx.similar?.(path) ?? -1,
-    remove: removing,
+    remove: removing, keptBy: '',
     pending: adds.length > 0 || tags.some((t) => t.off) || Object.keys(mine).length > 0 || removing || inColl || !!d.names[path],
   };
 }
@@ -301,7 +329,7 @@ export function filterRows(rows, f = {}) {
     if (f.top === '/' ? r.top !== '' : f.top && r.top !== f.top) return false;
     const live = [...r.tags.filter((t) => !t.off).map((t) => t.tag), ...r.adds];
     switch (f.show) {
-      case 'untagged': if (live.length) return false; break;
+      case 'untagged': if (live.length || r.keptBy) return false; break;   // another program's file takes no tag
       case 'changed': if (!r.pending) return false; break;
       case 'exact': if (r.exact < 0) return false; break;
       case 'similar': if (r.similar < 0) return false; break;
@@ -311,7 +339,7 @@ export function filterRows(rows, f = {}) {
     let hits = 0;
     for (const t of tagsAsked) if (live.some((x) => isUnder(x, t) || fold(x).includes(fold(t)))) hits++;
     if (terms.length) {
-      const hay = [r.path, r.name, r.newName || '', r.type, ...live.map((x) => '#' + x), ...Object.values(r.details)].join(' ').toLowerCase();
+      const hay = [r.path, r.name, r.newName || '', r.type, r.keptBy || '', ...live.map((x) => '#' + x), ...Object.values(r.details)].join(' ').toLowerCase();
       for (const t of terms) if (termIn(t, hay)) hits++;
     }
     return any ? hits > 0 : hits === asked;
@@ -341,26 +369,27 @@ export function sortRows(rows, sort = { col: 'folder', dir: 1 }, keys = {}) {
 
 // ---- duplicates ----------------------------------------------------------------------------------------------------
 // Files that may be the same bytes: those of one size, two or more, the largest first (where a second copy costs
-// most). Only these are worth asking the hub's SHA-256 of; the same size alone never says they are the same.
+// most). Only these are worth asking the hub's SHA-256 of; the same size alone never says they are the same. A file
+// another program keeps is never one of them, so it is never hashed for a set, shown in one or offered to take off.
 export function sameSize(rows, { least = 1 } = {}) {
   const by = new Map();
-  for (const r of rows) if (Number.isFinite(r.size) && r.size >= least) (by.get(r.size) || by.set(r.size, []).get(r.size)).push(r.path);
+  for (const r of rows) if (!r.keptBy && !theirs(r.path) && Number.isFinite(r.size) && r.size >= least) (by.get(r.size) || by.set(r.size, []).get(r.size)).push(r.path);
   return [...by.entries()].filter(([, l]) => l.length > 1).sort((a, b) => b[0] - a[0]).map(([size, paths]) => ({ size, paths: paths.sort(natural) }));
 }
 // The sets of exact copies among what was checked: the same SHA-256 and the same size, two or more paths each.
 export function exactSets(hashes, alive = null) {
   const by = new Map();
   for (const p of own(hashes)) {
-    if (alive && !alive.has(p)) continue;
+    if ((alive && !alive.has(p)) || theirs(p)) continue;
     const h = hashes[p], k = h.sha256 + ':' + h.size;
     (by.get(k) || by.set(k, { sha256: h.sha256, size: h.size, paths: [] }).get(k)).paths.push(p);
   }
   return [...by.values()].filter((s) => s.paths.length > 1).map((s) => ({ ...s, paths: s.paths.sort(natural) })).sort((a, b) => b.size - a.size || natural(a.paths[0], b.paths[0]));
 }
-// Which copy of a set to keep, by default: the one with the most notes, then one kept on this device, then the one
+// Which copy of a set to keep, by default (never a file another program keeps): the one with the most notes, then one kept on this device, then the one
 // whose folder is shortest (likely the one filed), then the oldest name. `facts(path)` → { notes, kept }.
 export function keeperOf(paths, facts = () => ({})) {
-  return [...paths].sort((a, b) => {
+  return ours(paths).sort((a, b) => {
     const x = facts(a), y = facts(b);
     return (y.notes || 0) - (x.notes || 0) || (y.kept ? 1 : 0) - (x.kept ? 1 : 0) || a.split('/').length - b.split('/').length || natural(a, b);
   })[0];
@@ -416,7 +445,7 @@ export function planApply(d, ctx = {}) {
   const names = [];
   for (const p of own(d.names)) { if (!exists(p)) { gone.add(p); continue; } if ((ctx.nameOf?.(p) || '') !== d.names[p]) names.push({ path: p, name: d.names[p] }); }
   const keepNotes = [], remove = [];
-  for (const p of d.remove) { if (!exists(p)) gone.add(p); else if ((ctx.notes?.(p) || 0) > 0) keepNotes.push(p); else remove.push(p); }
+  for (const p of d.remove) { if (theirs(p)) continue; if (!exists(p)) gone.add(p); else if ((ctx.notes?.(p) || 0) > 0) keepNotes.push(p); else remove.push(p); }
   const plan = {
     renames, put: [...put.values()], out: [...out.values()], notOut: [...notOut.values()], colls, meta: [...byFields.values()], names, alike, remove, keepNotes, gone: [...gone].sort(natural),
   };

@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
+import Weave from '../js/weave.js';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
@@ -258,6 +259,213 @@ const savedLine = (p) => p.evaluate(() => document.getElementById('saved').textC
 
 // ---- the checks ---------------------------------------------------------------------------
 const checks = [
+  ['desktop full screen and close shortcuts', async (t) => {
+    const p = await page(t), doc = 'c-lessons-project/README.md';
+    await open(p, doc);
+    await p.evaluate(async (doc) => {
+      const { store } = await import('/local.js');
+      store.set('layout:' + store.get('hub:config').root, { panes: [{ tabs: [doc], active: doc }], active: 0 });
+    }, doc);
+    await p.reload();
+    await until(p, () => document.querySelectorAll('.pane.active .tab').length === 1);
+    await p.keyboard.press('Control+4');
+    await until(p, () => !!document.fullscreenElement);
+    check(t, await p.evaluate(() => !!document.fullscreenElement), 'Ctrl+4 enters full screen');
+    await p.keyboard.press('Control+4');
+    await until(p, () => !document.fullscreenElement);
+    check(t, await p.evaluate(() => !document.fullscreenElement), 'Ctrl+4 leaves full screen');
+    const prevented = await p.evaluate(() => {
+      const event = new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', ctrlKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(event); return event.defaultPrevented;
+    });
+    await until(p, (doc) => document.querySelector('.pane.active .tab.active')?.title !== doc, doc);
+    await until(p, () => !!document.querySelector('.pane.active .library.home'));   // the front page is drawn a moment after its tab (the pane is "loading" until then)
+    check(t, prevented && await p.evaluate(() => !!document.querySelector('.pane.active .library.home')), 'Ctrl+W is consumed and the last tab returns Home');
+    await open(p, 'app:writings');
+    const f = p.frameLocator('iframe.hubApp[data-app="writings"]');
+    await f.locator('#status').filter({ hasText: /./ }).waitFor();
+    await f.locator('#title').fill('Close shortcut draft');
+    await f.locator('#title').dispatchEvent('keydown', { code: 'KeyW', key: 'w', ctrlKey: true, bubbles: true, cancelable: true });
+    await until(p, () => !document.querySelector('iframe.hubApp[data-app="writings"]'));
+    const file = join(ws, 'Apps', 'Writings', 'writings.json');
+    for (let i = 0; i < 100 && !(existsSync(file) && readFileSync(file, 'utf8').includes('Close shortcut draft')); i++) await p.waitForTimeout(100);
+    check(t, existsSync(file) && readFileSync(file, 'utf8').includes('Close shortcut draft'), 'Ctrl+W inside Writings flushes the draft before closing its tab');
+
+  }],
+  ['Writings application prompts', async (t) => {
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+    const roundupPath = 'Funding/Research fellowship roundup.md';
+    mkdirSync(join(ws, 'Funding'), { recursive: true });
+    writeFileSync(join(ws, roundupPath), '# Research fellowship roundup\n\nA grant to pursue.\n');
+    const applicationUrl = 'https://notebook.example/?application=grant-1';
+    const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Research fellowship', roundupPath, applicationUrl, prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+    for (const opts of [COMPUTER, PHONE]) {
+      const p = await page(t, opts); await open(p, 'app:writings');
+      const f = p.frameLocator('iframe.hubApp[data-app="writings"]');
+      await f.locator('#status').filter({ hasText: /./ }).waitFor();
+      await f.locator('#body').evaluate((body, text) => {
+        const data = new DataTransfer(); data.setData('text/plain', text);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, payload);
+      const prompt = f.locator('.application-prompt').last();
+      await prompt.filter({ hasText: 'Describe your research' }).waitFor();
+      check(t, await prompt.locator('.t').evaluate(e => getComputedStyle(e).fontStyle) === 'italic' && await prompt.locator('input, textarea').count() === 0, 'an italic embed rather than a form field');
+      await prompt.locator('xpath=following-sibling::*[1]').click();
+      await p.keyboard.type('My research answer.');
+      const savedPath = join(ws, 'Apps', 'Writings', 'writings.json');
+      for (let i = 0; i < 100 && !(existsSync(savedPath) && readFileSync(savedPath, 'utf8').includes('My research answer.')); i++) await p.waitForTimeout(100);
+      check(t, existsSync(savedPath) && readFileSync(savedPath, 'utf8').includes('My research answer.'), 'the answer is written to the hub before reloading');
+      await p.reload();
+      await f.locator('.application-prompt').last().filter({ hasText: 'Describe your research' }).waitFor();
+      check(t, await f.locator('#body').textContent().then(text => text.includes('My research answer.')), 'prompt and answer survive save and reload');
+      // Pasted again with the requirement reworded: the prompt there is brought up to date, not put in a second time.
+      const before = await f.locator('.application-prompt').count(), reworded = `Describe your research for a ${opts === PHONE ? 'phone' : 'computer'}.`;
+      await f.locator('#body').evaluate((body, text) => {
+        const data = new DataTransfer(); data.setData('text/plain', text);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, payload.replace('Describe your research.', reworded));
+      await f.locator('.application-prompt').filter({ hasText: reworded }).waitFor();
+      for (let i = 0; i < 100 && !readFileSync(savedPath, 'utf8').includes(reworded); i++) await p.waitForTimeout(100);
+      check(t, await f.locator('.application-prompt').count() === before && readFileSync(savedPath, 'utf8').includes(reworded) && await f.locator('#body').textContent().then(text => text.includes('My research answer.')), `pasted again, the prompt is brought up to date where it is, the answer kept (${before} before, ${await f.locator('.application-prompt').count()} after)`);
+      await f.getByRole('button', { name: /Open application in Notebook/ }).last().click();
+      await p.locator('.outAsk .outUrl').waitFor();
+      check(t, await p.locator('.outAsk .outUrl').textContent() === applicationUrl, 'the original application opens through the reader’s external-link confirmation');
+      await p.locator('.outAsk').getByRole('button', { name: 'Cancel' }).click();
+      await f.getByRole('button', { name: /Open source roundup/ }).last().click();
+      await p.waitForFunction(path => document.querySelector('.tab.active')?.title === path, roundupPath);
+      check(t, await p.locator('.tab[title="app:writings"]').count() === 1, 'the original roundup opens while the writing stays in its tab');
+    }
+    const saved = JSON.parse(readFileSync(join(ws, 'Apps', 'Writings', 'writings.json'), 'utf8'));
+    check(t, JSON.stringify(saved).includes('grant-1') && JSON.stringify(saved).includes('details'), 'the application and field references are kept');
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+  }],
+  ['Writings requirements pasted again shorter', async (t) => {
+    // Long requirements come as "details", "details-2", "details-3" (the Notebook's promptsOf). Pasted again shorter,
+    // a part with nothing under it goes, one with an answer stays and is marked (Weave.refreshPrompts).
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+    const pay = (parts) => 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-2', title: 'Long fellowship',
+      prompts: parts.map((text, i) => ({ field: i ? `details-${i + 1}` : 'details', label: i ? `Requirements (${i + 1} of ${parts.length})` : 'Requirements', text })) });
+    const savedPath = join(ws, 'Apps', 'Writings', 'writings.json');
+    for (const opts of [COMPUTER, PHONE]) {
+      rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+      const p = await page(t, opts); await open(p, 'app:writings');
+      const f = p.frameLocator('iframe.hubApp[data-app="writings"]'), where = opts === PHONE ? 'phone' : 'computer';
+      await f.locator('#status').filter({ hasText: /./ }).waitFor();
+      const paste = (text) => f.locator('#body').evaluate((body, text) => {
+        const data = new DataTransfer(); data.setData('text/plain', text);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, text);
+      const prompts = () => f.locator('.application-prompt .t').allTextContents();
+      const saved = () => (existsSync(savedPath) ? readFileSync(savedPath, 'utf8') : '');
+      const shown = () => f.locator('#body').evaluate(() => { const W = Weave, pc = piece && W.tree(piece); return pc ? pc.map((b) => (b.kind === 'e' ? '[' + b.emb.field + (b.emb.stale ? ':' + b.emb.stale : '') + ']' : b.text)) : []; });
+      await paste(pay(['Part one.', 'Part two.', 'Part three.', 'Part four.']));
+      await f.locator('.application-prompt').nth(3).waitFor();
+      // An answer under the second part, nothing under the third and the fourth.
+      await f.locator('.application-prompt').nth(1).locator('xpath=following-sibling::*[1]').click();
+      await p.keyboard.type('Answer two.');
+      for (let i = 0; i < 100 && !saved().includes('Answer two.'); i++) await p.waitForTimeout(100);
+      // Shorter: one part, reworded. The second has an answer (kept, marked), the third and fourth go.
+      await paste(pay(['Part one, reworded.']));
+      await f.locator('.application-prompt.stale-earlier').waitFor();
+      check(t, JSON.stringify(await prompts()) === JSON.stringify(['Part one, reworded.', 'Part two.']), `${where}: the parts nothing was written under are taken out, the answered one stays (${JSON.stringify(await prompts())})`);
+      const toast = await f.locator('#toast span').first().textContent();
+      check(t, /1 updated/.test(toast) && /2 taken out/.test(toast) && /1 kept because answered/.test(toast), `${where}: the paste says what happened (${toast})`);
+      const stale = f.locator('.application-prompt.stale-earlier');
+      check(t, await stale.locator('.stale').textContent().then((x) => /earlier version of the requirements/.test(x)) && Number(await stale.locator('.t').evaluate((e) => getComputedStyle(e).opacity)) < 1, `${where}: the answered part is drawn faint, as from an earlier version of the requirements`);
+      check(t, await f.locator('#body').textContent().then((x) => x.includes('Answer two.')), `${where}: the answer under it is kept`);
+      check(t, JSON.stringify((await shown()).filter(Boolean)) === JSON.stringify(['[details]', '[details-2:earlier]', 'Answer two.']), `${where}: the piece holds what the page shows (${JSON.stringify(await shown())})`);
+      for (let i = 0; i < 100 && !(saved().includes('Part one, reworded.') && saved().includes('"drop"')); i++) await p.waitForTimeout(100);
+      await p.reload();
+      await f.locator('.application-prompt.stale-earlier').waitFor();
+      check(t, JSON.stringify(await prompts()) === JSON.stringify(['Part one, reworded.', 'Part two.']) && await f.locator('#body').textContent().then((x) => x.includes('Answer two.')), `${where}: the same after a reload from the hub (${JSON.stringify(await prompts())})`);
+      // An answer under the first part, then its words change: marked until dismissed.
+      await f.locator('.application-prompt').first().locator('xpath=following-sibling::*[1]').click();
+      await p.keyboard.type('Answer one.');
+      await paste(pay(['Part one, a third way.']));
+      await f.locator('.application-prompt.stale-changed').waitFor();
+      check(t, await f.locator('.application-prompt.stale-changed .t').textContent() === 'Part one, a third way.' && await f.locator('.application-prompt.stale-changed .stale').textContent().then((x) => /changed since this was answered/.test(x)), `${where}: a part whose words changed under an answer says so, with the new words`);
+      await f.locator('.application-prompt.stale-changed').getByRole('button', { name: 'Dismiss' }).click();
+      await f.locator('.application-prompt.stale-changed').waitFor({ state: 'detached' });
+      check(t, await f.locator('#body').textContent().then((x) => x.includes('Answer one.')), `${where}: dismissed, the answer untouched`);
+      // The stale part taken out by hand: the prompt alone goes.
+      await f.locator('.application-prompt.stale-earlier').getByRole('button', { name: /Take this prompt out/ }).click();
+      await f.locator('.application-prompt.stale-earlier').waitFor({ state: 'detached' });
+      check(t, JSON.stringify(await prompts()) === JSON.stringify(['Part one, a third way.']) && await f.locator('#body').textContent().then((x) => x.includes('Answer two.') && x.includes('Answer one.')), `${where}: taken out by hand, the prompt goes and both answers stay`);
+      const kept = () => Object.values(Weave.parse(saved()).pieces).flatMap((x) => Weave.tree(x)).filter((b) => b.kind === 'e').map((b) => b.emb.field + (b.emb.stale ? ':' + b.emb.stale : '')).join();
+      for (let i = 0; i < 100 && kept() !== 'details'; i++) await p.waitForTimeout(100);
+      await p.reload();
+      await f.locator('.application-prompt').first().waitFor();
+      check(t, JSON.stringify(await prompts()) === JSON.stringify(['Part one, a third way.']) && await f.locator('.application-prompt.stale-changed, .application-prompt.stale-earlier').count() === 0 && await f.locator('#body').textContent().then((x) => x.includes('Answer two.') && x.includes('Answer one.')), `${where}: and so it is kept on the hub`);
+      // The requirements grow back: the third part, taken out before, is the same block again where it was, not a
+      // second one; the second (taken out by hand) comes in anew.
+      const blocksOf = (field) => f.locator('#body').evaluate((x, field) => Object.values(piece.b).filter((b) => b.emb && b.emb[0] && b.emb[0].field === field).map((b) => ({ gone: !!(b.gone && b.gone[0]), drop: !!(b.drop && b.drop[0]) })), field);
+      const third = (await blocksOf('details-3')).length;
+      await f.locator('.application-prompt').first().locator('xpath=following-sibling::*[1]').click();
+      await paste(pay(['Part one, a third way.', 'Part two again.', 'Part three again.']));
+      await f.locator('.application-prompt').nth(2).waitFor();
+      const grown = await f.locator('#toast span').first().textContent();
+      check(t, third === 1 && (await blocksOf('details-3')).length === 1 && (await prompts()).includes('Part three again.') && /brought back/.test(grown), `${where}: a part taken out and pasted again is the same block brought back (${grown})`);
+      // Shorter again, undone, done again: the removal is still the paste's (by drop, never gone), so an answer typed
+      // on another device meanwhile would stand.
+      await paste(pay(['Part one, a third way.']));
+      const three = f.locator('.application-prompt', { hasText: 'Part three again.' });
+      await three.waitFor({ state: 'detached' });
+      await f.locator('#body').evaluate(() => undo());
+      await three.waitFor();
+      check(t, await three.evaluate((e) => e.classList.contains('stale-earlier')), `${where}: undone, the part stands again, marked as earlier`);
+      await f.locator('#body').evaluate(() => redo());
+      await three.waitFor({ state: 'detached' });
+      const again = await blocksOf('details-3');
+      check(t, again.length === 1 && again[0].drop && !again[0].gone, `${where}: done again, the part is out as the paste took it out, not for good (${JSON.stringify(again)})`);
+      // Written at the end of the piece afterwards: the part out of sight does not come back for it.
+      const before = JSON.stringify(await prompts());
+      await f.locator('#body > *').last().click();
+      await p.keyboard.press('End'); await p.keyboard.press('Enter');
+      await p.keyboard.type('A closing line.');
+      await f.locator('#body').evaluate(() => commit());
+      check(t, JSON.stringify(await prompts()) === before && (await shown()).includes('A closing line.') && !(await shown()).some((x) => /details-3/.test(x)), `${where}: words written after it do not bring it back (${JSON.stringify(await shown())})`);
+    }
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+  }],
+  ['Writings piece links', async (t) => {
+    const data = join(ws, 'Apps', 'Writings', 'writings.json');
+    const model = Weave.clean(null), st = '0001800000000000-0000-links';
+    Weave.newPiece(model, 'Linked fellowship', st, 'linked-piece');
+    Weave.newPiece(model, 'Another draft', st, 'other-piece');
+    mkdirSync(dirname(data), { recursive: true }); writeFileSync(data, JSON.stringify(model));
+    const { root, workspace: space } = await api('/api/config');
+    const link = (id, workspace = root) => base + '/?' + new URLSearchParams({ doc: 'app:writings', writing: id, workspace });
+    for (const opts of [COMPUTER, PHONE]) {
+      const p = await page(t, opts);
+      const frame = async () => { const f = p.frameLocator('iframe.hubApp[data-app="writings"]'); await f.locator('#status').filter({ hasText: /./ }).waitFor(); return f; };
+      await p.goto(link('linked-piece'));
+      let f = await frame();
+      await f.locator('#title').filter({ hasText: 'Linked fellowship' }).waitFor();
+      check(t, await f.locator('#title').textContent() === 'Linked fellowship', 'the linked piece opens rather than the most recent piece');
+      await f.locator('#pieceBtn').click();
+      await f.getByRole('button', { name: 'Link to this piece', exact: false }).click();
+      const copied = await f.getByLabel('Piece link').inputValue();
+      check(t, copied === link('linked-piece', space) && !copied.includes(encodeURIComponent(root)), `the selectable piece link carries the workspace's id, not its folder, and the piece's stable id (opened by a link of the older kind, with the folder: still read)`);
+      check(t, /this computer/.test(await f.locator('#sheet, .sheet, body').first().textContent()), 'made at this computer\u2019s own address, the sheet says the link opens nowhere else');
+      await p.goto(link('linked-piece', space)); f = await frame();
+      await f.locator('#title').filter({ hasText: 'Linked fellowship' }).waitFor();
+      check(t, await f.locator('#title').textContent() === 'Linked fellowship' && !/another workspace/.test(await f.locator('#status').textContent()), 'the link with the id opens the piece');
+      await p.goto(link('missing-piece')); f = await frame();
+      await f.locator('#status').filter({ hasText: 'not available' }).waitFor();
+      check(t, !(await f.locator('#title').textContent()).includes('Another draft'), 'a missing piece does not fall back to an unrelated draft');
+      // A piece the link asks for that comes with a later merge (another device had not sent it yet) is opened then.
+      const late = Weave.merge(model, Weave.clean(null)); Weave.newPiece(late, 'Arrived later', '0001800000000001-0000-links', 'late-piece');
+      await p.goto(link('late-piece', space)); f = await frame();
+      await f.locator('#status').filter({ hasText: 'not available' }).waitFor();
+      await p.evaluate((state) => document.querySelector('iframe.hubApp[data-app="writings"]').contentWindow.postMessage({ w: 'synced', state }, '*'), JSON.stringify(late));
+      await f.locator('#title').filter({ hasText: 'Arrived later' }).waitFor({ timeout: 5000 }).catch(() => {});
+      check(t, await f.locator('#title').textContent() === 'Arrived later' && !/not available/.test(await f.locator('#status').textContent()), 'a linked piece that arrives with a later merge is opened, and the notice goes');
+      await p.goto(link('linked-piece', 'another-workspace')); f = await frame();
+      await f.locator('#status').filter({ hasText: 'another workspace' }).waitFor();
+      check(t, !(await f.locator('#title').textContent()).includes('Linked fellowship'), 'a link from another workspace does not select a local piece');
+    }
+    rmSync(dirname(data), { recursive: true, force: true });
+  }],
   ['storage', async (t) => {
     const p = await page(t);
     let free = 2 ** 30, requests = 0;
@@ -1504,6 +1712,22 @@ const checks = [
     await a.goto(base + '/');
     await until(a, () => document.getElementById('saved').textContent === 'saved', null, 15000);
     check(t, notesOnDisk().some((n) => n.text === text), 'and is sent into its own when that one is open again');
+  }],
+
+  ['kept folder', async (t) => {
+    // A folder another program keeps files in (js/keptby.js: the job app's Apps/JobAppApp/) is not removed whole, nor a
+    // folder that holds it: those files are in no list of the reader's. Not offered, and refused by the hub.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    const SYNC = 'Apps/JobAppApp/sync/' + 'cd'.repeat(32) + '.bin';
+    await put(SYNC, 'history'); await put('Apps/FRONTPAGE.md', '# Apps\n'); await put('Besides/FRONTPAGE.md', '# Besides\n');
+    const p = await page(t);
+    // The folder's own page, not the one this device had in front before it (drawn first, with the same buttons).
+    const acts = async (doc) => { await open(p, doc); await until(p, (name) => document.querySelector('.pane.active article h1')?.textContent.trim() === name && [...document.querySelectorAll('.pane.active .editFront button')].some((b) => /update/.test(b.textContent)), doc.split('/')[0]); return p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].map((b) => b.textContent)); };
+    const theirs = await acts('Apps/FRONTPAGE.md'), mine = await acts('Besides/FRONTPAGE.md');
+    check(t, !theirs.some((a) => /remove folder/.test(a)) && mine.some((a) => /remove folder/.test(a)), `the folder that holds the job app's has no "remove folder…", one beside it has (${theirs.join(', ')} | ${mine.join(', ')})`);
+    const r = await fetch(base + '/api/folder?path=Apps', { method: 'DELETE' });
+    check(t, r.status === 409 && existsSync(join(ws, SYNC)), `asked of the hub all the same, it is refused and the files stay (${r.status})`);
+    rmSync(join(ws, 'Apps'), { recursive: true, force: true }); rmSync(join(ws, 'Besides'), { recursive: true, force: true });
   }],
 
   ['removal', async (t) => {
@@ -4553,6 +4777,10 @@ const checks = [
     await new Promise((r) => setTimeout(r, 1100));
     for (const [f, text] of [['Sorting/ch1/a.md', '# Sort A\n\nOne.\n'], ['Sorting/ch2/b.md', '# Sort B\n\nTwo.\n'], ['Sorting/dup one.txt', 'the same bytes here\n'], ['Elsewhere/dup two.txt', 'the same bytes here\n'], ['Elsewhere/about.md', '# About\n\nBeside the copy.\n']]) await put(f, text);
     await put('Tunes/01 song.wav', silence(1));
+    // A file another program keeps (js/keptby.js; 23 November 2026): the job app's attachment, with the very bytes of
+    // the two copies above. It is a line of the table and nothing else: never the third copy, never taken off.
+    const ATT = 'Apps/JobAppApp/attachments/' + 'ab'.repeat(32) + '.bin';
+    await put(ATT, 'the same bytes here\n');
     const before = await api('/api/config');
     await api('/api/config', 'PUT', { base: before.rev, tags: [...(before.tags || []).filter((g) => g.tag !== 'oldtag'), { tag: 'oldtag', ts: 1, items: [{ label: 'a', target: 'Sorting/ch1/a.md', ts: 1 }] }] });
     const was = await api('/api/config');
@@ -4581,7 +4809,7 @@ const checks = [
     await sortBy('added');
     const firstAdded = await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow').dataset.path);
     if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-by-added.png') });
-    check(t, !disk || ['Sorting/ch1/a.md', 'Sorting/ch2/b.md', 'Sorting/dup one.txt', 'Elsewhere/dup two.txt', 'Elsewhere/about.md', 'Tunes/01 song.wav'].includes(firstAdded), `by when added: one of the files just uploaded first (${disk ? firstAdded : 'this disk keeps no time a file was made'})`);
+    check(t, !disk || ['Sorting/ch1/a.md', 'Sorting/ch2/b.md', 'Sorting/dup one.txt', 'Elsewhere/dup two.txt', 'Elsewhere/about.md', 'Tunes/01 song.wav', ATT].includes(firstAdded), `by when added: one of the files just uploaded first (${disk ? firstAdded : 'this disk keeps no time a file was made'})`);
     await p.evaluate(() => document.querySelector('#organize .orgHead .orgSort[data-col="folder"]').click());
     await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Sorting/')) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
@@ -4599,6 +4827,22 @@ const checks = [
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
     await until(p, () => /KB|B$/.test([...document.querySelectorAll('#organize .orgSpace > .orgRow .orgSize')].map((x) => x.textContent).join(' ')) && !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 10000);
     check(t, true, 'the sizes come from the hub, a folder at a time');
+    // The job app's file: a line saying whose, that cannot be picked; its side offers nothing.
+    await p.fill('#organize .orgBar input[type="search"]', 'JobAppApp');
+    await until(p, (a) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(a)}"]`), ATT);
+    const theirs = await p.evaluate((a) => { const r = document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(a)}"]`), ck = r.querySelector('input[type="checkbox"]'); return { cls: r.className, off: ck.disabled, says: r.querySelector('.orgTags').textContent, size: r.querySelector('.orgSize').textContent }; }, ATT);
+    check(t, /theirs/.test(theirs.cls) && theirs.off && theirs.says === 'kept by the job app' && /B$/.test(theirs.size), `a file the job app keeps is a line of the table saying so, not to be picked (${JSON.stringify(theirs)})`);
+    await p.evaluate(() => document.querySelector('#organize .orgHead input[type="checkbox"]').click());   // "pick every line shown"
+    await p.waitForTimeout(200);
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgSelBar').hidden), 'picking every line shown picks none of them');
+    await p.evaluate((a) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(a)}"]`).click(), ATT);
+    await until(p, () => document.querySelector('#organize .orgSide') && !document.querySelector('#organize .orgSide').hidden);
+    const side = await p.evaluate(() => { const s = document.querySelector('#organize .orgSide'); return { text: s.textContent, boxes: s.querySelectorAll('input, select, textarea').length, buttons: [...s.querySelectorAll('button')].map((b) => b.textContent) }; });
+    check(t, /Kept by the job app/.test(side.text) && /not one of your documents/.test(side.text) && side.boxes === 0 && side.buttons.join() === '×', `its side says whose it is and offers nothing: no tag, name, details, Open or removal (${JSON.stringify(side.buttons)})`);
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-kept-by.png') });
+    await p.evaluate(() => document.querySelector('#organize .orgSide .orgSideX').click());
+    await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
     // Pick the two lessons and tag them, nested.
     const pick = (path) => p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), path);
     await pick('Sorting/ch1/a.md');
@@ -4663,12 +4907,15 @@ const checks = [
     await p.evaluate((n) => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click(), dupSet);
     await until(p, (n) => /taken off when applied/.test([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n))?.textContent || ''), dupSet);
     check(t, true, 'exact copies found by the hub’s SHA-256; the copy not kept is to be taken off');
+    const dupText = await p.evaluate((n) => [...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).textContent, dupSet);
+    check(t, /^2 copies/.test(dupText) && !/JobAppApp/.test(await p.evaluate(() => document.querySelector('#organize .orgBody').textContent)), `the job app's attachment with the same bytes is not a third copy, and is nowhere among the duplicates (${dupText.slice(0, 40)})`);
     // Changes: looked over, then applied.
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Changes')).click());
     const lines = await p.evaluate(() => [...document.querySelectorAll('#organize .orgChanges li > span')].map((x) => x.textContent));
     check(t, lines.some((l) => /^Folder Sorting\/ becomes #Sorting/.test(l)) && lines.some((l) => /^Rename #oldtag → #papers:oldtag/.test(l)) && lines.some((l) => /^Put #course:week-1 on 2 files/.test(l)) && lines.some((l) => /^Album: “Blue” on 1 file/.test(l)) && lines.some((l) => /^New collection “Reading list”/.test(l)) && lines.some((l) => /^Take off the hub: /.test(l)), `the draft as lines (${lines.join(' | ')})`);
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
     await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    check(t, (await fetch(base + '/raw/' + ATT.split('/').map(encodeURIComponent).join('/'))).status === 200, 'after Apply the job app’s file is on the hub as it was');
     const c = await api('/api/config'), tag = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n.toLowerCase());
     check(t, tag('course:week-1')?.items.map((it) => it.target).sort().join() === 'Sorting/ch1/a.md,Sorting/ch2/b.md', `the tag put on both files, on the hub (${JSON.stringify(tag('course:week-1')?.items)})`);
     check(t, tag('papers:oldtag')?.items.some((it) => it.target === 'Sorting/ch1/a.md') && !tag('oldtag'), 'the tag renamed under its parent, what it held kept');
