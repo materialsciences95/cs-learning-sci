@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,keys,quick,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,keys,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -150,6 +150,25 @@ function spreadPdf() {
 }
 mkdirSync(join(ws, 'spread'), { recursive: true });
 writeFileSync(join(ws, 'spread', 'two.pdf'), spreadPdf());
+
+// A highlight's lines kept (part "wrjoin", 24 November 2026): one page whose lines are a list and a paragraph after it.
+function listPdf() {
+  const objs = [], add = (x) => objs.push(x), line = (y, t) => `BT /F1 20 Tf 72 ${y} Td (${t}) Tj ET`;
+  const one = [line(320, 'Please list:'), line(294, '- Your current role'), line(268, '- Your country'), line(210, 'After the list, a paragraph'), line(184, 'that runs on here.')].join('\n');
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('<< /Type /Pages /Kids [4 0 R] /Count 1 >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 360] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>');
+  add(`<< /Length ${one.length} >>\nstream\n${one}\nendstream`);
+  let out = '%PDF-1.4\n';
+  const at = [];
+  objs.forEach((o, i) => { at.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  return Buffer.from(out + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1');
+}
+mkdirSync(join(ws, 'lists'), { recursive: true });
+writeFileSync(join(ws, 'lists', 'form.pdf'), listPdf());
 writeFileSync(join(ws, 'outside', 'links.txt'), 'https://outside.example/a-saved-page\n');
 
 let server;
@@ -2926,6 +2945,248 @@ async function spreadOff(name, userAgent, phone) {
   }
 }
 
+// Writings joined to the hub (part "wrjoin", 24 November 2026, asked): a PDF highlight keeps its lines and Writings shows
+// them; the job app's applications are offered, not made, and those made are taken out together; a document linked to a
+// piece is in its top corner and opens in a tab; the theme turns from the app; the app follows the hub going away and
+// coming back by itself; and what was brought in spans more than the text on a wide screen. With the hub's process stopped.
+async function wrJoinOff(name, userAgent, phone) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+  const appsFile = join(ws, 'Apps', 'JobAppApp', 'writings', 'applications.json');
+  mkdirSync(join(ws, 'Apps', 'JobAppApp', 'writings'), { recursive: true });
+  const app = (id) => ({ applicationId: id, title: 'Role ' + id, prompts: [{ field: 'details', label: 'Application requirements', text: 'Describe ' + id + '.' }] });
+  writeFileSync(appsFile, JSON.stringify({ format: 'NOTEBOOK-APPLICATIONS/1', tag: '#funding', applications: ['a', 'b', 'c'].map(app) }));
+  await startHub();
+  const ctxOf = () => browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1400, height: 900 } }), serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const ctx = await ctxOf(), other = await ctxOf();
+  ctx.setDefaultTimeout(15000); other.setDefaultTimeout(15000);
+  const p = await ctx.newPage(), q = await other.newPage();
+  for (const x of [p, q]) x.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const frameOf = async (pg) => { await pg.waitForFunction(() => document.querySelector('.pane.active iframe.hubApp[data-app="writings"]'), null, { timeout: 20000 }); const f = await (await pg.$('.pane.active iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 15000 }); return f; };
+  const openApp = async (pg) => { await pg.goto(base + '/?doc=' + encodeURIComponent('app:writings')); return frameOf(pg); };
+  const pieces = (f) => f.evaluate(() => Object.values(state.pieces).map((x) => ({ id: x.id, app: Weave.field(x, 'app', ''), st: Weave.field(x, 'state', 'draft'), title: Weave.title(x) })));
+  try {
+    for (const x of [p, q]) { await x.goto(base + '/'); await x.evaluate(() => navigator.serviceWorker.ready); }
+    if (!phone) {
+      // A highlight over a list on a PDF: its words keep their lines.
+      const doc = 'lists/form.pdf';
+      await p.goto(base + '/?doc=' + encodeURIComponent(doc));
+      await until(() => document.querySelector('.mg-selectable') && [...document.querySelectorAll('.pdfpage .pdftext')].some((t) => /runs on here/.test(t.textContent)), null, 30000);
+      const at = (x, y) => p.evaluate(([x, y]) => { const r = document.querySelector('.pdfpage[data-n="1"]').getBoundingClientRect(); return { x: r.left + (x / 612) * r.width, y: r.top + ((360 - y) / 360) * r.height }; }, [x, y]);
+      const from = await at(73, 326), to = await at(240, 188);
+      await p.mouse.move(from.x, from.y); await p.mouse.down(); await p.mouse.move(to.x, to.y, { steps: 12 }); await p.mouse.up();
+      await until(() => { const f = document.getElementById('flyout'); return f && !f.hidden && f.querySelector('.mg-fl-sw'); }, null, 5000).catch(() => {});
+      await p.evaluate(() => document.querySelector('#flyout .mg-fl-sw')?.click());
+      let n = [];
+      for (let i = 0; i < 40 && !n.length; i++) { await p.waitForTimeout(150); n = await p.evaluate(async (d) => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return (store.get('notes:' + root) || []).filter((x) => x.doc === d); }, doc); }
+      check(n[0]?.quote === 'Please list:\n- Your current role\n- Your country\n\nAfter the list, a paragraph that runs on here.', `a highlight over a PDF's list keeps a line for each item and the paragraph after it apart (${JSON.stringify(n[0]?.quote)})`);
+      const shown = await p.evaluate(() => { const q = document.querySelector('.note .quote'); return q ? { ws: getComputedStyle(q).whiteSpace, lines: Math.round(q.getBoundingClientRect().height / parseFloat(getComputedStyle(q).lineHeight || '20')) } : null; });
+      check(shown?.ws === 'pre-line', `the notes panel shows its lines (${JSON.stringify(shown)})`);
+      for (let i = 0; i < 40; i++) { if (JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8')).length) break; await p.waitForTimeout(200); }
+    }
+    // Writings opened: the applications offered, none made.
+    let f = await openApp(p);
+    const first = await pieces(f);
+    const offered = await f.evaluate(() => offers.map((o) => o.id));
+    const toast = await f.evaluate(() => document.getElementById('toast').textContent);
+    check(first.length === 0 && offered.join() === 'a,b,c' && /3 job applications could be pieces/.test(toast), `the job app's applications are offered, not made: ${first.length} pieces, offered ${JSON.stringify(offered)}, said “${toast.slice(0, 60)}”`);
+    // Picked: one piece. Then all; then all from the job app taken out together, with the hub stopped.
+    await f.click('#piecesBtn');
+    await f.evaluate(() => [...document.querySelectorAll('#sheet .line')].find((l) => /job applications could be/.test(l.textContent)).click());
+    await f.evaluate(() => [...document.querySelectorAll('#sheet .line')].find((l) => l.textContent.includes('Role b')).click());
+    await f.evaluate(() => document.querySelector('#sheet .sh-foot .btn.main').click());
+    await f.waitForFunction(() => Object.keys(state.pieces).length === 1, null, { timeout: 8000 }).catch(() => {});
+    const one = await pieces(f);
+    check(one.length === 1 && one[0].app === 'b' && one[0].title === 'Role b', `the one picked becomes a piece, and only it (${JSON.stringify(one)})`);
+    await f.click('#piecesBtn');
+    await f.evaluate(() => [...document.querySelectorAll('#sheet .sh-foot .btn')].find((b) => b.textContent === 'Applications…').click());
+    await f.evaluate(() => [...document.querySelectorAll('#sheet .sh-foot .btn')].find((b) => b.textContent === 'All').click());
+    await f.evaluate(() => document.querySelector('#sheet .sh-foot .btn.main').click());
+    await f.waitForFunction(() => Object.keys(state.pieces).length === 3, null, { timeout: 8000 }).catch(() => {});
+    await f.evaluate(() => { document.getElementById('title').focus(); });
+    await p.keyboard.type('Mine ');
+    await f.waitForFunction(() => Object.values(state.pieces).length === 3 || Object.values(state.pieces).length === 4, null, { timeout: 4000 }).catch(() => {});
+    await stopHub();
+    await f.click('#piecesBtn');
+    await f.evaluate(() => [...document.querySelectorAll('#sheet .sh-foot .btn')].find((b) => b.textContent === 'Select…').click());
+    await f.evaluate(() => [...document.querySelectorAll('#sheet .sh-foot .btn')].find((b) => /All from the job app/.test(b.textContent)).click());
+    const picked = await f.evaluate(() => [...document.querySelectorAll('#sheet .line.picked')].length);
+    await f.evaluate(() => document.querySelector('#sheet .sh-foot .btn.danger').click());
+    await f.waitForFunction(() => /Kept on this device/.test(document.getElementById('status').textContent), null, { timeout: 8000 }).catch(() => {});
+    const after = await pieces(f);
+    check(picked === 3 && after.filter((x) => x.app).every((x) => x.st === 'gone') && after.filter((x) => x.app).length === 3, `with the hub stopped, “All from the job app” picks the ${picked} made for applications and takes them out together (${JSON.stringify(after.map((x) => x.app + ':' + x.st))})`);
+    await startHub();
+    await p.reload(); f = await frameOf(p);
+    await f.waitForFunction(() => /hub/.test(document.getElementById('status').textContent), null, { timeout: 15000 }).catch(() => {});
+    const later = await pieces(f), offeredLater = await f.evaluate(() => offers.length);
+    check(later.filter((x) => x.app && x.st !== 'gone').length === 0 && offeredLater === 0, `the hub back, the pieces taken out stay out and are not offered again (${JSON.stringify(later.map((x) => x.app + ':' + x.st))}, ${offeredLater} offered)`);
+    // A document linked to the piece: from the reader's dialog, into the top corner; pressed, it opens in a tab.
+    await f.evaluate(() => openPiece(null));
+    await f.click('#title'); await p.keyboard.type('Linked piece'); await p.keyboard.press('Enter'); await p.keyboard.type('Some words.');
+    await f.click('#linkBtn');
+    await p.waitForSelector('#gate .card.wrPick input[type="search"]');
+    await p.fill('#gate .card.wrPick input[type="search"]', 'form');
+    await p.evaluate(() => [...document.querySelectorAll('#gate .wrPick .wrRow')].find((r) => r.title.includes('lists/form.pdf'))?.click());
+    await f.waitForSelector('#refs .ref');
+    const chip = await f.evaluate(() => { const r = document.querySelector('#refs .ref').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(); return { name: document.querySelector('#refs .ref .nm').textContent, right: Math.round(m.right - r.right), top: Math.round(r.top) }; });
+    await f.click('#refs .ref .nm');
+    const tab = await until(() => (window.__tabs = [...document.querySelectorAll('.pane.active .tab')].map((t) => t.title)).includes('lists/form.pdf'), null, 8000).then(() => true, () => false);
+    check(chip.name.includes('form') && chip.right < 60 && chip.top < 140 && tab, `a document linked from the hub is in the piece's top corner (${JSON.stringify(chip)}) and, pressed, opens in a tab (${tab})`);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'app:writings')?.click());
+    f = await frameOf(p);
+    const kept = await f.evaluate(() => Weave.field(piece, 'refs', []));
+    check(kept.length === 1 && kept[0].path === 'lists/form.pdf', `the piece keeps the link (${JSON.stringify(kept)})`);
+    // The theme from the app: the hub turns dark, and the app with it.
+    const before = await f.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await f.click('#themeBtn');
+    await f.waitForFunction((b) => getComputedStyle(document.body).backgroundColor !== b, before, { timeout: 5000 }).catch(() => {});
+    const turned = { hub: await p.evaluate(() => document.documentElement.dataset.theme), app: await f.evaluate(() => getComputedStyle(document.body).backgroundColor), pressed: await f.evaluate(() => document.getElementById('themeBtn').getAttribute('aria-pressed')) };
+    check(turned.app !== before && turned.pressed === 'true' && turned.hub && turned.hub !== 'plain', `the app's light-or-dark turns the hub dark and the app with it (${JSON.stringify({ before, ...turned })})`);
+    await f.click('#themeBtn');
+    // The hub away and back, the app left open: it says so, and takes what another device wrote, unasked.
+    await f.waitForFunction(() => /Saved on the hub/.test(document.getElementById('status').textContent), null, { timeout: 15000 }).catch(() => {});
+    let g = await openApp(q);
+    await stopHub();
+    await p.evaluate(() => fetch('/api/config').catch(() => {}));
+    const away = await f.waitForFunction(() => /out of reach/.test(document.getElementById('status').textContent), null, { timeout: 15000 }).then(() => true, () => false);
+    await startHub();
+    await q.reload(); g = await frameOf(q);
+    await g.waitForFunction(() => Object.values(state.pieces).some((x) => Weave.title(x) === 'Linked piece'), null, { timeout: 15000 }).catch(() => {});
+    await g.evaluate(() => { const p = Object.values(state.pieces).find((x) => Weave.title(x) === 'Linked piece'); openPiece(p.id); });
+    await g.click('#body .b:last-child'); await q.keyboard.press('End'); await q.keyboard.type(' From the other device.');
+    await g.waitForFunction(() => /Saved on the hub/.test(document.getElementById('status').textContent), null, { timeout: 15000 }).catch(() => {});
+    await stopHub();
+    await p.evaluate(() => fetch('/api/config').catch(() => {}));
+    await f.waitForFunction(() => /out of reach/.test(document.getElementById('status').textContent), null, { timeout: 15000 }).catch(() => {});
+    await startHub();
+    const back = await f.waitForFunction(() => document.getElementById('body').textContent.includes('From the other device.'), null, { timeout: 30000 }).then(() => true, () => false);
+    check(away && back, `left open, the app says when the hub is out of reach (${away}) and, when it is back, shows what another device wrote meanwhile without a reload (${back})`);
+    // On a wide screen, what was brought in spans more than the text.
+    if (!phone) {
+      await f.evaluate(() => bringIn([{ kind: 'clip', path: 'lists/form.pdf', docTitle: 'A clip', text: 'Clip words' }]));
+      const wide = await f.evaluate(() => { const e = document.querySelector('#body .b.emb').getBoundingClientRect(), t = document.querySelector('#body .b:not(.emb)').getBoundingClientRect(); return { emb: Math.round(e.width), text: Math.round(t.width) }; });
+      check(wide.emb > wide.text + 100, `on a wide screen a clip brought in spans beyond the text's margins (${JSON.stringify(wide)})`);
+    }
+    // A note put in a piece from its "link" button's Writings tab: embedded there, a line under it in the panel; taken out
+    // in Writings, the line goes by itself.
+    if (!phone) {
+      await f.waitForFunction(() => /Saved on the hub|Kept on this device/.test(document.getElementById('status').textContent), null, { timeout: 8000 }).catch(() => {});
+      await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'lists/form.pdf')?.click());
+      await until(() => [...document.querySelectorAll('#notes .note button')].some((b) => b.textContent === 'link'), null, 8000);
+      await p.evaluate(() => [...document.querySelectorAll('#notes .note button')].find((b) => b.textContent === 'link').click());
+      await until(() => [...document.querySelectorAll('.mg-pk-tab')].some((t) => t.textContent === 'Writings'), null, 5000);
+      await p.evaluate(() => [...document.querySelectorAll('.mg-pk-tab')].find((t) => t.textContent === 'Writings').click());
+      await until(() => [...document.querySelectorAll('.mg-pk-row')].some((r) => r.textContent.includes('Linked piece')), null, 5000);
+      const tabs = await p.evaluate(() => [...document.querySelectorAll('.mg-pk-tab')].filter((t) => t.offsetParent).map((t) => t.textContent));
+      await p.evaluate(() => [...document.querySelectorAll('.mg-pk-row')].find((r) => r.textContent.includes('Linked piece')).click());
+      const line = await until(() => /in Writings: “Linked piece”/.test(document.querySelector('#notes .wrIn')?.textContent || ''), null, 8000).then(() => true, () => false);
+      await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'app:writings')?.click());
+      f = await frameOf(p);
+      await f.evaluate(() => { const x = Object.values(state.pieces).find((y) => Weave.title(y) === 'Linked piece'); if (piece?.id !== x.id) openPiece(x.id); });
+      const inIt = await f.waitForFunction(() => [...document.querySelectorAll('#body .b.emb')].some((b) => /After the list/.test(b.textContent)), null, { timeout: 8000 }).then(() => true, () => false);
+      check(tabs.includes('Writings'), `a note's link has a Writings tab (${JSON.stringify(tabs)})`);
+      check(line && inIt, `a piece picked there has the note embedded (${inIt}) and the panel says it is in it (${line})`);
+      await f.evaluate(() => { [...document.querySelectorAll('#body .b.emb')].find((b) => /After the list/.test(b.textContent)).remove(); commit(); send(); });
+      await p.evaluate(() => [...document.querySelectorAll('.pane.active .tab')].find((t) => t.title === 'lists/form.pdf')?.click());
+      const gone = await until(() => document.querySelector('#notes .note') && !document.querySelector('#notes .wrIn'), null, 8000).then(() => true, () => false);
+      check(gone, `taken out in Writings, the note's "in Writings" line goes from the panel by itself (${gone})`);
+    }
+  } catch (e) { check(false, 'wrjoin: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close(); await other.close();
+  rmSync(join(ws, 'Apps'), { recursive: true, force: true });
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
+
+// Quick buttons below (part "qbar", 24 November 2026, asked): on a phone with the setting on (its default), the top bar
+// is back and the page's name only, lower; the list's button, "find", the notes and ⋯ are in the quick row, out on a
+// document without ⚡ and staying out as the tabs are stepped through; ‹ greyed with no tab before, › with how many after,
+// and the faint ones beside the name the same; find in the page lies under the top bar, faint until something is typed;
+// the setting off puts the top bar back as it was. The hub's process stopped.
+async function qbarOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading with keys\n\n' + Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} is here so that the page is long enough to be scrolled on a phone.`).join('\n\n') + '\n');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', quickBar: true, ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const settle = (ms = 400) => p.waitForTimeout(ms);
+  const shown = (id) => `(() => { const e = document.getElementById('${id}'); return !!e && !!e.offsetParent && getComputedStyle(e).display !== 'none'; })()`;
+  const look = () => p.evaluate(() => {
+    const vis = (e) => !!e && !!e.offsetParent && getComputedStyle(e).display !== 'none';
+    const bar = document.getElementById('mobileBar'), row = document.getElementById('quickRow');
+    const btn = (k) => row.querySelector(`[data-key="${k}"]`);
+    return {
+      top: [...bar.children].filter(vis).map((b) => b.id), barH: Math.round(bar.getBoundingClientRect().height),
+      row: vis(row) && !row.classList.contains('folded'), first: [...row.children].filter(vis)[0]?.id || '', last: [...row.children].filter(vis).at(-1)?.id || '',
+      find: document.getElementById('mFind').textContent, inRow: ['mFiles', 'mFind', 'mNotes', 'mMore'].every((id) => document.getElementById(id).parentElement === row),
+      prev: { off: btn('prevTab').disabled, n: btn('prevTab').querySelector('.n').textContent }, next: { off: btn('nextTab').disabled, n: btn('nextTab').querySelector('.n').textContent },
+      swipe: [vis(document.querySelector('#mHead .swipeL')), vis(document.querySelector('#mHead .swipeR'))],
+      quickBtn: vis(document.getElementById('bareQuick')),
+    };
+  });
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.click('#settingsBtn').catch(() => {});
+    await settle(300);
+    const keep = p.locator('button', { hasText: 'keep all documents' });
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000).catch(() => {});
+    await settle(800);
+    await stopHub();
+    await start('kept/reading.md');
+    await until(() => document.querySelectorAll('#panes .pane.active article p').length >= 2, null, 20000);
+    await settle(600);
+    const one = await look();
+    if (shots) await p.screenshot({ path: join(shots, 'qbar-one.png') });
+    check(one.top.join() === 'mBack,mHead' && one.barH <= 44 && one.row && one.first === 'mFiles' && one.last === 'mMore' && one.find === 'find' && one.inRow && !one.quickBtn,
+      `the top bar holds back and the page's name, lower; the row is out on a document, the list's button first, "find" in letters, ⋯ last (${JSON.stringify(one)})`);
+    // Two tabs: the apps' Music.
+    await p.tap('#quickRow [data-key="apps"]');
+    await until(() => document.querySelector('#gate:not([hidden]) .appCard'));
+    await p.evaluate(() => { const c = [...document.querySelectorAll('#gate .appCard')].find((x) => /^Music$/.test(x.querySelector('.pickName')?.textContent || '')) || document.querySelector('#gate .appCard'); c.click(); });
+    await until(() => document.querySelectorAll('#panes .pane.active .tab').length >= 2, null, 10000).catch(() => {});
+    await p.evaluate(() => document.querySelector('#panes .pane.active .tab[title="kept/reading.md"]')?.click());
+    await settle(800);
+    const first = await look();
+    check(first.prev.off && !first.prev.n && !first.next.off && first.next.n === '1' && !first.swipe[0] && first.swipe[1],
+      `on the first of two tabs, ‹ is greyed and › says 1, and only a faint › is beside the name (${JSON.stringify({ prev: first.prev, next: first.next, swipe: first.swipe })})`);
+    await p.tap('#quickRow [data-key="nextTab"]');
+    await settle(800);
+    const second = await look();
+    check(second.row && !second.prev.off && second.prev.n === '1' && second.next.off && second.swipe[0] && !second.swipe[1],
+      `› goes on and the row stays out for going back at once; now ‹ says 1 and › is greyed (${JSON.stringify({ row: second.row, prev: second.prev, next: second.next, swipe: second.swipe })})`);
+    await p.tap('#quickRow [data-key="prevTab"]');
+    await settle(800);
+    // Find in the page: under the top bar, faint until something is typed.
+    await p.tap('#mFind');
+    await until(() => { const f = document.querySelector('.mg-find'); return f && !f.hidden; }, null, 8000);
+    await settle(300);
+    const empty = await p.evaluate(() => { const f = document.querySelector('.mg-find'), r = f.getBoundingClientRect(); return { v: document.documentElement.style.getPropertyValue('--mg-find-top'), cs: getComputedStyle(f).top, n: document.querySelectorAll('.mg-find').length, cls: f.className, top: Math.round(r.top), bar: Math.round(document.getElementById('mobileBar').getBoundingClientRect().bottom), o: +getComputedStyle(f).opacity }; });
+    await p.keyboard.type('Paragraph 3');
+    await settle(400);
+    const typed = await p.evaluate(() => +getComputedStyle(document.querySelector('.mg-find')).opacity);
+    if (shots) await p.screenshot({ path: join(shots, 'qbar-find.png') });
+    check(empty.top >= empty.bar && empty.o < 1 && typed === 1, `find in the page lies under the top bar (${JSON.stringify(empty)}), faint while empty (${empty.o}), clear once typed in (${typed})`);
+    await p.keyboard.press('Escape');
+    // The setting off: the top bar as it was.
+    await p.evaluate(() => document.getElementById('qbarToggle').click());
+    await settle(300);
+    const off = await look();
+    check(off.top.includes('mFiles') && off.top.includes('mNotes') && off.top.includes('mMore') && !off.inRow, `"quick buttons below" off: the list's button, the notes and ⋯ are in the top bar again (${off.top.join(', ')})`);
+  } catch (e) { check(false, 'qbar: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
+
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 // Keyboard shortcuts (part "keys", 22 November 2026): on a computer, with the server's process stopped, over what this
 // device kept: the flyout's keys (its letters shown; → then Enter highlights in the next colour; A highlights and
@@ -3276,6 +3537,25 @@ async function quickOff(name, userAgent) {
     const fullOut = await p.evaluate(() => getComputedStyle(document.getElementById('quickRow')).display);
     if (shots) await p.screenshot({ path: join(shots, 'quick-full.png') });
     await p.tap('#bareQuick');
+    // The hamburger brings out the list over the page, and the search button opens the search, in either mode; neither
+    // changes the mode, nor puts the bars back.
+    const nav = async () => {
+      const mode = await p.evaluate(() => ({ nav: document.body.classList.contains('seek') ? 'search' : 'list', seek: document.body.classList.contains('seek') }));
+      await p.tap('#bareNav'); await settle(400);
+      const list = await p.evaluate(() => ({ side: document.body.classList.contains('m-side'), seek: document.body.classList.contains('seek'), bare: document.body.classList.contains('bare'), tree: !!document.querySelector('#tree')?.offsetHeight }));
+      await p.touchscreen.tap(375, 420); await settle(400);   // the page beside the drawer: it goes, as any drawer
+      const listGone = await p.evaluate(() => ({ side: document.body.classList.contains('m-side'), seek: document.body.classList.contains('seek') }));
+      await p.tap('#bareSeek'); await settle(400);
+      const search = await p.evaluate(() => ({ open: !document.getElementById('seek').hidden, bare: document.body.classList.contains('bare') }));
+      await p.keyboard.press('Escape'); await settle(300);
+      const after = await p.evaluate(() => ({ nav: document.body.classList.contains('seek') ? 'search' : 'list', seek: document.body.classList.contains('seek'), shut: document.getElementById('seek').hidden }));
+      check(list.side && !list.seek && list.bare && list.tree && !listGone.side && listGone.seek === mode.seek && search.open && search.bare && after.nav === mode.nav && after.seek === mode.seek && after.shut,
+        `  over a full-screen page in ${mode.nav} mode: ☰ brings out the list and takes it back, the search button opens the search, and the mode is as it was (${JSON.stringify({ list, listGone, search, after })})`);
+    };
+    await nav();
+    await p.evaluate(() => document.getElementById('navToggle').click()); await settle(300); await p.keyboard.press('Escape'); await p.evaluate(() => document.getElementById('backdrop')?.click()); await settle(300);
+    await nav();
+    await p.evaluate(() => document.getElementById('navToggle').click()); await settle(300); await p.keyboard.press('Escape'); await p.evaluate(() => document.getElementById('backdrop')?.click()); await settle(300);
     await p.tap('#bareFull');
     await settle(500);
     check(full.bare && full.quick !== 'none' && full.row === 'none' && fullOut !== 'none', `  in full screen too: ⚡ beside its toggle, the row out once pressed (${JSON.stringify(full)}, ${fullOut})`);
@@ -3671,9 +3951,13 @@ try {
   if (runs('held')) await heldOff('[one copy for the same bytes, as an iPhone] ', IPHONE);
   if (runs('writings')) await writingsOff('[writings] ', null);
   if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
+  if (runs('wrjoin')) await wrJoinOff('[writings joined, a computer] ', null, false);
+  if (runs('wrjoin')) await wrJoinOff('[writings joined, as an iPhone] ', IPHONE, true);
   if (runs('keys')) await keysOff('[keys] ');
   if (runs('quick')) await quickOff('[quick, a phone] ', null);
   if (runs('quick')) await quickOff('[quick, as an iPhone] ', IPHONE);
+  if (runs('qbar')) await qbarOff('[quick buttons below, a phone] ', null);
+  if (runs('qbar')) await qbarOff('[quick buttons below, as an iPhone] ', IPHONE);
   if (runs('spread')) await spreadOff('[across pages, a computer] ', null, false);
   if (runs('spread')) await spreadOff('[across pages, a phone] ', null, true);
   if (runs('spread')) await spreadOff('[across pages, as an iPhone] ', IPHONE, true);

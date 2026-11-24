@@ -30,7 +30,7 @@ const Weave = (() => {
   const DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
   const KINDS = ['h', 'p', 'li', 'q', 'e', 'pic'];
   const STATES = ['draft', 'published', 'gone'];
-  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000, pics: 24 };
+  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000, pics: 24, refs: 40 };
   const STAMP = /^\d{16}-\d{4}-[A-Za-z0-9_-]{1,40}$/;
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   const str = (x, most) => (typeof x === 'string' ? x.slice(0, most) : '');
@@ -232,6 +232,16 @@ const Weave = (() => {
   const px = (n) => (Number.isInteger(n) && n > 0 && n <= 100000 ? n : 0);
   const cleanPics = (v) => (Array.isArray(v) ? v : []).filter((x) => isObj(x) && okPath(x.path)).slice(0, MOST.pics)
     .map((x) => ({ path: x.path, ...(typeof x.alt === 'string' && x.alt.trim() ? { alt: x.alt.trim().slice(0, 300) } : {}), ...(px(x.w) && px(x.h) ? { w: px(x.w), h: px(x.h) } : {}) }));
+  const cleanRefs = (v) => {
+    const out = [], seen = new Set();
+    for (const x of Array.isArray(v) ? v : []) {
+      if (!isObj(x) || !okPath(x.path) || x.path.includes('\\') || seen.has(x.path)) continue;
+      seen.add(x.path);
+      out.push({ path: x.path, ...(typeof x.title === 'string' && x.title.trim() ? { title: x.title.trim().slice(0, 200) } : {}) });
+      if (out.length >= MOST.refs) break;
+    }
+    return out;
+  };
   const FIELD = {
     title: (v) => str(v, MOST.title),
     state: (v) => (STATES.includes(v) ? v : 'draft'),
@@ -241,6 +251,11 @@ const Weave = (() => {
     published: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
     // The Notebook application a piece was made for by itself (applyApplications); '' for any other piece.
     app: (v) => str(v, 200),
+    // Documents of the hub linked to the piece (24 November 2026, asked: "link a document from the hub into a Writings
+    // piece … it then appears in the top corner and can be referenced, it opens in a tab"): each a path of the workspace
+    // and its name as it was when linked, in the order linked. A reference, never a copy: nothing of the document is in
+    // the piece, and the reader opens it only if it is there and not locked.
+    refs: cleanRefs,
   };
   const BLOCK = {
     parent: (v) => (okId(v) ? v : ''),
@@ -493,7 +508,9 @@ const Weave = (() => {
   function embMd(e, pad = '') {
     if (!e) return '';
     const parts = [];
-    if (e.quote) parts.push('“' + e.quote.trim() + '”');
+    // A quote keeps its lines (a PDF's, since 24 November 2026: js/lines.js): a paragraph apart by a blank line, a line of
+    // its own (a bullet, a line of a form) by a hard break, so the published page reads as the page did.
+    if (e.quote) parts.push('“' + e.quote.trim().split(/\n{2,}/).map((x) => x.split('\n').map((l) => l.trim()).join('  \n')).join('\n\n') + '”');
     if (e.text) parts.push(e.kind === 'application' ? '*' + e.text.trim().replace(/\*/g, '\\*') + '*' : e.text.trim());
     for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
     const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');
@@ -635,7 +652,11 @@ const Weave = (() => {
       return { tag: cleanTags([typeof v.tag === 'string' ? v.tag.replace(/^#/, '') : ''])[0] || '', list };
     } catch { return null; }
   }
-  function applyApplications(state, apps, st) {
+  // Which applications become pieces is the person's (24 November 2026, asked: "All job applications synced to Writings
+  // and made Writings pieces mistakenly … stop the apps from doing that"): `make` is a Set of the application ids to
+  // make a piece for, or true for every one (what the setting "a piece for each new application" asks); without it no
+  // piece is made, and those already made, or pasted by hand, are still brought up to date. `offered` lists the rest.
+  function applyApplications(state, apps, st, { make = null } = {}) {
     const changed = [];
     if (!apps || !Array.isArray(apps.list)) return changed;
     const holds = (p, id) => Object.values(p.b).some((b) => !val(b.gone, false) && val(b.emb, null)?.kind === 'application' && val(b.emb, null).applicationId === id);
@@ -661,6 +682,7 @@ const Weave = (() => {
         for (const p of byHand) { const before = JSON.stringify(p); refreshPrompts(p, a.embs, st); if (JSON.stringify(p) !== before) changed.push(p.id); }
         continue;
       }
+      if (!(make === true || make?.has?.(a.id))) continue;
       if (Object.keys(state.pieces).length >= MOST.pieces) continue;
       const p = newPiece(state, a.title || 'An application', st, pid);
       setField(p, 'app', a.id, st);
@@ -675,13 +697,25 @@ const Weave = (() => {
     }
     return changed;
   }
+  // The applications of the file that have no piece and could have one: never made (a piece made and taken out stays
+  // taken out, and is not offered again), and not pasted by hand into a piece. Each { id, title, prompts }.
+  function offered(state, apps) {
+    if (!apps || !Array.isArray(apps.list)) return [];
+    const all = Object.values(state.pieces);
+    const had = new Set(all.map((p) => field(p, 'app', '')).filter(Boolean)), ids = new Set(Object.keys(state.pieces));
+    const pasted = new Set();
+    for (const p of all) if (stateOf(p) !== 'gone') for (const b of Object.values(p.b)) { const e = val(b.emb, null); if (!val(b.gone, false) && e?.kind === 'application') pasted.add(e.applicationId); }
+    return apps.list.filter((a) => !had.has(a.id) && !ids.has('wa' + hashId(a.id)) && !pasted.has(a.id)).map((a) => ({ id: a.id, title: a.title || 'An application', prompts: a.embs.length }));
+  }
+  // The pieces made for applications by themselves (applyApplications), not taken out: for taking them out together.
+  const fromApplications = (state) => Object.values(state.pieces).filter((p) => stateOf(p) !== 'gone' && (field(p, 'app', '') || /^wa[0-9a-z]{14}$/.test(p.id))).map((p) => p.id);
 
-  return { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, applications, applyApplications, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, applications, applyApplications, offered, fromApplications, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
 export default Weave;
-export const { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, applications, applyApplications, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
+export const { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, applications, applyApplications, offered, fromApplications, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
 
 // `node hub/js/weave.js --into <page>`: the part between the marks, written into the page between the same marks.
 if (typeof process !== 'undefined' && process.argv?.[1]?.endsWith('weave.js') && process.argv[2] === '--into') {

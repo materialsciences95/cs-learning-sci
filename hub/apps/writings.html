@@ -87,6 +87,24 @@
   .emb .src { display: block; margin-top: var(--s3); padding: 0; border: 0; background: none; color: var(--accent); font: 12px/1.4 var(--ui); cursor: pointer; text-align: left;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .b.emb.sel { outline: 2px solid var(--accent); }
+  /* What was brought in spans more than the text's measure where the screen has room (24 November 2026, asked: "clip/
+     prompt embeds in Writings should span more of the width of the Writings page, beyond the margins, while written text
+     is constrained to the margins"): out into the room beside the column, up to 7rem a side, none on a phone. */
+  :root { --out: clamp(0px, calc((100vw - 46rem) / 2), 7rem); }
+  .b.emb { margin-left: calc(var(--l, 0) * 1.4em - var(--out)); margin-right: calc(-1 * var(--out)); }
+  body.outline .b.emb { margin-right: 0; }
+  /* A highlight's words keep their lines: a bullet, a line of a form, a paragraph (a PDF's, since js/lines.js). */
+  .emb .q { white-space: pre-line; }
+  /* Documents of the hub linked to the piece (Weave's `refs`): small, in the page's top corner, under the icons. Pressed,
+     one opens in a tab beside the writing; its ⋯ is its menu (reference it in the text, take the link off). */
+  #refs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); margin: 0 0 var(--s2); min-height: 0; }
+  #refs:empty { display: none; }
+  .ref { display: inline-flex; align-items: center; max-width: min(18em, 100%); border: 1px solid var(--rule); border-radius: var(--r-l); background: var(--paper); color: var(--muted); font: 12px/1.4 var(--ui); opacity: .8; }
+  .ref:hover, .ref:focus-within { opacity: 1; color: var(--ink); }
+  .ref button { min-width: 0; padding: var(--s1) var(--s3); border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+  .ref .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  .ref .nm::before { content: '📄 '; }
+  .ref .more { flex: none; padding-left: 0; }
   /* A prompt of requirements that have changed since (Weave.refreshPrompts): one of an earlier version faint, the
      reason in words under it, and its one action as a link, like where it is from. */
   .emb.stale-earlier .t { opacity: .55; }
@@ -157,6 +175,10 @@
   .line .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .line small { flex: none; color: var(--muted); font-size: 12px; }
   .line.on .nm { font-weight: 650; }
+  /* Picking pieces to take out together (Your pieces → Select): each line ticked or not. */
+  .line.pickable .nm::before { content: '☐ '; color: var(--muted); }
+  .line.pickable.picked .nm::before { content: '☑ '; color: var(--accent); }
+  .line.picked { background: var(--shade); }
   .menu .line { border-bottom: 0; }
   .menu .line.danger .nm { color: var(--bad); }
   .menu .line:disabled { opacity: .45; cursor: default; }
@@ -190,8 +212,10 @@
   <button class="ic" id="textBtn" type="button" title="Text controls" aria-label="Text controls" aria-pressed="false"><span class="aa">Aa</span></button>
   <button class="ic" id="outlineBtn" type="button" title="Outline: the piece as a tree to fold, drag and indent (⌘⇧O)" aria-label="Outline" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 5h3M10 5h10M7 11h3M13 11h7M7 17h3M13 17h7M5.5 5v12h1.5"/></svg></button>
   <button class="ic" id="bringBtn" type="button" title="Bring in highlights, notes and clips" aria-label="Bring in highlights, notes and clips"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 7h4v4c0 3-1.5 5-4 6M15 7h4v4c0 3-1.5 5-4 6"/></svg></button>
+  <button class="ic" id="linkBtn" type="button" title="Link a document of the hub to this piece: it is kept in the top corner and opens in a tab" aria-label="Link a document"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M10.5 14.5l3-3M9.8 12.6l-.9.9a1.8 1.8 0 0 0 2.6 2.6l.9-.9M14.2 13.4l.9-.9a1.8 1.8 0 0 0-2.6-2.6l-.9.9"/></svg></button>
   <button class="ic" id="searchBtn" type="button" title="Search the hub: what you open goes beside this" aria-label="Search the hub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></button>
   <button class="ic" id="versionsBtn" type="button" title="Versions: save one, compare two, go back to one" aria-label="Versions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1M3.5 4v4h4"/><path d="M12 8v4l3 2"/></svg></button>
+  <button class="ic" id="themeBtn" type="button" title="Light or dark: the hub's theme" aria-label="Light or dark" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
   <button class="ic" id="pieceBtn" type="button" title="This piece: publish, tags, take out" aria-label="This piece"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
 </header>
 <div id="controls" hidden role="toolbar" aria-label="Text controls">
@@ -212,6 +236,7 @@
   <button class="ic" type="button" data-do="down" title="Move down (⌥⇧↓)">↓</button>
 </div>
 <main>
+  <div id="refs" aria-label="Documents linked to this piece"></div>
   <div id="title" contenteditable="true" spellcheck="true" role="textbox" aria-label="Title" aria-multiline="false"></div>
   <div id="body" contenteditable="true" spellcheck="true" role="textbox" aria-multiline="true" aria-label="The piece"></div>
 </main>
@@ -228,7 +253,7 @@ const Weave = (() => {
   const DIG = '0123456789abcdefghijklmnopqrstuvwxyz';
   const KINDS = ['h', 'p', 'li', 'q', 'e', 'pic'];
   const STATES = ['draft', 'published', 'gone'];
-  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000, pics: 24 };
+  const MOST = { pieces: 2000, blocks: 20000, text: 100000, versions: 300, tags: 32, tag: 160, title: 300, emb: 4000, pics: 24, refs: 40 };
   const STAMP = /^\d{16}-\d{4}-[A-Za-z0-9_-]{1,40}$/;
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   const str = (x, most) => (typeof x === 'string' ? x.slice(0, most) : '');
@@ -430,6 +455,16 @@ const Weave = (() => {
   const px = (n) => (Number.isInteger(n) && n > 0 && n <= 100000 ? n : 0);
   const cleanPics = (v) => (Array.isArray(v) ? v : []).filter((x) => isObj(x) && okPath(x.path)).slice(0, MOST.pics)
     .map((x) => ({ path: x.path, ...(typeof x.alt === 'string' && x.alt.trim() ? { alt: x.alt.trim().slice(0, 300) } : {}), ...(px(x.w) && px(x.h) ? { w: px(x.w), h: px(x.h) } : {}) }));
+  const cleanRefs = (v) => {
+    const out = [], seen = new Set();
+    for (const x of Array.isArray(v) ? v : []) {
+      if (!isObj(x) || !okPath(x.path) || x.path.includes('\\') || seen.has(x.path)) continue;
+      seen.add(x.path);
+      out.push({ path: x.path, ...(typeof x.title === 'string' && x.title.trim() ? { title: x.title.trim().slice(0, 200) } : {}) });
+      if (out.length >= MOST.refs) break;
+    }
+    return out;
+  };
   const FIELD = {
     title: (v) => str(v, MOST.title),
     state: (v) => (STATES.includes(v) ? v : 'draft'),
@@ -439,6 +474,11 @@ const Weave = (() => {
     published: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
     // The Notebook application a piece was made for by itself (applyApplications); '' for any other piece.
     app: (v) => str(v, 200),
+    // Documents of the hub linked to the piece (24 November 2026, asked: "link a document from the hub into a Writings
+    // piece … it then appears in the top corner and can be referenced, it opens in a tab"): each a path of the workspace
+    // and its name as it was when linked, in the order linked. A reference, never a copy: nothing of the document is in
+    // the piece, and the reader opens it only if it is there and not locked.
+    refs: cleanRefs,
   };
   const BLOCK = {
     parent: (v) => (okId(v) ? v : ''),
@@ -691,7 +731,9 @@ const Weave = (() => {
   function embMd(e, pad = '') {
     if (!e) return '';
     const parts = [];
-    if (e.quote) parts.push('“' + e.quote.trim() + '”');
+    // A quote keeps its lines (a PDF's, since 24 November 2026: js/lines.js): a paragraph apart by a blank line, a line of
+    // its own (a bullet, a line of a form) by a hard break, so the published page reads as the page did.
+    if (e.quote) parts.push('“' + e.quote.trim().split(/\n{2,}/).map((x) => x.split('\n').map((l) => l.trim()).join('  \n')).join('\n\n') + '”');
     if (e.text) parts.push(e.kind === 'application' ? '*' + e.text.trim().replace(/\*/g, '\\*') + '*' : e.text.trim());
     for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
     const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');
@@ -833,7 +875,11 @@ const Weave = (() => {
       return { tag: cleanTags([typeof v.tag === 'string' ? v.tag.replace(/^#/, '') : ''])[0] || '', list };
     } catch { return null; }
   }
-  function applyApplications(state, apps, st) {
+  // Which applications become pieces is the person's (24 November 2026, asked: "All job applications synced to Writings
+  // and made Writings pieces mistakenly … stop the apps from doing that"): `make` is a Set of the application ids to
+  // make a piece for, or true for every one (what the setting "a piece for each new application" asks); without it no
+  // piece is made, and those already made, or pasted by hand, are still brought up to date. `offered` lists the rest.
+  function applyApplications(state, apps, st, { make = null } = {}) {
     const changed = [];
     if (!apps || !Array.isArray(apps.list)) return changed;
     const holds = (p, id) => Object.values(p.b).some((b) => !val(b.gone, false) && val(b.emb, null)?.kind === 'application' && val(b.emb, null).applicationId === id);
@@ -859,6 +905,7 @@ const Weave = (() => {
         for (const p of byHand) { const before = JSON.stringify(p); refreshPrompts(p, a.embs, st); if (JSON.stringify(p) !== before) changed.push(p.id); }
         continue;
       }
+      if (!(make === true || make?.has?.(a.id))) continue;
       if (Object.keys(state.pieces).length >= MOST.pieces) continue;
       const p = newPiece(state, a.title || 'An application', st, pid);
       setField(p, 'app', a.id, st);
@@ -873,8 +920,20 @@ const Weave = (() => {
     }
     return changed;
   }
+  // The applications of the file that have no piece and could have one: never made (a piece made and taken out stays
+  // taken out, and is not offered again), and not pasted by hand into a piece. Each { id, title, prompts }.
+  function offered(state, apps) {
+    if (!apps || !Array.isArray(apps.list)) return [];
+    const all = Object.values(state.pieces);
+    const had = new Set(all.map((p) => field(p, 'app', '')).filter(Boolean)), ids = new Set(Object.keys(state.pieces));
+    const pasted = new Set();
+    for (const p of all) if (stateOf(p) !== 'gone') for (const b of Object.values(p.b)) { const e = val(b.emb, null); if (!val(b.gone, false) && e?.kind === 'application') pasted.add(e.applicationId); }
+    return apps.list.filter((a) => !had.has(a.id) && !ids.has('wa' + hashId(a.id)) && !pasted.has(a.id)).map((a) => ({ id: a.id, title: a.title || 'An application', prompts: a.embs.length }));
+  }
+  // The pieces made for applications by themselves (applyApplications), not taken out: for taking them out together.
+  const fromApplications = (state) => Object.values(state.pieces).filter((p) => stateOf(p) !== 'gone' && (field(p, 'app', '') || /^wa[0-9a-z]{14}$/.test(p.id))).map((p) => p.id);
 
-  return { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, applications, applyApplications, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, applications, applyApplications, offered, fromApplications, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
@@ -1418,8 +1477,14 @@ function synced(d) {
     else if (awaited && state.pieces[awaited] && F(state.pieces[awaited], 'state') !== 'gone') { const id = awaited; awaited = ''; openPiece(id); say(''); }
     if (!$('#sheet').hidden && sheetKind === 'pieces') showPieces();
   }
+  if (d.look) applyLook(d.look);   // the hub's theme changed (appsLook)
+  if (Array.isArray(d.offers)) { offers = d.offers; if (!$('#sheet').hidden && sheetKind === 'pieces' && !picking) showPieces(); }
+  if (typeof d.online === 'boolean') document.body.classList.toggle('away', !d.online);
+  // A piece asked for from the reader (a note's "in Writings" line), the app open already: opened, if it is here.
+  if (typeof d.open === 'string' && d.open !== piece?.id) { const p = state.pieces[d.open]; if (p && F(p, 'state') !== 'gone') openPiece(d.open); }
   if (d.say) say(d.say, !!d.bad);
   if (d.toast) toast(d.toast);
+  if (piece && d.state) drawRefs();
 }
 let sayTimer = 0;
 function say(t, bad = false) { statusEl.textContent = t || ''; statusEl.classList.toggle('bad', !!bad); statusEl.title = t || ''; clearTimeout(sayTimer); }
@@ -1444,6 +1509,7 @@ function draw() {
   undoStack.length = 0; redoStack.length = 0;
   lastSnap = snapOf();
   document.title = piece ? (F(piece, 'title', '') || 'Untitled') + ' · Writings' : 'Writings';
+  drawRefs();
 }
 const rowsOfPage = () => blocks().map((d) => [d.dataset.id, d.dataset.k, d.dataset.d, solid(d) ? JSON.stringify(dataOf(d)) : blockMd(d)].join('\u0001'));
 const rowsOfPiece = () => Weave.tree(piece).map((b) => [b.id, b.kind, String(b.depth), b.kind === 'e' ? JSON.stringify(b.emb || null) : b.kind === 'pic' ? JSON.stringify(b.pics || []) : b.text].join('\u0001'));
@@ -1980,6 +2046,12 @@ function openPiece(id) {
   if (!phone.matches) putCaret(blocks()[0], 0, true);
 }
 function newPiece() { openPiece(null); titleEl.focus(); }
+// The list of pieces. "Select…" ticks pieces to take out together (24 November 2026, asked: "All job applications
+// synced to Writings and made Writings pieces mistakenly, need a quick way to remove them … in batches"), with one press
+// for every piece the job app's applications made by themselves (Weave.fromApplications). Taken out is as "Take this
+// piece out" is, one by one: each can be brought back, and a piece made for an application and taken out is never made
+// again. "Applications…" is where pieces for the job app's applications are made, only those picked (offers).
+let picking = null;   // while selecting: the ids ticked
 function showPieces() {
   openSheet('pieces', 'Your pieces', (b, foot) => {
     const find = el('input', 'field');
@@ -1989,27 +2061,108 @@ function showPieces() {
       const q = find.value.trim().toLowerCase();
       const all = Object.values(state.pieces).filter((p) => !q || (F(p, 'title', '') + ' ' + Weave.live(p).map((x) => x.text).join(' ')).toLowerCase().includes(q)).sort((x, y) => (F(y, 'featured', false) - F(x, 'featured', false)) || pieceTime(y) - pieceTime(x));   // featured first, then the latest
       list.replaceChildren();
+      if (!picking && offers.length) {
+        const l = el('button', 'line');
+        l.type = 'button';
+        l.append(el('span', 'nm', offers.length === 1 ? '1 job application could be a piece' : `${offers.length} job applications could be pieces`), el('small', '', 'choose…'));
+        l.title = 'From the job app’s Notebook: pick which become pieces';
+        l.onclick = showOffers;
+        list.append(l);
+      }
       for (const [st, name] of [['draft', 'Drafts'], ['published', 'Published'], ['gone', 'Taken out']]) {
         const these = all.filter((p) => F(p, 'state', 'draft') === st);
-        if (!these.length) continue;
+        if (!these.length || (picking && st === 'gone')) continue;
         list.append(el('div', 'sh-sect', name + ' · ' + these.length));
         for (const p of these) {
-          const l = el('button', 'line' + (p === piece ? ' on' : ''));
+          const l = el('button', 'line' + (p === piece ? ' on' : '') + (picking ? ' pickable' + (picking.has(p.id) ? ' picked' : '') : ''));
           l.type = 'button';
           const t = (F(p, 'featured', false) ? '★ ' : '') + Weave.title(p);
-          l.append(el('span', 'nm', t), el('small', '', Weave.words(p) + ' words · ' + when(pieceTime(p))));
+          l.append(el('span', 'nm', t), el('small', '', (F(p, 'app', '') ? 'job app · ' : '') + Weave.words(p) + ' words · ' + when(pieceTime(p))));
           l.title = t + (F(p, 'tags', []).length ? ' · #' + F(p, 'tags', []).join(' #') : '');
-          l.onclick = () => (st === 'gone' ? bringBack(p) : openPiece(p.id));
+          if (picking) l.setAttribute('aria-pressed', String(picking.has(p.id)));
+          l.onclick = () => {
+            if (!picking) return st === 'gone' ? bringBack(p) : openPiece(p.id);
+            if (picking.has(p.id)) picking.delete(p.id); else picking.add(p.id);
+            fill(); feet();
+          };
           list.append(l);
         }
       }
       if (!list.children.length) list.append(el('p', 'says', q ? 'No piece has those words.' : 'Nothing written yet. The page is blank and ready: write, and it is kept.'));
     };
+    const feet = () => {
+      foot.replaceChildren();
+      if (!picking) {
+        foot.append(btn('New piece', 'main', newPiece), btn('Select…', 'quiet', () => { picking = new Set(); fill(); feet(); }));
+        if (offers.length) foot.append(btn('Applications…', 'quiet', showOffers));
+        return;
+      }
+      const fromApps = Weave.fromApplications(state);
+      const out = btn(picking.size ? `Take out ${picking.size}` : 'Take out', 'danger', () => takeOut([...picking]));
+      out.disabled = !picking.size;
+      foot.append(out);
+      if (fromApps.length) foot.append(btn(`All from the job app (${fromApps.length})`, '', () => { picking = new Set(fromApps); fill(); feet(); }));
+      foot.append(btn('Cancel', 'quiet', () => { picking = null; fill(); feet(); }));
+    };
     find.oninput = fill;
     b.append(find, list);
     fill();
-    foot.append(btn('New piece', 'main', newPiece));
+    feet();
   }, { left: true });
+}
+// Pieces taken out together, as "Take this piece out" takes one: each can be brought back, all at once from the toast.
+function takeOut(ids) {
+  commit();
+  const st = stamp(), these = ids.map((id) => state.pieces[id]).filter((p) => p && F(p, 'state') !== 'gone');
+  if (!these.length) return;
+  const was = new Map(these.map((p) => [p.id, F(p, 'state', 'draft')]));
+  for (const p of these) { Weave.setField(p, 'state', 'gone', st); changed.add(p.id); }
+  picking = null;
+  later(0);
+  if (piece && was.has(piece.id)) { const next = Object.values(state.pieces).filter((x) => F(x, 'state') !== 'gone').sort((x, y) => pieceTime(y) - pieceTime(x))[0]; openPiece(next?.id || null); }
+  else showPieces();
+  toast(these.length === 1 ? 'Taken out.' : `${these.length} pieces taken out.`, { label: 'Bring them back', run: () => { const st2 = stamp(); for (const p of these) { Weave.setField(p, 'state', was.get(p.id), st2); changed.add(p.id); } later(0); if (!$('#sheet').hidden && sheetKind === 'pieces') showPieces(); } });
+}
+// The job app's applications that have no piece (the reader's Weave.offered): ticked ones become pieces; the switch
+// makes one for each new application by itself from now on, on this device (the preference `autoApps`, read by the
+// reader when Writings opens). Nothing is made until asked.
+let offers = [];
+function showOffers() {
+  if (!inHub) return;
+  const ticked = new Set();
+  openSheet('offers', 'Job applications', (b, foot) => {
+    b.append(el('p', 'says', 'The job app’s Notebook keeps these under the tag it syncs with. None is a piece until you pick it; a piece made for one keeps its prompts up to date.'));
+    const list = el('div');
+    const fill = () => {
+      list.replaceChildren();
+      for (const o of offers) {
+        const l = el('button', 'line pickable' + (ticked.has(o.id) ? ' picked' : ''));
+        l.type = 'button';
+        l.setAttribute('aria-pressed', String(ticked.has(o.id)));
+        l.append(el('span', 'nm', o.title), el('small', '', o.prompts === 1 ? '1 prompt' : o.prompts + ' prompts'));
+        l.onclick = () => { if (ticked.has(o.id)) ticked.delete(o.id); else ticked.add(o.id); fill(); paint(); };
+        list.append(l);
+      }
+      if (!offers.length) list.append(el('p', 'says', 'Every application has a piece, or was taken out.'));
+    };
+    const auto = el('label', 'says'), box = el('input');
+    box.type = 'checkbox';
+    box.checked = getPref('autoApps') === '1';
+    box.onchange = () => setPref('autoApps', box.checked ? '1' : null);
+    auto.append(box, ' Make a piece for each new application by itself (on this device)');
+    const make = btn('Make pieces', 'main', async () => {
+      make.disabled = true;
+      const a = await ask({ w: 'makeApps', ids: [...ticked] });
+      if (a.state) synced({ state: a.state });
+      offers = Array.isArray(a.offers) ? a.offers : offers;
+      closeSheet();
+      toast(a.made === 1 ? '1 piece made.' : `${a.made || 0} pieces made.`);
+    });
+    const paint = () => { make.textContent = ticked.size ? `Make ${ticked.size} piece${ticked.size === 1 ? '' : 's'}` : 'Make pieces'; make.disabled = !ticked.size; };
+    b.append(list, auto);
+    fill(); paint();
+    foot.append(make, btn('All', 'quiet', () => { for (const o of offers) ticked.add(o.id); fill(); paint(); }), btn('Cancel', 'quiet', closeSheet));
+  });
 }
 function bringBack(p) {
   menuSheet('“' + Weave.title(p) + '”, taken out', [{ label: 'Bring it back, as a draft', run: () => { Weave.setField(p, 'state', 'draft', stamp()); changed.add(p.id); later(); openPiece(p.id); } }]);
@@ -2171,6 +2324,91 @@ $('#bringBtn').onclick = async () => {
   const a = await ask({ w: 'pick', piece: piece?.id || '' });
   if (a.items) bringIn(a.items);
 };
+// ---- documents linked to the piece ---------------------------------------------------------------------------------
+// (24 November 2026, asked: "link a document from the hub into a Writings piece - need a button for that in the top
+// right soft buttons - it then appears in the top corner and can be referenced, it opens in a tab"). The reader shows its
+// own dialog of the hub's documents (wrLinkPick) and hands back the one pressed, its path and name; the piece keeps
+// them (Weave's `refs`). Pressed, one opens in a tab beside the writing (`source`); "Reference it here" puts a link to
+// it in the text where the caret was, which opens it the same way (a double press) and reads from the published page.
+function drawRefs() {
+  const box = $('#refs');
+  box.replaceChildren();
+  for (const r of piece ? F(piece, 'refs', []) : []) {
+    const chip = el('span', 'ref'), name = r.title || r.path.split('/').pop(), open = el('button', 'nm', name), more = el('button', 'more', '⋯');
+    open.type = more.type = 'button';
+    open.title = name + '\n' + r.path + (inHub ? '\nOpens in a tab beside this' : '');
+    open.onclick = () => openRef(r);
+    more.title = 'More for “' + name + '”';
+    more.setAttribute('aria-label', more.title);
+    more.onclick = () => refMenu(r);
+    chip.append(open, more);
+    box.append(chip);
+  }
+}
+function openRef(r) {
+  if (!inHub) return toast('Opened by itself: the documents are the hub’s. Open Writings from the hub’s Apps.');
+  flushNow();
+  ask({ w: 'source', emb: { kind: 'clip', path: r.path } });
+}
+const encPath = (path) => path.split('/').map(encodeURIComponent).join('/');
+function refMenu(r) {
+  const name = r.title || r.path.split('/').pop();
+  menuSheet(name, [
+    { label: 'Open', small: 'in a tab beside this', run: () => openRef(r) },
+    { label: 'Reference it here', small: 'a link in the text, where you were writing', run: () => referTo(r) },
+    { label: 'Take the link off', small: 'the document stays as it is', danger: true, run: () => setRefs(F(piece, 'refs', []).filter((x) => x.path !== r.path)) },
+  ]);
+}
+function setRefs(list) {
+  if (!piece) { piece = Weave.newPiece(state, titleEl.textContent.trim(), stamp()); setPref('piece', piece.id); }
+  Weave.setField(piece, 'refs', list, stamp());
+  changed.add(piece.id);
+  later();
+  drawRefs();
+}
+// Where the caret last was in the text, so a link can be put there after a menu took the focus.
+let lastRange = null;
+document.addEventListener('selectionchange', () => { const sel = getSelection(); if (sel.rangeCount && body.contains(sel.anchorNode) && blockOf(sel.anchorNode) && !solid(blockOf(sel.anchorNode))) lastRange = sel.getRangeAt(0).cloneRange(); });
+function referTo(r) {
+  beforeShape();
+  let range = lastRange && body.contains(lastRange.startContainer) ? lastRange : null;
+  if (!range) {
+    const d = [...blocks()].reverse().find((x) => !solid(x));
+    if (!d) return toast('Write a line first: the link goes in the text.');
+    range = document.createRange(); range.selectNodeContents(d); range.collapse(false);
+  }
+  const a = document.createElement('a');
+  a.setAttribute('href', '../../' + encPath(r.path));   // as a link of the published page (Apps/Writings/…) to the document
+  a.textContent = range.toString() || r.title || r.path.split('/').pop();
+  range.deleteContents();
+  range.insertNode(a);
+  commit(); remember(true);
+  putCaret(blockOf(a), 0, true);
+  toast('Referenced. A double press on the link opens it.');
+}
+$('#linkBtn').onclick = async () => {
+  commit();
+  if (!inHub) return toast('Opened by itself: the documents are the hub’s. Open Writings from the hub’s Apps.');
+  const have = piece ? F(piece, 'refs', []).map((x) => x.path) : [];
+  if (have.length >= Weave.MOST.refs) return toast(`A piece links ${Weave.MOST.refs} documents at most: take one off first.`);
+  const a = await ask({ w: 'linkDoc', have });
+  if (!a.ref?.path) return;
+  setRefs([...(piece ? F(piece, 'refs', []) : []), a.ref]);
+  toast('Linked: in the top corner.', { label: 'Reference it here', run: () => referTo(a.ref) });
+};
+
+// ---- light or dark -------------------------------------------------------------------------------------------------
+// In the hub: the hub's own theme, toggled there (toggleTheme), and this page drawn again in its colours. Opened by
+// itself: this page's own light and dark.
+const OWN_DARK = { paper: '#1c1b19', ink: '#ebe7dc', muted: '#a39d90', rule: '#3a3732', accent: '#e08a6d', shade: '#2a2825', mark: '#5a4d1c', field: '#22211e', quote: '#c4beb1', bad: '#ff8a7a' };
+let ownLight = null;
+$('#themeBtn').onclick = async () => {
+  if (inHub) { const a = await ask({ w: 'theme' }); applyLook(a.look); return; }
+  const dark = $('#themeBtn').getAttribute('aria-pressed') !== 'true', root = getComputedStyle(document.documentElement);
+  if (!ownLight) ownLight = Object.fromEntries(Object.keys(OWN_DARK).map((k) => [k, root.getPropertyValue('--' + k).trim()]));
+  applyLook({ vars: dark ? OWN_DARK : ownLight, dark });
+};
+
 $('#searchBtn').onclick = () => { if (!inHub) return toast('Opened by itself: the search is the hub’s.'); commit(); send(); ask({ w: 'search' }); };
 
 // ---- starting -----------------------------------------------------------------------------------------------------
@@ -2179,7 +2417,7 @@ function applyLook(look) {
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries(look.vars || {})) if (/^[a-z-]{2,20}$/.test(k) && typeof v === 'string' && v.length < 80 && !/[;{}]/.test(v)) root.setProperty('--' + k, v);
   if (typeof look.font === 'string' && look.font.length < 300 && !/[;{}]/.test(look.font)) root.setProperty('--read', look.font);
-  if (look.dark != null) document.documentElement.style.colorScheme = look.dark ? 'dark' : 'light';
+  if (look.dark != null) { document.documentElement.style.colorScheme = look.dark ? 'dark' : 'light'; $('#themeBtn').setAttribute('aria-pressed', String(!!look.dark)); $('#themeBtn').title = look.dark ? 'Light: the hub in a light theme' : 'Dark: the hub in a dark theme'; }
 }
 async function start() {
   let requestedPiece = '', wrongWorkspace = false;
@@ -2193,6 +2431,11 @@ async function start() {
     state = Weave.parse(a.state || 'null');
     say(a.say || '', !!a.bad);
     if (a.toast) toast(a.toast);
+    offers = Array.isArray(a.offers) ? a.offers : [];
+    if (a.online === false) document.body.classList.add('away');
+    // Applications the job app has that are not pieces, said once each time there are more of them than last said.
+    if (offers.length > Number(getPref('offersSaid') || 0)) toast(offers.length === 1 ? '1 job application could be a piece.' : `${offers.length} job applications could be pieces.`, { label: 'Choose…', run: showOffers });
+    setPref('offersSaid', offers.length ? String(offers.length) : null);
   } else {
     try { state = Weave.parse(localStorage.getItem('writings:state') || 'null'); } catch { state = Weave.clean(null); }
     try { device = localStorage.getItem('writings:device') || ('b' + Math.random().toString(36).slice(2, 9)); localStorage.setItem('writings:device', device); } catch {}

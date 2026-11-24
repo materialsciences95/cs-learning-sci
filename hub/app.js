@@ -26,6 +26,7 @@ const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
+import { shapedQuote } from './js/lines.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
 import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
@@ -794,6 +795,7 @@ document.addEventListener('visibilitychange', drapeFrame);
 drapeMotion.addEventListener?.('change', drapeFrame);
 addEventListener('resize', () => { if (drapeCanvas && !drapeCanvas.hidden) drapeFrame(); });
 
+let themePainted = null;   // the quick buttons' light-or-dark, once made (bareTheme)
 function setTheme(t, keep = true) {
   if (t === HC_FROM) { t = 'plain'; keep = true; if (!contrast) setContrast(true); }   // the old High contrast theme: Plain with the switch on
   document.documentElement.dataset.theme = t;
@@ -803,8 +805,36 @@ function setTheme(t, keep = true) {
   dressBooks();
   paintOwn();
   drapeFrame();
+  if (keep) appsLook();
+  themePainted?.();
 }
 $('theme').onchange = () => setTheme($('theme').value);
+// Light or dark at one press (24 November 2026, asked: "In fullscreen pdf, need the theme toggle on the quick buttons up
+// top, also Writings should have the theme toggle option as well"): the reader's theme goes from a light one to a dark
+// one and back. Each side remembers the theme last used there (`themeLight`, `themeDark`, this device's), so it returns
+// to the user's own, not a fixed pair; Plain and Dark (panel) until one is chosen. Whether a theme is dark is read from
+// its paper as drawn, so a theme added later is placed by itself. A PDF whose pages follow the theme (its "theme" switch
+// left as it was) turns with it; an app of the hub is drawn again in the new colours (appsLook).
+function themeIsDark(at = document.documentElement) {
+  const probe = el('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--paper)';
+  at.append(probe);
+  const [r, g, b] = (getComputedStyle(probe).color.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
+  probe.remove();
+  return r * 0.299 + g * 0.587 + b * 0.114 < 128;
+}
+function toggleTheme() {
+  const now = document.documentElement.dataset.theme || 'plain', dark = themeIsDark(document.body);
+  store.set(dark ? 'themeDark' : 'themeLight', now);
+  const want = store.get(dark ? 'themeLight' : 'themeDark') || (dark ? 'plain' : 'panel-dark');
+  setTheme([...$('theme').options].some((o) => o.value === want) ? want : dark ? 'plain' : 'panel-dark');
+  if (themeIsDark(document.body) === dark) setTheme(dark ? 'plain' : 'panel-dark');   // the remembered one was the same side after all
+}
+function appsLook() {
+  const frames = document.querySelectorAll('iframe.hubApp[data-app="writings"]');
+  if (!frames.length) return;
+  for (const f of frames) f.contentWindow?.postMessage({ w: 'synced', look: wrLook() }, '*');
+}
 setTheme({ focus: 'sun-sound' }[store.get('theme')] || store.get('theme') || 'plain', !fresh.theme);   // "Focus Aid" was renamed
 // The left pane (files and outline), the middle (the document being read, its tabs, the note box and the search)
 // and the right pane (the side document and notes) can have themes of their own; '' means the same as the reader.
@@ -840,7 +870,7 @@ function applyPaneThemes() {
   applyContrast();
   dressBooks();
   paintOwn();
-  pushLook();
+  pushLook();  appsLook();
 }
 // The frame (21 November 2026, asked: "greater control over the outer theme of the nav and all of that"): the bars at
 // the top (the tabs over each pane, a phone's title bar), the list on the left when it has no theme of its own, the
@@ -873,7 +903,8 @@ applyPaneThemes();
 // Reading aids: text size, roomier spacing, and a focus mode that fades
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
-const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, ...(store.get('view') || {}) };
+const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, quickBar: true, ...(store.get('view') || {}) };
+var barHook = null;   // placeBar, once the quick row is made (applyView runs before it)
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
   $('fsNow').textContent = view.fs + ' px';
@@ -886,6 +917,8 @@ function applyView() {
   $('focusToggle').setAttribute('aria-pressed', view.focus);
   $('turnToggle').setAttribute('aria-pressed', view.scrollTurn);
   $('fullToggle').setAttribute('aria-pressed', view.phoneFull !== false);
+  $('qbarToggle').setAttribute('aria-pressed', view.quickBar !== false);
+  barHook?.();
   store.set('view', view);
   dressBooks();
   if (!view.scrollTurn) for (const v of views) if (v.frame?.hint) v.frame.hint.hidden = true;   // nothing to scroll on to
@@ -899,6 +932,7 @@ $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
 $('fullToggle').onclick = () => { view.phoneFull = view.phoneFull === false; applyView(); paintBare(); };   // see readingKey
+$('qbarToggle').onclick = () => { view.quickBar = view.quickBar === false; applyView(); };   // see placeBar
 $('smaller').onclick = () => { view.fs = Math.max(14, view.fs - 1); applyView(); };
 $('bigger').onclick = () => { view.fs = Math.min(28, view.fs + 1); applyView(); };
 applyView();
@@ -951,6 +985,7 @@ function setSideOpen(open) {
   document.body.classList.toggle('side-closed', !open);
   document.body.classList.remove('side-peek');
   if (!open) document.activeElement?.blur();
+  if (!open && navLent === 'list') { navLent = ''; applySeek(); }   // the list lent in Search mode (lendList) goes with it
   $('sideToggle').title = open ? 'Tuck the sidebar away; it returns when you hover the left edge' : 'Keep the sidebar open';
   $('sideToggle').setAttribute('aria-label', open ? 'Hide sidebar' : 'Keep sidebar open');
 }
@@ -1042,6 +1077,7 @@ function paintBare() {
   bareFull.setAttribute('aria-pressed', on);
   bareFull.title = on ? 'Leave full screen: the top bar back' : 'Full screen: the top bar away';
   bareFull.setAttribute('aria-label', bareFull.title);
+  requestAnimationFrame(placeFind);   // find in the page under what is at the top now
   if (on || reading) paintBareWhere();
   paintQuickRow();   // the quick row is asked for on a document (bareQuick)
 }
@@ -1074,7 +1110,7 @@ bareEdge.onclick = () => setBare(false);
 $('work').append(bareEdge);
 // While they are away, two small muted things lie over the page's top left corner: a gear, which brings the bars back
 // and opens the sidebar at its settings; and, for a PDF, the page being read ("page 7 of 120"), which the tab said.
-const bareBar = el('div'), bareGear = el('button', 'ic'), bareTools = el('button', 'ic'), bareWhere = el('small'), bareLess = el('button', '', '−'), bareMore = el('button', '', '+');
+const bareBar = el('div'), bareGear = el('button', 'ic'), bareNav = el('button', 'ic'), bareWhere = el('small'), bareLess = el('button', '', '−'), bareMore = el('button', '', '+');
 bareBar.id = 'bareBar';
 bareGear.id = 'bareGear';
 bareWhere.id = 'bareWhere';
@@ -1082,14 +1118,23 @@ bareGear.type = 'button';
 bareGear.title = 'Settings and the sidebar: brings the tabs and the top bar back';
 bareGear.setAttribute('aria-label', bareGear.title);
 bareGear.append($('settingsBtn').querySelector('svg').cloneNode(true));
-// On a phone, a PDF's own bar (its name, smaller and larger, night, reader, keep) comes out with the sliders button in
-// the top bar; with that bar away, the same button is here (see togglePdfTools).
-bareTools.id = 'bareTools';
-bareTools.type = 'button';
-bareTools.title = $('mTools').title;
-bareTools.setAttribute('aria-label', bareTools.title);
-bareTools.append($('mTools').querySelector('svg').cloneNode(true));
-bareTools.onclick = () => togglePdfTools();
+// The list (the left nav), out over the page with the bars still away (24 November 2026, asked: "instead of the slider
+// button, need a hamburger menu to bring up the left nav"): the sidebar, or a phone's drawer. In Search mode there is no
+// list, so it is lent for the while it is out (`navLent`; given back by lendList(false) when it goes). A PDF's own bar
+// (the sliders) is in the top bar, with the bars out.
+bareNav.id = 'bareNav';
+bareNav.type = 'button';
+bareNav.title = 'Files and outline: the list at the left';
+bareNav.setAttribute('aria-label', bareNav.title);
+bareNav.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+bareNav.onclick = () => {
+  if (navLent === 'list') return lendList(false);
+  if (seekOn()) return lendList(true);
+  if (phone.matches) return drawer('side');
+  setSideOpen(!state.sideOpen);
+  save();
+  if (state.sideOpen) focusTree();
+};
 // A PDF's smaller and larger, too: on a phone its own bar, which has them, is put away.
 for (const [b, id, title, times] of [[bareLess, 'bareLess', 'Smaller pages', 1 / 1.25], [bareMore, 'bareMore', 'Larger pages', 1.25]]) {
   b.id = id;
@@ -1134,7 +1179,17 @@ bareQuick.setAttribute('aria-label', bareQuick.title);
 bareQuick.setAttribute('aria-pressed', 'false');
 bareQuick.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>';
 bareQuick.onclick = () => setQuickOpen(!quickOpen);
-bareBar.append(bareFull, bareQuick, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
+// Light or dark (toggleTheme) among the quick buttons over the page while the bars are away: a PDF read full screen
+// turns its pages with it (24 November 2026, asked).
+const bareTheme = el('button', 'ic');
+bareTheme.id = 'bareTheme';
+bareTheme.type = 'button';
+bareTheme.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>';
+const paintBareTheme = () => { const dark = themeIsDark(); bareTheme.title = dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', dark); };
+bareTheme.onclick = () => { toggleTheme(); paintBareTheme(); };
+paintBareTheme();
+themePainted = paintBareTheme;
+bareBar.append(bareFull, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   putBare(false);
@@ -1155,9 +1210,7 @@ function paintBareWhere() {
   bareWhere.textContent = phone.matches ? at.replace(/^page (\d+) of (\d+)$/, '$1 / $2') : at;   // a phone's row is short: TAATAP has its top right corner
   bareWhere.title = at ? at + ': go to a page' : 'Go to a page';
   bareLess.hidden = bareMore.hidden = !(v?.zoom?.path === open && isPdf(open || '')) || said;
-  bareTools.hidden = !isPdf(open || '');
   bareFind.hidden = !(isPdf(open || '') ? v?.pdfFind?.path === open : findable(open));
-  bareTools.setAttribute('aria-pressed', !!state.pdfTools);
 }
 addEventListener('resize', paintBareWhere);
 function applyLayout() {
@@ -2044,6 +2097,7 @@ function drawer(name) {
   const side = name === 'side' && !document.body.classList.contains('m-side');
   if (!side) adding = false;
   document.body.classList.toggle('m-side', side);
+  if (!side && navLent === 'list') { navLent = ''; applySeek(); }   // the list lent in Search mode (lendList) goes with its drawer
   if (side) focusTree();   // the list opens short, at where you are (see focusTree)
   document.body.classList.toggle('m-right', name === 'right' && !document.body.classList.contains('m-right'));
   document.body.classList.toggle('m-add', adding);
@@ -2161,6 +2215,13 @@ function setOnline(on) {
   renderNet();
   renderPlayers();
   if (on) cameBack();
+  appsNet(on);
+}
+// The apps of the hub open in a pane, told the hub came back or went away, so each brings itself up to date (Writings:
+// wrNet; YouTube Shelf: its `net` message, on which it sends what is due or reads the hub's file again).
+function appsNet(on) {
+  wrNet(on).catch(() => {});
+  for (const f of document.querySelectorAll('iframe.hubApp:not([data-app="writings"])')) f.contentWindow?.postMessage({ shelf: 'net', online: on }, '*');
 }
 // Back in reach: send what was waiting, then take the server's view of things.
 async function cameBack() {
@@ -7198,7 +7259,24 @@ function fileRow(d, label, counts) {
 // settings, the notes, the music; the outline is the contents button over the page, and the sidebar's notices (a newer
 // reader, another workspace opened) are laid over the top of the page.
 const SEEK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>';
-function seekOn() { return view.nav === 'search'; }   // a declaration: the list and the drawers ask it from the start
+function seekOn() { return navLent ? navLent === 'search' : view.nav === 'search'; }
+// The other way of getting around, lent for a moment from the small buttons over a page whose bars are away (bareNav,
+// bareSeek): 'search' while the search is open from the list, 'list' while the list is out in Search mode; '' given back.
+// The setting itself (view.nav) is never changed by it.
+var navLent = '';
+function lendList(on) {
+  if (on) { closeSeek(); navLent = 'list'; applySeek(); if (phone.matches) { if (!document.body.classList.contains('m-side')) drawer('side'); } else { setSideOpen(true); focusTree(); } return; }
+  if (navLent !== 'list') return;
+  navLent = '';
+  if (!phone.matches) setSideOpen(false);
+  applySeek();
+}
+function lendSeek() {
+  if (navLent === 'list') { navLent = ''; if (!phone.matches) setSideOpen(false); }
+  if (!seekOn()) navLent = 'search';
+  applySeek();
+  openSeek();
+}   // a declaration: the list and the drawers ask it from the start
 const seekEl = el('div'), seekHead = el('div', 'seekHead'), seekBody = el('div', 'seekBody'), seekNow = el('div'), seekFoot = el('div', 'seekFoot'), seekNotices = el('div');
 seekEl.id = 'seek';
 if (frameTheme()) { seekEl.dataset.theme = frameTheme(); queueMicrotask(applyGrey); }   // the frame's theme (applyFrameTheme)
@@ -7258,7 +7336,6 @@ function applySeek() {
   const files = $('mFiles');
   files.innerHTML = on ? SEEK_ICON : '☰';
   files.setAttribute('aria-label', on ? 'Search' : 'Files and outline');
-  bareSeek.hidden = !on;
   findBox.placeholder = on ? 'Find a file, words in files and notes, or #tag' : FIND_SAYS;
   if (on) {
     if (document.body.classList.contains('m-side')) drawer(null);   // a phone's list drawer, if it was out: there is no list now
@@ -7316,6 +7393,7 @@ function closeSeek() {
   adding = false;   // the tab bar's + asked for a tab of its own; closed without a choice, that is dropped
   if (seekEl.contains(document.activeElement)) document.activeElement.blur();
   if (seekOn() && !$('pickBar').hidden && !pick.sel) seekNotices.append($('pickBar'));   // see openSeek
+  if (navLent === 'search') { navLent = ''; applySeek(); }   // lent from the bar over a page (lendSeek): the list again
 }
 // What the search shows before anything is typed (19 November 2026, asked: "it immediately hits you with a bunch of
 // listings … not that differentiable"): three panels that open where they are (foldPanel), closed until pressed, each
@@ -7483,11 +7561,10 @@ document.addEventListener('dragenter', (e) => { if (seekOn() && seekEl.hidden &&
 const bareSeek = el('button', 'ic');
 bareSeek.id = 'bareSeek';
 bareSeek.type = 'button';
-bareSeek.title = 'Search (/ or Cmd/Ctrl+K)';
+bareSeek.title = 'Search: the search to get around, in either mode (/ or Cmd/Ctrl+K)';
 bareSeek.setAttribute('aria-label', 'Search');
 bareSeek.innerHTML = SEEK_ICON;
-bareSeek.hidden = true;
-bareSeek.onclick = () => openSeek();
+bareSeek.onclick = () => lendSeek();   // in Search mode or not (24 November 2026, asked: "regardless of what mode you're in")
 bareFull.after(bareSeek);   // after full screen's toggle, which is first while a document is in front on a phone
 // Switched on from the sidebar's settings, the sidebar goes: the search opens on the settings, to show where they went.
 // Switched off from the search, the sidebar comes back on them.
@@ -10416,11 +10493,23 @@ setTimeout(() => marginalia().catch(() => {}), 4000);
 function openFind() {
   const path = state.panes[state.active]?.active;
   if (!path) return false;
+  requestAnimationFrame(placeFind);
   if (isPdf(path)) return openPdfFind();
   if (!views[state.active]?.surface) return false;   // nothing drawn to search (an app's own page, a picture): the browser's
   startFind(path).catch((e) => console.warn('Find could not start.', e));
   return true;
 }
+// Find in this page lies on the document (24 November 2026, asked: "Find in this page overlay is on top of the top
+// settings row, the tab header and the back button etc, it shouldnt do that"): on a phone, under the top bar, or under
+// the small buttons over the page while the bars are away; the engine's bar places itself by --mg-find-top.
+function placeFind() {
+  // Measured by the layout, not the window: a phone's keyboard coming up for the box scrolls the window as it is placed.
+  const bar = $('mobileBar'), work = $('work');
+  const top = !phone.matches ? null : document.body.classList.contains('bare') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;
+  const r = document.documentElement.style;   // inherited by every find bar, made now or later
+  if (top == null) r.removeProperty('--mg-find-top'); else r.setProperty('--mg-find-top', Math.round(top + 6) + 'px');
+}
+addEventListener('resize', () => requestAnimationFrame(placeFind));
 // The page in `pane` was drawn (again): what the find bar found is painted on it.
 function refind(pane) {
   if (pageFind?.pane === pane && pageFind.key === findKeyOf(state.panes[pane]?.active) && pageFind.bar.shown) showFind(pageFind, false);
@@ -10473,6 +10562,7 @@ async function startFind(path) {
   });
   pageFind = f;
   f.bar.open();
+  placeFind();
 }
 // Paint what was found on the page in front, and (`scroll`) bring the hit chosen to the middle of the window; a hit in
 // another chapter of a book turns to it first.
@@ -10721,6 +10811,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   const read = new Map();      // page -> its text and boxes, for the last few dozen pages drawn
   const marks = new Map();     // note id -> { exact, at }: where the engine found its words, a page's worth each (`at` [], none found)
   const lately = new Map();    // page -> its text, the last few dozen read: for a selection running through pages not drawn now
+  const lineMap = new Map();   // page -> its lines (the engine's `lines`), as long as its text is in `pages` or `lately`: the shape of a highlight's words (js/lines.js)
   const viewOf = (h) => { const page = proxies.get(h); return page.getViewport({ scale: h.clientWidth / page.getViewport({ scale: 1 }).width }); };
   const boxesIn = (view, at) => at.rects.map((r) => {
     const [ax, ay, bx, by] = view.convertToViewportRectangle([r.x0, r.y0, r.x1, r.y1]);
@@ -10733,7 +10824,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   };
   const textOf = (unit) => {
     if (!read.has(unit)) {
-      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => { lately.delete(unit); lately.set(unit, t.text); if (lately.size > 64) lately.delete(lately.keys().next().value); return { ...t, geometry }; }).catch((e) => { read.delete(unit); throw e; }));
+      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => { lately.delete(unit); lately.set(unit, t.text); lineMap.set(unit, t.lines || null); if (lately.size > 64) { const u = lately.keys().next().value; lately.delete(u); if (!pages.has(u)) lineMap.delete(u); } return { ...t, geometry }; }).catch((e) => { read.delete(unit); throw e; }));
       if (read.size > 48) read.delete(read.keys().next().value);
     }
     return read.get(unit);
@@ -10769,6 +10860,7 @@ async function drawPdf(pane, path, box, bar, copy) {
     if (!p) return;
     p.overlay.el.remove();
     pages.delete(unit);
+    if (!lately.has(unit)) lineMap.delete(unit);
     // A selection on this page alone goes with it; one running on to other pages, or still being made, stays.
     const s = mg?.selection.sel;
     if (s?.unit === unit && (s.endUnit ?? unit) === unit && !mg.selection.holding) mg.selection.clear();
@@ -10894,7 +10986,9 @@ async function drawPdf(pane, path, box, bar, copy) {
             const text = textNow(part.unit), cut = text ? lib.trimRange(text, part.start, part.end) : null;
             if (cut && cut.end > cut.start) cuts.push({ unit: part.unit, ...cut, words: text.slice(cut.start, cut.end).replace(/\s+/g, ' ').trim() });
           }
-          const quote = cuts.map((c) => c.words).filter(Boolean).join(' ');
+          // The words with their lines' shape: a bullet on a line of its own, a paragraph apart, one running on over a
+          // page's foot joined (24 November 2026, asked; js/lines.js). Flattened only where the page's lines are not known.
+          const quote = cuts.some((c) => c.words) ? shapedQuote(cuts.map((c) => ({ text: textNow(c.unit), lines: lineMap.get(c.unit), start: c.start, end: c.end }))) : '';
           if (!quote) {
             if (pendingMg?.of !== scroller) return;
             pendingMg = null;
@@ -13352,7 +13446,7 @@ async function wrRefusal(err) {
   return { full, say: 'Not kept on this device: the browser has no room left for it' + (e?.quota ? ` (it reports ${mb(e.usage || 0)} used of the ${mb(e.quota)} it allows here)` : '') + '. Remove kept copies under “On this device”, then write on: it is tried again with the next change.' };
 }
 const wrStamp = () => { seeStamps([{ stamps: { w: Weave.latest(wr.state) } }]); return stamp(); };
-function wrPush(x) { for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', ...x }, '*'); }
+function wrPush(x) { if (x.state) wrNotesAgain(); for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', ...x }, '*'); }
 const wrTime = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 let wrTimer = 0;
 const wrLater = (ms = 3000) => { clearTimeout(wrTimer); wrTimer = setTimeout(() => wrSend(), ms); };
@@ -13360,19 +13454,36 @@ const wrLater = (ms = 3000) => { clearTimeout(wrTimer); wrTimer = setTimeout(() 
 // the job app's companion keeps for it in its own folder, read when Writings opens. Nothing is asked of the Notebook;
 // with the hub away, the folder locked or no such file, nothing happens. What it changes is kept here and sent as any
 // other change.
+// Since 24 November 2026 (asked: "All job applications synced to Writings and made Writings pieces mistakenly … stop the
+// apps from doing that in batches") a piece is made only for an application the person picks in Writings ("Your pieces →
+// Applications…": `makeApps`), or for every new one when they turn that on there (the app's preference `autoApps`, on
+// this device); the pieces already made, and prompts pasted by hand, are still brought up to date by themselves. The
+// rest are offered (Weave.offered), the last file read held in `wrAppsRead` for the app to pick from.
 const WR_APPS = 'Apps/JobAppApp/writings/applications.json';
-async function wrApplications() {
+let wrAppsRead = null;
+const wrAutoApps = () => (store.get(appPrefsKey(WRITINGS)) || {}).autoApps === '1';
+async function wrApplications(make = wrAutoApps() ? true : null) {
   try {
     const r = await call(rawUrl(WR_APPS), { cache: 'no-store', quiet: true });
-    if (!r.ok) return;
+    if (!r.ok) { if (r.status === 404) wrAppsRead = null; return; }
     const apps = Weave.applications(await r.text());
-    if (!apps?.list.length) return;
-    const next = structuredClone(wr.state), ids = Weave.applyApplications(next, apps, wrStamp());
-    if (!ids.length) return;
-    wr.state = next; wr.due = true;
-    await wrQueue(() => wrKeep(ids));
+    wrAppsRead = apps?.list.length ? apps : null;
+    if (!wrAppsRead) return;
+    await wrMakeApps(make);
   } catch { /* the hub out of reach: next time */ }
 }
+// Pieces for the applications last read: `make` as Weave.applyApplications takes it. Kept here, read back, and sent as
+// any change; returns the ids of the pieces changed.
+async function wrMakeApps(make) {
+  if (!wrAppsRead) return [];
+  await wrLocal();
+  const next = structuredClone(wr.state), ids = Weave.applyApplications(next, wrAppsRead, wrStamp(), { make });
+  if (!ids.length) return [];
+  wr.state = next; wr.due = true;
+  await wrQueue(() => wrKeep(ids));
+  return ids;
+}
+const wrOffers = () => (wrAppsRead && wr ? Weave.offered(wr.state, wrAppsRead) : []);
 async function wrLoad() {
   await wrLocal();
   let say = '', bad = false;
@@ -13393,7 +13504,31 @@ async function wrLoad() {
   } catch { say = Object.keys(wr.state.pieces).length ? 'The hub is out of reach: this device’s copy, sent when it answers' : 'The hub is out of reach: what you write is kept on this device and sent when it answers'; }
   await wrApplications();
   if (wr.due) wrLater(800);
-  return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook() };
+  return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook(), offers: wrOffers(), online: net.online };
+}
+// The hub came back, or went out of reach (setOnline): an open Writings is brought up to date by itself (asked: "Writings
+// app should refresh itself automatically when online/offline status/state switches, user shouldn't have to"). Back: the
+// hub's copy merged in (what this device wrote out of reach is sent by cameBack's wrSend), the applications read again,
+// and the app given the pieces as they are now and where they are. Away: only said; the app goes on on this device's copy.
+async function wrNet(on) {
+  if (!document.querySelector('iframe.hubApp[data-app="writings"]')) return;
+  if (!on) return wrPush({ say: 'The hub is out of reach: this device’s copy, sent when it answers', online: false });
+  try {
+    await wrLocal();
+    const r = await call(rawUrl(WRITINGS.data), { cache: 'no-store', quiet: true });
+    if (r.ok) {
+      const blob = await r.blob(), theirs = Weave.parse(await blob.text()), was = wr.state;
+      await wrQueue(async () => {
+        wr.state = Weave.merge(wr.state, theirs);
+        if (JSON.stringify(wr.state) !== JSON.stringify(theirs)) wr.due = true;
+        wr.base = wr.due ? wr.base : await sha256Of(blob);
+        await wrKeep(Object.keys(wr.state.pieces).filter((id) => JSON.stringify(wr.state.pieces[id]) !== JSON.stringify(was.pieces[id])));
+      });
+    }
+    await wrApplications();
+    wrPush({ state: JSON.stringify(wr.state), say: 'Back in reach of the hub · ' + wrTime(), online: true, offers: wrOffers() });
+    if (wr.due) wrLater(800);
+  } catch { /* out of reach again: the next change of state says so */ }
 }
 // The app's pieces as they now are, merged in here (whatever it sends, nothing of what is here is lost), kept on this
 // device and read back, then sent to the hub a little later.
@@ -13403,6 +13538,7 @@ function wrSave(pieces) {
     const incoming = Weave.clean({ pieces }), ids = Object.keys(incoming.pieces);
     wr.state = Weave.merge(wr.state, incoming);
     wr.due = true;
+    wrNotesAgain();
     const k = await wrKeep(ids);
     wrLater();
     if (!k.ok) return { ok: false, ...(await wrRefusal(k.err)) };
@@ -13470,11 +13606,64 @@ async function wrPublish() {
     loadDocs().catch(() => {});
   }
 }
-// The reader's colours and reading font, for the app to be drawn as a page of the hub.
+// The reader's colours and reading font, for the app to be drawn as a page of the hub; `dark` from its paper, so the
+// app's own controls (and the browser's) follow.
 function wrLook() {
   const cs = getComputedStyle(views[state.active]?.root || document.body), vars = {};
   for (const k of ['paper', 'ink', 'muted', 'rule', 'accent', 'shade', 'mark', 'field', 'quote', 'bad']) { const v = cs.getPropertyValue('--' + k).trim(); if (v) vars[k] = v; }
-  return { vars, font: cs.getPropertyValue('--body').trim() || undefined };
+  return { vars, font: cs.getPropertyValue('--body').trim() || undefined, dark: themeIsDark(), theme: document.documentElement.dataset.theme || '' };
+}
+// "Link a document" from Writings (24 November 2026, asked: "Want to be able to link a document from the hub into a
+// Writings piece"): the documents open in the tabs first, then any the words find, by name or path; never one in a
+// locked place, never a file another program keeps, never Writings' own data. Answered with the one pressed, its path
+// and its name, or null when closed. Nothing of the document goes to the app: the piece keeps its path, and the reader
+// opens it (`source`) only while it is listed and open.
+function wrLinkPick(have = []) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (x) => { if (done) return; done = true; resolve(x); };
+    const fine = (path) => !!docOf(path) && !gateOf(path) && !keptBy(path) && path !== WRITINGS.data && !have.includes(path);
+    showGate('Link a document', (card) => {
+      card.classList.add('sheetAsk', 'wrPick');
+      const words = el('input'), found = el('div', 'wrFound');
+      words.type = 'search';
+      words.placeholder = 'A document’s name, or words of its path';
+      words.setAttribute('aria-label', 'Find a document to link');
+      words.autocomplete = 'off';
+      const open = [...new Set(state.panes.flatMap((p) => p?.tabs || []))].filter(fine);
+      const draw = () => {
+        const w = foldWords(words.value);
+        found.replaceChildren();
+        const row = (path, sub) => {
+          const d = docOf(path), b = el('button', 'wrRow');
+          b.type = 'button';
+          b.append(el('span', 'nm', titleOf(d)), el('small', '', sub));
+          b.title = titleOf(d) + '\n' + path;
+          b.onclick = () => { closeGate(); finish({ path, title: titleOf(d).slice(0, 200) }); };
+          found.append(b);
+        };
+        if (!w) {
+          if (open.length) { found.append(el('p', 'sub', 'Open in your tabs')); for (const p of open.slice(0, 30)) row(p, p.split('/').slice(0, -1).join('/') || 'at the top'); }
+          else found.append(el('p', 'sub', 'Type a name to find a document of the hub.'));
+          return;
+        }
+        let n = 0;
+        for (const d of docs) {
+          if (!fine(d.path) || !w.split(' ').every((x) => foldWords(titleOf(d) + ' ' + d.path).includes(x))) continue;
+          row(d.path, d.path.split('/').slice(0, -1).join('/') || 'at the top');
+          if (++n >= 80) break;
+        }
+        if (!n) found.append(el('p', 'sub', 'No document with those words.'));
+      };
+      words.oninput = draw;
+      onEnter(words, () => found.querySelector('button')?.click());
+      card.append(el('p', 'sub', 'It is kept with the piece, in its top corner: pressed, it opens in a tab beside the writing.'), words, found);
+      draw();
+      queueMicrotask(() => { if (!phone.matches) words.focus(); });
+    }, true);
+    const watch = new MutationObserver(() => { if (gate.hidden || !gate.querySelector('.wrPick')) { watch.disconnect(); finish(null); } });
+    watch.observe(gate, { attributes: true, childList: true });
+  });
 }
 async function wrMessage(d, answer, frame) {
   if (d.w === 'selectedPiece') {
@@ -13520,8 +13709,17 @@ async function wrMessage(d, answer, frame) {
     }
     else if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
     else if (typeof e.path === 'string' && docOf(e.path) && !gateOf(e.path)) openDoc(e.path, { side });
+    else if (typeof e.path === 'string') sayHere('That document is not in the hub now (or is in a locked place).');
     return answer({ ok: true });
   }
+  if (d.w === 'linkDoc') return answer({ ref: await wrLinkPick(Array.isArray(d.have) ? d.have.filter((x) => typeof x === 'string').slice(0, 100) : []) });
+  if (d.w === 'makeApps') {   // pieces for the applications the person picked in the app (Weave.offered), or the setting turned on
+    const ids = Array.isArray(d.ids) ? d.ids.filter((x) => typeof x === 'string' && x.length <= 200).slice(0, 300) : [];
+    const made = await wrMakeApps(d.all === true ? true : new Set(ids));
+    if (made.length) wrLater(800);
+    return answer({ state: JSON.stringify(wr.state), made: made.length, offers: wrOffers() });
+  }
+  if (d.w === 'theme') { toggleTheme(); return answer({ look: wrLook() }); }
   if (d.w === 'openPublished' && typeof d.slug === 'string') {
     const path = WR_PUB + d.slug.replace(/[^a-z0-9-]/g, '') + '.md';
     if (docOf(path)) openDoc(path); else sayHere('Not on the hub yet: it is sent when the hub answers.');   // beside the writing, in its pane
@@ -13744,6 +13942,87 @@ async function wrClipText(path) {
 // writings and specific articles, chapters"): which piece, and under which of its headings (or at its end, or a new
 // piece); the highlight comes in with its note and replies, written into this device's copy here and sent as any
 // change, and drawn at once in the app if it is open.
+// A note put into a piece (`pid`, or a new one when none), at the end of it or under one of its headings (`parent`): with
+// its replies, as Bring in has it; kept here, read back, sent, and drawn at once if the app is open.
+async function wrEmbedNote(n, pid, parent = '') {
+  await wrLocal();
+  const st = wrStamp(), emb = wrNoteEmb(n);
+  const next = structuredClone(wr.state), p = pid ? next.pieces[pid] : Weave.newPiece(next, n.quote ? n.quote.slice(0, 60) : 'From my notes', st);
+  if (!p) return sayHere('That piece is not on this device.');
+  const kids = Weave.kidsOf(p, parent);
+  Weave.add(p, { parent, after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st);
+  const res = await wrSave({ [p.id]: p });
+  wrPush({ state: JSON.stringify(wr.state) });
+  sayHere(res.ok ? `Sent to “${Weave.title(p)}”.` : res.say);
+}
+// The Writings tab of a note's link picker: the pieces, the latest first, each with its headings under it; what is
+// typed filters on a piece's title and a heading's words. A row's target is `writing:<piece>` or `writing:<piece>#<heading>`.
+async function wrPieceRows(query) {
+  await wrLocal();
+  const q = foldWords(query).split(' ').filter(Boolean), has = (t) => q.every((w) => foldWords(t).includes(w));
+  const latest = (p) => Number(Weave.latest({ pieces: { x: p } }).slice(0, 16)) || p.made || 0;
+  const n = notes.find((x) => x.id === linkAsk?.into), inIt = n ? new Set(wrEmbedded(n.id).map((x) => x.id)) : new Set();
+  const rows = [];
+  for (const p of Object.values(wr.state.pieces).filter((x) => Weave.stateOf(x) !== 'gone').sort((a, b) => latest(b) - latest(a))) {
+    const title = Weave.title(p), heads = Weave.tree(p).filter((b) => b.kind === 'h' && b.text);
+    const mine = !q.length || has(title), hs = heads.filter((h) => mine || has(h.text));
+    if (!mine && !hs.length) continue;
+    rows.push({ label: title, target: 'writing:' + p.id, doc: (Weave.stateOf(p) === 'published' ? 'published · ' : '') + (inIt.has(p.id) ? 'already in it · ' : '') + 'at its end', group: 'Pieces' });
+    for (const h of hs.slice(0, 12)) rows.push({ label: h.text, target: 'writing:' + p.id + '#' + h.id, doc: 'under this heading, in “' + title + '”', group: title });
+    if (rows.length > 200) break;
+  }
+  if (!q.length) rows.push({ label: 'A new piece', target: 'writing:', doc: 'starting with this note', group: 'Pieces' });
+  const box = notePicker.element.querySelector('.mg-pk-find');
+  if (box) box.placeholder = 'Find a piece of Writings or a heading in one';
+  return rows;
+}
+async function wrLinkNote(id, target) {
+  const n = notes.find((x) => x.id === id);
+  const m = /^writing:([A-Za-z0-9_-]{0,40})(?:#([A-Za-z0-9_-]{1,40}))?$/.exec(target || '');
+  if (!n || !m || gateOf(n.doc)) return;   // never from a locked place
+  await wrEmbedNote(n, m[1] || null, m[2] || '');
+}
+// The pieces a note is in (not taken out, nor the block): read from this device's copy of the pieces each time the panel
+// is drawn, so taking it out in Writings takes the line away. [{ id, title }].
+let wrEmbMemo = { of: null, map: new Map() };
+function wrEmbedded(noteId) {
+  if (!wr || wr.root !== config.root) { if (config.root && !wrEmbMemo.asked) { wrEmbMemo.asked = true; wrLocal().then(wrNotesAgain, () => {}); } return []; }
+  if (wrEmbMemo.of !== wr.state) {
+    const map = new Map();
+    for (const p of Object.values(wr.state.pieces)) {
+      if (Weave.stateOf(p) === 'gone') continue;
+      for (const b of Weave.tree(p)) if (b.kind === 'e' && b.emb?.kind === 'note' && b.emb.id) { const l = map.get(b.emb.id) || []; if (!l.some((x) => x.id === p.id)) l.push({ id: p.id, title: Weave.title(p) }); map.set(b.emb.id, l); }
+    }
+    wrEmbMemo = { of: wr.state, map };
+  }
+  return wrEmbMemo.map.get(noteId) || [];
+}
+// The pieces changed (written in Writings, sent here, brought together with another device's): the notes panel drawn
+// again, only when which notes are in which pieces changed, so a block taken out in Writings takes its line away here.
+let wrEmbSeen = '';
+function wrNotesAgain() {
+  if (!wr) return;
+  wrEmbedded('');
+  const seen = JSON.stringify([...wrEmbMemo.map]);
+  if (seen === wrEmbSeen) return;
+  wrEmbSeen = seen;
+  if (notesEl.isConnected) renderNotes(false);
+}
+// Under a note in the panel: "✎ in Writings: “Piece”", each pressed opens the piece; nothing when it is in none.
+function wrLine(n) {
+  const list = wrEmbedded(n.id);
+  if (!list.length) return null;
+  const box = el('div', 'wrIn');
+  box.append('✎ in Writings: ');
+  list.forEach((p, i) => {
+    const b = el('button', 'qlink', '“' + p.title + '”');
+    b.type = 'button';
+    b.title = 'Open this piece in Writings';
+    b.onclick = (e) => { e.stopPropagation(); wrInitialQuery.set('writing', p.id); wrInitialQuery.set('workspace', wrSpace()); openDoc('app:writings'); for (const f of document.querySelectorAll('iframe.hubApp[data-app="writings"]')) f.contentWindow?.postMessage({ w: 'synced', open: p.id }, '*'); };
+    box.append(...(i ? [', '] : []), b);
+  });
+  return box;
+}
 async function wrSendTo(n) {
   await wrLocal();
   const pieces = Object.values(wr.state.pieces).filter((p) => Weave.stateOf(p) !== 'gone');
@@ -13753,16 +14032,7 @@ async function wrSendTo(n) {
     card.classList.add('sheetAsk', 'wrPick');
     card.append(el('p', 'sub', (n.quote ? '“' + n.quote.slice(0, 120) + (n.quote.length > 120 ? '…”' : '”') : n.text.slice(0, 120)) + ' — into which piece, and where in it?'));
     const list = el('div', 'wrFound');
-    const put = async (pid, parent) => {
-      closeGate();
-      const st = wrStamp(), emb = wrNoteEmb(n);
-      const next = structuredClone(wr.state), p = pid ? next.pieces[pid] : Weave.newPiece(next, n.quote ? n.quote.slice(0, 60) : 'From my notes', st);
-      const kids = Weave.kidsOf(p, parent);
-      Weave.add(p, { parent, after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st);
-      const res = await wrSave({ [p.id]: p });
-      wrPush({ state: JSON.stringify(wr.state) });
-      sayHere(res.ok ? `Sent to “${Weave.title(p)}”.` : res.say);
-    };
+    const put = async (pid, parent) => { closeGate(); await wrEmbedNote(n, pid, parent); };
     const line = (label, small, run, depth = 0) => { const b = el('button', 'wrRow', ''); b.type = 'button'; b.append(el('span', 'nm', label), el('small', '', small)); b.title = label; b.style.paddingLeft = 8 + depth * 16 + 'px'; b.onclick = run; return b; };
     for (const p of pieces) {
       list.append(line(Weave.title(p), Weave.stateOf(p) === 'published' ? 'published · at its end' : 'at its end', () => put(p.id, '')));
@@ -15436,7 +15706,9 @@ function paintPhoneBar() {
   b.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, b); };
   b.onclick = () => { if (listed) listed = false; else goBack(state.active); };
   $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
-  bareFind.innerHTML = '<span>find</span>' + SEEK_ICON;   // the word on a computer; on a phone the magnifier, as in its top bar (the row over the page is short there)
+  // the word on a computer; on a phone a page with a magnifier on it (the row over the page is short there), not the
+  // search's bare magnifier, which is beside it (bareSeek) since 24 November 2026
+  bareFind.innerHTML = '<span>find</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5M13 3l5 5v2M13 3v5h5"/><circle cx="16" cy="16" r="3.2"/><path d="M18.4 18.4L21 21"/></svg>';
   $('mHead').onclick = (e) => {
     if (Date.now() - ($('mHead').swiped || 0) < 400) return;   // the end of a swipe on it (the tabs), not a tap
     if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
@@ -21423,7 +21695,37 @@ for (const id of Object.keys(QUICK_ICON)) {
 }
 const quickCount = el('small', 'n');
 quickRow.querySelector('[data-key="notes"]').append(quickCount);
+const tabsLeft = el('small', 'n'), tabsRight = el('small', 'n');
+quickRow.querySelector('[data-key="prevTab"]').append(tabsLeft);
+quickRow.querySelector('[data-key="nextTab"]').append(tabsRight);
+const swipeL = el('span', 'swipeL', '‹'), swipeR = el('span', 'swipeR', '›');
+swipeL.setAttribute('aria-hidden', 'true'); swipeR.setAttribute('aria-hidden', 'true');
+$('mHead').prepend(swipeL); $('mHead').append(swipeR);
 $('composer').querySelector('.inner').prepend(quickRow);
+// Quick buttons below (24 November 2026, asked: "put just the tab name and the back button up top, make it smaller
+// height wise, move the ... to the bottom quick row, remove finder from the top, and keep the magnifying glass that
+// opens the nav on the bottom left - maybe find icon can just turn into a small button that says find in tiny
+// letters"; "maybe turn it into a settings toggle to be on by default"): on a phone with the setting on (view.quickBar,
+// "quick buttons below"), the top bar's own buttons, the same elements, are moved into the row: the list's (☰, or the
+// search's magnifier in Search mode) first, then "find" in small letters, the row's own, the notes in place of its
+// notes, and ⋯ last; the top bar keeps back and the page's name. The row is out on a document too, and stays out as
+// the tabs are stepped through. Off, or on a computer, they are where they were.
+const BAR_HOME = ['mBack', 'mFiles', 'mHead', 'mTools', 'mFind', 'mNotes', 'mMore'];
+function placeBar() {
+  const on = phone.matches && view.quickBar !== false;
+  document.body.classList.toggle('qbar', on);
+  const files = $('mFiles'), find = $('mFind'), notes = $('mNotes'), more = $('mMore');
+  if (on) {
+    if (files.parentElement !== quickRow) { quickRow.prepend(files, find); quickRow.querySelector('[data-key="notes"]').after(notes); quickRow.append(more); }
+    find.textContent = 'find';
+  } else if (files.parentElement === quickRow) {
+    $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
+    find.innerHTML = SEEK_ICON;
+  }
+  paintQuickRow();
+}
+barHook = placeBar;
+phone.addEventListener('change', placeBar);
 quickRow.onclick = (e) => {
   const b = e.target.closest('button[data-key]');
   if (!b) return;
@@ -21440,7 +21742,10 @@ function stepTab(step) {
   if (!phone.matches) return void cycleTab(step);
   const pane = state.active, p = state.panes[pane];
   if (!p || p.tabs.length < 2) { quickSay('Only one tab open.'); return false; }
-  const i = p.tabs.indexOf(p.active), to = p.tabs[(i + step + p.tabs.length) % p.tabs.length];
+  // Not round from the last to the first (24 November 2026, asked: "grey an option out if theres no page to the left"):
+  // the row's ‹ and › and the faint ones beside the page's name say how many lie each way.
+  const i = p.tabs.indexOf(p.active), to = p.tabs[i + step];
+  if (!to) { quickSay(step > 0 ? 'This is the last tab.' : 'This is the first tab.'); return false; }
   goToTab(pane, to).then(() => quickSay(`${tabName(to)} · ${p.tabs.indexOf(to) + 1}/${p.tabs.length}`));
   return true;
 }
@@ -21488,21 +21793,33 @@ function setQuickOpen(on) {
 function paintQuickRow() {
   if (!phone.matches) return;
   const a = activeDoc() || '', tabs = state.panes[state.active]?.tabs || [];
-  const doc = document.body.classList.contains('fullable');
-  quickRow.classList.toggle('shut', doc && !quickOpen);
-  bareQuick.hidden = !doc;
+  const doc = document.body.classList.contains('fullable'), below = document.body.classList.contains('qbar');
+  quickRow.classList.toggle('shut', doc && !quickOpen && !below);
+  bareQuick.hidden = !doc || below;
   bareQuick.setAttribute('aria-pressed', doc && quickOpen);
   const show = { find: !!a && findable(a) && !!(isPdf(a) || views[state.active]?.surface), music: !!docOf(kindPath('music')), prevTab: tabs.length > 1, nextTab: tabs.length > 1, closeTab: !!a && !(tabs.length === 1 && a === config.front) };
   for (const b of quickRow.children) if (b.dataset.key in show) b.hidden = !show[b.dataset.key];
+  // How many tabs lie before this one and after it: the row's ‹ and › greyed where there are none, the faint ones
+  // beside the page's name only where there are some.
+  const at = tabs.indexOf(a), before = at < 0 ? 0 : at, after = at < 0 ? 0 : tabs.length - at - 1;
+  quickRow.querySelector('[data-key="prevTab"]').disabled = !before;
+  quickRow.querySelector('[data-key="nextTab"]').disabled = !after;
+  tabsLeft.textContent = before || '';
+  tabsRight.textContent = after || '';
+  swipeL.hidden = !before; swipeR.hidden = !after;
+  swipeL.title = `${before} ${before === 1 ? 'tab' : 'tabs'} before this`;
+  swipeR.title = `${after} ${after === 1 ? 'tab' : 'tabs'} after this`;
   quickRow.querySelector('[data-key="music"]').setAttribute('aria-pressed', musicPageOpen());
   const n = ($('mNotes').textContent.match(/\((\d+)\)/) || [])[1] || '';
+  $('mNotes').dataset.n = n;
   if (quickCount.textContent !== n) { quickCount.textContent = n; const nb = quickCount.parentElement; nb.setAttribute('aria-label', nb.title + (n ? `, ${n}` : '')); }
   // What is in front changed: the row is out again (a page opened at its remembered place, or one too short to scroll,
   // never folds it by itself: only the reader's own scrolling does).
   const now = state.active + '\n' + a;
-  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); if (quickOpen) { quickOpen = false; quickRow.classList.toggle('shut', doc); bareQuick.setAttribute('aria-pressed', 'false'); } }
+  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); if (quickOpen) { quickOpen = false; quickRow.classList.toggle('shut', doc && !below); bareQuick.setAttribute('aria-pressed', 'false'); } }
 }
 let quickFront = '';
+placeBar();   // here, once all the row's own are made
 // Folded away while the page is scrolled on by the reader's finger, back when scrolled up 24 px or more or near the
 // top. Only the page's own scroller counts (not a code block or a table scrolled sideways), only just after a touch
 // moved (not a place restored as a page opens), and not while the fold itself moves the page's end (--note-room
@@ -22656,16 +22973,17 @@ function paintWay() {
 // here"; one pressed comes back with the link written, Cancel without. Words that were only selected are made a
 // highlight before leaving (as the flyout's "note" does), so the note stays on them whatever is drawn meanwhile.
 let linkAsk = null, looking = null;
-const picker = new Picker({
+const pickerOpts = {
   links: ({ kind, query }) => (kind === 'annotation' ? annotationRows(notes, {
     here: notesDoc() || '', recent: state.recent || [], query, nameOf: docName, colorOf: (t) => (t ? typeOf(t)?.color : '') || '',
     skip: (n) => !!gateOf(n.doc) || !docOf(n.doc) || n.id === linkAsk?.into || n.id === editingNote,
-  }) : documentRows(query)),
+  }) : kind === 'writings' ? wrPieceRows(query) : documentRows(query)),
   on: {
     pick: (row, kind) => {
       const ask = linkAsk;
       linkAsk = null;
       if (!ask) return;
+      if (kind === 'writings') return wrLinkNote(ask.into, row.target);   // embedded in the piece, not written into the note
       const bare = kind === 'web' && row.label === row.target && /^https?:/i.test(row.target);
       writeLink(ask, bare ? row.target : `[${linkLabel(row.label, kind === 'web' ? 'link' : 'note')}](${row.target})`);
     },
@@ -22673,14 +22991,25 @@ const picker = new Picker({
     cancel: (why) => { const ask = linkAsk; linkAsk = null; if (ask && !ask.into && why !== 'outside') input.focus(); else paintIdle(); },
     look: () => startLooking(),
   },
-});
+};
+const picker = new Picker(pickerOpts);
+// "link" on a note of the panel: the same picker with a fourth tab, Writings (24 November 2026, asked: "the link button
+// on a note/in that panel should have a Writings tab to link a note to a piece individually, and have it embedded. It
+// can be deleted from Writings and it'll auto unlink on the notes panel"). Its rows are the pieces and their headings
+// (wrPieceRows); one pressed puts the note in the piece as "Send to Writings…" does (wrEmbedNote). Nothing is written
+// into the note: the panel's "in Writings" line under it is read from the pieces (wrEmbedded), so a note taken out of
+// the piece in Writings is unlinked there by itself. The engine's picker knows three kinds by name; a fourth is drawn
+// from `labels` the same way (its search box says "Find a document" until the engine has a word for it: TODO.md).
+const notePicker = new Picker({ ...pickerOpts, kinds: ['annotation', 'document', 'web', 'writings'], labels: { writings: 'Writings' } });
+const pickerShown = () => picker.shown || notePicker.shown;
 function askLink(ask) {
   if (looking) return;
   linkAsk = ask;
   hideFlyout();
   if (phone.matches) away();   // the note box in sight, the picker over it
   paintIdle();
-  picker.open(composerEl);
+  if (ask.into) wrLocal().catch(() => {});   // the pieces, read for the Writings tab
+  (ask.into ? notePicker : picker).open(composerEl);
 }
 // Documents, for the picker: this document's headings, then documents (those opened lately first), then folders.
 function documentRows(query) {
@@ -22775,7 +23104,7 @@ async function endLooking(id) {
   else if (!L.ask.into) input.focus();
 }
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !looking || picker.shown || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (e.key !== 'Escape' || !looking || pickerShown() || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   e.preventDefault();
   endLooking(null);
 });
@@ -23976,7 +24305,7 @@ function renderNotes(rehighlight = true) {
       const del = el('button', '', 'delete');
       del.onclick = async () => { if (del.textContent === 'delete') return (del.textContent = 'really delete?'); await noteOp({ kind: 'del', id: n.id }); loadNotes(); };
       const link = el('button', '', 'link');
-      link.title = 'Add a link to another highlight or note, in any document, at the end of this one';
+      link.title = 'Add a link to another highlight or note, in any document, at the end of this one; or put this note in a piece of Writings (its Writings tab)';
       link.onclick = () => askLink({ into: n.id });
       const copy = el('button', 'copyNote', 'copy'), under = n === top ? (threads.get(top.id) || []).length : 0;   // a reply's own, counted when pressed
       copy.title = `Copy ${n.quote ? 'the highlight and ' : ''}this note${under ? ` with the ${under} ${under === 1 ? 'reply' : 'replies'} under it` : n === top ? '' : ' with any reply under it'}, as ${copyAs() === 'md' ? 'Markdown' : 'rich text'} (chosen at the top of the notes)`;
@@ -23998,6 +24327,8 @@ function renderNotes(rehighlight = true) {
         acts.prepend(here);
       }
       div.append(meta);
+      const inWr = wrLine(n);
+      if (inWr) div.append(inWr);
       const back = backLine(n);
       if (back) div.append(back);
       notesEl.append(div);
