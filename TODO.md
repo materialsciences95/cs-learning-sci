@@ -1,3 +1,15 @@
+## The outline closes and is dragged; the "#" button, corners and the seams (24 November 2026, asked; `REVIEW.md` 184)
+
+Asked: "Outline panel on left nav should be collapsible and draggable to be smaller, collapsed by default on phone, persist drag size", then: "On note input on bottom, # button should have no outline, still css background-color but low padding. On the default (non soft edges) mode, more of the borders need to have a slight radius, not so boxy. Also in soft edges mode it feels like the stitching part is underdeveloped, it looks kinda slapped on there".
+
+- [x] The outline under the file list: its name is a button that closes and opens it (Enter and Space too), the grip over it (`#tocGrip`) drags it shorter or taller (48 px to three quarters of the list; double-click: its own height). Kept on the device with the layout: `state.tocShut`, `state.tocH` (`applyToc` in `app.js`).
+- [x] On a phone the outline is in the Files drawer again, shut until its name is pressed (it was not shown there at all since `REVIEW.md` 71; the contents button over the page still has it).
+- [x] "#" on the note box: no outline, the shade as its fill, 2 px by 6 px of padding, in both looks.
+- [x] Soft edges off: buttons and lines of a list have `--r-xs` corners, fields, tiles, boxes, blocks of code and what floats `--r-ctl`, dialogs `--r-box` (`:where()` rules at the top of the buttons' styles; what had a corner keeps it).
+- [x] Soft edges: a seam has room of its own. The list keeps 12 px clear along its seam (rows, the search and the outline's panel no longer run under the thread), stitches start and end short of the corners, the outline's panel ends at the seam with round corners, the tab bar's stitches are gone (the tabs broke them up), and a phone's note box keeps 14 px over its content for its seam.
+- [x] Checked: `npm run test:offline` part `outline` (the hub's process stopped; a phone, an iPhone by its user agent, a computer), `test:scale`; looked at in Chromium at both sizes, both looks.
+- [ ] Not seen on the iPhone or in any WebKit (the drag there is by pointer events with `touch-action: none`). Dialogs, the settings and the players were not looked at one by one with the new corners. The grip has no keys of its own.
+
 ## No limit on the tags (24 November 2026, asked; `REVIEW.md` 183)
 
 Asked: "fix this One known gap remains: a tag sent by a script or an old page still stops at 2,000 items without warning. - dont want any limits on tags especially since theyre folders now".
