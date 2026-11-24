@@ -1,3 +1,14 @@
+## Tags as a table or as cards; a picture for each tag (24 November 2026, asked; `REVIEW.md` 190)
+
+- [x] A tag's page: "table" or "cards" (a table unless cards were chosen, kept for that tag on this device), the tags under it as lines of the table or as panels that open where they are in cards; "remove…" on a computer and "Take out of #tag" in every line's menu (`tagBody`, `collectionTable`, `tagFoldPanel`).
+- [x] A Kind's page: the same switch; the table a line for each tag, then the untagged as a table; panels only with cards (`kindBody`).
+- [x] A collection's list: its tags as lines of the table; their panels only in the grid (`collectionBody`).
+- [x] A tag's picture, one of the things under it, as a collection's (`tagCoverUrl`, `coverOfDocs`): on its lines and panels everywhere it is drawn, from kept copies when the hub is away.
+- [x] Browser suite "tag views", the tag checks brought to the table; `test:offline` parts `kinds` (the table with the hub stopped), `nested`, `collection`, `tags`, `groups`.
+- [ ] Seen on the iPhone.
+- [ ] A picture chosen by hand for a tag, as a folder's (`chooseFolderPicture`), if asked: it is random each visit now.
+- [ ] The search's "Tags" panel and the file list's marks are words only; a picture there was not asked for.
+
 ## Pop and glow on Your colour (24 November 2026, asked; `REVIEW.md` 189)
 
 - [x] Pop: a switch; the paper's near-opposite at the most colour a screen shows, 3:1 on everything the paper passes through, on titles, what is pressed and the marks, as the Panel themes' hover ink (`popOf`).

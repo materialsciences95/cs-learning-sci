@@ -1549,7 +1549,11 @@
      three are one line under the name (.meta), where there is no room for their columns. */
   table.collList .pic .tthumb { display: flex; width: 40px; height: 40px; }
   table.collList td.name small.meta { display: none; }
-  @media (max-width: 560px) { table.collList .size { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }
+  table.collList td.dl:has(.untag) { white-space: nowrap; }
+  table.collList .untag { margin-left: 8px; color: var(--muted); white-space: nowrap; }
+  table.collList .untag.sure { color: var(--bad); font-weight: 600; }
+  table.collList tr.gone .nm { color: var(--muted); text-decoration: line-through; }
+  @media (max-width: 560px) { table.collList .size, table.collList .untag { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }
   .listBar small.count { color: var(--muted); font: 12px var(--head); }
   /* A collection's folders and collections: tiles lying down, over the files' cards (tileOf in app.js) */
   .folderTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 0 0 12px; }
