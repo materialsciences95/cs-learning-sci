@@ -437,6 +437,8 @@ const Weave = (() => {
     tags: cleanTags,
     slug: (v) => str(v, 80).replace(/[^a-z0-9-]/g, ''),
     published: (v) => (Number.isFinite(v) && v > 0 ? v : 0),
+    // The Notebook application a piece was made for by itself (applyApplications); '' for any other piece.
+    app: (v) => str(v, 200),
   };
   const BLOCK = {
     parent: (v) => (okId(v) ? v : ''),
@@ -738,7 +740,7 @@ const Weave = (() => {
     // "writings" first, so the hub lists every published piece under one tag (its page the list of articles, as a grid
     // or a table); a featured one under "writings:featured" too, the tag nested by the colon; then the piece's own.
     const tags = ['writings', ...(field(p, 'featured', false) ? ['writings:featured'] : []), ...field(p, 'tags', []).filter((x) => !/^writings(:featured)?$/i.test(x))];
-    const head = front ? ['---', 'title: ' + yamlText(t), 'tags: [' + tags.map(yamlText).join(', ') + ']', ...(field(p, 'published', 0) ? ['published: ' + new Date(field(p, 'published', 0)).toISOString()] : []), 'from: "Writings, an app of the hub"', '---', ''].join('\n') : '';
+    const head = front ? ['---', 'title: ' + yamlText(t), 'tags: [' + tags.map(yamlText).join(', ') + ']', ...(field(p, 'published', 0) ? ['published: ' + new Date(field(p, 'published', 0)).toISOString()] : []), ...(field(p, 'app', '') ? ['application: ' + yamlText(field(p, 'app', ''))] : []), 'from: "Writings, an app of the hub"', '---', ''].join('\n') : '';
     return head + '# ' + t.replace(/\n+/g, ' ') + '\n\n' + blocksMd(blocks);
   }
   const versionMd = (v) => '# ' + (v.title || 'Untitled').replace(/\n+/g, ' ') + '\n\n' + blocksMd(v.blocks);
@@ -800,7 +802,79 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  // Applications that come by themselves (24 November 2026, asked: "I'd think it would be tied to the tag that job app
+  // syncs with"). The job app's companion keeps one file in its folder of the workspace, Apps/JobAppApp/writings/
+  // applications.json: `{ "format": "NOTEBOOK-APPLICATIONS/1", "tag": "#name", "applications": [ … ] }`, each
+  // application the object a copied NOTEBOOK-PROMPTS/1 holds. The reader reads it when Writings opens; nothing is asked
+  // of the Notebook. `applications` reads it (null when it is not one; an application whose prompts cannot be read is
+  // left out), and `applyApplications` brings the pieces in step:
+  // - an application with no piece gets one, its id made from the application's (so two devices that make it at the same
+  //   moment make one piece, and one removed stays removed: its id is taken), named after it, under the tag, with every
+  //   prompt and a paragraph under each for the answer, their ids made from the application and the field likewise;
+  // - its piece is brought up to date as a paste would (refreshPrompts), and a prompt it never had is put at its end; one
+  //   the person took out is not put back;
+  // - a piece that only holds prompts pasted by hand is brought up to date too, and nothing is added to it.
+  // Returns the ids of the pieces changed. Nothing a person wrote is removed, here as in a paste.
+  const MOST_APPS = 300;
+  const hashId = (s) => { let a = 0x811c9dc5, b = 0x1b873593; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = (Math.imul(b ^ c, 0x85ebca6b) + a) | 0; } return (a >>> 0).toString(36).padStart(7, '0') + (b >>> 0).toString(36).padStart(7, '0'); };
+  function applications(text) {
+    if (typeof text !== 'string' || text.length > 4000000) return null;
+    try {
+      const v = JSON.parse(text);
+      if (!isObj(v) || v.format !== 'NOTEBOOK-APPLICATIONS/1' || !Array.isArray(v.applications)) return null;
+      const list = [], seen = new Set();
+      for (const a of v.applications.slice(0, MOST_APPS)) {
+        if (!isObj(a) || typeof a.applicationId !== 'string' || seen.has(a.applicationId)) continue;
+        const embs = applicationPrompts('NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: a.applicationId, title: a.title, applicationUrl: a.applicationUrl, roundupPath: a.roundupPath, prompts: a.prompts }));
+        if (!embs.length) continue;
+        seen.add(a.applicationId);
+        list.push({ id: a.applicationId, title: str(a.title, MOST.title).trim(), embs });
+      }
+      return { tag: cleanTags([typeof v.tag === 'string' ? v.tag.replace(/^#/, '') : ''])[0] || '', list };
+    } catch { return null; }
+  }
+  function applyApplications(state, apps, st) {
+    const changed = [];
+    if (!apps || !Array.isArray(apps.list)) return changed;
+    const holds = (p, id) => Object.values(p.b).some((b) => !val(b.gone, false) && val(b.emb, null)?.kind === 'application' && val(b.emb, null).applicationId === id);
+    for (const a of apps.list) {
+      const pid = 'wa' + hashId(a.id), all = Object.values(state.pieces);
+      const own = all.filter((p) => field(p, 'app', '') === a.id || p.id === pid).sort((x, y) => (x.id < y.id ? -1 : 1));
+      if (own.length) {
+        const p = own.find((x) => stateOf(x) !== 'gone');
+        if (!p) continue;   // made once and removed: not made again
+        const before = JSON.stringify(p), r = refreshPrompts(p, a.embs, st);
+        for (const emb of r.fresh) {
+          const id = 'ba' + hashId(a.id + '\n' + emb.field);
+          if (p.b[id]) continue;   // it was here and was taken out
+          const kids = kidsOf(p, '');
+          add(p, { after: kids.length ? kids[kids.length - 1].id : null, kind: 'e', emb }, st, id);
+          add(p, { after: id, kind: 'p', text: '' }, st, 'bp' + hashId(a.id + '\n' + emb.field));
+        }
+        if (JSON.stringify(p) !== before) changed.push(p.id);
+        continue;
+      }
+      const byHand = all.filter((p) => stateOf(p) !== 'gone' && holds(p, a.id));
+      if (byHand.length) {
+        for (const p of byHand) { const before = JSON.stringify(p); refreshPrompts(p, a.embs, st); if (JSON.stringify(p) !== before) changed.push(p.id); }
+        continue;
+      }
+      if (Object.keys(state.pieces).length >= MOST.pieces) continue;
+      const p = newPiece(state, a.title || 'An application', st, pid);
+      setField(p, 'app', a.id, st);
+      if (apps.tag) setField(p, 'tags', [apps.tag], st);
+      let last = null;
+      for (const emb of a.embs) {
+        const id = 'ba' + hashId(a.id + '\n' + emb.field);
+        add(p, { after: last, kind: 'e', emb }, st, id);
+        last = add(p, { after: id, kind: 'p', text: '' }, st, 'bp' + hashId(a.id + '\n' + emb.field));
+      }
+      changed.push(p.id);
+    }
+    return changed;
+  }
+
+  return { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, applications, applyApplications, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 

@@ -1,5 +1,21 @@
 # Hub — to do
 
+## Writings tied to the job app's tag (24 November 2026, asked; `REVIEW.md` 180)
+
+Asked: "how does the job app -> writings flow work", then "I'd think it would be tied to the tag that job app syncs with", and on the question of which way, "Both directions". Copy and paste stays; this is beside it.
+
+- [x] Applications come by themselves. The job app's companion keeps `Apps/JobAppApp/writings/applications.json` (`server-cpp/API.md`, "The one file the hub reads"); the reader reads it when Writings opens (`wrApplications`) and `Weave.applyApplications` makes a piece for each application that has none, under the tag, with every prompt and a paragraph under each, and brings the others up to date as a paste would.
+- [x] One piece whatever device makes it: the piece's id and its blocks' ids are made from the application's id (`hashId`), so two devices that open Writings at the same moment hold one piece, and a piece removed is not made again (its id is taken). A prompt taken out by hand is not put back for the same reason.
+- [x] A piece that only holds prompts pasted by hand is brought up to date and nothing is added to it; no second piece is made for its application.
+- [x] The way back: a piece made so is published with `application: "<id>"` in its front matter and the tag among its tags (`toMarkdown`). The job app's tag sync brings the page in as a version of that application's draft (its `src/pwa/writingsPieces.ts`).
+- [x] Checked: `npm run test:writings` (37 checks); the job app's `test:prompts` and its round trip with a real `hubd`; by hand in Chromium on a scratch hub.
+- [ ] A scenario in the browser suite and in `test:offline` (the file there, Writings opened, the piece on the page; the hub away: nothing happens and nothing is lost).
+- [ ] The file is read only when Writings opens: a Notebook synced while Writings is open shows at the next opening. A watch on the file (`event:` from the hub) would bring it at once.
+- [ ] An application with only a title has no prompt and gets no piece until it has requirements, an organization, a deadline or an address.
+- [ ] A piece removed in Writings cannot be had again but by pasting its prompts into a new piece. An archived application's piece stays as it is.
+- [ ] Unpublished answers do not reach the Notebook: only a published piece goes back.
+- [ ] Not seen on the iPhone; not built on Windows or macOS.
+
 ## Full screen on a phone (22 November 2026, asked; `REVIEW.md` 170)
 
 Asked: "Open books docs in phone in fullscreen by default, with a ~~menu~~ transparent button on top with the others. Actually just a toggle fullscreen button not menu button". On the branch of pull request 85 (into `claude/new-system`).

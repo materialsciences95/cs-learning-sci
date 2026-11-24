@@ -310,6 +310,17 @@ The folder's name is matched whatever its case (`apps/jobappapp/…` is the same
 
 Checked by `make test` ("another program's file, sent" to "and gone": sent, read back, not named by `/api/have`, the user's upload with `merge=1` written beside it, an upload into the folder with `merge=1` written, not listed, not searched, in no set, its folder and the one that holds it not removed and a folder beside it removed, no details taken for its file, taken off), and by the job app's `test:hub-workspace:integration` against this `hubd` (its compaction and its release through `DELETE /api/file`). Not built or run on Windows or macOS.
 
+**The one file the hub reads: `Apps/JobAppApp/writings/applications.json`** (24 November 2026, asked; `REVIEW.md` 180). The companion writes it when a device syncs with a tag set, from what that device sent it (`POST /hub/applications` on the companion), and writes it over (`replace=1`, after `GET /api/sha256` says the bytes differ; it is the only file of the folder ever replaced). Its shape:
+
+```json
+{ "format": "NOTEBOOK-APPLICATIONS/1", "tag": "#funding-applications",
+  "applications": [ { "applicationId": "desktop-job-1a2b", "title": "Research fellowship",
+                      "applicationUrl": "https://learner-servr.local:8787/?application=desktop-job-1a2b", "roundupPath": "Roundups/week.md",
+                      "prompts": [ { "field": "details", "label": "Application requirements", "text": "…" } ] } ] }
+```
+
+Each application is the object a copied `NOTEBOOK-PROMPTS/1` holds, under the same limits (20 prompts of at most 4,000 characters, 100,000 for one application), at most 300 of them and 4 MB. The reader fetches it with `GET /raw/…` when Writings opens and makes or brings up to date a piece for each (`hub/js/weave.js`, `applications`, `applyApplications`); a file that is not this shape, over the limits or not there is nothing. It is not a document: `kept_by_another` keeps it out of the list, the search and the copies as the rest of the folder. Going back, a piece made so is published with `application: "<id>"` and the tag in its front matter, and the job app's tag sync reads the published page as it reads any tagged file. The hub sends nothing to the companion.
+
 ## Live reload
 
 `GET /api/events` is a server-sent event stream. Each change to a file in the folder sends:
