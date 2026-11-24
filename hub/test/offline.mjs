@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,keys,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,keys,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -3279,6 +3279,93 @@ async function qbarOff(name, userAgent) {
 // opens the note box), ⌘O (Ctrl+O here) the list, the two modes, the settings, the notes, ⌘+, the themes tried and put
 // back, Music, ⌘3's tag box, the apps as cards opening a new tab in the main pane, stepping through the tabs, moving a
 // tab to the right and closing the right pane from its bar, a PDF read with the bars away, and the list of keys.
+// Back (24 November 2026, asked: "a keyboard shortcut for going back to the previous page the tab was on ctrl <- arrow",
+// and "When clicking to a linked document from writings theres no back button … there should always be that"): with the
+// hub stopped, a document opened from a piece of Writings (its `source` message) on a phone opens full screen with a ‹
+// over the page that goes back to the piece; on a computer Ctrl+← and Alt+← go back, and in a box of text Ctrl+← is the box's.
+async function backOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading back\n\nA paragraph to read, opened from a piece of Writings.\n');
+  await startHub();
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', fullScreen: true, ...(userAgent ? { userAgent } : {}) });
+  phoneCtx.setDefaultTimeout(15000);
+  const p = await phoneCtx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (pg, fn, arg, timeout = 15000) => pg.waitForFunction(fn, arg, { timeout });
+  const start = async (pg, doc) => { await pg.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(pg, () => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const frameOf = async (pg) => { await until(pg, () => document.querySelector('.pane.active iframe.hubApp[data-app="writings"]'), null, 20000); const f = await (await pg.$('.pane.active iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 15000 }); return f; };
+  const active = (pg) => pg.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '');
+  try {
+    await start(p);
+    await until(p, () => navigator.serviceWorker.controller || navigator.serviceWorker.ready.then(() => true), null, 20000).catch(() => {});
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start(p);
+    await start(p, 'kept/reading.md');   // read once with the hub there, so the copy the reader keeps of it is fresh
+    await until(p, () => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await p.evaluate(async () => { for (const b of document.querySelectorAll('.tab .keepB')) if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+    await p.waitForTimeout(1500);
+    await start(p, 'app:writings');
+    await frameOf(p);
+    await p.waitForTimeout(1500);
+    await stopHub();
+
+    await start(p, 'app:writings');
+    const f = await frameOf(p);
+    await f.evaluate(() => parent.postMessage({ w: 'source', emb: { path: 'kept/reading.md' }, id: 9001, t: hubToken }, '*'));
+    await until(p, () => document.querySelector('#panes .pane.active .tab.active')?.title === 'kept/reading.md' && document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await p.waitForTimeout(400);
+    const seen = await p.evaluate(() => { const b = document.getElementById('bareBack'), r = b?.getBoundingClientRect(); return { bare: document.body.classList.contains('bare'), shown: !!r && r.width > 0 && getComputedStyle(b).display !== 'none', on: !!b && !b.disabled, title: b?.title || '' }; });
+    check(seen.bare && seen.shown && seen.on && /Writings/.test(seen.title), `with the hub stopped, a document opened from a piece of Writings opens full screen with ‹ over the page (${JSON.stringify(seen)})`);
+    if (shots) await p.screenshot({ path: join(shots, 'back-from-writings-server-off-phone.png') });
+    await p.click('#bareBack');
+    await until(p, () => document.querySelector('#panes .pane.active .tab.active')?.title === 'app:writings', null, 10000).catch(() => {});
+    check((await active(p)) === 'app:writings', `‹ goes back to the piece (${await active(p)})`);
+    await phoneCtx.close();
+    if (userAgent) return;   // the keys are a computer's: once
+
+    // A computer: Ctrl+← and Alt+← go back; in a box of text, Ctrl+← is the box's. The front page is gone to by the
+    // hub's name over the list (#hubHome), and back returns to the reading.
+    const ctx = await browser.newContext({ viewport: { width: 1300, height: 860 }, serviceWorkers: 'allow' });
+    ctx.setDefaultTimeout(15000);
+    const c = await ctx.newPage();
+    c.on('pageerror', (e) => errors.push(e.message));
+    await startHub();
+    await start(c);
+    await until(c, () => navigator.serviceWorker.ready.then(() => true), null, 20000).catch(() => {});
+    const R = 'kept/reading.md', isAt = (pg, path) => until(pg, (x) => document.querySelector('#panes .pane.active .tab.active')?.title === x, path, 8000).catch(() => {});
+    await start(c, R);
+    await until(c, () => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await c.evaluate(async () => { for (const b of document.querySelectorAll('.tab .keepB')) if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+    await c.waitForTimeout(1200);
+    await stopHub();
+    await start(c, R);
+    await until(c, () => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    const home = async () => { await c.evaluate(() => document.getElementById('hubHome')?.click()); await until(c, (x) => { const t = document.querySelector('#panes .pane.active .tab.active')?.title; return t && t !== x; }, R, 8000).catch(() => {}); return active(c); };
+    const away = await home();
+    await c.mouse.click(700, 500);
+    await c.keyboard.press('Control+ArrowLeft');
+    await isAt(c, R);
+    check(away !== R && (await active(c)) === R, `with the hub stopped, Ctrl+← goes back to the page the tab was on (${R} → ${away} → ${await active(c)})`);
+    await home();
+    await c.mouse.click(700, 500);
+    await c.keyboard.press('Alt+ArrowLeft');
+    await isAt(c, R);
+    check((await active(c)) === R, `Alt+← too (${await active(c)})`);
+    await c.fill('#input', 'two words');
+    await c.focus('#input');
+    await c.keyboard.press('End');
+    await c.keyboard.press('Control+ArrowLeft');
+    await c.waitForTimeout(400);
+    const box = await c.evaluate(() => ({ at: document.getElementById('input').selectionStart, tab: document.querySelector('#panes .pane.active .tab.active')?.title }));
+    check(box.tab === R && box.at === 4, `in the note box Ctrl+← moves by a word and the tab stays (${JSON.stringify(box)})`);
+    const tip = await c.evaluate(() => document.querySelector('#panes .pane.active .tabs > button.back')?.title || '');
+    check(/Ctrl\+←/.test(tip), `the tab bar's ‹ names its key (${tip})`);
+    await ctx.close();
+  } finally {
+    await stopHub();
+  }
+}
+
 async function keysOff(name) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -4042,6 +4129,8 @@ try {
   if (runs('wrjoin')) await wrJoinOff('[writings joined, a computer] ', null, false);
   if (runs('wrjoin')) await wrJoinOff('[writings joined, as an iPhone] ', IPHONE, true);
   if (runs('keys')) await keysOff('[keys] ');
+  if (runs('back')) await backOff('[back] ', null);
+  if (runs('back')) await backOff('[back, as an iPhone] ', IPHONE);
   if (runs('quick')) await quickOff('[quick, a phone] ', null);
   if (runs('quick')) await quickOff('[quick, as an iPhone] ', IPHONE);
   if (runs('qbar')) await qbarOff('[quick buttons below, a phone] ', null);
