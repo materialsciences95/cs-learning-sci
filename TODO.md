@@ -64,7 +64,7 @@ Asked: "fix this One known gap remains: a tag sent by a script or an old page st
 
 # Hub — to do
 
-## Writings joined to the hub: linked documents, a highlight's lines, the job app's pieces by choice (24 November 2026, asked; `REVIEW.md` 190)
+## Writings joined to the hub: linked documents, a highlight's lines, the job app's pieces by choice (24 November 2026, asked; `REVIEW.md` 198)
 
 Asked: "link a document from the hub into a Writings piece - need a button for that in the top right soft buttons - it then appears in the top corner and can be referenced, it opens in a tab"; "improve the integrity of highlights' paragraph formatting, preserve it always … a long highlight from a PDF across a couple pages … put all the bullets inline"; "clip/prompt embeds in Writings should span more of the width … while written text is constrained to the margins"; "All job applications synced to Writings and made Writings pieces mistakenly, need a quick way to remove them and stop the apps from doing that in batches"; "Writings app should refresh itself automatically when online/offline status/state switches … same w all apps"; "In fullscreen pdf, need the theme toggle on the quick buttons up top, also Writings should have the theme toggle option as well". (The ripple animation in the same message is the theme thread's.) On `claude/project-thread-woaoc5`, from `claude/new-system`, held for the joint pull request.
 
