@@ -51,7 +51,7 @@
        themes for reading comfort (29 October 2026) set their own (EVALUATION.md, its bars) */
     /* the smallest text anywhere: 12 px, 13 on a phone (below); what was 9 to 11.5 px before 29 October 2026 (REVIEW.md 93) */
     --fs-xs: 12px;
-    --ok: #3f8f4f; --warn: #e2a400; --warn-edge: var(--warn); --wait: #b9770e; --bad: #c0392b; --field-edge: var(--rule);
+    --ok: #3f8f4f; --warn: #e2a400; --warn-edge: var(--warn); --off: #3d7fd9; --wait: #b9770e; --bad: #c0392b; --field-edge: var(--rule);
     --accent2: var(--accent);              /* a second accent for small marks (progress, what is playing); most themes have just the one */
     /* a page's title (its h1): the reader's own themes as they always were; the panel themes, in Ballet in their hover ink */
     --title-face: var(--head); --title-ink: var(--ink); --title-weight: 700; --title-scale: 1;
@@ -863,8 +863,12 @@
   /* the ring: the yellow on a light paper is about 2 to 1, under the 3 to 1 a mark that says something needs; its edge gives that on every theme */
   #net .dot, #mobileBar .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); margin-right: 6px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); }
   /* out of reach of the server: yellow, not red, as working from this device is nothing wrong */
-  body.offline #net .dot, body.offline #mobileBar .dot { background: var(--warn); }
-  body.offline #net { border-color: var(--warn-edge); }
+  /* Offline is blue, not yellow (24 November 2026, asked: "the offline marker… should be blue instead, and green when
+     online"): --off, one blue for every theme; the two greyscale themes keep theirs, told by shape. */
+  body.offline #net .dot, body.offline #mobileBar .dot { background: var(--off); }
+  body.offline #net { border-color: var(--off); }
+  [data-theme^="greyscale"] { --off: var(--warn); }
+  [data-theme^="greyscale"] body.offline #net, body.offline [data-theme^="greyscale"] #net { border-color: var(--warn-edge); }
   #net .sub { color: var(--muted); }
   /* whether every note and highlight has reached the server, on the connection's line (see paintSaved) */
   #net #saved { margin-left: 4px; color: var(--muted); white-space: nowrap; }
@@ -1748,14 +1752,14 @@
   #statusFly .sfK { flex: none; width: 104px; color: var(--muted); }
   #statusFly .sfV { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   #statusFly .sfRow.ok .sfV::before, #statusFly .sfRow.warn .sfV::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
-  #statusFly .sfRow.warn .sfV::before { background: var(--warn); }
+  #statusFly .sfRow.warn .sfV::before { background: var(--off); }
   #statusFly .sfPin { margin: 8px 0 8px; color: var(--muted); line-height: 1.4; }
   #statusFly .sfPin.warn { color: var(--ink); }
   #statusFly .sfAgain { padding: 4px 12px; min-height: 32px; font: 13px var(--head); color: var(--accent); }
   @media (max-width: 760px), (pointer: coarse) { #statusFly { font-size: 14px; } #statusFly .sfAgain { min-height: 40px; } }
   .md .keepTop .pinB { flex: none; display: inline-flex; align-items: center; gap: 6px; }
   .pinB .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); }
-  body.offline .pinB .dot { background: var(--warn); }
+  body.offline .pinB .dot { background: var(--off); }
   #itemMenu button { text-align: left; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
   @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
   #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -2167,11 +2171,14 @@
   .pl-row .pl-speed { min-width: 48px; height: 34px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
   .pl-row .pl-speed.on { color: var(--accent2); }
   @media (pointer: coarse) { #speedFly { flex-wrap: wrap; max-width: calc(100vw - 16px); } #speedFly input { width: 180px; min-height: 32px; } #speedFly button { min-height: 38px; } }
-  /* "#" on the note box (24 November 2026, asked): no outline, a fill, little padding */
-  #tagBtn { flex: none; padding: 2px 6px; border-color: transparent; border-radius: var(--r-ctl); background: var(--shade); color: var(--muted); font: 600 12px var(--head); }
+  /* "#" on the note box and the buttons like it there (24 November 2026, asked): no outline and no padding of its
+     own, and a fill only while pointed at or pressed, in both looks (the rule for all of them is after #tagBtn's) */
+  #tagBtn { flex: none; padding: 0; color: var(--muted); font: 600 12px var(--head); }
   #tagBtn:hover { color: var(--accent); }
   #tagBtn:disabled { opacity: .45; }
   #tagBtn[hidden] { display: none; }
+  #composer :is(#tagBtn, #bare, #photoBtn, #noteMemoBtn, #musicBtn) { border-color: transparent; border-radius: var(--r-ctl); background: none; }
+  #composer :is(#tagBtn, #bare, #photoBtn, #noteMemoBtn, #musicBtn):is(:hover, :active, :focus-visible) { background: var(--shade); }
   /* the box "#…" opens (askTag): a tag's name typed, the tags there are offered under it */
   #tagAsk { position: fixed; z-index: 40; width: min(320px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 10px 30px rgba(0, 0, 0, .18); font: 14px var(--head); }
   #tagAsk[hidden] { display: none; }
