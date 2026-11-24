@@ -607,6 +607,7 @@ for l in open(sys.argv[1]):
   rm -f "$R/mg/.x"
   echo "## origin of an upload"; curl -s -b "$JAR" "$B/api/origin?path=mg/other.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); f=o.get("from",{}); print(o["path"], o.get("sha256","")[:12], bool(o.get("at")), sorted(f), f.get("label"))'
   echo "## origin of a file of the index"; curl -s -b "$JAR" "$B/api/origin?path=up/fresh.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); f=o.get("from",{}); print(o["path"], o.get("sha256","")[:12], bool(o.get("at")), sorted(f), f.get("label"))'
+  echo "## sha256 from the index"; curl -s -b "$JAR" "$B/api/sha256?path=up/fresh.md" | "$PY" -c "import sys,json; o=json.load(sys.stdin); print(o['path'], o['size'], o['sha256'] == '$FRESH_SHA')"
   req "origin, hidden"                status-only "$B/api/origin?path=.hub-index/same.txt"
   req "origin, no such file"          status-only "$B/api/origin?path=mg/nope.md"
   req "origin, escape"                status-only "$B/api/origin?path=../x"

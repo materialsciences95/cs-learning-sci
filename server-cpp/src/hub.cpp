@@ -3110,6 +3110,26 @@ static string indexed_hex(const string &base, const string &rel, unsigned long l
   while (std::getline(in, line)) if (dir_line(line, l) && l.rel == rel && l.size == size && l.mtime == mtime) hex = l.hex;
   return hex;
 }
+// A by-hash line let go by a compaction (below) because its file was not there, while its folder was away (taken out and
+// put back, a folder served where it is stopped and served again), would not be written again when the folder came
+// back: the pass trusts the folder's by-dir lines, which still say the file is known. So the folders of the lines let go
+// are written to `.hub-index/recheck` (a by-dir bucket's name a line), and the pass, at such a folder, puts back the
+// by-hash line of each file its by-dir lines know (pass_recheck). At most RECHECK_MOST bytes; past that, or past
+// RECHECK_ONCE folders at once, `.hub-index/recheck-all` says every folder is to be looked at once (REVIEW.md 174).
+static const size_t RECHECK_ONCE = 256;
+static const long long RECHECK_MOST = 64 << 10;
+static void recheck_later(const string &base, const std::unordered_set<string> &dirs, bool overflow) {   // index_lock held
+  if (dirs.empty() && !overflow) return;
+  const string file = base + "/.hub-index/recheck";
+  struct stat st;
+  if (!overflow && (::stat(file.c_str(), &st) != 0 || st.st_size + static_cast<long long>(dirs.size()) * 17 <= RECHECK_MOST)) {
+    if (FILE *f = std::fopen(file.c_str(), "ab")) {
+      for (const string &d : dirs) std::fprintf(f, "%s\n", d.c_str());
+      if (std::fclose(f) == 0) return;
+    }
+  }
+  if (FILE *f = std::fopen((base + "/.hub-index/recheck-all").c_str(), "wb")) std::fclose(f);
+}
 static uint64_t hash_compacted[256];   // each by-hash bucket's size after it was last written again (0: not since start-up)
 static uint64_t from_compacted = 0;     // by-path.jsonl's size after it was last written again
 static string compacted_root;           // the workspace those are of: another one opened starts them again (under index_lock)
@@ -3141,12 +3161,20 @@ static void index_file(const string &base, const string &rel, const string &hex,
     // only once it has grown to twice what it was the last time, so a bucket of many copies of one file (a folder of
     // 15,000 pictures of one byte) is not written again at every line added. Held meanwhile: a number for each path.
     std::unordered_map<uint64_t, size_t> last;   // FNV of the path -> the number of its latest line that holds
+    std::unordered_set<string> dropped;           // the by-dir buckets of the lines let go (at most RECHECK_ONCE)
+    bool overflow = false;
     {
       std::ifstream in(bucket);
       string line;
       IndexLine l;
-      for (size_t n = 0; std::getline(in, line); n++) if (index_line(line, l) && (index_holds(base, l) || index_away(base, l))) last[fnv64(l.rel)] = n;
+      for (size_t n = 0; std::getline(in, line); n++) {
+        if (!index_line(line, l)) continue;
+        if (index_holds(base, l) || index_away(base, l)) last[fnv64(l.rel)] = n;
+        else if (dropped.size() < RECHECK_ONCE) dropped.insert(basename_of(dir_bucket(base, l.rel)));
+        else overflow = true;
+      }
     }
+    recheck_later(base, dropped, overflow);
     IndexLine l;
     const long long now = rewrite_lines(bucket, [&](const string &line, size_t n) { if (!index_line(line, l)) return false; auto it = last.find(fnv64(l.rel)); return it != last.end() && it->second == n; });
     hash_compacted[slot] = now < 0 ? static_cast<uint64_t>(st.st_size) : static_cast<uint64_t>(now);
@@ -3185,8 +3213,8 @@ static void index_file(const string &base, const string &rel, const string &hex,
 // bucket once for what is indexed already and hashing only the files that are not (or that changed), one at a time, in
 // 32 KB pieces, giving way before each piece while a request is being answered, its body sent included (and for 300 ms
 // after the last; never more than PASS_YIELD_MS at a time, so a stream of requests slows it but cannot stop it). The file
-// is closed while it waits (on Windows an open file cannot be renamed or removed), and opened again where it was, if it
-// is still as it was. It begins again from the top after a restart: what was done is found in the buckets and passed
+// is opened so that others may rename or remove it meanwhile (sys::open_read: FILE_SHARE_DELETE on Windows), closed while
+// it waits, and opened again where it was, if it is still as it was. It begins again from the top after a restart: what was done is found in the buckets and passed
 // over. A folder served where it is is read (hashed), never written: its lines are kept here.
 // What it holds at once, whatever the folder: the keys of what the folder's bucket says is indexed (8 bytes a file, up
 // to KNOWN_MOST), at most PASS_CHUNK names to hash and PASS_DIRS subfolders' names (a wider folder is gone through again
@@ -3292,6 +3320,56 @@ struct PassFiles {
   void clear() { text.clear(); at.clear(); }
 };
 static const size_t PASS_CHUNK = 2048, PASS_DIRS = 1024, KNOWN_MOST = 1u << 20;
+// The folders this pass is to put by-hash lines back for (recheck_later): read at its start, the FNV of each name.
+struct Recheck { std::vector<uint64_t> dirs, done; size_t lines = 0; bool all = false; };
+static Recheck recheck;   // the pass's thread alone
+static void recheck_begin(const string &base) {
+  recheck = Recheck();
+  recheck.all = is_file(index_dir(base) + "/recheck-all");
+  std::lock_guard<std::mutex> g(index_lock);
+  std::ifstream in(index_dir(base) + "/recheck");
+  string line;
+  while (std::getline(in, line) && recheck.lines * 17 < static_cast<size_t>(RECHECK_MOST) * 2) { recheck.lines++; recheck.dirs.push_back(fnv64(line)); }
+  std::sort(recheck.dirs.begin(), recheck.dirs.end());
+}
+// The lines read at the start whose folder was looked at are let go; those added meanwhile, and the folders still away,
+// stay. `recheck-all` goes only after a pass over everything.
+static void recheck_end(const string &base, bool whole) {
+  std::sort(recheck.done.begin(), recheck.done.end());
+  if (recheck.lines) {
+    std::lock_guard<std::mutex> g(index_lock);
+    rewrite_lines(index_dir(base) + "/recheck", [&](const string &line, size_t n) { return n >= recheck.lines || !std::binary_search(recheck.done.begin(), recheck.done.end(), fnv64(line)); });
+  }
+  if (recheck.all && whole) ::unlink((index_dir(base) + "/recheck-all").c_str());
+  recheck = Recheck();
+}
+// Puts back the by-hash line of each file of this folder that its by-dir lines know as it is now, where a compaction let
+// it go. False when the pass is to stop.
+static bool pass_recheck(const string &base, const string &bucket, const string &rel) {
+  std::ifstream in(bucket);   // read a line at a time; a rewrite meanwhile is a file put in its place
+  string line;
+  IndexLine l;
+  while (std::getline(in, line)) {
+    if (!dir_line(line, l) || dirname_of(l.rel) != rel || !index_holds(base, l)) continue;
+    if (!pass_quiet() && !pass_wait(base)) return false;
+    std::lock_guard<std::mutex> g(index_lock);
+    const string hb = bucket_file(base, l.hex);
+    std::ifstream hin(hb);
+    string hl;
+    IndexLine h;
+    bool there = false;
+    while (!there && std::getline(hin, hl)) there = hl.compare(0, 64, l.hex) == 0 && index_line(hl, h) && h.rel == l.rel && h.size == l.size && h.mtime == l.mtime;
+    hin.close();
+    if (there) continue;
+    make_dirs(dirname_of(hb));
+    if (FILE *f = std::fopen(hb.c_str(), "ab")) {
+      std::fprintf(f, "%s\t%llu\t%lld\t%s\n", l.hex.c_str(), l.size, l.mtime, l.rel.c_str());
+      std::fclose(f);
+      index_gen++;
+    }
+  }
+  return true;
+}
 // The pass over one folder and what is under it. False when it was told to stop (the rest waits for the next pass).
 // `real`: the folder's own path with its links followed, so that a link inside the workspace back to a folder above it
 // (data/all -> .) is not gone down again and again.
@@ -3326,6 +3404,10 @@ static bool pass_dir(const string &base, const string &dir, const string &rel, c
       }
     }
     std::sort(known.begin(), known.end());
+    const uint64_t me = fnv64(basename_of(bucket));
+    const bool listed = std::binary_search(recheck.dirs.begin(), recheck.dirs.end(), me);
+    if (!known.empty() && (recheck.all || listed) && !pass_recheck(base, bucket, rel)) return false;
+    if (listed) recheck.done.push_back(me);   // a folder that is here was looked at; one still away stays listed
     std::vector<uint64_t> tried;   // keys hashed (or tried) in this pass, sorted as they are added in batches
     PassFiles todo;
     for (int round = 0;; round++) {
@@ -3377,6 +3459,7 @@ static bool pass_dir(const string &base, const string &dir, const string &rel, c
       }
       std::sort(tried.begin() + static_cast<std::ptrdiff_t>(was), tried.end());
       std::inplace_merge(tried.begin(), tried.begin() + static_cast<std::ptrdiff_t>(was), tried.end());
+      if (more && tried.size() >= KNOWN_MOST) { pass_now.left++; break; }   // 8 bytes a file tried, at most KNOWN_MOST: the rest at a later pass
       if (!more) break;
     }
     // The bucket written again with only the lines that still hold, once it has gathered more than a quarter over what
@@ -3387,7 +3470,8 @@ static bool pass_dir(const string &base, const string &dir, const string &rel, c
       std::lock_guard<std::mutex> g(index_lock);
       IndexLine l;
       std::unordered_set<uint64_t> seen_lines;   // FNV of each line kept: a line indexed twice is kept once
-      rewrite_lines(bucket, [&](const string &line, size_t) { return dir_line(line, l) && index_holds(base, l) && seen_lines.insert(fnv64(line)).second; });
+      // At most KNOWN_MOST lines remembered (about 32 bytes each); past that a line twice is kept twice, which costs only room.
+      rewrite_lines(bucket, [&](const string &line, size_t) { return dir_line(line, l) && index_holds(base, l) && (seen_lines.size() >= KNOWN_MOST || seen_lines.insert(fnv64(line)).second); });
     }
   }
   // Then the subfolders, PASS_DIRS at a time (a wider folder is gone through again for the rest).
@@ -3412,6 +3496,7 @@ static bool pass_dir(const string &base, const string &dir, const string &rel, c
       if (!pass_dir(base, dir + "/" + folders[i], rel.empty() ? folders[i] : rel + "/" + folders[i], reals[i])) return false;
     }
     std::sort(dirs_done.begin(), dirs_done.end());
+    if (more && dirs_done.size() >= KNOWN_MOST) { pass_now.left++; break; }   // 8 bytes a subfolder done, at most KNOWN_MOST
     if (!more) break;
   }
   return true;
@@ -3426,8 +3511,8 @@ static void compact_from(const string &base) {
   if (::stat(paths.c_str(), &st) != 0 || st.st_size <= (4 << 20)) return;
   std::lock_guard<std::mutex> g(index_lock);
   compacted_for(base);
-  const uint64_t size = static_cast<uint64_t>(st.st_size);
-  if (size <= 2 * from_compacted && !(size >= (15u << 20) && size > from_compacted + (1u << 20))) return;   // near the cap: once it has grown 1 MB
+  const uint64_t grown = static_cast<uint64_t>(st.st_size);
+  if (grown <= 2 * from_compacted && !(grown >= (15u << 20) && grown > from_compacted + (1u << 20))) return;   // near the cap: once it has grown 1 MB
   const long long now = rewrite_lines(paths, [&](const string &line, size_t) {
     Json j(cJSON_Parse(line.c_str()));
     if (!j.p) return false;
@@ -3476,7 +3561,11 @@ static void index_loop() {
       bool whole = false;
       string real = base;
       sys::real_path(base, real);
-      try { whole = pass_dir(base, base, "", real); } catch (...) {}   // out of memory on a huge folder must not end the server
+      try {
+        recheck_begin(base);
+        whole = pass_dir(base, base, "", real);
+        recheck_end(base, whole);
+      } catch (...) {}   // out of memory on a huge folder must not end the server
       if (whole) compact_from(base);
       pass_now.whole = whole;
       done_root = base;   // a pass that stopped, or failed, waits as one that ended does (paused or another workspace: begun again then)
@@ -3498,7 +3587,7 @@ static void index_loop() {
 static std::mutex same_lock;
 static unsigned long long same_gen = 0;
 static string same_root;
-static const size_t SAME_SORTED = 256, SAME_SET_MOST = 1000;
+static const size_t SAME_SORTED = 256, SAME_SET_MOST = 1000, SAME_FRONTS = 2000;
 static bool same_sets_locked(const string &base) {   // with same_lock held
   const string file = index_dir(base) + "/same.txt";
   const unsigned long long gen = index_gen.load();   // a file indexed; one gone or changed is left out when served
@@ -3820,7 +3909,7 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   FILE *f = std::fopen(abs.c_str(), "rb");
   if (!f) return hashes;
   static const char OPEN[] = "<script", CLOSE[] = "</script";
-  enum { OUTSIDE, IN_TAG, IN_BODY } at = OUTSIDE;
+  enum { OUTSIDE, IN_TAG, IN_BODY } at = OUTSIDE;   // not OUT: windows.h defines OUT and IN as nothing
   size_t matched = 0;            // how much of OPEN (outside) or CLOSE (in a script) the last bytes were
   bool after_cr = false, open_seen = false;
   std::vector<unsigned char> buf(32u << 10), held;   // held: bytes of a script not yet hashed
@@ -6480,8 +6569,23 @@ static http::Response answer(http::Request &req) {
     cJSON *sets = cJSON_AddArrayToObject(out.p, "sets");
     std::ifstream in(index_dir(ROOT) + "/same.txt");
     string line;
-    size_t n = 0, bytes = 0, looked = 0;
+    size_t n = 0, bytes = 0, looked = 0, fronts = 0;
     bool more = false;
+    // The locks once for the request, not once a path. A lock on a tag holds a markdown file by the tags its front matter
+    // gives, which means opening the file: at most SAME_FRONTS of them a request; past that a markdown path is left out
+    // (the safe side) and the answer says `more`.
+    const std::shared_ptr<const LockSet> lockset = locks_now();
+    const std::vector<size_t> closed = lockset->rules.empty() ? std::vector<size_t>() : closed_for(*lockset, device);
+    bool by_tag = false;
+    for (size_t i : closed) if (!lockset->rules[i].tags.empty()) by_tag = true;
+    const Strings no_tags;
+    const auto shown = [&](const string &rel) {
+      if (closed.empty()) return true;
+      if (!by_tag || !ends_with(lower(rel), ".md")) return !locked_in(*lockset, closed, rel, &no_tags);
+      if (fronts >= SAME_FRONTS) { more = true; return false; }
+      fronts++;
+      return !locked_in(*lockset, closed, rel);
+    };
     while (!more && std::getline(in, line)) {
       cJSON *set = cJSON_CreateArray();
       size_t at = 0, len = 0;
@@ -6495,7 +6599,7 @@ static http::Response answer(http::Request &req) {
         else if (++looked > 20000) { more = true; break; }
         else {
           l.rel = part;
-          if (!part.empty() && !kept_by_another(part) && index_holds(ROOT, l) && !hidden_from(device, part)) { cJSON_AddItemToArray(set, cJSON_CreateString(part.c_str())); count++; len += part.size() + 3; }
+          if (!part.empty() && !kept_by_another(part) && index_holds(ROOT, l) && shown(part)) { cJSON_AddItemToArray(set, cJSON_CreateString(part.c_str())); count++; len += part.size() + 3; }
         }
         if (tab == string::npos) break;
         at = tab + 1;
@@ -6526,11 +6630,13 @@ static http::Response answer(http::Request &req) {
     const string hex = indexed_hex(ROOT, rel, static_cast<unsigned long long>(st.st_size), static_cast<long long>(st.st_mtime));
     if (!hex.empty()) cJSON_AddStringToObject(out.p, "sha256", hex.c_str());
     {
-      std::lock_guard<std::mutex> g(index_lock);
+      // Read without the index's lock (up to 16 MB, which would hold up uploads and the pass): the file is only appended
+      // to, or put in place whole by compact_from, so a line read is one written; a last line still being written does
+      // not parse and is passed over.
       std::ifstream in(index_dir(ROOT) + "/by-path.jsonl");
       string line, last;
       const string needle = "\"path\":" + dump(Json(cJSON_CreateString(rel.c_str())).p, false);
-      while (std::getline(in, line)) if (line.find(needle) != string::npos) last = line;
+      while (std::getline(in, line)) if (line.find(needle) != string::npos && !in.eof()) last = line;
       Json j(cJSON_Parse(last.c_str()));
       const cJSON *size = j.p ? cJSON_GetObjectItemCaseSensitive(j.p, "size") : nullptr, *mtime = j.p ? cJSON_GetObjectItemCaseSensitive(j.p, "mtime") : nullptr;
       // Only while the file is the one uploaded: one put at that path since, by hand or otherwise, came from nowhere known.
@@ -6706,7 +6812,10 @@ static http::Response answer(http::Request &req) {
     struct stat st;
     if (::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return http::error(404, "no such file");
     const unsigned long long size = static_cast<unsigned long long>(st.st_size);
-    const string hex = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
+    // The index's answer when it has this file as it is now (a folder's bucket read, not the file): asked once for each
+    // copy a device would rather not fetch again (step 8b), which on a Raspberry Pi must not mean reading every file whole.
+    string hex = indexed_hex(ROOT, join(parts), size, static_cast<long long>(st.st_mtime));
+    if (hex.empty()) hex = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
     if (hex.empty()) return http::error(500, "could not read the file");
     Json out(cJSON_CreateObject());
     cJSON_AddStringToObject(out.p, "path", join(parts).c_str());

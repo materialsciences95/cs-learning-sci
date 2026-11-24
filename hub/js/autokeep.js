@@ -51,9 +51,9 @@ export function dueOf(list, { expand, keepable, kept, letGo = new Set(), skip = 
     if (!e.on) continue;
     const before = new Set(e.before || []);
     for (const p of expand(e.target)) {
-      if (seen.has(p)) continue;
+      if (seen.has(p) || before.has(p)) continue;   // left alone by this entry: another may still bring it (22 November 2026)
       seen.add(p);
-      if (before.has(p) || kept.has(p) || letGo.has(p) || skip.has(p) || !keepable(p)) continue;
+      if (kept.has(p) || letGo.has(p) || skip.has(p) || !keepable(p)) continue;
       out.push(p);
     }
   }
@@ -68,4 +68,16 @@ export function coveredBy(list, expand, except = '') {
     for (const p of expand(e.target)) if (!before.has(p)) out.add(p);
   }
   return out;
+}
+// Paths counted as items (step 8b, one kept copy for each set of the same bytes): paths whose `same(p)` is one key are
+// one item, and an item with a path `here(p)` already needs nothing fetched. { items, fetch }: how many items there are,
+// and for each item not here the first of its paths (keeping it holds the others: they are still due, and cost nothing).
+export function dueItems(paths, { same = (p) => p, here = () => false } = {}) {
+  const by = new Map();
+  for (const p of paths) {
+    const k = same(p), e = by.get(k);
+    if (!e) by.set(k, { first: p, here: !!here(p) });
+    else if (!e.here && here(p)) e.here = true;
+  }
+  return { items: by.size, fetch: [...by.values()].filter((e) => !e.here).map((e) => e.first) };
 }

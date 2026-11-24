@@ -136,7 +136,7 @@ console.log(`collections: ${n - bad} of ${n} checks ok`);
 if (bad) process.exit(1);
 
 // ---- alike documents (hub/js/alike.js) ----
-import { stem, titleKey, alikeSets, replacePlan, BYTES_MOST } from '../js/alike.js';
+import { stem, titleKey, alikeSets, replacePlan, BYTES_MOST, heldPath, secondsPlan, foldSame } from '../js/alike.js';
 let an = 0, abad = 0;
 const acheck = (ok, what) => { an++; if (!ok) { abad++; console.log('FAIL  ' + what); } };
 acheck(stem('Rosen Discrete Maths (1).pdf') === 'rosen discrete maths' && stem('rosen-discrete-maths v2.epub') === 'rosen discrete maths' && stem('Rosen_Discrete_Maths copy.pdf') === 'rosen discrete maths' && stem('notes 2024-01-02.md') === 'notes' && stem('Copy of plan final.md') === 'plan', 'stems: tails and endings dropped, separators alike: ' + [stem('Rosen Discrete Maths (1).pdf'), stem('notes 2024-01-02.md'), stem('Copy of plan final.md')].join(' | '));
@@ -208,6 +208,39 @@ acheck(alikeSets([{ path: 'a.md', name: 'a.md' }, { path: 'b/a.md', name: 'a.md'
   acheck(kp.find((x) => x.from === ATT).act === 'skip' && /kept by the job app/.test(kp.find((x) => x.from === ATT).why) && kp.find((x) => x.from === 'q/cv.pdf').act === 'replace', 'replacing the others leaves it, with why, whatever the caller allows');
   acheck(replacePlan(ATT, ['p/cv.pdf', 'q/cv.pdf']).every((x) => x.act === 'skip' && /kept by the job app/.test(x.why)), 'it is never put in the place of the user\'s documents');
   acheck(replacePlan('Apps/x.pdf', ['Apps/JobAppApp/x.epub'], new Set()).every((x) => x.act === 'skip'), 'and nothing is moved into its folder');
+}
+// One kept copy for each set of the same bytes (step 8b): which record opens a path.
+{
+  const recs = new Set(['a/x.pdf', 'b/old.mp3', 'a/book.epub/p1.xhtml', 'a/book.epub/p2.xhtml', 'b/book.epub/p2.xhtml']);
+  const bookOf = (p) => (/\.epub\//.test(p) ? p.slice(0, p.search(/\.epub\//) + 5) : p);
+  const held = new Map([['c/x.pdf', { as: 'a/x.pdf' }], ['b/book.epub', { as: 'a/book.epub' }], ['d/old.mp3', { as: 'b/old.mp3' }]]);
+  const at = (p, shed = new Set()) => heldPath(p, { has: (q) => recs.has(q), held, shed, unitOf: bookOf });
+  acheck(at('a/x.pdf') === 'a/x.pdf', 'a record of its own opens a path');
+  acheck(at('c/x.pdf') === 'a/x.pdf', 'a held path opens its holder\'s record');
+  acheck(at('e/x.pdf') === '', 'neither kept nor held: not here');
+  acheck(at('b/book.epub/p1.xhtml') === 'a/book.epub/p1.xhtml', 'a held book\'s page opens the same page of its holder');
+  acheck(at('b/book.epub/p2.xhtml') === 'b/book.epub/p2.xhtml', 'a page the held book has of its own is read from it first');
+  acheck(at('b/book.epub/p3.xhtml') === '', 'a page its holder does not have is not here');
+  acheck(at('b/old.mp3', new Set(['b/old.mp3'])) === '' && at('d/old.mp3', new Set(['b/old.mp3'])) === 'b/old.mp3', 'a shed record reads as not here, and still opens the path that holds it');
+}
+{
+  const sets = [['a/x.pdf', 'b/x.pdf', 'c/x.pdf'], ['a/y.mp3', 'b/y.mp3'], ['a/z.md', 'b/z.md'], ['l/w.pdf', 'm/w.pdf']];
+  const kept = new Set(['a/x.pdf', 'b/x.pdf', 'c/x.pdf', 'a/y.mp3', 'a/z.md', 'b/z.md', 'l/w.pdf', 'm/w.pdf']);
+  const pinned = new Set(['c/x.pdf']);
+  const plan = secondsPlan(sets, { kept: (p) => kept.has(p), can: (p) => !p.endsWith('.md') && !p.startsWith('l/'), rank: (a, b) => pinned.has(b) - pinned.has(a) });
+  acheck(plan.length === 1, 'only a set with two copies here that may be held is freed (one copy here; markdown; a locked one)');
+  acheck(plan[0].keep === 'c/x.pdf' && plan[0].free.join() === 'a/x.pdf,b/x.pdf', 'the one ranked first stays, the others are freed');
+  acheck(secondsPlan([['a', 'a', 'b']], { kept: () => true }).length === 1 && secondsPlan([['a', 'a']], { kept: () => true }).length === 0, 'a path twice in a set is one');
+}
+{
+  const items = [{ path: 'a/x.pdf' }, { path: 'n/one.md' }, { path: 'b/x.pdf' }, { path: 'a/y.mp3' }, { path: 'c/x.pdf' }, { path: 'b/book.epub' }];
+  const of = { 'a/x.pdf': 0, 'b/x.pdf': 0, 'c/x.pdf': 0, 'a/y.mp3': 1, 'b/book.epub': 2 };
+  const folded = foldSame(items, (it) => of[it.path] ?? null, (m) => m.find((x) => x.path === 'b/x.pdf'));
+  acheck(folded.map((x) => x.path).join() === 'b/x.pdf,n/one.md,a/y.mp3,b/book.epub', 'one item for each set, where it was first met, shown as the one picked');
+  acheck(folded[0].same.map((x) => x.path).join() === 'b/x.pdf,a/x.pdf,c/x.pdf', 'the members, the one shown first');
+  acheck(!('same' in folded[2]) && folded[2] === items[3], 'a set of one comes back as it was');
+  acheck(foldSame(items.slice(0, 1), () => 0).length === 1 && !foldSame(items.slice(0, 1), () => 0)[0].same, 'only what it is given is folded');
+  acheck(foldSame(items, () => null).length === items.length, 'nothing in a set: nothing folded');
 }
 console.log(`alike: ${an - abad} of ${an} checks ok`);
 if (abad) process.exit(1);

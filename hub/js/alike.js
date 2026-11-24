@@ -120,3 +120,50 @@ export function replacePlan(src, others, taken = new Set(), cannot = () => '') {
   }
   return plan;
 }
+
+// ---- one kept copy for each set of the same bytes (step 8b) ----
+// The path whose kept copy opens `path` on a device, or '': its own record (`has`), unless that is shed (kept only for
+// the paths that hold it); else, if its unit (a file, or a book for its pages: `unitOf`) is held by another (`held`:
+// unit -> { as }), the same place under that one, if it has a record there. Never asks a lock: a hold stands.
+export function heldPath(path, { has, held, shed, unitOf = (p) => p }) {
+  if (has(path) && !shed.has(unitOf(path))) return path;
+  const u = unitOf(path), h = held.get(u);
+  if (!h) return '';
+  const q = h.as + path.slice(u.length);
+  return has(q) ? q : '';
+}
+// What "free second copies" on this device would do: of each set (paths with the same bytes, the hub's: `sets`) with
+// two or more paths kept here as copies of their own (`kept(p)`) that may be held (`can(p)`), the one copy that stays
+// and the others it would stand for. `rank(a, b)` orders the kept ones, the one to stay first (pinned, auto-downloaded,
+// with notes, the newest: the caller's to say). → [{ keep, free: [...] }], in the order of the sets.
+export function secondsPlan(sets, { kept = () => false, can = () => true, rank = () => 0 } = {}) {
+  const out = [];
+  for (const set of sets || []) {
+    const here = [...new Set(set)].filter((p) => kept(p) && can(p));
+    if (here.length < 2) continue;
+    here.sort(rank);
+    out.push({ keep: here[0], free: here.slice(1) });
+  }
+  return out;
+}
+// Items folded by their set (Kinds, the search: step 8b): items whose `setOf(item)` is one number are one, shown as
+// the one `pick(members)` chooses (the first, if it does not), with `same` listing every member, it first. An item in
+// no set (null) is left as it is, and so is a set of one. Only what it is given is folded: what is locked or filtered
+// out is the caller's to leave out first. The order is the order each set was first met in.
+export function foldSame(items, setOf, pick = (m) => m[0]) {
+  const at = new Map(), out = [];
+  for (const it of items || []) {
+    const n = setOf(it);
+    if (n == null) { out.push({ one: it }); continue; }
+    if (at.has(n)) { at.get(n).push(it); continue; }
+    const members = [it];
+    at.set(n, members);
+    out.push({ members });
+  }
+  return out.map((x) => {
+    if (x.one) return x.one;
+    if (x.members.length === 1) return x.members[0];
+    const shown = pick(x.members) || x.members[0];
+    return { ...shown, same: [shown, ...x.members.filter((m) => m !== shown)] };
+  });
+}

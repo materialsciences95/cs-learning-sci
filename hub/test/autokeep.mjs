@@ -3,7 +3,7 @@
 // device is to fetch by itself: what is under an entry that is on, can be kept and is not here yet, but not what was
 // under it before "from now on", nor what this device let go of.
 //   node test/autokeep.mjs
-import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, autoTarget } from '../js/autokeep.js';
+import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, autoTarget, dueItems } from '../js/autokeep.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -38,5 +38,23 @@ const cov = coveredBy(entries, expand);
 check(cov.has('both.md') && cov.has('locked/x.md') && !cov.has('old.md') && !cov.has('nope.md'), 'what the entries that are on cover');
 check(coveredBy(entries, expand, '#a').has('both.md') && !coveredBy(entries, expand, '#a').has('new.md'), 'covered by the others: one being turned off left out');
 
+// A path left alone by one entry "from now on" is still due under another that has it (22 November 2026: it was not).
+{
+  const two = [{ target: '#a', on: true, ts: 1, before: ['x.pdf'] }, { target: '#b', on: true, ts: 2 }];
+  const ex = (t) => (t === '#a' ? ['x.pdf', 'y.pdf'] : ['x.pdf']);
+  check(eq(dueOf(two, { expand: ex, keepable: () => true, kept: new Set() }), ['y.pdf', 'x.pdf']), 'before of one entry does not hide a path another entry covers');
+}
+// One kept copy for each set of the same bytes (step 8b): `kept` is a view (has alone), and paths are counted as items.
+{
+  const view = { has: (p) => p === 'a/x.pdf' || p === 'b/x.pdf' };   // b/x.pdf held by a/x.pdf's copy
+  const one = [{ target: '#s', on: true, ts: 1 }];
+  check(eq(dueOf(one, { expand: () => ['a/x.pdf', 'b/x.pdf', 'c/x.pdf'], keepable: () => true, kept: view }), ['c/x.pdf']), 'a held path is not due; a mate not held yet is');
+  const same = (p) => (p.endsWith('x.pdf') ? 'X' : p);
+  const d = dueItems(['b/x.pdf', 'c/x.pdf', 'y.md'], { same });
+  check(d.items === 2 && eq(d.fetch, ['b/x.pdf', 'y.md']), 'two paths with the same bytes are one item, fetched once');
+  const h = dueItems(['c/x.pdf', 'y.md'], { same, here: (p) => p === 'c/x.pdf' });
+  check(h.items === 2 && eq(h.fetch, ['y.md']), 'an item with a path here already needs nothing fetched');
+  check(dueItems([]).items === 0 && dueItems(['a', 'b']).items === 2, 'no set: each path its own item');
+}
 console.log(`${n - bad} of ${n} passed`);
 process.exit(bad ? 1 : 0);
