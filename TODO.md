@@ -1,4 +1,4 @@
-## Organize: done folders folded, duplicates made the same or made one (24 November 2026, asked; `REVIEW.md` 184)
+## Organize: done folders folded, duplicates made the same or made one (24 November 2026, asked; `REVIEW.md` 185)
 
 Asked: folders done shown as done but still found elsewhere; duplicates given the same metadata by one clear button, or replaced by one without losing notes.
 
