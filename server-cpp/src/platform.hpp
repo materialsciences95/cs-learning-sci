@@ -510,7 +510,9 @@ inline bool announce(const std::string &name, int port, std::function<void(const
           if (said != Said::taken)
             say("another computer on this network answers to " + name + ", so phones reach it instead of this hub. To fix it, on that computer: turn off Time and Money's " +
                 "wifi sync and update Time and Money (a current one never takes the hub's name); or stop a hub running there; or rename the machine if it is itself named " + label +
-                ". Its address: dns-sd -G v4 " + name + ". This hub takes the name back within 30 seconds of the other letting go");
+                ". Its address: dns-sd -G v4 " + name + ". If that is this computer's own (" + listed(have) + "), a program here holds it: " +
+                "`pgrep -lf dns-sd` (a Time and Money that quit can leave its `dns-sd -P` behind, seen 24 November 2026), and stop it. " +
+                "This hub takes the name back within 30 seconds of the other letting go");
           said = Said::taken;
         } else if (got.failed != kDNSServiceErr_NoError) {
           if (said != Said::failed) say("could not announce " + name + " (Bonjour error " + std::to_string(got.failed) + "); trying again every 30 seconds");
