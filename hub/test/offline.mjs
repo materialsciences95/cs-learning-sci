@@ -492,8 +492,8 @@ async function run(name, userAgent, roomToo) {
     await p.keyboard.press('Enter');
     await until(() => /Put under #moments/.test(document.getElementById('tagAsk').innerText), null, 5000).catch(() => {});
     await p.goto(base + '/?doc=' + encodeURIComponent('tag:moments/'));
-    await until(() => document.querySelector('.pane.active .tagList .item[data-target]'), null, 15000).catch(() => {});
-    const under = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagList .item[data-target]')].map((x) => x.innerText.replace(/\s+/g, ' ').trim() + ' → ' + x.dataset.target));
+    await until(() => document.querySelector('.pane.active .tagItems table.collList tbody tr[data-target]'), null, 15000).catch(() => {});
+    const under = await p.evaluate(() => [...document.querySelectorAll('.pane.active .tagItems table.collList tbody tr[data-target]')].map((x) => x.innerText.replace(/\s+/g, ' ').trim() + ' → ' + x.dataset.target));
     check(under.length === 1 && /▶ 0:02 Near the end/.test(under[0]) && /^.*kept\/quiet\.wav#note:/.test(under[0]), `the timestamp is under the tag as an entry of its own, after a reload with the server off (${under.join(' | ')})`);
     await track();
     await p.locator('.stampRow .stampsB').tap();
@@ -1607,7 +1607,7 @@ async function namesOff(name, userAgent) {
     await start('collection:cNames/');
     await tryIt('a collection as a list', '#panes .pane.active table.collList tbody tr');
     await start('tag:longnames/');
-    await tryIt("a tag's page", '#panes .pane.active .tagList .item');
+    await tryIt("a tag's page", '#panes .pane.active .tagItems table.collList tbody tr');
   } catch (e) { check(false, 'long names: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();

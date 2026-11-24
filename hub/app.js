@@ -16474,12 +16474,12 @@ function outlineName(n) {
 }
 // The places of a page the reader drew (a front page, a folder's, a collection's, a tag's, a sheet's, the inbox, the
 // player): its headings, its panels (opened where they are when gone to), a folder's kinds (its tiles: pressed, as on
-// the page) and the cards and lines in sight. What is in a
-// panel that is shut is not drawn, so it is not listed: opening the panel is how it comes.
+// the page) and the cards and lines in sight, a table's lines among them (a tag's page is a table unless cards were
+// chosen: REVIEW.md 195, 199). What is in a panel that is shut is not drawn, so it is not listed: opening the panel is how it comes.
 function landmarks(root, scroller) {
   const out = [], top = scroller.getBoundingClientRect().top;
   let here = null;
-  for (const n of root.querySelectorAll('h1, h2, h3, h4, h5, details.inboxFolder, details.acc, details.mtree, .latest > details, button.tile, .thumb, .item, .track')) {
+  for (const n of root.querySelectorAll('h1, h2, h3, h4, h5, details.inboxFolder, details.acc, details.mtree, .latest > details, button.tile, .thumb, .item, .track, table.files > tbody > tr')) {
     if (!n.getClientRects().length || n.closest('.sheetRow, .latest > details > :not(summary)')) continue;
     const head = /^H\d$/.test(n.tagName), panel = n.tagName === 'DETAILS', tile = n.matches('button.tile'), inside = !!n.parentElement.closest('details.inboxFolder, details.acc, details.mtree');
     const [text, small] = outlineName(n);
@@ -16544,7 +16544,7 @@ function pageOutline(pane = state.active) {
       const t = say?.getClientRects().length ? [...say.childNodes].filter((x) => x.nodeType === 3 || !x.matches?.('button, select, a')).map((x) => x.textContent).join('').replace(/^[○◐●\s]+/, '').trim() : '';
       if (t) o.says.push(t.length > 90 ? t.slice(0, 88) + '…' : t);
     }
-    if (!o.says.length) { const panels = o.lines.filter((l) => l.node.tagName === 'DETAILS').length, things = o.lines.filter((l) => l.node.matches('.thumb, .item')).length; if (panels) o.says.push(countOf(panels, g === 'inbox' ? 'folder' : 'group')); if (things) o.says.push(countOf(things, 'item')); }
+    if (!o.says.length) { const panels = o.lines.filter((l) => l.node.tagName === 'DETAILS').length, things = o.lines.filter((l) => l.node.matches('.thumb, .item, tr')).length; if (panels) o.says.push(countOf(panels, g === 'inbox' ? 'folder' : 'group')); if (things) o.says.push(countOf(things, 'item')); }
     o.none = 'Nothing here yet.';
     scrolls(v.scroller);
     return o;
