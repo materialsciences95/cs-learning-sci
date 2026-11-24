@@ -123,8 +123,9 @@ async function loadMirrors() {
 }
 
 // A thing's details (ORGANIZATION.md, step 6: 20,000 tracks are about 3 MB, most of the small store's room) are kept in
-// the larger store alone, as a refused value spills there: never in the small store at all.
-const LARGE = /^meta:/;
+// the larger store alone, as a refused value spills there: never in the small store at all. So are the hub's sets of the
+// same bytes (step 8, `copies:<root>`: up to 512 KB of paths a workspace).
+const LARGE = /^(meta|copies):/;
 export const store = {
   get(k) {
     if (PLAIN.has(k)) return lsGet(k);

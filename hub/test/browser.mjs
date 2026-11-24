@@ -158,7 +158,7 @@ async function startHub() {
   // given (HUB_REVEAL_WITH; API.md, "Show on this device"). On Windows the line is looked at but not pressed.
   const env = { ...process.env };
   if (!win) { mkdirSync(work, { recursive: true }); writeFileSync(revealer, `#!/bin/sh\nprintf '%s' "$1" > '${revealed}'\n`); chmodSync(revealer, 0o755); env.HUB_REVEAL_WITH = revealer; }
-  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', state, '--workspaces', spaces], { stdio: ['ignore', 'pipe', 'pipe'], env });
+  server = spawn(hubd, [ws, '--port', String(port), '--www', hubDir, '--state', state, '--workspaces', spaces, '--index-settle', '0'], { stdio: ['ignore', 'pipe', 'pipe'], env });
   server.log = '';
   server.stdout.on('data', (d) => (server.log += d));
   server.stderr.on('data', (d) => (server.log += d));
@@ -621,14 +621,17 @@ const checks = [
     await p.evaluate(() => { const i = document.getElementById('input'); const at = i.value.indexOf('see'); i.setSelectionRange(at, at + 3); });
     await p.keyboard.press('"');
     check(t, list === '- one\n- two\n\nsee the proof' && (await p.inputValue('#input')) === '- one\n- two\n\n"see" [the proof](docs/a.md)', `the note box: a list goes on and is left by Enter on an empty item; [ makes a link of words selected, " puts them in quotes (${JSON.stringify(await p.inputValue('#input'))})`);
-    // A picture pasted: into the inbox, written in, shown under the box.
-    await p.evaluate((b64) => {
-      const i = document.getElementById('input');
+    // A picture pasted: into the inbox, written in, shown under the box. (A picture of its own: the fixture's PNG is the
+    // trip's photos' bytes, which the hub has already: that case is below.)
+    await p.evaluate(async () => {
+      const i = document.getElementById('input'), c = document.createElement('canvas');
+      c.width = 5; c.height = 4;
+      c.getContext('2d').fillStyle = '#3a7'; c.getContext('2d').fillRect(1, 1, 3, 2);
       i.setSelectionRange(i.value.length, i.value.length);
-      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer();
-      dt.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png')), dt = new DataTransfer();
+      dt.items.add(new File([blob], 'image.png', { type: 'image/png' }));
       i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-    }, PNG);
+    });
     await until(p, () => /!\[pasted [^\]]+\]\(inbox\/pasted%20[^)]+\.png\)/.test(document.getElementById('input').value), null, 10000);
     await until(p, () => document.querySelector('#notePics img.notePic')?.naturalWidth > 0, null, 10000);
     const pasted = /\(inbox\/([^)]+)\)/.exec(await p.inputValue('#input'))[1];
@@ -645,6 +648,26 @@ const checks = [
     await until(p, () => document.getElementById('input').value.match(/\]\(inbox\//g)?.length === 2, null, 10000);
     await until(p, () => !document.querySelector('#tree .pending, .pending'), null, 15000).catch(() => {});
     check(t, true, `a picture pasted (a file, or copied HTML with the picture in it) is added to the inbox, written into the note, and shown under the box (${decodeURIComponent(pasted)})`);
+    // A picture whose bytes the hub has already (ORGANIZATION.md, steps 4 and 8): not written again, written into the note
+    // under the hub's path, and shown (found 22 November 2026: it was written in under the inbox path nothing was at).
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('pics known/known.png'), { method: 'POST', body: Buffer.from(PNG, 'base64') });
+    await p.evaluate((b64) => {
+      const i = document.getElementById('input');
+      i.setSelectionRange(i.value.length, i.value.length);
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), dt = new DataTransfer();
+      dt.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+      i.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PNG);
+    await until(p, () => (document.getElementById('input').value.match(/!\[[^\]]*\]\(([^)]+)\)/g) || []).length === 3, null, 10000);
+    const third = /!\[[^\]]*\]\(([^)]+)\)$/.exec((await p.inputValue('#input')).trim())?.[1] || '';
+    await until(p, () => [...document.querySelectorAll('#notePics img.notePic')].length === 3 && [...document.querySelectorAll('#notePics img.notePic')].every((i) => i.naturalWidth > 0), null, 10000).catch(() => {});
+    const shows = await p.evaluate(() => [...document.querySelectorAll('#notePics img.notePic')].map((i) => i.naturalWidth > 0));
+    check(t, !third.startsWith('inbox/') && shows.length === 3 && shows.every(Boolean), `a picture the hub has already is written in under the hub's path, and shows (${decodeURIComponent(third)}; ${shows})`);
+    // The sync dialog asks once whether the two are one item (Section 10, 6½): one item, as it is.
+    await until(p, () => /^Sync/.test(document.querySelector('#gate:not([hidden]) h2')?.textContent || ''), null, 10000);
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'One item').click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await p.evaluate((ref) => { const i = document.getElementById('input'); i.value = i.value.split('](' + ref + ')').join('](REMOVED)').replace(/!\[[^\]]*\]\(REMOVED\)/, ''); i.dispatchEvent(new Event('input')); }, third);   // the rest of this check counts two
     // The photo button (what a phone uses): a large photo chosen through it is cropped, or not, then redrawn as a JPEG of
     // at most 2048 pixels on its long side (notePhoto), kept, written in, and shown under the box.
     check(t, (await p.getAttribute('#photoInput', 'accept')) === 'image/*' && (await p.getAttribute('#photoInput', 'capture')) == null, 'the photo input asks for pictures, without `capture` (which would leave a phone the camera alone)');
@@ -3933,7 +3956,9 @@ const checks = [
     const p = await page(t);
     await open(p, 'styled.html');
     await pressTag(p, 'borrowed');
-    await until(p, () => document.querySelector('#tree .sect.group .kids .file[data-target="inbox/album/one.wav"] .tthumb img')?.naturalWidth > 0, null, 15000).catch(() => {});
+    // Brought into sight each time: the list may be drawn again meanwhile (the hub's sets of the same bytes arriving fold
+    // copies above it into one line each), and a line's picture is fetched only once it is in sight.
+    await until(p, () => { const r = document.querySelector('#tree .sect.group .kids .file[data-target="inbox/album/one.wav"]'); r?.scrollIntoView({ block: 'center' }); return r?.querySelector('.tthumb img')?.naturalWidth > 0; }, null, 15000).catch(() => {});
     await p.waitForTimeout(1500);
     // The file list is drawn again by itself some seconds after the reader starts (its books looked into: learnBookFronts),
     // every line with its sign first and its picture after. So the lines are read in the turn the track's picture is
@@ -4180,6 +4205,8 @@ const checks = [
     await until(p, () => document.querySelectorAll('.pane.active .versionsStrip .version .exact').length === 2, null, 15000);
     const rm = () => p.evaluate(() => { const b = [...document.querySelectorAll('.pane.active .versionsStrip .version[data-path="twins/lru-cache.md"] button')].find((x) => x.textContent.startsWith('remove')); b.click(); return b.textContent; });
     await rm();
+    await until(p, () => [...document.querySelectorAll('.pane.active .versionsStrip .version[data-path="twins/lru-cache.md"] button')].some((x) => x.textContent === 'remove it from the hub for every device?'));
+    check(t, true, 'the first press asks the hub whether they are still the same bytes, then asks again');
     await rm();
     await until(p, () => /removed from the hub/.test(document.querySelector('.pane.active .versionsStrip')?.textContent || ''));
     const removed = await api('/api/removed');
@@ -4194,6 +4221,54 @@ const checks = [
     await until(p, () => /put away on this device/.test(document.getElementById('tree').textContent));
     check(t, true, '"keep this one" puts the other versions away on this device');
     await api('/api/config', 'PUT', { alike: { same: [], apart: [] } });
+  }],
+  ['the same bytes (step 8)', async (t) => {
+    // The hub's index: two files of the same bytes under names that are nothing alike are one set of versions, said the
+    // same without the page asking for a hash; the settings show the index and the copies, and pause it; the details of
+    // one say where it came from.
+    const p = await page(t);
+    const words = 'Nothing alike in their names or their titles, the same in their bytes: ' + Date.now() + '\n';   // no heading: the same title would make them alike by itself
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('samebytes/notes alpha.md') + '&from=' + encodeURIComponent('the old laptop'), { method: 'POST', body: words });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('samebytes/zebra crossing.md'), { method: 'POST', body: words });
+    const same = await api('/api/same');
+    check(t, same.sets.some((x) => x.includes('samebytes/notes alpha.md') && x.includes('samebytes/zebra crossing.md')), 'the hub finds the two the same as they arrive');
+    const asked = [];
+    p.on('request', (r) => { if (/\/api\/sha256/.test(r.url())) asked.push(r.url()); });
+    await open(p, 'samebytes/');
+    await until(p, () => [...document.querySelectorAll('.pane.active .item[data-path^="samebytes/"] .versions')].some((b) => b.textContent === '2 versions'), null, 30000);
+    check(t, true, 'unlike names, the same bytes: one line with "2 versions"');
+    await p.evaluate(() => document.querySelector('.pane.active .item[data-path^="samebytes/"] .versions').click());
+    await until(p, () => document.querySelectorAll('.pane.active .versionsStrip .version .exact').length === 2);
+    check(t, !asked.length, `the strip says they are the same bytes from the hub's sets, asking for no hash (${asked.join(' ')})`);
+    // The settings: the index and the copies.
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent === 'the hub\u2019s index…'));
+    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent === 'the hub\u2019s index…').click());
+    await until(p, () => /known|Not begun yet/.test(document.querySelector('#gate .indexSays')?.textContent || ''), null, 15000);
+    const says = await p.evaluate(() => document.querySelector('#gate .indexSays').textContent);
+    check(t, /files? known|Not begun yet/.test(says), `the dialog says how far the pass has got (${says})`);
+    await until(p, () => [...document.querySelectorAll('#gate .sameSet')].some((r) => /notes alpha/.test(r.textContent) && /zebra crossing/.test(r.textContent)));
+    check(t, true, 'and lists the copies, each a way to open it');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'pause').click());
+    await until(p, () => /^Paused/.test(document.querySelector('#gate .indexSays')?.textContent || ''));
+    check(t, (await api('/api/index')).paused === true, 'pause stops the pass, on the hub');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'go on').click());
+    await until(p, () => !/^Paused/.test(document.querySelector('#gate .indexSays')?.textContent || 'Paused'));
+    check(t, (await api('/api/index')).paused === false, '"go on" lets it read on');
+    await p.evaluate(() => document.querySelector('#gate button.x').click());
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    // Details: where it came from, and the other copy.
+    await open(p, 'samebytes/notes alpha.md');
+    await until(p, () => document.querySelector('#tree .file[data-path^="samebytes/"]'));
+    const line = await p.evaluate(() => { const f = document.querySelector('#tree .file[data-path^="samebytes/"]'); f.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 })); return f.dataset.path; });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent === 'Details…'));
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Details…').click());
+    await until(p, () => /Where it came from/.test(document.querySelector('#gate .origin')?.textContent || ''), null, 15000);
+    const from = await p.evaluate(() => document.querySelector('#gate .origin').textContent);
+    const alpha = line === 'samebytes/notes alpha.md';
+    check(t, /Uploaded on the hub’s own computer/.test(from) && /the old laptop/.test(from) === alpha && new RegExp('The same bytes as ' + (alpha ? 'zebra crossing' : 'notes alpha')).test(from), `the details say where it came from and its other copy (${line}: ${from})`);
+    await p.evaluate(() => document.querySelector('#gate button.x')?.click());
+    for (const f of ['samebytes/notes alpha.md', 'samebytes/zebra crossing.md']) await fetch(base + '/api/file?path=' + encodeURIComponent(f), { method: 'DELETE' });
   }],
   ['tags and collections', async (t) => {
     // A collection under a tag: everything in it carries the tag. A tag in a collection: everything carrying it is a member.
@@ -4447,8 +4522,25 @@ const checks = [
     await p.waitForTimeout(1500);
     const after = await api('/api/config');
     check(t, !(after.tags || []).some((g) => g.tag === 'Moving'), '  and the reader does not send the tags it had back over it');
+    // Also, once (step 8): an old sheet moved into a collection from here, its id kept. The hub's other sheets set aside
+    // for it (pressed, every sheet left is moved) and put back after, on another device so this one sends nothing back.
+    const had = await api('/api/config');
+    await api('/api/config', 'PUT', { base: had.rev, sheets: [{ id: 'moSheet', name: 'Old sheet', ts: Date.now(), rule: { words: 'moving' }, group: 'doc' }] });
+    const q = await page(t);
+    await open(q, 'moveover:/');
+    await until(q, () => /1 sheet is still on its own/.test(document.querySelector('.pane.active .moveOnce')?.textContent || ''), undefined, 15000);
+    check(t, true, '"Also, once" offers the old sheet that is not a collection yet');
+    const press = () => q.evaluate(() => [...document.querySelectorAll('.pane.active .moveOnce button')].find((b) => /^move/.test(b.textContent)).click());
+    await press();
+    await until(q, () => [...document.querySelectorAll('.pane.active .moveOnce button')].some((b) => /No note changes/.test(b.textContent)));
+    await press();
+    let moved;
+    for (let i = 0; i < 40 && !((moved = await api('/api/config')).collections || []).some((x) => x.id === 'moSheet'); i++) await q.waitForTimeout(100);
+    const into = (moved.collections || []).find((x) => x.id === 'moSheet');
+    check(t, into?.show === 'notes' && !(moved.sheets || []).some((x) => x.id === 'moSheet'), `pressed twice, it is the notes of a collection with its id, and no longer a sheet (${JSON.stringify(into)})`);
+    await q.waitForTimeout(500);
     const left = await api('/api/config');
-    await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.id !== 'oldshelf'), moveOver: null });   // as it was before this check
+    await api('/api/config', 'PUT', { base: left.rev, sheets: had.sheets || [], collections: (left.collections || []).filter((x) => x.id !== 'oldshelf' && x.id !== 'moSheet'), moveOver: null });   // as it was before this check
   }],
   ['organize', async (t) => {
     // Organize, the migration dialog (22 November 2026, asked; TODO.md, "Organize: the migration dialog"): opened from

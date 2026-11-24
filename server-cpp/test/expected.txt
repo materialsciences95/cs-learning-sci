@@ -525,6 +525,14 @@ Content-Type: application/json; charset=utf-8
 200 {"ok": true}
 ## engine note 2 gone
 200 {"ok": true}
+## highlight over two pdf pages
+200 {"doc": "b/paper.pdf", "heading": "", "headingText": "pages 1\u20132", "id": "<id>", "mg": {"anchor": {"position": {"end": 99, "start": 90}, "quote": {"exact": "risks are", "prefix": "the ", "suffix": ""}, "unit": "p1", "unitIndex": 0}, "doc": "b34531a9d344f4405422a9f1edb6b33fdc50c69fb28f4c723e8deed368a43674", "more": [{"position": {"end": 4, "start": 0}, "quote": {"exact": "ours", "prefix": "", "suffix": " alone"}, "unit": "p2", "unitIndex": 1}]}, "quote": "risks are ours", "status": "highlight", "text": "", "ts": "<ts>", "type": ""}
+## pages kept on edit
+200 {"doc": "b/paper.pdf", "heading": "", "headingText": "pages 1\u20132", "id": "<id>", "mg": {"anchor": {"position": {"end": 99, "start": 90}, "quote": {"exact": "risks are", "prefix": "the ", "suffix": ""}, "unit": "p1", "unitIndex": 0}, "doc": "b34531a9d344f4405422a9f1edb6b33fdc50c69fb28f4c723e8deed368a43674", "more": [{"position": {"end": 4, "start": 0}, "quote": {"exact": "ours", "prefix": "", "suffix": " alone"}, "unit": "p2", "unitIndex": 1}]}, "quote": "risks are ours", "status": "open", "text": "on both pages", "ts": "<ts>", "type": ""}
+## more not a list
+200 {"doc": "b/paper.pdf", "heading": "", "headingText": "page 1", "id": "<id>", "mg": {"anchor": {"quote": {"exact": "risks", "prefix": "", "suffix": ""}, "unit": "p1", "unitIndex": 0}, "doc": "b34531a9d344f4405422a9f1edb6b33fdc50c69fb28f4c723e8deed368a43674"}, "quote": "risks are ours", "status": "open", "text": "on both pages", "ts": "<ts>", "type": ""}
+## engine note 3 gone
+200 {"ok": true}
 ## a moment of a video
 200 {"doc": "b/clip.mp4", "heading": "", "headingText": "12:34", "id": "<id>", "media": {"end": 790, "t": 754.2}, "quote": "", "status": "highlight", "text": "", "ts": "<ts>", "type": "question"}
 ## a stretch that ends before it starts
@@ -1640,6 +1648,32 @@ True
 ## the index of where they came from
 mg/plain.md 7 65a18cf9a07a None True
 mg/other.md 7 5b31751d7ad9 old drive True
+## the pass: every file known
+['busy', 'files', 'hashed', 'known', 'paused', 'whole'] True True False False True
+## the pass: the copies
+[['mg/plain.md', 'up/fresh.md']] False
+## the pass: a file put there by hand
+[['mg/by hand.md', 'mg/plain.md', 'up/fresh.md']]
+## origin of a file of the pass
+mg/by hand.md 65a18cf9a07a False False
+## origin, hidden in a folder
+404 
+## origin of an upload
+mg/other.md 5b31751d7ad9 True ['device', 'label'] old drive
+## origin of a file of the index
+up/fresh.md 65a18cf9a07a True ['device'] None
+## origin, hidden
+404 
+## origin, no such file
+404 
+## origin, escape
+400 
+## index paused
+['busy', 'files', 'hashed', 'known', 'paused', 'whole'] True
+## index going on
+['busy', 'files', 'hashed', 'known', 'paused', 'whole'] False
+## index, a bad pause
+400 
 ## files, no such folder
 404 {"error": "no such folder"}
 ## files: the folders at the top
@@ -1845,10 +1879,14 @@ Cache-Control: no-store
 404 {"error": "no such file"}
 ## collection locked: sent shut
 [('lockc', [], None, True, ['id', 'items', 'locked', 'name', 'rev', 'show', 'v'])] [('private', 1, None), ('private:pics', 0, True)]
+## collection locked: its copy left out of the sets
+[]
+## collection locked: its origin
+404 
 ## collection locked: not taken out
 200 
 ## collection locked: as stored
-[('lockc', [{'target': 'open/plain.md'}], ['Private:Pics'])] ['lockc']
+[('lockc', [{'target': 'open/plain.md'}, {'target': 'mg/plain.md'}], ['Private:Pics'])] ['lockc']
 ## unlock the collection
 200 {"unlocked": "collection:lockc"}
 ## collection unlocked: an item

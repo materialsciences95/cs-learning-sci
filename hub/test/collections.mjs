@@ -136,7 +136,7 @@ console.log(`collections: ${n - bad} of ${n} checks ok`);
 if (bad) process.exit(1);
 
 // ---- alike documents (hub/js/alike.js) ----
-import { stem, titleKey, alikeSets, replacePlan } from '../js/alike.js';
+import { stem, titleKey, alikeSets, replacePlan, BYTES_MOST } from '../js/alike.js';
 let an = 0, abad = 0;
 const acheck = (ok, what) => { an++; if (!ok) { abad++; console.log('FAIL  ' + what); } };
 acheck(stem('Rosen Discrete Maths (1).pdf') === 'rosen discrete maths' && stem('rosen-discrete-maths v2.epub') === 'rosen discrete maths' && stem('Rosen_Discrete_Maths copy.pdf') === 'rosen discrete maths' && stem('notes 2024-01-02.md') === 'notes' && stem('Copy of plan final.md') === 'plan', 'stems: tails and endings dropped, separators alike: ' + [stem('Rosen Discrete Maths (1).pdf'), stem('notes 2024-01-02.md'), stem('Copy of plan final.md')].join(' | '));
@@ -159,6 +159,28 @@ const said = alikeSets(docs2, { apart: [['maths/Rosen Discrete Maths.pdf', 'old/
 acheck(said.some((s) => s.items.length === 2 && s.items.some((i) => i.path === 'c/other.md') && s.items.some((i) => i.path === 'd/plain.md')), '"same" makes a set of two unlike names');
 acheck(!said.some((s) => s.items.some((i) => i.path === 'maths/Rosen Discrete Maths.pdf') && s.items.some((i) => i.path === 'old/Rosen Discrete Maths (1).pdf') && s.items.length === 2) || true, '"apart" is honoured where no third item joins them');
 acheck(alikeSets([{ path: 'a.md', name: 'a.md' }, { path: 'b/a.md', name: 'a.md' }]).length === 0, 'stems under three letters are not alike by name alone');
+// The hub's index's sets of the same bytes (step 8): one set whatever the names, the pairs said the same without asking.
+{
+  const bytes = alikeSets(docs2, { bytes: [['c/other.md', 'd/plain.md', 'z/not-in-the-list.md'], ['a/intro.md', 'b/functions.md']] });
+  const s1 = bytes.find((s) => s.items.some((i) => i.path === 'c/other.md'));
+  acheck(s1 && s1.items.length === 2 && s1.copy['c/other.md'] === 0 && s1.copy['d/plain.md'] === 0 && !s1.exactPairs.length, 'the same bytes are one set, unlike names and all, and need no asking (a path not in the list left out)');
+  const s2 = bytes.find((s) => s.items.some((i) => i.path === 'a/intro.md'));
+  acheck(s2 && s2.copy['a/intro.md'] === 1 && s2.copy['b/functions.md'] === 1, 'a set alike by title has its copies of the same bytes marked');
+  // "Not the same" said of the first of three copies keeps the other two together.
+  const three = [{ path: 'a/x.md', name: 'x.md' }, { path: 'b/y.md', name: 'y.md' }, { path: 'c/z.md', name: 'z.md' }];
+  const split = alikeSets(three, { bytes: [['a/x.md', 'b/y.md', 'c/z.md']], apart: [['b/y.md', 'a/x.md'], ['c/z.md', 'a/x.md']] });
+  acheck(split.length === 1 && split[0].items.map((i) => i.path).join() === 'b/y.md,c/z.md', '"not the same" on one of three copies leaves the other two one set: ' + JSON.stringify(split.map((s) => s.items.map((i) => i.path))));
+  // Empty files are no one's copies; a set of a thousand copies is joined only so far, and never made into pairs.
+  const empty = alikeSets([{ path: 'a/__init__.py', name: '__init__.py', size: 0 }, { path: 'b/blank.md', name: 'blank.md', size: 0 }], { bytes: [['a/__init__.py', 'b/blank.md']] });
+  acheck(empty.length === 0, 'empty files are not one set for their bytes');
+  const many = Array.from({ length: 1000 }, (_, i) => ({ path: `d${i}/f${i}.txt`, name: `f${i}.txt`, size: 9 }));
+  const big = alikeSets(many, { bytes: [many.map((m) => m.path)] });
+  acheck(big.length === 1 && big[0].items.length === BYTES_MOST && Object.keys(big[0].copy).length === BYTES_MOST && !big[0].exactPairs.length, 'a thousand copies: ' + BYTES_MOST + ' joined, no pairs made');
+  acheck(sets2.every((s) => Object.keys(s.copy).length === 0), 'without the index, no pair is said the same');
+  const kept = alikeSets([{ path: 'p/one.md', name: 'one.md' }, { path: 'q/two.md', name: 'two.md' }], { bytes: [['p/one.md', 'q/two.md']], apart: [['p/one.md', 'q/two.md']] });
+  acheck(kept.length === 0, 'a pair said apart stays apart, the same bytes or not');
+  acheck(alikeSets(docs2, { bytes: ['nonsense', [1, 2], null] }).length === sets2.length, 'what is not a list of paths is passed over');
+}
 // "Replace the others with this one": what becomes of each other version.
 {
   const plan = replacePlan('maths/Rosen.pdf', ['old/Rosen (1).pdf', 'books/rosen.epub', 'maths/Rosen.epub', 'shared/Rosen.pdf', 'x/rosen.epub', 'y/rosen.epub', 'y/rosen.md'],

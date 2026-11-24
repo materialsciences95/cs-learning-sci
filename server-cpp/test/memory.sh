@@ -84,7 +84,7 @@ FAIL=0
 for PROFILE in desktop small; do
   OUT="$WORK/heap-$PROFILE.txt"; rm -f "$OUT"; rm -rf "$WORK/ws/.hub-cache" "$WORK/ws/up" "$WORK/ws/.hub-index"
   printf '{"rev": 1000, "revs": {"tags": 1}}\n' > "$WORK/ws/hub.json"   # no locks left from the profile before
-  HEAPCOUNT_OUT="$OUT" LD_PRELOAD="$PWD/build/heapcount.so" "${HUBD:-./hubd}" "$WORK/ws" --port $PORT --www ../hub --state "$WORK/state-$PROFILE" --profile $PROFILE > "$WORK/log-$PROFILE.txt" 2>&1 &
+  HEAPCOUNT_OUT="$OUT" LD_PRELOAD="$PWD/build/heapcount.so" "${HUBD:-./hubd}" "$WORK/ws" --port $PORT --www ../hub --state "$WORK/state-$PROFILE" --profile $PROFILE --index-settle 0 > "$WORK/log-$PROFILE.txt" 2>&1 &
   SRV=$!
   READY=
   for _ in $(seq 1 100); do curl -fs -o /dev/null -m 1 $B/ && { READY=1; break; }; sleep 0.1; done
@@ -121,6 +121,17 @@ for PROFILE in desktop small; do
   request "$B/api/meta"; step "details of 5,000"
   EDITS="$(python3 -c 'import json; print(json.dumps({"items": [{"path": "course-%02d-something-long-enough/%03d-lesson.md" % (i // 100, i % 100), "fields": {"genre": "talk"}, "at": "0001760000000001-0000-dev"} for i in range(500)]}))')"
   request -X PUT -H 'Content-Type: application/json' --data-binary "$EDITS" "$B/api/meta"; step "500 details edited"
+  # The pass over the workspace (ORGANIZATION.md, step 8): every file hashed in the background, a folder at a time, the
+  # 15,000 pictures served where they are among them. It began at start-up and gives way to requests; wait for its end.
+  DONE=
+  for _ in $(seq 1 1200); do
+    curl -fs -m 2 $B/api/index | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["whole"] and d["known"]>=d["files"]>0 else 1)' && { DONE=1; break; }
+    sleep 0.5
+  done
+  [ -n "$DONE" ] || { echo "FAIL: $PROFILE: the pass over the workspace did not end"; exit 1; }
+  step "the pass over 20,000 files"
+  request "$B/api/same"; step "the copies"
+  request "$B/api/origin?path=up/a.md"; step "where it came from"
   kill $EV 2>/dev/null
   wait "$EV" 2>/dev/null; EV=
   sleep 0.5; step "at rest"

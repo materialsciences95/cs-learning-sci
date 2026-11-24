@@ -2718,7 +2718,10 @@ function renderNet() {
   const removed = el('button', '', 'removed folders…');
   removed.title = 'Folders removed from this workspace in the last seven days: put one back, or let it go for good';
   removed.onclick = showRemoved;
-  box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', asideB, ' ', removed);
+  const indexB = el('button', '', 'the hub\u2019s index…');
+  indexB.title = 'How far the hub has got reading every file once (so the same bytes are one item), pause it, and the copies it found';
+  indexB.onclick = () => showIndex();
+  box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', asideB, ' ', removed, ' ', indexB);
   if (net.said) box.append(el('div', 'say', net.said));
   if (roomSaid) {
     const full = el('div', 'say', roomSaid + ' '), ok = el('button', '', 'dismiss'), see = el('button', '', 'on this device…');
@@ -3604,6 +3607,7 @@ async function renamePending(from, to, carry = true) {
   if (!(await idb.put('files', { ...rec, key: keyOf(to), path: to }))) return false;
   if (!(await idb.readable('files', keyOf(to), { size: rec.blob.size }))) { await idb.del('files', keyOf(to)); return false; }
   await idb.del('files', keyOf(from));
+  if (carry) went(from, to);
   if (!carry) {
     if (from.startsWith(WR_PICS)) wrRepath(from, to).catch(() => {});
     for (const op of outbox) if (op.kind === 'file' && op.path === from) op.path = to;
@@ -3648,6 +3652,7 @@ async function renamePending(from, to, carry = true) {
 // pictures in notes that show it, the tags it was put under as it was added, its tabs. The copy kept on this device is
 // kept again under `to` by flush (keepSent, read back) before the waiting one is let go.
 function mergedInto(from, to) {
+  went(from, to);
   const refFrom = '](' + mdRef(from) + ')', refTo = '](' + mdRef(to) + ')';
   const retext = (t) => (typeof t === 'string' ? t.split(refFrom).join(refTo) : t);
   const renote = (n) => { if (!n) return; if (n.doc === from) n.doc = to; n.text = retext(n.text); };
@@ -3737,6 +3742,7 @@ async function addFiles(fileList, tags = [], dir = 'inbox') {   // `tags`: the d
     askDurable();
     pendingFiles.push({ path });
     added.push(path);
+    wentTo.delete(path);   // where an earlier file of this name went says nothing of this one
     outbox.push({ kind: 'file', path });
     allDocs.push({ path, group: dir, title: name, side: false, front: false });
     applyLocks();
@@ -3753,8 +3759,13 @@ async function addFiles(fileList, tags = [], dir = 'inbox') {   // `tags`: the d
   renderNet();
   await flush();
   renderTree();
-  return added;
+  // Where each went: sending may have found its bytes on the hub at another path (mergedInto) or given it another name
+  // (renamePending) before the caller writes it into a note (notePictures: found once the pass knew every file, 22
+  // November 2026, when a pasted picture that was the same as one in the workspace was written in under its old path).
+  return added.map((p) => { let q = p; for (let i = 0; i < 8 && wentTo.has(q); i++) { const next = wentTo.get(q); wentTo.delete(q); q = next; } return q; });
 }
+const wentTo = new Map();   // a file added here -> where it went on its way to the hub; read and let go by addFiles
+const went = (from, to) => { wentTo.set(from, to); if (wentTo.size > 500) wentTo.delete(wentTo.keys().next().value); };   // sent later, offline: the oldest let go
 const taggedOnAdd = new Set();   // the files added here with tags, this visit (see addFiles, renamePending)
 async function discardPending(path) {
   // An edited scan waiting to replace the hub's: its note moves are taken back too, the notes put back as they were.
@@ -4427,6 +4438,9 @@ async function editScan(path) {
 // refuses hidden names, and the file is replaced there in one step (upload with replace=1), never removed first.
 const scanBeforeKey = () => keyOf('\u0000scan-before');
 const scanBefore = () => idb.get('files', scanBeforeKey()).catch(() => null);
+// The engine's anchors of a highlight on a PDF's pages: one for each page its words are on, `mg.anchor` the first and
+// `mg.more` the rest, in order (a selection run on over the foot of a page: drawPdf). [] for a note with none.
+const mgAnchors = (n) => (n?.mg?.anchor ? [n.mg.anchor, ...(Array.isArray(n.mg.more) ? n.mg.more : [])] : []);
 // Where a note on a scan's page is, from its engine anchor: the page (from 0), or null for none (taken out).
 const anchorPage = (a) => { const m = /^p(\d+)$/.exec(a?.unit || ''); return m ? +m[1] - 1 : a?.unit === 'removed' ? null : Number.isInteger(a?.unitIndex) ? a.unitIndex : null; };
 // An edited scan saved: kept here and waiting to be sent in place of the hub's (or sent at once), its notes moved to
@@ -4440,10 +4454,17 @@ async function saveScanEdit(edit, file, from, reread) {
   for (const n of notes.filter((x) => x.doc === edit.path && x.mg?.anchor)) {
     const a = n.mg.anchor, old = anchorPage(a);
     if (old == null) continue;   // on a page taken out before: stays so
-    const now = from.indexOf(old);
-    const fields = now < 0
+    // Each page of it (a highlight run over several: mgAnchors) to its page's new place; the parts on pages taken out go.
+    const kept = [];
+    for (const part of mgAnchors(n)) {
+      const was = anchorPage(part), now = was == null ? -1 : from.indexOf(was);
+      if (now >= 0) kept.push(reread.has(was) ? { ...part, unit: `p${now + 1}`, unitIndex: now, rects: [] } : { ...part, unit: `p${now + 1}`, unitIndex: now });
+    }
+    kept.sort((x, y) => x.unitIndex - y.unitIndex);
+    const first = kept[0]?.unitIndex, last = kept[kept.length - 1]?.unitIndex;
+    const fields = !kept.length
       ? { mg: { doc: sha, anchor: { ...a, unit: 'removed', unitIndex: 999999 } }, headingText: `page ${old + 1}, taken out of this scan` }
-      : { mg: { doc: sha, anchor: reread.has(old) ? { ...a, unit: `p${now + 1}`, unitIndex: now, rects: [] } : { ...a, unit: `p${now + 1}`, unitIndex: now } }, headingText: `page ${now + 1}` };
+      : { mg: { doc: sha, anchor: kept[0], ...(kept.length > 1 ? { more: kept.slice(1) } : {}) }, headingText: first === last ? `page ${first + 1}` : `pages ${first + 1}\u2013${last + 1}` };
     moves.push({ id: n.id, fields, before: { mg: n.mg, headingText: n.headingText } });
   }
   // The version before, for "undo edit": not having room for it does not stop the edit, and is said.
@@ -5112,6 +5133,88 @@ async function showRemoved() {
   try { list = await api('/api/removed'); } catch (e) { why = e.offline ? 'The hub is not reachable: removed folders can be seen and put back only while it is.' : e.message; }
   if (!gate.hidden && gate.querySelector('h2')?.textContent === 'Removed folders') redraw();
 }
+// The hub's index (ORGANIZATION.md, step 8), from the settings: how far its pass over the workspace has got (every file
+// read once, its SHA-256 kept in the workspace's hidden .hub-index), paused or let go on (POST /api/index, for every
+// device: the pass is the hub's), and the sets of the same bytes it has found, each path a way to open it. While the
+// pass is busy and this is open, only how far it has got is asked again, every 3 s (the sets are worked out afresh on
+// the hub at each asking, which would slow the pass); the sets are asked when it opens, when the pass ends, and when the
+// hub says it found more (the "index" event). Drawn again in place, so a button keeps its focus.
+const INDEX_TITLE = 'The hub\u2019s index';
+let indexTimer = 0, indexBox = null;
+const indexAt = { state: null, sets: null, more: false, why: '', said: '' };   // `why`: asking failed; `said`: pause failed
+function indexSeen(setsToo = true) { if (!gate.hidden && gate.querySelector('h2')?.textContent === INDEX_TITLE) showIndex(true, setsToo); }
+function drawIndex() {
+  if (!indexBox?.isConnected) return;
+  const { state: st, why, said } = indexAt, count = (n) => Number(n || 0).toLocaleString();
+  const says = indexBox.querySelector('.indexSays'), pause = indexBox.querySelector('.indexPause'), err = indexBox.querySelector('.indexErr'), list = indexBox.querySelector('.indexSets');
+  err.textContent = why || said;
+  err.hidden = !(why || said);
+  if (!st) { says.textContent = why ? '' : 'Asking the hub\u2026'; pause.hidden = true; list.replaceChildren(); return; }
+  says.textContent = !st.busy && !st.files && !st.paused ? 'Not begun yet: the hub reads the workspace a few seconds after it starts, and again after a change.'
+    : st.paused ? `Paused, ${count(st.known)} of ${count(st.files)} files known.`
+    : st.busy ? `Reading: ${count(st.known)} of ${count(st.files)} files known so far${st.hashed ? `, ${count(st.hashed)} read this time` : ''}.`
+    : st.whole && st.known >= st.files ? `Every file known: ${count(st.files)}.`
+    : st.whole ? `${count(st.known)} of ${count(st.files)} files known: the rest were being written to, or could not be read, and are read again later.`
+    : `Stopped at ${count(st.known)} of ${count(st.files)} files known: it goes on later.`;
+  pause.hidden = false;
+  pause.disabled = false;
+  pause.textContent = st.paused ? 'go on' : 'pause';
+  pause.title = st.paused ? 'Let the hub read on from where it stopped' : 'Stop reading for now, on the hub, for every device: what is known stays known, and uploads are still read as they arrive';
+  if (!indexAt.sets) { list.replaceChildren(); return; }
+  // A book is named by its file; the list holds its pages, under it (asItems makes it one item again).
+  const books = new Map();
+  for (const it of asItems(allDocs)) if (it.book) books.set(it.book, it);
+  const sets = indexAt.sets.map((x) => x.filter((p) => (docOf(p) || books.has(p)) && !gateOf(p))).filter((x) => x.length > 1);
+  const out = [el('h5', '', sets.length ? `The same bytes: ${countOf(sets.length, 'set')}${indexAt.more ? ' (the first of them)' : ''}` : 'The same bytes')];
+  if (!sets.length) out.push(el('p', 'sub', st.busy ? 'None found yet.' : 'No two files are the same.'));
+  for (const set of sets.slice(0, 100)) {
+    const row = el('div', 'dev space sameSet');
+    for (const p of set.slice(0, 12)) {
+      const b = el('button', 'qlink', books.has(p) ? books.get(p).title || givenName(p) : givenName(p));
+      b.title = p;
+      b.onclick = () => { closeGate(); openDoc(books.has(p) ? bookTarget(books.get(p)) : p); };
+      row.append(b, ' ');
+    }
+    if (set.length > 12) row.append(el('small', '', `and ${countOf(set.length - 12, 'more')}`));
+    out.push(row);
+  }
+  if (sets.length > 100) out.push(el('p', 'sub', `And ${countOf(sets.length - 100, 'set')} more.`));
+  list.replaceChildren(...out);
+}
+async function showIndex(again = false, setsToo = true) {
+  if (!again) {
+    Object.assign(indexAt, { state: null, sets: null, more: false, why: '', said: '' });
+    showGate(INDEX_TITLE, (card) => {
+      card.append(el('p', 'sub', 'The hub reads every file once and keeps what its bytes come to (its SHA-256) beside the files, so the same file is known as one wherever it is: in the versions of a document, here, and where it came from in its details. It gives way to anything asked of the hub, and reads a folder of your own computer without writing into it.'));
+      indexBox = el('div', 'indexBody');
+      const pause = el('button', 'indexPause', 'pause');
+      pause.onclick = async () => {
+        pause.disabled = true;
+        indexAt.said = '';
+        try { await api('/api/index', 'POST', { pause: !indexAt.state?.paused }); } catch (e) { indexAt.said = e.offline ? 'The hub is out of reach: it was not paused or let go on.' : e.message; }
+        showIndex(true, false);
+      };
+      indexBox.append(el('p', 'indexSays', ''), pause, el('p', 'say indexErr', ''), el('div', 'indexSets'));
+      card.append(indexBox);
+      drawIndex();
+    }, true);
+  }
+  clearTimeout(indexTimer);
+  const wasBusy = !!indexAt.state?.busy;
+  try {
+    const state = await api('/api/index');
+    if (setsToo || !indexAt.sets || (wasBusy && !state.busy)) {
+      const same = await api('/api/same');
+      indexAt.sets = Array.isArray(same?.sets) ? same.sets.filter((x) => Array.isArray(x) && x.every((p) => typeof p === 'string')) : [];
+      indexAt.more = !!same?.more;
+    }
+    indexAt.state = state;
+    indexAt.why = '';
+  } catch (e) { indexAt.why = e.offline ? 'The hub is out of reach: its index is seen only while it answers.' : e.status === 404 ? 'This hub keeps no index yet: it needs a newer server.' : e.message; }
+  if (gate.hidden || gate.querySelector('h2')?.textContent !== INDEX_TITLE) return;
+  drawIndex();
+  if (indexAt.state?.busy && !indexAt.state.paused) indexTimer = setTimeout(() => indexSeen(false), 3000);
+}
 async function loadDocs(asked = null) {   // `asked`: the list, already on its way (the start asks for it with the settings)
   try { serverDocs = (asked && await asked) || await api('/api/docs'); store.set('docs:' + config.root, serverDocs); }
   catch { serverDocs = store.get('docs:' + config.root) || serverDocs; }
@@ -5127,6 +5230,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   pinFront();   // behind the list: the front page's copy, if this device has none yet
   autoRun();   // anything new under a tag or collection that auto-downloads
   syncMeta();   // the details changed on the hub since, and those written here meanwhile (ORGANIZATION.md, step 6)
+  loadSame();   // the sets of the same bytes, from the hub's index (step 8)
 }
 
 // ---- only what is on this device ---------------------------------------------------------
@@ -9779,7 +9883,8 @@ async function drawPdf(pane, path, box, bar, copy) {
   const pages = new Map();     // page (from 0) -> as drawn: what the selection and the highlights need of it
   const proxies = new Map();   // holder -> its PDF.js page
   const read = new Map();      // page -> its text and boxes, for the last few dozen pages drawn
-  const marks = new Map();     // note id -> { exact, at }: where the engine found its words (`at` null: not found)
+  const marks = new Map();     // note id -> { exact, at }: where the engine found its words, a page's worth each (`at` [], none found)
+  const lately = new Map();    // page -> its text, the last few dozen read: for a selection running through pages not drawn now
   const viewOf = (h) => { const page = proxies.get(h); return page.getViewport({ scale: h.clientWidth / page.getViewport({ scale: 1 }).width }); };
   const boxesIn = (view, at) => at.rects.map((r) => {
     const [ax, ay, bx, by] = view.convertToViewportRectangle([r.x0, r.y0, r.x1, r.y1]);
@@ -9792,7 +9897,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   };
   const textOf = (unit) => {
     if (!read.has(unit)) {
-      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => ({ ...t, geometry })).catch((e) => { read.delete(unit); throw e; }));
+      read.set(unit, Promise.all([mg.engine.text(unit), mg.engine.geometry(unit)]).then(([t, geometry]) => { lately.delete(unit); lately.set(unit, t.text); if (lately.size > 64) lately.delete(lately.keys().next().value); return { ...t, geometry }; }).catch((e) => { read.delete(unit); throw e; }));
       if (read.size > 48) read.delete(read.keys().next().value);
     }
     return read.get(unit);
@@ -9828,7 +9933,9 @@ async function drawPdf(pane, path, box, bar, copy) {
     if (!p) return;
     p.overlay.el.remove();
     pages.delete(unit);
-    if (mg?.selection.sel?.unit === unit) mg.selection.clear();
+    // A selection on this page alone goes with it; one running on to other pages, or still being made, stays.
+    const s = mg?.selection.sel;
+    if (s?.unit === unit && (s.endUnit ?? unit) === unit && !mg.selection.holding) mg.selection.clear();
   }
   const mine = () => notes.filter((n) => n.doc === path && n.mg?.anchor);
   const paintMarks = (unit) => {
@@ -9836,8 +9943,8 @@ async function drawPdf(pane, path, box, bar, copy) {
     if (!p) return;
     const shapes = [];
     for (const n of mine()) {
-      const at = marks.get(n.id)?.at;
-      if (at?.unit === unit) shapes.push({ annotation: { id: n.id, kind: 'highlight', color: n.type ? typeOf(n.type).color : '#fbeeb0', note: n.text }, boxes: boxesIn(p.viewport, at) });
+      const at = marks.get(n.id)?.at.find((a) => a.unit === unit);   // a highlight over several pages: its part on this one
+      if (at) shapes.push({ annotation: { id: n.id, kind: 'highlight', color: n.type ? typeOf(n.type).color : '#fbeeb0', note: n.text }, boxes: boxesIn(p.viewport, at) });
     }
     p.overlay.set(shapes, activeHl);
   };
@@ -9849,12 +9956,14 @@ async function drawPdf(pane, path, box, bar, copy) {
     const all = mine();
     for (const id of [...marks.keys()]) if (!all.some((n) => n.id === id)) marks.delete(id);
     for (const n of all) {
-      const exact = n.mg.anchor.quote?.exact;
+      const parts = mgAnchors(n), exact = parts.map((a) => a.quote?.exact).join('\u0000');
       if (marks.get(n.id)?.exact === exact) continue;
-      let at = null;
-      try { at = await mg.engine.resolve(n.mg.anchor); } catch { /* an anchor the engine cannot read: its words are not found */ }
+      const at = [];
+      for (const a of parts) {
+        try { const r = await mg.engine.resolve(a); if (r) at.push(r); } catch { /* an anchor the engine cannot read: its words are not found */ }
+      }
       marks.set(n.id, { exact, at });
-      if (at) lost.delete(n.id); else lost.add(n.id);
+      if (at.length) lost.delete(n.id); else lost.add(n.id);
     }
     for (const d of notesEl.querySelectorAll('.note')) d.classList.toggle('lost', lost.has(d.dataset.id));
     paintAll();
@@ -9875,7 +9984,7 @@ async function drawPdf(pane, path, box, bar, copy) {
   };
   const showMark = async (id) => {
     await placeMarks();
-    const at = marks.get(id)?.at;
+    const at = marks.get(id)?.at[0];   // over several pages: where it begins
     if (at) await showAt(at.unit, at);
   };
   v.pdfMarks = { place: placeMarks, paint: paintAll, show: showMark };
@@ -9926,12 +10035,30 @@ async function drawPdf(pane, path, box, bar, copy) {
       if (!scroller.isConnected) { engine.close(); return; }
       const surface = lib.pdfSurface(() => pages.values());
       let flyTimer;
+      // The words of a page, if this device has them now: the page drawn, or read lately.
+      const textNow = (unit) => pages.get(unit)?.text ?? lately.get(unit) ?? null;
       const selection = new lib.SelectionEngine(scroller, surface, {
         // Runs at every step of a handle being dragged: the anchor is made only when the highlight or the note is.
+        // A selection may run on over the foot of a page into the next ones (`range.endUnit`): it is one highlight, its
+        // words on each page cut out here (`cuts`), and an anchor made for each (mgAnchors).
         change: (range) => {
           clearTimeout(flyTimer);
-          const text = range && pages.get(range.unit)?.text, cut = text ? lib.trimRange(text, range.start, range.end) : null;
-          const quote = cut ? text.slice(cut.start, cut.end).replace(/\s+/g, ' ').trim() : '';
+          // A page it runs through that is not drawn now (a long one, the view scrolled on as it was made): its words are
+          // read from the engine, and the selection is looked at again when they are here.
+          const missing = [];
+          for (let u = range?.unit ?? 0; range && u <= (range.endUnit ?? range.unit); u++) if (textNow(u) == null) missing.push(u);
+          if (missing.length) {
+            const was = range;
+            Promise.all(missing.map((u) => textOf(u))).then(() => { if (selection.sel === was && missing.every((u) => textNow(u) != null)) selection.select(was); }).catch(() => {});
+            range = null;   // nothing to offer until then
+          }
+          const parts = range && (lib.rangeParts ? lib.rangeParts(range, (u) => textNow(u)?.length) : [range]);
+          const cuts = [];
+          for (const part of parts || []) {
+            const text = textNow(part.unit), cut = text ? lib.trimRange(text, part.start, part.end) : null;
+            if (cut && cut.end > cut.start) cuts.push({ unit: part.unit, ...cut, words: text.slice(cut.start, cut.end).replace(/\s+/g, ' ').trim() });
+          }
+          const quote = cuts.map((c) => c.words).filter(Boolean).join(' ');
           if (!quote) {
             if (pendingMg?.of !== scroller) return;
             pendingMg = null;
@@ -9941,13 +10068,17 @@ async function drawPdf(pane, path, box, bar, copy) {
             if (pane !== state.active) { state.active = pane; chrome(); }
             pendingQuote = quote;
             pendingAt = pendingHead = activeHl = null;
+            const first = cuts[0].unit, last = cuts[cuts.length - 1].unit;
             pendingMg = {
               of: scroller, clear: () => selection.clear(),
-              fields: async () => ({ mg: { doc: summary.info.fingerprint, anchor: await engine.createAnchor(range.unit, cut.start, cut.end) }, heading: '', headingText: 'page ' + (range.unit + 1) }),
+              fields: async () => {
+                const [anchor, ...more] = await Promise.all(cuts.map((c) => engine.createAnchor(c.unit, c.start, c.end)));
+                return { mg: { doc: summary.info.fingerprint, anchor, ...(more.length ? { more } : {}) }, heading: '', headingText: first === last ? 'page ' + (first + 1) : `pages ${first + 1}\u2013${last + 1}` };
+              },
             };
             // The swatches come when the selection has stopped changing, beside it.
             flyTimer = setTimeout(() => {
-              const b = pendingMg?.of === scroller ? surface.rects(range.unit, cut.start, cut.end) : [];
+              const b = pendingMg?.of === scroller ? cuts.flatMap((c) => surface.rects(c.unit, c.start, c.end)) : [];
               // On a touch screen against the end of the last line selected (see selRect), beside it.
               const end = b.length && touch.matches ? around(b.slice(-1)) : null;
               if (b.length) showFlyout(end ? { left: end.right, top: end.top, bottom: end.bottom, width: 0 } : around(b), touch.matches);
@@ -9971,7 +10102,7 @@ async function drawPdf(pane, path, box, bar, copy) {
           if (activeHl) { activeHl = null; hideFlyout(); renderContext(); renderNotes(false); markActive(); }
           return false;
         },
-      });
+      }, { acrossUnits: true });
       mg = { lib, engine, summary, selection, recolourer: new lib.Recolorer() };
       // A PDF with no bookmarks: the contents the engine finds in its text (headings by their size), for the outline.
       engine.sections().then((list) => {
@@ -11572,7 +11703,7 @@ const unread = (list) => list.filter((it) => isAudio(it.path) && !isPending(it.p
 const triedRead = new Set();   // read by the Music page by itself this visit: not tried again (pressed, they are)
 // "read the details of N tracks…": one run at a time while the reader is open, one track after another, whatever is
 // drawn meanwhile (the Music page is drawn again as details come in, every few tracks; its button says how far it is).
-let bulkRead = null;   // { root, done, total }
+let bulkRead = null, bulkEnded = false;   // { root, done, total }; the reading just ended (detailsChanged)
 const bulkSays = () => `reading… ${bulkRead.done} of ${bulkRead.total}`;
 // `whileOpen`: started by the Music page itself (asked 22 November 2026: "Both"): it stops once no pane shows the Music
 // page, and the page starts it again for what is left when it is opened. Pressed, it goes on to the end.
@@ -11590,14 +11721,22 @@ async function readAllDetails(paths, { whileOpen = false } = {}) {
       run.done++;
       if (run.done % 10 === 0) detailsChanged(); else say();
     }
-  } finally { bulkRead = null; detailsChanged(); }
+  } finally { bulkRead = null; bulkEnded = true; detailsChanged(); }
 }
 // The pages drawn from the details, drawn again (once, a moment after the last change).
 let detailsRedraw = 0;
 function detailsChanged() {
   clearTimeout(detailsRedraw);
   detailsRedraw = setTimeout(() => {
-    for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p === kindPath('music') || p === STUDIO_PATH) showDoc(i, null, true); }
+    const ended = bulkEnded;
+    bulkEnded = false;
+    for (let i = 0; i < views.length; i++) {
+      const p = state.panes[i]?.active;
+      if (p === kindPath('music') || p === STUDIO_PATH) showDoc(i, null, true);
+      // The Move over page holds fields being typed in: while every track is read only its count moves, in place; it is
+      // drawn again once, when the reading ends.
+      else if (p === MOVEOVER) { if (ended) showDoc(i, null, true); else if (bulkRead) for (const b of views[i].body.querySelectorAll('.moveOnce .readAll')) b.textContent = bulkSays(); }
+    }
   }, 300);
 }
 // The files among what is picked: a folder brings what is in it (not a book's pages: a book is one thing).
@@ -11615,6 +11754,37 @@ function pickedFiles() {
 // video (an album's folder with its artwork), only those are written to, and the dialog says how many were left.
 const DETAIL_NAMES = { title: 'Title', artist: 'Artist', albumArtist: 'Album artist', album: 'Album', track: 'Track', disc: 'Disc', year: 'Year', genre: 'Genre' };
 const hubOwn = (p) => /^notes\//i.test(p) || /^hub\.json$/i.test(p);   // the hub's own files: no details (the server refuses them too)
+// Where a file came from (ORGANIZATION.md, step 8: GET /api/origin), under its details: the label and the device it was
+// uploaded with, the path it was sent as, when, and the other paths with the same bytes. Asked when the details open;
+// with the hub out of reach, or for a file put there by hand, only what is known is said.
+function originLine(path) {
+  const box = el('div', 'sub origin');
+  if (!net.online) return box;
+  (async () => {
+    let o, devices = [];
+    try { [o, devices] = await Promise.all([api('/api/origin?path=' + encodeURIComponent(path)), api('/api/devices').catch(() => [])]); } catch { return; }
+    if (!box.isConnected) return;
+    // `at` is there only for an upload (the pass over the workspace keeps no record of where a file came from); a device
+    // is named only for one sent from a paired device, none for one sent from the hub's own computer.
+    const f = o?.from || {}, dev = Array.isArray(devices) ? devices.find((d) => d.id === f.device) : null, parts = [];
+    if (o?.at) {   // "local": sent from the hub's own computer, which is no paired device
+      parts.push('Uploaded ' + (dev ? (dev.current ? 'from this device' : `from ${dev.name}`) : f.device && f.device !== 'local' ? 'from a device no longer paired' : 'on the hub\u2019s own computer'));
+      if (f.label) parts.push(`from \u201c${f.label}\u201d`);
+      if (f.rel && f.rel !== path) parts.push(`as ${f.rel}`);
+      if (!Number.isNaN(Date.parse(o.at))) parts.push(new Date(o.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+    }
+    const same = (copiesHere().find((x) => x.includes(path)) || []).filter((p) => p !== path && docOf(p) && !gateOf(p));
+    box.append(el('h5', '', 'Where it came from'), el('p', 'sub', parts.length ? parts.join(', ') + '.' : o?.sha256 ? 'Here before the hub kept a record of uploads, or put here by hand.' : 'Not known yet: the hub has not read this file.'));
+    if (same.length) {
+      const line = el('p', 'sub', 'The same bytes as ');
+      same.slice(0, 8).forEach((p, i) => { const b = el('button', 'qlink', givenName(p)); b.title = p; b.onclick = () => { closeGate(); openDoc(p); }; line.append(i ? ', ' : '', b); });
+      if (same.length > 8) line.append(` and ${countOf(same.length - 8, 'more')}`);
+      line.append('.');
+      box.append(line);
+    }
+  })();
+  return box;
+}
 async function askDetails(paths) {
   paths = [...new Set(paths)].filter((p) => docOf(p) && !docOf(p).gallery && !gateOf(p) && !isPending(p) && !isBookPage(p) && !hubOwn(p));
   const media = paths.filter((p) => isAudio(p) || isVideo(p)), left = media.length && media.length < paths.length ? paths.length - media.length : 0;
@@ -11660,6 +11830,7 @@ async function askDetails(paths) {
     no.onclick = closeGate;
     for (const b of boxes.values()) onEnter(b, () => ok.click());
     card.append(grid, say, ok, no);
+    if (!many) card.append(originLine(paths[0]));
     queueMicrotask(() => boxes.get('title')?.focus());
   }, true);
 }
@@ -13737,9 +13908,45 @@ function alikeIndex() {
     const path = d.book || d.path, name = givenName(path), title = d.book ? d.title : d.title && d.title !== d.path.split('/').pop() ? d.title : '';
     return { path, name, title, doc: d };
   });
-  const sets = alikeSets(items, config.alike || {}), of = new Map();
+  const sets = alikeSets(items, { ...(config.alike || {}), bytes: copiesHere() }), of = new Map();
   for (const s of sets) for (const it of s.items) of.set(it.path, s);
   return (alikeIdx = { sets, of });
+}
+// The hub's sets of the same bytes (ORGANIZATION.md, step 8: GET /api/same, from the index its pass keeps), asked after
+// the list comes, at most every 20 s, and kept on the device with the list (`copies:<root>`), so a page opened with the
+// hub out of reach, or before it answers, counts the versions as it last did. Locked paths are left out by the hub
+// already, and a path locked here is left out of the sets with the rest (alikeIndex). A change redraws the list and the
+// pages that count "n versions"; it comes only as the pass finds new copies.
+const hubCopies = { sets: [], said: '', at: 0, timer: 0, root: null };
+function copiesHere() {
+  if (hubCopies.root === config.root) return hubCopies.sets;
+  const had = store.get('copies:' + config.root);
+  hubCopies.root = config.root;
+  hubCopies.sets = Array.isArray(had) ? had.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : [];
+  hubCopies.said = JSON.stringify(hubCopies.sets);
+  hubCopies.at = 0;
+  return hubCopies.sets;
+}
+function loadSame(now = false) {   // `now`: the hub said its pass found more (once a pass), so not held back the 20 s
+  copiesHere();
+  if (!net.online) return;
+  if (hubCopies.timer) { if (!now) return; clearTimeout(hubCopies.timer); }
+  const wait = now ? 0 : Math.max(0, hubCopies.at + 20000 - Date.now()), root = config.root;
+  hubCopies.timer = setTimeout(async () => {
+    hubCopies.timer = 0;
+    hubCopies.at = Date.now();
+    let got;
+    try { got = await api('/api/same'); } catch { return; }   // an older hub has none: the names' sets alone
+    if (config.root !== root) return;   // another workspace now
+    const sets = Array.isArray(got?.sets) ? got.sets.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : [];
+    const said = JSON.stringify(sets);
+    if (said === hubCopies.said) return;
+    hubCopies.sets = sets; hubCopies.said = said;
+    store.set('copies:' + root, sets);
+    alikeIdx = null;
+    renderTree();
+    for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || docOf(p)?.gallery) && !views[i]?.body.querySelector('.versionsStrip')) showDoc(i, null, true); }
+  }, wait);
 }
 const alikeOf = (d) => alikeIndex().of.get(d.book || d.path) || null;
 const noteCountOf = (d) => (d.book ? notes.filter((n) => inBook(d.book, n.doc)).length : notes.filter((n) => n.doc === d.path).length);
@@ -13789,27 +13996,62 @@ function versionsStrip(set, pane) {
     for (const m of await Promise.all(tops.map(sizesIn))) for (const [k, v] of m) all.set(k, v);
     const sized = members.map((d) => ({ path: d.book || d.path, size: all.get(d.book || d.path)?.size }));
     for (const { path, size } of sized) { const r = rowsEl.get(path); if (r && size != null) r.size.textContent = fileSize(size); }
-    const pairs = [];
-    for (let i = 0; i < sized.length; i++) for (let j = i + 1; j < sized.length; j++) if (sized[i].size != null && sized[i].size > 0 && sized[i].size === sized[j].size) pairs.push([sized[i].path, sized[j].path]);
+    // The copies the hub's index names (step 8: GET /api/same, `set.copy`: path -> the number of its set) need no asking,
+    // where the sizes just read agree; the other same-size pairs are asked about, a SHA-256 each (a hub whose pass has not
+    // reached them, or an older hub). The index's word is a label only: removing a copy asks the hub's SHA-256 of both
+    // first (below), for the file may have changed since the sets were last fetched.
+    // With no sizes to go by (the hub out of reach, another hub's), the sets as this device last had them, said so.
+    const copy = set.copy || {}, groups = new Map();
+    for (const x of sized) if (copy[x.path] != null && x.size !== 0) {
+      const key = copy[x.path] + ' ' + (x.size ?? '?');
+      (groups.get(key) || groups.set(key, []).get(key)).push(x.path);
+    }
+    const named = new Set();
+    for (const [key, g] of groups) if (g.length > 1) for (let i = 0; i < g.length; i++) { markExact(g[i], g[i ? 0 : 1], key.endsWith(' ?')); named.add(g[i]); }
+    const rest = sized.filter((x) => !named.has(x.path) && x.size != null && x.size > 0).slice(0, 60), pairs = [];
+    for (let i = 0; i < rest.length; i++) for (let j = i + 1; j < rest.length; j++) if (rest[i].size === rest[j].size) pairs.push([rest[i].path, rest[j].path]);
     if (!pairs.length || !net.online || hub.url) return;
     const prints = new Map();
     for (const p of new Set(pairs.flat())) prints.set(p, await serverPrint(p));
-    for (const [a, b] of pairs) {
-      if (!prints.get(a) || prints.get(a) !== prints.get(b)) continue;
-      for (const [mine, other] of [[a, b], [b, a]]) {
-        const r = rowsEl.get(mine);
-        if (!r || !box.isConnected || r.row.querySelector('.exact')) continue;
-        const o = rowsEl.get(other).d, rm = el('button', 'qlink', 'remove this copy from the hub…');
-        rm.title = 'Taken off the hub for every device, kept aside seven days (“removed folders…” in the settings puts it back)';
-        rm.onclick = async () => {
-          if (rm.textContent === 'remove this copy from the hub…') { rm.textContent = 'remove it from the hub for every device?'; return; }
-          try { const done = await api('/api/file?path=' + encodeURIComponent(mine), 'DELETE'); r.row.replaceChildren(el('b', '', givenName(mine)), el('small', '', 'removed from the hub' + (done.undo ? '; “removed folders…” in the settings puts it back' : ''))); }
-          catch (e) { rm.textContent = e.message; }
-        };
-        r.row.append(el('small', 'exact', `the same bytes as ${o.book ? o.title : givenName(other)}`), rm);
-      }
-    }
+    for (const [a, b] of pairs) if (prints.get(a) && prints.get(a) === prints.get(b)) { markExact(a, b); markExact(b, a); }
   })();
+  // One row said to be the same bytes as another; a copy may then be removed from the hub, on this hub only and while it
+  // can be reached, once the hub's SHA-256 of both says so at that moment.
+  function markExact(mine, other, asLastSaid = false) {
+    const r = rowsEl.get(mine);
+    if (!r || !rowsEl.get(other) || !box.isConnected || r.row.querySelector('.exact')) return;
+    const o = rowsEl.get(other).d;
+    r.row.append(el('small', 'exact', `the same bytes as ${o.book ? o.title : givenName(other)}${asLastSaid ? ', as the hub last said' : ''}`));
+    r.row.dataset.partner = other;
+    if (hub.url || asLastSaid) return;   // another hub's files are not removed from here, nor on the sets alone
+    const rm = el('button', 'qlink', 'remove this copy from the hub…');
+    rm.title = 'Taken off the hub for every device, kept aside seven days (“removed folders…” in the settings puts it back)';
+    rm.onclick = async () => {
+      if (!net.online) { rm.textContent = 'the hub is out of reach'; return; }
+      if (rm.textContent !== 'remove it from the hub for every device?') {
+        rm.textContent = 'checking…';
+        rm.disabled = true;
+        const [x, y] = await Promise.all([serverPrint(mine), serverPrint(other)]);
+        rm.disabled = false;
+        if (!x || x !== y) { r.row.querySelector('.exact')?.remove(); rm.remove(); r.row.append(el('small', '', x && y ? 'not the same bytes any more' : 'the hub could not say whether they are the same')); return; }
+        rm.textContent = 'remove it from the hub for every device?';
+        return;
+      }
+      // Asked again at the second press: the other may have gone, or changed, meanwhile (its own row's remove among them).
+      rm.disabled = true;
+      const [x, y] = await Promise.all([serverPrint(mine), serverPrint(other)]);
+      rm.disabled = false;
+      if (!x || x !== y) { r.row.querySelector('.exact')?.remove(); rm.remove(); r.row.append(el('small', '', x && y ? 'not the same bytes any more' : 'the hub could not say whether they are the same')); return; }
+      try {
+        const done = await api('/api/file?path=' + encodeURIComponent(mine), 'DELETE');
+        r.row.replaceChildren(el('b', '', givenName(mine)), el('small', '', 'removed from the hub' + (done.undo ? '; “removed folders…” in the settings puts it back' : '')));
+        // A row that was said to be the same as this one is no longer anyone's copy here.
+        for (const [p, o] of rowsEl) if (p !== mine && o.row.dataset.partner === mine) { o.row.querySelector('.exact')?.remove(); o.row.querySelector('.removeCopy')?.remove(); delete o.row.dataset.partner; }
+      } catch (e) { rm.textContent = e.message; }
+    };
+    rm.classList.add('removeCopy');
+    r.row.append(rm);
+  }
   return box;
 }
 // ---- replace the others with this one (19 November 2026, asked; REVIEW.md 147) ----------------------------------
@@ -16426,6 +16668,7 @@ function moveBody(article, pane) {
   if (rec.state === 'applied') {
     article.append(p(`Moved over${rec.at ? ' on ' + new Date(rec.at).toLocaleString() : ''}: each folder at the top is a tag that holds it, and the collections are groups of tags. Nothing on the disk moved, and every copy kept on a device stays kept.`, ''));
     moveRecord(article, pane, rec, report);
+    moveOnce(article, redraw);
     return;
   }
   article.append(p('This page turns the folders at the top of this workspace into tags, and the collections into groups of tags, so that the hub is got around by Kinds, tags and collections. It starts with what would become of everything, and changes nothing until “Apply”. Nothing on the hub’s disk moves, no note is touched, and every copy kept on a device stays kept and opens with the hub out of reach.', ''));
@@ -16483,6 +16726,42 @@ function moveBody(article, pane) {
   };
   article.append(go, said);
   moveDevices(article);
+  moveOnce(article, redraw);
+}
+// The rest of what is done once in moving over (ORGANIZATION.md, step 8; proposed 22 November 2026): the old sheets
+// into collections that show their notes (moveSheets, as "move the sheets…" under Sheets does), and the details of every
+// track read (readAllDetails, as the Music page's button does). Each its own press, before or after "Apply"; neither
+// touches a file or a note.
+let moveSheetsSure = 0;   // when "move them…" was pressed once, for ten seconds
+function moveOnce(article, redraw) {
+  // Only the sheets moveSheets moves: one whose id a collection of items has (made apart, by chance) stays a sheet.
+  const old = unmoved(sheets).filter((x) => !collById(x.id) || showsNotes(collById(x.id))), tracks = unread(kindItems().get('music') || []);
+  if (!old.length && !tracks.length && !bulkRead) return;
+  article.append(el('h2', '', 'Also, once'));
+  const ul = el('ul', 'groupPlan moveOnce');
+  if (old.length) {
+    const sureSays = `move ${old.length === 1 ? 'it' : 'all ' + old.length}? No note changes`, sure = () => Date.now() - moveSheetsSure < 10000;
+    const li = el('li', '', `${countOf(old.length, 'sheet')} ${old.length === 1 ? 'is' : 'are'} still on its own: each becomes the notes of a collection, its id kept, finding the same notes. `), b = el('button', '', sure() ? sureSays : 'move them…');
+    b.onclick = () => {   // asked twice; the first press outlasts the page being drawn again (details read meanwhile redraw it)
+      if (!sure()) { moveSheetsSure = Date.now(); b.textContent = sureSays; return; }
+      moveSheetsSure = 0;
+      const n = moveSheets(old.map((x) => x.id));
+      net.said = `${countOf(n, 'sheet')} moved into collections.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 8000);
+      redraw();
+    };
+    li.append(b);
+    ul.append(li);
+  }
+  if (tracks.length || bulkRead) {
+    const li = el('li', '', `${countOf(tracks.length, 'track')} ${tracks.length === 1 ? 'has' : 'have'} not had ${tracks.length === 1 ? 'its' : 'their'} details read: the artist, album and track number from inside each, one at a time, so the Music page is by album and artist. `);
+    const b = el('button', 'readAll', bulkRead ? bulkSays() : 'read them');
+    b.disabled = !!bulkRead;
+    b.title = 'Read from the copy on this device where there is one, else from the hub, a little of each; the files are never changed';
+    b.onclick = () => { b.disabled = true; readAllDetails(tracks.map((it) => it.path)); if (bulkRead) b.textContent = bulkSays(); };
+    li.append(b);
+    ul.append(li);
+  }
+  article.append(ul);
 }
 // One folder's review, a panel that opens where it is: its tag (its own name to begin with), its inner folders as
 // ticks, nested under the tag or their own, or left as it is. Kept as it changes.
@@ -22258,6 +22537,7 @@ function listen() {
   events.onopen = () => setOnline(true);
   events.onmessage = onFileChange;
   events.addEventListener('storage', invalidateStorage);
+  events.addEventListener('index', () => { loadSame(true); indexSeen(); });   // the hub's pass found more (step 8)
   events.addEventListener('affirmations', () => syncAffirmations());   // another device or app changed the list
 }
 // Changes come in bursts (a folder of files uploaded, a notes file rewritten
