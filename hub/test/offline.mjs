@@ -301,7 +301,7 @@ async function run(name, userAgent, roomToo) {
   const before = await gauntlet();
   check(before?.skin === 'dots' && before.bg === 'rgb(255, 255, 252)', `a Gauntlet page uploaded without its styles is given the workbook's, in its Dots skin (${JSON.stringify(before)})`);
   await p.evaluate(() => { const s = document.querySelector('#panes .pageLook select'); s.value = 'classic'; s.dispatchEvent(new Event('change')); });
-  await p.evaluate(() => { const b = document.querySelector('#panes .pageLook button'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+  await p.evaluate(() => { const b = document.querySelector('#panes .pageLook button:not(.toApp)'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
   const chosen = await gauntlet();
   check(chosen?.skin === 'classic' && chosen.theme === 'dark' && chosen.bg === 'rgb(21, 21, 20)', `and takes Classic and dark from the reader's bar over it (${JSON.stringify(chosen)})`);
 
