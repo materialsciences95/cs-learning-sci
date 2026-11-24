@@ -1096,6 +1096,11 @@
   #organize .orgSpace { position: relative; }
   #organize .orgSpace > .orgRow { position: absolute; left: 0; right: 0; cursor: pointer; }
   #organize .orgSpace > .orgRow:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  #organize .orgSpace > .orgRow.sel { background: color-mix(in srgb, var(--accent) 16%, transparent); }   /* picked, as a file manager shows it */
+  #organize .orgSpace > .orgRow.sel:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  #organize .orgScroll:focus { outline: none; }
+  #organize .orgScroll:focus-visible .orgSpace > .orgRow.cur { outline: 1px solid var(--accent); outline-offset: -1px; }   /* the line the arrow keys are on */
+  #organize .orgSpace > .orgRow { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #organize .orgRow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #organize .orgRow.pending { box-shadow: inset 3px 0 0 var(--wait); }
   #organize .orgRow.removing .orgName { text-decoration: line-through; color: var(--muted); }

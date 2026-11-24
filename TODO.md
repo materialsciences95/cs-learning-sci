@@ -27,6 +27,11 @@
 - [x] `npm run test:tint` (CI), `test:offline` part `own`, the browser suite's theme lists; screenshots with the server stopped.
 - [ ] Seen on the iPhone: the drift, the cloth, and what they cost the battery.
 - [ ] The favourites shared between devices (a field of their own in `hub.json`, `server-cpp/API.md`), if wanted.
+## Organize: picking lines as a file manager does (24 November 2026, asked; `REVIEW.md` 186)
+
+- [x] Click, Shift-click, ⌘/Ctrl-click, the arrow keys with and without Shift, ⌘A, Space, Enter, Escape (`pickLines` in `js/organize.js`, `pickAct` in `orgFiles`).
+- [x] A phone: a tap opens the side, a long press picks, a tap while picking picks.
+- [ ] Not built: dragging a box round lines. Not tried on a Mac or the iPhone.
 
 ## Organize: done folders folded, duplicates made the same or made one (24 November 2026, asked; `REVIEW.md` 185)
 

@@ -434,6 +434,52 @@ export function keeperOf(paths, facts = () => ({})) {
   })[0];
 }
 
+// ---- picking lines as a file manager does -------------------------------------------------------------------------
+// (24 November 2026, asked: "explorer/finder controls, click the item to select it, shift click on one further down to
+// select it and all in between, hold ctrl to select multiple, etc.") What a press or a key does to what is picked.
+// `order`: the paths of the lines shown, top to bottom. `st` { sel: [paths], anchor, cursor }: what is picked (lines not
+// shown now among them: picked under another filter), the line a range starts from, and the line the keys are on (each
+// a path, or ''). `act`:
+//   { how: 'one', path }           a click: this line alone
+//   { how: 'toggle', path }        ⌘ or Ctrl and a click, a tick, a tap while picking: this line in or out, the rest as they are
+//   { how: 'range', path, mode }   Shift and a click: every line from the anchor to this one; `mode` 'only' (in place of
+//                                  what was picked), 'add' (with it) or 'off' (taken from it)
+//   { how: 'step', by, extend }    the arrow keys: the cursor `by` lines on (±Infinity: the first, the last), that line
+//                                  alone, or with `extend` (Shift) every line from the anchor to it
+//   { how: 'all' }                 every line shown, with what was picked already
+//   { how: 'none' }
+// `can(path)` is false for a line that is never picked (a file another program keeps): the cursor may still be on it.
+// `at`: the lines' places (a Map of path to index), when the caller holds one. → { sel, anchor, cursor, over }, `over`
+// how many could not be held (past `most`).
+export function pickLines(order, st = {}, act = {}, { can = () => true, most = SELECTED_MOST, at = null } = {}) {
+  const place = at || new Map(order.map((p, i) => [p, i])), had = Array.isArray(st.sel) ? st.sel : [], n = order.length;
+  let sel = had, anchor = st.anchor || '', cursor = st.cursor || '';
+  const between = (a, b) => { const i = place.get(a), j = place.get(b), out = []; for (let k = Math.min(i, j); k <= Math.max(i, j); k++) out.push(order[k]); return out; };
+  const from = (to) => (place.has(anchor) ? anchor : place.has(cursor) ? cursor : to);   // with no anchor in sight, the range is the line itself
+  if (act.how === 'none') sel = [];
+  else if (act.how === 'all') { const have = new Set(had); sel = [...had, ...order.filter((p) => !have.has(p))]; }
+  else if (act.how === 'step') {
+    if (!n) return { sel: had, anchor, cursor, over: 0 };
+    const i = place.get(cursor), to = order[Math.max(0, Math.min(n - 1, (i ?? (act.by < 0 ? n : -1)) + act.by))];
+    if (act.extend) { anchor = from(to); sel = between(anchor, to); } else { sel = [to]; anchor = to; }
+    cursor = to;
+  } else if (place.has(act.path)) {
+    if (act.how === 'one') { sel = [act.path]; anchor = cursor = act.path; }
+    else if (act.how === 'toggle') { sel = had.includes(act.path) ? had.filter((p) => p !== act.path) : [...had, act.path]; anchor = cursor = act.path; }
+    else if (act.how === 'range') {
+      anchor = from(act.path);
+      const run = between(anchor, act.path);
+      if (act.mode === 'off') { const out = new Set(run); sel = had.filter((p) => !out.has(p)); }
+      else if (act.mode === 'add') { const have = new Set(had); sel = [...had, ...run.filter((p) => !have.has(p))]; }
+      else sel = run;
+      cursor = act.path;
+    }
+  }
+  sel = sel.filter((p) => can(p));
+  const over = Math.max(0, sel.length - most);
+  return { sel: over ? sel.slice(0, most) : sel, anchor, cursor, over };
+}
+
 // ---- what the draft would do -----------------------------------------------------------------------------------------
 // The plan, against the hub as this device holds it. `ctx`:
 //   tags(path)     the tags the file carries now, as rowOf takes them
