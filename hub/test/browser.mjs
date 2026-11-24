@@ -4607,6 +4607,18 @@ const checks = [
     await until(p, () => document.querySelectorAll('.pane.active .tagItems tbody tr').length === 4, null, 15000);
     const table = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { rows: [...a.querySelectorAll('.tagItems tbody tr')].map((r) => r.dataset.chip ? '#' + r.dataset.chip : r.dataset.target), panels: a.querySelectorAll('details.inboxFolder').length, pressed: a.querySelector('.tagItems .viewAs button[aria-pressed="true"]')?.textContent }; });
     check(t, table.pressed === 'table' && !table.panels && table.rows[0] === '#tv:inner' && table.rows.length === 4, `a tag's page is a table: the tag under it a line of its own, first, then what is under it; no panels (${JSON.stringify(table)})`);
+    // Its Name heading orders the lines (the page drawn again, as the order's select does), and pressed again, reverses them.
+    const named = () => p.evaluate(() => [...document.querySelectorAll('.pane.active .tagItems tbody tr:not([data-chip])')].map((r) => r.querySelector('.nm')?.textContent.trim() || ''));
+    const inOrder = (list, desc) => list.every((x, i) => !i || (desc ? -1 : 1) * list[i - 1].localeCompare(x, undefined, { numeric: true, sensitivity: 'base' }) <= 0);
+    const byName = [];
+    for (const desc of [false, true]) {
+      const was = JSON.stringify(await named());
+      await p.evaluate(() => document.querySelector('.pane.active .tagItems th.name button').click());
+      await until(p, (d) => document.querySelector('.pane.active .tagItems th.name')?.getAttribute('aria-sort') === (d ? 'descending' : 'ascending'), desc);
+      const now = await named();
+      byName.push({ was: JSON.parse(was), now });
+      check(t, now.length === 3 && inOrder(now, desc), `  its Name heading orders the lines by name, ${desc ? 'then the other way' : 'A first'} (${JSON.stringify(byName.at(-1))})`);
+    }
     // The tag under it has a picture: one of the things under it (its photo), as a collection has.
     await until(p, () => document.querySelector('.pane.active .tagItems tbody tr[data-chip="tv:inner"] .tthumb img')?.naturalWidth > 0, null, 15000);
     check(t, true, '  the tag under it has a picture of what is under it, not only “#”');
@@ -4639,6 +4651,11 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .kindPage > .panels > details.inboxFolder'));
     check(t, true, '  with cards, its tags are panels again');
     check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindColls > details.inboxFolder > summary')].some((x) => x.dataset.path === 'collection:cv/')), '  and the collections are panels over them');
+    // Opened, its cards carry what each is in it as, the panel the collection, for "Remove from collection" (collectionOut).
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindColls > details.inboxFolder > summary')].find((x) => x.dataset.path === 'collection:cv/').querySelector('.fwords').click());
+    await until(p, () => document.querySelector('.pane.active .kindColls > details.inboxFolder[open] .thumb'), null, 15000);
+    const marked = await p.evaluate(() => { const d = document.querySelector('.pane.active .kindColls > details.inboxFolder[open]'); return { inColl: d.dataset.inColl, items: [...d.querySelectorAll('.thumb')].map((x) => x.dataset.item) }; });
+    check(t, marked.inColl === 'cv' && marked.items.length && marked.items.every(Boolean), `  opened, it marks the collection and what each card is in it as (${JSON.stringify(marked)})`);
     await open(p, 'tag:tv/');
     await until(p, () => document.querySelector('.pane.active .tagColls .thumb[data-path="collection:cv/"]'), null, 15000);
     check(t, await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return a.querySelector('.tagColls').compareDocumentPosition(a.querySelector('.tagItems')) & Node.DOCUMENT_POSITION_FOLLOWING; }), '  a tag’s page: the collections holding what is under it, as cards, over it');

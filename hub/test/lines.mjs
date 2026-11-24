@@ -21,9 +21,9 @@ function page(rows) {
 }
 const whole = (p) => ({ ...p, start: 0, end: p.text.length });
 
-ok('a paragraph that runs over lines is one paragraph, a word broken at a line\'s end joined', () => {
-  const p = page([['The fellowship runs for twelve months begin-'], ['ning in June, and asks for a commitment of'], ['your full time.', 180]]);
-  assert.equal(shapedQuote([whole(p)]), 'The fellowship runs for twelve months beginning in June, and asks for a commitment of your full time.');
+ok('a paragraph that runs over lines is one paragraph, a hyphen at a line\'s end kept and joined with no space', () => {
+  const p = page([['The fellowship runs for twelve months begin-'], ['ning in June, and asks for a self-'], ['contained commitment of your full time.', 180]]);
+  assert.equal(shapedQuote([whole(p)]), 'The fellowship runs for twelve months begin-ning in June, and asks for a self-contained commitment of your full time.');
 });
 
 ok('bullets each on a line of their own', () => {

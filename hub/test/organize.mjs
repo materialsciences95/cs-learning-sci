@@ -308,6 +308,15 @@ check(APPLY_STEPS.indexOf('names') > APPLY_STEPS.indexOf('details') && APPLY_STE
   check(eq(next[0].tags, ['week', 'Reading-list', 'raft']) && next[0].own === 'Reading-list' && next[0].ts === 7 && list[0].tags.length === 2 && next[1] === list[1], `applied: tags, its own tag; the list given and the others as they were (${JSON.stringify(next[0])})`);
   check(eq(collectionsEdited(next, pl, 8)[0].tags, next[0].tags), 'applied twice, the same');
   check(tagsAfter([], pl, { now: 1 }).find((g) => g.tag === 'Reading-list')?.items.length === 1, 'the files go under its own tag');
+  const later = afterApply(ed, ['done'], '', 9, pl.editsLeft);
+  check(eq(Object.keys(later.edits).sort(), ['c2', 'c3']) && eq(later.edits.c3.add, ['x']) && !later.edits.c1 && !later.edits.c9, 'after applying: the changes to one locked or of the old shape wait in the draft, those applied and to one gone do not');
+  check(draftCount(later) === 2 && eq(validDraft(keepable(later)).edits, keepable(later).edits), 'they are counted, and kept and read back the same');
+  {
+    const r = emptyDraft(); editCollection(r, 'c1', { paths: ['p/in.md'] });
+    const sets = rowSets(r);
+    check(rowOf({ path: 'p/in.md' }, { draft: r }).pending && rowOf({ path: 'p/in.md' }, { draft: r, ...sets }).pending && !rowOf({ path: 'p/out.md' }, { draft: r, ...sets }).pending, 'a file put in a collection on the hub is a changed line, with or without the Sets');
+    check(filterRows([rowOf({ path: 'p/in.md' }, { draft: r, ...sets })], { show: 'changed' }).length === 1, 'and shown by "changed"');
+  }
   const ln = changeLines(ed).find((l) => l.kind === 'edit' && l.id === 'c1');
   check(ln && eq(ln.add, ['raft']), 'a line in Changes');
   dropChange(ed, ln.undo);

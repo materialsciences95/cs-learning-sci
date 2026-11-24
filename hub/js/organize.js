@@ -374,7 +374,7 @@ export function rowOf(item, ctx) {
   const adds = (d.add[path] || []).map((t) => through(t, renames)).filter((t) => !held.some((h) => sameTag(h.tag, t)));
   const now = ctx.details?.(path) || {}, mine = d.meta[path] || {};
   const tags = held.map((h) => ({ ...h, off: h.how === 'own' && drops.some((t) => sameTag(t, h.tag)) }));
-  const removing = ctx.removing ? ctx.removing.has(path) : d.remove.includes(path), inColl = ctx.inColl ? ctx.inColl.has(path) : d.colls.some((c) => c.paths.includes(path));
+  const removing = ctx.removing ? ctx.removing.has(path) : d.remove.includes(path), inColl = ctx.inColl ? ctx.inColl.has(path) : d.colls.some((c) => c.paths.includes(path)) || Object.values(d.edits || {}).some((e) => e.paths.includes(path));
   return {
     path, name: item.name || path.split('/').pop(), folder: folderOf(path), top: topOf(path),
     kind: ctx.kind?.(item) || '', type: typeOf(path), size: Number.isFinite(item.size) ? item.size : null, changed: item.changed || 0,
@@ -386,7 +386,7 @@ export function rowOf(item, ctx) {
   };
 }
 // The Sets rowOf looks in, made once for a table.
-export const rowSets = (d) => ({ removing: new Set(d.remove), inColl: new Set(d.colls.flatMap((c) => c.paths)) });
+export const rowSets = (d) => ({ removing: new Set(d.remove), inColl: new Set([...d.colls.flatMap((c) => c.paths), ...Object.values(d.edits || {}).flatMap((e) => e.paths)]) });
 // What the table shows: `f` { q, any, kind, top ('' for all, '/' for the files at the top), show (one of SHOWS) }.
 // `q` is read as the reader's search is (js/find.js; 22 November 2026, asked: "Add a filter search to organize too"):
 // terms between ", ", each found as a string or as keywords in a file's path, name, new name, type, tags and details;
@@ -661,9 +661,18 @@ export const nextApply = (done = []) => APPLY_STEPS.find((s) => !done.includes(s
 export const SETTINGS_STEPS = new Set(['folders', 'renames', 'tags', 'collections', 'alike']);
 
 // The draft with what was applied taken out, its view, its content checks and the record of what was done kept.
-export function afterApply(d, said = [], copy = '', now = Date.now()) {
+// `left` is the plan's `editsLeft`: the changes to a collection locked on this device or of the old shape were not
+// applied and stay in the draft, waiting (unlocked, or made a group of tags, they apply at the next Apply); those to a
+// collection gone from the hub go.
+export function afterApply(d, said = [], copy = '', now = Date.now(), left = []) {
   const next = emptyDraft(now);
   next.hashes = d.hashes;
+  for (const x of left) {
+    const e = d.edits?.[x?.id];
+    if (!e || x.why === 'gone') continue;
+    const map = (t) => through(t, d.renames || []);
+    next.edits[x.id] = { add: [...new Set(e.add.map(map))], drop: [...new Set(e.drop.map(map))], paths: e.paths.slice() };
+  }
   next.view = { ...d.view, sel: [], open: '' };
   next.last = { at: now, copy, said: said.slice(0, 40) };
   return next;

@@ -10,7 +10,8 @@
 //     is short and ends a sentence while the next starts with a capital (a heading, a line of a form, an address);
 //   - a new paragraph ("\n\n") when there is more room between the two than lines usually have (one and a half times
 //     the line's height), or the next line is in a larger or smaller type (a heading);
-//   - a space otherwise: a paragraph that runs on, a word broken at the line's end joined again ("re-" + "mainder").
+//   - a space otherwise: a paragraph that runs on; a line ending in a hyphen joined to the next with no space and the
+//     hyphen kept ("self-" + "contained" is "self-contained"; "re-" + "mainder", "re-mainder": the page's letters).
 // Between pages the same, with no room to measure: a new paragraph unless the page ends mid-sentence and the next begins
 // in lower case. Nothing else is changed: the letters are the page's, in its order.
 //
@@ -59,7 +60,9 @@ function breakBetween(prev, next, page) {
 
 const join = (out, piece, br) => {
   if (!out) return piece;
-  if (br === ' ' && /\p{L}-$/u.test(out) && LOWER.test(piece)) return out.slice(0, -1) + piece.trimStart();   // a word broken at the line's end
+  // A line ending in a hyphen, the next in lower case: joined with no space, the hyphen kept. A word broken at the line's
+  // end ("re-" + "mainder") cannot be told from a compound ("self-" + "contained"), and the letters are the page's.
+  if (br === ' ' && /\p{L}-$/u.test(out) && LOWER.test(piece)) return out + piece.trimStart();
   return out.replace(/[ \t]+$/, '') + br + piece.trimStart();
 };
 

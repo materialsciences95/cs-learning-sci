@@ -9986,6 +9986,7 @@ function setImmersive(on) {
   document.body.classList.toggle('immersive', on);
   if (on) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' })?.catch(() => {});   // an iPhone has none: the page alone is filled
   else if (document.fullscreenElement) document.exitFullscreen?.()?.catch(() => {});
+  barHook?.();   // the composer is hidden while immersive: the top bar's buttons go back to it, and out again after (seatBar)
 }
 // Full screen left by the device's own gesture or key: the picture goes back to fitting.
 document.addEventListener('fullscreenchange', () => {
@@ -12565,11 +12566,20 @@ function detailsFor(path) {
 // A book's details: what its package file says (the hub reads it when it lists the book: `bookInfo` on its first page,
 // author, year, publisher, language, about), under what was written in the hub for the .epub ("Details…": title,
 // Author (the detail `artist`), year, genre win, field by field). Kept with the list, so known with the hub away.
+// What its pages say is found once for each list (`bookPages`, made again when `docs` is): it is asked inside a table's
+// sort and for each line, and finding it scanned every document each time.
+let bookPages = { of: null, n: 0, map: new Map() };
 function bookInfoOf(book) {
-  const pages = docs.filter((d) => inBook(book, d.path)), from = pages.find((d) => d.bookInfo && typeof d.bookInfo === 'object')?.bookInfo || {};
-  const own = detailsFor(book), text = (v) => (typeof v === 'string' ? v : '');
+  if (bookPages.of !== docs || bookPages.n !== docs.length) bookPages = { of: docs, n: docs.length, map: new Map() };
+  let said = bookPages.map.get(book);
+  if (!said) {
+    const pages = docs.filter((d) => inBook(book, d.path));
+    said = { from: pages.find((d) => d.bookInfo && typeof d.bookInfo === 'object')?.bookInfo || {}, title: pages.find((d) => d.bookTitle)?.bookTitle };
+    bookPages.map.set(book, said);
+  }
+  const from = said.from, own = detailsFor(book), text = (v) => (typeof v === 'string' ? v : '');
   return {
-    title: own.title || hubNameOf(book).replace(/\.epub$/i, '') || pages.find((d) => d.bookTitle)?.bookTitle || givenName(book).replace(/\.epub$/i, ''),
+    title: own.title || hubNameOf(book).replace(/\.epub$/i, '') || said.title || givenName(book).replace(/\.epub$/i, ''),
     author: own.artist || text(from.author), year: String(own.year || text(from.year) || ''), publisher: text(from.publisher), language: text(from.language),
     genre: own.genre || '', about: text(from.about),
   };
@@ -12992,18 +13002,20 @@ function kindGroups(items) {
   for (const t of g.tags) t.name = shown.get(t.tag)?.tag || t.tag;
   return g;
 }
-// Cards for a run of items in an opened panel, so many at a time (a Kind may hold thousands).
-function kindCards(into, list, pane) {
+// Cards for a run of items in an opened panel, so many at a time (a Kind may hold thousands). `inColl`: the panel is a
+// collection's, so each card carries what it is there as (`data-item`) for "Remove from collection" (collectionOut).
+function kindCards(into, list, pane, inColl = '', pathOf = (it) => it.path) {
   const grid = innerGrid();
   let at = 0;
   const more = el('button', 'qlink kindMore');
   more.type = 'button';
   const draw = () => {
-    for (const it of list.slice(at, at + CARDS_AT_ONCE)) grid.append(inboxCard(it, pane));
+    for (const it of list.slice(at, at + CARDS_AT_ONCE)) { const card = inboxCard(it, pane); if (inColl) card.dataset.item = encPath(pathOf(it)); grid.append(card); }
     at = Math.min(list.length, at + CARDS_AT_ONCE);
     if (at < list.length) more.textContent = `show ${Math.min(CARDS_AT_ONCE, list.length - at)} more (${list.length - at} left)`; else more.remove();
   };
   more.onclick = draw;
+  if (inColl) into.dataset.inColl = inColl;
   into.append(grid);
   if (list.length > CARDS_AT_ONCE) into.append(more);
   draw();
@@ -13121,8 +13133,10 @@ function kindBody(article, pane, id) {
   kbar.append(viewAs);
   if (id === 'book') bookPart(article, pane, items, cards);
   // The collections that hold any of them, first, before the tags (collsHolding): lines of a table of their own, or
-  // panels of this Kind's things in each.
-  const held = collsHolding(items.map((it) => it.path));
+  // panels of this Kind's things in each. A thing folded with its copies (step 8b) is held where any of them is, as its
+  // tags are those of any of them (itemTags): it is shown at one path, which may be a copy the collection does not hold.
+  const pathsOf = (it) => (it.same ? it.same.map((m) => m.path) : [it.path]);
+  const held = collsHolding(items.flatMap(pathsOf)).map(({ c, held: h }) => ({ c, raw: h, held: new Set(items.filter((it) => pathsOf(it).some((p) => h.has(p))).map((it) => it.path)) })).sort((a, b) => b.held.size - a.held.size);
   if (!cards) {
     kbar.append(el('small', 'count', [held.length ? countOf(held.length, 'collection') : '', countOf(g.tags.length, 'tag'), g.untagged.length ? `${g.untagged.length} untagged` : ''].filter(Boolean).join(' · ')));
     const box = el('div', 'listing kindTable');
@@ -13146,12 +13160,12 @@ function kindBody(article, pane, id) {
   if (id === 'book') article.querySelector(':scope > .kindSays')?.after(kbar);   // the Books page's own part is long: its switch over it, where it is seen
   if (held.length) {
     const colls = el('div', 'panels kindColls');
-    colls.append(...held.map(({ c, held: h }) => {
+    colls.append(...held.map(({ c, raw, held: h }) => {
       const mine = items.filter((it) => h.has(it.path));
       return foldPanel({
         key: `kind:${id}:coll:${c.id}`, opened: kindOpen, sign: KIND_ICONS.coll, cover: () => collCoverUrl(c.id), name: c.name, sub: `${countOf(mine.length, k.one)} of these`, data: { path: collPath(c.id) },
         go: (e) => openDoc(collPath(c.id), { pane, side: e.metaKey || e.ctrlKey || e.altKey }), goTitle: 'Open the collection’s own page: everything in it, of every Kind',
-        fill: (det) => kindCards(det, mine, pane),
+        fill: (det) => kindCards(det, mine, pane, c.id, (it) => pathsOf(it).find((p) => raw.has(p)) || it.path),   // with data-in-coll and data-item (the copy the collection holds), as collectionPanel
       });
     }));
     // After Music's and Books' own parts, before their "By tag"; elsewhere under the bar, with "Tags" after.
@@ -13270,6 +13284,7 @@ function showHubApp(pane, app) {
   const box = el('div', 'viewer hubAppBox');
   box.append(frame);
   v.body.replaceChildren(box);
+  barHook?.();   // Writings has no note box: the quick row's top bar buttons go back up (seatBar)
 }
 // What the app asks, and the answer. `load`: the file as the hub has it (else this device's copy), with the preferences;
 // `save`: the file written to the hub, guarded by what it was when last read (a change made on another device meanwhile
@@ -13469,19 +13484,20 @@ async function wrApplications(make = wrAutoApps() ? true : null) {
     const apps = Weave.applications(await r.text());
     wrAppsRead = apps?.list.length ? apps : null;
     if (!wrAppsRead) return;
-    await wrMakeApps(make);
+    return (await wrMakeApps(make)).refused?.say;   // this device refused to keep them: said by the caller
   } catch { /* the hub out of reach: next time */ }
 }
 // Pieces for the applications last read: `make` as Weave.applyApplications takes it. Kept here, read back, and sent as
-// any change; returns the ids of the pieces changed.
+// any change; returns the ids of the pieces changed and, when this device refused to keep them, `refused` (wrRefusal's
+// { full, say }: they are still sent to the hub).
 async function wrMakeApps(make) {
-  if (!wrAppsRead) return [];
+  if (!wrAppsRead) return { ids: [] };
   await wrLocal();
   const next = structuredClone(wr.state), ids = Weave.applyApplications(next, wrAppsRead, wrStamp(), { make });
-  if (!ids.length) return [];
+  if (!ids.length) return { ids };
   wr.state = next; wr.due = true;
-  await wrQueue(() => wrKeep(ids));
-  return ids;
+  const k = await wrQueue(() => wrKeep(ids));
+  return k.ok ? { ids } : { ids, refused: await wrRefusal(k.err) };
 }
 const wrOffers = () => (wrAppsRead && wr ? Weave.offered(wr.state, wrAppsRead) : []);
 async function wrLoad() {
@@ -13502,7 +13518,8 @@ async function wrLoad() {
     } else if (r.status === 404) say = Object.keys(wr.state.pieces).length ? 'On this device, sent to the hub as you write' : 'A blank page: what you write is kept on this device and on the hub';
     else say = 'This device’s copy: the hub answered ' + r.status;
   } catch { say = Object.keys(wr.state.pieces).length ? 'The hub is out of reach: this device’s copy, sent when it answers' : 'The hub is out of reach: what you write is kept on this device and sent when it answers'; }
-  await wrApplications();
+  const appsRefused = await wrApplications();
+  if (appsRefused && !bad) { say = appsRefused; bad = true; }
   if (wr.due) wrLater(800);
   return { state: JSON.stringify(wr.state), say, bad, device: deviceTag, look: wrLook(), offers: wrOffers(), online: net.online };
 }
@@ -13513,20 +13530,22 @@ async function wrLoad() {
 async function wrNet(on) {
   if (!document.querySelector('iframe.hubApp[data-app="writings"]')) return;
   if (!on) return wrPush({ say: 'The hub is out of reach: this device’s copy, sent when it answers', online: false });
+  let refused = '';
   try {
     await wrLocal();
     const r = await call(rawUrl(WRITINGS.data), { cache: 'no-store', quiet: true });
     if (r.ok) {
       const blob = await r.blob(), theirs = Weave.parse(await blob.text()), was = wr.state;
-      await wrQueue(async () => {
+      const k = await wrQueue(async () => {
         wr.state = Weave.merge(wr.state, theirs);
         if (JSON.stringify(wr.state) !== JSON.stringify(theirs)) wr.due = true;
         wr.base = wr.due ? wr.base : await sha256Of(blob);
-        await wrKeep(Object.keys(wr.state.pieces).filter((id) => JSON.stringify(wr.state.pieces[id]) !== JSON.stringify(was.pieces[id])));
+        return wrKeep(Object.keys(wr.state.pieces).filter((id) => JSON.stringify(wr.state.pieces[id]) !== JSON.stringify(was.pieces[id])));
       });
+      if (!k.ok) refused = (await wrRefusal(k.err)).say;
     }
-    await wrApplications();
-    wrPush({ state: JSON.stringify(wr.state), say: 'Back in reach of the hub · ' + wrTime(), online: true, offers: wrOffers() });
+    refused = refused || await wrApplications();
+    wrPush({ state: JSON.stringify(wr.state), say: refused || 'Back in reach of the hub · ' + wrTime(), bad: !!refused, online: true, offers: wrOffers() });
     if (wr.due) wrLater(800);
   } catch { /* out of reach again: the next change of state says so */ }
 }
@@ -13609,9 +13628,9 @@ async function wrPublish() {
 // The reader's colours and reading font, for the app to be drawn as a page of the hub; `dark` from its paper, so the
 // app's own controls (and the browser's) follow.
 function wrLook() {
-  const cs = getComputedStyle(views[state.active]?.root || document.body), vars = {};
+  const root = views[state.active]?.root || document.body, cs = getComputedStyle(root), vars = {};
   for (const k of ['paper', 'ink', 'muted', 'rule', 'accent', 'shade', 'mark', 'field', 'quote', 'bad']) { const v = cs.getPropertyValue('--' + k).trim(); if (v) vars[k] = v; }
-  return { vars, font: cs.getPropertyValue('--body').trim() || undefined, dark: themeIsDark(), theme: document.documentElement.dataset.theme || '' };
+  return { vars, font: cs.getPropertyValue('--body').trim() || undefined, dark: themeIsDark(root), theme: document.documentElement.dataset.theme || '' };
 }
 // "Link a document" from Writings (24 November 2026, asked: "Want to be able to link a document from the hub into a
 // Writings piece"): the documents open in the tabs first, then any the words find, by name or path; never one in a
@@ -13716,8 +13735,8 @@ async function wrMessage(d, answer, frame) {
   if (d.w === 'makeApps') {   // pieces for the applications the person picked in the app (Weave.offered), or the setting turned on
     const ids = Array.isArray(d.ids) ? d.ids.filter((x) => typeof x === 'string' && x.length <= 200).slice(0, 300) : [];
     const made = await wrMakeApps(d.all === true ? true : new Set(ids));
-    if (made.length) wrLater(800);
-    return answer({ state: JSON.stringify(wr.state), made: made.length, offers: wrOffers() });
+    if (made.ids.length) wrLater(800);
+    return answer({ state: JSON.stringify(wr.state), made: made.ids.length, offers: wrOffers(), ...(made.refused ? { ok: false, say: made.refused.say, full: made.refused.full } : {}) });
   }
   if (d.w === 'theme') { toggleTheme(); return answer({ look: wrLook() }); }
   if (d.w === 'openPublished' && typeof d.slug === 'string') {
@@ -15795,11 +15814,12 @@ function sortSelect(key, redraw, only = null) {
   return box;
 }
 // What a tag's lines are ordered by: when each was put under it, its name, its kind, or when it was last opened.
+// (`name`: its label, else the name it is shown under.)
 // (`added`: the order they were put there in, whatever times they carry.)
 function sortTagItems(items, { by, desc }, all) {
   const at = new Map(all.map((x, i) => [x, i])), recent = new Map((state.recent || []).map((p, i) => [p, i]));
   const kindOf = (it) => { const k = targetKind(it.target), p = targetPath(it.target); return k + ':' + (/\.([a-z0-9]{1,6})$/i.exec(p)?.[1] || '').toLowerCase(); };
-  const value = { added: (it) => at.get(it), name: (it) => shownLabel(it) || '', kind: kindOf, opened: (it) => recent.get(targetPath(it.target)) ?? Infinity }[by] || ((it) => at.get(it));
+  const value = { added: (it) => at.get(it), name: (it) => shownLabel(it) || targetLabel(it.target) || '', kind: kindOf, opened: (it) => recent.get(targetPath(it.target)) ?? Infinity }[by] || ((it) => at.get(it));
   return [...items].sort((a, b) => {
     const x = value(a), y = value(b);
     const c = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }) : (x === y ? 0 : x < y ? -1 : 1);
@@ -19962,7 +19982,11 @@ async function orgApplySteps(say) {
     if (d.applying.moved) { said.push(`${countOf(d.applying.moved, 'note')} moved onto the copy kept, each where it was.`); await loadNotes(); }
     mark('remove');
   }
-  orgD = afterApply(d, said.length ? said : ['Nothing needed writing: the hub had it all already.'], d.applying.copy);
+  // Changes to a collection locked here or of the old shape were not applied: they stay in the draft, and the record
+  // says they are still waiting (afterApply).
+  const waiting = plan.editsLeft.filter((x) => x.why !== 'gone' && d.edits?.[x.id]);
+  const told = [...(said.length ? said : ['Nothing needed writing: the hub had it all already.']), ...waiting.map((x) => `The changes to ${x.name ? `“${x.name}”` : 'a collection'} are still waiting in the draft: ${x.why === 'locked' ? 'it is locked on this device (unlock it, and Apply again)' : 'it is of the old shape (make it a group of tags, and Apply again)'}.`)];
+  orgD = afterApply(d, told, d.applying.copy, Date.now(), waiting);
   orgRoot = root;
   orgChanged(true);
   say('Applied.');
@@ -20496,7 +20520,7 @@ function drawCollections(section, draw, root, counts) {
   // "Collections should show more prominent and first on pages before tags"). Opened too when what is open is in one.
   det.classList.add('collsBox');
   det.open = !state.collsShut || state.opened.includes(':colls');
-  det.addEventListener('toggle', () => { pinNext(); state.collsShut = !det.open; if (!det.open) for (const inner of det.querySelectorAll('details[open]')) inner.open = false; stickFolders(); save(); });
+  det.addEventListener('toggle', () => { pinNext(); state.collsShut = !det.open; if (!det.open) state.opened = state.opened.filter((k) => k !== ':colls'); if (!det.open) for (const inner of det.querySelectorAll('details[open]')) inner.open = false; stickFolders(); save(); });
   det.append(sum, kids);
   const nodeAt = (f) => f.split('/').reduce((n, part) => n?.dirs[part], root);
   const goneRow = (c, it) => {
@@ -21709,20 +21733,29 @@ $('composer').querySelector('.inner').prepend(quickRow);
 // "quick buttons below"), the top bar's own buttons, the same elements, are moved into the row: the list's (☰, or the
 // search's magnifier in Search mode) first, then "find" in small letters, the row's own, the notes in place of its
 // notes, and ⋯ last; the top bar keeps back and the page's name. The row is out on a document too, and stays out as
-// the tabs are stepped through. Off, or on a computer, they are where they were.
+// the tabs are stepped through. Off, or on a computer, they are where they were. The row is only there under the idle
+// note box: wherever that is not (Writings, which has no note box; a note being written; the lightbox full screen) the
+// buttons are in the top bar for that while, or the list, ⋯ and the notes would be out of reach (seatBar, from
+// paintQuickRow, which runs as the note box goes idle or busy and as what is in front changes).
 const BAR_HOME = ['mBack', 'mFiles', 'mHead', 'mTools', 'mFind', 'mNotes', 'mMore'];
 function placeBar() {
-  const on = phone.matches && view.quickBar !== false;
-  document.body.classList.toggle('qbar', on);
+  document.body.classList.toggle('qbar', phone.matches && view.quickBar !== false);
+  paintQuickRow();
+}
+const barInRow = () => $('mFiles').parentElement === quickRow;
+function seatBar() {
+  const c = $('composer');
+  const inRow = document.body.classList.contains('qbar') && c.classList.contains('idle') && getComputedStyle(c).display !== 'none';
   const files = $('mFiles'), find = $('mFind'), notes = $('mNotes'), more = $('mMore');
-  if (on) {
-    if (files.parentElement !== quickRow) { quickRow.prepend(files, find); quickRow.querySelector('[data-key="notes"]').after(notes); quickRow.append(more); }
+  if (inRow === barInRow()) return;
+  if (inRow) {
+    quickRow.prepend(files, find); quickRow.querySelector('[data-key="notes"]').after(notes); quickRow.append(more);
     find.textContent = 'find';
-  } else if (files.parentElement === quickRow) {
+    quickRow.classList.remove('folded');
+  } else {
     $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
     find.innerHTML = SEEK_ICON;
   }
-  paintQuickRow();
 }
 barHook = placeBar;
 phone.addEventListener('change', placeBar);
@@ -21791,6 +21824,7 @@ function setQuickOpen(on) {
   paintQuickRow();
 }
 function paintQuickRow() {
+  seatBar();
   if (!phone.matches) return;
   const a = activeDoc() || '', tabs = state.panes[state.active]?.tabs || [];
   const doc = document.body.classList.contains('fullable'), below = document.body.classList.contains('qbar');
@@ -21827,7 +21861,7 @@ placeBar();   // here, once all the row's own are made
 const quickTop = new WeakMap();
 let quickMoved = 0, quickToggled = 0;
 document.addEventListener('touchmove', () => { quickMoved = Date.now(); }, { passive: true, capture: true });
-const quickFold = (on) => { if (quickRow.classList.contains('folded') !== on) { quickRow.classList.toggle('folded', on); quickToggled = Date.now(); } };
+const quickFold = (on) => { if (on && barInRow()) return;   /* the only way to the list, ⋯ and the notes: never folded away */ if (quickRow.classList.contains('folded') !== on) { quickRow.classList.toggle('folded', on); quickToggled = Date.now(); } };
 document.addEventListener('scroll', (e) => {
   const at = e.target;
   if (!phone.matches || !(at?.classList?.contains('scroller') || at?.classList?.contains('pdfpages')) || !at.closest?.('#panes .pane')) return;
@@ -22081,7 +22115,7 @@ function tagBody(article, pane, tag) {
     more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, entries.length - part.length)} more (${entries.length - part.length} left)`;
     more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
     const rest = part.length < entries.length ? [more] : [];
-    if (!cards) { listing.replaceChildren(bar, collectionTable([...tagRows, ...part], pane, sortKey, draw, ['name']), ...rest); return; }
+    if (!cards) { listing.replaceChildren(bar, collectionTable([...tagRows, ...part], pane, sortKey, () => showDoc(pane, null, true), ['name']), ...rest); return; }
     const panels = el('div', 'panels tagKids'), tiles = el('div', 'folderTiles'), grid = el('div', 'thumbs');
     panels.append(...down.map((x) => tagFoldPanel(pane, x, tagOpen, 'tag:' + g.tag)));
     grid.style.setProperty('--card', cardSize() + 'px');

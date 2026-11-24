@@ -2058,6 +2058,11 @@ function showPieces() {
     find.type = 'search'; find.placeholder = 'Find a piece by its title or words'; find.setAttribute('aria-label', 'Find a piece');
     const list = el('div');
     const fill = () => {
+      const back = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+      fillLines();
+      if (back) list.querySelector(`[data-id="${CSS.escape(back)}"]`)?.focus();
+    };
+    const fillLines = () => {
       const q = find.value.trim().toLowerCase();
       const all = Object.values(state.pieces).filter((p) => !q || (F(p, 'title', '') + ' ' + Weave.live(p).map((x) => x.text).join(' ')).toLowerCase().includes(q)).sort((x, y) => (F(y, 'featured', false) - F(x, 'featured', false)) || pieceTime(y) - pieceTime(x));   // featured first, then the latest
       list.replaceChildren();
@@ -2076,6 +2081,7 @@ function showPieces() {
         for (const p of these) {
           const l = el('button', 'line' + (p === piece ? ' on' : '') + (picking ? ' pickable' + (picking.has(p.id) ? ' picked' : '') : ''));
           l.type = 'button';
+          l.dataset.id = p.id;
           const t = (F(p, 'featured', false) ? '★ ' : '') + Weave.title(p);
           l.append(el('span', 'nm', t), el('small', '', (F(p, 'app', '') ? 'job app · ' : '') + Weave.words(p) + ' words · ' + when(pieceTime(p))));
           l.title = t + (F(p, 'tags', []).length ? ' · #' + F(p, 'tags', []).join(' #') : '');
@@ -2121,7 +2127,7 @@ function takeOut(ids) {
   later(0);
   if (piece && was.has(piece.id)) { const next = Object.values(state.pieces).filter((x) => F(x, 'state') !== 'gone').sort((x, y) => pieceTime(y) - pieceTime(x))[0]; openPiece(next?.id || null); }
   else showPieces();
-  toast(these.length === 1 ? 'Taken out.' : `${these.length} pieces taken out.`, { label: 'Bring them back', run: () => { const st2 = stamp(); for (const p of these) { Weave.setField(p, 'state', was.get(p.id), st2); changed.add(p.id); } later(0); if (!$('#sheet').hidden && sheetKind === 'pieces') showPieces(); } });
+  toast(these.length === 1 ? 'Taken out.' : `${these.length} pieces taken out.`, { label: 'Bring them back', run: () => { const st2 = stamp(); for (const id of was.keys()) { const p = state.pieces[id]; if (!p) continue; Weave.setField(p, 'state', was.get(id), st2); changed.add(id); } later(0); if (!$('#sheet').hidden && sheetKind === 'pieces') showPieces(); } });
 }
 // The job app's applications that have no piece (the reader's Weave.offered): ticked ones become pieces; the switch
 // makes one for each new application by itself from now on, on this device (the preference `autoApps`, read by the
@@ -2134,16 +2140,19 @@ function showOffers() {
     b.append(el('p', 'says', 'The job app’s Notebook keeps these under the tag it syncs with. None is a piece until you pick it; a piece made for one keeps its prompts up to date.'));
     const list = el('div');
     const fill = () => {
+      const back = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
       list.replaceChildren();
       for (const o of offers) {
         const l = el('button', 'line pickable' + (ticked.has(o.id) ? ' picked' : ''));
         l.type = 'button';
+        l.dataset.id = o.id;
         l.setAttribute('aria-pressed', String(ticked.has(o.id)));
         l.append(el('span', 'nm', o.title), el('small', '', o.prompts === 1 ? '1 prompt' : o.prompts + ' prompts'));
         l.onclick = () => { if (ticked.has(o.id)) ticked.delete(o.id); else ticked.add(o.id); fill(); paint(); };
         list.append(l);
       }
       if (!offers.length) list.append(el('p', 'says', 'Every application has a piece, or was taken out.'));
+      if (back) list.querySelector(`[data-id="${CSS.escape(back)}"]`)?.focus();
     };
     const auto = el('label', 'says'), box = el('input');
     box.type = 'checkbox';
@@ -2156,7 +2165,9 @@ function showOffers() {
       if (a.state) synced({ state: a.state });
       offers = Array.isArray(a.offers) ? a.offers : offers;
       closeSheet();
-      toast(a.made === 1 ? '1 piece made.' : `${a.made || 0} pieces made.`);
+      const n = a.made === 1 ? '1 piece made' : `${a.made || 0} pieces made`;
+      if (a.ok === false && a.say) { say(a.say, true); toast(n + ', not kept on this device: ' + (a.full ? 'it has no room left.' : 'the browser refused it.') + ' They are sent to the hub.'); }
+      else toast(n + '.');
     });
     const paint = () => { make.textContent = ticked.size ? `Make ${ticked.size} piece${ticked.size === 1 ? '' : 's'}` : 'Make pieces'; make.disabled = !ticked.size; };
     b.append(list, auto);
@@ -2372,6 +2383,13 @@ document.addEventListener('selectionchange', () => { const sel = getSelection();
 function referTo(r) {
   beforeShape();
   let range = lastRange && body.contains(lastRange.startContainer) ? lastRange : null;
+  // Kept from before the menu: the text may have changed since. Words are only made a link within one text block;
+  // a range over more (an embed among them) is not deleted, the link goes at its end.
+  if (range && !range.collapsed) {
+    const a = blockOf(range.startContainer), z = blockOf(range.endContainer);
+    if (!a || a !== z || solid(a)) range.collapse(false);
+  }
+  if (range && (!blockOf(range.endContainer) || solid(blockOf(range.endContainer)))) range = null;
   if (!range) {
     const d = [...blocks()].reverse().find((x) => !solid(x));
     if (!d) return toast('Write a line first: the link goes in the text.');
