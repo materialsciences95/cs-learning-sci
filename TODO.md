@@ -1,3 +1,13 @@
+## Pop and glow on Your colour (24 November 2026, asked; `REVIEW.md` 189)
+
+- [x] Pop: a switch; the paper's near-opposite at the most colour a screen shows, 3:1 on everything the paper passes through, on titles, what is pressed and the marks, as the Panel themes' hover ink (`popOf`).
+- [x] Glow: a switch; the cloth's lights in a slowly moving sheen and a soft bloom drifting over the page, every token measured under it (`glowOf`, `bloomAt`).
+- [x] Both in the settings and ⌘8's Look, kept on the device, sent with the look as `ownFx`; `test:tint`, `test:offline` part `own`.
+- [x] Soft edges' stitches in the accent, or the pop when it is on (as Pale Sky's gold).
+- [x] Reviewed (three lenses, each finding checked): the contrast measured as seen with the canvas over the text; the switches' own `fresh` flag; their weight in ⌘8's Look.
+- [x] The browser suite's "your colour's switches from the hub": a device that set neither takes both; one set by hand is kept over the hub's look after a reload, the other as it was taken (pressing one keeps both).
+- [ ] Seen on the iPhone, and the glow's cost there.
+
 ## A single file updated from the device (24 November 2026, asked; `REVIEW.md` 188)
 
 - [x] "Update from this device…" in a file's menu (`updateFile` in `app.js`): the file chosen sent beside the old as its newer version (`merge=1`, `saveAlike`), never over it; the same bytes send nothing.

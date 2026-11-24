@@ -257,7 +257,7 @@ const resolve = (base, rel) => decodeURIComponent(new URL(rel, 'http://x/' + bas
 // was cleared or forgets when it is closed, the reader opened at another address, a new device) starts from what
 // the server has. So the look outlasts a browser that forgets it. `fresh` notes, before anything is written,
 // which of them this device has not chosen; what it has chosen is never overruled by the server.
-const fresh = { own: store.get('ownColour') == null, theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null, contrast: store.get('contrast') == null,
+const fresh = { own: store.get('ownColour') == null, ownFx: store.get('ownPop') == null && store.get('ownGlow') == null, theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null, contrast: store.get('contrast') == null,
   panes: store.get('themeMode') == null && store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null && store.get('themeFrame') == null };
 let lookReady = false, lookTimer = 0;   // nothing is sent while the reader is starting: nothing has been chosen yet
 function pushLook() {
@@ -266,7 +266,7 @@ function pushLook() {
   lookTimer = setTimeout(() => {
     if (!net.online || hub.url) return;
     const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeMode,
-      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, themeFrame: $('themeFrame').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast, own: ownHex.slice(1) };
+      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, themeFrame: $('themeFrame').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast, own: ownHex.slice(1), ownFx: ownFx() };
     api('/api/config', 'PUT', { look }).catch(() => {});
   }, 1200);
 }
@@ -276,6 +276,7 @@ function adoptLook() {
   if (look) {
     if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
     if (fresh.own && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
+    if (fresh.ownFx && /^(none|pop|glow|pop-glow)$/.test(look.ownFx)) for (const k of ['pop', 'glow']) setOwnHow(k, look.ownFx.split('-').includes(k), false);   // the switches, by a flag of their own: set by hand here, never overruled
     if (fresh.theme && (look.theme === HC_FROM || [...$('theme').options].some((o) => o.value === look.theme))) setTheme(look.theme);
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
     if (fresh.panes) {
@@ -585,13 +586,18 @@ $('contrastToggle').onclick = () => setContrast(!contrast);
 // controls (#ownBox) are in the settings, under the theme, while some part of the reader is in it, and in ⌘8 always.
 let ownHex = cleanHex(store.get('ownColour')) || OWN_DEFAULT;
 let ownFavs = cleanFavourites(store.get('ownFavs'));
+// Pop and glow (24 November 2026, asked: "an optional toggle on top"; "Glow will also be a toggle optional on top"),
+// each a switch under the colour, kept on the device and sent with the look as `ownFx` ("pop", "glow", "pop-glow",
+// "none"): one value, not two, since the hub keeps 16 a look.
+const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true };
+const ownFx = () => [ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none';
 let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
 let ownMemo = null;
-const ownMade = () => (ownMemo?.hex === ownHex ? ownMemo : (ownMemo = tintTheme(ownHex)));
+const ownMade = () => (ownMemo?.hex === ownHex && ownMemo.pop === ownHow.pop && !!ownMemo.glow === ownHow.glow ? ownMemo : (ownMemo = tintTheme(ownHex, ownHow)));
 function ownStyle() {
   let st = document.getElementById('ownTheme');
   if (!st) { st = document.createElement('style'); st.id = 'ownTheme'; document.head.append(st); }
-  st.textContent = tintCss(ownHex);
+  st.textContent = tintCss(ownMade());   // the theme made once a colour, for the sheet and the controls alike
 }
 // The controls drawn again: the colour, its hex (not while it is being typed in), "☆ favourite" pressed when it is one,
 // the favourites, and a line when a mid colour was lifted or deepened so text reads on it.
@@ -617,6 +623,7 @@ function paintOwn() {
     line.append(use, drop);
     return line;
   }));
+  for (const k of ['pop', 'glow']) $(k === 'pop' ? 'ownPop' : 'ownGlow').setAttribute('aria-pressed', ownHow[k]);
   $('ownSays').textContent = t.lifted ? `Text does not read well enough on ${t.hex}, so the paper moves around ${t.base}, the nearest colour it does.` : '';
   for (const sw of document.querySelectorAll('.lookList [data-value="custom"] .lookSw')) Object.assign(sw.style, { background: t.base, color: t.tokens.ink, borderColor: t.tokens.accent });
   if (!box.closest('.lookMenu')) box.hidden = !document.querySelector('[data-theme="custom"]');
@@ -643,6 +650,20 @@ $('ownPick').addEventListener('change', () => setOwn($('ownPick').value));
 $('ownHex').addEventListener('input', () => { const h = cleanHex($('ownHex').value); $('ownHex').setAttribute('aria-invalid', !h && $('ownHex').value.trim() !== ''); if (h) ownSoon(h); });
 $('ownHex').addEventListener('change', () => { if (cleanHex($('ownHex').value)) setOwn($('ownHex').value); $('ownHex').value = ownHex; $('ownHex').removeAttribute('aria-invalid'); });
 $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('ownHex').dispatchEvent(new Event('change')); } });
+// A switch pressed: the theme made again with it, and the cloth drawn again (the glow is in it).
+function setOwnHow(k, on, keep = true) {
+  if (ownHow[k] === on) return;
+  ownHow[k] = on;
+  if (keep) { store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); }   // both: the other may have come from the hub
+  ownStyle();
+  applyContrast();
+  dressBooks();
+  paintOwn();
+  ownChosen?.();
+  if (keep) pushLook();
+}
+$('ownPop').onclick = () => setOwnHow('pop', !ownHow.pop);
+$('ownGlow').onclick = () => setOwnHow('glow', !ownHow.glow);
 $('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
 ownStyle();
 // The cloth over Your colour (js/tint.js, FOLDS): drawn on a canvas a twelfth of the page's size, ten times a second,
@@ -660,7 +681,7 @@ function drapeFrame() {
   const w = Math.ceil(innerWidth / DRAPE_STEP) + 1, h = Math.ceil(innerHeight / DRAPE_STEP) + 1;
   if (drapeCanvas.width !== w || drapeCanvas.height !== h) { drapeCanvas.width = w; drapeCanvas.height = h; }
   const cx = drapeCanvas.getContext('2d'), img = cx.createImageData(w, h), t = ownMade();
-  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() / 1000) % 1e6, t.light);
+  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : (Date.now() / 1000) % 1e6, t.light, undefined, t.glow);
   cx.putImageData(img, 0, 0);
   drapeCanvas.hidden = false;
   drapeCanvas.dataset.frame = ++drapeFrames;

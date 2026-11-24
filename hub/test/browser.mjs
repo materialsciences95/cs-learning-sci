@@ -5957,6 +5957,25 @@ const checks = [
     for (let i = 0; i < 30 && JSON.stringify(await names()) !== '["alpha","Bravo","Charlie"]'; i++) await p.waitForTimeout(100);
     check(t, (await frame.locator('#orderSel').inputValue()) === 'name' && JSON.stringify(await names()) === '["alpha","Bravo","Charlie"]', 'back from last first to a name order: loaded again, by name');
   }],
+  ['your colour\'s switches from the hub', async (t) => {
+    // Pop and glow (24 November 2026, REVIEW.md 189): a device that has set neither takes them from the hub's look; one
+    // that set a switch by hand keeps its own, whatever the hub's look says after.
+    const cfg = await api('/api/config');
+    await api('/api/config', 'PUT', { look: { ...(cfg.look || {}), theme: 'custom', own: 'ffd6a5', ownFx: 'pop-glow' } });
+    const p = await page(t);
+    await open(p, 'FRONTPAGE.md');
+    await until(p, () => document.getElementById('ownPop').getAttribute('aria-pressed') === 'true');
+    const took = await p.evaluate(() => [document.getElementById('ownPop').getAttribute('aria-pressed'), document.getElementById('ownGlow').getAttribute('aria-pressed')]);
+    check(t, took.join() === 'true,true', `a device that has set neither takes both from the hub (${took.join()})`);
+    await p.evaluate(() => document.getElementById('ownGlow').click());   // set by hand: off
+    await p.waitForTimeout(1500);   // the look is sent after a pause
+    await api('/api/config', 'PUT', { look: { ...(await api('/api/config')).look, ownFx: 'pop-glow' } });   // another device's, after
+    await open(p, 'FRONTPAGE.md');
+    await p.waitForTimeout(800);
+    const kept = await p.evaluate(() => [document.getElementById('ownPop').getAttribute('aria-pressed'), document.getElementById('ownGlow').getAttribute('aria-pressed')]);
+    check(t, kept.join() === 'true,false', `a switch set by hand is kept over the hub's look after a reload, and the other as it was taken (${kept.join()})`);
+    await api('/api/config', 'PUT', { look: cfg.look || {} });
+  }],
   ['a file updated', async (t) => {
     // "Update from this device…" in a single file's menu (24 November 2026, asked: "like we could folders"): the file
     // chosen is sent beside the one on the hub as its newer version, never over it; the same bytes again send nothing.

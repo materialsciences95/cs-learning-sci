@@ -74,6 +74,7 @@ export function fromOklch([L, C, h]) {
 const DRIFT = [[0, 0, 1], [11, 0.022, 1.14], [5, -0.018, 0.92], [-9, 0.014, 1.1], [-14, -0.022, 0.86], [-4, 0.01, 1.06]];
 const LIGHT_LUM = 0.32;   // a light paper's darkest point: black text on it is 7.4:1
 const DARK_LUM = 0.09;    // a dark paper's lightest point: white text on it is 7.5:1
+const INK_LEAST = 7.4;   // so the paper is held where black (or white) text reads at this, under the cloth as well
 
 // The lightness at hue h and chroma c whose luminance is `lum`, found by halving.
 function lightnessFor(lum, c, h, up) {
@@ -82,11 +83,12 @@ function lightnessFor(lum, c, h, up) {
   return up ? hi : lo;
 }
 // From a start in OKLCH, moved toward (dark) or away from (light) black in lightness until it is `bar`:1 against every
-// colour in `on`. Hue kept; chroma eased as it nears the end.
+// surface in `on` (a colour of the paper, perhaps under a layer of the cloth, which lies over the text too: `ratioOn`).
+// Hue kept; chroma eased as it nears the end.
 function reach([L, C, h], on, bar, light) {
   for (let i = 0; i <= 60; i++) {
     const x = fromOklch([L, C, h]);
-    if (on.every((p) => ratio(x, p) >= bar)) return x;
+    if (on.every((p) => ratioOn(x, p) >= bar)) return x;
     L += light ? -0.012 : 0.012;
     if (L <= 0) return '#000000';
     if (L >= 1) return '#ffffff';
@@ -100,10 +102,11 @@ function reach([L, C, h], on, bar, light) {
  * cleaned; `base` the colour the paper moves around (the same, but for a mid colour, `lifted`); `stops` the colours
  * it passes through, the first `base`; `tokens` the theme's colour tokens, without the `--`.
  */
-export function tintTheme(asked) {
+export function tintTheme(asked, { pop = false, glow = false } = {}) {
   const hex = cleanHex(asked) || DEFAULT;
   let [L, C, h] = toOklch(hex);
   const light = luminance(hex) >= Math.sqrt(LIGHT_LUM * DARK_LUM);
+  const sheen = glow ? glowOf(hex, light) : null;   // from the colour asked, so the sheen does not move as the paper lifts
   // Near white or black there is no room on one side: the drift's lightness goes the other way (a white paper moves
   // into its tints, never past white, where it would stand still).
   const top = Math.max(...DRIFT.map(([, dl]) => dl));
@@ -111,7 +114,8 @@ export function tintTheme(asked) {
   const points = (L0) => DRIFT.map(([dh, dl, dc]) => fromOklch([L0 + (flip ? flip * Math.abs(dl) : dl), C * dc, h + dh]));
   // Every point held to its side of the line: the whole drift lifted (or deepened) together until its farthest point
   // is, so it keeps its shape. A colour already on its side is left exactly as it is.
-  const on = (s) => draped(s, light).every((x) => (light ? luminance(x) >= LIGHT_LUM : luminance(x) <= DARK_LUM));
+  // (Measured as text is seen: black on a light paper, white on a dark, under the cloth's layers too, at INK_LEAST:1.)
+  const on = (s) => draped(s, light, DRAPE_STRENGTH, sheen).every((x) => ratioOn(light ? '#000000' : '#ffffff', x) >= INK_LEAST);
   let stops = points(L), L0 = L;
   for (let i = 0; i < 200 && !on(stops); i++) { L0 += light ? 0.004 : -0.004; stops = points(L0); }
   if (!on(stops)) stops = stops.map((x) => (on([x]) ? x : light ? fromOklch([lightnessFor(LIGHT_LUM, 0, h, true), 0, h]) : fromOklch([lightnessFor(DARK_LUM, 0, h, false), 0, h])));
@@ -120,7 +124,7 @@ export function tintTheme(asked) {
   [L, C, h] = toOklch(base);
   if (C < 0.02) [, , h] = toOklch(hex);
   const paper = stops;
-  stops = draped(stops, light);   // every token measured on the cloth's folds too: its shadows and its lights
+  stops = draped(stops, light, DRAPE_STRENGTH, sheen);   // every token measured on the cloth's folds too: its shadows and its lights (and the glow's sheen)
   const ink0 = light ? [0.24, Math.min(0.05, C * 0.5), h] : [0.95, Math.min(0.03, C * 0.4), h];
   const ink = reach(ink0, stops, 10, light);
   const away = (dh, l, c, bar) => reach([light ? l : 1 - l + 0.12, c, h + dh], stops, bar, light);
@@ -130,7 +134,7 @@ export function tintTheme(asked) {
   const code = { 'c-kw': away(300, 0.44, 0.14, 4.6), 'c-str': away(145 - h, 0.46, 0.12, 4.6), 'c-com': reach([light ? 0.48 : 0.75, Math.min(0.04, C * 0.4), h], stops, 4.6, light),
     'c-num': away(60 - h, 0.48, 0.13, 4.6), 'c-fn': away(255 - h, 0.45, 0.13, 4.6), 'c-type': away(300 - h, 0.45, 0.13, 4.6) };
   const state = { ok: away(145 - h, 0.47, 0.13, 4.6), bad: away(28 - h, 0.47, 0.17, 4.6), wait: away(70 - h, 0.47, 0.12, 4.6),
-    warn: reach([light ? 0.7 : 0.82, 0.16, 85], stops, 3, light), 'field-edge': reach([light ? 0.6 : 0.62, Math.min(0.04, C * 0.4), h], stops, 3.2, light) };
+    warn: reach([light ? 0.7 : 0.82, 0.16, 85], stops, 3.05, light), 'field-edge': reach([light ? 0.6 : 0.62, Math.min(0.04, C * 0.4), h], stops, 3.2, light) };
   const [ir, ig, ib] = rgbOf(ink).map((x) => Math.round(x * 255));
   const veil = (a) => `rgba(${ir}, ${ig}, ${ib}, ${a})`;
   const tokens = {
@@ -139,7 +143,60 @@ export function tintTheme(asked) {
     reply: light ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.07)', field: light ? 'rgba(255, 255, 255, 0.32)' : 'rgba(0, 0, 0, 0.22)', quote: muted,
     press: ink, 'press-ink': base, ...code, ...state,
   };
-  return { hex, base, light, stops: paper, tokens, lifted: base !== hex };
+  // Pop: the second colour as the Panel themes have it, near the opposite of the paper and as vivid as a screen shows,
+  // for titles, what is pressed and the small marks; links and text are as they were.
+  if (pop) {
+    const p = popOf(toOklch(hex)[1] < 0.02 ? null : h, light, stops);
+    Object.assign(tokens, { accent2: p.colour, press: p.colour, 'press-ink': p.ink, 'title-ink': p.colour });
+  }
+  // The thread of soft edges' stitches, as Pale Sky's are its gold: the links' colour, or the pop's when it is on.
+  tokens.stitch = pop ? tokens.accent2 : tokens.accent;
+  return { hex, base, light, stops: paper, tokens, lifted: base !== hex, pop: !!pop, glow: sheen };
+}
+
+// ---- pop and glow (24 November 2026, asked: two switches on top of the theme) -----------------------------------
+
+// Pop ("a contrasting color mathematically similar to the contrast between main and accent colors on the Panel
+// themes"): in the six Panel themes with a coloured paper, the hover ink is 120 to 178 degrees of OKLCH hue from the
+// paper (most about 165) and as saturated as sRGB allows at its lightness (0.16 to 0.28). So: the paper's hue turned
+// POP_TURN (give or take POP_LEEWAY, for the turn that keeps the most colour), the most chroma a screen shows, at a lightness that stands apart from the paper, moved further from it
+// until it is POP_BAR:1 on every colour the paper and the cloth pass through (a title is large text, a mark is not
+// text: WCAG's 3:1). With no hue to turn (a grey), the Light panel's: a shocking pink. Black or white on it, whichever
+// reads better (always over 4.5:1).
+export const POP_TURN = 165;
+export const POP_BAR = 3.05;   // 3:1, with room for the canvas's whole-number alpha and the browser's 8-bit mixing
+const POP_GREY_HUE = 345;
+export const POP_LEEWAY = 25;
+function popOf(h, light, on) {
+  // The turn from POP_TURN - POP_LEEWAY to + POP_LEEWAY (the Panel themes span 120 to 178) that keeps the most
+  // chroma once it stands POP_BAR:1 from the paper; within a little of the most, the one nearest POP_TURN.
+  // At a hue, the lightness (of those a screen can show it vivid at, on this side of the paper) that keeps the most
+  // chroma while standing POP_BAR:1 from every colour the paper passes through; none that does: the farthest from it.
+  const fit = (hue) => {
+    let best = null;
+    for (let L = light ? 0.3 : 0.6; L <= (light ? 0.76 : 0.94); L += 0.02) {
+      const colour = fromOklch([L, 0.4, hue]), chroma = toOklch(colour)[1];
+      if (on.every((p) => ratioOn(colour, p) >= POP_BAR) && (!best || chroma > best.chroma + 0.005)) best = { colour, chroma };
+    }
+    return best || { colour: fromOklch([light ? 0.3 : 0.94, 0.4, hue]), chroma: 0 };
+  };
+  const turns = h === null ? [0] : Array.from({ length: (2 * POP_LEEWAY) / 5 + 1 }, (_, i) => i * 5 - POP_LEEWAY);
+  const tried = turns.map((d) => ({ d, ...fit(h === null ? POP_GREY_HUE : (h + POP_TURN + d + 360) % 360) }));
+  const most = Math.max(...tried.map((x) => x.chroma));
+  const { colour } = tried.filter((x) => x.chroma >= most - 0.02).sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0];
+  return { colour, ink: ratio(colour, '#000000') >= ratio(colour, '#ffffff') ? '#000000' : '#ffffff' };
+}
+
+// Glow (asked with a picture: paint swatches, a fluorescent orange, pinks and greens with a gold sheen, a blue with a
+// pearl one): the cloth's lights take a sheen that moves slowly between two colours either side of the paper's hue,
+// and a soft bloom of it drifts over the page. On light paper the sheen is pale and pearly (lifting the colour); on
+// dark paper it is the colour itself, vivid, as a fluorescent paint glows. How much of it, at most, in `most`: the
+// theme's colours are measured under it, text and paper alike (`draped`, `ratioOn`).
+export const GLOW_SPREAD = 50;
+function glowOf(hex, light) {
+  const [, C, h] = toOklch(hex), c = C < 0.02 ? 0 : light ? 0.09 : 0.4;
+  const at = (dh) => fromOklch(light ? [0.97, c, h + dh] : [0.62, c, h + dh]);
+  return { a: at(GLOW_SPREAD), b: at(-GLOW_SPREAD), mid: at(0), fold: light ? 0.14 : 0.1, bloom: light ? 0.14 : 0.1, most: light ? 0.2 : 0.14 };
 }
 
 // The cloth over the paper (24 November 2026, asked: "ripples/folds/draped/drapery cloth texture, not like cross
@@ -173,22 +230,58 @@ export const DRAPE_STRENGTH = 0.08;
 /** `[shadow, light]`, each the most of opaque it reaches: light paper shows the shadows more, dark paper the lights. */
 export const drapeAlphas = (light, strength = DRAPE_STRENGTH) => [strength * (light ? 1 : 0.55), strength * (light ? 0.7 : 1)];
 const mixTo = (hex, to, a) => hexOf(rgbOf(hex).map((c) => c * (1 - a) + to * a));
-/** Each colour, then it under the cloth's deepest shadow and under its brightest light (mixed as the page lays it). */
-export const draped = (colours, light, strength = DRAPE_STRENGTH) => {
+const mixHex = (hex, to, a) => { const t = rgbOf(to); return hexOf(rgbOf(hex).map((c, i) => c * (1 - a) + t[i] * a)); };
+/**
+ * Where text stands, as surfaces `{ p, g, a }`: each colour of the paper `p`, alone and under each layer of the cloth at
+ * its strongest (`g` laid over at `a` of opaque): its deepest shadow, and its brightest light or, with a glow, its
+ * sheen at the most it reaches (either end of its colours and between, alone and with a shadow under it). The cloth
+ * is drawn over the whole page, text and all, so a colour is measured under the same layer as its paper: `ratioOn`.
+ */
+export const draped = (colours, light, strength = DRAPE_STRENGTH, sheen = null) => {
   const [d, l] = drapeAlphas(light, strength);
-  return colours.flatMap((x) => [x, mixTo(x, 0, d), mixTo(x, 1, l)]);
+  const layers = [{ g: '#000000', a: d }];
+  if (!sheen) layers.push({ g: '#ffffff', a: l });
+  else for (const g of [sheen.a, sheen.mid, sheen.b]) {
+    const both = sheen.most + d * (1 - sheen.most);   // the sheen with a shadow under it, as one layer
+    layers.push({ g, a: sheen.most }, { g: hexOf(rgbOf(g).map((c) => (c * sheen.most) / both)), a: both });
+  }
+  return colours.flatMap((p) => [{ p, g: null, a: 0 }, ...layers.map((x) => ({ p, ...x }))]);
 };
+/** A colour as it is seen on a surface of `draped`: under the surface's layer, if it has one. */
+export const seen = (x, s) => (s.g ? mixHex(x, s.g, s.a) : x);
+/** The contrast of a colour on a surface of `draped`, both under its layer. */
+export const ratioOn = (x, s) => ratio(seen(x, s), seen(s.p, s));
+const sheenAt = (sheen, x, y, t) => 0.5 + 0.5 * Math.sin(TAU * (x / 900 + y / 1300) + (TAU * t) / 120);
+/** The bloom's share at (x, y) of a page `W` × `H` px, at t s: two soft lights wandering over minutes, 0 to 1. */
+export function bloomAt(x, y, W, H, t) {
+  const r = 0.3 * Math.max(W, H), g = (cx, cy) => Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * r * r));
+  const one = g(W * (0.5 + 0.38 * Math.sin((TAU * t) / 190)), H * (0.45 + 0.32 * Math.cos((TAU * t) / 240)));
+  const two = g(W * (0.5 + 0.4 * Math.cos((TAU * t) / 270 + 2)), H * (0.55 + 0.35 * Math.sin((TAU * t) / 210 + 1)));
+  return 1 - (1 - one) * (1 - 0.7 * two);
+}
 /**
  * One frame of the cloth into `data` (an ImageData's, `w` × `h` points, each `step` px of the page), at `t` s: a
  * shadow black, a light white, each at most what `drapeAlphas` gives. The theme's colours are measured on both
  * (`draped`), so text keeps its bar wherever a fold passes under it.
  */
-export function drawDrape(data, w, h, step, t, light = true, strength = DRAPE_STRENGTH) {
+export function drawDrape(data, w, h, step, t, light = true, strength = DRAPE_STRENGTH, sheen = null) {
   const [dark, lit] = drapeAlphas(light, strength);
+  const A = sheen && rgbOf(sheen.a).map((x) => x * 255), B = sheen && rgbOf(sheen.b).map((x) => x * 255), W = w * step, H = h * step;
   for (let j = 0, k = 0; j < h; j++) {
     for (let i = 0; i < w; i++, k += 4) {
-      const s = drapeSlope(i * step, j * step, t), v = s < 0 ? 0 : 255;
-      data[k] = v; data[k + 1] = v; data[k + 2] = v; data[k + 3] = Math.round(Math.abs(s) * (s < 0 ? dark : lit) * 255);
+      const x = i * step, y = j * step, s = drapeSlope(x, y, t);
+      if (!sheen) {
+        const v = s < 0 ? 0 : 255;
+        data[k] = v; data[k + 1] = v; data[k + 2] = v; data[k + 3] = Math.round(Math.abs(s) * (s < 0 ? dark : lit) * 255);
+        continue;
+      }
+      // The sheen's colour here, and how much of it: the fold's light and the bloom together, never past `most`; a
+      // shadow under it laid as one layer under the other ("over"), so the one point holds both.
+      const m = sheenAt(sheen, x, y, t), g = [0, 1, 2].map((c) => A[c] * (1 - m) + B[c] * m);
+      const bl = bloomAt(x, y, W, H, t) * sheen.bloom, fl = s > 0 ? s * sheen.fold : 0;
+      const ag = Math.min(sheen.most, 1 - (1 - fl) * (1 - bl)), as = s < 0 ? -s * dark : 0, a = ag + as * (1 - ag);
+      for (let c = 0; c < 3; c++) data[k + c] = a ? Math.round((g[c] * ag) / a) : 0;
+      data[k + 3] = Math.round(a * 255);
     }
   }
   return data;
@@ -199,8 +292,8 @@ export function drawDrape(data, w, h, step, t, light = true, strength = DRAPE_ST
  * reduced motion, a probe), and `@keyframes ownDrift` through its stops. Text: the reader puts it in a <style> of
  * its own. The drift's animation is in index.html, so it is there before a colour is chosen; the cloth is drawn by the reader.
  */
-export function tintCss(asked) {
-  const t = tintTheme(asked);
+export function tintCss(asked, how = {}) {
+  const t = asked && typeof asked === 'object' ? asked : tintTheme(asked, how);   // a theme made already, or a colour
   const decl = Object.entries(t.tokens).map(([k, v]) => `--${k}: ${v};`).join(' ');
   const n = t.stops.length, frames = t.stops.map((s, i) => `${((i * 100) / n).toFixed(2)}% { --own: ${s}; }`).join(' ');
   return `[data-theme="custom"] { color-scheme: ${t.light ? 'light' : 'dark'}; --own: ${t.base}; --paper: var(--own); ${decl} }\n`

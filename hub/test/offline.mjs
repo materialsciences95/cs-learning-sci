@@ -3384,14 +3384,39 @@ async function ownOff(name, userAgent) {
       await p.evaluate(() => document.querySelector('#ownFavs .ownFav:last-child .ownDrop').click());
       const c3 = await look(p);
       check(c3.hex === '#ffffb6' && c3.favs.join() === '#c0e8ff', `  a favourite pressed is the colour, and × takes one out (${JSON.stringify({ hex: c3.hex, favs: c3.favs })})`);
+      // Pop and glow (asked: switches on top): pop's colour on the title and what is pressed; glow's sheen in the cloth;
+      // both kept over a reload with the server still off, and both let go of.
+      const fx = () => p.evaluate(() => {
+        const cs = getComputedStyle(document.documentElement), d = document.getElementById('drape'), h1 = document.querySelector('.pane.active .md h1');
+        let tinted = 0;
+        if (d && !d.hidden) { const px = d.getContext('2d').getImageData(0, 0, d.width, d.height).data; for (let k = 0; k < px.length; k += 4) if (px[k + 3] && !(px[k] === px[k + 1] && px[k + 1] === px[k + 2])) tinted++; }
+        return { pop: document.getElementById('ownPop').getAttribute('aria-pressed'), glow: document.getElementById('ownGlow').getAttribute('aria-pressed'),
+          accent2: cs.getPropertyValue('--accent2').trim(), press: cs.getPropertyValue('--press').trim(), title: cs.getPropertyValue('--title-ink').trim(), h1: h1 && getComputedStyle(h1).color, tinted };
+      });
+      const f0 = await fx();
+      await p.evaluate(() => { document.getElementById('ownPop').click(); document.getElementById('ownGlow').click(); });
+      await p.waitForTimeout(300);
+      const f1 = await fx();
+      check(f0.pop === 'false' && f0.glow === 'false' && !f0.tinted && f1.pop === 'true' && f1.glow === 'true' && f1.accent2 !== f0.accent2 && f1.press === f1.accent2 && f1.title === f1.accent2 && f1.tinted > 0, `  pop and glow, off at first, pressed: the pop on the titles and what is pressed, the cloth's light in a sheen (${JSON.stringify({ f0, f1 })})`);
+      await p.evaluate(() => document.getElementById('softToggle').click());
+      const thread = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--thread'));
+      await p.evaluate(() => document.getElementById('softToggle').click());
+      check(thread.includes(f1.accent2), `  with soft edges, the stitches in the pop's colour (${thread.trim()})`);
+      await start();
+      const f2 = await fx();
+      check(f2.pop === 'true' && f2.glow === 'true' && f2.accent2 === f1.accent2 && f2.tinted > 0, `  both kept over a reload with the server still off (${JSON.stringify(f2)})`);
+      await p.evaluate(() => { document.getElementById('ownPop').click(); document.getElementById('ownGlow').click(); });
+      await p.waitForTimeout(300);
+      const f3 = await fx();
+      check(f3.pop === 'false' && f3.glow === 'false' && f3.accent2 === f0.accent2 && f3.title !== f1.accent2 && !f3.tinted, `  and let go of: the theme as it was (${JSON.stringify(f3)})`);
       if (!phone) {
         await p.keyboard.press('Alt+8');
         await p.waitForSelector('.lookMenu', { timeout: 5000 });
-        const lk = await p.evaluate(() => ({ lines: [...document.querySelectorAll('.lookMenu .lookList button')].map((b) => b.dataset.value).filter((v) => v === 'yellow' || v === 'custom'), box: !!document.querySelector('.lookMenu #ownBox:not([hidden])') }));
+        const lk = await p.evaluate(() => ({ lines: [...document.querySelectorAll('.lookMenu .lookList button')].map((b) => b.dataset.value).filter((v) => v === 'yellow' || v === 'custom'), box: !!document.querySelector('.lookMenu #ownBox:not([hidden])'), fx: !!document.querySelector('.lookMenu #ownBox #ownPop') && !!document.querySelector('.lookMenu #ownBox #ownGlow') }));
         await p.evaluate(() => { const i = document.getElementById('ownHex'); i.value = '#2a1f3d'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
         await p.keyboard.press('Escape');
         const after = await look(p);
-        check(lk.lines.join() === 'yellow,custom' && lk.box && after.theme === 'custom' && after.hex === '#2a1f3d' && after.box, `  ⌘8's Look has both, and Your colour's controls; a colour chosen there is kept when it closes (${JSON.stringify({ lk, theme: after.theme, hex: after.hex })})`);
+        check(lk.lines.join() === 'yellow,custom' && lk.box && lk.fx && after.theme === 'custom' && after.hex === '#2a1f3d' && after.box, `  ⌘8's Look has both, and Your colour's controls with pop and glow; a colour chosen there is kept when it closes (${JSON.stringify({ lk, theme: after.theme, hex: after.hex })})`);
       }
     } catch (e) { check(false, `your colour, ${on}: ` + e.message.split('\n')[0]); }
     await ctx.close();
