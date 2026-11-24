@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import {
   emptyDraft, validDraft, addTags, dropTags, setFields, renameInDraft, through, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh,
   rowOf, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, overLimits, HUB_COLLS_MOST, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
-  afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern,
+  afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern, keepOne, matchSet,
 } from '../js/organize.js';
 import { keptBy, keptSays, holdsKept, withoutKept } from '../js/keptby.js';
 let n = 0, bad = 0;
@@ -211,6 +211,42 @@ check(APPLY_STEPS.indexOf('names') > APPLY_STEPS.indexOf('details') && APPLY_STE
   check(eq(exactSets({ [ATT]: { sha256: SHA, size: 9 }, [CV]: { sha256: SHA, size: 9 } }), []) && eq(exactSets({ [ATT]: { sha256: SHA, size: 9 }, [CV]: { sha256: SHA, size: 9 }, 'old/cv.pdf': { sha256: SHA, size: 9 } })[0].paths, ['old/cv.pdf', CV]), 'never a member of a set of exact copies');
   check(keeperOf([ATT, 'a/b/c/deep.pdf']) === 'a/b/c/deep.pdf', 'never the copy "kept" of a set (so never what the others are taken off for)');
   check(filterRows([row, mine], { show: 'untagged' }).length === 0 && eq(filterRows([row, mine], { q: 'kept by the job' }).map((r) => r.path), [ATT]), 'not among the files with no tag; found by whose it is');
+}
+
+// ---- exact copies made the same, or made one (24 November 2026, asked) --------------------------------------------
+{
+  const H = 'b'.repeat(64), md = emptyDraft(1);
+  const tagsOf = { 'x/a.pdf': [{ tag: 'papers', how: 'folder' }], 'y/a.pdf': [{ tag: 'raft', how: 'own' }], 'z/a.pdf': [] };
+  const detailsOf = { 'x/a.pdf': { title: 'Raft' }, 'y/a.pdf': { title: 'raft (copy)', artist: 'Ongaro' }, 'z/a.pdf': {} };
+  const ctx = { draft: md, tags: (p) => tagsOf[p], details: (p) => detailsOf[p] };
+  const rows = ['x/a.pdf', 'y/a.pdf', 'z/a.pdf'].map((p) => rowOf({ path: p, size: 9 }, ctx));
+  const made = matchSet(md, rows, 'x/a.pdf');
+  check(eq(md.add['x/a.pdf'], ['raft']) && eq(md.add['y/a.pdf'], ['papers']) && eq(md.add['z/a.pdf'], ['papers', 'raft']), `the same tags on every copy (${JSON.stringify(md.add)})`);
+  check(eq(md.meta['y/a.pdf'], { title: 'Raft' }) && eq(md.meta['z/a.pdf'], { title: 'Raft', artist: 'Ongaro' }) && eq(md.meta['x/a.pdf'], { artist: 'Ongaro' }), `the kept one's details win, a field one copy has given to all (${JSON.stringify(md.meta)})`);
+  check(made === 8, `counted (${made})`);
+  const again = ['x/a.pdf', 'y/a.pdf', 'z/a.pdf'].map((p) => rowOf({ path: p, size: 9 }, ctx));
+  check(matchSet(md, again, 'x/a.pdf') === 0, 'made the same twice: nothing more');
+  for (const p of ['x/a.pdf', 'y/a.pdf', 'z/a.pdf']) keepHash(md, p, { sha256: H, size: 9 });
+  keepOne(md, 'x/a.pdf', ['x/a.pdf', 'y/a.pdf', 'z/a.pdf']);
+  check(eq(md.remove, ['y/a.pdf', 'z/a.pdf']) && md.carry['y/a.pdf'] === 'x/a.pdf' && !('x/a.pdf' in md.carry), 'keep one: the others taken off, their notes to go on the one kept');
+  const nOf = { 'y/a.pdf': 2 };
+  let plan = planApply(md, { exists: () => true, notes: (p) => nOf[p] || 0, tags: (p) => tagsOf[p], details: (p) => detailsOf[p] });
+  check(eq(plan.remove, ['y/a.pdf', 'z/a.pdf']) && eq(plan.carry, [{ from: 'y/a.pdf', to: 'x/a.pdf' }]) && !plan.keepNotes.length, `a copy with notes is taken off once its notes go on the kept one (${JSON.stringify(plan.carry)})`);
+  keepHash(md, 'y/a.pdf', { sha256: 'c'.repeat(64), size: 9 });
+  plan = planApply(md, { exists: () => true, notes: (p) => nOf[p] || 0 });
+  check(eq(plan.keepNotes, ['y/a.pdf']) && !plan.carry.length, 'not when what was checked says they differ: it stays, with its notes');
+  keepHash(md, 'y/a.pdf', { sha256: H, size: 9 });
+  plan = planApply(md, { exists: (p) => p !== 'x/a.pdf', notes: (p) => nOf[p] || 0 });
+  check(eq(plan.keepNotes, ['y/a.pdf']), 'not when the one kept is gone from the hub');
+  const back = validDraft(keepable(md));
+  check(back.carry['y/a.pdf'] === 'x/a.pdf', 'kept and read back');
+  check(changeLines(md).find((l) => l.kind === 'remove' && l.paths[0] === 'y/a.pdf')?.to === 'x/a.pdf', 'its line says where the notes go');
+  dropChange(md, { kind: 'remove', path: 'y/a.pdf' });
+  check(!md.remove.includes('y/a.pdf') && !('y/a.pdf' in md.carry), 'taken back: kept, and nothing carried');
+  markRemove(md, ['z/a.pdf'], false);
+  check(!md.remove.length && !Object.keys(md.carry).length, 'kept after all: the same');
+  const odd = validDraft({ remove: ['a.md'], carry: { 'a.md': 'a.md', 'b.md': 'c.md' } });
+  check(!Object.keys(odd.carry).length, 'a carry onto itself, or for a copy not taken off, is dropped when read');
 }
 
 console.log(`${n - bad} of ${n} checks passed`);

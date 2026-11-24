@@ -316,6 +316,15 @@ run() { # run <port> <root> <log>: the request script
   req "carry needs to"        body -X POST "${J[@]}" -d '{"notes":[{"id":"carrysrc01"}]}' "$B/api/notes/carry"
   req "carried and originals" body "$B/api/notes"
   echo "the reply's copy answers the note's copy: $(curl -s -b "$JAR" "$B/api/notes" | "$PY" -c 'import sys,json; n=json.load(sys.stdin); c=[x for x in n if x.get("from")]; note=[x for x in c if x["from"]["id"]=="carrysrc01"][0]; rep=[x for x in c if x["from"]["id"]=="carryrep01"][0]; print("yes" if rep.get("replyTo")==note["id"] and note["id"]!="carrysrc01" else "no")')"
+  # Notes moved to an exact copy (Organize's "keep one"): checked by SHA-256, ids kept; then moved back, the copy gone.
+  cp "$R/a/1-doc.md" "$R/a/1-twin.md"
+  req "move notes, not the same" body -X POST "${J[@]}" -d '{"from":"a/1-doc.md","to":"a/2-doc.md"}' "$B/api/notes/move"
+  req "move notes, no such file" body -X POST "${J[@]}" -d '{"from":"a/1-doc.md","to":"a/none.md"}' "$B/api/notes/move"
+  req "move notes, one file"   body -X POST "${J[@]}" -d '{"from":"a/1-doc.md","to":"a/1-doc.md"}' "$B/api/notes/move"
+  req "move notes"             body -X POST "${J[@]}" -d '{"from":"a/1-doc.md","to":"a/1-twin.md"}' "$B/api/notes/move"
+  echo "moved, ids kept: $(curl -s -b "$JAR" "$B/api/notes" | "$PY" -c 'import sys,json; n=json.load(sys.stdin); print(sorted(x["id"] for x in n if x["doc"]=="a/1-twin.md")[:3], sum(1 for x in n if x["doc"]=="a/1-doc.md"))')"
+  req "move notes back"        body -X POST "${J[@]}" -d '{"from":"a/1-twin.md","to":"a/1-doc.md"}' "$B/api/notes/move"
+  rm -f "$R/a/1-twin.md"
 
   req "rename title"          body -X PUT "${J[@]}" -d '{"title":"  Renamed   Title "}' "$B/api/config"
   req "front after rename"    body "$B/api/doc?path=FRONTPAGE.md"

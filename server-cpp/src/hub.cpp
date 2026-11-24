@@ -7025,6 +7025,52 @@ static http::Response answer(http::Request &req) {
     if (cJSON_GetArraySize(out.p) && !write_notes(notes.p)) return http::error(500, "could not save");
     return json_response(out.p);
   }
+  // Notes moved to an exact copy (24 November 2026, asked: "replace them all with one … so notes dont get lost on
+  // different versions"): { "from", "to" }, two files of the same bytes, checked here by their SHA-256. Every note on
+  // `from` (a book's: on its pages too) is put on `to` as it is, its id, anchors, replies and links unchanged: the
+  // words are where they were, byte for byte. Nothing else of the note changes. → { "moved": n }. 409 when the two are
+  // not the same bytes, 404 when either is not there (or is locked to this device).
+  if (p == "/api/notes/move" && m == "POST") {
+    string raw;
+    if (int bad = json_body(req, raw)) return body_error(bad);
+    Json body(cJSON_Parse(raw.c_str()));
+    Strings fp, tp;
+    if (!cJSON_IsObject(body.p) || !clean_parts(str_of(body.p, "from"), fp, true) || !clean_parts(str_of(body.p, "to"), tp, true)) return http::error(400, "from and to required");
+    const string from = join(fp), to = join(tp);
+    if (from == to) return http::error(400, "from and to are one file");
+    if (hidden_from(device, from) || hidden_from(device, to) || kept_by_another(from) || kept_by_another(to)) return http::error(404, "no such file");
+    string hex[2];
+    const string rels[2] = {from, to};
+    for (int i = 0; i < 2; i++) {
+      const string abs = ROOT + "/" + rels[i];
+      struct stat st;
+      if (!inside(abs) || ::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return http::error(404, "no such file");
+      const unsigned long long size = static_cast<unsigned long long>(st.st_size);
+      hex[i] = indexed_hex(ROOT, rels[i], size, static_cast<long long>(st.st_mtime));
+      if (hex[i].empty()) hex[i] = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
+      if (hex[i].empty()) return http::error(500, "could not read the file");
+    }
+    if (hex[0] != hex[1]) return http::error(409, "not the same bytes");
+    std::lock_guard<std::mutex> g(store_lock);
+    bool intact;
+    Json notes(read_notes(intact));
+    if (!intact) return damaged_error("notes.json");
+    int moved = 0;
+    cJSON *n;
+    cJSON_ArrayForEach(n, notes.p) {
+      const string doc = str_of(n, "doc");
+      string now;
+      if (doc == from) now = to;
+      else if (starts_with(doc, from + "/")) now = to + doc.substr(from.size());   // a page of a book
+      else continue;
+      set_str(n, "doc", now);
+      moved++;
+    }
+    if (moved && !write_notes(notes.p)) return http::error(500, "could not save");
+    Json out(cJSON_CreateObject());
+    cJSON_AddNumberToObject(out.p, "moved", moved);
+    return json_response(out.p);
+  }
   if (starts_with(p, "/api/notes/") && (m == "PUT" || m == "DELETE")) {
     string id = p.substr(11);
     // The body is read before the lock is taken, so a slow sender holds nobody else up.

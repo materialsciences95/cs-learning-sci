@@ -1,3 +1,11 @@
+## Organize: done folders folded, duplicates made the same or made one (24 November 2026, asked; `REVIEW.md` 184)
+
+Asked: folders done shown as done but still found elsewhere; duplicates given the same metadata by one clear button, or replaced by one without losing notes.
+
+- [x] Folders → tags: those held by their tag fold into one closed "Done" line at the foot.
+- [x] Duplicates: "Make them the same" on every set (tags and details), "Keep only <name>" on exact copies (the rest taken off, notes moved: `POST /api/notes/move`, checked by SHA-256).
+- [ ] Not done: rewriting a note's picture link (`![](path)`) that points at a copy taken off; a browser check of Apply moving real notes; `test:offline`; Windows; the iPhone.
+
 ## No limit on the tags (24 November 2026, asked; `REVIEW.md` 183)
 
 Asked: "fix this One known gap remains: a tag sent by a script or an old page still stops at 2,000 items without warning. - dont want any limits on tags especially since theyre folders now".

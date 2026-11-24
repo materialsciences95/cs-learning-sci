@@ -4950,7 +4950,7 @@ const checks = [
     const dupSet = 'dup one.txt';
     await until(p, (n) => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes(n)), dupSet, 15000);
     check(t, await p.evaluate((n) => [...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).textContent.includes('dup two.txt'), dupSet), 'the two files the reader does not list are in the table too, and found to be one by content');
-    await p.evaluate((n) => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click(), dupSet);
+    await p.evaluate((n) => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).querySelectorAll('button')].find((b) => /^Keep only /.test(b.textContent)).click(), dupSet);
     await until(p, (n) => /taken off when applied/.test([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n))?.textContent || ''), dupSet);
     check(t, true, 'exact copies found by the hub’s SHA-256; the copy not kept is to be taken off');
     const dupText = await p.evaluate((n) => [...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).textContent, dupSet);
@@ -5056,7 +5056,7 @@ const checks = [
     await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
     await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')), undefined, 15000);
-    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click());
+    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')).querySelectorAll('button')].find((b) => /^Keep only /.test(b.textContent)).click());
     await tab('Changes');
     const none = await until(p, () => { const k = document.querySelector('#organize .orgKept'); return !!k && !k.querySelector('li') && /Nothing yet/.test(k.textContent); }).then(() => true, () => false);
     check(t, none, 'before the first Apply: nothing kept from before, and the dialog says the next Apply keeps it');
@@ -5245,9 +5245,9 @@ const checks = [
     await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
     // All three in the set before its button is pressed: the hub checks them one at a time and the set is drawn as each
-    // comes, so with two checked it is a set of two, and "Take off the 1 other copy" would mark one copy, not two.
+    // comes, so with two checked it is a set of two, and "Keep only" would mark one copy, not two.
     await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && ['c1.txt', 'c2.txt', 'c3.txt'].every((f) => x.textContent.includes(f))), undefined, 15000);
-    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt')).querySelectorAll('button')].find((b) => /Take off the 2 other copies/.test(b.textContent)).click());
+    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt')).querySelectorAll('button')].find((b) => /^Keep only /.test(b.textContent)).click());
     await until(p, () => ([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt'))?.textContent.match(/taken off when applied/g) || []).length === 2);
     await tab('Changes');
     const press = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
