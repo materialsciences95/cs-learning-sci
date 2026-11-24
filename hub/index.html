@@ -2462,6 +2462,31 @@
     #quickRow button[hidden] { display: none; }
     #quickRow button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
     #quickRow .n:not(:empty) { position: absolute; top: -4px; right: -4px; min-width: 16px; padding: 0 4px; border-radius: var(--r-box); background: var(--shade); color: var(--ink); font: var(--fs-xs)/16px var(--head); text-align: center; }
+    /* Quick buttons below (24 November 2026, asked; body.qbar, view.quickBar, placeBar in app.js): the top bar is back
+       and the page's name, lower; the list's button, find, the notes and ⋯ are moved into the quick row, which is out on
+       a document too; the tab before and the next one greyed where there is none, with how many tabs lie each way. */
+    body.qbar #mobileBar { padding-top: 2px; padding-bottom: 2px; }
+    body.qbar #mobileBar button { min-height: 36px; min-width: 36px; }
+    body.qbar #quickRow button[data-key="find"], body.qbar #quickRow button[data-key="notes"] { display: none; }
+    body.qbar #quickRow { gap: 4px; }
+    body.qbar #quickRow button { width: 34px; height: 34px; padding: 6px; }
+    #quickRow #mFiles, #quickRow #mMore { padding: 0; font-size: 18px; line-height: 1; }
+    #quickRow #mFiles svg { width: 18px; height: 18px; vertical-align: -3px; }
+    #quickRow #mFind { width: auto; padding: 0 8px; font: 600 var(--fs-xs) var(--head); letter-spacing: .04em; }
+    #quickRow #mNotes { font-size: 0; --notes-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v11H9l-5 4z'/%3E%3C/svg%3E"); }
+    #quickRow #mNotes::before { content: ''; display: block; width: 100%; height: 100%; background: currentColor; -webkit-mask: var(--notes-ic) center / contain no-repeat; mask: var(--notes-ic) center / contain no-repeat; }
+    #quickRow #mNotes[data-n]:not([data-n=""])::after { content: attr(data-n); position: absolute; top: -4px; right: -4px; min-width: 16px; padding: 0 4px; border-radius: var(--r-box); background: var(--shade); color: var(--ink); font: var(--fs-xs)/16px var(--head); text-align: center; }
+    #quickRow button:disabled { opacity: .35; }
+    #quickRow button[data-key$="Tab"] .n:not(:empty) { background: none; color: var(--muted); }
+    /* The page's name swiped sideways goes to the tab beside it (stepTab): a faint ‹ or › says there is one that way. */
+    #mobileBar #mHead { position: relative; }
+    #mHead .swipeL, #mHead .swipeR { position: absolute; top: 50%; transform: translateY(-50%); color: var(--muted); opacity: .45; font: 400 var(--fs-xs) var(--head); pointer-events: none; }
+    #mHead .swipeL { left: 0; }
+    #mHead .swipeR { right: 0; }
+    #mHead .swipeL[hidden], #mHead .swipeR[hidden] { display: none; }
+    /* Find in this page lies on the document, under the top bar (placeFind), faint until something is typed in it. */
+    .mg-find:has(.mg-fd-box:placeholder-shown) { opacity: .6; }
+    .mg-find:has(.mg-fd-box:placeholder-shown):focus-within { opacity: .7; }
     #quickSay:not([hidden]) { display: flex; align-items: center; gap: 8px; position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 3; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); font: var(--fs-m) var(--head); box-shadow: 0 4px 12px rgba(0, 0, 0, .12); }
     #quickSay span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #mHead.nudge { transform: translateX(4px); transition: transform .12s; }
@@ -2967,7 +2992,7 @@
         <div class="label">Text</div>
         <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
         <div class="label">Getting around</div>
-        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="fullToggle" title="On a phone, a document or a book opens full screen: the top bar away. The corners over the page's top left bring it back for that document, or put it away again. This device only">documents full screen</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="keysBtn" title="Every keyboard shortcut, and the flyout's keys (?)">keyboard shortcuts…</button></div></div>
+        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="fullToggle" title="On a phone, a document or a book opens full screen: the top bar away. The corners over the page's top left bring it back for that document, or put it away again. This device only">documents full screen</button><button id="qbarToggle" title="On a phone, the buttons are in one row over the note box (the list, find, notes, the tabs, ⋯), always out, and the top bar holds only back and the page's name. This device only">quick buttons below</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="keysBtn" title="Every keyboard shortcut, and the flyout's keys (?)">keyboard shortcuts…</button></div></div>
       </div>
       <div class="label">Connection</div>
       <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>

@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,held,writings,wrjoin,keys,quick,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,held,writings,wrjoin,keys,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -2986,6 +2986,93 @@ async function wrJoinOff(name, userAgent, phone) {
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
 
+// Quick buttons below (part "qbar", 24 November 2026, asked): on a phone with the setting on (its default), the top bar
+// is back and the page's name only, lower; the list's button, "find", the notes and ⋯ are in the quick row, out on a
+// document without ⚡ and staying out as the tabs are stepped through; ‹ greyed with no tab before, › with how many after,
+// and the faint ones beside the name the same; find in the page lies under the top bar, faint until something is typed;
+// the setting off puts the top bar back as it was. The hub's process stopped.
+async function qbarOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading with keys\n\n' + Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} is here so that the page is long enough to be scrolled on a phone.`).join('\n\n') + '\n');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', quickBar: true, ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const settle = (ms = 400) => p.waitForTimeout(ms);
+  const shown = (id) => `(() => { const e = document.getElementById('${id}'); return !!e && !!e.offsetParent && getComputedStyle(e).display !== 'none'; })()`;
+  const look = () => p.evaluate(() => {
+    const vis = (e) => !!e && !!e.offsetParent && getComputedStyle(e).display !== 'none';
+    const bar = document.getElementById('mobileBar'), row = document.getElementById('quickRow');
+    const btn = (k) => row.querySelector(`[data-key="${k}"]`);
+    return {
+      top: [...bar.children].filter(vis).map((b) => b.id), barH: Math.round(bar.getBoundingClientRect().height),
+      row: vis(row) && !row.classList.contains('folded'), first: [...row.children].filter(vis)[0]?.id || '', last: [...row.children].filter(vis).at(-1)?.id || '',
+      find: document.getElementById('mFind').textContent, inRow: ['mFiles', 'mFind', 'mNotes', 'mMore'].every((id) => document.getElementById(id).parentElement === row),
+      prev: { off: btn('prevTab').disabled, n: btn('prevTab').querySelector('.n').textContent }, next: { off: btn('nextTab').disabled, n: btn('nextTab').querySelector('.n').textContent },
+      swipe: [vis(document.querySelector('#mHead .swipeL')), vis(document.querySelector('#mHead .swipeR'))],
+      quickBtn: vis(document.getElementById('bareQuick')),
+    };
+  });
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.click('#settingsBtn').catch(() => {});
+    await settle(300);
+    const keep = p.locator('button', { hasText: 'keep all documents' });
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000).catch(() => {});
+    await settle(800);
+    await stopHub();
+    await start('kept/reading.md');
+    await until(() => document.querySelectorAll('#panes .pane.active article p').length >= 2, null, 20000);
+    await settle(600);
+    const one = await look();
+    if (shots) await p.screenshot({ path: join(shots, 'qbar-one.png') });
+    check(one.top.join() === 'mBack,mHead' && one.barH <= 44 && one.row && one.first === 'mFiles' && one.last === 'mMore' && one.find === 'find' && one.inRow && !one.quickBtn,
+      `the top bar holds back and the page's name, lower; the row is out on a document, the list's button first, "find" in letters, ⋯ last (${JSON.stringify(one)})`);
+    // Two tabs: the apps' Music.
+    await p.tap('#quickRow [data-key="apps"]');
+    await until(() => document.querySelector('#gate:not([hidden]) .appCard'));
+    await p.evaluate(() => { const c = [...document.querySelectorAll('#gate .appCard')].find((x) => /^Music$/.test(x.querySelector('.pickName')?.textContent || '')) || document.querySelector('#gate .appCard'); c.click(); });
+    await until(() => document.querySelectorAll('#panes .pane.active .tab').length >= 2, null, 10000).catch(() => {});
+    await p.evaluate(() => document.querySelector('#panes .pane.active .tab[title="kept/reading.md"]')?.click());
+    await settle(800);
+    const first = await look();
+    check(first.prev.off && !first.prev.n && !first.next.off && first.next.n === '1' && !first.swipe[0] && first.swipe[1],
+      `on the first of two tabs, ‹ is greyed and › says 1, and only a faint › is beside the name (${JSON.stringify({ prev: first.prev, next: first.next, swipe: first.swipe })})`);
+    await p.tap('#quickRow [data-key="nextTab"]');
+    await settle(800);
+    const second = await look();
+    check(second.row && !second.prev.off && second.prev.n === '1' && second.next.off && second.swipe[0] && !second.swipe[1],
+      `› goes on and the row stays out for going back at once; now ‹ says 1 and › is greyed (${JSON.stringify({ row: second.row, prev: second.prev, next: second.next, swipe: second.swipe })})`);
+    await p.tap('#quickRow [data-key="prevTab"]');
+    await settle(800);
+    // Find in the page: under the top bar, faint until something is typed.
+    await p.tap('#mFind');
+    await until(() => { const f = document.querySelector('.mg-find'); return f && !f.hidden; }, null, 8000);
+    await settle(300);
+    const empty = await p.evaluate(() => { const f = document.querySelector('.mg-find'), r = f.getBoundingClientRect(); return { v: document.documentElement.style.getPropertyValue('--mg-find-top'), cs: getComputedStyle(f).top, n: document.querySelectorAll('.mg-find').length, cls: f.className, top: Math.round(r.top), bar: Math.round(document.getElementById('mobileBar').getBoundingClientRect().bottom), o: +getComputedStyle(f).opacity }; });
+    await p.keyboard.type('Paragraph 3');
+    await settle(400);
+    const typed = await p.evaluate(() => +getComputedStyle(document.querySelector('.mg-find')).opacity);
+    if (shots) await p.screenshot({ path: join(shots, 'qbar-find.png') });
+    check(empty.top >= empty.bar && empty.o < 1 && typed === 1, `find in the page lies under the top bar (${JSON.stringify(empty)}), faint while empty (${empty.o}), clear once typed in (${typed})`);
+    await p.keyboard.press('Escape');
+    // The setting off: the top bar as it was.
+    await p.evaluate(() => document.getElementById('qbarToggle').click());
+    await settle(300);
+    const off = await look();
+    check(off.top.includes('mFiles') && off.top.includes('mNotes') && off.top.includes('mMore') && !off.inRow, `"quick buttons below" off: the list's button, the notes and ⋯ are in the top bar again (${off.top.join(', ')})`);
+  } catch (e) { check(false, 'qbar: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
+
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 // Keyboard shortcuts (part "keys", 22 November 2026): on a computer, with the server's process stopped, over what this
 // device kept: the flyout's keys (its letters shown; → then Enter highlights in the next colour; A highlights and
@@ -3687,6 +3774,8 @@ try {
   if (runs('keys')) await keysOff('[keys] ');
   if (runs('quick')) await quickOff('[quick, a phone] ', null);
   if (runs('quick')) await quickOff('[quick, as an iPhone] ', IPHONE);
+  if (runs('qbar')) await qbarOff('[quick buttons below, a phone] ', null);
+  if (runs('qbar')) await qbarOff('[quick buttons below, as an iPhone] ', IPHONE);
   if (runs('spread')) await spreadOff('[across pages, a computer] ', null, false);
   if (runs('spread')) await spreadOff('[across pages, a phone] ', null, true);
   if (runs('spread')) await spreadOff('[across pages, as an iPhone] ', IPHONE, true);
