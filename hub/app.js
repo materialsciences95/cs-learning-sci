@@ -27,6 +27,7 @@ import { compile as compileName, partsOf as nameParts, plan as namePlan, format 
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
+import { tintCss, tintTheme, cleanHex, addFavourite, removeFavourite, cleanFavourites, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
@@ -256,7 +257,7 @@ const resolve = (base, rel) => decodeURIComponent(new URL(rel, 'http://x/' + bas
 // was cleared or forgets when it is closed, the reader opened at another address, a new device) starts from what
 // the server has. So the look outlasts a browser that forgets it. `fresh` notes, before anything is written,
 // which of them this device has not chosen; what it has chosen is never overruled by the server.
-const fresh = { theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null, contrast: store.get('contrast') == null,
+const fresh = { own: store.get('ownColour') == null, theme: store.get('theme') == null, font: store.get('font') == null, view: store.get('view') == null, contrast: store.get('contrast') == null,
   panes: store.get('themeMode') == null && store.get('themeOne') == null && store.get('themeSide') == null && store.get('themeMiddle') == null && store.get('themeRight') == null && store.get('themeFrame') == null };
 let lookReady = false, lookTimer = 0;   // nothing is sent while the reader is starting: nothing has been chosen yet
 function pushLook() {
@@ -265,7 +266,7 @@ function pushLook() {
   lookTimer = setTimeout(() => {
     if (!net.online || hub.url) return;
     const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeMode,
-      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, themeFrame: $('themeFrame').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast };
+      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, themeFrame: $('themeFrame').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast, own: ownHex.slice(1) };
     api('/api/config', 'PUT', { look }).catch(() => {});
   }, 1200);
 }
@@ -274,6 +275,7 @@ function adoptLook() {
   const look = hub.url ? null : config.look;
   if (look) {
     if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
+    if (fresh.own && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
     if (fresh.theme && (look.theme === HC_FROM || [...$('theme').options].some((o) => o.value === look.theme))) setTheme(look.theme);
     if (fresh.font && FONTS.includes(look.font)) setFont(look.font);
     if (fresh.panes) {
@@ -572,6 +574,74 @@ function setContrast(on, keep = true) {
 }
 $('contrastToggle').onclick = () => setContrast(!contrast);
 
+// Your colour (24 November 2026, asked: "user puts a color in, and it makes a slow gradient just like sun sound… the
+// gradient just varies in a nice way around the hexcode chosen", "and user can save hexcodes as favorites"; "by moving
+// I mean an animation around the chosen color, similar to what sun-sound theme does"). The theme `custom`: its paper
+// moves around one colour as Sun Sound's moves through its own, with a cloth over it (index.html, "Your colour"); what
+// it is, from the colour, is worked out on the device by js/tint.js and written into <style id="ownTheme">. The colour
+// is kept on this device and sent with the look (`own`, the hex without its '#', as the hub keeps only letters and
+// digits there); the favourites are kept on this device alone (`ownFavs`), up to FAVOURITES_MOST, newest first. Its
+// controls (#ownBox) are in the settings, under the theme, while some part of the reader is in it, and in ⌘8 always.
+let ownHex = cleanHex(store.get('ownColour')) || OWN_DEFAULT;
+let ownFavs = cleanFavourites(store.get('ownFavs'));
+let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
+function ownStyle() {
+  let st = document.getElementById('ownTheme');
+  if (!st) { st = document.createElement('style'); st.id = 'ownTheme'; document.head.append(st); }
+  st.textContent = tintCss(ownHex);
+}
+// The controls drawn again: the colour, its hex (not while it is being typed in), "☆ favourite" pressed when it is one,
+// the favourites, and a line when a mid colour was lifted or deepened so text reads on it.
+function paintOwn() {
+  const box = $('ownBox'), t = tintTheme(ownHex);
+  $('ownPick').value = ownHex;
+  if (document.activeElement !== $('ownHex')) { $('ownHex').value = ownHex; $('ownHex').removeAttribute('aria-invalid'); }
+  const fav = ownFavs.includes(ownHex);
+  $('ownSave').setAttribute('aria-pressed', fav);
+  $('ownSave').textContent = fav ? '★ favourite' : '☆ favourite';
+  $('ownSave').title = fav ? 'Take this colour out of the favourites' : 'Keep this colour among the favourites, on this device';
+  $('ownFavs').replaceChildren(...ownFavs.map((h) => {
+    const line = el('span', 'ownFav'), use = el('button', 'ownUse'), drop = el('button', 'ownDrop', '×'), sw = el('i');
+    line.setAttribute('role', 'listitem');
+    if (h === ownHex) line.setAttribute('aria-current', 'true');
+    sw.style.background = h;
+    use.type = drop.type = 'button';
+    use.append(sw, h);
+    use.title = 'Use ' + h;
+    use.onclick = () => setOwn(h);
+    drop.title = drop.ariaLabel = 'Take ' + h + ' out of the favourites';
+    drop.onclick = () => { ownFavs = removeFavourite(ownFavs, h); store.set('ownFavs', ownFavs); paintOwn(); };
+    line.append(use, drop);
+    return line;
+  }));
+  $('ownSays').textContent = t.lifted ? `Text does not read well enough on ${t.hex}, so the paper moves around ${t.base}, the nearest colour it does.` : '';
+  for (const sw of document.querySelectorAll('.lookList [data-value="custom"] .lookSw')) Object.assign(sw.style, { background: t.base, color: t.tokens.ink, borderColor: t.tokens.accent });
+  if (!box.closest('.lookMenu')) box.hidden = !document.querySelector('[data-theme="custom"]');
+}
+// A colour chosen: the theme made from it, and the reader put in it if no part of it is yet.
+function setOwn(hex, keep = true) {
+  const h = cleanHex(hex);
+  if (!h) return;
+  ownHex = h;
+  if (keep) store.set('ownColour', h);
+  ownStyle();
+  if (keep && !document.querySelector('[data-theme="custom"]')) setTheme('custom');
+  else { applyContrast(); dressBooks(); }
+  paintOwn();
+  ownChosen?.();
+  if (keep) pushLook();
+}
+// The colour well sends a colour at every step of a drag: one a frame is made into a theme, the last always.
+let ownFrame = 0, ownNext = null;
+function ownSoon(h) { ownNext = h; if (!ownFrame) ownFrame = requestAnimationFrame(() => { ownFrame = 0; setOwn(ownNext); }); }
+$('ownPick').addEventListener('input', () => ownSoon($('ownPick').value));
+$('ownPick').addEventListener('change', () => setOwn($('ownPick').value));
+$('ownHex').addEventListener('input', () => { const h = cleanHex($('ownHex').value); $('ownHex').setAttribute('aria-invalid', !h && $('ownHex').value.trim() !== ''); if (h) ownSoon(h); });
+$('ownHex').addEventListener('change', () => { if (cleanHex($('ownHex').value)) setOwn($('ownHex').value); $('ownHex').value = ownHex; $('ownHex').removeAttribute('aria-invalid'); });
+$('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('ownHex').dispatchEvent(new Event('change')); } });
+$('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
+ownStyle();
+
 function setTheme(t, keep = true) {
   if (t === HC_FROM) { t = 'plain'; keep = true; if (!contrast) setContrast(true); }   // the old High contrast theme: Plain with the switch on
   document.documentElement.dataset.theme = t;
@@ -579,6 +649,7 @@ function setTheme(t, keep = true) {
   if (keep) { store.set('theme', t); pushLook(); }
   applyContrast();
   dressBooks();
+  paintOwn();
 }
 $('theme').onchange = () => setTheme($('theme').value);
 setTheme({ focus: 'sun-sound' }[store.get('theme')] || store.get('theme') || 'plain', !fresh.theme);   // "Focus Aid" was renamed
@@ -615,6 +686,7 @@ function applyPaneThemes() {
   applyFrameTheme();
   applyContrast();
   dressBooks();
+  paintOwn();
   pushLook();
 }
 // The frame (21 November 2026, asked: "greater control over the outer theme of the nav and all of that"): the bars at
@@ -3532,15 +3604,24 @@ function keepBtn(path, same = null) {   // same: the paths a folded card stands 
 // copies leave it be, and where its keep mark was (its tab, its line in the list, the ⋯ menu, the line under the
 // library's title) a mark says it stays here, and pressed opens a small flyout of the connection (statusFlyout): this
 // device's network, the server, and when the server last answered (sawServer). REVIEW.md 121.
-const pinned = (path) => !!path && path === config.front && !!docOf(path) && canKeep(path) && !isPending(path) && !gateOf(path);
+// The main front page's pictures (hub.json's "frontPics", chosen by the user for every device) stay the same way (24
+// November 2026, asked: "all of the hub's frontpage pictures that user selected always auto-download to each device"):
+// each kept by itself wherever the hub is in reach, read back before it counts, never offered for removal while it is
+// chosen; let go of from the pictures, it is a copy like any other. A refusal for want of room stops the rest and is said
+// (noteRefusal, through keepCopy), as auto-download does.
+const isFrontPic = (path) => isImage(path) && (config.frontPics || []).includes(path);
+const pinned = (path) => !!path && (path === config.front || isFrontPic(path)) && !!docOf(path) && canKeep(path) && !isPending(path) && !gateOf(path);
 let pinning = false;
 async function pinFront() {
-  const p = config.front;
-  if (!net.online || pinning || !pinned(p)) return;
+  if (!net.online || pinning) return;
   pinning = true;
   try {
-    if (!kept.has(p)) await keepCopy(p);   // read back before it counts as kept; a refusal is said as any other (noteRefusal)
-    else { const rec = await idb.get('docs', keyOf(p)).catch(() => null); if (rec?.text != null) await keepParts(p, rec.text); }   // its pictures and styles, any missing
+    const p = config.front;
+    if (pinned(p)) {
+      if (!kept.has(p)) await keepCopy(p);   // read back before it counts as kept; a refusal is said as any other (noteRefusal)
+      else { const rec = await idb.get('docs', keyOf(p)).catch(() => null); if (rec?.text != null) await keepParts(p, rec.text); }   // its pictures and styles, any missing
+    }
+    for (const pic of (config.frontPics || []).filter((x) => x !== p && pinned(x) && !kept.has(x))) if ((await keepCopy(pic)) === 'room') break;   // no room: the rest would fail the same way, and it is said once
   } finally { pinning = false; }
 }
 // When the server last answered this device (for the hub being looked at), kept on the device so it outlives a reload.
@@ -23206,7 +23287,7 @@ function chooseFrontPics() {
     find.oninput = () => { const q = find.value.trim().toLowerCase(); for (const [p, b] of cells) b.hidden = !!q && !p.toLowerCase().includes(q); };
     saveB.onclick = async () => {
       saveB.disabled = true;
-      try { config = ours(await api('/api/config', 'PUT', { frontPics: picked })); store.set(configSlot(), config); closeGate(); for (let i = 0; i < views.length; i++) for (const b of views[i].body.querySelectorAll('.frontPics')) drawFrontPics(b); }
+      try { config = ours(await api('/api/config', 'PUT', { frontPics: picked })); store.set(configSlot(), config); closeGate(); pinFront(); for (let i = 0; i < views.length; i++) for (const b of views[i].body.querySelectorAll('.frontPics')) drawFrontPics(b); }
       catch (e) { say.textContent = e.offline ? 'The pictures are kept on the hub: it is out of reach just now.' : e.message; saveB.disabled = false; }
     };
     clear.onclick = () => { picked.length = 0; paint(); };
@@ -23830,8 +23911,11 @@ function showLook() {
         btns.push(b);
         list.append(b);
       }
-      section(g.name).append(list);
+      const sec = section(g.name);
+      sec.append(list);
+      if (g.items.some((it) => it.value === 'custom')) { const own = el('div', 'setGroup'), box = $('ownBox'); lend(box, own); box.hidden = false; sec.append(own); }   // Your colour's controls, under its line
     }
+    ownChosen = () => { themeWas = sel.value; mark(); };   // a colour chosen here puts the reader in it, and keeps it
     const panes = el('div', 'setGroup');
     for (const id of ['themeMode', 'themeSide', 'themeMiddle', 'themeRight', 'themeFrame']) lend($(id), panes);
     section('Panes and frame').append(panes);
@@ -23854,7 +23938,7 @@ function showLook() {
   }, true);
   // On a touch screen the theme showing as it closes (swiped down, or "close") is kept (23 November 2026, asked: "keep
   // the theme tried"); with keys, Escape puts back the one kept.
-  gateLeave = () => { for (const [node, mark] of lent) mark.replaceWith(node); if (touch.matches && sel.value !== themeWas) setTheme(sel.value); else setTheme(themeWas, false); };
+  gateLeave = () => { ownChosen = null; for (const [node, mark] of lent) mark.replaceWith(node); paintOwn(); if (touch.matches && sel.value !== themeWas) setTheme(sel.value); else setTheme(themeWas, false); };
 }
 // The apps, one list for the apps' cards (⌘⇧Space) and the search's "Apps" panel (drawNow): the hub's own, Music, the
 // Studio, the console, then the suite's and those added on this device (appList, as the file list's "Apps": outside

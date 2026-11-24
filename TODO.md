@@ -1,3 +1,17 @@
+## The front page's pictures on every device (24 November 2026, asked; `REVIEW.md` 187)
+
+- [x] The pictures chosen for the main front page kept on each device by themselves, as the front page is (`pinned`, `isFrontPic`, `pinFront` in `app.js`), never offered for removal while chosen; `test:offline` part `pinned`.
+- [ ] Seen on the iPhone.
+
+## Pale Yellow and Your colour (24 November 2026, asked; `REVIEW.md` 186)
+
+- [x] Pale Yellow (`yellow`), modelled on the other themes, an orange accent; in the menu under "More" and in ⌘8.
+- [x] Your colour (`custom`): a theme worked out on the device from one hex (`hub/js/tint.js`), its paper moving around the colour as Sun Sound's moves through its own, a faint cloth sliding over it; every token at the bars on every colour it passes through; reduced motion respected.
+- [x] The colour well, the hex, ☆ favourite and the favourites in the settings (under the theme, while it is used) and in ⌘8's Look; the colour sent with the look, the favourites kept on the device.
+- [x] `npm run test:tint` (CI), `test:offline` part `own`, the browser suite's theme lists; screenshots with the server stopped.
+- [ ] Seen on the iPhone: the drift, the cloth, and what they cost the battery.
+- [ ] The favourites shared between devices (a field of their own in `hub.json`, `server-cpp/API.md`), if wanted.
+
 ## Organize: done folders folded, duplicates made the same or made one (24 November 2026, asked; `REVIEW.md` 185)
 
 Asked: folders done shown as done but still found elsewhere; duplicates given the same metadata by one clear button, or replaced by one without losing notes.

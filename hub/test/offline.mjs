@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,held,writings,keys,quick,spread,outline,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,held,writings,keys,quick,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1054,6 +1054,14 @@ async function pinned(name, userAgent) {
     // The line under the library's title: no "remove the copies", the mark instead.
     const top = await p.evaluate(() => { const t = document.querySelector('#panes .pane.active .keepTop'); return { text: t?.innerText.replace(/\s+/g, ' ') || '', mark: !!t?.querySelector('.pinB') }; });
     check(!/remove the copies/.test(top.text) && top.mark, `the line under its title has the connection's mark, not "remove the copies" (${top.text})`);
+    // The front page's pictures (24 November 2026, asked): each kept by itself, read back, and not offered for removal.
+    const pic = 'kept/photo.png';
+    const setPics = await p.evaluate(async (pic) => (await fetch('/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ frontPics: [pic] }) })).status, pic);
+    await start();
+    const blobHere = () => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); const rec = await idb.get('docs', store.get('hub:config')?.root + '|' + path); return rec?.blob?.size || 0; }, pic);
+    let picSize = 0;
+    for (let i = 0; i < 60 && !(picSize = await blobHere()); i++) await p.waitForTimeout(250);
+    check(setPics === 200 && picSize > 0, `a picture chosen for the front page is kept on this device by itself, and reads back (${setPics}, ${picSize} bytes)`);
     await stopHub();
     await start(path);
     await until(() => document.querySelector('#panes article h1'), null, 20000).then(() => check(true, 'with the hub\'s process stopped, the front page opens from this device'), () => check(false, 'with the hub\'s process stopped, the front page opens from this device'));
@@ -1072,6 +1080,11 @@ async function pinned(name, userAgent) {
     await p.tap(panel + ' .fwords');
     const lines2 = await menu();
     check(!lines2.some((l) => /^Remove from this device/.test(l)), 'with the hub off, its menu still offers no removal');
+    await start(pic);
+    await until(() => document.querySelector('#panes .pane.active img'), null, 20000).then(() => check(true, 'with the hub off, the front page\'s picture opens from this device'), () => check(false, 'with the hub off, the front page\'s picture opens from this device'));
+    const mark = await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .pinB, #panes .pane.active .keepB')].map((e) => ({ pin: e.classList.contains('pinB'), title: e.title || e.getAttribute('aria-label') || '' })));
+    check(mark.length && mark.every((m) => m.pin && /Always on this device/.test(m.title)), `its keep button is the mark that it stays, never one that removes (${JSON.stringify(mark)})`);
+    check(await blobHere() > 0, 'and its copy is still there');
   } catch (e) { check(false, 'the front page kept: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();   // stopped above: it ended by a signal
@@ -3321,6 +3334,79 @@ async function outlineOff(name, userAgent) {
   }
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Pale Yellow and Your colour (24 November 2026, asked), with the server stopped: chosen from the settings and from
+// ⌘8's Look, a colour typed in moving the paper around it (its drift running, the cloth over the reader), kept as a
+// favourite, and all of it there again after a reload with the hub still away; with reduced motion, nothing moves.
+async function ownOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const look = (p) => p.evaluate(() => {
+    const r = document.documentElement, cs = getComputedStyle(r), w = getComputedStyle(document.body, '::after');
+    return { theme: r.dataset.theme, paper: cs.getPropertyValue('--paper').trim(), drift: cs.animationName, weave: w.backgroundImage.slice(0, 30), weaveMoves: w.animationName, pointer: w.pointerEvents,
+      favs: [...document.querySelectorAll('#ownFavs .ownUse')].map((b) => b.textContent), hex: document.getElementById('ownHex').value, box: !document.getElementById('ownBox').hidden };
+  });
+  const choose = (p, id, v) => p.evaluate(([id, v]) => { const s = document.getElementById(id); s.value = v; s.dispatchEvent(new Event('change')); }, [id, v]);
+  for (const phone of [true, false]) {
+    const ctx = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 } }), serviceWorkers: 'allow', ...(userAgent && phone ? { userAgent } : {}) });
+    const p = await ctx.newPage(), on = phone ? 'a phone' : 'a computer';
+    p.on('pageerror', (e) => errors.push(e.message));
+    const start = async () => { await p.goto(base + '/'); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'), null, { timeout: 20000 }); await p.waitForTimeout(500); };
+    try {
+      if (server.exitCode !== null || server.signalCode !== null) await startHub();
+      await start();
+      await p.evaluate(() => navigator.serviceWorker.ready);
+      await start();
+      await stopHub();
+      await start();
+      await choose(p, 'theme', 'yellow');
+      await start();
+      const y = await look(p);
+      check(y.theme === 'yellow' && y.paper === '#ffffb6' && !y.box, `Pale Yellow chosen with the server off, on ${on}, and still the theme after a reload (${JSON.stringify({ theme: y.theme, paper: y.paper })})`);
+      await choose(p, 'theme', 'custom');
+      const c0 = await look(p);
+      check(c0.theme === 'custom' && c0.box && c0.drift === 'ownDrift' && c0.weave.startsWith('url("data:image/svg+xml') && c0.weaveMoves === 'ownWeave' && c0.pointer === 'none', `  Your colour: its paper moving, the cloth over it and never pressed, its controls under the theme (${JSON.stringify(c0)})`);
+      await p.evaluate(() => { const i = document.getElementById('ownHex'); i.value = '#ffffb6'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
+      await p.waitForTimeout(100);
+      await p.evaluate(() => document.getElementById('ownSave').click());
+      await p.evaluate(() => { const i = document.getElementById('ownHex'); i.value = 'c0e8ff'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
+      await p.waitForTimeout(100);
+      await p.evaluate(() => document.getElementById('ownSave').click());
+      const c1 = await look(p);
+      const moved = await p.evaluate(async () => { const at = () => getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(); const a = at(); document.getAnimations().filter((x) => x.animationName === 'ownDrift').forEach((x) => { x.currentTime = 100000; }); await new Promise((r) => requestAnimationFrame(r)); return [a, at()]; });
+      check(c1.hex === '#c0e8ff' && c1.favs.join() === '#c0e8ff,#ffffb6' && moved[0] !== moved[1], `  a colour typed in, two kept as favourites, newest first, and the paper moving around it (${JSON.stringify({ favs: c1.favs, moved })})`);
+      await start();
+      const c2 = await look(p);
+      check(c2.theme === 'custom' && c2.hex === '#c0e8ff' && c2.favs.join() === '#c0e8ff,#ffffb6' && c2.drift === 'ownDrift', `  after a reload with the server still off: the theme, the colour and the favourites (${JSON.stringify({ theme: c2.theme, hex: c2.hex, favs: c2.favs })})`);
+      await p.evaluate(() => document.querySelector('#ownFavs .ownUse').parentElement.nextElementSibling.querySelector('.ownUse').click());
+      await p.evaluate(() => document.querySelector('#ownFavs .ownFav:last-child .ownDrop').click());
+      const c3 = await look(p);
+      check(c3.hex === '#ffffb6' && c3.favs.join() === '#c0e8ff', `  a favourite pressed is the colour, and × takes one out (${JSON.stringify({ hex: c3.hex, favs: c3.favs })})`);
+      if (!phone) {
+        await p.keyboard.press('Alt+8');
+        await p.waitForSelector('.lookMenu', { timeout: 5000 });
+        const lk = await p.evaluate(() => ({ lines: [...document.querySelectorAll('.lookMenu .lookList button')].map((b) => b.dataset.value).filter((v) => v === 'yellow' || v === 'custom'), box: !!document.querySelector('.lookMenu #ownBox:not([hidden])') }));
+        await p.evaluate(() => { const i = document.getElementById('ownHex'); i.value = '#2a1f3d'; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
+        await p.keyboard.press('Escape');
+        const after = await look(p);
+        check(lk.lines.join() === 'yellow,custom' && lk.box && after.theme === 'custom' && after.hex === '#2a1f3d' && after.box, `  ⌘8's Look has both, and Your colour's controls; a colour chosen there is kept when it closes (${JSON.stringify({ lk, theme: after.theme, hex: after.hex })})`);
+      }
+    } catch (e) { check(false, `your colour, ${on}: ` + e.message.split('\n')[0]); }
+    await ctx.close();
+  }
+  // Reduced motion: the colour itself, still; the cloth, still.
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const p = await ctx.newPage();
+  try {
+    if (server.exitCode !== null || server.signalCode !== null) await startHub();
+    await p.goto(base + '/'); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'), null, { timeout: 20000 });
+    await choose(p, 'theme', 'custom');
+    const r = await look(p);
+    check(r.drift === 'none' && r.weaveMoves === 'none' && r.paper === 'rgb(255, 214, 165)', `  with reduced motion: the paper the colour itself and still, the cloth still (${JSON.stringify({ drift: r.drift, weave: r.weaveMoves, paper: r.paper })})`);
+  } catch (e) { check(false, 'your colour, reduced motion: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
   if (runs('scanned')) await scanned('[scanned] ', null);
@@ -3382,6 +3468,8 @@ try {
   label = '';
   if (runs('outline')) await outlineOff('[outline] ', null);
   if (runs('outline')) await outlineOff('[outline, as an iPhone] ', IPHONE);
+  if (runs('own')) await ownOff('[your colour] ', null);
+  if (runs('own')) await ownOff('[your colour, as an iPhone] ', IPHONE);
   if (runs('room')) await outOfRoom();
 } catch (e) {
   results.push('FAIL  ' + e.message.split('\n')[0]);

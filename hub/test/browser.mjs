@@ -2646,7 +2646,7 @@ const checks = [
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane .md h1'));
     const themes = await p.evaluate(() => [...document.querySelectorAll('#theme optgroup[label="For reading comfort"] option, #theme optgroup[label="More"] option')].map((o) => o.value));
-    check(t, themes.join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black', `the themes for reading comfort and the more of 21 November 2026 are in the menu, High contrast now a switch over any of them (${themes})`);
+    check(t, themes.join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black,yellow', `the themes for reading comfort and the more of 21 November 2026 are in the menu, High contrast now a switch over any of them (${themes})`);
     const ratios = await p.evaluate((list) => {
       const probe = document.createElement('span'); document.body.append(probe);
       const rgb = (css) => { probe.style.color = ''; probe.style.color = css; return getComputedStyle(probe).color.match(/[\d.]+/g).map(Number).slice(0, 3); };
@@ -2720,10 +2720,10 @@ const checks = [
       return r;
     }, scope);
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
-    const bars = (th, r) => [['ink', th === 'sun-sound' ? 7 : 18], ['muted', 7], ['accent', 7], ['comment', 7], ['bad', 7], ['edge', 4.5], ['pressed', 7]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`);
+    const bars = (th, r) => [['ink', th === 'sun-sound' || th === 'custom' ? 7 : 18], ['muted', 7], ['accent', 7], ['comment', 7], ['bad', 7], ['edge', 4.5], ['pressed', 7]].filter(([k, n]) => r[k] < n).map(([k]) => `${th} ${k} ${r[k].toFixed(1)}`);
     const short = [];
     for (const th of await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value))) { await theme(th); short.push(...bars(th, await measure())); }
-    check(t, !short.length, `on, every theme meets the bars: text 18 (Sun Sound, whose moving paper is kept, 7), secondary text, links, code comments, wrong and a pressed button's text 7, field edges 4.5${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
+    check(t, !short.length, `on, every theme meets the bars: text 18 (Sun Sound and Your colour, whose moving paper is kept, 7), secondary text, links, code comments, wrong and a pressed button's text 7, field edges 4.5${short.length ? ' (short: ' + short.join(', ') + ')' : ''}`);
     await theme('plain');
     const aids = await p.evaluate(() => { const a = document.querySelector('.pane .md a'); return { on: document.documentElement.dataset.contrast, link: a ? getComputedStyle(a).textDecorationLine : 'underline' }; });
     check(t, aids.on === 'high' && aids.link === 'underline', `and links are underlined (${JSON.stringify(aids)})`);
@@ -3190,7 +3190,7 @@ const checks = [
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
     const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));
-    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black', `the panel themes come after the reader's own, which are as they were, then the reading-comfort ones and the more of 21 November 2026 last (${values})`);
+    check(t, values.slice(0, 11).join() === 'plain,selenized,lime,sky,lime-dark,sky-dark,eva,triple-m,sun-sound,periwinkle,mahogany' && values.slice(11, 20).join() === 'panel-light,panel-periwinkle,panel-gold,panel-mint,panel-rose,panel-dark,panel-midnight,panel-forest,panel-mocha' && values.slice(20).join() === 'quiet,cream,rosetint,dim,greyscale,greyscale-dark,sepia,sage,snow,slate,dusk,black,yellow,custom', `the panel themes come after the reader's own, which are as they were, then the reading-comfort ones and the more of 21 November 2026 last (${values})`);
     const plainBefore = await look();
     const side = () => p.evaluate(() => { const t = getComputedStyle(document.getElementById('hubTitle')), f = getComputedStyle(document.getElementById('flourish'), '::before'); return { face: t.fontFamily, size: t.fontSize, ink: t.color, cut: t.overflow + ' ' + t.textOverflow + ' ' + t.position + ' ' + t.pointerEvents, behind: f.content, behindInk: f.color }; });
     const sideBefore = await side();
