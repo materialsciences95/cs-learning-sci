@@ -33,6 +33,9 @@ export const kindIdOf = (p) => (isKindPath(p) ? p.slice(5, -1) : '');
 // The folders whose names say what is in them (CLAUDE.md, "Layout"): written by Focus Aid's export and by the reader's
 // recorder. Compared as written; a folder of another name is not one of them.
 export const CLIPS_DIR = 'Focus Aid clips/', MEMOS_DIR = 'Voice memos/';
+// Clips typed in the Studio's Ideas (24 November 2026, asked: "quick lines … refer to them as clips, dont have to
+// reference anything particular"): a line each, a small markdown file of their own, a clip too.
+export const TYPED_CLIPS_DIR = 'Clips/';
 
 const AUDIO = /\.(mp3|m4a|wav|ogg|weba|aiff?|flac|aac|opus|oga)$/i;   // as isAudio in app.js, and is_media in hub.cpp
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i, VIDEO = /\.(mp4|m4v|mov|webm|ogv|mkv)$/i;
@@ -45,7 +48,7 @@ const WEB = /\.(html?|xhtml|mhtml?|wacz|warc|webarchive)$/i;
 export function kindOf(item) {
   const p = String(item?.path || '');
   if (/\.epub$/i.test(p)) return 'book';
-  if (p.startsWith(CLIPS_DIR)) return 'clip';
+  if (p.startsWith(CLIPS_DIR) || p.startsWith(TYPED_CLIPS_DIR)) return 'clip';
   if (AUDIO.test(p)) return p.startsWith(MEMOS_DIR) ? 'recording' : 'music';
   if (IMAGE.test(p)) return 'picture';
   if (VIDEO.test(p)) return 'video';

@@ -29,7 +29,7 @@ import Weave from './js/weave.js';
 import { shapedQuote, richQuote, charStyles, pdfRuns, pdfLinkBoxes } from './js/lines.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
 import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, cleanRipples, addRipple, removeRipple, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
-import { CLIPS_DIR } from './js/kinds.js';
+import { CLIPS_DIR, TYPED_CLIPS_DIR } from './js/kinds.js';
 import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
@@ -418,7 +418,8 @@ const dressBooks = () => { views.forEach((v) => { dressBook(v); dressGauntlet(v)
 // Gauntlet pages (3 November 2026): the modules of the Gauntlet workbook (klyle-11/gauntlet-html-reader), either as
 // its site writes them (`assets/app.css`, `assets/dots.css` and a script beside them) or as its "Export HTML" saves
 // one (a single file, its styles inside, no script). Either way the look is two things the page's own styles read: a
-// skin, `data-skin` on <html> ("dots" or "classic"), and light or dark: `data-theme` on <html> for a page of the
+// skin, `data-skin` on <html> ("dots" or "classic"; the hub draws every page Classic, its polka-dot "dots" skin
+// taken out on 24 November 2026, asked: "remove the polka dot theme from gauntlet html completely"), and light or dark: `data-theme` on <html> for a page of the
 // site, and a checkbox (#theme-switch, ticked by its ◐) for an exported one. The page's own buttons for them need its
 // script, which the hub never runs, and its ◐ was forgotten on every reload; so the reader sets both itself, from a
 // small bar over the page, kept on this device (`state.gauntletLook`, `state.gauntletDark`) and so applied the same
@@ -443,9 +444,9 @@ function dressGauntlet(v) {
   const g = v?.gauntlet;
   if (!g || !g.d.documentElement?.isConnected) return;
   const root = g.d.documentElement, sw = g.d.getElementById('theme-switch');
-  g.look = !g.styled ? 'reader' : state.gauntletLook === 'reader' || state.gauntletLook === 'classic' || state.gauntletLook === 'dots' ? state.gauntletLook : g.skin;
+  g.look = !g.styled ? 'reader' : state.gauntletLook === 'reader' ? 'reader' : 'classic';   // never "dots" (a choice kept from before is Classic)
   g.dark = typeof state.gauntletDark === 'boolean' ? state.gauntletDark : paneDark(v);
-  root.dataset.skin = g.look === 'reader' ? g.skin : g.look;
+  root.dataset.skin = 'classic';   // the page's own dots.css, if its folder has one, is all under data-skin="dots": not drawn
   if (sw) { sw.checked = g.dark; root.dataset.theme = 'light'; }   // an exported page: its styles read the box (and only with data-theme there)
   else root.dataset.theme = g.dark ? 'dark' : 'light';
   g.pick.value = g.look;
@@ -481,14 +482,14 @@ async function gauntletBar(v, frame, d, path = '') {
   quiet.textContent = '.theme-switch-label, [data-action="skin"], [data-action="theme"] { display: none !important; }';
   d.head.append(quiet);
   const bar = el('div', 'pageLook'), pick = el('select'), night = el('button', '', '◐ dark');
-  for (const [value, label] of [['dots', 'Dots'], ['classic', 'Classic'], ['reader', 'Reader’s theme']]) {
+  for (const [value, label] of [['classic', 'Classic'], ['reader', 'Reader’s theme']]) {
     const o = el('option', '', label);
     o.value = value;
     o.disabled = !styled && value !== 'reader';
     pick.append(o);
   }
-  pick.title = styled ? 'How this Gauntlet page looks: its Dots or Classic skin, or the reader’s own theme. Kept on this device, for every Gauntlet page'
-    : 'This page came without its styles (assets/app.css and dots.css), and the copy the reader keeps of them could not be had here, so it is shown in the reader’s theme. Opened once with the hub in reach, Dots and Classic will be there';
+  pick.title = styled ? 'How this Gauntlet page looks: its Classic skin, or the reader’s own theme. Kept on this device, for every Gauntlet page'
+    : 'This page came without its styles (assets/app.css), and the copy the reader keeps of them could not be had here, so it is shown in the reader’s theme. Opened once with the hub in reach, Classic will be there';
   pick.setAttribute('aria-label', 'Look of Gauntlet pages');
   night.title = 'Light or dark. Until pressed, it follows the reader’s theme. Kept on this device, for every Gauntlet page';
   night.setAttribute('aria-label', 'Dark');
@@ -503,7 +504,7 @@ async function gauntletBar(v, frame, d, path = '') {
   bar.append(...(path === gauntletEntry() ? [] : [toApp]), pick, night);
   if (!styled) bar.append(el('span', 'pageLookWhy', 'no styles of its own'));
   v.body.prepend(bar);
-  v.gauntlet = { d, skin: d.documentElement.dataset.skin === 'classic' ? 'classic' : 'dots', styled, bar, pick, night };
+  v.gauntlet = { d, skin: 'classic', styled, bar, pick, night };
   dressGauntlet(v);
 }
 
@@ -1137,9 +1138,10 @@ function readingKey(path = activeDoc()) {
   return isBookPage(path) ? 'book:' + bookOf(path) : path;
 }
 const fullKey = () => (view.phoneFull !== false ? readingKey() : null);   // the reading whose own choice it is, if any
-// A PDF in front on a computer is read full screen to begin with (22 November 2026, asked: "pdfs full screen mode is
-// default"): the bars are away for it unless brought back for PDFs (state.barePdf, kept apart from the choice made
-// for everything else, state.bare), and come back as they were when something else is in front (chrome → paintBare).
+// A PDF in front on a computer keeps its own choice of bars (state.barePdf, kept apart from the choice made for
+// everything else, state.bare), and they come back as they were when something else is in front (chrome → paintBare).
+// It opens with the bars, as any document on a computer does, until put away for PDFs (24 November 2026, asked: "on
+// desktop, no default opening docs to fullscreen"; from 22 November it began full screen).
 // With two panes, only when both show a PDF: the bars are every pane's, so a press into the other pane does not take
 // them away or bring them back under the pointer, and the right pane's "← main" and "× close" stay in sight beside
 // anything that is not a PDF.
@@ -1149,7 +1151,7 @@ const pdfFront = () => !phone.matches && state.panes.length > 0 && state.panes.e
 const bareOn = () => {
   const key = fullKey();
   if (key) return state.fullHere?.key === key ? !!state.fullHere.on : true;
-  return sidewaysNow() ? state.bareSide ?? true : pdfFront() ? state.barePdf ?? true : !!state.bare;
+  return sidewaysNow() ? state.bareSide ?? true : pdfFront() ? !!state.barePdf : !!state.bare;
 };
 // Where the choice is kept: the reading's, or the pages'. setBare also keeps it and draws it.
 function putBare(on) {
@@ -5660,11 +5662,11 @@ const HUB_APPS = [{ id: 'yt-shelf', name: 'YouTube Shelf', page: 'app:yt-shelf',
   { id: 'chordbook', name: 'Chordbook', page: 'app:chordbook', src: '/apps/chordbook.html', data: 'Apps/Chordbook/chordbook.json', songs: 'Apps/Chordbook/Songs' },
   // The Gauntlet (24 November 2026, asked: "may as well be an app, each of its pages still referred to as pages but
   // always open in the app section"): no frame of its own; its page is drawn by the reader (`drawn`, gauntletAppBody),
-  // the workbook's pages the server lists as `made: "gauntlet"` (is_gauntlet in hub.cpp). A page of it is still a page,
+  // the workbook's pages the server lists as `site: "gauntlet"` (is_gauntlet in hub.cpp). A page of it is still a page,
   // opened as any HTML page with its bar (gauntletBar), and its place is the app (placeSteps; gauntletPage).
   { id: 'gauntlet', name: 'The Gauntlet', page: 'app:gauntlet', drawn: 'gauntlet' }];
 // A page of the Gauntlet workbook, as the server lists it.
-const gauntletPage = (path) => docOf(path)?.made === 'gauntlet';
+const gauntletPage = (path) => docOf(path)?.site === 'gauntlet';   // `site`, not `made`: a `made` page is the reader's own (canKeep)
 const GAUNTLET = HUB_APPS.find((a) => a.id === 'gauntlet');
 // The Gauntlet is its site (24 November 2026, asked: "just make it display the actual html app, and let user navigate the
 // whole gauntlet through the gauntlet-html web app ui - pages are treated like documents and their notes stay on each
@@ -13205,7 +13207,35 @@ function studioBody(article, pane) {
   rec.type = 'button';
   rec.title = 'Record a voice memo now, put under #idea';
   rec.onclick = () => openMemo({ now: true, tags: ['idea'] });
-  bar.append(rec);
+  // A clip: quick lines typed here, about nothing in particular (24 November 2026, asked), markdown as a note is
+  // ("Text clips are just like notes"): the engine's markdown keys, pictures pasted or dropped in (added as the note
+  // box's are, written in as ../ from Clips/, where the clip's file is), links. Ctrl/⌘+Enter or "Clip it" keeps it.
+  const line = el('textarea'), keep = el('button', '', 'Clip it');
+  line.className = 'clipLine';
+  line.rows = 1;
+  line.dataset.from = '../';   // a picture's path, as written in a file under Clips/
+  line.placeholder = 'A quick clip: markdown, pictures, links. Ctrl+Enter keeps it';
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) line.placeholder = line.placeholder.replace('Ctrl+Enter', '⌘+Enter');
+  line.setAttribute('aria-label', 'A quick clip, kept under #idea');
+  line.maxLength = 20000;
+  keep.type = 'button';
+  keep.title = 'Keep it as a clip, under #idea: on this device at once, and on the hub when it answers';
+  const fit = () => { line.style.height = 'auto'; line.style.height = Math.min(line.scrollHeight + 2, 320) + 'px'; };
+  line.addEventListener('input', fit);
+  const clip = async () => {
+    const said = line.value.trim();
+    if (!said) return line.focus();
+    line.value = '';
+    fit();
+    await addClip(said);
+  };
+  keep.onclick = clip;
+  line.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); clip(); } });
+  markdownKeys(line);
+  line.addEventListener('paste', (e) => { const files = pastedPictures(e.clipboardData); if (files.length) { e.preventDefault(); notePictures(files, 'pasted', line); } });
+  line.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+  line.addEventListener('drop', (e) => { const files = [...(e.dataTransfer?.files || [])]; if (!files.some((f) => /^(image|video)\//.test(f.type))) return; e.preventDefault(); e.stopPropagation(); notePictures(files, 'pasted', line); });
+  bar.append(rec, line, keep);
   const box = el('div', 'library kindPage studioPage'), run = el('div', 'panels');
   box.append(bar, sizeSlider(' auto'), run);
   for (const p of STUDIO) {
@@ -13213,8 +13243,23 @@ function studioBody(article, pane) {
     run.append(foldPanel({
       key: 'studio:' + p.id, opened: kindOpen, sign: KIND_ICONS[p.id === 'ideas' ? 'mic' : 'audio'], name: p.name, sub: list.length ? countOf(list.length, 'thing') + ' · ' + p.says : 'nothing yet · ' + p.says,
       fill: (d) => {
-        if (!list.length) return d.append(el('p', 'sub', p.id === 'songs' ? 'A song exported from Chordbook, or anything tagged #song, shows here.' : `Put something under #${p.tag} (“Tag…” in its menu) and it shows here.`));
-        kindCards(d, list, pane);
+        if (!list.length) return d.append(el('p', 'sub', p.id === 'songs' ? 'A song exported from Chordbook, or anything tagged #song, shows here.' : p.id === 'ideas' ? 'Record an idea, or type a line above to keep it as a clip, and it shows here.' : `Put something under #${p.tag} (“Tag…” in its menu) and it shows here.`));
+        // The clips typed here: their lines, newest first, each opening its own small file (notes on it as on any).
+        const typed = p.id === 'ideas' ? list.filter((it) => it.path.startsWith(TYPED_CLIPS_DIR)) : [];
+        if (typed.length) {
+          const ul = el('ul', 'clipLines');
+          for (const it of [...typed].sort((a, b) => (docOf(b.path)?.changed || 0) - (docOf(a.path)?.changed || 0) || b.path.localeCompare(a.path))) {
+            const li = el('li'), a = el('a', '', docOf(it.path)?.title && !/\.md$/i.test(docOf(it.path).title) ? docOf(it.path).title : typedClipName(it.path));
+            a.href = '?doc=' + encodeURIComponent(it.path);
+            a.dataset.path = it.path;
+            a.onclick = (e) => { e.preventDefault(); openDoc(it.path, { pane }); };
+            li.append(a);
+            ul.append(li);
+          }
+          d.append(ul);
+        }
+        const rest = list.filter((it) => !typed.includes(it));
+        if (rest.length) kindCards(d, rest, pane);
         if (p.id !== 'studying') return;
         // Each track's timestamps and notes on its moments, one press to go to each (momentsOf, as the player's list).
         for (const it of list) {
@@ -13229,6 +13274,29 @@ function studioBody(article, pane) {
     }));
   }
   article.append(box);
+}
+// A clip typed in the Studio: a small markdown file of its own under Clips/, named by its first words (a name of the
+// same words gets " 2"), the whole line inside, put under #idea. Added as any file (addFiles): kept on this device,
+// read back, and sent when the hub answers.
+const typedClipName = (path) => path.slice(TYPED_CLIPS_DIR.length).replace(/\.md$/i, '');
+async function addClip(said) {
+  const first = said.split('\n').map((l) => l.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s>#*+-]+|[*_`~]/g, '').trim()).find(Boolean) || '';
+  const words = first.replace(/[\\/:*?"<>|#\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/^\.+/, '').trim() || 'clip';
+  // The same shape as Focus Aid's clips (24 November 2026, asked: "same data type"): a markdown file whose front matter
+  // says its title and tags (the keys ORGANIZATION.md, Section 12, step 3, proposes for both: `id`, `source`, `updated`),
+  // then its words. Each value written as a JSON string, which YAML reads as it is.
+  const now = new Date().toISOString(), id = 'hub-' + now.replace(/\D/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 8);
+  const front = ['---', 'title: ' + JSON.stringify(words === 'clip' ? 'Clip' : words), 'tags: ["idea"]', 'id: ' + JSON.stringify(id), 'source: "hub"', 'created: ' + JSON.stringify(now), 'updated: ' + JSON.stringify(now), '---', ''].join('\n');
+  const [path] = await addFiles([new File([front + said + '\n'], words + '.md', { type: 'text/markdown' })], ['idea'], TYPED_CLIPS_DIR.slice(0, -1));
+  if (!path) return null;
+  forgetMembers();
+  // The Studio drawn again where it is open, the Ideas panel open on the new line, the box ready for the next.
+  kindOpen.add('studio:ideas');
+  for (let i = 0; i < views.length; i++) if (state.panes[i]?.active === STUDIO_PATH) {
+    await showDoc(i, null, true);
+    views[i].body.querySelector('.clipLine')?.focus();
+  }
+  return path;
 }
 function kindItems() {
   const out = new Map(ITEM_KINDS.map((k) => [k.id, []]));
@@ -14168,7 +14236,7 @@ function wrPick() {
         if (kinds.has('clips') && !rule.types.length) {
           const where = rule.where.length ? new Set(rule.where.flatMap((t) => expandTarget(t))) : null, w = foldWords(rule.words);
           for (const doc of docs) {
-            if (!doc.path.startsWith(CLIPS_DIR) || gateOf(doc.path) || (where && !where.has(doc.path))) continue;
+            if (!isClip(doc.path) || gateOf(doc.path) || (where && !where.has(doc.path))) continue;
             const name = titleOf(doc);
             if (w && !w.split(' ').every((x) => foldWords(name + ' ' + (doc.tags || []).join(' ')).includes(x))) continue;
             rows.push({ key: 'c' + doc.path, doc, name });
@@ -21172,8 +21240,11 @@ async function readClipWords(clips) {
   if (got) refreshSheets(true);
 }
 // Focus Aid's clips there are (ORGANIZATION.md, Section 12, step 1): each { path, title, ts }, nothing locked.
-const clipList = () => docs.filter((d) => d.path.startsWith(CLIPS_DIR) && /\.md$/i.test(d.path) && !gateOf(d.path)).map((d) => ({ path: d.path, title: titleOf(d) || showName(d.path), ts: (d.changed || 0) * 1000 }));   // the list's `changed` is in seconds
-const isClip = (p) => typeof p === 'string' && p.startsWith(CLIPS_DIR);
+const clipList = () => docs.filter((d) => isClip(d.path) && /\.md$/i.test(d.path) && !gateOf(d.path)).map((d) => ({ path: d.path, title: titleOf(d) || showName(d.path), ts: (d.changed || 0) * 1000 }));   // the list's `changed` is in seconds
+// A clip: one of Focus Aid's, or one typed in the Studio's Ideas (Clips/; 24 November 2026, asked: "Clips are built to
+// have replies etc, link to items and apps, etc, and grow incrementally into becoming real"): the same rows in a
+// sheet's clips, the same "reply" under each.
+const isClip = (p) => typeof p === 'string' && (p.startsWith(CLIPS_DIR) || p.startsWith(TYPED_CLIPS_DIR));
 // The notes a collection shows (step 7): its notes rule (a sheet's, js/sheets.js notesRule) over what it holds, or, when
 // it holds nothing by its tags, its rule, what was kept or its items, over every document.
 function notesRows(id) {
@@ -23708,7 +23779,7 @@ input.addEventListener('input', paintNotePics);
 // A picture from the note box's photo button comes the same way (`word` "photo" names it, as "pasted" names a paste).
 // Every picture is first made fit to keep (notePhoto): a photo is 3-5 MB, and shares this device's room with the copies.
 const isHeic = (f) => /^image\/hei[cf](-sequence)?$/i.test(f.type) || (!f.type && /\.hei[cf]$/i.test(f.name));
-async function notePictures(files, word = 'pasted') {
+async function notePictures(files, word = 'pasted', box = input) {   // `box`: where they are written in (a Studio clip's too)
   const pics = files.filter((f) => /^(image|video)\//.test(f.type) || isHeic(f));
   if (!pics.length) return false;
   const when = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.'), says = [];
@@ -23718,20 +23789,20 @@ async function notePictures(files, word = 'pasted') {
     if (said) says.push(said);
     if (file) fitted.push(file);   // none: its crop was cancelled
   }
-  if (!fitted.length) { input.focus(); return true; }   // every crop cancelled: back to writing
+  if (!fitted.length) { box.focus(); return true; }   // every crop cancelled: back to writing
   const named = fitted.map((f, i) => (/^image\.(png|jpe?g|gif|webp|hei[cf])$/i.test(f.name) || !f.name ? new File([f], `${word} ${when}${fitted.length > 1 ? ' ' + (i + 1) : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f));
   const paths = await addFiles(named);
   if (says.length && paths.length) { net.said = says.join(' '); renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
   if (!paths.length) return true;
-  putInNote(paths);
+  putInNote(paths, box);
   return true;
 }
 // Files of the workspace written into the note box where the caret is, as ![name](path): pictures, videos, memos.
-function putInNote(paths) {
-  const put = paths.map((p) => `![${p.split('/').pop().replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](${encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29')})`).join('\n');
-  input.focus();
-  if (!document.execCommand('insertText', false, put)) { input.setRangeText(put, input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
-  paintNotePics();
+function putInNote(paths, box = input) {
+  const put = paths.map((p) => `![${p.split('/').pop().replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](${(box.dataset.from || '') + encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29')})`).join('\n');
+  box.focus();
+  if (!document.execCommand('insertText', false, put)) { box.setRangeText(put, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input')); }
+  if (box === input) paintNotePics();
   return put;
 }
 // A picture made fit to keep with a note: redrawn on this device as a JPEG at most PHOTO_EDGE pixels on its long side,

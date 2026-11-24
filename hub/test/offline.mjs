@@ -299,7 +299,7 @@ async function run(name, userAgent, roomToo) {
   await p.goto(base + '/?doc=' + encodeURIComponent('kept/gauntlet.html'));
   await until(() => document.querySelector('#panes .pageLook'), null, 20000).catch(() => {});
   const before = await gauntlet();
-  check(before?.skin === 'dots' && before.bg === 'rgb(255, 255, 252)', `a Gauntlet page uploaded without its styles is given the workbook's, in its Dots skin (${JSON.stringify(before)})`);
+  check(before?.skin === 'classic' && before.bg === 'rgb(251, 250, 247)', `a Gauntlet page made Dots, uploaded without its styles, is given the workbook's, drawn Classic: no polka dots (${JSON.stringify(before)})`);
   await p.evaluate(() => { const s = document.querySelector('#panes .pageLook select'); s.value = 'classic'; s.dispatchEvent(new Event('change')); });
   await p.evaluate(() => { const b = document.querySelector('#panes .pageLook button:not(.toApp)'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
   const chosen = await gauntlet();
@@ -3677,9 +3677,15 @@ async function keysOff(name) {
     await shot('apps-desktop.png');
     const chosen = await p.evaluate(() => document.querySelector('#gate .appCard[aria-selected="true"] .pickName').textContent);
     await p.keyboard.press('Enter');
-    await until((c) => document.querySelector('#panes .pane.active .tab.active span')?.textContent === c || document.querySelector('#panes .pane.active .tab.active')?.title.startsWith('app:'), chosen).catch(() => {});
+    // An app opens on the right by default (24 November 2026, asked); "← main" brings it into the main pane, beside
+    // what was open, and the rest of this part goes on there.
+    await until(() => document.querySelector('#rightDoc .pane .tab.active')?.title.startsWith('app:')).catch(() => {});
+    const right = await p.evaluate(() => document.querySelector('#rightDoc .pane .tab.active')?.title || '');
+    check(await panes() === 2 && right.startsWith('app:'), `  Enter opens ${chosen} in the right pane (${right})`);
+    await p.evaluate(() => [...document.querySelectorAll('#rightDoc .pane .tabs .rightActs button')].find((b) => b.textContent === '← main')?.click());
+    await until(() => document.querySelectorAll('section.pane').length === 1).catch(() => {});
     const tabs = await p.evaluate(() => [...document.querySelectorAll('#panes .pane:first-child .tab')].map((t) => t.title));
-    check(await panes() === 1 && tabs.includes('kept/reading.md') && tabs.length >= 2, `  Enter opens ${chosen} in a new tab of the main pane, beside what was open (${tabs.join(', ')})`);
+    check(await panes() === 1 && tabs.includes('kept/reading.md') && tabs.includes(right), `  "← main" moves it into the main pane, beside what was open (${tabs.join(', ')})`);
     // A key pressed inside the app's own frame is handed to the reader.
     await until(() => document.querySelector('#panes .pane.active iframe.hubApp'), null, 15000).catch(() => {});
     const app = p.frames().find((f) => /\/apps\//.test(f.url()));
@@ -3746,11 +3752,14 @@ async function keysOff(name) {
     await until(() => document.querySelectorAll('section.pane').length === 1);
     check(true, '  "× close" closes it');
 
-    // A PDF is read full screen; the list of keys.
+    // A PDF opens with its bars on a computer, put away by choice and kept so for PDFs; the list of keys.
     await start('kept/paper.pdf');
     await until(() => document.querySelector('#panes .pane.active .pdfwrap'), null, 20000);
     await settle();
-    check(await p.evaluate(() => document.body.classList.contains('bare')), 'a PDF opens with the bars put away');
+    check(await p.evaluate(() => !document.body.classList.contains('bare')), 'a PDF opens with the bars, not full screen');
+    await p.evaluate(() => document.getElementById('bare').click());
+    await settle();
+    check(await p.evaluate(() => document.body.classList.contains('bare')), '  put away by choice, they stay away for PDFs');
     await p.keyboard.press('Alt+Backslash');   // to the right, the front page left on the left
     await until(() => document.querySelectorAll('section.pane').length === 2);
     await settle();

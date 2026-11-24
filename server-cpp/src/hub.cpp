@@ -789,7 +789,7 @@ static http::Response book_error(int status) { return http::error(status, status
 static bool is_bookmarks(const string &abs) { string start; return read_start(abs, start, 512) && start.find("NETSCAPE-Bookmark-file") != string::npos; }
 // A page of the Gauntlet workbook (klyle-11/gauntlet-html-reader: a module, its site's page or its "Export HTML"): its
 // <html> tag carries `data-skin`, in the first 64 KB (the reader's `isGauntlet` looks for the same once it is drawn).
-// Listed with "made": "gauntlet", so the reader can put it under its app (24 November 2026; `REVIEW.md` 207).
+// Listed with "site": "gauntlet", so the reader can put it under its app (24 November 2026; `REVIEW.md` 207).
 static bool is_gauntlet(const string &abs) {
   string start;
   if (!read_start(abs, start, 64 * 1024)) return false;
@@ -1029,7 +1029,7 @@ static void put_doc(Listing &ls, const string &path, const string &group, string
   o.str(group);
   o.put(",\"title\":");
   o.str(title);
-  if (made) { o.put(",\"made\":"); o.str(made); }   // which app's page it is (list_entry: "gauntlet")
+  if (made) { o.put(",\"site\":"); o.str(made); }   // which app's site the page is of (list_entry: "gauntlet"); not "made", which the reader reads as a page of its own (24 November 2026: a Gauntlet page could not be kept)
   if (!book_title.empty()) { o.put(",\"bookTitle\":"); o.str(book_title); } // whose page it is, for wherever the page is named away from its book
   if (about && (!about->author.empty() || !about->year.empty() || !about->publisher.empty() || !about->language.empty() || !about->about.empty())) {
     // What the book says of itself, on its first page only (the rest would say it again): `bookInfo` { author, year,

@@ -80,7 +80,7 @@ An `.epub` file is listed as a folder of its pages, in reading order: each page 
 
 `changed` is when the file was last changed, in seconds since 1970 (each page of a book carries the book file's): the reader lists the added folders with the one most recently added to first, puts what changed lately first among what is found, and shows what reached the hub in the last two weeks in the Inbox.
 
-An HTML page of the Gauntlet workbook (its `<html>` tag carries `data-skin` within the first 64 KB) also has `"made": "gauntlet"` (24 November 2026): the reader lists it under its app, The Gauntlet. Read with the title, and kept with it in the titles' cache (kind `g`; `D` another page; a page kept from before as `d` is read once more).
+An HTML page of the Gauntlet workbook (its `<html>` tag carries `data-skin` within the first 64 KB) also has `"site": "gauntlet"` (24 November 2026): the reader lists it under its app, The Gauntlet. Read with the title, and kept with it in the titles' cache (kind `g`; `D` another page; a page kept from before as `d` is read once more).
 
 A page of a book also has `bookTitle`, the book's own title, when the book gives one: the reader puts it after the page's name wherever the page is named away from its book.
 

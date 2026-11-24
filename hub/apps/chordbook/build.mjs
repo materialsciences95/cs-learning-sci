@@ -34,6 +34,10 @@ const react = (await load('@vitejs/plugin-react')).default;
 const { viteSingleFile } = await load('vite-plugin-singlefile');
 
 const out = mkdtempSync(join(tmpdir(), 'chordbook-hub-'));
+// Tailwind 4 (@tailwindcss/postcss) finds the classes to make by scanning the folder the build runs in: run it from
+// Chordbook's, or the page gets none of its utilities (24 November 2026: the hub's app drawn half unstyled).
+const was = process.cwd();
+process.chdir(from);
 const quiet = { logLevel: 'warn' };
 try {
   // 1. Its song viewer, with its own config, as `npm run build:viewer` makes it.
@@ -69,5 +73,6 @@ try {
   writeFileSync(join(here, '../chordbook.html'), page);
   console.log(`hub/apps/chordbook.html: ${(page.length / 1024).toFixed(0)} KB${commit ? ', Chordbook ' + commit.slice(0, 12) : ''}; its song player ${hashes.join(' ')}`);
 } finally {
+  process.chdir(was);
   rmSync(out, { recursive: true, force: true });
 }

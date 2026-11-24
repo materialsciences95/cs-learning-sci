@@ -416,7 +416,7 @@ export function albumsOf(items, { detailsFor = () => ({}), nameOf = (it) => it.p
 // caller says which with `song`), and anything tagged #song.
 export const STUDIO = [
   { id: 'songs', name: 'Songs', kinds: null, tag: 'song', song: true, says: 'songs exported from Chordbook, and anything tagged #song' },
-  { id: 'ideas', name: 'Ideas', kinds: ['recording'], tag: 'idea', says: 'recordings tagged #idea: the memo button here records straight into it' },
+  { id: 'ideas', name: 'Ideas', kinds: ['recording', 'clip'], tag: 'idea', says: 'recordings and clips tagged #idea: record one, or type a line as a clip' },
   { id: 'mine', name: 'My tracks', kinds: ['music'], tag: 'mine', says: 'music tagged #mine' },
   { id: 'studying', name: 'Studying', kinds: ['music'], tag: 'studying', says: 'music tagged #studying, with each track’s timestamps' },
 ];

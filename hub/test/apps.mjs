@@ -1,7 +1,7 @@
 // The hub's apps (24 November 2026), against the real server on a scratch copy of the sample, with the hub's process
 // stopped and started again.
 // Apps open on the right, half the window, and stay where they were moved ("← main"); The Gauntlet's page lists the
-// workbook's pages (listed by the server as made: "gauntlet"), and a page opened from it has the app as its place.
+// workbook's pages (listed by the server as site: "gauntlet"), and a page opened from it has the app as its place.
 // Chordbook (hub/apps/chordbook.html, built by hub/apps/chordbook/build.mjs):
 //   - served as a stranger (CSP_APP), drawn in its frame with no error, nothing of its own stored
 //   - a song made is saved on the hub, in Apps/Chordbook/chordbook.json (Chordbook's own backup's shape)
@@ -97,7 +97,7 @@ async function run(name, phone) {
 
     // Apps on the right, The Gauntlet.
     const listed = await (await fetch(base + '/api/docs')).json();
-    const made = listed.filter((d) => d.made).map((d) => d.path + ':' + d.made).join(', ');
+    const made = listed.filter((d) => d.site).map((d) => d.path + ':' + d.site).join(', ') + (listed.some((d) => d.made) ? ' (and made: ' + listed.filter((d) => d.made).map((d) => d.path).join() + ')' : '');
     check(made === 'lessons/index.html:gauntlet, lessons/module-1.html:gauntlet', `the server lists the Gauntlet's pages as made by it, and only those (${made})`);
     const rightApp = () => p.evaluate(() => document.querySelector('#rightDoc .tab.active')?.title || '');
     const homeApp = async (name) => {
@@ -188,6 +188,22 @@ async function run(name, phone) {
     await p.evaluate(() => { const d = [...document.querySelectorAll('section.pane details')].find((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '')); if (d) d.open = true; });
     await until(() => [...document.querySelectorAll('section.pane details')].some((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '') && /Hub Song/.test(x.textContent)), null, 10000).catch(() => {});
     check(await p.evaluate(() => [...document.querySelectorAll('section.pane details')].some((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '') && /Hub Song/.test(x.textContent))), 'named by its file, "Hub Song", not "Chordbook"');
+
+    // A clip typed in Ideas (24 November 2026, asked): markdown like a note, its own file under Clips/, under #idea.
+    await p.click('section.pane .clipLine');
+    await p.keyboard.type('A **riff** in D, see [the lesson](lessons/module-1.html)');
+    await p.keyboard.press('Shift+Enter');
+    await p.keyboard.type('second line');
+    await p.keyboard.press('Control+Enter');
+    const clipFile = await waitFor(() => hubFile('Clips/A riff in D, see the lesson.md'));
+    const clipText = clipFile ? await clipFile.text() : '';
+    check(/\*\*riff\*\*/.test(clipText) && /\n.*second line/.test(clipText) && /^---\ntitle: "A riff in D, see the lesson"\ntags: \["idea"\]\nid: "hub-/.test(clipText), `Ctrl+Enter keeps a clip as markdown, its own file named by its words, with front matter as Focus Aid's clips have (${JSON.stringify(clipText.slice(0, 120))})`);
+    const listedClip = (await (await fetch(base + '/api/docs')).json()).find((d) => d.path === 'Clips/A riff in D, see the lesson.md');
+    check(listedClip?.title === 'A riff in D, see the lesson' && JSON.stringify(listedClip?.tags) === '["idea"]', `the hub reads its title and tag from its front matter, as a Focus Aid clip's (${JSON.stringify(listedClip)})`);
+    await until(() => [...document.querySelectorAll('section.pane ul.clipLines a')].some((a) => /A riff in D/.test(a.textContent)), null, 10000).catch(() => {});
+    check(await p.evaluate(() => [...document.querySelectorAll('section.pane ul.clipLines a')].some((a) => /A riff in D/.test(a.textContent)) && document.activeElement?.classList.contains('clipLine')),
+      'it is listed under the Studio\'s Ideas at once, and the box is ready for the next');
+    await shot(phone ? 'studio-clips-phone.png' : 'studio-clips-desktop.png');
 
     // The hub's process stopped.
     await start('app:chordbook');

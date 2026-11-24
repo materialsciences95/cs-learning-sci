@@ -166,7 +166,7 @@ check(leadingNumber('Album/12 - Song.mp3') === 12 && leadingNumber('Song 2.mp3')
 check(trackOrder([{ path: 'b' }, { path: 'a' }]).map((x) => x.path).join() === 'a,b', 'no numbers: by name');
 
 // The Studio: fixed rules over Kinds and tags.
-check(eq(studioPanels('music', new Set(['mine', 'studying:theory'])), ['mine', 'studying']) && eq(studioPanels('recording', new Set(['idea'])), ['ideas']) && eq(studioPanels('document', new Set(['idea'])), []), 'the Studio: a tag or one under it, of the right Kind');
+check(eq(studioPanels('music', new Set(['mine', 'studying:theory'])), ['mine', 'studying']) && eq(studioPanels('recording', new Set(['idea'])), ['ideas']) && eq(studioPanels('document', new Set(['idea'])), []) && eq(studioPanels('clip', new Set(['idea'])), ['ideas']), 'the Studio: a tag or one under it, of the right Kind (a clip typed in Ideas too)');
 check(eq(studioPanels('web', new Set(), { song: true }), ['songs']) && eq(studioPanels('web', new Set()), []) && eq(studioPanels('music', new Set(['song', 'mine'])), ['songs', 'mine']), 'the Studio: a Chordbook song, or anything tagged #song');
 check(eq(studioPanels('recording', new Set(['song'])), ['songs']) && eq(studioPanels('picture', new Set(['song:lyrics'])), ['songs']), 'the Studio’s songs: anything tagged #song, of any Kind');
 

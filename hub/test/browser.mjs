@@ -3295,19 +3295,18 @@ const checks = [
       const d = document.querySelector('.body iframe')?.contentDocument, bar = document.querySelector('.pageLook');
       return d?.body && bar ? { skin: d.documentElement.dataset.skin, theme: d.documentElement.dataset.theme, box: d.getElementById('theme-switch')?.checked ?? null,
         bg: getComputedStyle(d.body).backgroundColor, own: getComputedStyle(d.querySelector('.theme-switch-label, [data-action="theme"]')).display, pick: bar.querySelector('select').value,
-        dark: bar.querySelector('button').getAttribute('aria-pressed') } : null;
+        dark: bar.querySelector('button:not(.toApp)').getAttribute('aria-pressed') } : null;
     });
     const pick = (v) => p.evaluate((v) => { const s = document.querySelector('.pageLook select'); s.value = v; s.dispatchEvent(new Event('change')); }, v);
     await open(p, 'gauntlet/export.html');
     await until(p, () => document.querySelector('.pageLook'));
     let l = await look();
-    check(t, l?.skin === 'dots' && l.box === false && l.bg === 'rgb(1, 2, 3)' && l.own === 'none' && l.pick === 'dots', `an exported page: its bar, in its own skin, light as the reader is, its own ◐ hidden (${JSON.stringify(l)})`);
+    const options = await p.evaluate(() => [...document.querySelectorAll('.pageLook select option')].map((o) => o.value).join());
+    check(t, l?.skin === 'classic' && l.box === false && l.bg === 'rgb(250, 250, 250)' && l.own === 'none' && l.pick === 'classic' && options === 'classic,reader',
+      `an exported page made in the polka-dot skin: its bar, drawn Classic (no Dots to pick: ${options}), light as the reader is, its own ◐ hidden (${JSON.stringify(l)})`);
     await p.evaluate(() => document.querySelector('.pageLook button:not(.toApp)').click());
     l = await look();
-    check(t, l?.box === true && l.theme === 'light' && l.bg === 'rgb(4, 5, 6)' && l.dark === 'true', `◐ makes it dark, through its checkbox (${JSON.stringify(l)})`);
-    await pick('classic');
-    l = await look();
-    check(t, l?.skin === 'classic' && l.bg === 'rgb(9, 9, 9)', `Classic, still dark (${JSON.stringify(l)})`);
+    check(t, l?.box === true && l.theme === 'light' && l.bg === 'rgb(9, 9, 9)' && l.dark === 'true', `◐ makes it dark, through its checkbox (${JSON.stringify(l)})`);
     await p.reload();
     await until(p, () => document.querySelector('.pageLook'));
     l = await look();
@@ -3318,12 +3317,12 @@ const checks = [
     check(t, l?.bg === paper && l.pick === 'reader', `"Reader's theme" gives it the reader's paper (${l?.bg} / ${paper})`);
     await open(p, 'gauntlet/site.html');
     await until(p, () => document.querySelector('.pageLook') && document.querySelector('.body iframe')?.contentDocument?.querySelector('style[data-hub="gauntlet"]'));
-    await pick('dots');
+    await pick('classic');
     l = await look();
-    check(t, l?.skin === 'dots' && l.theme === 'dark' && l.bg === 'rgb(29, 22, 51)' && l.own === 'none', `a page of the site without its assets: the workbook's styles, Dots, dark through data-theme, its dead buttons hidden (${JSON.stringify(l)})`);
+    check(t, l?.skin === 'classic' && l.theme === 'dark' && l.bg === 'rgb(21, 21, 20)' && l.own === 'none', `a page of the site without its assets, made Dots: the workbook's styles, Classic, dark through data-theme, its dead buttons hidden (${JSON.stringify(l)})`);
     await p.evaluate(() => document.querySelector('.pageLook button:not(.toApp)').click());
     l = await look();
-    check(t, l?.theme === 'light' && l.bg === 'rgb(255, 255, 252)', `and light again (${JSON.stringify(l)})`);
+    check(t, l?.theme === 'light' && l.bg === 'rgb(251, 250, 247)', `and light again (${JSON.stringify(l)})`);
     await open(p, 'styled.html');
     await until(p, () => document.querySelector('.body > iframe')?.contentDocument?.body);
     check(t, !(await p.evaluate(() => !!document.querySelector('.pageLook'))), 'another web page has no such bar');
